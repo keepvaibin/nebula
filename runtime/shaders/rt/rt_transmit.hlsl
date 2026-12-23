@@ -414,6 +414,14 @@ float3 water_sun_toward(float3 n, float ior) {
 float3 water_through(WaterMedium m, float way) {
     return rt_water_hue(exp(-m.sigma_a * max(way, 0.0f))) * exp(-m.sigma_s * max(way, 0.0f));
 }
+// Water the eye looks down through reads with a slight cyan however thin it is (the owner: totally clear, a slight cyan
+// tint): its absorption is taken over kThinWaterWay units at least. Beer-Lambert alone left a shore's last metres, Gold
+// Leaf's pond and a fall's strand with no colour at all, so a player could not tell water was there. Red alone goes, by a
+// sixth to a quarter; green and blue stay.
+static const float kThinWaterWay = 800.0f;
+float3 thin_water_tint(WaterMedium m, float way) {
+    return rt_water_hue(exp(-m.sigma_a * max(kThinWaterWay - max(way, 0.0f), 0.0f)));
+}
 // A fall's white water's colour: light scattered among a strand's bubbles crosses some kFallWhitePaths strands of its
 // water before it leaves (a strand's water, kFallStrand, a few times over: bubbles scatter, the water between them takes
 // its colour), so a lagoon's white water is a little cyan (its red kept 0.69) and a clear river's all but white (0.85),
@@ -518,6 +526,7 @@ float fall_dim_white(float3 froth, float sheet) {
 // the whole of T it dimmed the air gaps and the white water twice, the clear water twice over: TO-PEER Batch A).
 float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror) {
     white = max(white, fall_dim_white(froth, sheet));
+    seen *= thin_water_tint(m, sheet);
     const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }
@@ -820,6 +829,14 @@ void transmit_pixel(uint3 id, bool lone) {
         // surface is the programs' (the same clear way, rt_water_clear); T is what comes to the surface's underside
         // toward the eye: from the air as it is, from the bed by the way back down to it.
         const RtSurface u = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
+        // The far side of the water behind what is drawn (Bonefin's ball past its core) is hidden by it, as the raster's
+        // depth test hides it (kClearSlack, the same test as the surface from above): without it those sheets were
+        // drawn over the bed, torn and dark where Snell's window opened on black space.
+        const float3 before_it = place_at(int2(id.xy));
+        if (dot(before_it, before_it) > 0.0f && -u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f) {
+            g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            return;
+        }
         const float3 eye_dir = normalize(u.at);
         // Toward the eye (down into the water). The surface's own smooth shape (its vertices' normal where the eye's ray
         // meets it, no ripple: transmit_face) with kUnderWaveBend of the ripple's tilt over it. By the ripple whole each pixel near the critical angle went to the sky or the
@@ -1635,7 +1652,8 @@ void transmit_pixel(uint3 id, bool lone) {
             const WaterMedium medium = water_medium();
             const float3 sunlit = sun_v * wave_sunlit(at, s.at, n);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
-            const float3 through = seen * water_through(medium, way) + water_glow(medium, dir, n, way, sunlit);
+            const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
+            const float3 through = seen * water_through(medium, way) * thin + water_glow(medium, dir, n, way, sunlit);
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
             if (!rt_eye_under() && ring_on_rail(rt_item_ring(at))) {
                 t = channel_water(t, seen);
