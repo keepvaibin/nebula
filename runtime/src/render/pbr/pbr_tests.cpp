@@ -688,9 +688,11 @@ void the_decals() {
     const PbrDecalSurface left = pbr_decal_apply(d, at(-0.56f, 0.34f), s);
     expect(right.n.x < -0.2f && left.n.x > 0.2f && std::fabs(right.n.x + left.n.x) < 1e-5f && tip.n.z > 0.2f && std::fabs(dot(right.n, right.n) - 1.0f) < 1e-5f,
            "a print's walls lean toward its middle: " + std::to_string(right.n.x) + " " + std::to_string(left.n.x) + " " + std::to_string(tip.n.z));
-    // The heel and the toe are one print; the arch between them is shallower than either.
-    const float heel = pbr_decal_print(float2(0.0f, -0.56f)), arch = pbr_decal_print(float2(0.0f, -0.12f)), beside = pbr_decal_print(float2(0.9f, -0.75f));
-    expect(heel > 0.999f && arch > 0.0f && beside == 0.0f, "a sole's heel and toe, joined: " + std::to_string(heel) + " " + std::to_string(arch) + " " + std::to_string(beside));
+    // One sole with a notch at its heel's end, its floor standing up a little in the treads.
+    const float notch = pbr_decal_print(float2(0.0f, -0.85f)), by_it = pbr_decal_print(float2(0.45f, -0.7f)), beside = pbr_decal_print(float2(0.9f, -0.75f));
+    const float tread = pbr_decal_print(float2(0.0f, 0.0f)), groove = pbr_decal_print(float2(0.0f, 0.28f));
+    expect(notch == 0.0f && by_it > 0.0f && beside == 0.0f && tread > 0.65f && tread < 0.75f && groove > 0.999f,
+           "a notched sole with treads: " + std::to_string(notch) + " " + std::to_string(by_it) + " " + std::to_string(tread) + " " + std::to_string(groove));
     // What it leaves alone: outside its box, a wall the box reaches over, a print of no strength, one of no look.
     PbrDecalSurface wall = s;
     wall.n = {1.0f, 0.0f, 0.0f};
@@ -700,12 +702,16 @@ void the_decals() {
     expect(same(pbr_decal_apply(d, at(1.2f, 0.34f), s), s) && same(pbr_decal_apply(d, float3(0.0f, -50.0f + 13.0f, -208.5f), s), s) &&
                same(pbr_decal_apply(d, at(0.0f, 0.34f), wall), wall) && same(pbr_decal_apply(faded, at(0.0f, 0.34f), s), s) && same(pbr_decal_apply(nothing, at(0.0f, 0.34f), s), s),
            "a print leaves alone what lies outside its box, a wall it reaches over, and itself when faded or of no look");
+    // Ground drawn under the place the game lays the print at (two half depths: Good Egg's bean planet) takes it whole; ground
+    // further under than the box reaches does not.
+    const PbrDecalSurface under = pbr_decal_apply(d, float3(0.0f, -74.0f, -208.5f), s), deep = pbr_decal_apply(d, float3(0.0f, -100.0f, -208.5f), s);
+    expect(std::fabs(under.albedo.x - floor.albedo.x) < 1e-5f && same(deep, s), "a print reaches ground under its place: " + std::to_string(under.albedo.x));
     // Half its strength, half its change; and a melting print fades toward the ground's own.
     PbrDecal half = d;
     half.look.w = 0.5f;
     const PbrDecalSurface halved = pbr_decal_apply(half, at(0.0f, 0.34f), s);
     expect(std::fabs(halved.albedo.x - 0.425f) < 1e-5f && std::fabs(halved.roughness - 0.625f) < 1e-5f, "half a print's strength makes half its change");
-    std::printf("the decals: the floor %.3f %.3f, the walls lean %.3f %.3f, the tip %.3f, the arch %.3f\n", floor.albedo.x, floor.roughness, right.n.x, left.n.x, tip.n.z, arch);
+    std::printf("the decals: the floor %.3f %.3f, the walls lean %.3f %.3f, the tip %.3f, a tread %.3f\n", floor.albedo.x, floor.roughness, right.n.x, left.n.x, tip.n.z, tread);
 }
 
 // Every written site material ends in native_ps (materials/native_material.hlsli): its light reaches a wide target
