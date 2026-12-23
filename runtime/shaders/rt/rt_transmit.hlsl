@@ -968,12 +968,15 @@ float water_nearest(float3 from, float3 dir, float least, float reach, bool movi
 // Water shows Mario, and whatever else moves, where he is (the owner, 12-23): the look at a pixel the game draws him in goes straight on to
 // him, and a bent look that meets him goes on past him to what stands there. By Snell's law a swimmer was thrown to the rim of Good Egg's
 // ball of water, and off the sunken floor he stands on at Beach Bowl, so the player steered a Mario who was not there.
-// Whether what the game drew at this pixel behind the water moves: its item's row says so (audit S4: a ray through every
-// face at each pixel of water asked no more than that).
-bool water_shows_mover(float3 place, float3 drawn, int2 px) {
+// The drawn item's row rules a still one out without a ray; what moves must stand there for a ray too: Beach Bowl's sea has a sheet of its own
+// that moves under the water, no look ever meets it, and the sea's floor behind it was gone in hard-edged patches.
+bool water_shows_mover(float3 place, float3 look, float3 drawn, int2 px) {
     const uint item = g_drawn_items.Load(int3(px, 0)).x;
-    return item != 0u && dot(drawn, drawn) > 0.0f && length(drawn) > length(place) &&
-           (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 4u) & kItemMoves) != 0u;
+    if (item != 0u && (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 4u) & kItemMoves) == 0u) {
+        return false;
+    }
+    const float deep_in = length(drawn) - length(place), slack = max(0.005f * length(drawn), 2.0f);
+    return dot(drawn, drawn) > 0.0f && deep_in > 0.0f && water_nearest(place, look, max(deep_in - slack, 0.0f), deep_in + slack, true) >= 0.0f;
 }
 
 // The still surface's normal at a pixel of water, toward the eye: with none of the waves over it.
@@ -1493,7 +1496,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // Snell's law at the surface's own face, its waves and its round shape alike: a ball of water is a strong lens,
             // a bed stands nearer than it is, and the way under it is the bent one (straight on, a low look took its
             // colour over up to 3.9 times the way). The face is without the waves that would tear the bed apart (water_bend_face).
-            straight = !rt_eye_under() && water_shows_mover(s.at, place_at(int2(id.xy)), int2(id.xy));
+            straight = !rt_eye_under() && water_shows_mover(s.at, look, place_at(int2(id.xy)), int2(id.xy));
             dir = straight ? look : refract(look, water_bend_face(int2(id.xy), at, s, look, n, c_ior), 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;

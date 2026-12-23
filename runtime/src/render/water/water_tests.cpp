@@ -5329,7 +5329,8 @@ void test_ring_water() {
     std::printf("ring water: the slab keeps %.3f of red against green (planted 500: %.3f)\n", red_kept(depth_), red_kept(500.0f));
     check(red_kept(depth_) < 0.8f && red_kept(depth_) > 0.5f && red_kept(500.0f) > 0.8f, "ring water: thin over the sky it still reads a slight cyan");
     // Mario shows where he is in every water (the owner, 12-23): the look at him goes straight, in and out, and a bent one passes him.
-    check(transmit.find("straight=!rt_eye_under()&&water_shows_mover(s.at,place_at(int2(id.xy)),int2(id.xy));dir=straight?look:refract(") != std::string::npos &&
+    check(transmit.find("straight=!rt_eye_under()&&water_shows_mover(s.at,look,place_at(int2(id.xy)),int2(id.xy));dir=straight?look:refract(") != std::string::npos &&
+              squash(function_body(transmit_text, "bool water_shows_mover(")).find("water_nearest(place,look,max(deep_in-slack,0.0f),deep_in+slack,true)>=0.0f") != std::string::npos &&
               transmit.find("dir=straight?look:leaves?bent:reflect(dir,h.ns);") != std::string::npos,
           "water: what moves shows where the game draws it");
     check(transmit.find("if(got.moving&&way_kind==kWayWater&&!straight&&!(past_mover>0.0f)){constfloatstill_far=water_nearest(q_from,q_dir,got.far_,q_reach,false);") != std::string::npos,
