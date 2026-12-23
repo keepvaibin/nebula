@@ -499,7 +499,10 @@ void clear_pixel(uint3 id, bool lone) {
     const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
     const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
+    // Ice's facets (rt_ice.hlsli): the light in them, and what one with air behind it turns back whole.
+    const float ice_word = ice ? g_material.Load(here).a : 0.0f;
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
+                           : ice   ? silvered_f + (1.0f - silvered_f) * max(ice_word - kIceFaceted, 0.0f)
                            : water || foam ? water_f : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + (mirror_traced ? float3(0.0f, 0.0f, 0.0f) : rt_grid_glints(s.at, n, -look, m, lobes))) *
                          (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
@@ -516,9 +519,12 @@ void clear_pixel(uint3 id, bool lone) {
         fall_matte = 1.0f - fall_mirror_share(fall_w);
         frame_share = saturate(2.0f * (1.0f - through.a));
     } else if (ice) {
-        // The milky light in its facets (rt_surface.hlsl: rt_ice.hlsli ice_milk), lit from all about them: the sun that comes into
-        // ice wanders, so a shadow on it is soft and never black.
-        under = lerp(t, min(rt_lin(g_layer_base.Load(here).rgb), 0.95f) * ice_light(v, sun, sky, dot(n, rt_sun_about(n))), g_material.Load(here).a);
+        // The light in its facets (rt_surface.hlsl: rt_ice.hlsli ice_glow) added over the look through, as the game adds it, and lit
+        // from all about: the sun that comes into ice wanders, so a shadow on it is soft and never black.
+        if (ice_word > 0.4f * kIceFaceted) {
+            const float3 glow = rt_lin(g_layer_base.Load(here).rgb);
+            under = t * (1.0f - 0.5f * max(glow.r, max(glow.g, glow.b))) + glow * ice_light(v, sun, sky, dot(n, rt_sun_about(n)));
+        }
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
         // way through (rt_transmit.hlsl, the Beer-Lambert walk and its in-scatter), never a flat paint laid on the

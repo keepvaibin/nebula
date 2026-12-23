@@ -903,6 +903,9 @@ RtIce rt_ice_face(RtMaterial m, RtFace face) {
     i.given = pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture && (m.height >> 20u & 31u) != (m.height >> 25u & 31u);
     return i;
 }
+float rt_ice_light(RtMaterial m, float2 uv, float4 steps, uint taps) {
+    return dot(rt_map(rt_thick_map(m), uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps).rgb, kLuminance);
+}
 float rt_ice_level(RtMaterial m, float2 uv, float4 steps, uint taps) {
     return thick_level_of(m.height, dot(rt_map(rt_thick_map(m), uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps).rgb, kLuminance));
 }
@@ -914,15 +917,36 @@ float2 rt_ice_under(uint at, RtFace face, RtIce i, float3 view, float3 normal, f
     rt_moved(at, face.uv, moved);
     return moved.xy;
 }
+// The facets at a point of clear ice: their lean, and the light in them at the skin and deeper in, along the bent look.
+struct RtIceFacets {
+    float3 ns;
+    float3 glow;     // linear, to be lit
+    float picture;   // the skin's alone
+};
+RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 own, float2 uv, float4 steps, float3 view, uint taps) {
+    RtIceFacets f;
+    const float4 skin_steps = steps * kIceFacetSkin;
+    const float told = ice_told(max(length(skin_steps.xy), length(skin_steps.zw)) * 128.0f);
+    const float level = rt_ice_light(m, uv * kIceFacetSkin, skin_steps, taps);
+    f.ns = ice_facet(face.ns, i.u, i.v, level, told);
+    const float bend = ice_bend(m.height, level);
+    const float3 about = rt_world_dir(face.ng);
+    const float2 there = 0.5f * about.xz + 0.5f + float2(0.0f, bend);
+    f.picture = ice_ring(lerp(kIceMean, rt_ice_light(m, there, skin_steps * 2.0f, taps), told));
+    const float2 under = rt_ice_under(at, face, i, view, f.ns, kIceDeep);
+    const float deep = ice_ring(rt_ice_light(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
+    f.glow = ice_glow(own, f.picture + kIceDeepShare * deep, ice_even(m.height));
+    return f;
+}
 void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
     const RtIce i = rt_ice_face(m, face);
     float level = 0.0f;
     float3 ns = face.ns;
     [branch] if (i.given && ice_kind(m.height) == kIceClear) {
-        level = rt_ice_level(m, uv * kIceFacetSkin, steps * kIceFacetSkin, taps);
-        ns = ice_facet(face.ns, i.u, i.v, level);
-        const float2 under = rt_ice_under(at, face, i, view, ns, kIceDeep);
-        p.colour = lerp(kIceWallDark, kIceWallLight, rt_ice_level(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
+        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
+        level = f.picture;
+        ns = f.ns;
+        p.colour = f.glow;
     } else if (i.given) {
         // The streaks lie a little under the skin; the skin rises over them. How fast: by a step of the footprint, two texels at least.
         const float step_ = max(max(length(steps.xy), length(steps.zw)), 1.0f / 256.0f);
@@ -930,7 +954,7 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
         const float to_u = rt_ice_level(m, uv + float2(step_, 0.0f), steps, taps) - level, to_v = rt_ice_level(m, uv + float2(0.0f, step_), steps, taps) - level;
         ns = ice_streaked(face.ns, (i.over_u * to_u + i.over_v * to_v) / step_);
         const float2 under = rt_ice_under(at, face, i, view, face.ns, kIceUnder);
-        p.colour = lerp(kIceStreakDark, kIceStreakLight, rt_ice_level(m, uv + under, steps, taps));
+        p.colour = ice_frost(rt_enc(p.colour), rt_ice_level(m, uv + under, steps, taps));
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);
@@ -938,24 +962,25 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
     p.alpha = 1.0f;
 }
 // The skin of ice that is looked through (a clear layer's): each facet its own lean, for its mirror and for the look that goes in,
-// and the milky light in the facets, whose share of the look is returned. A being of ice (kIcePainted) has none: its paint shows.
+// and the light in the facets. What a facet turns back beyond its Fresnel's is returned over kIceFaceted (rt_clear.hlsl). A being of ice
+// (kIcePainted) has no facets: its paint shows, and it returns nothing.
 bool rt_is_ice_skin(uint at) {
     return ice_by_index(rt_clear_ior(at));
 }
 float rt_paint_ice_skin(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
     const RtIce i = rt_ice_face(m, face);
     float3 ns = face.ns;
-    float level = 0.0f, milk = 0.0f;
+    float level = 0.0f, word = 0.0f;
     [branch] if (rt_is_ice(m) && i.given) {
-        level = rt_ice_level(m, uv * kIceFacetSkin, steps * kIceFacetSkin, taps);
-        ns = ice_facet(face.ns, i.u, i.v, level);
-        const float2 under = rt_ice_under(at, face, i, view, ns, kIceDeep);
-        milk = ice_milk(level, rt_ice_level(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
-        p.colour = kIceMilk;
+        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
+        level = f.picture;
+        ns = f.ns;
+        word = kIceFaceted + ice_crack(f.picture);
+        p.colour = f.glow;
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);
-    return milk;
+    return word;
 }
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
 void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {

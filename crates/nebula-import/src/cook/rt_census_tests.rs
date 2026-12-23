@@ -536,7 +536,7 @@ fn every_ice_is_one_body() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let bodies = in_family(&families, &ICE_BODIES);
-    assert!(bodies.len() >= 30, "the solid ice: {}", bodies.len());
+    assert!(bodies.len() >= 20, "the solid ice: {}", bodies.len());
     let mut faults = Vec::new();
     // No row of materials.tsv for one of them alone calls it anything but ice (its signature's row does, or its own).
     let tables = super::super::census_invariants::shipped().unwrap();
@@ -553,6 +553,9 @@ fn every_ice_is_one_body() {
             faults.push(format!("solid ice {model} {material}: a row of rt_materials.tsv says another ({:?}, hidden {:?})", row.class, row.traced_hidden));
         }
     }
+    let walls = in_family(&families, &ICE_FAR_WALLS);
+    assert_eq!(walls.len(), 10, "each slab's far wall a material of the game");
+    faults.extend(hidden(review, &walls, "slab's far wall"));
     let skins = in_family(&families, &ICE_SKINS);
     let (more, count) = held_to(review, &skins, &ICE_SKIN, "ice skin");
     faults.extend(more);
@@ -582,8 +585,8 @@ fn every_ice_is_one_body() {
         }
     }
     for row in facets {
-        if !row.set.thick.is_some_and(|t| t.is_ice() && t.hollow < t.ridge) {
-            faults.push(format!("ice facets, line {}: not ice, or its levels turned about", row.line));
+        if !row.set.thick.is_some_and(|t| t.is_ice() && t.hollow > 0.0) {
+            faults.push(format!("ice facets, line {}: not ice, or no bend", row.line));
         }
     }
     let stones = in_family(&families, &STONE_NOT_CLEAR);
@@ -1172,7 +1175,7 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("live pane {model} {material}: {:?}", row.map(|r| (r.class, r.metal, r.roughness))));
         }
     }
-    let clear: BTreeSet<(&str, &str)> = [&ICE_BODIES[..], &ICE_SKINS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
+    let clear: BTreeSet<(&str, &str)> = [&ICE_BODIES[..], &ICE_FAR_WALLS, &ICE_SKINS, &CRYSTAL_BODIES, &SPHERES, &GLAZED_WINDOWS, &GLASS_DOMES, &THIN_FILM_BUBBLES, &AIR_BUBBLES]
         .iter()
         .flat_map(|p| in_family(&families, p))
         .collect();
