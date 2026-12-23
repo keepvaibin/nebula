@@ -337,7 +337,7 @@ bool the_air_lies_before_a_glow() {
     const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
     bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
     const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
-    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "1.0f / 2.2f) * air_through;") &&
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;") &&
                      holds(branch, "float4(freed * through, 1.0f), float4((laid + brighter) * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
                      holds(branch, "float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f)"),
                  "a glow's picture is dimmed by the air and takes the air's light");
@@ -630,12 +630,15 @@ bool a_painted_light_shows_itself() {
                  "one that shows itself is emissive (a coated painted one gloss under its coat); a de-baked one is lit");
     const std::string pixel = body(surface, "SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, bool second)");
     ok &= expect(holds(pixel, "w3 = RT_WIDE(g_items, at + 48u)"), "w3 is item words 12 to 15");
-    ok &= expect(holds(pixel, "const bool shows_itself = !lava && rt_shows_itself(class_, shines, w3.w, w0.y);"),
+    ok &= expect(holds(pixel, "const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));"),
                  "the surface pass asks it of item word 15 and the item's flags (word 1), of all but lava, whose light is its own picture");
-    ok &= expect(holds(pixel, "const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;") &&
-                     holds(pixel, "class_ = rt_surface_class(class_, shows_itself, shine);") &&
+    ok &= expect(holds(pixel, "const bool sky = (w0.y & kItemSky) != 0u;") &&
+                     holds(pixel, "const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&
+                     holds(pixel, "class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);") &&
                      holds(pixel, "(shows_itself ? kSurfaceEmissive : 0u)"),
                  "its class and its emissive flag follow it; the dome takes no coat");
+    ok &= expect(holds(pixel, "const bool star = !sky && !second && rt_star(at);") && holds(pixel, "rough = star ? kRtStarCoat : rough;"),
+                 "a star's body shows itself in every stage's light, under a clear coat (the Grand Star was brown at Gateway)");
     ok &= expect(holds(reference, "const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;"),
                  "the reference reads the same word");
     // A twin of the two functions over the cases the title, a de-baked wall, a lamp and a coated toy give.
