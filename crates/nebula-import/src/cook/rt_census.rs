@@ -421,7 +421,9 @@ pub const TIER_A_WEATHERED: f32 = 0.22;
 pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
 /// Bare metals the owner gave a finish of their own (model, material, roughness): Battlerock's disks an industrial iron
 /// deck (12-17: darker metallic grey, its roughness and highlights), which polished mirrored its bright sky as cream.
-pub const OWNER_FINISHES: [(&str, &str, f32); 6] = [
+pub const OWNER_FINISHES: [(&str, &str, f32); 7] = [
+    // The sand planet's thorns: a dull grey steel; polished they mirrored black space and stood blue-black (ours, 12-22).
+    ("flexiblesandplanet", "TogeMat_v", 0.45),
     ("hugebattleshipplanet", "partsY_v", 0.30),
     // Battlerock's saucers: mirror-polished chrome (the owner's Wii reference, 12-18: the starfield, the nebula's streaks
     // and Mario sharp in them; at 0.40 the nebula smeared into cream over their tops).

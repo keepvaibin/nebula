@@ -1024,6 +1024,7 @@ mod tests {
         assert!(facts.is_empty() && t.rows.len() == 16_003 && speed(&t, 16_002) == 2.0);
         apply(OBJINFO, &mut t, &[ModPatch { mod_id: "b", file: "c.json", patch: &away }]).unwrap();
         assert_eq!(t.rows.len(), 3);
-        assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+        // 17 seconds beside a full build (12-22); the search it guards against took minutes.
+        assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
     }
 }
