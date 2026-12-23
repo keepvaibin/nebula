@@ -90,6 +90,7 @@ struct FormMap {
     std::uint64_t vertex = 0u, pixel = 0u;
     float cutoff = 0.0f;
     std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
+    bool holed = false;       // its program leaves pixels out by their alpha, by whatever test, blended or not (rt_water_unnamed)
     std::uint8_t map = 0xFFu;          // the draw's texture table entry the first stage reads as its colour; 0xFF none
     std::uint8_t environment = 0xFFu;  // the entry of the map it reads through the normal (RtLook::environment); 0xFF none
     // The entry of each of the material's maps 0-7 (0xFF: the form samples it not): its map numbers (FTEX) are in the

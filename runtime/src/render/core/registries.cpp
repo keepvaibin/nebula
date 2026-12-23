@@ -476,6 +476,7 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
                             form.alpha_mode >= NEBULA_FORM_ALPHA_GREATER && form.alpha_mode <= NEBULA_FORM_ALPHA_LEQUAL;
         found.cutoff = tested ? form.alpha_cutoff : 0.0f;
         found.alpha = static_cast<std::uint8_t>(tested ? form.alpha_mode : NEBULA_FORM_ALPHA_NONE);
+        found.holed = form.alpha_mode != NEBULA_FORM_ALPHA_NONE;
         out.push_back(found);
         ++count;
     }
