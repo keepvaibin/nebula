@@ -396,7 +396,7 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
 }
 
 // No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold_water): each of the walks for it alone asks first. A rough mirror's ray
-// walked all of the Observatory's glass for it, one ray more a leg.
+// walked all the glass of a dry stage for it, one ray more a leg.
 bool no_ray_looks_for_water_that_is_not_there() {
     const std::string shade = shader("rt_shade.hlsli");
     const auto asks_first = [](const std::string& walk) {
@@ -410,6 +410,41 @@ bool no_ray_looks_for_water_that_is_not_there() {
         const std::size_t at = walk.find("(g_more.z & kRtHasWater) == 0u");
         ok &= expect(at != std::string::npos && !asks_first(walk.replace(at == std::string::npos ? 0u : at, 30u, "false")), "the question forgotten is seen");
     }
+    return ok;
+}
+
+// A hit off the screen that only lights something takes the sun's and the lamps' light from its cell of the light cache, and casts no ray for either:
+// the cell's second half is added to, held down and let go with the first, the sun is never laid on twice, and no thing that moves, glows or lets light
+// through takes it. A mirror takes it only where its lobe is wider there than the cell.
+bool a_cell_holds_the_direct_light() {
+    const std::string cache = shader("rt_sharc.hlsli"), passes = shader("rt_sharc.hlsl"), indirect = shader("rt_indirect.hlsl"), mirrors = shader("rt_reflect.hlsl"),
+                      shade = shader("rt_shade.hlsli");
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? text : text.replace(at, what.size(), to);
+    };
+    const auto kept_together = [](const std::string& text) {
+        return holds(text, "g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(0u, 0u, 0u, 0u));") && holds(text, "direct = RT_SHARC_CELL_AT(id.x + kSharcCells).xyz;") &&
+               holds(text, "direct = uint3(float3(direct) * (float(most) / float(samples)) + 0.5f);") && holds(text, "g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(direct, 0u));");
+    };
+    bool ok = expect(kept_together(passes) && !kept_together(changed(passes, "direct = uint3(float3(direct) * (float(most) / float(samples)) + 0.5f);", "")),
+                     "the direct light is held to the cell's samples as its other light is");
+    ok &= expect(holds(cache, "const uint beside = at + kSharcCells * 16u;") && holds(cache, "RT_SHARC_CELL_AT(s_sharc_at + kSharcCells).xyz) / (kSharcScale * float(s_sharc_held));") &&
+                     holds(cache, "if (s_sharc_held < kSharcDirectLeast) {"),
+                 "it stands beside its cell, and speaks from eight samples on");
+    const auto whole = [](const std::string& text) {
+        const std::size_t refused = text.find("if (h.through > 0.0f || (h.item_flags & kItemDynamic) != 0u || h.glows || !rt_sharc_direct(d)) {");
+        const std::size_t sun = text.find("s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);");
+        return refused != std::string::npos && sun != std::string::npos && refused < sun;
+    };
+    ok &= expect(whole(shade) && !whole(changed(shade, "    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);", "")), "the sun within it is not laid on a second time");
+    ok &= expect(holds(indirect, "whole = !shown && rt_hit_direct_known(h, d);") && holds(indirect, "o, shown || whole, d, seed);"), "a bounce takes it off the screen");
+    const auto by_width = [](const std::string& text) {
+        return holds(text, "if (s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && rt_hit_direct_known(look_.h, lamps)) {") &&
+               holds(text, "s_rt_sun_seen = metal_hit ? sun_known : float4(0.0f, 0.0f, 0.0f, 0.0f);");
+    };
+    ok &= expect(by_width(mirrors) && !by_width(changed(mirrors, "s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && ", "")),
+                 "a mirror takes it only where its lobe is wide");
     return ok;
 }
 
@@ -2356,6 +2391,7 @@ int main(int argc, char** argv) {
     ok &= a_gathered_ray_reads_the_skys_picture();
     ok &= a_bounce_reads_the_sun_the_screen_shows();
     ok &= no_ray_looks_for_water_that_is_not_there();
+    ok &= a_cell_holds_the_direct_light();
     ok &= a_sea_of_lava_gives_bounded_light();
     ok &= no_pass_veils_lava();
     ok &= a_gold_collectible_shows_its_own_colour();

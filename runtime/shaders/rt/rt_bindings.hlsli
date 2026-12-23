@@ -34,11 +34,11 @@
 #endif
 
 #if defined(NEBULA_RT_SHARC)
-ByteAddressBuffer g_sharc_hash_read : register(t30);      // 2^20 slots of a uint2 key (8 MB)
-ByteAddressBuffer g_sharc_data_read : register(t31);      // 2^20 cells of a uint4 (16 MB)
+ByteAddressBuffer g_sharc_hash_read : register(t30);      // 2^19 slots of a uint2 key (4 MB)
+ByteAddressBuffer g_sharc_data_read : register(t31);      // 2^19 cells of a uint4, then as many of their direct light (16 MB)
 RWByteAddressBuffer g_sharc_hash_rw : register(u10);      // the keys of the table this pass writes: never the one at t30
 RWByteAddressBuffer g_sharc_data_rw : register(u11);      // the cells of the table this pass writes: never the one at t31
-static const uint kSharcCells = 1048576u;                 // rt_backend.h kSharcCells
+static const uint kSharcCells = 524288u;                  // rt_backend.h kSharcCells
 #endif
 
 // Instance masks (rt_scene.h).
