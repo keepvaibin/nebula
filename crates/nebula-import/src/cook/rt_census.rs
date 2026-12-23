@@ -480,7 +480,7 @@ pub const HERO_LIGHTS: [(&str, f32); 15] = [
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
     ("beamgoroundbeam/sparkmat", 800.0),
-    ("jumpbeamerbeam/beam", 10.0),
+    ("jumpbeamerbeam/beam", 20.0),
     ("ringbeamer/ray_v", 800.0),
     ("bosskameckbarrier/kekkai_v_x", 600.0),
     ("dorayakifortressplanet/birikage_v_x", 600.0),
