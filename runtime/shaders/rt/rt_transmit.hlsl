@@ -154,6 +154,13 @@ float3 gem_hue(float3 colour) {
     const float spread = (high - low) / max(high, 0.002f);
     return clamp(lerp(float3(1.0f, 1.0f, 1.0f), (colour - low) / max(high - low, 1e-4f), smoothstep(0.03f, 0.15f, spread)), 1e-4f, 1.0f);
 }
+// How much of its green a clear cyan stone keeps under a blue sky: the game's stones let the sky behind them through, so the same stone is mint
+// in a garden under white clouds and deep blue over a gold planet in a blue night (all of it where the sky is no bluer than green).
+float gem_place_blue(float3 look) {
+    const float3 mean = max(rt_sky_mean(), 0.0f), there = max(rt_sky_picture(look), 0.0f);
+    const float a = mean.b > 1e-5f ? mean.g / mean.b : 1.0f, b = there.b > 1e-5f ? there.g / there.b : 1.0f;
+    return lerp(1.0f, saturate(min(a, b)), 0.7f);
+}
 // The filter colour a clear thing passes, in linear light at its own thickness (`layer`: the clear layer's colour at
 // the pixel, rt_surface.hlsl g_base). The record's configured tint where the review or its family gives one (item
 // word 15 bits 0-7, the tint keep: a crystal's or a glass sphere's cast, 0.55 0.88 1.0) and the game's live paint is
@@ -826,11 +833,11 @@ static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 static const float kGemShine = 1.2f;
 // What a cut stone holds stands in the light that comes into the stone, white as the light on its own body: at least this much of what the
 // stage lays on a white thing. By the room's light alone a white mushroom in a crystal of the dark room was grey.
-static const float kGemHeld = 2.5f;
+static const float kGemHeld = 1.0f;
 // A clear stone's hue is its own over any ground: kGemOwnHue of what comes through takes the stone's hue at the brightness it has (by the
 // filter alone gold behind a blue stone came through yellow-green, a white sky behind a green one blue-grey), and where it is dark behind,
 // the light in the stone stands in its facets, kGemLeast of it (over a dark planet they were black).
-static const float kGemOwnHue = 0.7f, kGemLeast = 0.6f;
+static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemLeast = 0.4f;
 static const float kGemClearMost = 0.3f;  // the most body of a clear stone (rt_records.h kRtGemClear); a dyed one has more
 // Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
 // every facet of one side was as bright as the next, and a crystal in a dark place stood as one even block (Star Festival's).
@@ -855,6 +862,7 @@ static const uint kWalkSteps = kPanesHigh + 1u;
 // How far past the pixel's place, in its skins, the walk's first face is looked for (own_face's least): the place
 // rebuilt from the depth or the guide's distance stands off the traced triangle by up to that.
 static const float kOwnLeastSkins = 3.0f;
+static const float kPaneBefore = 5.0f;  // skins before a pane its look starts: its place is off its flat face by up to that
 static const uint kStepFirst = 0u, kStepSheet = 1u, kStepLast = 2u;
 
 // A shelf's edge under water: the bed's look past it meets nothing (the floor the game draws there is not traced:
@@ -1579,12 +1587,13 @@ void transmit_pixel(uint3 id, bool lone) {
             const bool solid = first && (way_kind == kWayWater || own_met);
             const float3 look_from = first && way_kind == kWayWater ? above
                                      : kMeetsGlass && way_kind == kWayBody && !solid ? from + out_normal * s.skin
-                                     // A pane's from a skin before it, where nothing solid is: a bar two units behind it was passed.
-                                     : kMeetsGlass && way_kind == kWayWalls && first && segment == 0u && !fall && !foam ? s.at - look * s.skin
+                                     // A pane's from before it, where nothing solid is: a bar two units behind it was passed.
+                                     : kMeetsGlass && way_kind == kWayWalls && first && segment == 0u && !fall && !foam ? s.at - look * (kPaneBefore * s.skin)
                                                                       : from;
             const float look_reach = dyed && solid ? 0.0f
                                      : !solid || !own_met ? kSeenReach
                                      : way_kind == kWayWater ? own_far + 2.0f * to_surface
+                                     : kMeetsGlass && way_kind == kWayWalls && !fall && !foam ? own_far + kPaneBefore * s.skin
                                                              : own_far;
             // A crystal's first look inside, for a solid it holds: along the eye's way bent kGemInteriorBend of the
             // facet's turn (the stone's far faces are walked along the refracted way itself, below).
@@ -1947,7 +1956,8 @@ void transmit_pixel(uint3 id, bool lone) {
                 } else if (kMeetsGlass && !water && !water_body && last.l.h.metal > 0.5f) {
                     // A polished metal in glass mirrors the light every polished stone is shown in: by the even light about it alone
                     // the gold star in its ball was flat orange paint.
-                    seen += last.l.tint * rt_lin(last.l.h.base) * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns) * (1.0f - smoothstep(0.2f, 0.5f, last.l.h.roughness));
+                    float over;
+                    seen += last.l.tint * rt_lin(last.l.h.base) * rt_coat_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns, over) * (1.0f - smoothstep(0.2f, 0.5f, last.l.h.roughness));
                 }
                 if (bed) {
                     seen *= net;
@@ -2067,7 +2077,10 @@ void transmit_pixel(uint3 id, bool lone) {
             const float scatter_w = ice_own || hueless ? 0.0f : rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
             // A dyed stone (a Star Bit) has its own colour as it is: made pure, its blue was violet.
-            const float3 cast = crystal && gem_body < kGemClearMost ? gem_hue(placed_cast) : crystal ? placed_cast : colour;
+            float3 cast = crystal && gem_body < kGemClearMost ? gem_hue(placed_cast) : crystal ? placed_cast : colour;
+            if (crystal && !hueless && gem_body < kGemClearMost) {
+                cast.g *= gem_place_blue(look);
+            }
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
@@ -2097,7 +2110,10 @@ void transmit_pixel(uint3 id, bool lone) {
             float3 passed = sheets + past_sheets * lerp(behind * (ice_own ? ice_dye(way) : exp(-sigma * way)), own, scatter_w);
             if (crystal && !hueless && gem_body < kGemClearMost) {
                 const float held = 1.0f - exp(-way / body_thick), least = kGemLeast * held * rt_lum(own);
-                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), kGemOwnHue * held);
+                // More of it where what is behind is of the hue the stone takes out (gold behind a blue one).
+                const float3 taken = 1.0f - cast;
+                const float against = smoothstep(1.0f, 1.4f, dot(passed, taken) / max(dot(taken, float3(1.0f, 1.0f, 1.0f)) * rt_lum(passed), 1e-4f));
+                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), lerp(kGemOwnHue, kGemOwnMost, against) * held);
                 passed += kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
             if (colours == 3u) {
