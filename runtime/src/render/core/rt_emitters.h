@@ -62,6 +62,7 @@ inline constexpr float kRtSpotInnerShare = 20.0f / 38.0f;
 // pass adds every one of them whole (rt_lights.hlsl), so no tile lists them.
 inline constexpr std::uint32_t kRtEmitterStrand = 5u;
 inline constexpr std::uint32_t kRtStrandBare = 1u << 31u;  // of its kind's word (RtLamp::bare)
+inline constexpr std::uint32_t kRtStrandFlame = 1u << 30u;  // of its kind's word (RtLamp::flame)
 inline constexpr float kRtStrandBoundStep = 0.5f, kRtSegmentMostHalf = 4096.0f;  // (a segment's longest half, units)
 // One segment, 32 bytes: in the world (RtLamp::strand), in the list in the eye's space, as rt_common.hlsli rt_segment reads it.
 struct RtSegment {
@@ -113,6 +114,7 @@ struct RtLamp {
     std::shared_ptr<const std::vector<RtSegment>> strand;  // a glowing line's (kRtEmitterStrand) segments, `position` their middle (rt_lay_strand)
     float bound = 0.0f;                 // a strand's: the farthest of its ends from `position`
     bool bare = false;                  // a strand's: no ray meets its body (the game draws it itself), so its highlight is all a mirror shows of it
+    bool flame = false;                 // a strand's: a rod of fire the game draws by an added picture, which has a body (rt_apply.hlsl rod_bodies)
 };
 // A lamp's caps: its candela, its body's radius, its reach (where it adds under a fiftieth of a lit surface). A
 // landmark's (RtLamp::macro) lights a whole plaza: the star core's light reached 4000 units, a quarter of the

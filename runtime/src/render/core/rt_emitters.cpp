@@ -338,7 +338,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
                 s.way[r] = eye[r * 4u] * segment.way[0] + eye[r * 4u + 1u] * segment.way[1] + eye[r * 4u + 2u] * segment.way[2];
             }
         }
-        e.kind = kRtEmitterStrand | static_cast<std::uint32_t>(count) << 16u | (lamp.bare ? kRtStrandBare : 0u);
+        e.kind = kRtEmitterStrand | static_cast<std::uint32_t>(count) << 16u | (lamp.bare ? kRtStrandBare : 0u) | (lamp.flame ? kRtStrandFlame : 0u);
         e.shape = static_cast<std::uint32_t>(first) | static_cast<std::uint32_t>(bound) << 16u;
     }
     macro_.push_back(lamp.macro);
