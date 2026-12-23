@@ -77,7 +77,7 @@ static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is
 static const float kCrystalSparkle = 0.25f;
 static const float kMirrorReach = 4000000.0f;
 static const float kRtFilmThick = 4.0f;  // units: a film's shell, as rt_transmit.hlsl's kThinGlass
-static const uint kRtSiteBubbleIndex = 33u << 12u;  // item word 15 of a code-drawn bubble (rt_glue.cpp kRtSiteBubbleIndex)
+static const uint kRtSiteBubbleIndex = 33u << 12u;  // item word 15 of a bubble met from air (rt_particles.h rt_bubble_index)
 
 // The clear layer's optical modes, each one physical model, chosen by the record alone (class, index, thickness):
 //   water and a fall (kOpticWater, kOpticFall): the surface's Fresnel mirror (the meniscus at the waterline) over the
@@ -176,7 +176,7 @@ float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) 
 // water's (an air bubble's rim turned back whole past 48.6 degrees); in air its own, a body of air's none (1: it bends
 // and mirrors nothing).
 float clear_ior_seen(float ior) {
-    return rt_eye_under() ? ior / kRtWaterIor : ior < kRtAirMost ? 1.0f : ior;
+    return rt_eye_under() ? rt_ior_in_water(ior) : ior < kRtAirMost ? 1.0f : ior;
 }
 
 // A soap film (a thin shell of water's index in air: a bubble): its two faces' reflections interfere by the film's

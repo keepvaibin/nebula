@@ -386,10 +386,10 @@ std::uint8_t rt_site_water_body(std::uint32_t site_shader) noexcept {
 }
 // A big bubble (BigBubbleDrawer, NEBULA_SHADER_BIG_BUBBLE): the clear layer's as code-drawn water is, a thin film of
 // water's index (rt_clear.hlsl kOpticFilm: glass of index 1.33, thickness 0): word 11 glass, roughness 0.015 (4 of
-// 255); word 15 its index ((1.333 - 1) x 100 = 33, bits 12-19). Its warning tint (sStageColor1, its constants' second
+// 255); word 15 its index (rt_particles.h rt_bubble_index: water's in air, air's with the eye under water). Its warning tint (sStageColor1, its constants' second
 // row: a colour toward which its alpha turns it as it is about to burst) is its colour word (white: no tint); its tint
 // keep stays 0, a film's (rt_clear.hlsl).
-constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u, kRtSiteBubbleIndex = 33u << 12u;
+constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u;
 // A code-drawn prop the game blends (a flag, a vine, a stalk, a swing's rope, a trapeze, a spider's thread, kelp:
 // core::rt_site_prop): alpha-tested by its first map at kRtSitePropCutoff. One written into the depth before the
 // tracer's point is a lit surface of the traced scene to every ray (RtSiteProp::Lit); a thread in no depth or a prop
@@ -4378,7 +4378,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         words[11] = kRtSiteBubbleLook;
                         words[12] = 0x00FFFFFFu;  // untinted: an air bubble or a film, as the hero bubble
                         words[13] = walk_previous_[item.block] + add;
-                        words[15] = kRtSiteBubbleIndex;
+                        words[15] = core::rt_bubble_index((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u);
                         words[20] = kRtNoMap;
                         words[23] = 255u;
                         items.insert(items.end(), std::begin(words), std::end(words));
@@ -4682,7 +4682,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 words[23] = 255u;  // all passes, the class's own body and shine; no painted reflection
                 if (site_bubble) {
                     words[11] = kRtSiteBubbleLook;
-                    words[15] = kRtSiteBubbleIndex;
+                    words[15] = core::rt_bubble_index((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u);
                     words[8] = kRtNoMap;  // its film's colours are the film's (rt_film_swing), not its painted rainbow
                     words[20] = kRtNoMap;
                     const NebulaFrameConstants* const bubble =
