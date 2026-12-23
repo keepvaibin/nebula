@@ -807,8 +807,11 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let slot = s.texture[0];
     let named = if slot & NO_TEXTURE == NO_TEXTURE { None } else { Some(*maps.get((slot & NO_TEXTURE) as usize)?) };
     // The art as the cook split it: a paint's picture keeps its painted reflection (art_split::split_under).
-    let under = cooked.filter(|c| art.split.under_read && c.made.surface.metalness == 0.0);
-    let under = under.and_then(|_| reflection_level(laid, m, art.split).and_then(|level| art_split::split_under(m, level).ok()));
+    let under = cooked.filter(|c| (art.split.under_read || art.split.sunk) && c.made.surface.metalness == 0.0);
+    let under = under.and_then(|_| {
+        let level = reflection_level(laid, m, art.split)?;
+        if art.split.sunk { Some(art_split::at_level(m, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
+    });
     let split = under.as_ref().unwrap_or(art.split);
     let cooks = Art { laid, m, split };
 
@@ -1091,7 +1094,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         .zip(&made)
         .zip(&ir.materials)
         .map(|((split, made), m)| match (split, made) {
-            (Some(x), Some((_, s))) if (x.under_read || x.ramp) && s.metalness == 0.0 => {
+            (Some(x), Some((_, s))) if (x.under_read || x.ramp || x.sunk) && s.metalness == 0.0 => {
                 let level = reflection_level(laid, m, &x);
                 Some(if let Some(level) = level { art_split::at_level(m, x, level) } else { x })
             }
@@ -1162,7 +1165,7 @@ impl Gathered {
             .map(|(i, m)| {
                 let split = art_split::split(m).ok()?;
                 let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
-                let level = if (split.under_read || split.ramp) && !metal { reflection_level(laid, m, &split) } else { None };
+                let level = if (split.under_read || split.ramp || split.sunk) && !metal { reflection_level(laid, m, &split) } else { None };
                 Some(if let Some(level) = level { art_split::at_level(m, split, level) } else { split })
             })
             .collect();

@@ -104,6 +104,27 @@ inline bool rt_program_ramp(const std::uint32_t* words, std::size_t count, std::
     return false;
 }
 
+// Whether a stage at or after the first that reads the map numbered `env` takes a half off the colour: the painted reflection gives it
+// back, and without it the paint is darker than it is (the cook's art_split.rs Split::sunk).
+inline bool rt_program_sunk(const std::uint32_t* words, std::size_t count, std::uint32_t env) {
+    if (words == nullptr || count < kRtProgramHeadWords || env > 7u) {
+        return false;
+    }
+    const std::uint32_t stages = std::min<std::uint32_t>(words[0] & 255u, kRtProgramStagesMost);
+    if (count < kRtProgramHeadWords + std::size_t{stages} * kRtProgramStageWords) {
+        return false;
+    }
+    bool read = false;
+    for (std::uint32_t i = 0; i < stages; ++i) {
+        const std::uint32_t* s = words + kRtProgramHeadWords + std::size_t{i} * kRtProgramStageWords;
+        read = read || (s[0] & 255u) == env;
+        if (read && (s[2] & 255u) <= 1u && (s[2] >> 8u & 15u) == 2u) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The program at `words` (`count` words: its head and stages, rt_measure.rs program) evaluated as the cook does with
 // the map numbered `env` at `env_value` (white 1, black 0), every other map the grey `texel` (mid grey unless given) and
 // each colour channel as the rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs
