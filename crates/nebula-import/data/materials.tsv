@@ -574,7 +574,7 @@ signature	only	substance	set	state	reason	seen on
 2969001ee8a719b7		painted-metal		verified		jumpbeamerroomplanet/yellowroad_v +22
 29907b90f0a9fdee		gold	f0=art	verified	its picture holds gems beside the metal: each keeps its own colour	peachmiddle/PeachCrownMat_v
 29abe3d3b4c4d56e		glow-card	emission=45	verified		quarterrollgravityroomarrow/boya_n_v
-29ac173cda0645e5		leaf		verified		cocotree/CocoTree_leaf_HideA_mat +2
+29ac173cda0645e5		leaf	rough=0.85	verified		cocotree/CocoTree_leaf_HideA_mat +2
 29b47bc1f1248937		painted-metal		verified		mogucchishooter/MogucchiShooterMet_Mat_v
 29bcf2079f5433b1		painted-metal		verified		kameckshiplv1/lambert36_v
 2a0b7118cc986f7f		felt		verified		astrodomebedroom/Carpet02Mat_v
@@ -1405,7 +1405,7 @@ signature	only	substance	set	state	reason	seen on
 60ff1c9379c6346b		painted-metal		verified		quarterrollgravityroomplanet/yellowsaku_v
 6109cfc2bbc8624a		skin-smooth		verified		pigpoppo/kuma
 610af5ff1d47a78d		earth		verified		honeyqueenplanet/soil08_v
-6147fcc34536f861		leaf		verified		coconuttreeleaf/CocoLeafMat_v +8
+6147fcc34536f861		leaf	rough=0.85	verified		coconuttreeleaf/CocoLeafMat_v +8
 6151fde58239cdc9		painted-metal		verified		minicannonfleetgalaxy/bodyparts_v
 6156f700f3fbcb6d		fur		verified		honeyqueenlow/FurHoneyQueenBody_v
 6177f973d0403062		rock		verified		spacedustwoodb/rock_v
@@ -1515,7 +1515,7 @@ signature	only	substance	set	state	reason	seen on
 68c367f607caa294		rubber		verified		cannonstormspaceshipplanet/cable_v
 68c367f607caa294	cannonstormspaceshipplanet/cable_v	rubber		verified	C-05: one side is painted darker than the four stops a gain may lift
 68d73cf16d1aef65		slime	thick=slime:1:0.15	verified		asteroidblockplanet/Marsh_v +1
-68d8e985641a0e64		leaf		verified		coconuttree/LeafMat_v
+68d8e985641a0e64		leaf	rough=0.85	verified		coconuttree/LeafMat_v
 68dbf3479b74d2cb		brick		verified		astrodomewell/jimen_v
 68ddb378d3d51ad0		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanetlow/BeanFace_low_v +2
 68ee1f7163a22231		painted-metal		verified		bigfannoleg/FanMat1_v +2
