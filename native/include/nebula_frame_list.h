@@ -306,7 +306,8 @@ enum NebulaParticleKind {
     NEBULA_PARTICLE_COORD_ROWS = 1u << 8,
     NEBULA_PARTICLE_COORD_PROJECTION = 2u << 8,
     NEBULA_PARTICLE_STRIPE_FIRST = 1u << 10, /* no particle of the stripe is before this one */
-    NEBULA_PARTICLE_STRIPE_LAST = 1u << 11   /* none is after the next one */
+    NEBULA_PARTICLE_STRIPE_LAST = 1u << 11,  /* none is after the next one */
+    NEBULA_PARTICLE_IN_AIR = 1u << 12        /* a bubble's particle clear of every water (the tracer: a sphere over a sea) */
 };
 
 typedef struct NebulaParticleShape {

@@ -32,6 +32,14 @@ PbrSurface mirror_surface(uint item, float4 material, float3 colour) {
     return rt_surface_at(m, mirror_lin(colour), material.r, material.g, none);
 }
 
+// What its faces show of the light on them, `item` as mirror_surface's.
+PbrLook mirror_look(uint item, PbrSurface made, float nv, float thickness, float bend) {
+    if (item == 0u) {
+        return pbr_look(made, nv, thickness, bend);
+    }
+    return rt_item_look(g_at.x + (item - 1u) * kItemBytes, made, nv, thickness, bend);
+}
+
 // How the surface turns within the pixel (pbr_lit_on): its normal against its neighbours' on the screen, the nearer of the two
 // each way, so a crease beside the pixel is none of its own. `n` the normal it is shaded by; `guides`, `normals` S.guide and
 // S.normal. Smooth normals against smooth normals: a pixel shaded by its flat face (its smooth normal turned from the eye)

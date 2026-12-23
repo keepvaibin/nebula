@@ -162,6 +162,20 @@ SeaHead sea_head(uint words) {
 // The slope variance wave set `cascade` no longer shows at mip `mip`.
 float sea_lost(SeaHead f, uint mip, uint cascade) { return asfloat(g_items.Load(f.words + kSeaLost + mip * 16u + cascade * 4u)); }
 
+// The whole slope variance of each wave set, all of it lost at the last mip.
+float3 sea_whole(uint words) { return asfloat(g_items.Load3(words + kSeaLost + 8u * 16u)); }
+
+// How wide the finest wave is that water the eye looks at is drawn by, over its distance: a kWaveLinesEach-th of the picture's height
+// (5 pixels at 1440 lines), a pixel at the least. What is shorter goes into the slope's variance, the mirror's and the glint's
+// roughness (Bruneton, Neyret and Holzschuch 2010: waves under a few pixels as a normal distribution, longer ones drawn). By two
+// pixels every pixel bent its look and turned its mirror its own way: Beach Bowl's shallows lay under a gold and white grain. As an
+// angle, so the water is as calm at every size of picture.
+static const float kWaveLinesEach = 288.0f;
+float sea_drawn_angle() { return max(abs(g_ray.x), 2.0f * abs(g_ray.w) / kWaveLinesEach); }
+// The slopes read by a quadratic B-spline (a texel's box over the bilinear tent, the box by two-point Gauss: four reads 1 / (2 sqrt 3) of a
+// texel off), not by straight lines between the texels alone, whose kinks a mirror and a bent look draw as a lattice of small squares.
+static bool g_sea_smooth = false;
+
 // The wave sets' slopes about `place`, seen by a footprint `width` units across and `stretch` times as long along
 // `look` (a unit vector, or 0), each set at its own height; `variance` the slope the footprint no longer shows (the roughness).
 float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, float width, float stretch, out float variance) {
@@ -178,7 +192,16 @@ float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, f
         const float lod = sea_lod(max(width, along / taps), tile);
         float2 s = float2(0.0f, 0.0f);
         [loop] for (float t = 0.0f; t < taps; t += 1.0f) {
-            s += sea_slope(g_sea_slopes, g_wrap, tile, c, place.at + way * (((t + 0.5f) / taps - 0.5f) * along), lod);
+            const float2 on = place.at + way * (((t + 0.5f) / taps - 0.5f) * along);
+            [branch] if (g_sea_smooth) {
+                const float fine = max(lod - 0.5f, 0.0f), off = 0.28867513f * texel * exp2(fine);
+                s += 0.25f * (sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(off, off), fine) +
+                              sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(-off, off), fine) +
+                              sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(off, -off), fine) +
+                              sea_slope(g_sea_slopes, g_wrap, tile, c, on - float2(off, off), fine));
+            } else {
+                s += sea_slope(g_sea_slopes, g_wrap, tile, c, on, lod);
+            }
         }
         sum += heights[c] * s / taps;
         const uint near_ = uint(lod);

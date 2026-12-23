@@ -1681,8 +1681,92 @@ void test_a_cell_shows_its_brightest() {
     }
 }
 
+// Row 69: a town's lit windows are one mesh (the Star Festival's, 312 metres across, its surface 0.004 of that squared). As an
+// area light one gathered ray in some thousands met one and brought its whole light, a yellow dot each time. Each window, or
+// a few beside one another on a wall, is a lamp where it stands, facing out, as strong as its surface.
+void test_a_towns_windows_are_lamps() {
+    using namespace galaxy::render::core;
+    std::vector<float> places;
+    std::vector<float> attributes;  // 24 bytes a corner: normal, colour, coordinate
+    std::vector<std::uint16_t> list;
+    // A window 100 x 150 at (x, 200, z) on a wall that faces `way` along z, its corners wound either way round.
+    const auto window = [&](float x, float z, float way, bool turned) {
+        const std::uint16_t first = static_cast<std::uint16_t>(places.size() / 3u);
+        for (unsigned k = 0; k < 4u; ++k) {
+            places.insert(places.end(), {x + (k == 1u || k == 2u ? 100.0f : 0.0f), 200.0f + (k >= 2u ? 150.0f : 0.0f), z});
+            attributes.insert(attributes.end(), {0.0f, 0.0f, way, 0.0f, 0.0f, 0.0f});
+        }
+        for (const unsigned k : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            list.push_back(static_cast<std::uint16_t>(first + k));
+        }
+        if (turned) {
+            std::swap(list[list.size() - 1u], list[list.size() - 2u]);
+            std::swap(list[list.size() - 4u], list[list.size() - 5u]);
+        }
+    };
+    const auto panes_of = [&](bool normals) {
+        return rt_glow_panes(reinterpret_cast<const std::byte*>(places.data()), normals ? reinterpret_cast<const std::byte*>(attributes.data()) : nullptr, 24u,
+                             static_cast<std::uint32_t>(places.size() / 3u), reinterpret_cast<const std::byte*>(list.data()),
+                             static_cast<std::uint32_t>(list.size()), 2u);
+    };
+    window(0.0f, 1000.0f, 1.0f, false);     // two beside one another on a front wall
+    window(150.0f, 1000.0f, 1.0f, true);
+    window(0.0f, 900.0f, -1.0f, false);     // the wall behind, a metre in
+    window(20000.0f, 1000.0f, 1.0f, false); // a house at the town's end
+    std::vector<RtGlowPane> panes = panes_of(true);
+    bool ok = panes.size() == 3u;
+    float surface = 0.0f;
+    for (const RtGlowPane& pane : panes) {
+        surface += pane.area;
+        const float side = pane.at[2] > 950.0f ? 1.0f : -1.0f;
+        ok = ok && std::fabs(pane.way[2] - side) < 1e-4f && !pane.both_sides && std::fabs(pane.at[1] - 275.0f) < 0.1f;
+    }
+    ok = ok && std::fabs(surface - 4.0f * 15000.0f) < 1.0f && std::fabs(panes[0].at[0] - 125.0f) < 0.1f && std::fabs(panes[0].radius - std::sqrt(125.0f * 125.0f + 75.0f * 75.0f)) < 0.1f;
+    expect(ok, "a town's windows: those beside one another on a wall one pane, the wall behind and the far house their own, all their surface, facing out");
+    panes = panes_of(false);
+    expect(panes.size() >= 3u && panes[0].both_sides, "windows whose vertices have no normals light both ways");
+    const float town_lo[3] = {0.0f, 0.0f, 0.0f}, town_hi[3] = {31196.0f, 5990.0f, 24776.0f}, sea_hi[3] = {13800.0f, 4800.0f, 10500.0f};
+    expect(glow_scattered(town_lo, town_hi, 0.004f * 31196.0f * 31196.0f) && !glow_scattered(town_lo, sea_hi, 1.4f * 13800.0f * 13800.0f) &&
+               !glow_scattered(town_lo, sea_hi, 0.06f * 13800.0f * 13800.0f) && !glow_scattered(town_lo, sea_hi, -1.0f),
+           "a town's windows are a scatter; a lava sea, a wide plate and a glow of unknown surface stay area lights");
+
+    // Each as a lamp: under a joint that turns it a quarter about y and doubles it, at 1000 cd/m2.
+    panes = panes_of(true);
+    const float rows[3][4] = {{0.0f, 0.0f, 2.0f, 50.0f}, {0.0f, 2.0f, 0.0f, 0.0f}, {-2.0f, 0.0f, 0.0f, 0.0f}};
+    RtLamp lamp;
+    ok = rt_place_pane(lamp, panes[0], rows, 1000.0f);
+    ok = ok && std::fabs(lamp.position[0] - 2050.0f) < 0.1f && std::fabs(lamp.position[1] - 550.0f) < 0.1f && std::fabs(lamp.position[2] + 250.0f) < 0.1f;
+    ok = ok && std::fabs(lamp.direction[0] - 1.0f) < 1e-4f && std::fabs(lamp.candela - 1000.0f * 12.0f) < 1.0f && std::fabs(lamp.radius - 2.0f * panes[0].radius) < 0.1f;
+    expect(ok, "a pane as a lamp: where its joint puts it, facing as it does, its luminance times its surface in square metres");
+    std::copy_n(std::array<float, 3>{1.0f, 1.0f, 1.0f}.data(), 3u, lamp.colour);
+    const float eye[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    RtEmitterList emitters;
+    ok = emitters.add_lamp(lamp, eye);
+    emitters.finish(100.0f);
+    ok = ok && emitters.emitters().size() == 1u && emitters.emitters()[0].kind == 1u && (emitters.emitters()[0].shape & 15u) == kRtShapeDisc;
+    expect(ok, "in the list it is a disc that lights the side it faces");
+    expect(!rt_place_pane(lamp, panes[0], rows, 0.0f), "a dark window is no lamp");
+
+    // More than a mesh's most: wider panes, none left out.
+    places.clear();
+    attributes.clear();
+    list.clear();
+    for (unsigned n = 0; n < 1600u; ++n) {
+        window(400.0f * static_cast<float>(n % 40u), 700.0f * static_cast<float>(n / 40u), 1.0f, n % 2u == 0u);
+    }
+    panes = panes_of(true);
+    surface = 0.0f;
+    for (const RtGlowPane& pane : panes) {
+        surface += pane.area;
+    }
+    expect(!panes.empty() && panes.size() <= kRtPanesMost && std::fabs(surface / (1600.0f * 15000.0f) - 1.0f) < 1e-3f, "1600 windows: no more panes than a mesh may have, all their surface in them");
+    list[0] = 65000u;
+    expect(panes_of(true).empty(), "a corner that names no vertex: none");
+}
+
 int main() {
     test_player_shadow();
+    test_a_towns_windows_are_lamps();
     test_a_cell_shows_its_brightest();
     test_each_light_once();
     test_a_faded_glow();

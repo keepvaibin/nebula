@@ -85,12 +85,12 @@ float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
         return rt_hit_emission(h, true);
     }
     const PbrSurface s = rt_hit_surface(h, true);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     const float3 sun_way = rt_sun_about(h.ns);
     const float turned = dot(h.ns, sun_way);
     const float3 v = rt_hit_facing(h) > 0.0f ? rt_hit_sun(h, false, float2(0.0f, 0.0f)) : none;
     const float3 sun = rt_sun_light() * v * rt_hit_sun_soft(h, sun_way);
-    const float3 d = rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, true, seed);  // shadowed: no lamp through the ground
+    const float3 d = rt_grid_light(h.at, h.ns, rt_hit_self(h), true, seed);  // shadowed: no lamp through the ground
     const float3 front = sun * max(turned, 0.0f) + d, behind = sun * max(-turned, 0.0f);
     const float3 white = float3(1.0f, 1.0f, 1.0f);
     albedo = pbr_gather(s, look, white, white, white, white, white, none) - s.emission;
