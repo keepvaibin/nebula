@@ -489,7 +489,9 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         const float sheet = falls || froth > 0.0f ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha * (falls ? 1.0f : froth)) : kRtLayerOwn;
         const float own_colour = second ? sheet : 1.0f;
         p.base = float4(rt_enc(glows ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
-        rt_count_sum(51u, second ? 1u : 0u);
+        [branch] if ((g_more.z & kRtPassCounts) != 0u) {
+            rt_count_sum(51u, second ? 1u : 0u);
+        }
     }
     return p;
 }
@@ -531,7 +533,9 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);
     p.material = float4(sqrt(sqrt(saturate(variance))), waves_own.x, float((class_ & 15u) | flags) / 255.0f, waves_own.y);
     p.base = float4(rt_enc(saturate(m.s.albedo)), 0.0f);  // the record's colour alone (rt_common.hlsli kRtLayerOwn)
-    rt_count_sum(51u, 1u);
+    [branch] if ((g_more.z & kRtPassCounts) != 0u) {
+        rt_count_sum(51u, 1u);
+    }
     return p;
 }
 #endif
