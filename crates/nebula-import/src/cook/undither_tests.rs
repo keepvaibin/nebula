@@ -223,6 +223,30 @@ fn a_repeat_has_no_seam_and_an_edge_knows_nothing_of_the_other() {
     assert!((0..SIDE).all(|y| (0..8).all(|x| a[y * SIDE + x] == b[y * SIDE + x])), "the left edge saw the right one");
 }
 
+#[test]
+fn brightness_alone_keeps_no_checker_in_its_alpha() {
+    // Four bits of brightness (tiles of 8 by 8) are their own alpha. The cook's filter takes a strong checker out of the colour alone
+    // (texture.rs remove_texel_checker), and the alpha's came back into the colour, which a block holds on one line with it: Z_RockA_00.
+    let mut data = Vec::new();
+    for tile in 0..SIDE * SIDE / 64 {
+        for i in (0..64).step_by(2) {
+            let four = |i: usize| {
+                let (x, y) = (tile % (SIDE / 8) * 8 + i % 8, tile / (SIDE / 8) * 8 + i / 8);
+                ((120.0 + 50.0 * (x as f32 * 0.15).sin() * (y as f32 * 0.11).cos() + stone(x, y) + if (x + y) % 2 == 0 { 12.0 } else { -12.0 }) / 17.0).round().clamp(0.0, 15.0) as u8
+            };
+            data.push(four(i) << 4 | four(i + 1));
+        }
+    }
+    let record = texture::cook(&Image { format: Format::I4, width: SIDE as u32, height: SIDE as u32, levels: 1, data: &data, palette: None }).unwrap();
+    let beat = |t: &[[u8; 4]], k: usize| -> f32 { t.iter().enumerate().map(|(i, t)| f32::from(t[k]) * if (i % SIDE + i / SIDE) % 2 == 0 { 1.0 } else { -1.0 }).sum::<f32>().abs() / t.len() as f32 };
+    let was = texture::record_level0(&record).unwrap().2;
+    assert!(beat(&was, 0) < 0.5 && beat(&was, 3) > 8.0, "the cook's own filter: colour {:.2}, alpha {:.2}", beat(&was, 0), beat(&was, 3));
+    let made = of(&record, [1, 1]).expect("four bits are dithered");
+    let packed = texture::record_level0(&made.record).unwrap().2;
+    assert!(made.picture.texels.iter().all(|t| t[3] == t[0]), "its alpha is its brightness");
+    assert!([0, 3].iter().all(|&k| beat(&packed, k) < 0.5), "packed: colour {:.2}, alpha {:.2}", beat(&packed, 0), beat(&packed, 3));
+}
+
 fn cooked(texels: &[[u8; 4]]) -> Vec<u8> {
     // RGB565, tiles of 4 by 4.
     let mut data = Vec::new();
@@ -338,7 +362,8 @@ fn the_games_pictures() {
                         let (w, h, was) = texture::record_level0(record).unwrap();
                         let (w, h) = (w as usize, h as usize);
                         let before = patterned(&was, w, h);
-                        let after = made.as_ref().map_or(before, |one| patterned(&one.picture.texels, w, h));
+                        // As it is stored, not as it was worked out: the blocks it is packed in brought one checker back (Z_RockA_00).
+                        let after = made.as_ref().map_or(before, |one| patterned(&texture::record_level0(&one.record).unwrap().2, w, h));
                         let can = step_of(Format::from_code(u32::from(record[texture::FORMAT_AT])).unwrap()).is_some();
                         told.lock().unwrap().1.insert(id, (format!("{} {} {w}x{h}{}", t.name, file.file_stem().unwrap().to_str().unwrap(), if can { "" } else { " as stored" }), before, after));
                     }

@@ -53,15 +53,21 @@ RefLit ref_line(PbrSurface s, PbrLook o, uint index, float3 at, float3 from, flo
     const float t = (2.0f * saturate(along / max(asfloat(g_drops.Load(piece + 28u)), 1e-9f)) - 1.0f) * asfloat(g_drops.Load(piece + 12u));
     const float3 place = float3(asfloat(g_drops.Load(piece)), asfloat(g_drops.Load(piece + 4u)), asfloat(g_drops.Load(piece + 8u))) +
                          float3(asfloat(g_drops.Load(piece + 16u)), asfloat(g_drops.Load(piece + 20u)), asfloat(g_drops.Load(piece + 24u))) * t;
-    const float3 to = place - at;
-    const float far2 = max(dot(to, to), 1e-6f), far_ = sqrt(far2), facing = dot(n, to) / far_, ends = saturate(1.0f - far2 * far2 / (reach * reach * reach * reach));
+    // The line is a body `thick` about it: where the face cuts it, it lights the face as if it lay on it, from the middle of what stands over the
+    // face, and fades with its last eighth (rt_strand.hlsli's rule for a thick line).
+    const float over = dot(n, place - at), top = over + thick;
+    const bool sunk = abs(over) < thick;
+    const float3 to = place - at + n * (sunk ? 0.5f * (thick - over) : 0.0f);
+    const float far2 = max(dot(place - at, place - at), 1e-6f), far_ = sqrt(far2), ends = saturate(1.0f - far2 * far2 / (reach * reach * reach * reach));
+    const float facing = (sunk ? min(4.0f * top, thick) : over) / far_, shown = sunk ? 0.5f * top / max(thick, 1e-3f) : 1.0f;
     const bool far_side = facing < 0.0f && rt_lum(o.behind) > 0.0f;
     if (!(reach > 0.0f) || !(ends > 0.0f) || (facing <= 0.0f && !far_side)) {
         return r;
     }
     const float3 start = far_side ? at - (from - at) : from;
     float open_;
-    const float4 body = float4(place.x, place.y, place.z, thick);
+    const float3 middle = at + to;
+    const float4 body = float4(middle.x, middle.y, middle.z, max(thick * shown, 1.0f));
     const float3 toward = rt_toward_light(body, start, u, open_);
     const float3 light = colour * (thick * thick / (far2 + thick * thick) * ends * ends * abs(facing) * float(count)) *
                          (open_ > 1.0f ? rt_through(start, toward, open_, slot, body) : float3(1.0f, 1.0f, 1.0f));
@@ -74,10 +80,10 @@ RefLit ref_line(PbrSurface s, PbrLook o, uint index, float3 at, float3 from, flo
     if (facing > 1e-3f) {
         const PbrSurface lit = pbr_lit_by(s, thick / far_);
         float3 v, l;
-        rt_in_frame(n, to_eye, to / far_, v, l);
+        rt_in_frame(n, to_eye, normalize(to), v, l);
         const PbrLook wide = pbr_look_lit(lit, o);
         r.mirrors = (pbr_light_mirror(lit, wide, v, l) * shade_lamp_share(met, s.roughness) + pbr_light_coat(lit, wide, v, l) * shade_lamp_share(met, s.coat_roughness)) *
-                    (light * (kPbrPi / facing));
+                    (light * (kPbrPi * shown / facing));
     }
     return r;
 }

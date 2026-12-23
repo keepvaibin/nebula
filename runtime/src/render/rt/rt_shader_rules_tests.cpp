@@ -337,9 +337,9 @@ bool the_air_lies_before_a_glow() {
     const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
     bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
     const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
-    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "1.0f / 2.2f) * air_through;") &&
-                     holds(branch, "float4(freed * through, 1.0f), float4(laid * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
-                     holds(branch, "float4(freed * air_through, 1.0f), float4(laid * air_through + haze, 0.0f)"),
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;") &&
+                     holds(branch, "float4(freed * through, 1.0f), float4((laid + brighter) * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
+                     holds(branch, "float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f)"),
                  "a glow's picture is dimmed by the air and takes the air's light");
     return ok;
 }
@@ -555,9 +555,39 @@ bool a_gold_collectible_shows_its_own_colour() {
     const std::string material = shader("rt_material.hlsli");
     bool ok = expect(holds(material, "static const float kRtGoldShareNits = 70.0f;") && holds(material, "return nits / kRtGoldShareNits * f0;"),
                      "a gold row's 0.5 (50 cd/m2 in the record) is seven tenths of the stage's white, in the gold's colour");
-    ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : m.s.emission / rt_white();") &&
+    ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);") &&
                      holds(material, "return f0.r > 2.0f * f0.b;"),
-                 "a gold metal takes it, every other record its cd/m2 over white");
+                 "a gold metal takes it, every other record its share of white (rt_glow_shown)");
+    return ok;
+}
+
+// How strongly a thing glows is one number (glow_face.rs): the record's emission, a share of the stage's white. A ray that meets a
+// lamp and the eye's pixel of it both take it through rt_glow_shown; the eye's, whose picture is the game's and stops at white, gets
+// what is over white on top. By the stage's cd/m2 the mirror of a window was twenty times white and the window itself white.
+bool a_glow_is_one_number_seen_and_mirrored() {
+    const std::string material = shader("rt_material.hlsli"), apply = shader("rt_apply.hlsl"), surface = shader("rt_surface.hlsl");
+    bool ok = expect(!material.empty() && !apply.empty() && !surface.empty(), "the shaders are read");
+    ok &= expect(holds(material, "static const float kGlowWhite = 100.0f, kGlowMost = 3.0f;") &&
+                     holds(material, "return nits / kGlowWhite * min(1.0f, most / max(bright, 1e-6f));") &&
+                     holds(material, "const float most = (item_flags & kRtItemBeing) != 0u ? 1.0f : kGlowMost"),
+                 "a record's 100 is the stage's white, at most three times it, a being's at most white");
+    std::ifstream cook_in(g_root + "/crates/nebula-import/src/cook/glow_face.rs", std::ios::binary);
+    std::ostringstream cook;
+    cook << cook_in.rdbuf();
+    ok &= expect(holds(cook.str(), "pub const WHITE_CD: f32 = 100.0;") && holds(cook.str(), "pub const SOURCE_MOST: f32 = 3.0;"),
+                 "the cook writes by the same white and the same most");
+    ok &= expect(!holds(material, "m.s.emission / rt_white()"), "no record's light is divided by the stage's cd/m2");
+    const std::string over = body(apply, "float glow_over(uint item)");
+    ok &= expect(holds(over, "rt_glow_shown(pbr_shared_exponent(g_items.Load((named & ~kRtRecordFlag) * 64u + 40u)), flags)"),
+                 "the eye's pixel reads the same word by the same rule");
+    ok &= expect(holds(apply, "brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);") &&
+                     holds(apply, "float4((laid + brighter) * air_through + haze, 0.0f)"),
+                 "a lamp's picture gets what its light is over white, by the display's curve");
+    ok &= expect(holds(surface, "const float shines = lava || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));"),
+                 "whether a surface shows itself is its material's, one answer for all its pixels");
+    ok &= expect(holds(shader("rt_shade.hlsli"), "return h.emission * rt_hot_seen(h);") &&
+                     holds(body(shader("rt_shade.hlsli"), "float rt_hot_seen(RtHit h)"), "max(1.0f / (most * most * kRtEmissionMost), 1.0f)"),
+                 "a sun is no darker in a mirror than the picture the eye sees; what it gives stays its glow's");
     return ok;
 }
 
@@ -600,12 +630,15 @@ bool a_painted_light_shows_itself() {
                  "one that shows itself is emissive (a coated painted one gloss under its coat); a de-baked one is lit");
     const std::string pixel = body(surface, "SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, bool second)");
     ok &= expect(holds(pixel, "w3 = RT_WIDE(g_items, at + 48u)"), "w3 is item words 12 to 15");
-    ok &= expect(holds(pixel, "const bool shows_itself = !lava && rt_shows_itself(class_, shines, w3.w, w0.y);"),
+    ok &= expect(holds(pixel, "const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));"),
                  "the surface pass asks it of item word 15 and the item's flags (word 1), of all but lava, whose light is its own picture");
-    ok &= expect(holds(pixel, "const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;") &&
-                     holds(pixel, "class_ = rt_surface_class(class_, shows_itself, shine);") &&
+    ok &= expect(holds(pixel, "const bool sky = (w0.y & kItemSky) != 0u;") &&
+                     holds(pixel, "const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&
+                     holds(pixel, "class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);") &&
                      holds(pixel, "(shows_itself ? kSurfaceEmissive : 0u)"),
                  "its class and its emissive flag follow it; the dome takes no coat");
+    ok &= expect(holds(pixel, "const bool star = !sky && !second && rt_star(at);") && holds(pixel, "rough = star ? kRtStarCoat : rough;"),
+                 "a star's body shows itself in every stage's light, under a clear coat (the Grand Star was brown at Gateway)");
     ok &= expect(holds(reference, "const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;"),
                  "the reference reads the same word");
     // A twin of the two functions over the cases the title, a de-baked wall, a lamp and a coated toy give.
@@ -2666,6 +2699,7 @@ int main(int argc, char** argv) {
     ok &= a_gem_takes_the_light_about_it();
     ok &= a_black_hole_leaves_near_solids_in_place();
     ok &= a_painted_light_shows_itself();
+    ok &= a_glow_is_one_number_seen_and_mirrored();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
     ok &= transmit_tells_its_pixels_apart_first();

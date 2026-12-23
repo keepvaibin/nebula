@@ -1156,18 +1156,12 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("live neon {model} {material}: its light {:?}", lit.get(&format!("{model}/{material}"))));
         }
     }
-    let (brass, glows) = (in_family(&families, &LIVE_BRASS), in_family(&families, &LIVE_GLOWS));
-    assert_eq!((brass.len(), glows.len()), (LIVE_BRASS.len(), LIVE_GLOWS.len()), "each live brass and glow a material of the game");
+    let brass = in_family(&families, &LIVE_BRASS);
+    assert_eq!(brass.len(), LIVE_BRASS.len(), "each live brass a material of the game");
     for &(model, material) in &brass {
         let row = review.merged(model, material);
         if !row.as_ref().is_some_and(|r| r.class == Some(Class::Gloss) && r.metal == Some(1.0) && r.roughness == Some(LIVE_BRASS_ROUGHNESS)) {
             faults.push(format!("live brass {model} {material}: {:?}", row.map(|r| (r.class, r.metal, r.roughness))));
-        }
-    }
-    for &(model, material) in &glows {
-        let row = review.merged(model, material);
-        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Emissive) && r.metal.is_none() && r.emission.is_none()) {
-            faults.push(format!("live glow {model} {material}: {:?}", row.map(|r| (r.class, r.metal, r.emission))));
         }
     }
     let panes = in_family(&families, &LIVE_PANES);
@@ -1668,13 +1662,9 @@ fn unlit_insides_show_their_art() {
             faults.push(format!("lit paint {model} {material}: not lit paint that keeps its program ({:?})", row.map(|r| (r.class, r.metal_kind))));
         }
     }
-    // A live glow (LIVE_GLOWS, by name only) keeps its program as an emissive: its colour is its live vertex colour,
-    // which no cooked base holds (RTAAA-043).
-    let live_glows = in_family(&families, &LIVE_GLOWS);
     for (model, material) in families.keys() {
         let Some(row) = review.merged(model, material) else { continue };
-        let glow = live_glows.contains(&(model.as_str(), material.as_str())) && row.class == Some(Class::Emissive);
-        if row.keep_program && !glow && !matches!(row.class, Some(Class::Gloss | Class::Dielectric | Class::Painted)) {
+        if row.keep_program && !matches!(row.class, Some(Class::Gloss | Class::Dielectric | Class::Painted)) {
             faults.push(format!("{model} {material}: kind program on a {:?} (a clear or metal class has no program to keep)", row.class));
         }
     }
@@ -1737,7 +1727,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
     let program_coats: BTreeMap<(&str, &str), f32> =
         PROGRAM_COATS.iter().flat_map(|&(pm, pn, r)| in_family(&families, &[(pm, pn)]).into_iter().map(move |k| (k, r))).collect();
     let atlas_paint = in_family(&families, &ATLAS_PAINT);
-    let (live_brass, live_glows) = (in_family(&families, &LIVE_BRASS), in_family(&families, &LIVE_GLOWS));
+    let live_brass = in_family(&families, &LIVE_BRASS);
     let backed = in_family(&families, &BACKED_WINDOWS);
     let globes = in_family(&families, &WATER_GLOBES);
     let live_panes = in_family(&families, &LIVE_PANES);
@@ -1853,9 +1843,6 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         // that drew them black.
         if live_brass.contains(&key) && (class != "gloss" || number(4) != 1.0 || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
             faults.push(format!("{pair}: live brass cooked {class} metal {} hidden {} rule {:?}", c[4], c[13], c[24]));
-        }
-        if live_glows.contains(&key) && (class != "emissive" || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {
-            faults.push(format!("{pair}: a live glow cooked {class} hidden {} rule {:?}", c[13], c[24]));
         }
         // Lit paint cooks dielectric, drawn, its live program kept: a Gearmo's colour is its own C0 (RTAAA-046).
         if lit_paint.contains(&key) && (class != "dielectric" || c[13] == "1" || c[24] != rt_measure::PROGRAM_KEPT) {

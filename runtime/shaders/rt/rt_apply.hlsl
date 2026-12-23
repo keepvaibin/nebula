@@ -306,6 +306,16 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     return sent;
 }
 
+// How far a lamp's face is over white (its record's emission: rt_material.hlsli rt_glow_shown); 1 for every other thing.
+float glow_over(uint item) {
+    const uint at = g_at.x + (max(item, 1u) - 1u) * kItemBytes, named = g_items.Load(at + 72u), flags = g_items.Load(at + 4u);
+    if (item == 0u || (named & kRtRecordFlag) == 0u || (flags & (kRtItemHot | kItemSky)) != 0u) {
+        return 1.0f;
+    }
+    const float3 shown = rt_glow_shown(pbr_shared_exponent(g_items.Load((named & ~kRtRecordFlag) * 64u + 40u)), flags);
+    return max(max(shown.r, max(shown.g, shown.b)), 1.0f);
+}
+
 // The sun gathered and spread by the waves over a place under water (rt_common.hlsli caustic_there), its mean 1: read at the pixel in every
 // frame, so it takes no filter. In the sun's visibility (rt_sun.hlsl g_sun_even) its running lines were averaged with where they had
 // been, blurred as a shadow's edge is, and cut at 1: Beach Bowl's and Bonefin's beds lay in an even, dim light.
@@ -388,6 +398,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 glow_at = place_at(pixel.xy);
         const float4 fog = hot_item != 0u ? rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         const float3 freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;
+        // The game's picture of a lamp stops at the display's white; what its own light is over that (one number with its mirror image
+        // and the light it gives) comes on top by the display's curve, so a bulb is brighter than a white wall and keeps its hue.
+        const float over = glow_over(hot_item);
+        float3 brighter = float3(0.0f, 0.0f, 0.0f);
+        [branch] if (over > 1.0f) {
+            const float3 own = own_light(pixel.xy, hot_item, g_item_map.Load(pixel).y);
+            brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);
+        }
         // Under water it comes to the eye through the water as every surface does (rt_eye_medium): its colour by what the
         // water lets through, and the water's light added.
         if (rt_eye_under()) {
@@ -399,7 +417,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
             const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue);
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
-            apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + laid * through, 0.0f));
+            apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + (laid + brighter) * through, 0.0f));
         } else {
             // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
             // through, its own light added, exact for a glow as bright as white. Without it a far glow stood out of the
@@ -414,11 +432,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
                 // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
                 const float4 coat = g_mirror.Load(pixel);
-                const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
-                const float3 through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * air_through;
-                apply_put(id.xy, float4(freed * through, 1.0f), float4(laid * through + rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
+                const bool star = hot_item != 0u && rt_star(g_at.x + (hot_item - 1u) * kItemBytes);
+                const float shine = star ? kRtStarShine : hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
+                const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;
+                apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
             } else {
-                apply_put(id.xy, float4(freed * air_through, 1.0f), float4(laid * air_through + haze, 0.0f));
+                apply_put(id.xy, float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f));
             }
         }
         return;

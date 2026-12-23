@@ -785,6 +785,9 @@ pub struct Overrides {
     /// How many times that picture's light and dark is taken about its mean (`art=warp:4`): a bending map is faint.
     /// Below none (`art=warp:-2`) the two are turned over.
     pub warp_contrast: Option<f32>,
+    /// Its own picture is the surface's grain (`art=grain`, `art=grain:2` at twice the contrast): a saucer's brushed lines,
+    /// read through a coordinate the record cannot move and so left out of it as a flat colour.
+    pub art_grain: bool,
     /// Its layers are one picture standing still (`art=still`, finished.rs plan): bricks and the arrows over them.
     pub art_still: bool,
     /// The painted reflection's own mask says where the surface is wet.
@@ -844,6 +847,11 @@ impl Overrides {
                     // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
                     Ok(v) if (0.2..=8.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
                     _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8, either way")),
+                },
+                "art" if value == "grain" => out.art_grain = true,
+                "art" if value.starts_with("grain:") => match value[6..].parse::<f32>() {
+                    Ok(v) if (0.2..=8.0).contains(&v) => (out.art_grain, out.warp_contrast) = (true, Some(v)),
+                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
                 "open" if !value.is_empty() => out.open = Some(value.to_string()),

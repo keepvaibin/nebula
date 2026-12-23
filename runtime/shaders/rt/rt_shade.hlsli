@@ -1317,9 +1317,25 @@ static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
 float3 rt_sea_given(float3 emission, float far_) {
     return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
 }
+// What a looking ray sees of a hot body whose glow lies under white (a sun of 12 cd/m2, so that it does not flood its stage): the art
+// whole, as the eye sees the game's picture of it. By its glow alone Bowser's sun was a dark ball in a mirror. Lava with a picture of
+// its own shows that one (lava_look), whatever its glow.
+float rt_hot_seen(RtHit h) {
+    float seen = 1.0f;
+    [branch] if ((h.item_flags & kRtItemHot) != 0u) {
+        const uint at = g_at.x + h.item * kItemBytes, named = g_items.Load(at + 72u);
+        const uint height = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 60u) : 0u;
+        if ((height & kPbrNoHeight) != kPbrNoHeight || !thick_is_lava(height)) {
+            const float3 root = rt_bytes3(g_items.Load(at + 56u));
+            const float most = max(root.r, max(root.g, root.b));
+            seen = most > 0.0f ? max(1.0f / (most * most * kRtEmissionMost), 1.0f) : 1.0f;
+        }
+    }
+    return seen;
+}
 float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
-        return h.emission;
+        return h.emission * rt_hot_seen(h);
     }
     if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
         return float3(0.0f, 0.0f, 0.0f);
@@ -1629,15 +1645,21 @@ float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, Sh
         if (!(lit.share > 0.0f)) {
             continue;
         }
-        rt_in_frame(n, v, seen.foot, eye, foot);
-        rt_in_frame(n, v, seen.way, eye, way);
-        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
-        const uint pieces = rt_arc_pieces(across);
-        [loop] for (uint j = 0u; j < pieces; ++j) {
-            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
-            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
-            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
-            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        [loop] for (uint cut = 0u; cut < 2u; ++cut) {
+            const RtSeen part = rt_segment_piece(seen, n, r, cut);
+            if (!(part.half_ > 0.0f)) {
+                continue;
+            }
+            rt_in_frame(n, v, part.foot, eye, foot);
+            rt_in_frame(n, v, part.way, eye, way);
+            const float p = max(length(foot), 0.03f * r), x0 = atan2(part.s - part.half_, p), across = atan2(part.s + part.half_, p) - x0;
+            const uint pieces = rt_arc_pieces(across);
+            [loop] for (uint j = 0u; j < pieces; ++j) {
+                const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+                const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+                const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+                sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+            }
         }
     }
     return sum;
@@ -1672,6 +1694,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         float3 to = place.xyz - at, light, glint;
         uint slot;
         [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            const float thick = place.w;
             light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
             to = place.xyz - at;
             if (!(rt_lum(light) > 0.0f)) {
@@ -1681,7 +1704,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
             const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
             const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
             light = colour.rgb;
-            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, thick * thick, line_reach * line_reach);
         }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
