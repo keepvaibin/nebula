@@ -71,30 +71,86 @@ inline IceWay ice_way(float3 view, float3 normal) {
     w.dir = normalize(slant * -over - normal * w.down);
     return w;
 }
-static const float kIceShade = 0.45f;  // of the sun, in the ice under a shadow: it comes in from beside it
+static const float kIceShade = 0.25f;  // of the sun, in the ice under a shadow: it comes in from beside it
 // The light in ice under its skin: the sun by what reaches it there, softly about the face, and the sky.
 inline float3 ice_light(float3 seen, float3 sun, float3 sky, float toward) {
     return sun * (float3(kIceShade, kIceShade, kIceShade) + seen * (1.0f - kIceShade)) * (0.5f + 0.5f * saturate(toward)) + sky;
 }
 
-// ---- The game's pictures in it. A level is a picture's light between its row's darkest and lightest, 0 to 1.
+// ---- The game's pictures in it, each surface by its own registers (pbr_pack.rs ice_register).
 static const float kIceFacetSkin = 0.415f;  // repeats of the facets a repeat of the mesh's coordinate: at the skin (FaceMat's matrix)
 static const float kIceFacetDeep = -0.21f;  // and deeper in it (BackFaceMat's)
 static const float kIceDeep = 45.0f;        // units under the skin at which the deeper facets lie
 static const float kIceUnder = 12.0f;       // and the streaks of frosted ice
-static const float kIceTilt = 0.22f;        // how far a facet leans over the whole span of its level
+static const float kIceTilt = 0.19f;        // how far a facet leans: 11 degrees
 static const float kIceStreakRise = 1.6f;   // units a streak stands up, and the most it may lean
 static const float kIceStreakLean = 0.12f;
-static const float3 kIceMilk = float3(0.66f, 0.84f, 0.94f);        // the light its facets scatter: white with the ice's own blue
-static const float3 kIceStreakDark = float3(0.24f, 0.42f, 0.44f);  // frosted ice between its streaks and on them: the game's pale
-static const float3 kIceStreakLight = float3(0.80f, 0.91f, 0.91f); // white-green (its constant 202 253 254)
-static const float3 kIceWallDark = float3(0.10f, 0.27f, 0.42f);    // the far wall of a slab, facet by facet
-static const float3 kIceWallLight = float3(0.58f, 0.80f, 0.92f);
+static const float kIceFacetTexels = 10.0f; // a facet's width in its picture
+static const float kIceMean = 0.433f;       // the picture's mean light
+static const float kIceDeepShare = 0.6f;    // of the deeper facets' light, over the skin's
+static const float kIceOver = 0.25f;        // the light behind it over which the game adds a facet's, encoded
+static const float kIceCrack = 0.25f;       // the most a facet with air behind it turns back whole
+static const float kIceMirrorLean = 0.25f;  // of a facet's lean, for its mirror: 3 degrees, so what is mirrored is still known
+static const float kIceMirrorShown = 0.2f;  // what a slab mirrors beside its Fresnel share: its picture's second face
 
-// The lean of a facet of this level: both coordinates by the one level, as the game's bend matrix has it. `u`, `v` the ways of the
-// mesh's coordinate over the face, unit.
-inline float3 ice_facet(float3 normal, float3 u, float3 v, float level) {
-    return normalize(normal + (u + v) * (0.7071f * kIceTilt * (level - 0.45f)));
+// How open ice is to the sky about what stands on it (rt_clear.hlsl): what a thing `far_` along a ray takes of the ray's share, all
+// of it at its foot and nothing at the reach.
+static const float kIceOpenReach = 300.0f;  // units
+static const uint kIceOpenRays = 8u;
+inline float ice_taken(float far_) {
+    const float left = saturate(1.0f - far_ / kIceOpenReach);
+    return left * left;
+}
+// Of the look through it, what is left there: the light it sees by came in beside the foot too.
+inline float ice_through_open(float open_) {
+    return 0.4f + 0.6f * open_;
+}
+
+// The game reads its facets' light in a second picture of them (IceRingRefLight), at a place the first (IceCrystal) moves by its
+// own level: `level` the first's there; the way to the read, in repeats.
+inline float ice_bend(uint word, float level) {
+    return 4.0f * (float((word >> 20u) & 31u) / 31.0f) * (level - 0.5f);
+}
+// The light its far wall adds everywhere, encoded.
+inline float ice_even(uint word) {
+    return float((word >> 25u) & 31u) / 31.0f;
+}
+// The second picture is the first, darkened: 0.877 of it less 0.235, within 0.006 in the mean over its 128 x 128 texels.
+inline float ice_ring(float level) {
+    return saturate(0.877f * level - 0.235f);
+}
+inline float ice_opened(float shown) {
+    return shown <= 0.04045f ? shown / 12.92f : pow((shown + 0.055f) / 1.055f, 2.4f);
+}
+// The light in the ice's facets as a surface's colour (linear), that our own light then lights: the game adds `own` (its register,
+// halved, encoded) twice times the picture over what is behind.
+inline float3 ice_glow(float3 own, float picture, float even_) {
+    const float3 added = own * (2.0f * picture) + float3(even_, even_, even_);
+    const float none = ice_opened(kIceOver);
+    return float3(min(ice_opened(added.x + kIceOver) - none, 0.9f), min(ice_opened(added.y + kIceOver) - none, 0.9f),
+                  min(ice_opened(added.z + kIceOver) - none, 0.9f));
+}
+// Frosted ice: its register where its painted sky is black, white where it is light. `level` its streaks' picture, 0 to 1: most
+// of it is light, dark in its scratches.
+inline float3 ice_frost(float3 own, float level) {
+    const float white = 0.95f * sqrt(saturate(level));
+    return float3(ice_opened(lerp(own.x, 0.98f, white)), ice_opened(lerp(own.y, 0.98f, white)), ice_opened(lerp(own.z, 0.98f, white)));
+}
+// How much of its facets a look still tells apart whose footprint on their picture is `texels` wide.
+inline float ice_told(float texels) {
+    return saturate(1.5f - texels * 2.0f / kIceFacetTexels);
+}
+// The lean of a facet of this level: one way for one level, so a facet is one plane, and its neighbours lean other ways. `u`, `v`
+// the ways of the mesh's coordinate over the face, unit.
+inline float3 ice_facet(float3 normal, float3 u, float3 v, float level, float told) {
+    const float turn = level * 23.0f;
+    return normalize(normal + (u * cos(turn) + v * sin(turn)) * (kIceTilt * told));
+}
+static const float kIceFaceted = 0.5f;      // in the skin's word for the clear pass: it has facets; over it, what they turn back
+// The share a facet turns back beyond its Fresnel's: a crack with air behind it, where the picture is light.
+inline float ice_crack(float picture) {
+    const float light = saturate((picture - 0.2f) * 5.0f);
+    return kIceCrack * light * light * (3.0f - 2.0f * light);
 }
 // The skin over streaks: `rise` how fast the level grows over the face, a unit.
 inline float3 ice_streaked(float3 normal, float3 rise) {
@@ -102,12 +158,8 @@ inline float3 ice_streaked(float3 normal, float3 rise) {
     const float much = sqrt(dot(lean, lean));
     return normalize(normal - lean * (min(much, kIceStreakLean) / max(much, 1e-6f)));
 }
-// The share of a look the milky light in the facets takes: at the skin and deeper in, by their levels.
-inline float ice_milk(float skin, float deep) {
-    return 1.0f - (1.0f - 0.34f * skin * skin) * (1.0f - 0.62f * deep * deep);
-}
 inline float ice_skin_rough(float level) {
-    return 0.05f + 0.05f * level;
+    return 0.04f + 0.05f * level;
 }
 
 #endif

@@ -66,7 +66,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     // An item the frame's table does not hold is refused, never read as another's (counter 31 counts what names nothing).
     named = named && in_viewport(centre) && item < table_items() && item_has_mesh(item);
     if (g_pass.x == 0u) {
-        rt_count(named ? 30u : 31u);  // a drawn pixel the tracer names, and one it does not
+        // The scene's pixels the tracer names (30) and all others (31); of those the sky's, a dome's or where nothing is drawn (36),
+        // and a thing drawn in the depth that no item names (37).
+        const bool sky = named ? (g_items.Load(g_at.x + item * kItemBytes + 4u) & kItemSky) != 0u : rt_far(g_depth, g_depth_map.Load(int3(id.xy, 0)));
+        // Each counter by a sum of its own: one count for both of a pair puts a wave's pixels all in its first lane's counter.
+        rt_count_sum(30u, named && !sky ? 1u : 0u);
+        rt_count_sum(31u, named && !sky ? 0u : 1u);
+        rt_count_sum(36u, sky ? 1u : 0u);
+        rt_count_sum(37u, named || sky ? 0u : 1u);
     }
     uint2 word = named ? uint2(item + 1u, primitive) : uint2(0u, kItemNoTriangle);
     [branch] if (g_pass.x == 1u && g_pass.y == 1u && in_viewport(centre)) {
