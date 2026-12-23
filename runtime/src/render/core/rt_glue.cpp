@@ -5192,9 +5192,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
-                    words[18] = kRtRecordFlag | rt_->frame_records.add(*record);  // its place, set after the items
-                    words[11] = core::rt_look_of_record(words[11], *record);
-                    words[12] = core::rt_gem_colour(words[11], words[12], words[15], *record);
+                    pbr::SurfaceRecord shown = *record;
+                    words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
+                    if (!second && core::rt_gem_stone(words[11], words[15], shown)) {
+                        // Painted under a clear coat (rt_surface.hlsl rt_surface_class): its own colour shining, and the
+                        // coat's sharp mirror over it (shine 1: word 23 bits 16-23).
+                        words[11] = (words[11] & ~255u) | core::kRtmtPainted;
+                        words[23] = (words[23] & ~(255u << 16u)) | 17u << 16u;
+                    }
+                    words[18] = kRtRecordFlag | rt_->frame_records.add(shown);  // its place, set after the items
+                    words[11] = core::rt_look_of_record(words[11], shown);
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
