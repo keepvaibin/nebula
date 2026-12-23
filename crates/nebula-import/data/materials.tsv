@@ -1538,7 +1538,7 @@ signature	only	substance	set	state	reason	seen on
 6b9fa68db79db9ad		cotton		verified		stringspiderstring/lambert2_v
 6bb2a5e30a8989cb		tile		verified		choconveyorplanetc/kisya_v +1
 6bb4e0b00d4d6ca6		painted-metal		verified		astrodomemachine/FloorMat3_v
-6bca35c51af69af0		fruit-skin		verified		kinokooneup/KinokoMat_v +1
+6bca35c51af69af0		luma	emission=20	verified	the 1-Up: the game lights it from the camera, so it is bright wherever it is; inside its crystal in a dark room it read as a dim shape (row 647)	kinokooneup/KinokoMat_v +1
 6be2d32f5b03c352		plastic		verified		ptimerswitch/switch02_On:t2:lambert7
 6c0b7140a721f389		cotton		verified		astrobasecenterb/cartain2_v +1
 6c135490734fae92		wood		verified		diskgardenplanet/WoodMat_v
