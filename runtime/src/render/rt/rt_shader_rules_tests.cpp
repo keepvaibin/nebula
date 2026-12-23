@@ -2622,7 +2622,7 @@ bool the_hot_passes_ask_for_less() {
     // they lay on its own surface (rt_reuse_tests.cpp has the light it gives). Planted: drawn evenly; from 256 places alone; drawn before the group is done.
     const auto weighed = [](const std::string& text) {
         const std::string pass = body(text, "void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {");
-        const std::size_t sorted = pass.find("group_lamps(flat, first, across, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
+        const std::size_t sorted = pass.find("group_lamps(flat, first, across, crowded ? run.y : 0u, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
         return sorted != std::string::npos && in_step != std::string::npos && drawn != std::string::npos && in_step < drawn && holds(text, "InterlockedOr(s_reach[k >> 5u], 1u << (k & 31u));") &&
                holds(text, "const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);") &&
                text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, ") &&
@@ -2631,7 +2631,7 @@ bool the_hot_passes_ask_for_less() {
     };
     ok &= expect(weighed(lights) && !weighed(changed(lights, "stands_[picks] = float(before - taken) * step_ / w;", "stands_[picks] = 1.0f;")) &&
                      !weighed(changed(lights, "lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, g_more.y, kSampleLightTry).x")) &&
-                     !weighed(changed(lights, "        group_lamps(flat, first, across, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run);\n    }")),
+                     !weighed(changed(lights, "        group_lamps(flat, first, across, crowded ? run.y : 0u, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, crowded ? run.y : 0u, run);\n    }")),
                  "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
     // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
     for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {

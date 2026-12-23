@@ -1710,8 +1710,9 @@ float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, Sh
     rt_in_frame(n, v, n, eye, foot);
     const float3 up = float3(0.0f, 0.0f, 1.0f);
     const float r = sqrt(r2);
-    [loop] for (uint k = 0u; k < count; ++k) {
-        const RtSeen seen = rt_segment_seen(first + k, at);
+    RtStrandWalk walk = rt_strand_walk(first, count, n * (2.0f * dot(n, v)) - v, 2.0f * m.rough * m.rough, kRtStrandFine);
+    [loop] while (walk.piece < count) {
+        const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
         const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
         if (!(lit.share > 0.0f)) {
             continue;
