@@ -1877,6 +1877,52 @@ static const uint kLookShellsMost = 4u;
 // The same walk of the blended instances finds the leg's nearest water face where `water_wanted` (rt_water_nearest's,
 // from `water_from`: the leg's water, read once its shells are), so a leg walks them once: walked once for the shells
 // and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's M6 at 2560x1440, 42 in one walk.
+// The nearest bubble along a ray that only looks (a ray bent into water, or out of a glass), between `from_t` and `to_t`: a sphere drawn
+// anew from an effect's particle, or a body of air's mesh, blended, which the solid walk never meets. A bubble is glass no raster word
+// names, or glass of air's index (rt_walk.h rt_items_hold_bubbles); a frame with none (kRtHasBubbles) sends no ray.
+bool rt_item_is_bubble(uint at) {
+    const uint over_one = g_items.Load(at + 60u) >> 12u & 255u;
+    const uint look = g_items.Load(at + 44u);
+    const bool film = over_one == 33u && (look >> 16u & 255u) < 8u;  // a soap film's (itembubble): smoother than a fall (rt_clear_fall)
+    return (look & 255u) == kClassGlass && ((g_items.Load(at + 4u) & kItemRinged) != 0u || (over_one >= 1u && over_one <= 5u) || film);
+}
+bool rt_nearest_bubble(float3 origin, float3 dir, float from_t, float to_t, out uint item, out uint triangle_, out float2 where_, out float t) {
+    item = 0u;
+    triangle_ = 0u;
+    where_ = float2(0.0f, 0.0f);
+    t = to_t;
+    if ((g_more.z & kRtHasBubbles) == 0u) {
+        return false;
+    }
+    if (!(to_t > from_t)) {
+        return false;
+    }
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = dir;
+    ray.TMin = from_t;
+    ray.TMax = to_t;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    bool met = false;
+    uint instance = 0u, primitive = 0u;
+    while (query.Proceed()) {
+        const uint candidate = rt_hit_item(query.CandidateInstanceID());
+        if (query.CandidateTriangleRayT() < t && rt_item_is_bubble(g_at.x + candidate * kItemBytes)) {
+            t = query.CandidateTriangleRayT();
+            item = candidate;
+            instance = query.CandidateInstanceIndex();
+            primitive = query.CandidatePrimitiveIndex();
+            where_ = query.CandidateTriangleBarycentrics();
+            met = true;
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    if (met) {
+        triangle_ = rt_hit_triangle(instance, primitive);
+    }
+    return met;
+}
 struct RtShellsMet {
     uint n;
     uint item[kLookShellsMost];
