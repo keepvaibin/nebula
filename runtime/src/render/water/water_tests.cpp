@@ -3635,7 +3635,10 @@ void test_sea_layers() {
     };
     std::string by_the_pixel = surface;
     by_the_pixel.replace(by_the_pixel.find("-place.z*sea_drawn_angle()"), 26u, "-place.z*abs(g_ray.x)");
-    check(1440.0f / lines >= 4.0f && 1440.0f / lines <= 8.0f && fine_enough(surface) &&
+    // Finer than two and a half pixels the shallows are grain, by five the sea is glass (the owner's two verdicts of 12-22).
+    const float steeper = shader_constant(sea, "kWavesShown")[0];
+    check(1440.0f / lines >= 2.5f && 1440.0f / lines <= 4.0f && steeper >= 1.0f && steeper <= 1.5f &&
+              squash(function_body(sea, "float2 sea_slopes_seen(")).find("sum+=(g_sea_smooth?kWavesShown:1.0f)*heights[c]*s/taps;") != std::string::npos && fine_enough(surface) &&
               squash(function_body(sea, "float sea_drawn_angle(")).find("returnmax(abs(g_ray.x),2.0f*abs(g_ray.w)/kWaveLinesEach);") != std::string::npos,
           "the sea seen: no wave of a pixel or two is drawn one by one");
     check(!fine_enough(by_the_pixel), "the sea seen: planted: waves as fine as the pixel are refused");

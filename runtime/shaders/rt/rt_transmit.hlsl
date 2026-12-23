@@ -328,7 +328,7 @@ float3 water_sun(float3 up) {
 // kCausticShown of the lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
 static const float kCausticShore = 40.0f, kCausticPeak = 4.0f;
 static const float kCausticDrawn = 1.2f;
-static const float kCausticShown = 0.6f;
+static const float kCausticShown = 0.75f;
 float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, float drawn) {
     const float fade = kCausticShown * exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
     if (!(fade > 1e-3f)) {
@@ -731,7 +731,7 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
 // The face water bends the view of its bed by. A look bent by a slope is thrown over the bed by gain x depth x slope; where waves throw it
 // farther than they are long, the map from the surface to the bed folds over itself and what lies there is seen in shards (a stone's
 // outline under Sea Slide's shore, fish torn into rings). So the waves shorter than twice that throw are left out, as the light on the bed
-// leaves them out (sea_curvature's `thrown`), with the look's own gain: d/d(slope) of the bent look's place on the bed over the depth,
+// leaves them out (sea_curvature's `thrown`; kWavesShown over the twice still leaves half as long again as the throw), with the look's own gain: d/d(slope) of the bent look's place on the bed over the depth,
 // (1 - cos a / (ior cos t)) / cos2 t by Snell's law: 0.25 straight down, 2.3 at a low look. In the shallows the pixel's own face serves.
 static const float kBendThrown = 2.0f;
 float3 water_bend_face(int2 px, uint at, RtSurface s, float3 look, float3 n, float ior) {

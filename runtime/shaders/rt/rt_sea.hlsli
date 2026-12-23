@@ -166,11 +166,13 @@ float sea_lost(SeaHead f, uint mip, uint cascade) { return asfloat(g_items.Load(
 float3 sea_whole(uint words) { return asfloat(g_items.Load3(words + kSeaLost + 8u * 16u)); }
 
 // How wide the finest wave is that water the eye looks at is drawn by, over its distance: a kWaveLinesEach-th of the picture's height
-// (5 pixels at 1440 lines), a pixel at the least. What is shorter goes into the slope's variance, the mirror's and the glint's
-// roughness (Bruneton, Neyret and Holzschuch 2010: waves under a few pixels as a normal distribution, longer ones drawn). By two
-// pixels every pixel bent its look and turned its mirror its own way: Beach Bowl's shallows lay under a gold and white grain. As an
-// angle, so the water is as calm at every size of picture.
-static const float kWaveLinesEach = 288.0f;
+// (3 pixels at 1440 lines), a pixel at the least. What is shorter goes into the slope's variance, the mirror's and the glint's
+// roughness (Bruneton, Neyret and Holzschuch 2010: waves under a few pixels as a normal distribution, longer ones drawn). By one
+// pixel every pixel bent its look and turned its mirror its own way: Beach Bowl's shallows lay under a gold and white grain; by 5 the
+// small waves that cross each other were gone and the sea was glass (the owner, 12-22). As an angle, so the water is as lively at every size of picture.
+static const float kWaveLinesEach = 480.0f;
+// How steep the drawn waves are shown, over the wave sets' own: the crossing of small waves is what a sea is known by (the owner, 12-22).
+static const float kWavesShown = 1.35f;
 float sea_drawn_angle() { return max(abs(g_ray.x), 2.0f * abs(g_ray.w) / kWaveLinesEach); }
 // The slopes read by a quadratic B-spline (a texel's box over the bilinear tent, the box by two-point Gauss: four reads 1 / (2 sqrt 3) of a
 // texel off), not by straight lines between the texels alone, whose kinks a mirror and a bent look draw as a lattice of small squares.
@@ -203,7 +205,7 @@ float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, f
                 s += sea_slope(g_sea_slopes, g_wrap, tile, c, on, lod);
             }
         }
-        sum += heights[c] * s / taps;
+        sum += (g_sea_smooth ? kWavesShown : 1.0f) * heights[c] * s / taps;
         const uint near_ = uint(lod);
         variance += kSeaSteep * heights[c] * heights[c] * lerp(sea_lost(f, near_, c), sea_lost(f, min(near_ + 1u, 8u), c), lod - float(near_));
     }

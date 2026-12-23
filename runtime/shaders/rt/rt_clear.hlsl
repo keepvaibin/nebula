@@ -171,7 +171,7 @@ static const float kPlungeAlbedo = 0.85f;
 // Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
 // sheets of white cloud over the bed they are meant to show. What the still water mirrors, near and far, stays whole.
 static const float kWaveMirror = 0.5f;
-static const float kWaterMirrorShown = 0.75f;
+static const float kWaterMirrorShown = 0.85f;
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
 // a little greener for the short way through (red and blue are lost first).
