@@ -1467,8 +1467,8 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
         }
     }
     // The RingBeamer's ring is a hazard's line of light as a rail is, not a floodlight: at 800 cd it laid hot pink over all of
-    // Flipswitch's blue panels (row 23). Its candela are the whole ring's, about 50 m of it at its widest.
-    if glows.get("jumpbeamerbeam/beam").is_some_and(|g| *g > 120.0) {
+    // Flipswitch's blue panels (row 23), and at 80 the Dreadnought's deck still. Its candela are a metre's, as a rail's are.
+    if glows.get("jumpbeamerbeam/beam").is_some_and(|g| *g > RAIL.1) {
         faults.push(format!("jumpbeamerbeam/beam {:?}: over a rail's faint light", glows.get("jumpbeamerbeam/beam")));
     }
     // A form's light is its whole light, split over its materials (one lamp a glowing draw): each of its materials a
