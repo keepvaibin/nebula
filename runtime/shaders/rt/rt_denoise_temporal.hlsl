@@ -143,9 +143,11 @@ void memory_shown(Texture2D<float4> shown, float2 centre, uint taken, inout RtMe
 
 // How much each signal's light about a pixel has changed (rt_wide_change): by kWideTaps pixels of its surface over a disc of kWideReach, each this frame's
 // light against the fast average at the place it had (`stood`, the mirror's `seen`), and that average against the slow one there. `open` the share of the
-// disc a glossy surface's may have: a mirror's image is no even light.
-static const uint kWideTaps = 16u;
-static const float kWideReach = 24.0f;
+// disc a glossy surface's may have: a mirror's image is no even light. The pixels of a group count their taps together, each its own and those of eight
+// others of its surface (wide_mates): seventy-two for the reads of eight. Sixteen alone knew a light of 30 % grain to 3 %, and a flame's or a falling
+// star's had gone by before they were sure.
+static const uint kWideTaps = 8u, kWideTapsAlone = 16u;
+static const float kWideReach = 24.0f, kWideShared = 0.25f;  // a specular's disc from this share of the whole on, six pixels, is as wide as the group
 struct Wide {
     float3 now, fast, slow, off_now, off_kept;
     float count;
@@ -165,14 +167,13 @@ RtMemory wide_followed(Wide w, RtMemory m, float3 about) {
     const float own = rt_unperceived(m.spread, rt_ycocg_luma(m.slow));
     return rt_widely_followed(m, rt_wide_change(w.now, w.fast, w.off_now, w.count, own, kRtWideSureNow), rt_wide_change(w.fast, w.slow, w.off_kept, w.count, 0.0f, kRtWideSureKept), about);
 }
-void wide_change(int2 pixel, float2 stood, float2 seen, bool diffuse, bool specular, float open, int2 size, float4 guide, float3 normal, float3 about_d, float3 about_s, inout RtMemory d,
-                 inout RtMemory s) {
-    Wide wide_d = (Wide)0, wide_s = (Wide)0;
+void wide_change(int2 pixel, float2 stood, float2 seen, bool diffuse, bool specular, float open, int2 size, float4 guide, float3 normal, inout Wide wide_d, inout Wide wide_s) {
     const float3 place = denoise_place(pixel, guide.r);
     const int2 there = int2(floor(stood)), image = int2(floor(seen));
     const float room = 0.004f * guide.r + 1.0f, turn = denoise_turn(uint2(pixel), g_more.y);
-    [loop] for (uint k = 0u; k < kWideTaps; ++k) {
-        const float2 tap = denoise_tap(k, kWideTaps, turn) * kWideReach;
+    const uint taps = specular && open < kWideShared ? kWideTapsAlone : kWideTaps;
+    [loop] for (uint k = 0u; k < taps; ++k) {
+        const float2 tap = denoise_tap(k, taps, turn) * kWideReach;
         const int2 by = int2(floor(tap + 0.5f)), at = pixel + by;
         if (any(at < 0) || any(at >= size)) {
             continue;
@@ -192,12 +193,55 @@ void wide_change(int2 pixel, float2 stood, float2 seen, bool diffuse, bool specu
             wide_add(wide_s, g_specular.Load(own), g_specular_fast_before.Load(beside).rgb, g_specular_slow_before.Load(beside).rgb);
         }
     }
-    d = wide_followed(wide_d, d, about_d);
-    s = wide_followed(wide_s, s, about_s);
 }
 
-// A pixel of a surface: both signals averaged.
-void remember_pixel(uint2 id, int2 size) {
+// What the group's pixels found, each by its own taps.
+static const uint kGroup = 8u;
+groupshared float4 s_guide[kGroup * kGroup];  // 0: no surface
+groupshared Wide s_wide_d[kGroup * kGroup];
+groupshared Wide s_wide_s[kGroup * kGroup];
+void wide_and(inout Wide w, Wide other) {
+    w.now += other.now;
+    w.fast += other.fast;
+    w.slow += other.slow;
+    w.off_now += other.off_now;
+    w.off_kept += other.off_kept;
+    w.count += other.count;
+}
+// The taps of the pixel and of the eight at 3 and 5 pixels from it across and down, round the group: those that are of its surface.
+void wide_mates(int2 pixel, uint2 in_group, float4 guide, bool diffuse, bool specular, out Wide wide_d, out Wide wide_s) {
+    const uint own = in_group.y * kGroup + in_group.x;
+    wide_d = s_wide_d[own];
+    wide_s = s_wide_s[own];
+    const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
+    const float room = 0.004f * guide.r + 1.0f;
+    [loop] for (uint k = 1u; k < 9u; ++k) {
+        const uint2 by = uint2(k % 3u, k / 3u), at = (in_group + by * 2u + min(by, 1u)) & (kGroup - 1u);
+        const uint mate = at.y * kGroup + at.x;
+        const float4 theirs = s_guide[mate];
+        if (!denoise_same_item(guide, theirs) || dot(rt_unpack_normal(theirs.a), normal) < 0.9f ||
+            denoise_plane(denoise_place(pixel + int2(at) - int2(in_group), theirs.r), place, normal, room) <= 0.0f) {
+            continue;
+        }
+        if (diffuse) {
+            wide_and(wide_d, s_wide_d[mate]);
+        }
+        if (specular) {
+            wide_and(wide_s, s_wide_s[mate]);
+        }
+    }
+}
+
+// A pixel of a surface: what its light is this frame, and what the frame before remembers of it.
+struct Recalled {
+    About about_d, about_s;
+    RtMemory was_d, was_s;
+    float4 own_d, own_s, move;
+    float open;
+    bool diffuse, specular;  // a memory to be asked how its light has changed
+};
+Recalled recall_pixel(uint2 id, int2 size, inout Wide wide_d, inout Wide wide_s) {
+    Recalled r = (Recalled)0;
     const int2 pixel = int2(id);
     const int3 here = int3(pixel, 0);
     const float4 guide = g_guide.Load(here);
@@ -254,10 +298,37 @@ void remember_pixel(uint2 id, int2 size) {
             }
             was_s.frames = found ? rt_revalidated(was_s.frames) : 0.0f;
             memory_shown(g_specular_shown_before, by_image ? seen : stood, by_image ? image : taken, was_s);
-            const bool diffuse = was_d.frames >= 0.5f && about_d.count > 0.0f, specular = was_s.frames >= 0.5f && about_s.count > 0.0f && move.z > 0.05f;
-            [branch] if (diffuse || specular) {
-                wide_change(pixel, stood, by_image ? seen : stood, diffuse, specular, smoothstep(0.05f, 0.3f, move.z), size, guide, normal, about_d.mean, about_s.mean, was_d, was_s);
+            r.diffuse = was_d.frames >= 0.5f && about_d.count > 0.0f;
+            r.specular = was_s.frames >= 0.5f && about_s.count > 0.0f && move.z > 0.05f;
+            r.open = smoothstep(0.05f, 0.3f, move.z);
+            [branch] if (r.diffuse || r.specular) {
+                wide_change(pixel, stood, by_image ? seen : stood, r.diffuse, r.specular, r.open, size, guide, normal, wide_d, wide_s);
             }
+        }
+    }
+    r.about_d = about_d;
+    r.about_s = about_s;
+    r.was_d = was_d;
+    r.was_s = was_s;
+    r.own_d = own_d;
+    r.own_s = own_s;
+    r.move = move;
+    return r;
+}
+
+// Both signals averaged, after the group's taps have said how their light has changed.
+void remember_pixel(uint2 id, uint2 in_group, float4 guide, Recalled r) {
+    const About about_d = r.about_d, about_s = r.about_s;
+    const float4 own_d = r.own_d, own_s = r.own_s, move = r.move;
+    RtMemory was_d = r.was_d, was_s = r.was_s;
+    [branch] if (r.diffuse || r.specular) {
+        Wide wide_d, wide_s;
+        wide_mates(int2(id), in_group, guide, r.diffuse, r.specular && r.open >= kWideShared, wide_d, wide_s);
+        if (r.diffuse) {
+            was_d = wide_followed(wide_d, was_d, about_d.mean);
+        }
+        if (r.specular) {
+            was_s = wide_followed(wide_s, was_s, about_s.mean);
         }
     }
     const float rate = rt_history_scale();
@@ -284,19 +355,29 @@ void remember_pixel(uint2 id, int2 size) {
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 in_group : SV_GroupThreadID, uint index : SV_GroupIndex) {
     uint width, height;
     g_diffuse_slow.GetDimensions(width, height);
-    if (id.x < width && id.y < height) {
-        if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
-            remember_pixel(id.xy, int2(width, height));
-        } else {
-            g_diffuse_slow[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_diffuse_fast[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular_slow[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular_fast[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_noise[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular_changed[id.xy] = 0.0f;
-        }
+    const bool inside = id.x < width && id.y < height;
+    const float4 guide = inside ? g_guide.Load(int3(id.xy, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool surface = guide.a != 0.0f;
+    Recalled r = (Recalled)0;
+    Wide wide_d = (Wide)0, wide_s = (Wide)0;
+    [branch] if (surface) {
+        r = recall_pixel(id.xy, int2(width, height), wide_d, wide_s);
+    }
+    s_guide[index] = guide;
+    s_wide_d[index] = wide_d;
+    s_wide_s[index] = wide_s;
+    GroupMemoryBarrierWithGroupSync();
+    [branch] if (surface) {
+        remember_pixel(id.xy, in_group.xy, guide, r);
+    } else if (inside) {
+        g_diffuse_slow[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_diffuse_fast[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_specular_slow[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_specular_fast[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_noise[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_specular_changed[id.xy] = 0.0f;
     }
 }
