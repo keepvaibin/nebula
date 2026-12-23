@@ -1289,41 +1289,18 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
     const auto entry_of = [&](std::uint32_t i) -> const NebulaFrameTexture& {
         return table.count == 0u ? none : table.list[std::min(i, table.count - 1u)];
     };
-    const bool stale = table.textures.ptr == 0u || table.textures_revision != texture_store_.revision();
-    const bool per_walk = table.has_target && (table.walk_stamp != walk_.serial || table.pictures_moved != pictures_moved_);
     const bool native_look = enhanced_lighting_ || rt::rt_wanted();
-    const std::uint32_t generation = sampler_generation_in(renderer_.sampler_generation(), native_look);
-    const bool samplers_stale = table.samplers.ptr == 0u || table.samplers_generation != generation;
+    const core::BoundNow now{texture_store_.revision(), sampler_generation_in(renderer_.sampler_generation(), native_look),
+                             walk_.serial, pictures_moved_ + generated_notes_, texture_store_.views_changed()};
+    const core::BoundNeed need = core::bound_need(table, table.textures.ptr != 0u, table.samplers.ptr != 0u, now);
     // The tracer reads each map of the list by its slot in the array of every texture and its sampler's frame bias
-    // (rt_glue.cpp: table.list_pairs, as walk_list writes them where the draws read that array). Here the draws bind
-    // tables of their own, so the pairs are written for the tracer: the whole list, not the bound table's first maps,
-    // a target marked kTargetMap as walk_list marks it (the tracer takes no target as a map).
-    if (rt::rt_wanted() && (stale || per_walk || samplers_stale || table.list_pairs.size() != std::size_t{listed} * 2u)) {
-        table.list_pairs.assign(std::size_t{listed} * 2u, 0u);
-        for (std::uint32_t i = 0; i < listed; ++i) {
-            const NebulaFrameTexture& t = entry_of(i);
-            if (t.texture != 0u && TextureStore::is_target(t.texture)) {
-                table.list_pairs[2u * i] = core::kTargetMap;
-                continue;
-            }
-            const TextureHandle handle = t.texture != 0u ? texture_store_.handle(t.texture) : TextureHandle{};
-            table.list_pairs[2u * i] = renderer_.texture_slot(handle);
-            TextureSampler mode;
-            mode.wrap_s = static_cast<TexWrap>(t.wrap_s);
-            mode.wrap_t = static_cast<TexWrap>(t.wrap_t);
-            mode.min_linear = t.min_linear != 0u;
-            mode.mag_linear = t.mag_linear != 0u;
-            mode.mip = t.mip_filter;
-            mode.anisotropy = t.anisotropy;
-            mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
-            mode.min_lod = t.min_lod;
-            mode.max_lod = t.max_lod;
-            take_made_levels(mode, handle.generated_mips, native_look);
-            table.list_pairs[2u * i + 1u] = static_cast<std::uint32_t>(sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels))
-                                            << gpu::kTableBiasShift;
-        }
+    // (rt_glue.cpp: table.list_pairs), so the list is walked too, as where the draws read that array.
+    if (rt::rt_wanted()) {
+        gpu::Address lists = 0u;
+        std::uint32_t list_first = 0u, list_targets = 0u;
+        walk_tables(id, lists, list_first, list_targets);
     }
-    if (stale || per_walk || samplers_stale) {
+    if (need.any()) {
         walk_handles_.assign(count, TextureHandle{});
         std::vector<TextureHandle>& handles = walk_handles_;
         bool has_target = false;
@@ -1340,21 +1317,15 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 handles[i] = texture_store_.handle(texture);
             }
         }
-        table.has_target = has_target;
-        if (stale || has_target) {
-            if (has_target) {
-                // A target's picture changes from frame to frame: the table lives for this frame.
-                table.textures = renderer_.texture_table_for(handles.data(), count, texture_store_);
-                table.walk_stamp = walk_.serial;
-                table.pictures_moved = pictures_moved_;
-            } else {
-                table.textures = renderer_.persistent_texture_table(handles.data(), count, texture_store_, table.textures);
-            }
-            table.textures_revision = texture_store_.revision();
+        if (need.textures || has_target) {
+            // A target's picture changes from frame to frame: its table lives for this frame.
+            table.textures = has_target ? renderer_.texture_table_for(handles.data(), count, texture_store_)
+                                        : renderer_.persistent_texture_table(handles.data(), count, texture_store_, table.textures);
+            core::note_bound_textures(table, has_target, now);
         }
         // A sampler depends on its texture as well (levels, generated levels, a replacement's shift), so new textures
         // take new samplers: a painted replacement kept its original's single level before (N-1032).
-        if (stale || samplers_stale || has_target) {
+        if (need.textures || need.samplers || has_target) {
             std::vector<SamplerKey>& keys = walk_keys_;
             keys.assign(count, SamplerKey{});
             table.map_bias = 0u;
@@ -1379,12 +1350,12 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                     sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels)) << (2u * i);
             }
             table.samplers = renderer_.sampler_table_for(keys.data(), count);
-            table.samplers_generation = generation;
+            core::note_bound_samplers(table, now);
         }
-    } else if (table.touched_walk != walk_.serial) {
+    } else if (table.bound.touched_walk != walk_.serial) {
         // The table stands as it was built: its textures are named again all the same (the budget evicts the unnamed ones). Once
         // a walk is enough (the store counts frames), and this runs for every draw that binds the table.
-        table.touched_walk = walk_.serial;
+        table.bound.touched_walk = walk_.serial;
         for (std::uint32_t i = 0; i < count; ++i) {
             texture_store_.touch(entry_of(i).texture);
         }

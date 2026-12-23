@@ -7,8 +7,10 @@
 // tables it draws, after the tracer's point for a blended draw, and a table no walk has named for a while gives its pairs
 // up (Registries::retire_idle_tables). A draw out of the camera's sight, one far enough to be faded out or one drawn
 // after the tracer's point then had none: its map and its surface record were gone from the reflections and the bounce
-// light, and a cutout's shadow was a solid sheet. So the tracer walks a draw's table before it reads it; a table already
-// walked in this walk costs a compare. Tested on the registries' own tables (gpu_sampler_tests.cpp).
+// light, and a cutout's shadow was a solid sheet. So the tracer walks a draw's table before it reads it, on every device:
+// where the draws bind tables of their own (Metal) those keep marks of their own (texture_lists.h BoundMarks), so this walk
+// changes nothing of them. A table already walked in this walk costs a compare. Tested on the registries' own tables
+// (gpu_sampler_tests.cpp).
 
 #include "render/core/frame_core.h"
 
@@ -17,17 +19,10 @@
 
 namespace galaxy::render::core {
 
-// Whether the tracer walks the list of a draw's table itself. `arrays`: the draws read every texture from one array
-// (bindless()). Without it they bind tables of their own, whose pairs RenderCore::walk_bound_tables writes: there the
-// tracer walks only the draws it leaves out of the raster (`clear`), which nothing else walks.
-[[nodiscard]] constexpr bool rt_walks_table(std::uint32_t textures, bool arrays, bool clear) noexcept {
-    return textures != 0u && (arrays || clear);
-}
-
-// A draw's table, walked first where the tracer walks it. walk(id): RenderCore::walk_tables.
+// A draw's table, walked first. walk(id): RenderCore::walk_tables. A draw without one has the registries' empty table.
 template <class Walk>
-const TextureTable& rt_walked_table(Registries& registries, std::uint32_t textures, bool arrays, bool clear, Walk&& walk) {
-    if (rt_walks_table(textures, arrays, clear)) {
+const TextureTable& rt_walked_table(Registries& registries, std::uint32_t textures, Walk&& walk) {
+    if (textures != 0u) {
         walk(textures);
     }
     return registries.table(textures);

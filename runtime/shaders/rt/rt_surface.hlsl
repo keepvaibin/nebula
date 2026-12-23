@@ -376,6 +376,16 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                 paint.rough = rt_rough_with(own.rough, liquid.slope_lost);
             }
         }
+        [branch] if (rt_is_ice(m)) {
+            rt_paint_ice(m, f, uv, steps, view, away * abs(g_ray.x), kSurfaceTaps, true, paint);
+        }
+        // The clear skin of ice that is looked through: the same relief and rime (a creature's skin is clean, its paint shows).
+        float rime = 0.0f, within = -1.0f;
+#if NEBULA_RT_SURFACE_CLEAR
+        [branch] if (second && (w2.w & 255u) == kClassGlass && rt_is_ice_skin(at)) {
+            rime = rt_paint_ice_skin(f, view, away * abs(g_ray.x), rt_optics(at).body >= kIcePainted, rt_finite(asfloat(g_items.Load(at + 68u))), paint, within);
+        }
+#endif
 
         // Where the point was: both layers, each by its own surfaces.
         const float away_before = before.z < -1.0f ? -before.z : 0.0f;
@@ -450,6 +460,9 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 #if NEBULA_RT_SURFACE_CLEAR
         if (second && class_ == kClassWater) {
             p.material.ga = waves_own;  // the crest's light and the white water (rt_clear.hlsl)
+        }
+        if (within >= 0.0f) {
+            p.material.ga = float2(rime, within);  // ice's rime, and the share of the look its cracks and bubbles take (rt_clear.hlsl)
         }
 #endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the

@@ -21,6 +21,7 @@
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"
+#include "rt_ice.hlsli"
 
 // The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
 struct RtShadeFrame {
@@ -84,6 +85,7 @@ float rt_lum(float3 c) {
 }
 
 #include "rt_sampling.hlsli"
+#include "rt_strand_shine.hlsli"
 #if defined(NEBULA_RT_SHARC)
 #include "rt_sharc.hlsli"  // a thin sheet's far side's light (rt_rear_light)
 #endif
@@ -166,7 +168,7 @@ uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle
         }
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
-                       dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
+                       dome ? kMaskSky : kMaskSeen, item, triangle_, where_, far_)) {
             return dome ? 1u : 2u;
         }
     }
@@ -395,6 +397,9 @@ struct RtFace {
     float3 clean;       // what takes the light painted into that colour out again, 1 for none
     float vertex_alpha;
     float3 along_u, along_v;  // the surface's way a unit of the coordinate's
+    // The point in the mesh's own space, in the world's units, and one frame of the triangle in both spaces (rt_own_way): what
+    // lies in a thing moves with it.
+    float3 own, own_side, own_up, side;
 };
 // `back`: toward where the surface is seen from. `grey`: what a vertex colour's white is (kVertexGrey for a colour that was
 // read against a mid grey, else 1).
@@ -428,6 +433,12 @@ RtFace rt_face(RtCorners c, float3 weight, float3 back, float grey) {
     const float over = abs(det) > 1e-12f ? 1.0f / det : 0.0f;
     f.along_u = (e0 * m2.y - e1 * m1.y) * over;
     f.along_v = (e1 * m1.x - e0 * m2.x) * over;
+    const float3 o0 = c.own[1] - c.own[0], o1 = c.own[2] - c.own[0], up = cross(o0, o1);
+    const float grown = sqrt(dot(e0, e0) / max(dot(o0, o0), 1e-12f));
+    f.own = (c.own[0] * weight.x + c.own[1] * weight.y + c.own[2] * weight.z) * grown;
+    f.side = rt_safe_normalize(e0, float3(1.0f, 0.0f, 0.0f));
+    f.own_side = rt_safe_normalize(o0, float3(1.0f, 0.0f, 0.0f));
+    f.own_up = rt_safe_normalize(up, float3(0.0f, 1.0f, 0.0f)) * (dot(n, back) < 0.0f ? -1.0f : 1.0f);
     return f;
 }
 
@@ -814,7 +825,7 @@ uint rt_thick_map(RtMaterial m) {
     return pbr_texture_index(m.maps.x) != kPbrNoTexture ? m.maps.x : m.maps.w;
 }
 bool rt_is_thick(RtMaterial m) {
-    return thick_kind(m.height) != kThickNone && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
+    return thick_kind(m.height) != kThickNone && ice_kind(m.height) == 0u && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
 }
 bool rt_is_lava(RtMaterial m) {
     return rt_is_thick(m) && thick_is_lava(m.height);
@@ -857,6 +868,70 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     l.normal = rt_eye_dir(l.normal);
     return l;
 }
+// A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
+float rt_rough_with(float rough, float slope_lost) {
+    const float own = rough * rough;
+    return sqrt(sqrt(saturate(own * own + slope_lost)));
+}
+// A way of the eye's space in the mesh's own space, by the triangle's frame in both; and back.
+float3 rt_own_way(RtFace f, float3 way) {
+    return f.own_side * dot(way, f.side) + cross(f.own_up, f.own_side) * dot(way, cross(f.ng, f.side)) + f.own_up * dot(way, f.ng);
+}
+float3 rt_way_of_own(RtFace f, float3 own) {
+    return f.side * dot(own, f.own_side) + cross(f.ng, f.side) * dot(own, cross(f.own_up, f.own_side)) + f.ng * dot(own, f.own_up);
+}
+// ---- Ice (rt_ice.hlsli). Its picture (the one the game bends its painted sky by: frost, scratches, facets) says where it is
+// frosted; its colour is the ice's own.
+bool rt_is_ice(RtMaterial m) {
+    return ice_kind(m.height) != 0u;
+}
+void rt_paint_ice(RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, float width, uint taps, bool whole, inout RtPaint p) {
+    IcePlace i;
+    i.place = face.own;
+    i.normal = rt_own_way(face, face.ns);
+    i.view = rt_own_way(face, view);
+    i.width = width;
+    i.light = -1.0f;
+    i.kept = 1.0f;
+    const uint map = rt_thick_map(m);
+    // Two lights alike: the row names no picture for its frost.
+    [branch] if (pbr_texture_index(map) != kPbrNoTexture && (m.height >> 20u & 31u) != (m.height >> 25u & 31u)) {
+        i.light = thick_level_of(m.height, dot(rt_map(map, uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps).rgb, kLuminance));
+    }
+    const IceLook l = ice_look(ice_kind(m.height), i, whole);
+    p.ns = thick_faced(rt_way_of_own(face, l.normal), view, face.ns);
+    p.colour = l.colour;
+    p.rough = rt_rough_with(l.rough, l.lost);
+    p.metal = 0.0f;
+    p.alpha = 1.0f;
+}
+// Whether a clear layer's item is ice (its index), and its skin: the normal and the roughness as laid on it, the share of rime
+// returned.
+bool rt_is_ice_skin(uint at) {
+    return ice_by_index(rt_clear_ior(at));
+}
+float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, float thick, inout RtPaint p, out float within) {
+    IcePlace i;
+    i.place = face.own;
+    i.normal = rt_own_way(face, face.ns);
+    i.view = rt_own_way(face, view);
+    i.width = width;
+    i.normal = ice_level(i.normal);
+    i.light = clean ? 0.0f : -1.0f;
+    i.kept = 1.0f;
+    IceKind k = ice_kind_of(kIceClear);
+    k.relief *= kIceSeenRelief;
+    const IceSkin s = ice_skin(k, i);
+    p.ns = thick_faced(rt_way_of_own(face, s.normal), view, face.ns);
+    p.rough = rt_rough_with(s.rough, s.lost);
+    within = 0.0f;
+    if (!clean) {
+        const IceWithin w = ice_within(k, i, thick);
+        p.colour = w.colour;
+        within = w.cover;
+    }
+    return s.frost;
+}
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
 void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
     if (rt_lava_twice(m)) {
@@ -869,11 +944,6 @@ void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtP
     p.rough = s.rough;
     p.metal = 0.0f;
     p.alpha = 1.0f;
-}
-// A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
-float rt_rough_with(float rough, float slope_lost) {
-    const float own = rough * rough;
-    return sqrt(sqrt(saturate(own * own + slope_lost)));
 }
 
 // ---- What a hit knows.
@@ -1012,6 +1082,11 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             }
         } else {
             p = rt_paint(at, m, f, steps);
+            [branch] if (rt_is_ice(m)) {
+                float4 moved = steps;
+                const float2 there = rt_moved(at, f.uv, moved);
+                rt_paint_ice(m, f, there, moved, h.view, rt_cone_width(origin, far_, cone), kRtHitTaps, g_thick_whole, p);
+            }
         }
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
@@ -1109,19 +1184,20 @@ void rt_count_dome(float3 dome) {
     rt_count_sum(50u, c.b);
 }
 
-// The dome's mean as a property of the stage's sky: kDomeDirections fixed directions, cosine-weighted
-// about the player's up, traced from the eye against the sky alone; the indirect pass and the reference each count
-// the same set (threads 0 to 63 by 0 to 63), so both divide by the same number and open ground at the player reads 1.
-// A direction that meets no dome is not counted.
+// The dome's mean as a property of the stage's sky: kDomeDirections fixed directions of the world, cosine-weighted about the stage's
+// one axis (g_sky_axis: the ground's up where the stage began), traced from the eye against the sky alone; the indirect pass and the
+// reference each count the same set (threads 0 to 63 by 0 to 63), so both light by the same number. A direction that meets no dome is
+// not counted. Never about the player's up: it turns as he runs round a small planet, and by this mean the whole stage's sky gives its
+// light (rt_records.h rt_stage_light); every body changed its brightness with his way, and its histories brought that late.
 static const uint kDomeDirections = 4096u;
 static const float kSunOverMean = 4.0f, kSunWeightMost = 64.0f, kSunUnit = 256.0f;  // the dome's brightest part
 void rt_count_dome_directions(uint2 id) {
-    if (any(id >= uint2(64u, 64u)) || !(dot(g_up.xyz, g_up.xyz) > 0.25f)) {
+    if (any(id >= uint2(64u, 64u)) || !(dot(g_sky_axis.xyz, g_sky_axis.xyz) > 0.25f)) {
         return;
     }
     const uint k = id.y * 64u + id.x;
     const float2 u = float2((float(k) + 0.5f) / float(kDomeDirections), frac(float(k) * 0.6180339887f));
-    const float3 dir = rt_cosine(normalize(g_up.xyz), u);
+    const float3 dir = rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u));
     uint item, triangle_;
     float2 where_;
     float far_;
@@ -1235,7 +1311,8 @@ float3 rt_hit_sun_by(RtHit h, bool disc, float2 u, bool solid) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
-    const float3 toward = disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
+    // A wide body's ray always goes to one of its parts: by its middle a wall under it is lit or dark whole.
+    const float3 toward = rt_body_wide(g_sun.w) ? rt_sun_ray_about(h.ns, u) : disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
     float3 from;
     uint self;
     rt_hit_sun_way(h, from, self);
@@ -1488,6 +1565,31 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
+    rt_in_frame(n, v, n, eye, foot);
+    const float3 up = float3(0.0f, 0.0f, 1.0f);
+    const float r = sqrt(r2);
+    [loop] for (uint k = 0u; k < count; ++k) {
+        const RtSeen seen = rt_segment_seen(first + k, at);
+        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
+        if (!(lit.share > 0.0f)) {
+            continue;
+        }
+        rt_in_frame(n, v, seen.foot, eye, foot);
+        rt_in_frame(n, v, seen.way, eye, way);
+        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
+        const uint pieces = rt_arc_pieces(across);
+        [loop] for (uint j = 0u; j < pieces; ++j) {
+            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        }
+    }
+    return sum;
+}
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
 // its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
 // one shadow ray to it, through the water on the way where the eye is under it (rt_lamp_water). By the sun's glint
@@ -1512,17 +1614,32 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
-        const float4 centre = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
-        const float3 to = centre.xyz - at;
+        float4 place = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
+        const uint kind_word = g_drops.Load(g_glow.x + index * 48u + 36u);
+        const bool line_ = (kind_word & 0xFFFFu) == kRtEmitterStrand;
+        float3 to = place.xyz - at, light, glint;
+        uint slot;
+        [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
+            to = place.xyz - at;
+            if (!(rt_lum(light) > 0.0f)) {
+                continue;
+            }
+            const float4 colour = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u + 16u));
+            const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
+            const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+            light = colour.rgb;
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+        }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
             continue;
         }
         const float3 l = to / far_;
-        float4 place;
-        uint slot;
-        float3 light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
-        const float3 glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        [branch] if (!line_) {
+            light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+            glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        }
         if (!(rt_lum(light * glint) > 0.0f)) {
             continue;
         }
@@ -1758,6 +1875,19 @@ float4 rt_sun_on_screen(Texture2D<float4> guide, Texture2D<float4> sun_v, RtHit 
     return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+#if defined(NEBULA_RT_SHARC)
+// Whether a hit takes the sun and the lamps from its cell of the light cache (rt_sharc_direct): a still surface that lets no light through. A thing that
+// moves carries its own shade along, and a leaf's far side is lit by a sun its cell knows nothing of. True: `d` is all of it, and no ray is cast for it.
+bool rt_hit_direct_known(RtHit h, out float3 d) {
+    d = float3(0.0f, 0.0f, 0.0f);
+    if (h.through > 0.0f || (h.item_flags & kItemDynamic) != 0u || h.glows || !rt_sharc_direct(d)) {
+        return false;
+    }
+    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);  // (it is within `d`)
+    return true;
+}
+#endif
+
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
     const bool lighting = (options & kRtShadeLighting) != 0u;
@@ -1774,7 +1904,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = s_rt_sun_seen.rgb;
             [branch] if (!(s_rt_sun_seen.a > 0.0f)) {
-                v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+                v = rt_hit_sun_by(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
             }
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
@@ -2109,7 +2239,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float t = kept_t;
         bool met = kept_met;
         if (!resumed) {
-            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
+            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSeen, item, triangle_, where_, t);
         }
         const bool in_water = g_look_under && !watered && !dome;
         const bool water_wanted = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces));

@@ -1572,7 +1572,7 @@ void Registries::forget_textures(std::span<const std::uint32_t> freed, std::vect
             if (tables_[id]->list_place.valid()) {
                 released_lists_.push_back(tables_[id]->list_place);
             }
-            if (!tables_[id]->has_target && tables_[id]->textures.ptr != 0u) {
+            if (!tables_[id]->bound.has_target && tables_[id]->textures.ptr != 0u) {
                 retired.push_back(tables_[id]->textures);
             }
             tables_[id].reset();
@@ -1587,11 +1587,12 @@ void Registries::retire_idle_tables(std::uint64_t frame, std::vector<gpu::Table>
             continue;
         }
         // A table holding a target lives for one frame (texture_table_for): its set is the renderer's to recycle.
-        if (!table->has_target && table->textures.ptr != 0u) {
+        if (!table->bound.has_target && table->textures.ptr != 0u) {
             retired.push_back(table->textures);
         }
         table->textures = {};
         table->samplers = {};
+        table->bound = {};
         if (table->list_place.valid()) {
             released_lists_.push_back(table->list_place);
         }

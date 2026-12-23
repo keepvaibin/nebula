@@ -324,6 +324,7 @@ signature	only	substance	set	state	reason	seen on
 1625153be4daa1ea		plastic		verified		surfingracetutorialparts/Colorset_v_x
 162b6b32afc3e27b		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	phantomshipb/Tetsu_v
 1654494e52a46ab9		not-drawn		verified		iceball/OmoteMat_v +1
+1654494e52a46ab9	iceball/OmoteMat_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	iceball/OmoteMat_v
 169fc9a39d902864		wood		verified		oceanringplanet/wood09_v
 16a8a8645f0c1ce3		rock		verified		miniskullsharkgalaxy/CutStoneA_v
 16d939510c945fe7		sky		verified		cometnearorbitsky/CometHalo_v
@@ -397,7 +398,7 @@ signature	only	substance	set	state	reason	seen on
 1b0f51b515594c96		plastic		verified		desertlanddownswitch/button_v +1
 1b17b64ccdc272e0		dark-matter	albedo=0.02,0.02,0.02	verified	the hole is black	blackhole/BKMat
 1b19abdd3b5cb657		chitin		verified		koopathornbreak/Shell_v +9
-1b2a2736246e4e42		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	takobarrela/Iron_v +1
+1b2a2736246e4e42		painted-metal	albedo=0.02,0.02,0.02	verified	C-08 C-10: blackened iron: its art is a reflection over black, so its colour is given	takobarrela/Iron_v +1
 1b2a2736246e4e42	eyebeamer/MetalMat_v	painted-metal	albedo=0.075,0.115,0.020	verified	black art with its colour on the corners: the olive paint it is drawn in
 1b5733ac573fb9b3		wood		verified		minieggstargalaxy/Low_c_v
 1b81ae4b57630553		cake		verified		choconveyorplanetc/tarte_v +2
@@ -436,7 +437,7 @@ signature	only	substance	set	state	reason	seen on
 1ed1db3f5f82cccf		painted-metal		verified		cannonstormgcaptureplanet/Frame01_v
 1eeb010507d579fe		earth		verified		minihoneybeekingdomgalaxy/Soil02_v +2
 1ef63b8d7ac71265		eye		verified		bombbird/EyeMat_v
-1ef922530cf26951		ice		verified		icelavaislandicemovablestepa/Ice02_v
+1ef922530cf26951		ice	thick=ice	verified	the broken crystal the island is: a closed body of facets under its clear skin	icelavaislandicemovablestepa/Ice02_v
 1f01818e2d17d2e0		rock		verified		gravestonea/Rock02_v
 1f0e83bb033499d2		cotton		verified		kinopio/Clothes_v +1
 1f2428f17e6f6206		wood		verified		trampolinesquare/lambert5_v
@@ -629,7 +630,7 @@ signature	only	substance	set	state	reason	seen on
 2d3dc27048b56d75		earth		verified		puffballplanetalow/Ground_low_v +2
 2d573799bd1e7eb1		grass	through=0,0,0	verified		peanutmudplanet/PeanutGrass_v
 2d88b476893bceda		brick		verified		nutshipfleetplanet/inugoyawall_v
-2d9acca45300e68c		ice		verified		icestep/IceStep01_Mat
+2d9acca45300e68c		ice	thick=ice	verified		icestep/IceStep01_Mat
 2da0ea02b0645171		glow-card	emission=45	verified		miniaturegalaxyselect/NovaMat_v_x
 2db4418c703e52a4		rock		verified		tombspiderplanet/RockMat2_v +4
 2dce75c6c4798c6a		wood		verified		diskgardenplanet/Wood_v
@@ -715,7 +716,7 @@ signature	only	substance	set	state	reason	seen on
 33a9d317e781c6b2		brick		verified		mirrormodeltwinfalllake/mizunaka_renga_v +1
 33cf9383c4e403d3		brick		verified		waterroadcaverotateground/floor2_v +2
 33f53d20df0495da		ember	emission=720	verified		lavaprominence/fire
-33f5e150c1ac64a4		membrane		verified		beemariowing/WingMat
+33f5e150c1ac64a4		plastic		verified	row 41: the game's own blended draw stands (rt_census.rs INSECT_WING), its painted rim and veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	beemariowing/WingMat
 34039af55eef999c		leaf		verified		spacedustwoodb/leaf_v
 341dc9c0a565a69a		painted-metal		verified		reversegravityroomplanet/blue_metal_v +33
 342c001fec24a625		sky		verified		cometnearorbitsky/CometCoreMat_v_x
@@ -761,7 +762,7 @@ signature	only	substance	set	state	reason	seen on
 36cb7d8fbbeaee81		fur		verified		bee/BeeBody
 36ccd775c871d51d		wood		verified		spacedustwoodb/WoodDust00_v
 36cefcc28a685246		skin-smooth		verified		penguinmaster/mat_penguinMst_v
-36e76e8906c00996		membrane		verified		bossstinkbugwing/Wing_v +1
+36e76e8906c00996		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/Wing_v +1
 36eaa89df0e90305		painted-metal		verified		relayplaneth/planetbase_v
 3710420820ab0e7c		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/steel_v
 37195d58549a70de		bone		verified		stareggroadeggplaneta/blinn1_v
@@ -900,13 +901,13 @@ signature	only	substance	set	state	reason	seen on
 40fdf2c4b3017fcd		leather		verified		kinopiogoodsrucksack/lambert24_v
 41027ea375be9f45		painted-metal		verified		questionboxplanetalow/QBPaLow_b_v
 4119e560e509e317		leaf		verified		diskgardenplanet/LeafMat_v
-4130fea5bd81c675		brass	f0=art rough=0.45	verified	the Gateway planets' band is rough dark brown metal, its noise picture and vertex colours: flattened to one colour (albedo=) it was smooth dull metal	heavensdoormiddleplanet/sibumetal_v +1
+4130fea5bd81c675		brass	f0=art rough=0.45	verified	C-07: its band is meant rough dark brown metal by its own drawn colour, which reflects under the least asked; the Gateway planets' band is rough dark brown metal, its noise picture and vertex colours: flattened to one colour (albedo=) it was smooth dull metal	heavensdoormiddleplanet/sibumetal_v +1
 413a3a708eac2960		brick		verified		relayplanetilow/stone_lod_v
 414f2a3525c7adb7		skin-smooth		verified		donketuking/mat_donketu +1
 4151f53d4f6cd4aa		painted-metal		verified		minicannonfleetgalaxy/RocketExteriorMat_v
 415367b4ebbf9847		skin-smooth		verified		shellfish/ShellFishTongue_m_v
 41545a07503f51f3		chitin		verified		unizoland/FurUnizo_Mat
-418d438566a91b8e		painted-metal		verified		astrobasecenterb/PinkMetalMat_v +2
+418d438566a91b8e		painted-metal		verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours	astrobasecenterb/PinkMetalMat_v +2
 418d438566a91b8e	astrodomeentrancemachine/mekadome1_v	steel		verified	the engine room's dome is pale steel, not glass
 41c98e80a34d9e14		gem		verified		astrodomeentrancebedroom/jewelry1_v +5
 41e4f2fee3d4e3b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/TeppanLow_v
@@ -1010,7 +1011,7 @@ signature	only	substance	set	state	reason	seen on
 48b19be99fe49e73		earth		verified	Melty Molten's field about the pools: the game lays soil on it (picture Soil02, floor Normal, sound Soil), and it gives no light	lavahomeplanet/LavaRock_v
 48c7dd764a2857c5		water		verified		cocotwina/lambert30_v +2
 48d3484ba476c069		gold		verified		deviltail/lambert12_v
-48d8cdd18cf895dc		ice		verified		icelavaislandicemovablestepa/Ice01_v +8
+48d8cdd18cf895dc		ice	thick=ice	verified		icelavaislandicemovablestepa/Ice01_v +8
 48d8cdd18cf895dc	electricbazookaplanetindirect/ind_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 48d8cdd18cf895dc	glassbottletall/in1_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 48d8cdd18cf895dc	peachcastlegardenplanetindirect/lambert119_v_x	not-drawn		verified	it bends the screen behind it and has no colour of its own; one plain colour on many models; on this one it is not drawn
@@ -1051,12 +1052,13 @@ signature	only	substance	set	state	reason	seen on
 4b7a99ebcae236d0		energy	emission=64	verified		jellyfishelectric/JellyFishElectric4_v
 4b852853a4d89513		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/Wire_v +36
 4bad7f45bfebb454		iron		verified		forestnarrowstepa/nedle_v
-4bb12c896e455c82		membrane		verified		bossstinkbugwing/lambert3_v_x +1
-4bb5e2601da1965c		ice-frosted		verified	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
+4bb12c896e455c82		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert3_v_x +1
+4bb5e2601da1965c		ice-frosted	thick=ice-white	verified	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
+4bb5e2601da1965c	icelavaislandicemovablestepa/Hyouga_v	ice	thick=ice	verified	the same crystal broken off under the island	icelavaislandicemovablestepa/Hyouga_v
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
 4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
-4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted		verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
-4bb5e2601da1965c	icemountainplanet/marb02L_v	ice-frosted		verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
+4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
+4bb5e2601da1965c	icemountainplanet/marb02L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	rock	tint=0.55,0.32,0.2 art=warp	verified	the cave's three brown stone posts, cracked: brown where their painted highlight is dark, facing the viewer, as the game shows them; without it pale green-grey
 4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock	art=warp	verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice
 4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 art=warp	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
@@ -1077,8 +1079,9 @@ signature	only	substance	set	state	reason	seen on
 4d401745edeaa3fa		earth		verified		puffballplaneta/Ground_v
 4d5bc39671e27aa6		energy	proxy=ring emission=390	verified		koopashockwavebloom/Beam
 4d7d12f29f7b6044		grass	through=0,0,0	verified		twinpeanutsplanetalow/wara_low_v
-4d898f4c25b39767		ice		verified		mirrormodeltwinfalllake/kori_v +2
-4d898f4c25b39767	driftwood/wood011_v	wood		verified	one plain colour on many models; on this one it is wood
+4d898f4c25b39767		ice	thick=ice	verified		mirrormodeltwinfalllake/kori_v +2
+4d898f4c25b39767	driftwood/wood011_v	ice	thick=ice	verified	the spikes of ice in the lake of Beach Bowl's ice cave, pale blue as drawn: wood by their name alone
+4d898f4c25b39767	icemountainplanet/Ice01_v	ice	thick=ice:0.35:0.75:Rock_006_C	verified	the ice slide: the streaks of its frost are the light of the planet's rock picture	icemountainplanet/Ice01_v
 4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick		verified	one plain colour on many models; on this one it is brick
 4d926dc0275f7dc0		energy	emission=3000	verified		searchbeamer/lambert5_v
 4da101df44fd9ea3		chitin		verified		spideritemshell/lambert4_v +1
@@ -1263,6 +1266,15 @@ signature	only	substance	set	state	reason	seen on
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
 5a4c1e43da3262b8		paint-matte		verified		teresamansionplanetb/Wall00_v +1
 5a5777cb62b8024c		not-drawn		verified		deathpromenade2dplanet/lambert4_v +9
+5a5777cb62b8024c	icecannonplanet/FaceMat	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icecannonplanet/FaceMat
+5a5777cb62b8024c	icemountainplanet/CIceFace01_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icemountainplanet/CIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipa/DIceFace01_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icemountainseesawslipa/DIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipb/DIceFace01_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icemountainseesawslipb/DIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipc/DIceFace01_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icemountainseesawslipc/DIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipd/DIceFace01_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icemountainseesawslipd/DIceFace01_v
+5a5777cb62b8024c	iceringfireplanet/Ice_03_v	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	iceringfireplanet/Ice_03_v
+5a5777cb62b8024c	iceringiceplanet/FaceMat	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	iceringiceplanet/FaceMat
+5a5777cb62b8024c	icesliproad/FaceMat	ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icesliproad/FaceMat
 5a6b4664cba76ef2		eye		verified		unizoshoalbreak/Unizo_Eye_Mat +1
 5a701a7c82d93a02		ice		verified		assemblyblockpartsiceb/IceFaceMat_v +3
 5a7853d3e97cd31e		painted-metal		verified		cannonfortressrotatebreakstepc/aocylinder_v
@@ -1300,7 +1312,7 @@ signature	only	substance	set	state	reason	seen on
 5ca715937a12c8af		glow-card	emission=45	verified		warppod/LightMat_v
 5cabed808996e42a		panel	emission=45	verified		poweruplife/Meter
 5cade38bdfa54837		brick		verified		poltabattleplanetpartsa/lambert8_v
-5cb021c2d6e4f4e7		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	astrodomemachine/Hole_v
+5cb021c2d6e4f4e7		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	astrodomemachine/Hole_v
 5cbc2584ac483346		eye		verified		koopajr/Eye_Mat_v
 5cc2a99f7e8838a9		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/Grass02_v +4
 5cd01c11347d53c9		energy	emission=390	verified		skeletalfishbossscarflash/ScarFlash1_v_x +1
@@ -1425,7 +1437,7 @@ signature	only	substance	set	state	reason	seen on
 63d38479f90dceab		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/surface_v
 63e216318ad5455b		painted-metal		verified		cannonstormspaceshipplanet/Frame_01_v
 64007d98366e7be0		luma	emission=40	verified		spintico/Body1_v +1
-640cfb5ff9a8d0c7		ice		verified		miniicevolcanogalaxy/Ice1_v
+640cfb5ff9a8d0c7		ice	thick=ice	verified		miniicevolcanogalaxy/Ice1_v
 6432e3b481485980		painted-metal		verified		planetrocket/Col:Stone_v
 643e9bf45f512df3		petal		verified		beeflowerhover/PetalMat_v +2
 645dd0e2ee93e673		painted-metal		verified		beamgoroundplanet/whitepla_v +6
@@ -1522,7 +1534,7 @@ signature	only	substance	set	state	reason	seen on
 6a9b3672041e2107		painted-metal		verified		electricbazooka/WaterBazooka2_v
 6abdba2940de3a52		brick		verified		mysterygravityroomplanet/floor_v
 6ae3f7aa4a8c3a7f		wood		verified		darknessroomdoora/ki_mm_v +23
-6ae8ced5251b01ab		glass-pane		verified	the Beacon's turning ring (the owner 12-18): a back-silvered pane, crisp and mirrored about the core (rt_census.rs BEACON_RINGS); named Ice, it was filed as frosted ice and read cloudy and see-through	astrorotatestepa/Ice_v +1
+6ae8ced5251b01ab		glass-pane		verified	the Beacon's turning ring (the owner 12-18 and 12-22): a smooth mirror pane of green glass (rt_census.rs BEACON_RINGS); named Ice, it was filed as frosted ice and read cloudy and see-through	astrorotatestepa/Ice_v +1
 6af6439f813f1d90		painted-metal		verified		bosscrab/LegGrid +16
 6af6d0a5a3a88f7e		brick		verified		minioceanringgalaxy/StoneWall_v +5
 6af9c641f52c8d13		eye		verified		mogucchishooter/Eye_Mat_v
@@ -1580,7 +1592,7 @@ signature	only	substance	set	state	reason	seen on
 6e6ef7f443e89911	chico/ChicoMat	luma	albedo=0.8,0.08,0.4 emission=14	verified	a Luma's colour is its register's; its only map was a painted reflection; one plain colour on many models; on this one it is luma
 6e6ef7f443e89911	chico/Eye	eye	albedo=0.025,0.025,0.025	verified	a black eye: its only map was a painted glint; one plain colour on many models; on this one it is eye
 6e6ef7f443e89911	elementblock/ElementBlock2Mat	painted-metal	albedo=0.3,0.3,0.32	verified	the block's frame: its only map was a painted glint; one plain colour on many models; on this one it is painted metal
-6e6ef7f443e89911	icecube/lambert2	ice	through=0.6,0.85,0.95	verified	clear ice: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
+6e6ef7f443e89911	icecube/lambert2	ice	thick=ice	verified	clear ice: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
 6e771a70a984f406		not-drawn		verified		lavajambosunplanet/BloomMat_v
 6eb6cc2a3566202a		rock		verified		watersphereobjcore/CoreMat
 6ed8f5b499d86d2a		brick		verified		minisandclockgalaxy/Brock_v
@@ -1657,7 +1669,7 @@ signature	only	substance	set	state	reason	seen on
 7297b2e135ecef28		tile		verified		astrodomeentrancemachine/DoorDummyMat_v +1
 73199de69bf227b6		cotton		verified		luiginpc/Body1_v
 731cb4d9f0fe8521		rock		verified		honeyqueenplanet/rock01_v
-732dcb9487f8a2af		not-drawn		verified		icelavaislandicemovablestepa/Ice03_v
+732dcb9487f8a2af		ice		verified	the clear skin of a slab of ice: the game adds its light over the ice, the tracer looks through it	icelavaislandicemovablestepa/Ice03_v
 735775f5697edc87		chocolate		verified		holebeltconveyerpartsg/B_Cream07_v +1
 735b42b70735cf1a		wood		verified		twinfalllakeplanet/nennrin_v
 735e58d9199a3a77		grass	through=0,0,0	verified		diskflowerplanet/GrassMat_v +1
@@ -1804,7 +1816,7 @@ signature	only	substance	set	state	reason	seen on
 7efa681bd6f3d967		eye		verified		peachlow/EyeballLMat_v +3
 7f2c64856721aa9b		not-drawn		verified		koopashockwaveshadow/Beam
 7f55587fc493b4a6		cotton		verified		peach/PeachClothe2Mat_v
-7f563cd3b1bb594e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	floaterlandplanet/cain_v +5
+7f563cd3b1bb594e		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	floaterlandplanet/cain_v +5
 7f6207f296294eae		painted-metal		verified		chargespot/Base +1
 7f6edffaa2face9d		sky		verified		aurorasky/GreenPlanetMat_v
 7f8799d28346ec77		painted-metal		verified	its art is painted in colours no bare metal has	tripod2bosslow/IronEdge2_v +1
@@ -1840,7 +1852,7 @@ signature	only	substance	set	state	reason	seen on
 824c3f8f7a336d35		steel		verified		sandstreamhightowerplanet/nut00_v
 826881de111ea8d3		bone		verified		miniphantomgalaxy/SpaceStickMat_v
 827b9aca01bc87ea		cream		verified		minifactorygalaxy/cream01Low_v
-8286e3a72d23b56a		ice		verified		assemblyblockpartsiceb/IceBackFaceMat_v +3
+8286e3a72d23b56a		ice	thick=ice	verified		assemblyblockpartsiceb/IceBackFaceMat_v +3
 8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
 8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
 8286e3a72d23b56a	koopavs2partsclipareadisplaya/ClipedMat	paint-matte		verified	one plain colour on many models; on this one it is paint matte
@@ -1867,7 +1879,7 @@ signature	only	substance	set	state	reason	seen on
 834ab2032fea02d8		painted-metal		verified		holeplanet/iron03_v
 83748077bd4d9134		steel		verified		vsbegomanspikeplanet/lebet_v
 8376cbbb0f970458		panel	emission=45	verified		tripod2bosslow/Arrow_v +4
-8376cbbb0f970458	icecannonplanet/BackFaceMat	ice		verified	one plain colour on many models; on this one it is ice
+8376cbbb0f970458	icecannonplanet/BackFaceMat	ice	thick=ice	verified	one plain colour on many models; on this one it is ice
 83846fb86ff28ca0		ghost		verified		ghostmario/EyeLid_v +8
 83a0aa47a15c2a2c		rock		verified		icemountainplanet/Rock_015_C_v
 83a37742d7ff2d75		rock		verified		icewaterupdownplanet/Surface_027_C_v
@@ -1983,7 +1995,7 @@ signature	only	substance	set	state	reason	seen on
 89ee9ba7b6e5715d		grass	through=0,0,0	verified		minihoneybeekingdomgalaxy/gras02_v +1
 89f1905c3f640bfa		painted-metal		verified	its art is painted in colours no bare metal has	kirairafixpointtop/KirairaFixPointTopt_Mat
 8a10b77ae4ee2db1		plastic		verified		challengeballplanet/lambert18_v +1
-8a23ba5ad52e8ee4		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	wanwanrolling/WanwanRollingBody +8
+8a23ba5ad52e8ee4		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	wanwanrolling/WanwanRollingBody +8
 8a23ea67f57fe09f		gold		verified		treasureboxgold/TreasureBoxGold_Mat_v +4
 8a43ede9da18bf06		petal		verified		heavensdoormysteriousplanet/flowerP_v +5
 8a4666aa628f540d		brick		verified		sandupdowntowerbottom/lambert13_v
@@ -2121,7 +2133,7 @@ signature	only	substance	set	state	reason	seen on
 944c291d1a5aa59f		wood		verified		onimasuplanet/WoodGrass_00_v +1
 944ca32d1bb2208a		felt		verified		penguingoodsleader/lambert11
 9454b95ab0d1d803		cotton		verified		astrobaseb/bedcloth00_v
-947fbde131a922b9		membrane		verified		honeyqueenwing/lambert2_v_x +1
+947fbde131a922b9		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	honeyqueenwing/lambert2_v_x +1
 948f65df9dcd4297		sand		verified		oceanpuddingplanet/lambert16_v
 94915deff9ce1d9b		cake		verified		holebeltconveyerpartsa/B_Cookie_05_v +6
 94a0bca26d246598		sky		verified		scenarioselectsky/UniverseMat_v
@@ -2136,6 +2148,7 @@ signature	only	substance	set	state	reason	seen on
 9511d3798a8effe5		steel		verified		bossbegoman/BossBegomanHead_m2_v
 951833496c90c253		painted-metal		verified		koopajrship/KoopaJrShip0201:k_tetu01_v +2
 952c321c6f6830f8		wood		verified		diskflowerplanetlow/WoodPanelMat1_v +3
+952c321c6f6830f8	diskflowerplanetlow/WoodPanelMat1_v	wood	tint=1,0.75,0.15	verified	Good Egg's orange sand star: its lit end adds a flat pale floor to the wood picture and washed it beige; the game shows it deep orange sand	diskflowerplanetlow/WoodPanelMat1_v
 954f55f228e0e365		wood		verified		lavamazecubeplanet/TrunkMat_v
 9554904d8cfd0206		air	albedo=0.5,0.6,0.8	verified	a thin sky: its only map was a painted reflection	dimensionair/lambert4_v
 9554b5e1b117b8e5		plastic		verified		dummynpc/lambert10_v +2
@@ -2295,6 +2308,7 @@ signature	only	substance	set	state	reason	seen on
 9f1fa02d2cf2a0f4		rock		verified		hipdroprock/HipDropRock_v +1
 9f3292e1557af83e		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/tethu_v +11
 9f445c7944177e4e		wood		verified		diskflowerplanet/WoodPanelMat1_v +1
+9f445c7944177e4e	diskflowerplanet/WoodPanelMat1_v	wood	tint=1,0.75,0.15	verified	Good Egg's orange sand star: its lit end adds a flat pale floor to the wood picture and washed it beige; the game shows it deep orange sand	diskflowerplanet/WoodPanelMat1_v
 9f5411abc1665970		brick		verified		mshaperelayplanetlow/StoneWall_v +1
 9f62077ac55f8009		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanetlow/mamenaka_low_v
 9f74c8998a5f8067		painted-metal		verified		flippanelreverse/Reverse_v(2) +2
@@ -2443,7 +2457,7 @@ a9f07ea1790e02e2		wood		verified		onimasuzoneobstaclepartsa/lambert7_v
 aa167f4918d623ef		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanetlow/FloorMat
 aa2855cbf9317e55		painted-metal		verified		koopajrkillershipa/k_komono00_v +2
 aa4b83cbb7f8c9ab		wood		verified		spacedustwooda/WoodMat_v
-aa5701ea43bf51d2		gold		verified		coinblock/FireBarCore_Mat_v
+aa5701ea43bf51d2		painted-metal		verified	the ? block's body: yellow paint, as its sisters' (as bare gold it mirrored a blue sky teal)	coinblock/FireBarCore_Mat_v
 aa668572a70761bb		paint-matte		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of; the game's colour for it follows	koopabattlemapplanetvs3lv2/OtherMat_v
 aa799501c9eb2aa8		skin-smooth		verified		greencaterpillarbigfacelow/GreenCaterpillarFace_v
 aa7ef92e7a61d998		ember	emission=270	verified		koopavs3cylinderinsideplanet/firetekkotu_v +1
@@ -2525,7 +2539,7 @@ afaf6aa5f0f543d0		not-drawn		verified		tripodbossbodyabloom/Bloom_Allow
 afe144ed3d0b7471		painted-metal		verified		cannonfortressplanet/pipe_v
 b03fc93c22043aac		grass	through=0,0,0	verified		astrodometower/DGrass00_v
 b044dc424da6e0c0		wood		verified		choochootrain/Wood_v +5
-b04ff9f1ab808b28		cotton	albedo=0.55,0.22,0.01	verified	C-08: the library's door is an open orange curtain in the game; the split reads its picture black through the door's vanishing mask, and black cloth drew it dull grey	astrolibrary/DoorDummyMat_v
+b04ff9f1ab808b28		cotton	open=DisappearDoor	verified	C-08: the library's door is an open orange curtain in the game; its art is that picture times a mask the game moves to take the door away, which stands closed over all of it at rest	astrolibrary/DoorDummyMat_v
 b0531525ea68be29		wood		verified		relayplanetelow/wood_low_v
 b05494f93154edd5		not-drawn		verified		astrodomekitchen/Shadow01_v_x
 b05f04cf62d27c99		not-drawn		verified		fullmoonplanetbloom/BloomMat
@@ -2602,7 +2616,7 @@ b5b1567b142804d8		chitin		verified		smallfly/lambert6
 b5b44f5d0fe985f8		rock		verified		dinopackunbattlelv2planetlow/lambert5_v +1
 b5b92ea9b6950d9e		painted-metal		verified		minibattleshipgalaxy/lambert18_v
 b5b983db78dc8b3b		chitin		verified		submarinevolcanobigcolumn/BigCalamOp_Mat_v
-b5bd209f2c3f21c5		membrane		verified		bossstinkbugwing/lambert2_v_x +1
+b5bd209f2c3f21c5		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert2_v_x +1
 b5c779d7ae8eb9cc		brick		verified		oceanpuddingplanet/lambert94_v
 b5ce7fac35c4af25		lacquer		verified		banekiti/lambert2_v
 b5d4f0cb23390c24		marble		verified	C-11: a floor or a wall of polished stone	otakingbathplanet/UraMat2_v
@@ -2618,7 +2632,7 @@ b6faf42855af0899		brick		verified		lavamazecubeplanetlow/StoneWallMat_v
 b6fb6c983255ee57		lamp	emission=210	verified		quarterrollgravityroomarrow/sankakulamp_v
 b7781760b5cb74ee		glass-pane		verified		ufokinoko/lambert4_v +1
 b7781760b5cb74ee	astrodecoratepartsa/CrystalFaceMat	not-drawn		verified	one plain colour on many models; on this one it is not drawn
-b799ffdd323f8ef6		membrane		verified		beemariowing/WingMat2 +1
+b799ffdd323f8ef6		plastic		verified	row 41: the game's own blended draw stands (rt_census.rs INSECT_WING), its painted rim and veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	beemariowing/WingMat2 +1
 b7ab0305f433e5af		iron		verified		bigbirikyu/Env_v
 b808e311c7650635		cream		verified		candylifta/Cream_00_v +1
 b813ad300b4491ad		ice-frosted		verified		smallmazeplanet/GroundMat_v(2)
@@ -2721,7 +2735,7 @@ be94bbde0c1d9ac3		wood		verified		challengeballrotatebridgea/lambert16_v
 be96b6a1c4865668		sky		verified		openingceremonysky/Sky1_v
 beaad0cbd144a086		brick		verified		miniheavenlybeachgalaxy/StoneLow_v
 bec8340806f55ea1		earth		verified		dodoryuhillb/MogucchiHill_Mat_v +3
-becedae10ab1b3c9		ice		verified		iceball/UraMat_v
+becedae10ab1b3c9		ice	thick=ice	verified		iceball/UraMat_v
 bf26317b2283dc9a		sky		verified		astrodomeskya/WaterMat_v +2
 bf26de06670b2fa1		wood		verified		heavenlybeachtimerstepa/WoodYellow01_v +2
 bf56841e917c5a8f		energy	emission=390	verified		bossbegomanhead/lambert2_v +4
@@ -2736,7 +2750,7 @@ bf982dc20b126659		not-drawn		verified		demopeachcastlegate/Dark_v_x
 bf9ec071fddc66e9		leaf		verified		cutradish/Leaf_v
 bfa2954516722f75		painted-metal		verified		jumpstand/JumpStand65164_v
 bfbb3c1bea1f6a13		glow-card	emission=45	verified		mariolauncherattractor/AttractorMat +1
-bfbd5d97870b4ad2		brick	art=still	verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallW_v
+bfbd5d97870b4ad2		brick	art=still	verified	C-05: a fifth of its brightness still follows its sides, none under half the lightest; a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallW_v
 bfc8d047528f0564		sky		verified		demopeachcastlegate/DemoSky
 bfc9e40605ea677d		painted-metal		verified		begomanspring/BegomanSpring_m1_v +2
 bfeffba689cd1f7e		brick		verified	its art is rough stone or brick, not glazed tile	icevolcanoappearstepa/appearstepA02_v +8
@@ -2884,7 +2898,7 @@ ca028eccfa42a06c		chitin		verified		kouraa/Koura1
 ca277236e7c24af0		painted-metal		verified		jumpbeamerhead/JumpGuarderHead_m1_v
 ca28be8b5c7da5f7		rock		verified		planetdisk/lambert16 +2
 ca3958d0428a7857		gold		verified		otakingbath/SteelMat_v
-ca5335d0330b70a9		ice		verified		twinfalllakeplanetlow/kori_v
+ca5335d0330b70a9		ice	thick=ice	verified		twinfalllakeplanetlow/kori_v
 ca534cd05829bc4a		luma	emission=40	verified		tico/Body1_v +2
 ca5f5cceeb8d5c16		petal		verified		astrodometower/FlowerW_v
 ca6240481b425e81		panel	emission=45	verified		trialbubbleaplanet/BM_02_v +1
@@ -3093,7 +3107,7 @@ d63b6890ef9b760a		painted-metal		verified		minikoopajrshiplv1galaxy/MiniKoopaJrS
 d63ff6de5651fbcf		grass	through=0,0,0	verified		twinpeanutsplanetalow/kokedama_b_low_v
 d643f7a410c3aae7		brick		verified		neckdragon/Renga_v
 d649d514be10a94a		silver	rough=0.02	verified		mirror/MirrorMat +1
-d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopavs2partsreststepa/saku00_v +6
+d64f3bf1552e3916		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopavs2partsreststepa/saku00_v +6
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
@@ -3101,7 +3115,7 @@ d68be37ac4bb5c6a		painted-metal	coat=0 rough=0.55	verified	light grey banded spi
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		verified	a jellyfish's body	jellyfish/JellyFish1_v
-d6dc9a37dc251311		painted-metal	albedo=0.013,0.013,0.013	verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
+d6dc9a37dc251311		painted-metal	albedo=0.013,0.013,0.013	verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
 d706edc8c923413b		eye		verified		neckdragon/Tekari_v
 d712faa851e8f8fb		painted-metal		verified		cannonfortressbreakstepa/whiteneji_v +7
 d716e62b507126c6		air		verified		bossplanetr50/lambert41
@@ -3165,7 +3179,7 @@ dbb171da75499e85		cotton		verified		luigitornado/Body1_v +1
 dbbaceafe1816b83		leaf		verified		lavamazecubeplanet/GardenIvy_v
 dbc104c5e8a7b305		not-drawn		verified		koopafirebloom/fire_v_x +1
 dbcca5f8261a3138		chitin		verified		submarinevolcanoplanetlow/lambert14_v +1
-dbe1770df1f3f3f6		ice		verified		icecannonplanet/IceFlame_v +1
+dbe1770df1f3f3f6		ice	thick=ice-white	verified		icecannonplanet/IceFlame_v +1
 dbec29664807aceb		earth		verified		tripodplanet/lambert18_v
 dbeeed47d5ff0c64		skin		verified		rosetta/eyeLid_v +1
 dbf1405b4255b051		skin		verified		rosettamiddle/RosettaSkinMat_v
@@ -3559,7 +3573,7 @@ f1859ee96ecdc536		lacquer		verified	a window with nothing modelled behind it, dr
 f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v
 f1e40469a27c25a1		chitin		verified		submarinevolcanoplanet/lambert14_v
 f1e8cdf4c1aad761		painted-metal		verified		cannonfortressplanet/black_v +1
-f1f0a5161bc38d8f		painted-metal		verified		astrobasecenterb/WhiteMetalMat_v +3
+f1f0a5161bc38d8f		painted-metal		verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours	astrobasecenterb/WhiteMetalMat_v +3
 f20da544a746a820		brick		verified		starduststepa/lambert2_v +4
 f2468ad25f937813		steel		verified		iceupdownshutterdoora/Orange02_v
 f266d21a38fa5f24		painted-metal		verified		cannonfortressbreakstepa/yellowfloorfuti_v +1
@@ -3614,7 +3628,7 @@ f617b5eb30ffc4d0		painted-metal		verified		waterpressure/WaterPressure2_v
 f61ec623a1ba42af		grass	through=0,0,0	verified		minicosmosgardengalaxy/TurfMat_v
 f6273a36447daf19		brick		verified		waterroadcaveplanet/tekkouceil_v
 f65a086191f311a6		rock		verified		piefortresslow/RockMat_v
-f667e5e063d49219		ice		verified		icestepnoslip/IceStepNoSlip_Mat
+f667e5e063d49219		ice	thick=ice	verified		icestepnoslip/IceStepNoSlip_Mat
 f69724f5427de7e6		wood		verified		foresthomegate/Wood002_v +4
 f6a17e031c72d6cc		painted-metal		verified	its art is painted in colours no bare metal has	tripodbossbodya/PipeTex_v
 f6a210831447cfaf		leaf-waxy		verified		planttop/TopMat_v
@@ -3656,7 +3670,7 @@ f8fe229cc41b58ad		painted-metal		verified		hugebattleshipplanet/parts_v
 f901015742ad37bd		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	minitrileglv1galaxy/FixMainBody_v
 f90d44f048a68101		leaf		verified		plantseed/SeedMat_v +2
 f9226f88fb178b15		painted-metal		verified		dodoryu/DodoryuMet_Mat_v
-f924dc1d5f4af65e		membrane		verified		honeyqueenwing/lambert3_v_x +1
+f924dc1d5f4af65e		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	honeyqueenwing/lambert3_v_x +1
 f934cd2db437adcf		fur		verified		trickrabbitbaby/TrickRabbit_m_v
 f966775e5eca2ebe		fur		verified		dodoryu/FurDodoryuFaceCry_Mat_v
 f97fffc1b1abe8a5		sky		verified		cloudsky/Cloud01Mat_v +3
