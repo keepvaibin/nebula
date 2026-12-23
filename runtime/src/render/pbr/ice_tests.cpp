@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ice while tracing: the shaders' own text (runtime/shaders/rt/rt_ice.hlsli) against published numbers, a random walk through
-// bubbles and planes met the slow way.
+// bubbles and Snell's law, and the facets, the streaks and the milky light it makes of the game's pictures.
 #include "pbr_tests.h"
 
 #include <cmath>
@@ -85,145 +85,74 @@ float3 any_way(std::mt19937& dice) {
     return normalize(float3(to(dice), to(dice), to(dice)));
 }
 
-// The nearest site of a wide search: the cell a place truly lies in.
-uint true_cell(float3 p) {
-    const int cx = int(std::floor(p.x)), cy = int(std::floor(p.y)), cz = int(std::floor(p.z));
-    float best = 1e9f;
-    uint id = 0u;
-    for (int z = -2; z <= 2; ++z) {
-        for (int y = -2; y <= 2; ++y) {
-            for (int x = -2; x <= 2; ++x) {
-                const IceSite s = ice_site(cx + x, cy + y, cz + z);
-                const float3 d = s.at - p;
-                if (dot(d, d) < best) {
-                    best = dot(d, d);
-                    id = s.id;
-                }
-            }
-        }
-    }
-    return id;
-}
-// A look followed from wall to wall against the same look walked in small steps, and the same wall from two eyes.
-void a_crack_stands_where_it_is() {
+void a_look_bends_into_it() {
     std::mt19937 dice(7);
-    std::uniform_real_distribution<float> any(-20.0f, 20.0f);
-    int asked = 0, right = 0, plane = 0;
-    for (int i = 0; i < 400; ++i) {
-        const float3 from(any(dice), any(dice), any(dice)), way = any_way(dice);
-        IceCell cell = ice_cell(from);
-        expect(cell.site.id == true_cell(from), "a place lies in the cell of its nearest site");
-        float gone = 0.0f;
-        for (int n = 0; n < 3; ++n) {
-            const IceWall w = ice_wall(cell, from, way, gone);
-            float walked_to = gone + 1e-4f;
-            while (walked_to < gone + 4.0f && true_cell(from + way * walked_to) == cell.site.id) {
-                walked_to += 0.002f;
-            }
-            ++asked;
-            right += std::fabs(walked_to - w.at) < 0.005f ? 1 : 0;
-            // From another eye the look to that point meets the same plane there: it is a place, no picture moved along.
-            const float3 at = from + way * w.at, eye = from + cross(way, any_way(dice)) * 0.05f, there = normalize(at - eye);
-            if (ice_cell(eye).site.id == cell.site.id && n == 0) {
-                const IceWall seen = ice_wall(ice_cell(eye), eye, there, 0.0f);
-                const float3 d = eye + there * seen.at - at;
-                plane += seen.to.site.id != w.to.site.id || dot(d, d) < 1e-5f ? 0 : 1;
-            }
-            gone = w.at;
-            cell = w.to;
-        }
-    }
-    expect(right > asked * 98 / 100, "a look meets the walls a walk in small steps meets (" + std::to_string(right) + " of " + std::to_string(asked) + ")");
-    expect(plane == 0, "and two eyes see a wall at one place");
-}
-
-void the_noise_has_its_own_slope() {
-    std::mt19937 dice(3);
-    std::uniform_real_distribution<float> any(-30.0f, 30.0f);
-    float worst = 0.0f;
-    for (int i = 0; i < 400; ++i) {
-        const float3 p(any(dice), any(dice), any(dice));
-        const float3 s = ice_noise(p).slope;
-        const float h = 2e-3f;
-        const float3 d((ice_noise(p + float3(h, 0, 0)).value - ice_noise(p - float3(h, 0, 0)).value) / (2 * h),
-                       (ice_noise(p + float3(0, h, 0)).value - ice_noise(p - float3(0, h, 0)).value) / (2 * h),
-                       (ice_noise(p + float3(0, 0, h)).value - ice_noise(p - float3(0, 0, h)).value) / (2 * h));
-        const float3 off = s - d;
-        worst = std::fmax(worst, dot(off, off));
-    }
-    expect(worst < 1e-3f, "the relief's normal is its height's");
-}
-
-IcePlace place_at(float3 at, float width, std::mt19937& dice) {
-    IcePlace p;
-    p.place = at;
-    p.normal = any_way(dice);
-    p.view = any_way(dice);
-    if (dot(p.view, p.normal) < 0.0f) {
-        p.view = p.view * -1.0f;
-    }
-    p.width = width;
-    p.light = -1.0f;
-    p.kept = 1.0f;
-    return p;
-}
-void it_is_bright_and_never_more_than_white() {
-    std::mt19937 dice(5);
-    std::uniform_real_distribution<float> any(-9000.0f, 9000.0f), light(0.0f, 1.0f);
-    for (const uint kind : {kIceClear, kIceWhite}) {
-        float darkest = 1.0f, bluest = 1.0f, most = 0.0f, least_way = 1.0f;
-        for (int i = 0; i < 3000; ++i) {
-            IcePlace p = place_at(float3(any(dice), any(dice), any(dice)), 0.5f + 30.0f * light(dice), dice);
-            p.light = i % 2 == 0 ? light(dice) : -1.0f;
-            const IceLook l = ice_look(kind, p, i % 3 != 0);
-            darkest = std::fmin(darkest, dot(l.colour, float3(0.2126f, 0.7152f, 0.0722f)));
-            bluest = std::fmin(bluest, l.colour.z);  // the least blue of all
-            most = std::fmax(most, std::fmax(l.colour.x, std::fmax(l.colour.y, l.colour.z)));
-            least_way = std::fmin(least_way, dot(l.normal, p.normal));
-            expect(l.colour.z >= l.colour.x && l.rough > 0.05f && l.rough < 0.9f && l.lost >= 0.0f, "ice is blue where it has a hue");
-        }
-        expect(darkest > 0.12f && bluest > 0.45f, "ice is never dark: the deepest of it is still a clear blue");
-        expect(most < 0.97f, "nor sends back more than came");
-        expect(least_way > 0.9f, "and its skin is nearly even");
-    }
-}
-// Far off, what is finer than a pixel is its mean: two places beside each other look alike.
-void it_is_quiet_from_far() {
-    std::mt19937 dice(9);
-    std::uniform_real_distribution<float> any(-9000.0f, 9000.0f);
-    float worst = 0.0f;
-    for (int i = 0; i < 300; ++i) {
-        IcePlace p = place_at(float3(any(dice), any(dice), any(dice)), 900.0f, dice);
-        const IceLook a = ice_look(kIceClear, p, true);
-        p.place = p.place + any_way(dice) * 450.0f;
-        const IceLook b = ice_look(kIceClear, p, true);
-        const float3 d = a.colour - b.colour;
-        worst = std::fmax(worst, std::sqrt(dot(d, d)));
-    }
-    expect(worst < 0.03f, "ice far off does not flicker (" + std::to_string(worst) + ")");
-}
-// What stands in ice that is looked through: a share of the look, never more light than came, nothing in no ice, calm from far.
-void what_is_in_it_is_seen_through_it() {
-    std::mt19937 dice(21);
-    std::uniform_real_distribution<float> any(-9000.0f, 9000.0f);
-    const IceKind k = ice_kind_of(kIceClear);
-    float most = 0.0f, least = 1.0f, mean = 0.0f, none = 0.0f, worst = 0.0f;
     for (int i = 0; i < 2000; ++i) {
-        IcePlace p = place_at(float3(any(dice), any(dice), any(dice)), 2.0f, dice);
-        const IceWithin w = ice_within(k, p, 250.0f);
-        expect(w.cover >= 0.0f && w.cover <= 1.0f && w.colour.x < 0.97f && w.colour.z >= w.colour.x - 1e-4f, "a share of the look, white or blue");
-        most = std::fmax(most, w.cover);
-        least = std::fmin(least, w.cover);
-        mean += w.cover / 2000.0f;
-        none = std::fmax(none, ice_within(k, p, 0.0f).cover);
-        p.width = 900.0f;
-        const float a = ice_within(k, p, 250.0f).cover;
-        p.place = p.place + any_way(dice) * 450.0f;
-        worst = std::fmax(worst, std::fabs(a - ice_within(k, p, 250.0f).cover));
+        const float3 n = any_way(dice);
+        float3 v = any_way(dice);
+        v = dot(v, n) < 0.0f ? v * -1.0f : v;
+        if (dot(v, n) < 0.05f) {
+            continue;
+        }
+        const IceWay w = ice_way(v, n);
+        const float3 out = cross(v, n), in = cross(w.dir, n);
+        expect(near(std::sqrt(dot(in, in)) * kIceIndex, std::sqrt(dot(out, out)), 2e-3f), "the sine in ice is the sine in air over 1.31 (Snell)");
+        expect(near(dot(w.dir, n), -w.down, 2e-3f) && dot(w.dir, v) < 0.0f, "and the look goes down, on from the eye");
     }
-    expect(none < 1e-4f, "no ice, no cracks");
-    expect(mean > 0.10f && mean < 0.55f && least < 0.08f && most > 0.6f, "clear here and white there (" + std::to_string(least) + " " + std::to_string(mean) + " " + std::to_string(most) + ")");
-    expect(worst < 0.03f, "calm from far (" + std::to_string(worst) + ")");
+}
+// Two ways of a mesh's coordinate over a face, unit and across each other as a slanted mapping has them.
+void two_ways(float3 n, std::mt19937& dice, float3& u, float3& v) {
+    const float3 a = normalize(cross(n, any_way(dice))), b = cross(n, a);
+    u = a;
+    v = normalize(b + a * 0.3f);
+}
+void a_facet_leans_by_its_picture() {
+    std::mt19937 dice(9);
+    for (int i = 0; i < 500; ++i) {
+        const float3 n = any_way(dice);
+        float3 u, v;
+        two_ways(n, dice, u, v);
+        const float3 low = ice_facet(n, u, v, 0.0f), high = ice_facet(n, u, v, 1.0f);
+        expect(dot(low, n) > 0.97f && dot(high, n) > 0.97f, "a facet leans some degrees and no more: a slab stays a slab");
+        expect(dot(low, high) < 0.996f, "two facets of two lights mirror two ways");
+        expect(near(dot(ice_facet(n, u, v, 0.45f), n), 1.0f, 1e-5f), "and the middle light is the face itself");
+        // A coordinate that gives no way over the face (a mesh with none) leaves it as it is.
+        const float3 none(0.0f, 0.0f, 0.0f);
+        expect(near(dot(ice_facet(n, none, none, 1.0f), n), 1.0f, 1e-5f), "no coordinate, no lean");
+    }
+}
+void a_streak_rises_gently() {
+    std::mt19937 dice(11);
+    std::uniform_real_distribution<float> any(0.0f, 2.0f);
+    for (int i = 0; i < 500; ++i) {
+        const float3 n = any_way(dice);
+        float3 u, v;
+        two_ways(n, dice, u, v);
+        const float3 rise = u * any(dice), skin = ice_streaked(n, rise);
+        expect(dot(skin, n) > 0.99f && dot(skin, u) <= 1e-5f, "a streak's skin leans back from its rise, a little");
+        expect(near(dot(ice_streaked(n, float3(0.0f, 0.0f, 0.0f)), n), 1.0f, 1e-5f), "even ice is even");
+    }
+}
+void its_light_is_milk_and_never_more_than_came() {
+    float before = -1.0f;
+    for (int i = 0; i <= 20; ++i) {
+        const float a = float(i) / 20.0f;
+        const float m = ice_milk(a, a);
+        expect(m >= before && m >= 0.0f && m < 0.8f, "lighter facets are milkier, and the ice is still looked through");
+        before = m;
+        const float r = ice_skin_rough(a);
+        expect(r >= 0.05f && r <= 0.10f, "its skin is clear ice's");
+    }
+    expect(ice_milk(0.0f, 0.0f) == 0.0f, "between its facets it is clear");
+    for (const float3 c : {kIceMilk, kIceStreakLight, kIceStreakDark, kIceWallLight, kIceWallDark}) {
+        expect(c.x < 0.95f && c.y < 0.95f && c.z < 0.95f && c.z >= c.x, "ice sends back less than came, and blue the most");
+    }
+    const float3 weights(0.2126f, 0.7152f, 0.0722f);
+    expect(dot(kIceStreakDark, weights) > 0.4f && dot(kIceWallDark, weights) > 0.2f, "ice is never dark, between its streaks or on its far wall");
+    expect(dot(kIceStreakLight, weights) > dot(kIceStreakDark, weights) && dot(kIceWallLight, weights) > dot(kIceWallDark, weights), "and its light parts are lighter");
+    const float3 shade = ice_light(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), -1.0f);
+    const float3 sun = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f);
+    expect(shade.x > 0.15f && near(sun.x, 1.0f, 1e-5f), "in shadow it is not black, in the sun it has the sun's light and no more");
 }
 void only_ice_is_ice() {
     expect(ice_kind(0xFFFFu | kIceClear << 16u) == kIceClear && ice_kind(0xFFFFu | kIceWhite << 16u | 31u << 25u) == kIceWhite, "ice's words name ice");
@@ -240,11 +169,10 @@ void only_ice_is_ice() {
 void ice() {
     it_takes_what_ice_takes();
     its_body_is_a_walk_through_bubbles();
-    a_crack_stands_where_it_is();
-    the_noise_has_its_own_slope();
-    it_is_bright_and_never_more_than_white();
-    it_is_quiet_from_far();
-    what_is_in_it_is_seen_through_it();
+    a_look_bends_into_it();
+    a_facet_leans_by_its_picture();
+    a_streak_rises_gently();
+    its_light_is_milk_and_never_more_than_came();
     only_ice_is_ice();
 }
 

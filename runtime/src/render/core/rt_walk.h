@@ -619,6 +619,14 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 // anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
 // numbers, the big soap bubble cut in four was drawn as coloured shards.
 [[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
+// The flags of a body of water by its draw's: water has no holes. The game leaves pixels of its water out by their alpha to draw ripples as
+// lines (the Star Festival's moat between 40 and 160 of 255: patches of the night sky under the world stood in it), so no ray asks that test, and
+// where the program makes one (`holed`) no raster word names the water: the eye's ray finds its whole face. A fall's torn edge and a
+// froth's (kRtItemClassWaterFoam, or `froth`: water with a body of its own, laid over other water by its alpha) keep theirs.
+[[nodiscard]] inline constexpr bool rt_water_whole(std::uint32_t look_class, bool froth) noexcept { return look_class == kRtItemClassWater && !froth; }
+[[nodiscard]] inline constexpr std::uint32_t rt_holed_flags(std::uint32_t look_class, bool froth, bool holed, std::uint32_t tested) noexcept {
+    return !rt_water_whole(look_class, froth) ? tested : holed ? kRtItemRinged : 0u;
+}
 // Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
 // effect's bubbles, which no raster draws as spheres).
 [[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {
@@ -1656,7 +1664,10 @@ public:
     // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
     // the tracer to read.
     std::vector<std::uint32_t> frame_solid_site;
-    // The draws of materials blended for a fade alone (GpuMesh::fades), for the log: taken as solids; drawn after the tracer's point;
+    // Those of them the game draws after the tracer's point (rt_paint.h RtFadeDraw::Early): drawn just before it, and there alone
+    // (RenderCore::rt_draw_early).
+    std::vector<std::uint32_t> frame_early_items;
+    // The draws of materials blended for a fade alone (GpuMesh::fades), for the log: taken as solids; those of them after the tracer's point;
     // another's by their class or row; fading now; not such a draw by their state.
     std::uint32_t frame_fades[5]{};
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
@@ -1723,6 +1734,8 @@ public:
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
     // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    std::vector<std::uint32_t> frame_white;  // the constants of the frame's spray and drop draws (rt_white_rows)
+    float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the
