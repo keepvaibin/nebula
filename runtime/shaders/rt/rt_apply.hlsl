@@ -432,8 +432,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
                 // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
                 const float4 coat = g_mirror.Load(pixel);
-                const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
-                const float3 through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * air_through;
+                const bool star = hot_item != 0u && rt_star(g_at.x + (hot_item - 1u) * kItemBytes);
+                const float shine = star ? kRtStarShine : hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
+                const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;
                 apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
             } else {
                 apply_put(id.xy, float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f));

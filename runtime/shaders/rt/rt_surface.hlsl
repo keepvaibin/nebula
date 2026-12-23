@@ -444,9 +444,13 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         class_ = lava ? kClassGloss : class_;
         const float shines = lava || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));
         const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
-        const bool shows_itself = !lava && rt_shows_itself(class_, shines, w3.w, w0.y);
-        const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;  // the dome takes no coat
-        class_ = rt_surface_class(class_, shows_itself, shine);
+        const bool sky = (w0.y & kItemSky) != 0u;
+        const bool star = !sky && !second && rt_star(at);  // in every stage's light: the Grand Star's own light is in its painted shine
+        const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));
+        // The dome takes no coat; a star is under one always.
+        const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;
+        class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);
+        rough = star ? kRtStarCoat : rough;
         // The paint it wears (rt_shade.hlsli), on its colour and its shine before any light; one that shows itself is the game's picture,
         // which has it on.
         [branch] if ((g_more.z & kRtHasPaint) != 0u && !second && !shows_itself) {
