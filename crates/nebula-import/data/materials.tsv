@@ -1083,7 +1083,7 @@ signature	only	substance	set	state	reason	seen on
 4d898f4c25b39767		ice	thick=ice-white:0.19:0.35:Rock_006_C	verified	frosted ice: the streaks of the rock picture the game bends its painted sky by	mirrormodeltwinfalllake/kori_v +2
 4d898f4c25b39767	driftwood/wood011_v	ice	thick=ice-white:0.19:0.35:Rock_006_C	verified	the spikes of ice in the lake of Beach Bowl's ice cave, pale blue as drawn: wood by their name alone
 4d898f4c25b39767	icemountainplanet/Ice01_v	ice	thick=ice-white:0.19:0.35:Rock_006_C	verified	the ice slide: frosted ice with the streaks of the rock picture the game bends its painted sky by	icemountainplanet/Ice01_v
-4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick		verified	one plain colour on many models; on this one it is brick
+4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick	tint=0.25,0.27,0.3	verified	Freezeflame's round stumps: the game shows dark grey stone, their corner colours alone cooked them near white; one plain colour on many models; on this one it is brick
 4d926dc0275f7dc0		energy	emission=3000	verified		searchbeamer/lambert5_v
 4da101df44fd9ea3		chitin		verified		spideritemshell/lambert4_v +1
 4da1f2827d1c4337		rock		verified		relayplanetd/lambert4_v
