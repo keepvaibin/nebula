@@ -145,7 +145,8 @@ static const float kMirrorConeTurns = 8.0f;
 static const float kSeaFarFrom = 3000.0f, kSeaFarTo = 12000.0f, kSeaFarCalm = 0.8f, kSeaFarRough = 0.7f;
 // A silvered pane's metal (silver's reflectance, the metal share of the record giving how much of it).
 static const float kSilver = 0.92f;
-static const float kCoatLight = 16.0f, kCoatSharp = 10.0f;  // the soft light in a ball's coat (a small metal share): bright, and dark about it
+static const float kCoatHue = 6.0f, kCoatLeast = 0.14f, kCoatMost = 0.85f;
+static const float3 kCoatPasses = float3(0.74f, 0.68f, 0.46f);  // a ball's gold coat: its hue over its glass's, its share straight on and at the rim
 // White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
 static const float kPlungeAlbedo = 0.85f;
 // Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
@@ -432,8 +433,13 @@ void clear_pixel(uint3 id, bool lone) {
         if (mode != kOpticFilm && !crystal) {
             // A ball of coated glass (a metal share) shows its soft lights under any sky: they are what one knows its coat by.
             const float coated = (g_items.Load(at + 44u) >> 24u) != 0u ? smoothstep(0.0002f, 0.001f, turn) : 0.0f;
+            float above;
+            const float3 coat_light = rt_coat_studio(dir, n, above);
+            // A flat pane takes the soft box and the strip alone: the fill lay as a milky haze along a box's far edge.
+            const float3 coat_seen = r * lerp(0.35f, 1.0f, above) + coat_light;
+            const float3 flat_seen = max(r, rt_studio(dir, n, 0.0f) * glass_empty_sky(dir));
             r = max(r, rt_studio(dir, n) * glass_empty_sky(dir));
-            r += coated * kCoatLight * pow(saturate(dot(dir, rt_sun_about(n))), kCoatSharp) * max(g_sun_light.rgb, 0.0f);
+            r = lerp(lerp(flat_seen, r, smoothstep(0.0002f, 0.001f, turn)), coat_seen, coated);
         }
     }
     if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
@@ -548,11 +554,13 @@ void clear_pixel(uint3 id, bool lone) {
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
     // space mirrored half the starfield, the lava and the sun a real one does: dull and dark over what it holds.
     const bool pane = (mode == kOpticGlass || mode == kOpticIce) && rt_finite(asfloat(g_items.Load(at + 68u))) < kPaneThick;
-    if (silver > 0.0f) {  // a ball's coat has its glass's hue, the soft lights in it too (gold over a blue sky stood as a pink veil)
-        r *= lerp(float3(1.0f, 1.0f, 1.0f), rt_clear_through(at), smoothstep(0.0002f, 0.001f, turn));
+    if (silver > 0.0f) {  // a ball's coat has its glass's hue, deeper than the nearly clear glass, the soft lights in it too (gold over a blue sky stood as a pink veil)
+        const float3 gold = lerp(pow(max(rt_clear_through(at), 1e-3f), kCoatHue), float3(1.0f, 1.0f, 1.0f), 0.7f * smoothstep(1.0f, 6.0f, rt_lum(r)));  // white at the heart of a light
+        r *= lerp(float3(1.0f, 1.0f, 1.0f), gold, smoothstep(0.0002f, 0.001f, turn));
     }
     const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
-    const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
+    const float coat = silver > 0.0f ? smoothstep(0.0002f, 0.001f, turn) : 0.0f;
+    const float silvered_f = coat > 0.0f ? lerp(silver, lerp(kCoatLeast, kCoatMost, pow(1.0f - c, 1.4f)), coat) : silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     // Ice's facets (rt_ice.hlsli): the light in them, and what one with air behind it turns back whole.
     const float ice_turned = slab ? kIceMirrorShown + max(g_material.Load(here).a - kIceFaceted, 0.0f) : 0.0f;
@@ -589,6 +597,7 @@ void clear_pixel(uint3 id, bool lone) {
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
         // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.
+        under *= lerp(float3(1.0f, 1.0f, 1.0f), kCoatPasses, coat);  // a coat of gold takes a part too: a deep clear middle
     } else if (water) {
         // Under the mirror and beside the white water, as all the water's own light is (keep_rgb): by the sun that reaches it.
         const float toward = saturate(dot(look, rt_sun_about(n)));

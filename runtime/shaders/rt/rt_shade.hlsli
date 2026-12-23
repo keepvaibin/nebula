@@ -2552,13 +2552,31 @@ float3 rt_mirror_seen(float3 from, float3 dir, float cone, uint options, inout u
 // above (kStudioFill) and one crisp strip just over the horizon (kStudioStrip), all laid by the face's Fresnel share, so they grow toward
 // the rim. On a floor the fill and the strip would show as one white plate over the whole pane: it takes the soft box alone.
 static const float kStudioKey = 8.0f, kStudioKeySharp = 24.0f, kStudioFill = 0.7f, kStudioStrip = 2.0f;
-float3 rt_studio(float3 dir, float3 n) {
+float3 rt_studio(float3 dir, float3 n, float fill = 1.0f) {
     const float3 sun_way = rt_sun_about(n);
     const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
     const float high = dot(dir, up);
     const float floor_ = smoothstep(0.995f, 0.999f, dot(n, up));
     return max(g_sun_light.rgb, 0.0f) * (kStudioKey * pow(saturate(dot(dir, sun_way)), kStudioKeySharp) +
-                                         (1.0f - floor_) * (kStudioFill * smoothstep(-0.4f, 0.9f, high) + kStudioStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f)));
+                                         (1.0f - floor_) * (kStudioFill * smoothstep(-0.4f, 0.9f, high) + kStudioStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f)) * fill);
+}
+// The studio a gold coat and a polished metal in glass are shown in: two soft boxes and a broad light above, brighter toward the sun, nothing
+// below, and an edge between them: by its light and dark shapes one knows the metal. `above`: 1 over the edge.
+static const float kCoatAbove = 1.6f, kCoatBox = 6.0f;
+float rt_soft_box(float along, float high, float4 box) {  // from, to along; from, to in height
+    return smoothstep(box.x - 0.08f, box.x + 0.08f, along) * (1.0f - smoothstep(box.y - 0.08f, box.y + 0.08f, along)) *
+           smoothstep(box.z - 0.08f, box.z + 0.08f, high) * (1.0f - smoothstep(box.w - 0.08f, box.w + 0.08f, high));
+}
+float3 rt_coat_studio(float3 dir, float3 n, out float above) {
+    const float3 sun_way = rt_sun_about(n);
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
+    const float high = dot(dir, up);
+    const float3 eye = normalize(-n + 1e-3f * up);  // the boxes stand to the sides of the eye, whichever way the sun is
+    const float3 side = normalize(cross(up, float3(0.0f, 0.0f, 1.0f)) + 1e-3f * eye);
+    const float along = dot(dir, side);
+    above = smoothstep(-0.05f, 0.1f, high);
+    return max(g_sun_light.rgb, 0.0f) * (kCoatAbove * above * (0.15f + 0.85f * smoothstep(0.0f, 0.9f, dot(dir, sun_way))) +
+                                         kCoatBox * (rt_soft_box(along, high, float4(0.3f, 0.75f, 0.3f, 0.7f)) + 0.5f * rt_soft_box(along, high, float4(-0.8f, -0.5f, 0.1f, 0.5f))));
 }
 
 // A clear body's index against the medium the light reaches it through: water's (kRtWaterIor) where the eye is under
