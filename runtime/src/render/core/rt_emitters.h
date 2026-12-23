@@ -190,6 +190,9 @@ struct RtGlowLink {
 // A chain as ONE light: `lamp` its strand (its middle, bound, thickness: its links' by their lengths, segments), or a plain glowing body where it
 // is one round link. Returns its length in units, which a row's candela a metre counts (rt_glow_chain_lengths, summed); 0: no chain.
 float rt_lay_strand(RtLamp& lamp, const std::vector<RtGlowLink>& chain);
+// Whether a glowing line (`body`, a strand) is the body of a beam of the game's (`beam`, as wide as its disc, its reach twice its
+// length): it lies in it, half its length long or more. Such a beam is one light, its body's.
+[[nodiscard]] bool rt_beam_has_body(const RtLamp& beam, const RtLamp& body) noexcept;
 // Pane `pane` of a wide glowing mesh (rt_panes.h) as `lamp`, under its joint's rows (3 rows of 4): a disc where it stands, as
 // wide as its faces lie, giving `luminance` (cd/m2) times its true surface on its axis. False where the rows or the light are no light.
 inline constexpr std::size_t kRtPaneLampsMost = 16u;

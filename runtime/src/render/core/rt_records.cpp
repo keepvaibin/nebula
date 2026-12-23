@@ -602,20 +602,31 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
                                      const std::uint32_t* live) noexcept {
     // Under a quarter of what the file's program shows at its brightest the shine goes with the rest, and is gone at black.
     constexpr float kFades = 0.25f;
+    // A part the game keeps dark until its light is back (rt_measure.rs RTMT_PROGRAM_DIMS: bit 19, with no other coordinate in bits
+    // 20-23). Its paint is taken off by a register, so at a white texel it may be the file's own while all its picture is black: it is
+    // measured at a mid grey, and its mirror and coat have the share its paint has, all the way. By the quarter alone the locked
+    // Observatory's ceiling stood in full chrome over a black hall.
+    constexpr std::uint32_t kDims = 1u << 19u, kOther = 15u << 20u;
+    const bool dims = words != nullptr && count >= kRtProgramHeadWords && (words[0] & (kDims | kOther)) == kDims;
     const pbr::SurfaceRecord record = record_in_colour(cooked_record, words, count, env, live);
-    float was[4], is[4];  // with every map white, the painted reflection's too
+    const float texel = dims ? 0.5f : 1.0f;
+    float was[4], is[4];  // the painted reflection white
     if (words == nullptr || live == nullptr || count < kRtProgramHeadWords ||
-        !rt_program_evaluate(words, count, env, 1.0f, nullptr, was, 1.0f) || !rt_program_evaluate(words, count, env, 1.0f, live, is, 1.0f)) {
+        !rt_program_evaluate(words, count, env, 1.0f, nullptr, was, texel) || !rt_program_evaluate(words, count, env, 1.0f, live, is, texel)) {
         return record;
     }
     const auto brightest = [](const float (&c)[4]) { return std::clamp(std::max({c[0], c[1], c[2]}), 0.0f, 1.0f); };
-    const float full = kFades * brightest(was), shine = full > 0.0f ? std::min(brightest(is) / full, 1.0f) : 1.0f;
+    const float full = brightest(was), share = full > 0.0f ? std::min(brightest(is) / full, 1.0f) : 1.0f;
+    const float whole = std::min(share / kFades, 1.0f), shine = dims ? share : whole;
     if (!(shine < 1.0f)) {
         return record;
     }
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
+    if (dims && s.transport != pbr::Transport::Opaque) {
+        return record;  // a pane: what it mirrors is as dark as the hall round it
+    }
     s.ior = 1.0f + (s.ior - 1.0f) * shine;  // at 1 it mirrors nothing (surface_closure.hlsli)
-    s.metalness *= shine;
+    s.metalness *= whole;                    // a metal's own colour has the share already
     s.coat *= shine;
     s.sheen = s.sheen * shine;
     return pbr::pack_surface(s);
@@ -662,7 +673,7 @@ bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& r
     if (!in_art && !gem_gain(look, index, 55u, s, record)) {
         return false;
     }
-    constexpr float kGlint = 40.0f;  // cd/m2, times the stone's colour: the game's Star Bits sparkle
+    constexpr float kGlint = 50.0f;  // half of white times the stone's colour, as every body lit from inside (glow_face.rs BODY_MOST)
     s.transport = pbr::Transport::Opaque;
     s.through = {0.0f, 0.0f, 0.0f};
     s.depth = 0.0f;

@@ -17,6 +17,7 @@ pub mod debake_map;
 pub mod distance;
 pub mod dol;
 pub mod ghost;
+pub mod glow_face;
 pub mod gltf;
 pub mod modern_audio;
 pub mod formats;

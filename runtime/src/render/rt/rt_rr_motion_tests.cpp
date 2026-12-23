@@ -241,7 +241,7 @@ bool a_rough_face_does_not_flicker() {
         return rr_parallax_way(eye, lerp(rr_parallax(eye, own, none), mean, held), none);
     };
     const float rough = rr_lobe_held(0.5f), mirror = rr_lobe_held(0.05f);
-    bool ok = expect(rough == 1.0f && rr_lobe_held(0.35f) == 1.0f && mirror == 0.0f, "a rough face takes its rays together, a mirror its own");
+    bool ok = expect(rough == 1.0f && rr_lobe_held(0.25f) == 1.0f && mirror == 0.0f, "a rough face takes its rays together, polished brass (0.25) too, a mirror its own");
     const float before = std::fabs(motion(80.0f) - motion(none)), after = std::fabs(motion(taken(80.0f, rough)) - motion(taken(none, rough)));
     ok &= expect(before > 10.0f && after < 0.01f, "a miss beside a hit: ten pixels apart by the rays' own lengths, none taken together");
     const float middle = motion(taken(80.0f, rough));

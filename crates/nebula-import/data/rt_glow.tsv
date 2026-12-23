@@ -52,7 +52,8 @@ ticocomet	own	800
 ticojii	own	700
 ticoshop	own	700
 straytico	own	700
-kinokooneup	0.45 1.0 0.45	60
+# The 1-Up lights itself in the game wherever it is: in its crystal in a dark room 60 left it a dark shape (row 647).
+kinokooneup	0.45 1.0 0.45	180
 ticoshopgoodsoneup	0.45 1.0 0.45	60
 kinokolifeup	1.0 0.45 0.45	60
 ticoshopgoodslifeup	1.0 0.45 0.45	60
@@ -480,5 +481,6 @@ astrostarplatemachine/stoneflatmat_v_x	own	60
 astrostarplateobservatory/stoneflatmat_v_x	own	60
 astrostarplatetower/stoneflatmat_v_x	own	60
 astrostarplatewell/stoneflatmat_v_x	own	60
-# The Gateway's capsule at the pipe's end: a lamp of the Luma inside it (row 626).
-shockwavegenerator/glass_ura_v	0.55 0.78 1.0	500
+# The Gateway's capsule at the pipe's end: a lamp of the Luma inside it; at 500 its glass stayed dim and clear beside the Luma (row 626).
+shockwavegenerator/glass_ura_v	0.55 0.78 1.0	2000
+rock/indtex_v	1 0.05 0.03	6

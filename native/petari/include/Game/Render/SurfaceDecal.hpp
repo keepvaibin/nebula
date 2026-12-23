@@ -15,10 +15,11 @@
 
 namespace SurfaceDecals {
     // A print's look: the colour's share taken at its floor, the roughness added there, the dent's depth in units.
-    inline constexpr f32 cPrintDarken = 0.3f;
+    inline constexpr f32 cPrintDarken = 0.6f;
     inline constexpr f32 cPrintRoughness = -0.35f;
     inline constexpr f32 cPrintDepth = 3.0f;
-    // How far the box reaches over and under the ground, units: the ground under a print is seldom flat.
+    // The box's half depth, units: it reaches this far over the print's place, and three times as far under it (the drawn
+    // ground lies under the place the game gives; surface_decal_core.hlsli kPbrDecalBelow).
     inline constexpr f32 cPrintReach = 12.0f;
 
     // Whether the look records the prints as decals (and draws none of their quads): only while the host's picture takes

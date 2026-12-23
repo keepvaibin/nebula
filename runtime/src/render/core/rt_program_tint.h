@@ -131,7 +131,7 @@ inline bool rt_program_sunk(const std::uint32_t* words, std::size_t count, std::
 // raster_colour). `live`: the draw's block (rt_glue.cpp rt_program_live: word 0 its mask, words 1-14 head words 5-18),
 // or null. False where the words are not a program.
 inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, std::uint32_t env, float env_value, const std::uint32_t* live,
-                                float out[4], float texel = 0.5f) {
+                                float out[4], float texel = 0.5f, float vertex = 0.5f) {
     using namespace program_tint;
     if (words == nullptr || count < kRtProgramHeadWords) {
         return false;
@@ -160,7 +160,7 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
     const Rgba material[2] = {rgba8(head[15]), rgba8(head[16])};
     const Rgba ambient[2] = {rgba8(head[17]), rgba8(head[18])};
     const std::uint32_t bits = head[19];
-    const Rgba grey{{0.5f, 0.5f, 0.5f, 1.0f}};
+    const Rgba grey{{vertex, vertex, vertex, 1.0f}};
     const Rgba mapped{{texel, texel, texel, 1.0f}};
     // The rasteriser's colour `code` under full light (rt_common.hlsli rt_program_raster, the lights' alpha whole).
     const auto raster = [&](std::uint32_t code) -> Rgba {

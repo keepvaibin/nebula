@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ice while tracing: the shaders' own text (runtime/shaders/rt/rt_ice.hlsli) against published numbers, a random walk through
-// bubbles and Snell's law, and the facets, the streaks and the milky light it makes of the game's pictures.
+// bubbles and Snell's law, and the facets, the streaks and the light it makes of the game's pictures.
 #include "pbr_tests.h"
 
 #include <cmath>
@@ -112,14 +112,24 @@ void a_facet_leans_by_its_picture() {
         const float3 n = any_way(dice);
         float3 u, v;
         two_ways(n, dice, u, v);
-        const float3 low = ice_facet(n, u, v, 0.0f), high = ice_facet(n, u, v, 1.0f);
-        expect(dot(low, n) > 0.97f && dot(high, n) > 0.97f, "a facet leans some degrees and no more: a slab stays a slab");
-        expect(dot(low, high) < 0.996f, "two facets of two lights mirror two ways");
-        expect(near(dot(ice_facet(n, u, v, 0.45f), n), 1.0f, 1e-5f), "and the middle light is the face itself");
+        for (int k = 0; k <= 10; ++k) {
+            const float level = 0.1f * float(k);
+            const float3 a = ice_facet(n, u, v, level, 1.0f), next = ice_facet(n, u, v, level + 0.05f, 1.0f);
+            expect(dot(a, n) > 0.96f && dot(a, n) < 0.995f, "a facet leans 6 to 16 degrees: a slab stays a slab");
+            expect(dot(a, next) < 0.99f, "two facets of near lights mirror two ways");
+            expect(near(dot(ice_facet(n, u, v, level, 0.0f), n), 1.0f, 1e-5f), "too far off to be told apart, the face is even");
+        }
         // A coordinate that gives no way over the face (a mesh with none) leaves it as it is.
         const float3 none(0.0f, 0.0f, 0.0f);
-        expect(near(dot(ice_facet(n, none, none, 1.0f), n), 1.0f, 1e-5f), "no coordinate, no lean");
+        expect(near(dot(ice_facet(n, none, none, 1.0f, 1.0f), n), 1.0f, 1e-5f), "no coordinate, no lean");
     }
+    float before = 2.0f;
+    for (int i = 0; i <= 40; ++i) {
+        const float told = ice_told(0.5f * float(i));
+        expect(told >= 0.0f && told <= 1.0f && told <= before, "the wider the footprint the less a facet is told apart");
+        before = told;
+    }
+    expect(ice_told(1.0f) == 1.0f && ice_told(10.0f) == 0.0f, "near, whole; a facet a pixel, not at all");
 }
 void a_streak_rises_gently() {
     std::mt19937 dice(11);
@@ -133,26 +143,34 @@ void a_streak_rises_gently() {
         expect(near(dot(ice_streaked(n, float3(0.0f, 0.0f, 0.0f)), n), 1.0f, 1e-5f), "even ice is even");
     }
 }
-void its_light_is_milk_and_never_more_than_came() {
-    float before = -1.0f;
+// Freezeflame's own registers: its lake (55 77 92, four times), its islands (40 38 122, twice), its slide (202 253 254 less a half).
+void its_light_is_the_games_and_never_more_than_came() {
+    const float3 lake(110.0f / 255.0f, 154.0f / 255.0f, 184.0f / 255.0f), island(40.0f / 255.0f, 38.0f / 255.0f, 122.0f / 255.0f),
+        slide(75.0f / 255.0f, 126.0f / 255.0f, 127.0f / 255.0f);
+    expect(near(ice_ring(0.433f), 0.145f, 0.005f) && ice_ring(0.2f) == 0.0f && ice_ring(1.0f) < 0.7f, "the second picture is the first, darkened");
+    for (const float3 own : {lake, island}) {
+        float before = -1.0f;
+        for (int i = 0; i <= 20; ++i) {
+            const float picture = 0.035f * float(i);
+            const float3 c = ice_glow(own, picture, 0.0f);
+            expect(c.z >= before && c.z <= 0.9f && c.z >= c.x, "a lighter facet gives more light, blue the most, and never all that came");
+            before = c.z;
+        }
+        expect(near(ice_glow(own, 0.0f, 0.0f).z, 0.0f, 1e-6f), "between its facets it is clear");
+    }
+    expect(ice_glow(island, 0.3f, 0.0f).x < 0.5f * ice_glow(lake, 0.3f, 0.0f).x, "an island is a deeper blue than the lake");
+    expect(near(ice_opened(75.0f / 255.0f), ice_frost(slide, 0.0f).x, 1e-5f) && ice_frost(slide, 1.0f).x > 0.8f && ice_frost(slide, 1.0f).z < 0.97f, "the slide goes from its own teal to white");
     for (int i = 0; i <= 20; ++i) {
-        const float a = float(i) / 20.0f;
-        const float m = ice_milk(a, a);
-        expect(m >= before && m >= 0.0f && m < 0.8f, "lighter facets are milkier, and the ice is still looked through");
-        before = m;
-        const float r = ice_skin_rough(a);
-        expect(r >= 0.05f && r <= 0.10f, "its skin is clear ice's");
+        const float a = float(i) / 20.0f, r = ice_skin_rough(a), turned = ice_crack(a);
+        expect(r >= 0.03f && r <= 0.10f, "its skin is clear ice's");
+        expect(turned >= 0.0f && turned + kIceMirrorShown <= 0.46f, "a crack turns back a half at the most");
     }
-    expect(ice_milk(0.0f, 0.0f) == 0.0f, "between its facets it is clear");
-    for (const float3 c : {kIceMilk, kIceStreakLight, kIceStreakDark, kIceWallLight, kIceWallDark}) {
-        expect(c.x < 0.95f && c.y < 0.95f && c.z < 0.95f && c.z >= c.x, "ice sends back less than came, and blue the most");
-    }
-    const float3 weights(0.2126f, 0.7152f, 0.0722f);
-    expect(dot(kIceStreakDark, weights) > 0.3f && dot(kIceWallDark, weights) > 0.2f, "ice is never dark, between its streaks or on its far wall");
-    expect(dot(kIceStreakLight, weights) > dot(kIceStreakDark, weights) && dot(kIceWallLight, weights) > dot(kIceWallDark, weights), "and its light parts are lighter");
+    expect(ice_taken(0.0f) == 1.0f && ice_taken(kIceOpenReach) == 0.0f && ice_taken(60.0f) > 0.6f && ice_taken(150.0f) < 0.3f, "what stands on it is dark about its foot alone");
+    expect(ice_through_open(1.0f) == 1.0f && ice_through_open(0.5f) < 0.75f, "and the look through it with it");
+    expect(ice_bend(0xFFFFu | kIceClear << 16u | 31u << 20u, 1.0f) == 2.0f && ice_bend(0xFFFFu, 1.0f) == 0.0f, "how far a level moves the read is the row's");
     const float3 shade = ice_light(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), -1.0f);
     const float3 sun = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f);
-    expect(shade.x > 0.15f && near(sun.x, 1.0f, 1e-5f), "in shadow it is not black, in the sun it has the sun's light and no more");
+    expect(shade.x > 0.1f && shade.x < 0.25f && near(sun.x, 1.0f, 1e-5f), "in shadow it is not black, in the sun it has the sun's light and no more");
 }
 void only_ice_is_ice() {
     expect(ice_kind(0xFFFFu | kIceClear << 16u) == kIceClear && ice_kind(0xFFFFu | kIceWhite << 16u | 31u << 25u) == kIceWhite, "ice's words name ice");
@@ -172,7 +190,7 @@ void ice() {
     a_look_bends_into_it();
     a_facet_leans_by_its_picture();
     a_streak_rises_gently();
-    its_light_is_milk_and_never_more_than_came();
+    its_light_is_the_games_and_never_more_than_came();
     only_ice_is_ice();
 }
 

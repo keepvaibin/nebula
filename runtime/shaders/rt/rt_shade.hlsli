@@ -903,6 +903,9 @@ RtIce rt_ice_face(RtMaterial m, RtFace face) {
     i.given = pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture && (m.height >> 20u & 31u) != (m.height >> 25u & 31u);
     return i;
 }
+float rt_ice_light(RtMaterial m, float2 uv, float4 steps, uint taps) {
+    return dot(rt_map(rt_thick_map(m), uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps).rgb, kLuminance);
+}
 float rt_ice_level(RtMaterial m, float2 uv, float4 steps, uint taps) {
     return thick_level_of(m.height, dot(rt_map(rt_thick_map(m), uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps).rgb, kLuminance));
 }
@@ -914,15 +917,36 @@ float2 rt_ice_under(uint at, RtFace face, RtIce i, float3 view, float3 normal, f
     rt_moved(at, face.uv, moved);
     return moved.xy;
 }
+// The facets at a point of clear ice: their lean, and the light in them at the skin and deeper in, along the bent look.
+struct RtIceFacets {
+    float3 ns;
+    float3 glow;     // linear, to be lit
+    float picture;   // the skin's alone
+};
+RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 own, float2 uv, float4 steps, float3 view, uint taps) {
+    RtIceFacets f;
+    const float4 skin_steps = steps * kIceFacetSkin;
+    const float told = ice_told(max(length(skin_steps.xy), length(skin_steps.zw)) * 128.0f);
+    const float level = rt_ice_light(m, uv * kIceFacetSkin, skin_steps, taps);
+    f.ns = ice_facet(face.ns, i.u, i.v, level, told);
+    const float bend = ice_bend(m.height, level);
+    const float3 about = rt_world_dir(face.ng);
+    const float2 there = 0.5f * about.xz + 0.5f + float2(0.0f, bend);
+    f.picture = ice_ring(lerp(kIceMean, rt_ice_light(m, there, skin_steps * 2.0f, taps), told));
+    const float2 under = rt_ice_under(at, face, i, view, f.ns, kIceDeep);
+    const float deep = ice_ring(rt_ice_light(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
+    f.glow = ice_glow(own, f.picture + kIceDeepShare * deep, ice_even(m.height));
+    return f;
+}
 void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
     const RtIce i = rt_ice_face(m, face);
     float level = 0.0f;
     float3 ns = face.ns;
     [branch] if (i.given && ice_kind(m.height) == kIceClear) {
-        level = rt_ice_level(m, uv * kIceFacetSkin, steps * kIceFacetSkin, taps);
-        ns = ice_facet(face.ns, i.u, i.v, level);
-        const float2 under = rt_ice_under(at, face, i, view, ns, kIceDeep);
-        p.colour = lerp(kIceWallDark, kIceWallLight, rt_ice_level(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
+        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
+        level = f.picture;
+        ns = f.ns;
+        p.colour = f.glow;
     } else if (i.given) {
         // The streaks lie a little under the skin; the skin rises over them. How fast: by a step of the footprint, two texels at least.
         const float step_ = max(max(length(steps.xy), length(steps.zw)), 1.0f / 256.0f);
@@ -930,7 +954,7 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
         const float to_u = rt_ice_level(m, uv + float2(step_, 0.0f), steps, taps) - level, to_v = rt_ice_level(m, uv + float2(0.0f, step_), steps, taps) - level;
         ns = ice_streaked(face.ns, (i.over_u * to_u + i.over_v * to_v) / step_);
         const float2 under = rt_ice_under(at, face, i, view, face.ns, kIceUnder);
-        p.colour = lerp(kIceStreakDark, kIceStreakLight, rt_ice_level(m, uv + under, steps, taps));
+        p.colour = ice_frost(rt_enc(p.colour), rt_ice_level(m, uv + under, steps, taps));
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);
@@ -938,24 +962,27 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
     p.alpha = 1.0f;
 }
 // The skin of ice that is looked through (a clear layer's): each facet its own lean, for its mirror and for the look that goes in,
-// and the milky light in the facets, whose share of the look is returned. A being of ice (kIcePainted) has none: its paint shows.
+// and the light in the facets. What a facet turns back beyond its Fresnel's is returned over kIceFaceted (rt_clear.hlsl). A being of ice
+// (kIcePainted) has no facets: its paint shows, and it returns nothing.
 bool rt_is_ice_skin(uint at) {
     return ice_by_index(rt_clear_ior(at));
 }
 float rt_paint_ice_skin(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
     const RtIce i = rt_ice_face(m, face);
     float3 ns = face.ns;
-    float level = 0.0f, milk = 0.0f;
+    float level = 0.0f, word = 0.0f;
     [branch] if (rt_is_ice(m) && i.given) {
-        level = rt_ice_level(m, uv * kIceFacetSkin, steps * kIceFacetSkin, taps);
-        ns = ice_facet(face.ns, i.u, i.v, level);
-        const float2 under = rt_ice_under(at, face, i, view, ns, kIceDeep);
-        milk = ice_milk(level, rt_ice_level(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
-        p.colour = kIceMilk;
+        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
+        level = f.picture;
+        ns = f.ns;
+        word = kIceFaceted + ice_crack(f.picture);
+        p.colour = f.glow;
+    } else if (rt_is_ice(m)) {
+        word = kIceFaceted;  // a plate of ice: its own picture is the light in it
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);
-    return milk;
+    return word;
 }
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
 void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
@@ -1290,9 +1317,25 @@ static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
 float3 rt_sea_given(float3 emission, float far_) {
     return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
 }
+// What a looking ray sees of a hot body whose glow lies under white (a sun of 12 cd/m2, so that it does not flood its stage): the art
+// whole, as the eye sees the game's picture of it. By its glow alone Bowser's sun was a dark ball in a mirror. Lava with a picture of
+// its own shows that one (lava_look), whatever its glow.
+float rt_hot_seen(RtHit h) {
+    float seen = 1.0f;
+    [branch] if ((h.item_flags & kRtItemHot) != 0u) {
+        const uint at = g_at.x + h.item * kItemBytes, named = g_items.Load(at + 72u);
+        const uint height = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 60u) : 0u;
+        if ((height & kPbrNoHeight) != kPbrNoHeight || !thick_is_lava(height)) {
+            const float3 root = rt_bytes3(g_items.Load(at + 56u));
+            const float most = max(root.r, max(root.g, root.b));
+            seen = most > 0.0f ? max(1.0f / (most * most * kRtEmissionMost), 1.0f) : 1.0f;
+        }
+    }
+    return seen;
+}
 float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
-        return h.emission;
+        return h.emission * rt_hot_seen(h);
     }
     if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
         return float3(0.0f, 0.0f, 0.0f);
@@ -1602,15 +1645,21 @@ float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, Sh
         if (!(lit.share > 0.0f)) {
             continue;
         }
-        rt_in_frame(n, v, seen.foot, eye, foot);
-        rt_in_frame(n, v, seen.way, eye, way);
-        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
-        const uint pieces = rt_arc_pieces(across);
-        [loop] for (uint j = 0u; j < pieces; ++j) {
-            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
-            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
-            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
-            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        [loop] for (uint cut = 0u; cut < 2u; ++cut) {
+            const RtSeen part = rt_segment_piece(seen, n, r, cut);
+            if (!(part.half_ > 0.0f)) {
+                continue;
+            }
+            rt_in_frame(n, v, part.foot, eye, foot);
+            rt_in_frame(n, v, part.way, eye, way);
+            const float p = max(length(foot), 0.03f * r), x0 = atan2(part.s - part.half_, p), across = atan2(part.s + part.half_, p) - x0;
+            const uint pieces = rt_arc_pieces(across);
+            [loop] for (uint j = 0u; j < pieces; ++j) {
+                const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+                const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+                const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+                sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+            }
         }
     }
     return sum;
@@ -1645,6 +1694,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         float3 to = place.xyz - at, light, glint;
         uint slot;
         [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            const float thick = place.w;
             light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
             to = place.xyz - at;
             if (!(rt_lum(light) > 0.0f)) {
@@ -1654,7 +1704,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
             const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
             const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
             light = colour.rgb;
-            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, thick * thick, line_reach * line_reach);
         }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {

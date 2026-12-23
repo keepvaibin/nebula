@@ -2109,7 +2109,8 @@ void test_shader_guard() {
                   squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
               "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
         const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
-        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,kSeaFarCalm*far_sea)));") != std::string::npos &&
+        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,slab?1.0f-kIceMirrorLean:kSeaFarCalm*far_sea)));") != std::string::npos &&
+                  seen_far.find("constboolslab=mode==kOpticIce&&") != std::string::npos &&  // the other lean is the ice's alone
                   seen_far.find("r=lerp(r,rt_environment_sky(g_wrap,dir,kSeaFarRough),far_sea);") != std::string::npos,
               "water: far waves under a pixel leave the mirror's normal for the sky's blur, no white specks over the far sea");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
