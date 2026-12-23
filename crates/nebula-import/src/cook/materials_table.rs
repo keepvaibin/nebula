@@ -796,6 +796,9 @@ pub struct Overrides {
     pub art_grain: bool,
     /// Its layers are one picture standing still (`art=still`, finished.rs plan): bricks and the arrows over them.
     pub art_still: bool,
+    /// The paint on its corners is its own colour, none of it light (`art=whole`): the Observatory's floor, whose cream disc is a bright corner paint
+    /// on white stone, lost over a third of it as painted light and was olive.
+    pub art_whole: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// Its own picture is its relief, under a slow swell.
@@ -866,6 +869,7 @@ impl Overrides {
                     _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
+                "art" if value == "whole" => out.art_whole = true,
                 "open" if !value.is_empty() => out.open = Some(value.to_string()),
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {

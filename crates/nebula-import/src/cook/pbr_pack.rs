@@ -1395,7 +1395,13 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         }
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, height, fit: colour.fit, painted, shines });
     }
-    Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+    let mut stops = vertex_stops(ir.shapes.len(), &clean);
+    for (of, shape) in stops.iter_mut().zip(&ir.shapes) {
+        if found.get(shape.material as usize).and_then(|f| f.as_ref()).is_some_and(|f| f.1.set.art_whole) {
+            of.clear(); // its corners' paint is its colour: nothing of it is taken out as light
+        }
+    }
+    Ok((out, stops))
 }
 
 /// The colour the game's own registers give a surface of ice, as its last stage combines them, encoded: a clear skin adds its
@@ -2855,6 +2861,12 @@ pub(super) mod tests {
         assert!(made[0].fit.off < PAINT_WORTH, "{:?}", made[0].fit);
         held_stops(&ir, &made, &BTreeSet::new(), &[], &mut stops);
         assert!(!stops[0].is_empty(), "the gains that take the paint out reach the game file");
+        // The same row with `art=whole` keeps the corners' paint as it is drawn (the Observatory's cream disc).
+        let whole = text.replace("\trock\t\t", "\trock\tart=whole\t");
+        assert_ne!(whole, text);
+        tables.materials = materials_table::Materials::parse(&whole, &tables.substances).unwrap();
+        let (made, stops) = made_of("eggshell", &laid, &tables, &Written::default()).unwrap();
+        assert!(stops[0].is_empty() && made[0].surface.art.vertex_on_map, "nothing of a whole paint is taken out: {:?}", made[0].surface.art);
     }
 
     /// A bean planet's fur: map * corners, then + lerp(corners, a dark constant, a map by the normal) - 1/2, doubled. The map is near
