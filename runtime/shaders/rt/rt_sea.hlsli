@@ -253,6 +253,37 @@ float sea_held(SeaHead f, float3 up, float3 at, float4 shift, float ripple, floa
     return abs(whole) > 1e-6f ? capped_detail(shift.xyz, ripple, cap, slope_bound).y / whole : 1.0f;
 }
 
+// Whether a body's ring is a slide's track (Loopdeeloop's, Loopdeeswoop's): its rail falls and turns over, its rows' normals a sixth of a turn from the
+// first's or more. A ring that lies level (Sea Slide's) is none.
+bool ring_is_slide(uint ring) {
+    if (ring == 0u) {
+        return false;
+    }
+    const uint table = g_at.x + asuint(g_sky_faces.z);
+    const uint2 body = g_items.Load2(table + 16u + (ring & ~kRingHit) * 16u);
+    if (body.y < 9u) {
+        return false;
+    }
+    const float3 first = normalize(asfloat(g_items.Load3(table + body.x + 16u)));
+    float least = 1.0f;
+    [loop] for (uint k = 1u; k < 8u; ++k) {
+        least = min(least, dot(first, normalize(asfloat(g_items.Load3(table + body.x + (body.y * k / 8u) * 32u + 16u)))));
+    }
+    return least < 0.5f;
+}
+// The still surface of the pixel's ring as the eye meets it. A slide's rows are too few for its bends: at the head of Loopdeeswoop's drop their normal
+// faced away from the eye on a stretch the eye sees from above, and what is seen through the water and mirrored in it jumped there along an edge. The
+// eye never meets the track flatter than kSlideFacing, from whichever side.
+static const float kSlideFacing = 0.35f;
+float3 ring_still(uint ring, float3 at) {
+    const float3 still = rt_ring_normal(ring, at);
+    if (!ring_is_slide(ring)) {
+        return still;
+    }
+    const float3 view = -normalize(at);
+    const float facing = dot(still, view);
+    return normalize(still + view * ((facing < 0.0f ? -1.0f : 1.0f) * max(kSlideFacing - abs(facing), 0.0f)));
+}
 // Whether a hit's ring is a channel's, laid along a rail (a row a stretch of it).
 bool sea_on_rail(uint triangle_) {
     return g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (triangle_ & ~kRingHit) * 16u) > 1u;

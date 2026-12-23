@@ -81,14 +81,17 @@ pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
 /// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
 /// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
-/// The Star Bits and the rolling rock's ruby are coloured gems, not clear crystal: a red one is red and a yellow one
+/// The rolling rock's ruby: a deep stone of small body, dark in its own hue, its facets seen, where a Star Bit is lit through as one
+/// even colour.
+pub const DEEP_STONE: Recipe = Recipe { body: Some(0.05), ..STAR_BIT };
+pub const DEEP_STONES: [(&str, &str); 1] = [("rock", "IndTex_v")];
+/// The Star Bits are coloured gems, not clear crystal: a red one is red and a yellow one
 /// yellow, their whole hue in what passes.
 pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
-pub const STAR_BITS: [(&str, &str); 5] = [("rock", "IndTex_v"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
-pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
+pub const STAR_BITS: [(&str, &str); 4] = [("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
+pub const CLEAR_CRYSTALS: [(&str, &str); 6] = [
     ("crystalcage*", "CrackMat*"),
     ("capsulecage", "CrystalBackFace*"),
-    ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
     ("bosskameck", "StarEmptyMat"),
@@ -118,7 +121,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 28] = [
     ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
@@ -131,7 +134,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("starduststartplanet", "CryA_v"),
     ("assemblyblockplanet", "CryA_v"),
     ("assemblyblockparts?", "crystal_v"),
-    ("assemblyblockpartstimera", "crystal_v"),
     ("tshapeplanet", "crystal_v"),
     ("crystalswitch", "lambert2"),
     ("crystalswitch", "lambert3"),
@@ -141,7 +143,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
     ("capsulecage", "CrystalBackFace*"),
-    ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("heavensdoorinsideplanetpartsa", "CrystalBackFace*"),
     ("heavensdoormiddlerotatepartsb", "CrystalBackFace*"),
     ("bosskameck", "StickJewelIndTex_v"),
@@ -175,7 +176,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
 /// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
 /// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
-pub const ICE_BODIES: [(&str, &str); 18] = [
+pub const ICE_BODIES: [(&str, &str); 17] = [
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
     ("iceball", "UraMat_v"),
     ("icecube", "lambert2"),
@@ -188,7 +189,6 @@ pub const ICE_BODIES: [(&str, &str); 18] = [
     ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
-    ("icewaterupdownplanet", "Hyouga03_v"),
     ("twinfalllakeplanet", "kori_v"),
     ("twinfalllakeplanetlow", "kori_v"),
     ("mirrormodeltwinfalllake", "kori_v"),
@@ -309,16 +309,14 @@ pub const HOLLOW_GLASS_THICKNESS: f32 = 0.0;
 /// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's balls a sapphire-cyan edge 0.30 (the owner, m12
 /// audit 12-10: at 0.18 they read as nothing against dark space), Good Egg's capsule crystal clear 0.10, the rest 0.15.
 pub const SPHERE: Recipe = HOLLOW_GLASS;
-pub const SPHERE_TINTS: [(&str, &str, f32); 6] = [
-    ("tamakoro", "Empty", 0.15),
+pub const SPHERE_TINTS: [(&str, &str, f32); 5] = [
     ("bluestarcupsuleplanet", "FaceMat_v", 0.30),
     ("ufobluestarcupsule", "FaceMat", 0.30),
     ("reversegravitytowerplanet", "IceMat_v", 0.10),
     ("reversegravitytowerplanetlow", "IceMat_v", 0.10),
     ("astrodomeentrancemachine", "mekadome1_v", 0.15),
 ];
-pub const SPHERES: [(&str, &str); 6] = [
-    ("tamakoro", "Empty"),
+pub const SPHERES: [(&str, &str); 5] = [
     ("bluestarcupsuleplanet", "FaceMat_v"),
     ("ufobluestarcupsule", "FaceMat"),
     ("reversegravitytowerplanet", "IceMat_v"),
@@ -550,7 +548,7 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { tint_keep: Some(0.10), ..HOLLOW_GLASS };
-pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 17] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
@@ -560,14 +558,12 @@ pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
     ("astrodomeentrancewell", "glass_v_x"),
     ("astrodomeentrancemachine", "glass_v"),
     ("astrodomewell", "zz_kasan_v_x"),
-    ("mariolauncherroomplanet", "gulass_v_x"),
     ("sandstreamhightowerplanet", "glass00_v"),
     ("shockwavegenerator", "glass_omote_v"),
     ("teresamansionplanet?", "glass_v"),
     ("teresaroomplanet", "DummyMat_v"),
     ("teresaracegoalplanet", "lambert23_v"),
     ("electricbazookaplanet", "Glass_00_v"),
-    ("glassbottletall", "Glass_00_v"),
     ("waterbazookacapsule", "WBCapsule_Mat_v*"),
     ("bathtubplanet", "lambert3_v"),
 ];
@@ -600,7 +596,9 @@ pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
 pub const CORE_SHELL_COATS: [(&str, &str); 2] = [("astrodecoratepartsa", "CrystalBackFace*"), ("astrodecoratepartsgeara", "CrystalBackFace*")];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
-pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
+/// The bell about Gateway's Grand Star is one too: as a cut stone every flat of its wall bent the star's room its own way, a dome of blocks.
+pub const GLASS_DOMES: [(&str, &str); 3] =
+    [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat"), ("heavensdoorinsidecage", "CrystalBackFace*")];
 /// Openings the game draws as a dark hole: matte (dielectric, roughness 1, metal 0), no reflection, their program kept:
 /// the warp pipe's inner cap (L-MTL-pipe1: its inside traced a glossy green bowl where the game draws black).
 pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v_x")];
@@ -973,7 +971,8 @@ pub const SOFT_BEINGS: [(&str, &str); 10] = [
 ];
 /// The census's character family's pairs that are metal (patterns as the families'), and why (the census names a family
 /// by its model's look: a planet's spikes or an airship's iron can fall in it).
-pub const CHARACTER_METALS: [(&str, &str, &str); 8] = [
+pub const CHARACTER_METALS: [(&str, &str, &str); 9] = [
+    ("tamakoro", "FaceMat_v", "the star ball's glass has a gold coat"),
     ("teresamansionplaneta", "Toge_v", "Boo's Boneyard planet's spikes: bare metal (RTQA-023, Tier A), not a character"),
     ("begomanspike*", "BegomanSpike*", "the spiked Topman's metal top, rim and spikes (AAA 12-10)"),
     ("wanwanrolling*", "WanwanRollingBody*", "the Chain Chomp's iron ball (AAA 12-10)"),

@@ -909,6 +909,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             hollow = in != far_ && inner.material < looks.size() && looks[inner.material].hidden && rt_inner_wall(walls, hull(inner));
         }
         if (hollow) {
+            looks[stone.material].optics = (looks[stone.material].optics & ~0xFF00u) | kRtGemHollow;
             continue;
         }
         for (std::uint32_t near_ = 0; near_ < view.mesh_count; ++near_) {

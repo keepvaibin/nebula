@@ -1331,6 +1331,15 @@ void a_clear_gem_is_clear_with_a_tint() {
            "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");
     expect(worn(0x1433C8FFu, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
     expect(worn(0x14FFFFFFu, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
+    {
+        std::uint32_t colour = 0x14FFFFFFu, index = 78u << 12u | 255u, optics = 255u;
+        pbr::SurfaceRecord dyed = green;
+        rt_gem(false, colour, index, optics, dyed);
+        expect(colour == hue, "but a stone that keeps its own hue (a Star Bit) wears its record's, never its painted highlight's");
+        std::uint32_t shell = 0x147F7F7Fu, shell_index = 78u << 12u | 25u, hollow = 255u | kRtGemHollow;
+        rt_gem(false, shell, shell_index, hollow, dyed);
+        expect(hollow == (255u | kRtGemHollow), "a hollow shell has no body");
+    }
     const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
     expect(worn(plain, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
     s.transport = pbr::Transport::Solid;
@@ -1387,6 +1396,13 @@ void a_gem_drawn_solid_is_dyed_through() {
     rt_gem(false, faded, faded_index, faded_optics, kept);
     expect(faded == colour && (faded_index & 255u) >= 240u && (faded_index & 255u) < 255u && faded_optics >> 8u == optics >> 8u, "a fading one is dyed as deep");
     expect(std::memcmp(&kept, &blended, sizeof(kept)) == 0, "and stays a body the rays pass");
+    // The rolling rock's ruby: its row's small body makes it deep. A Star Bit's row (0.12) and one that names no body are not.
+    for (const auto& [row_body, law] : {std::pair{14u, kRtGemDeep}, std::pair{31u, kRtGemDyed}, std::pair{0u, kRtGemDyed}}) {
+        std::uint32_t stone = 0x14BBBBBBu, stone_index = 78u << 12u | 255u, stone_optics = row_body << 8u | 255u;
+        pbr::SurfaceRecord own = blended;
+        rt_gem(false, stone, stone_index, stone_optics, own);
+        expect((stone_optics >> 8u & 255u) == std::uint32_t(std::lround(law.body * 254.0f)) + 1u && (stone_index & 255u) >= 240u, "a stone of the body its row marks");
+    }
     const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
     expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
            "opaque and polished");

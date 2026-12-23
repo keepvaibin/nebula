@@ -313,11 +313,16 @@ bool a_traced_glow_is_light() {
                          same("kRoom", 1.0f - galaxy::pbr::kPbrShoulder) && same("kWhite", galaxy::pbr::pbr_shoulder(1.0f, 1.0f)) &&
                          same("kWideLightMost", galaxy::pbr::kPbrSceneMost),
                      "the glow's curve is the display's");
-    ok &= expect(bloom::light_glow(false, false) == 0.0f && bloom::light_glow(false, true) == 0.0f && bloom::light_glow(true, false) == 1.0f && bloom::light_glow(true, true) == 2.0f,
+    ok &= expect(bloom::light_glow(false, false, false) == 0.0f && bloom::light_glow(false, false, true) == 0.0f && bloom::light_glow(true, false, false) == 1.0f &&
+                     bloom::light_glow(true, false, true) == 2.0f,
                  "a traced frame's glow alone is light");
+    // The halo the game paints about one thing (the normal bloom's own draws: a street lamp's stars, a barrier's band) stays the game's, weaker.
+    ok &= expect(bloom::light_glow(true, true, false) == 0.0f && bloom::light_glow(true, true, true) == 0.0f && bloom::glow_share(true, true) >= 0.5f &&
+                     bloom::glow_share(true, true) < 1.0f && bloom::glow_share(true, false) == bloom::kGlare && bloom::glow_share(false, true) == 1.0f && bloom::glow_share(false, false) == 1.0f,
+                 "a painted halo stays while tracing, and the whole picture's glow is light");
     for (const char* file : {"game_bloom.cpp", "vk/game_bloom_vk.cpp", "mtl/game_bloom_mtl.mm"}) {
         const std::string host = shader((std::string("../../src/render/") + file).c_str());
-        ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "(light != 0.0f ? bloom::kGlare : 1.0f)"),
+        ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "bloom::light_glow(in.traced, normal, ") && holds(host, "* bloom::glow_share(in.traced, normal)"),
                      "each renderer hands the glow its way");
         // The scene the glow is added to is a picture of its own: left in keep_, the next frame's trade freed it while the card read it.
         ok &= expect(holds(host, ", in, lit_, ") && holds(host, "additive ? lit_"), "the lit scene is no picture the trade frees");
@@ -861,7 +866,7 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     const std::size_t taken = glue.find("!program_written(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
-    ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
+    ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 67, "? core::rt_solid_state(core::rt_near_side(drawn_by.desc.state))\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
     return ok;
 }
@@ -919,6 +924,48 @@ bool a_gravity_lights_volume_is_no_lamps_beam() {
            expect(!kept(beamed, light, drawer), "planted: made a lamp's beam it is seen");
 }
 
+// A solid the game draws after the tracer's point (its indirect bucket) stands in no depth the tracer reads: it hides the glass behind it
+// by the first interface's own depth, and names nothing there. A caged globe showed through a tunnel's wall. Planted: it is not drawn.
+bool a_solid_drawn_late_hides_the_glass_behind_it() {
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string glue = text.str();
+    const auto kept = [](const std::string& code) {
+        const std::string drawn = body(code, "void RenderCore::rt_water_vis(");
+        return holds(code, "if (later && !blended && !second) {") && holds(code, "rt_->frame_later_solids.push_back(i);") &&
+               holds(code, "rt_->frame_later_solids.clear();") && holds(drawn, "rt_water_vis_items_.push_back(solid);") &&
+               holds(drawn, "rt_->frame_vis_items[solid] = 0u;") && holds(drawn, "if (!rt_->frame_water_clear) {") &&
+               holds(code, "rt_->frame_water_clear = rt_->frame_water_clear || water_body || rt_class_water(look_class);");
+    };
+    const bool ok = expect(kept(glue), "rt_glue.cpp: a solid drawn late is in the first interface and names nothing");
+    std::string wet = glue;
+    const std::size_t gate = wet.find("if (!rt_->frame_water_clear) {");
+    if (gate != std::string::npos) wet.replace(gate, 31u, "{");
+    const std::size_t at = glue.find("rt_water_vis_items_.push_back(solid);");
+    if (at != std::string::npos) glue.erase(at, 37u);
+    return ok & expect(!kept(glue), "planted: left out of the first interface it is seen") &
+           expect(!kept(wet), "planted: drawn there in a frame with water, the water's picture changes");
+}
+
+// A goo's body is drawn by its near side, its flat lines before it left out: by its far wall, as the game has it, what stands in the goo
+// was seen bare. Raster, rays and the walk's own state all ask rt_near_side. Planted: the raster's form keeps the far wall.
+bool a_goo_is_drawn_by_its_near_side() {
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string glue = text.str();
+    const auto kept = [](const std::string& code) {
+        std::size_t asked = 0u;
+        for (std::size_t at = code.find("rt_solid_site(i) ? core::rt_near_side(program.state)"); at != std::string::npos; at = code.find("rt_solid_site(i) ? core::rt_near_side(program.state)", at + 1u)) ++asked;
+        return asked == 2u && holds(code, "desc.state = core::rt_solid_state(core::rt_near_side(desc.state));") && holds(code, "goo_hull(list.items[i])");
+    };
+    const bool ok = expect(kept(glue), "rt_glue.cpp: a goo's body is its near side to the raster and to every ray");
+    const std::size_t at = glue.find("core::rt_near_side(desc.state)");
+    if (at != std::string::npos) glue.replace(at, 30u, "desc.state");
+    return ok & expect(!kept(glue), "planted: drawn by its far wall it is seen");
+}
+
 // Under a clear coat a mirror's picture fainter than the paint's own light takes the paint's colour: a green wall in the shade wore the
 // pale floor as a grey veil. Its coat's sharp highlight is not in it, and white or black paint keeps the picture's colours. Planted: it is.
 bool a_faint_mirror_over_paint_takes_its_colour() {
@@ -931,7 +978,15 @@ bool a_faint_mirror_over_paint_takes_its_colour() {
     ok &= expect(laid(out), "rt_reflect_out.hlsl: the coat's sharp highlight stays the sun's");
     const std::size_t at = out.find("mirrors * seen + broad, i) + sharp,");
     if (at != std::string::npos) out.replace(at, 35u, "mirrors * seen + broad + sharp, i),");
-    return ok & expect(!laid(out), "planted: the highlight in the paint's colour is seen");
+    ok &= expect(!laid(out), "planted: the highlight in the paint's colour is seen");
+    // A planet that lights a stage lays no highlight on paint: a Chain Chomp's black was grey all over. Planted: it does.
+    const auto kept = [](const std::string& text) {
+        return holds(text, "const float shines = rt_body_wide(g_sun.w) ? made.metalness : 1.0f;") && holds(text, "g_sun_light.rgb * v * shines,");
+    };
+    ok &= expect(kept(out), "rt_reflect_out.hlsl: a wide body's highlight is metal's alone");
+    const std::size_t taken = out.find(" * v * shines,");
+    if (taken != std::string::npos) out.replace(taken, 14u, " * v,");
+    return ok & expect(!kept(out), "planted: a planet's highlight on paint is seen");
 }
 
 // A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes
@@ -2014,13 +2069,12 @@ bool water_from_under_is_hidden_behind_the_drawn() {
 // Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
-    bool ok = expect(holds(text, "static const float kThinWaterWay = 1600.0f;") &&
-                         holds(text, "leaned * water_through(medium, way) * thin + own") &&
-                         holds(text, "seen *= thin_water_tint(m, sheet);"),
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 150.0f;") &&
+                         holds(text, "seen * water_through(medium, way) * thin + own") &&
+                         holds(text, "seen *= thin_water_tint(m, sheet, kThinFallWay);"),
                      "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
-    // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than
-    // a quarter; green keeps over 9/10.
-    const double red = std::exp(-800.0 * 0.340 / 0.0565 / 28000.0), green = std::exp(-800.0 / 28000.0);
+    // Of red a quarter goes over a fall's way, a fifteenth at a shore; green keeps over 9/10.
+    const double red = std::exp(-600.0 * 0.154 / 0.0565 / 6000.0), green = std::exp(-600.0 / 6000.0);
     ok &= expect(red > 0.75 && red < 0.9 && green > 0.9, "a slight cyan, no more");
     return ok;
 }
@@ -2777,6 +2831,8 @@ int main(int argc, char** argv) {
     ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
     ok &= a_gravity_lights_volume_is_no_lamps_beam();
     ok &= a_faint_mirror_over_paint_takes_its_colour();
+    ok &= a_solid_drawn_late_hides_the_glass_behind_it();
+    ok &= a_goo_is_drawn_by_its_near_side();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();

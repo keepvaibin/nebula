@@ -771,8 +771,8 @@ pub struct Overrides {
     /// A colour under the art's own (linear), for a grey picture whose colour the game gave by its coloured lights alone
     /// (ArtColour::over).
     pub under: Option<[f32; 3]>,
-    /// What the art's own colour is multiplied by (linear, 4 at most: a pale art under a dark base, the boss's egg), before `under`
-    /// (ArtColour::tinted).
+    /// What the art's own colour is multiplied by (linear, 16 at most: a pale art under a dark base, the boss's egg; bright
+    /// chrome whose art is dark, Space Junk's raft), before `under` (ArtColour::tinted).
     pub tint: Option<[f32; 3]>,
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
@@ -788,11 +788,17 @@ pub struct Overrides {
     /// How many times that picture's light and dark is taken about its mean (`art=warp:4`): a bending map is faint.
     /// Below none (`art=warp:-2`) the two are turned over.
     pub warp_contrast: Option<f32>,
+    /// The picture that pushes the painted reflection about is the surface's relief (`relief=warp:32`, units from its lowest
+    /// to its highest): Melty Molten's rocks are a wet, cracked skin only by that push, and flat clay without it.
+    pub relief: Option<f32>,
     /// Its own picture is the surface's grain (`art=grain`, `art=grain:2` at twice the contrast): a saucer's brushed lines,
     /// read through a coordinate the record cannot move and so left out of it as a flat colour.
     pub art_grain: bool,
     /// Its layers are one picture standing still (`art=still`, finished.rs plan): bricks and the arrows over them.
     pub art_still: bool,
+    /// The paint on its corners is its own colour, none of it light (`art=whole`): the Observatory's floor, whose cream disc is a bright corner paint
+    /// on white stone, lost over a third of it as painted light and was olive.
+    pub art_whole: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// Its own picture is its relief, under a slow swell.
@@ -842,7 +848,7 @@ impl Overrides {
                 "emission" => out.emission = number(0.0, 65408.0)?,
                 "albedo" => out.albedo = colour()?,
                 "under" => out.under = colour()?,
-                "tint" => out.tint = colour_to(4.0)?,
+                "tint" => out.tint = colour_to(16.0)?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
@@ -853,12 +859,17 @@ impl Overrides {
                     Ok(v) if (0.2..=32.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
                     _ => return Err(format!("{word:?}: not a contrast between 0.2 and 32, either way")),
                 },
+                "relief" => match value.strip_prefix("warp:").and_then(|v| v.parse::<f32>().ok()) {
+                    Some(v) if (1.0..=64.0).contains(&v) => out.relief = Some(v),
+                    _ => return Err(format!("{word:?}: not warp: and a height of 1 to 64 units")),
+                },
                 "art" if value == "grain" => out.art_grain = true,
                 "art" if value.starts_with("grain:") => match value[6..].parse::<f32>() {
                     Ok(v) if (0.2..=8.0).contains(&v) => (out.art_grain, out.warp_contrast) = (true, Some(v)),
                     _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
+                "art" if value == "whole" => out.art_whole = true,
                 "open" if !value.is_empty() => out.open = Some(value.to_string()),
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
@@ -1187,6 +1198,9 @@ mod tests {
         assert!(rows("00000000000000aa\tcrate\trock\t\tverified\n").err().unwrap().what.contains("reason"));
         assert!(rows("00000000000000aa\t\tlead\t\tverified\n").err().unwrap().what.contains("no substance"));
         assert!(rows("00000000000000aa\t\trock\tshiny=1\tverified\n").err().unwrap().what.contains("no such setting"));
+        // A dark art is lifted to bright chrome by a tint of 14 (Space Junk's raft); past 16 it is a slip of the pen.
+        assert!(rows("00000000000000aa\t\trock\ttint=14.1,8.7,6.2\tverified\n").is_ok());
+        assert!(rows("00000000000000aa\t\trock\ttint=17,1,1\tverified\n").is_err());
         assert!(rows("aa\t\trock\t\tverified\n").is_err() && rows("00000000000000aa\t\trock\t\tmaybe\n").is_err());
     }
 

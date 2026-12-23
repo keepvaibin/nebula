@@ -183,6 +183,13 @@ struct RtGemLaw {
     float tint, body;
 };
 inline constexpr RtGemLaw kRtGemClear{0.65f, 0.05f}, kRtGemDyed{0.95f, 0.55f};
+// The body's byte of a stone that is a hollow shell (rt_inner_wall): no body. Its thin wall holds no light of its own and mirrors no studio, or
+// both stood as a haze before what is in it (Gateway's bell).
+inline constexpr std::uint32_t kRtGemHollow = 1u << 8u;
+// A deep stone (the rolling rock's ruby): dyed through as a dyed one, but its colour is in what passes and is thrown back, not in light
+// scattered in it, which stood over its facets as one even red. Its row says so by a body under kRtGemDeepRow of 254, with its hue kept whole.
+inline constexpr RtGemLaw kRtGemDeep{0.95f, 0.28f};
+inline constexpr std::uint32_t kRtGemDeepRow = 20u;
 inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
 // Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.

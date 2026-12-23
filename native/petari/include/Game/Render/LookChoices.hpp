@@ -43,4 +43,9 @@ namespace LookChoices {
     inline bool blackHoleReadsFrame(u32 look) {
         return look < cTraced;
     }
+
+    // White smoke, steam and dust keep their white under a coloured light in the traced look (ParticleSubstance::whiten); the others draw them as before.
+    inline bool whitensSmoke(u32 look) {
+        return look == cTraced;
+    }
 }  // namespace LookChoices

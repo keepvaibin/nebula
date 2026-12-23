@@ -2923,7 +2923,7 @@ icevolcanomovestepa	movestepA02_v	ice
 icewaterupdownparts	Mizu01	water
 icewaterupdownplanet	Amarb01L_v	stone or ground
 icewaterupdownplanet	Grass_v	ice
-icewaterupdownplanet	Hyouga03_v	ice
+icewaterupdownplanet	Hyouga03_v	stone or ground
 icewaterupdownplanet	Rock_015_C_v	stone or ground
 icewaterupdownplanet	Snow01_v	snow
 icewaterupdownplanet	Soil1_v	stone or ground

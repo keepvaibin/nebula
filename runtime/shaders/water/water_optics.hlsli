@@ -247,9 +247,9 @@ static const float kFallFlowSpeed = 1800.0f;
 // how it grows with the way (each colour by its own extinction) and the sun's single-scattered forward lobe.
 // These are the sea's (water_plan.h kWaterOptics, which water_tests.cpp holds them to); the tracer takes the stage's water
 // kind's from its frame (rt_frame.hlsli g_water_absorb, g_water_body).
-static const float3 kClearAbsorbRatio = float3(0.150f, 0.0565f, 0.038f) / 0.0565f;
+static const float3 kClearAbsorbRatio = float3(0.154f, 0.0565f, 0.0226f) / 0.0565f;
 static const float kClearParticleWays = 8.0f;
-static const float3 kWaterDeepBody = float3(0.070f, 0.560f, 0.740f);  // water_plan.h kClearDeep, the sea's
+static const float3 kWaterDeepBody = float3(0.010f, 0.130f, 0.210f);  // water_plan.h kClearDeep, the sea's
 
 struct ClearMedium {
     float3 sigma_a;

@@ -236,8 +236,8 @@ float lava_crust(float3 world, float footprint) {
 // pointed at its tips, as dense as the way the eye's ray has through it, and hidden where it lies behind a surface. Its
 // hot middle is the flame's colour added twice, as the game's flames add up over each other (an orange flame's heart is
 // yellow); its rim the flame's own. The game's flame runs over it.
-static const float kRodDense = 3.0f;                     // how dense over a way as long as the rod is thick across
-static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
+static const float kRodDense = 6.0f;                     // how dense over a way as long as the rod is thick across: at 3 it had faint slanting stripes where the floor cuts it
+static const float kRodRim = 0.9f, kRodCore = 3.2f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
 static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
 // Whether a rod's skin is seen, `at` a point of its middle line: nothing drawn there stands before it. Out of the picture it counts as seen.
@@ -378,7 +378,9 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
-    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+    // A wet record may be worn stone, whose coat shows the studio's light (rt_material.hlsli rt_is_worn).
+    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u ||
+                                                           (g_items.Load((named & ~kRtRecordFlag) * 64u + 24u) >> 31u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);

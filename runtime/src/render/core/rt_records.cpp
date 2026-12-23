@@ -798,13 +798,17 @@ void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::
     const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
     const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
     // Else a row with a colour of its own keeps it, and of a black or white one the clear layer takes the pixel's paint.
-    if (hue && (drawn_solid || through || (most - least <= 8u && most >= 16u && least < 0xF0u))) {
+    if (hue && (drawn_solid || through || (index & 255u) >= 128u || (most - least <= 8u && most >= 16u && least < 0xF0u))) {
         colour = coloured(colour, *hue);
     }
     const auto byte_of = [](float share, float most_of) { return static_cast<std::uint32_t>(std::lround(share * most_of)); };
-    const RtGemLaw& law = drawn_solid || (index & 255u) >= 128u ? kRtGemDyed : kRtGemClear;
+    const std::uint32_t row_body = optics >> 8u & 255u;  // 1 + its share of 254; 0: the row names none
+    const bool deep = !drawn_solid && (index & 255u) >= 128u && row_body != 0u && row_body <= kRtGemDeepRow;
+    const RtGemLaw& law = deep ? kRtGemDeep : drawn_solid || (index & 255u) >= 128u ? kRtGemDyed : kRtGemClear;
     index = (index & ~(255u << 12u | 255u)) | kRtGemIndex << 12u | (drawn_solid ? 255u : byte_of(law.tint, 255.0f));
-    optics = (optics & ~(255u << 8u)) | (byte_of(law.body, 254.0f) + 1u) << 8u;
+    if ((optics & 0xFF00u) != kRtGemHollow) {
+        optics = (optics & ~(255u << 8u)) | (byte_of(law.body, 254.0f) + 1u) << 8u;
+    }
     if (!drawn_solid) {
         return;
     }

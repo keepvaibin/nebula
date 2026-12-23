@@ -78,6 +78,9 @@ float3 glass_rim(float c, float turn, float3 light) {
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
+// A deep stone's mirror keeps this share of its own colours, the rest in the stone's hue (a blue sky on a ruby made it violet); the
+// sun stands white in the faces turned to it, as a broad light (kDeepSpark of it), in the shade too.
+static const float kDeepMirror = 0.1f, kDeepGlint = 0.1f, kDeepSpark = 30.0f, kDeepSparkSharp = 10.0f;
 static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
 // A cut stone's edges: where a facet turns from the eye its mirror rises past Schlick's, the light caught by the
 // bevels and the facets behind it (a sparkle, (1 - n.v)^4 of the rest of the mirror at kCrystalSparkle).
@@ -145,6 +148,8 @@ static const float kMirrorConeTurns = 8.0f;
 static const float kSeaFarFrom = 3000.0f, kSeaFarTo = 12000.0f, kSeaFarCalm = 0.8f, kSeaFarRough = 0.7f;
 // A silvered pane's metal (silver's reflectance, the metal share of the record giving how much of it).
 static const float kSilver = 0.92f;
+static const float kCoatHue = 6.0f, kCoatLeast = 0.14f, kCoatMost = 0.85f;
+static const float3 kCoatPasses = float3(0.74f, 0.68f, 0.46f);  // a ball's gold coat: its hue over its glass's, its share straight on and at the rim
 // White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
 static const float kPlungeAlbedo = 0.85f;
 // Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
@@ -162,15 +167,6 @@ float sun_path(float3 level, float3 look) {
     return 1.0f - smoothstep(kSunPathCore, kSunPathWide, sqrt(max(1.0f - rise * rise, 0.0f)) / rise);
 }
 static const float kWaterMirrorShown = 0.85f;
-// A sky much bluer than water is (from kSkyBlueFrom of its blue over its green on, wholly at kSkyBlueWhole) covers the water's own clear cyan
-// at a flat look: kSkyBlueTaken of its mirror is left out and what lies in the water shows instead. A pale sky, a cloud, whatever stands over the
-// water and the sun's lights are mirrored as ever. By the whole of it Buoy Base's sea was a steel blue sheet.
-static const float kSkyBlueFrom = 0.25f;
-static const float kSkyBlueWhole = 0.5f;
-static const float kSkyBlueTaken = 0.92f;
-float sky_over_water(float3 sky) {
-    return 1.0f - kSkyBlueTaken * smoothstep(kSkyBlueFrom, kSkyBlueWhole, (sky.b - max(sky.r, sky.g)) / max(sky.b, 1e-4f));
-}
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
 // a little greener for the short way through (red and blue are lost first).
@@ -322,7 +318,9 @@ void clear_pixel(uint3 id, bool lone) {
     const bool crystal = mode == kOpticCrystal;
     // Crystal by its facet's own normal (cut: each facet one flat mirror, as rt_transmit.hlsl bends the view through it);
     // the rest by the smooth surface where it faces the eye.
-    const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
+    const float3 face = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
+    const bool deep = crystal && rt_deep_stone(at);  // the ruby: cut finer than its mesh, its mirror in its own hue
+    const float3 facet = deep ? rt_deep_cut(item - 1u, g_item_map.Load(here).y, s.at, face).xyz : face;
     // A fall's sheet by its smooth shape, not its coarse facets (rt_transmit.hlsl shape_eye): the mirror lifted over it
     // and its strands laid by it.
     const float3 shape = rt_unpack_normal(guide.a);
@@ -356,7 +354,7 @@ void clear_pixel(uint3 id, bool lone) {
     // One the sea's own level still lies over meets the next wave and comes up off it: turned back over the still surface. Left
     // to go on (a ray does not meet the water it leaves), the far sides of the waves mirrored the bed.
     const uint ring = water ? rt_item_ring(at) : 0u;
-    const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : shape_eye;
+    const float3 still = ring != 0u ? ring_still(ring, s.at) : shape_eye;
     float c_still = c;
     if (water) {
         c_still = abs(dot(still, look));
@@ -438,11 +436,24 @@ void clear_pixel(uint3 id, bool lone) {
         // First the sky the player sees there; the studio light only where that is darker, and none on a soap film.
         r = max(r, rt_sky_picture_by(g_wrap, dir));
         if (mode != kOpticFilm && !crystal) {
+            // A ball of coated glass (a metal share) shows its soft lights under any sky: they are what one knows its coat by.
+            const float coated = (g_items.Load(at + 44u) >> 24u) != 0u ? smoothstep(0.0002f, 0.001f, turn) : 0.0f;
+            float above;
+            const float3 coat_light = rt_coat_studio(dir, n, above);
+            // A flat pane takes the soft box and the strip alone: the fill lay as a milky haze along a box's far edge.
+            const float3 coat_seen = r * lerp(0.35f, 1.0f, above) + coat_light;
+            const float3 flat_seen = max(r, rt_studio(dir, n, 0.0f) * glass_empty_sky(dir));
             r = max(r, rt_studio(dir, n) * glass_empty_sky(dir));
+            r = lerp(lerp(flat_seen, r, smoothstep(0.0002f, 0.001f, turn)), coat_seen, coated);
         }
     }
-    if (crystal && !under_look) {
+    if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
         r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
+        if (deep) {
+            const float3 art = rt_clear_art(at);
+            r = lerp(rt_lum(r) * (art * art) / max(rt_lum(art * art), 1e-4f), r, kDeepMirror);
+            r += sun * (kDeepSpark * pow(saturate(dot(dir, rt_sun_about(n))), kDeepSparkSharp));
+        }
     } else if (mode == kOpticGlass && !under_look) {
         r = max(r, glass_rim(c, turn, sun + sky));
     }
@@ -484,7 +495,7 @@ void clear_pixel(uint3 id, bool lone) {
         }
         r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
     }
-    const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
+    const float rough = deep ? kDeepGlint : polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
                                  : foam ? fall_sheet_roughness(fall_w)  // the water's own: the row's is its paint's (0.40, 1.00 on Beach Bowl's: a matte fall)
                                  : water ? clamp(material_rough, kWaterGlint, kSeaGlitter) : max(material_rough, kGlassGlint);
     // The highlight's index is the face's relative one, as the mirror's, its reciprocal where under 1 (the same
@@ -517,7 +528,7 @@ void clear_pixel(uint3 id, bool lone) {
         open_ = 1.0f - taken / float(kIceOpenRays);
     }
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
-    const float water_f = paths.fresnel * (water && !rt_eye_under() && !l.hit ? sky_over_water(r) : 1.0f);
+    const float water_f = paths.fresnel;
     const RtOptics optics = rt_optics(at);
     const bool glass = !water && !foam;
     // An air bubble (an index under kRtAirMost, met in water): a body of air, all of it optics, as a real one is: its
@@ -553,8 +564,13 @@ void clear_pixel(uint3 id, bool lone) {
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
     // space mirrored half the starfield, the lava and the sun a real one does: dull and dark over what it holds.
     const bool pane = (mode == kOpticGlass || mode == kOpticIce) && rt_finite(asfloat(g_items.Load(at + 68u))) < kPaneThick;
+    if (silver > 0.0f) {  // a ball's coat has its glass's hue, deeper than the nearly clear glass, the soft lights in it too (gold over a blue sky stood as a pink veil)
+        const float3 gold = lerp(pow(max(rt_clear_through(at), 1e-3f), kCoatHue), float3(1.0f, 1.0f, 1.0f), 0.7f * smoothstep(1.0f, 6.0f, rt_lum(r)));  // white at the heart of a light
+        r *= lerp(float3(1.0f, 1.0f, 1.0f), gold, smoothstep(0.0002f, 0.001f, turn));
+    }
     const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
-    const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
+    const float coat = silver > 0.0f ? smoothstep(0.0002f, 0.001f, turn) : 0.0f;
+    const float silvered_f = coat > 0.0f ? lerp(silver, lerp(kCoatLeast, kCoatMost, pow(1.0f - c, 1.4f)), coat) : silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     // Ice's facets (rt_ice.hlsli): the light in them, and what one with air behind it turns back whole.
     const float ice_turned = slab ? kIceMirrorShown + max(g_material.Load(here).a - kIceFaceted, 0.0f) : 0.0f;
@@ -591,6 +607,7 @@ void clear_pixel(uint3 id, bool lone) {
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
         // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.
+        under *= lerp(float3(1.0f, 1.0f, 1.0f), kCoatPasses, coat);  // a coat of gold takes a part too: a deep clear middle
     } else if (water) {
         // Under the mirror and beside the white water, as all the water's own light is (keep_rgb): by the sun that reaches it.
         const float toward = saturate(dot(look, rt_sun_about(n)));

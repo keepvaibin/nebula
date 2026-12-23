@@ -341,7 +341,7 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     let water_globes: BTreeSet<_> = in_family(&families, &WATER_GLOBES).union(&in_family(&families, &WATER_BALLS)).copied().collect();
     let ice: BTreeSet<_> = ice.union(&in_family(&families, &ICE_BLOCKS)).copied().collect();
     // The Star Bits and the Beacon's green ring keep their own colour, held exactly by STAR_BIT and BEACON_RINGS.
-    let tinted: BTreeSet<_> = in_family(&families, &STAR_BITS).union(&in_family(&families, &BEACON_RINGS)).copied().collect();
+    let tinted: BTreeSet<_> = in_family(&families, &STAR_BITS).union(&in_family(&families, &BEACON_RINGS)).copied().chain(in_family(&families, &DEEP_STONES)).collect();
     for (model, material) in families.keys() {
         if tinted.contains(&(model.as_str(), material.as_str())) {
             continue;
@@ -487,12 +487,15 @@ fn every_crystal_is_one_gemstone() {
     let clear = in_family(&families, &CLEAR_CRYSTALS);
     let stars = in_family(&families, &STAR_BITS);
     assert!(stars.len() >= 4 && stars.is_subset(&bodies) && stars.is_disjoint(&clear), "the Star Bits: {}", stars.len());
-    let tinted: BTreeSet<(&str, &str)> = bodies.difference(&clear).filter(|k| !stars.contains(*k)).copied().collect();
+    let deep = in_family(&families, &DEEP_STONES);
+    assert!(deep.len() == 1 && deep.is_subset(&bodies) && deep.is_disjoint(&stars), "the deep stones: {}", deep.len());
+    let tinted: BTreeSet<(&str, &str)> = bodies.difference(&clear).filter(|k| !stars.contains(*k) && !deep.contains(*k)).copied().collect();
     let (mut faults, count) = held_to(review, &tinted, &CRYSTAL, "crystal");
     let (more, clear_count) = held_to(review, &clear, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
     let (more, star_count) = held_to(review, &stars, &STAR_BIT, "star bit");
     faults.extend(more);
+    faults.extend(held_to(review, &deep, &DEEP_STONE, "deep stone").0);
     // 38 crystals and jewels since gold6: the Astro core's four crystal shell materials show themselves, painted (CORE_SHELL_COATS).
     assert!(count + clear_count + star_count >= 110 && count >= 38, "the crystals: {count}, clear {clear_count}, Star Bits {star_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");
@@ -1790,7 +1793,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         let shell = review.merged(model, material).is_some_and(|r| r.thickness == Some(0.0));
         let most = clear_tint_most(c[5].parse::<f32>().ok(), shell);
-        if matches!(class, "glass" | "translucent" | "water") && !ice && !water_globe && !in_family(&families, &STAR_BITS).contains(&(model.as_str(), material.as_str())) && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most + 0.005) {
+        if matches!(class, "glass" | "translucent" | "water") && !ice && !water_globe && !in_family(&families, &STAR_BITS).contains(&(model.as_str(), material.as_str())) && !in_family(&families, &DEEP_STONES).contains(&(model.as_str(), material.as_str())) && !ICE_FORMS.contains(&model.as_str()) && c[7].parse::<f32>().is_ok_and(|t| t > most + 0.005) {
             faults.push(format!("{pair}: {class} keeps {} of its tint", c[7]));
         }
         // The universal families as cooked (tests 9 to 13 read the rows; here the cook's own numbers).
@@ -1979,7 +1982,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
                 faults.push(format!("{pair}: a gem outside the gem family"));
             }
             // Column 28 the body, 7 the tint kept.
-            let want = if in_family(&families, &STAR_BITS).contains(&key) { STAR_BIT } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
+            let want = if in_family(&families, &STAR_BITS).contains(&key) { STAR_BIT } else if in_family(&families, &DEEP_STONES).contains(&key) { DEEP_STONE } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
             if (number(28) - want.body.unwrap()).abs() > 0.006 || (number(7) - want.tint_keep.unwrap()).abs() > 0.006 {
                 faults.push(format!("{pair}: a gem cooked body {} tint {}, not its kind's {:?} {:?}", c[28], c[7], want.body, want.tint_keep));
             }

@@ -172,15 +172,24 @@ inline float thick_fold(float3 rise) {
     return kThickFoldLeast + (1.0f - kThickFoldLeast) * at * at;
 }
 // Honey is no painted card: the deeper it is the darker and redder its amber (its blue goes first, then its green: Beer and
-// Lambert's law on the picture's colour), the picture's own gold where it runs thin at the rim, with a soft light on its humps.
-static const float3 kThickHoneyTakes = float3(0.04f, 0.18f, 1.5f);
-static const float3 kThickHoneySheen = float3(1.0f, 0.86f, 0.52f);
+// Lambert's law on the picture's colour), the picture's own gold where it runs thin at the rim, with a soft
+// light on its humps, of its own gold: a cream one (blue 0.52) laid blue on a body that has none, and the whole honey was pale.
+static const float3 kThickHoneyTakes = float3(0.01f, 0.14f, 1.5f);
+static const float3 kThickHoneySheen = float3(1.0f, 0.66f, 0.05f);
 static const float kThickHoneySheenMost = 0.10f;
+// Its shine is its own gold, not a white skin over it (the game's honey keeps a pure gold, blue 25 of 255, under every light): so much of the
+// light it sends back it sends back as a mirror of its colour. White alone, the bright sky lay on it as a pale veil.
+static const float kThickHoneyGold = 0.35f;
 // How deep it is from the shape the art gives it: a cell's honey is a pillow, its normals upright in the middle and leaning
 // out toward the wall. A flat sheet is deep all over.
 inline float thick_crown(ThickPlace p) {
     const float upright = saturate(dot(p.smooth_, p.facet));
     return saturate(1.0f - (1.0f - upright * upright) * 4.0f) * (1.0f - p.rim);
+}
+// How far the honey itself leans there, 0 on the level to 1 from 24 degrees on: a cell is a pillow and leans a little almost everywhere.
+inline float thick_leans(ThickPlace p) {
+    const float upright = saturate(dot(p.smooth_, p.facet));
+    return saturate((1.0f - upright * upright) * 6.0f);
 }
 static const float3 kThickDarkSheen = float3(0.170f, 0.140f, 0.340f);
 inline float thick_sheen(float3 n, float3 view) {
@@ -191,11 +200,12 @@ inline float thick_sheen(float3 n, float3 view) {
 }
 // The bright lines that run over honey: the game lays four round lights over it by its normal as the eye sees it (HighLightSample) and
 // bends them by small waves (IndBendSmple, 110 to 180 units each): what shows is their edge, a thin line that runs from wave to wave.
-// Its two large ones here, x and y where, z how wide. The waves alone hardly lean as far as a light's edge (0.22 off the level), so a
-// line runs where the honey itself leans, at a cell's sides; at 8 units each crest on the level middle drew a closed ring.
+// Its two large ones here, x and y where, z how wide, and within the first the edge of a smaller one: they crowd at one side. The waves alone hardly lean as far as a light's edge (0.22 off the level), so a
+// line runs where the honey itself leans, at a cell's sides, and the waves bend it the more the more it leans there (thick_leans): counted
+// in full near the middle, each crest that reached an edge closed a small pale ring.
 static const float3 kThickFlowKey = float3(0.46f, 0.44f, 0.42f), kThickFlowSide = float3(-0.52f, -0.30f, 0.34f);
-static const float3 kThickFlowLight = float3(1.0f, 0.84f, 0.3f);
-static const float kThickFlowLength = 150.0f, kThickFlowSwell = 2.8f, kThickFlowSeconds = 9.0f, kThickFlowEdge = 0.05f;
+static const float3 kThickFlowLight = float3(1.0f, 0.83f, 0.07f);
+static const float kThickFlowLength = 150.0f, kThickFlowSwell = 2.8f, kThickFlowSeconds = 9.0f, kThickFlowEdge = 0.025f, kThickFlowWithin = 0.11f;
 inline float thick_flow_edge(float right, float over, float3 spot) {
     const float a = right - spot.x, b = over - spot.y;
     const float off = saturate(1.0f - abs(sqrt(a * a + b * b) - spot.z) / kThickFlowEdge);
@@ -207,16 +217,19 @@ inline float thick_flow(float3 n, float3 view) {
     const float3 right = across * (1.0f / wide);
     const float3 over = cross(view, right);
     const float x = dot(n, right), y = dot(n, over);
-    return saturate(thick_flow_edge(x, y, kThickFlowKey) + thick_flow_edge(x, y, kThickFlowSide));
+    const float3 within = float3(kThickFlowKey.x, kThickFlowKey.y, kThickFlowKey.z - kThickFlowWithin);
+    return saturate(thick_flow_edge(x, y, kThickFlowKey) + thick_flow_edge(x, y, within) + thick_flow_edge(x, y, kThickFlowSide));
 }
 struct ThickPaint {
     float3 colour;
     float rough;
+    float gold;  // how much of its light it sends back as a mirror of its own colour (kThickHoney; else 0)
 };
 inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough) {
     ThickPaint p;
     p.colour = colour;
     p.rough = rough;
+    p.gold = 0.0f;
     if (thick_kind(word) == kThickDarkMatter) {
         const float fold = saturate((l.height - 0.30f) * 5.0f), top = saturate((l.height - 0.50f) * 5.0f);
         p.colour = lerp(kThickDarkBody + kThickDarkSheen * l.sheen, kThickDarkFold * l.flow, fold) + kThickDarkEdge * (fold - top);
@@ -227,7 +240,8 @@ inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough
         const float3 amber = colour * through;
         p.colour = lerp(float3(saturate(amber.x), saturate(amber.y), saturate(amber.z)), kThickHoneySheen, kThickHoneySheenMost * l.sheen);
         p.colour = lerp(p.colour, kThickFlowLight, l.flow);
-        p.rough = 0.12f;
+        p.gold = kThickHoneyGold;
+        p.rough = 0.28f;  // its shine is broad and soft: at 0.12 the sun stood in each ripple as a hard white spot
     }
     p.colour = p.colour * l.open_;
     return p;
@@ -464,7 +478,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
             ripples.swell = kThickFlowSwell;
             ripples.seconds = kThickFlowSeconds;
             const ThickSwell ripple = thick_swell(ripples, p.place, p.smooth_, foot.across, foot.along, p.seconds);
-            l.flow = thick_flow(normalize(p.smooth_ - ripple.rise), p.view);
+            l.flow = thick_flow(normalize(p.smooth_ - ripple.rise * thick_leans(p)), p.view);
         }
         const float about = thick_height_at(field, p.word, l.uv, lod + kThickWide);
         l.open_ = 1.0f - kThickFoot * fit * saturate(about - r.height);

@@ -248,6 +248,14 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     return m;
 }
 
+// Worn stone: a wet record whose mask is its colour's own map, the one that bends the game's painted sheen (pbr_pack.rs). It has
+// a coat of this index over all of it, 0.025 of the light straight on (rt_shade.hlsli rt_worn_normal), and the ground's index is
+// the one it has under that coat.
+static const float kWornIor = 1.376f, kWornGround = 1.1f;
+bool rt_is_worn(RtMaterial m) {
+    return m.wet && pbr_texture_index(m.maps.y) != kPbrNoTexture && pbr_texture_index(m.maps.y) == pbr_texture_index(m.maps.x);
+}
+
 // The surface at one point of it: `colour` its art there (linear), with the roughness and the metalness its maps and its decals
 // left it. A hit and a pixel keep no tangent: a brushed lobe by its mean. Where the mask map's green is wetness the film of
 // water is in the roughness already (rt_paint), so it is no coat as well.
@@ -258,7 +266,10 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
     s.roughness = rough;
     s.metalness = metal;
     s.anisotropy = 0.0f;
-    s.coat = m.wet ? 0.0f : s.coat;
+    const bool worn = rt_is_worn(m);
+    s.coat = worn ? 1.0f : m.wet ? 0.0f : s.coat;
+    s.coat_ior = worn ? kWornIor : s.coat_ior;
+    s.ior = worn ? kWornGround : s.ior;
     s.emission = emission;
     // Ice the game draws as solid is one body whatever its row's stuff is called: its paint holds the light it gives back
     // (rt_ice.hlsli), under one clear skin. By two stuffs a slide and the ice at its top met at a line of another blue.

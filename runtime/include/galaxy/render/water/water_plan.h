@@ -138,7 +138,7 @@ inline constexpr float kFallFlowSpeed = 1800.0f;       // units/s down a fall's 
 // alike. Over `d` units of the sheet: sigma_t = sigma_a + sigma_s, T = exp(-sigma_t d), and the light it scatters toward
 // the eye (sigma_s / sigma_t)(1 - T) of the light about it: none as d goes to 0 (TO-PEER Batch A). A stage's own clear
 // way (thousands of units) gives a sheet no colour: a grey veil. A lagoon's: green 0.09 + 0.02 = 0.11 (0.085 to 0.133),
-// red 6.0 x 0.09 + 0.02, 57% kept (45 to 60%): the lagoon's sea glass. Fresh: 0.012 + 0.012, clear and bright.
+// red 2.7 x 0.09 + 0.02, 77% kept (70 to 80%): the lagoon's sea glass. Fresh: 0.012 + 0.012, clear and bright.
 enum class WaterKind : std::uint8_t { Sea = 0, Lagoon = 1, Fresh = 2, Cave = 3, Still = 4 };
 struct WaterOptics {
     Vec3 absorb{};          // to green
@@ -149,22 +149,15 @@ struct WaterOptics {
     float fall_scatter = 0.02f;  // and by its bubbles' scattering, every colour alike
 };
 inline constexpr float kFallStrandWay = 18.0f;  // rt_waves.hlsli kFallStrand
-// What deep water sends back where nothing stands behind it: the light that wanders in it, a clear cyan with its blue a third over its green
-// (hue 190; the game's own water colour, OceanRing's 0x76D7FF, is 198), its red far below both, and light. With green and blue alike it was a dull
-// green-teal beside the game's: a ball of water in space is never black (the owner). Water's own backscatter would give a
-// twentieth of it, and TearDrop's sea read black; it is a chosen colour, no brighter than the turquoise it replaces.
-// A lagoon is no deep water: it lies shallow over white sand, and where the game draws no floor under it (Beach Bowl's
-// bay past its island) it is seen as water over sand kLagoonDepth down: kSandAlbedo x exp(-2 depth a), down and back.
-// The sea's red goes at under half of pure water's rate: by the whole of it sand a few metres down was mint.
-inline constexpr Vec3 kSeaAbsorb{0.150f / 0.0565f, 1.0f, 0.038f / 0.0565f};
-inline constexpr Vec3 kLagoonAbsorb{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f};
-inline constexpr Vec3 kClearDeep{0.070f, 0.560f, 0.740f};
-inline constexpr float kSandAlbedo = 0.6f, kLagoonDepth = 5.0f;  // metres
-inline constexpr Vec3 kLagoonDeep{0.02002f, 0.3410f, 0.4720f};
+// One water for every kind: red's 1/e way 22 metres, green's 60, blue's 150 (rt_common.hlsli kWaterClear), so its colour is the way through it: none where
+// it is thin, blue-cyan deeper, ever darker. What it sends back of its own light where it is deep is a tenth or two of what enters it, a deep blue-cyan:
+// by a half of it every sea was a pale sheet with no depth (the owner, 12-23); by water's own backscatter, a twentieth, TearDrop's sea read black.
+inline constexpr Vec3 kSeaAbsorb{0.154f / 0.0565f, 1.0f, 0.0226f / 0.0565f};
+inline constexpr Vec3 kClearDeep{0.010f, 0.130f, 0.210f};
 inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
     {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
-    {kLagoonAbsorb, 1.0f, kLagoonDeep, 8.0f, 0.090f, 0.020f},
-    {kSeaAbsorb, 1.0f, {0.045f, 0.360f, 0.475f}, 8.0f, 0.012f, 0.012f},
+    {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.090f, 0.020f},
+    {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.012f, 0.012f},
     {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
     {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.050f, 0.020f},
 }};
