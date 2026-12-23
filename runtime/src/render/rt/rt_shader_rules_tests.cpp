@@ -372,7 +372,7 @@ bool no_pass_veils_lava() {
     bool ok = true;
     for (const char* name : {"rt_apply.hlsl", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_reflect_out.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
                              "rt_reference_paths.hlsli", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_transmit.hlsl", "rt_clear.hlsl"}) {
-        ok &= expect(whole(shader(name)), std::string(name) + " takes an item's look from rt_item_look or mirror_look");
+        ok &= expect(whole(shader(name)), (std::string(name) + " takes an item's look from rt_item_look or mirror_look").c_str());
     }
     ok &= expect(holds(shader("rt_material.hlsli"), "return lava_outshines(o);") && holds(shader("rt_mirror.hlsli"), "rt_item_look(g_at.x + (item - 1u) * kItemBytes, made, nv, thickness, bend)"),
                  "both find a lava by its record");

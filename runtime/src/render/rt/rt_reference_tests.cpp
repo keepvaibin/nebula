@@ -205,6 +205,14 @@ float3 rt_through(float3 from, float3 dir, float reach, uint, float4) {
     return shut(from, dir, reach) ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);
 }
 float3 rt_hit_sun(const RtHit& h, bool disc, float2 u);
+// What a glowing part gives to other things: its own light here (a sea of lava's bound, rt_shade.hlsli, is held by the rules' test).
+float3 rt_hit_emission(const RtHit& h, bool) {
+    return h.emission;
+}
+// An item's look as the closure has it: no lava here, whose melt outshines its mirror (rt_material.hlsli, held by the rules' test).
+PbrLook rt_item_look(uint, const PbrSurface& s, float nv, float thickness, float bend) {
+    return pbr_look(s, nv, thickness, bend);
+}
 
 static float4 g_up{0.0f, 0.0f, 1.0f, 0.0f}, g_room{0.0f, 0.0f, 0.0f, 0.0f};
 #include "../../../shaders/rt/rt_room.hlsli"
