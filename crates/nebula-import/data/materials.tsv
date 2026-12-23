@@ -397,7 +397,7 @@ signature	only	substance	set	state	reason	seen on
 1b0f51b515594c96		plastic		verified		desertlanddownswitch/button_v +1
 1b17b64ccdc272e0		dark-matter	albedo=0.02,0.02,0.02	verified	the hole is black	blackhole/BKMat
 1b19abdd3b5cb657		chitin		verified		koopathornbreak/Shell_v +9
-1b2a2736246e4e42		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	takobarrela/Iron_v +1
+1b2a2736246e4e42		painted-metal	albedo=0.02,0.02,0.02	verified	C-08 C-10: blackened iron: its art is a reflection over black, so its colour is given	takobarrela/Iron_v +1
 1b2a2736246e4e42	eyebeamer/MetalMat_v	painted-metal	albedo=0.075,0.115,0.020	verified	black art with its colour on the corners: the olive paint it is drawn in
 1b5733ac573fb9b3		wood		verified		minieggstargalaxy/Low_c_v
 1b81ae4b57630553		cake		verified		choconveyorplanetc/tarte_v +2
@@ -900,13 +900,13 @@ signature	only	substance	set	state	reason	seen on
 40fdf2c4b3017fcd		leather		verified		kinopiogoodsrucksack/lambert24_v
 41027ea375be9f45		painted-metal		verified		questionboxplanetalow/QBPaLow_b_v
 4119e560e509e317		leaf		verified		diskgardenplanet/LeafMat_v
-4130fea5bd81c675		brass	f0=art rough=0.45	verified	the Gateway planets' band is rough dark brown metal, its noise picture and vertex colours: flattened to one colour (albedo=) it was smooth dull metal	heavensdoormiddleplanet/sibumetal_v +1
+4130fea5bd81c675		brass	f0=art rough=0.45	verified	C-07: its band is meant rough dark brown metal by its own drawn colour, which reflects under the least asked; the Gateway planets' band is rough dark brown metal, its noise picture and vertex colours: flattened to one colour (albedo=) it was smooth dull metal	heavensdoormiddleplanet/sibumetal_v +1
 413a3a708eac2960		brick		verified		relayplanetilow/stone_lod_v
 414f2a3525c7adb7		skin-smooth		verified		donketuking/mat_donketu +1
 4151f53d4f6cd4aa		painted-metal		verified		minicannonfleetgalaxy/RocketExteriorMat_v
 415367b4ebbf9847		skin-smooth		verified		shellfish/ShellFishTongue_m_v
 41545a07503f51f3		chitin		verified		unizoland/FurUnizo_Mat
-418d438566a91b8e		painted-metal		verified		astrobasecenterb/PinkMetalMat_v +2
+418d438566a91b8e		painted-metal		verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours	astrobasecenterb/PinkMetalMat_v +2
 418d438566a91b8e	astrodomeentrancemachine/mekadome1_v	steel		verified	the engine room's dome is pale steel, not glass
 41c98e80a34d9e14		gem		verified		astrodomeentrancebedroom/jewelry1_v +5
 41e4f2fee3d4e3b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/TeppanLow_v
@@ -1300,7 +1300,7 @@ signature	only	substance	set	state	reason	seen on
 5ca715937a12c8af		glow-card	emission=45	verified		warppod/LightMat_v
 5cabed808996e42a		panel	emission=45	verified		poweruplife/Meter
 5cade38bdfa54837		brick		verified		poltabattleplanetpartsa/lambert8_v
-5cb021c2d6e4f4e7		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	astrodomemachine/Hole_v
+5cb021c2d6e4f4e7		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	astrodomemachine/Hole_v
 5cbc2584ac483346		eye		verified		koopajr/Eye_Mat_v
 5cc2a99f7e8838a9		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/Grass02_v +4
 5cd01c11347d53c9		energy	emission=390	verified		skeletalfishbossscarflash/ScarFlash1_v_x +1
@@ -1804,7 +1804,7 @@ signature	only	substance	set	state	reason	seen on
 7efa681bd6f3d967		eye		verified		peachlow/EyeballLMat_v +3
 7f2c64856721aa9b		not-drawn		verified		koopashockwaveshadow/Beam
 7f55587fc493b4a6		cotton		verified		peach/PeachClothe2Mat_v
-7f563cd3b1bb594e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	floaterlandplanet/cain_v +5
+7f563cd3b1bb594e		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	floaterlandplanet/cain_v +5
 7f6207f296294eae		painted-metal		verified		chargespot/Base +1
 7f6edffaa2face9d		sky		verified		aurorasky/GreenPlanetMat_v
 7f8799d28346ec77		painted-metal		verified	its art is painted in colours no bare metal has	tripod2bosslow/IronEdge2_v +1
@@ -1983,7 +1983,7 @@ signature	only	substance	set	state	reason	seen on
 89ee9ba7b6e5715d		grass	through=0,0,0	verified		minihoneybeekingdomgalaxy/gras02_v +1
 89f1905c3f640bfa		painted-metal		verified	its art is painted in colours no bare metal has	kirairafixpointtop/KirairaFixPointTopt_Mat
 8a10b77ae4ee2db1		plastic		verified		challengeballplanet/lambert18_v +1
-8a23ba5ad52e8ee4		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	wanwanrolling/WanwanRollingBody +8
+8a23ba5ad52e8ee4		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	wanwanrolling/WanwanRollingBody +8
 8a23ea67f57fe09f		gold		verified		treasureboxgold/TreasureBoxGold_Mat_v +4
 8a43ede9da18bf06		petal		verified		heavensdoormysteriousplanet/flowerP_v +5
 8a4666aa628f540d		brick		verified		sandupdowntowerbottom/lambert13_v
@@ -2136,6 +2136,7 @@ signature	only	substance	set	state	reason	seen on
 9511d3798a8effe5		steel		verified		bossbegoman/BossBegomanHead_m2_v
 951833496c90c253		painted-metal		verified		koopajrship/KoopaJrShip0201:k_tetu01_v +2
 952c321c6f6830f8		wood		verified		diskflowerplanetlow/WoodPanelMat1_v +3
+952c321c6f6830f8	diskflowerplanetlow/WoodPanelMat1_v	wood	tint=1,0.75,0.15	verified	Good Egg's orange sand star: its lit end adds a flat pale floor to the wood picture and washed it beige; the game shows it deep orange sand	diskflowerplanetlow/WoodPanelMat1_v
 954f55f228e0e365		wood		verified		lavamazecubeplanet/TrunkMat_v
 9554904d8cfd0206		air	albedo=0.5,0.6,0.8	verified	a thin sky: its only map was a painted reflection	dimensionair/lambert4_v
 9554b5e1b117b8e5		plastic		verified		dummynpc/lambert10_v +2
@@ -2295,6 +2296,7 @@ signature	only	substance	set	state	reason	seen on
 9f1fa02d2cf2a0f4		rock		verified		hipdroprock/HipDropRock_v +1
 9f3292e1557af83e		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/tethu_v +11
 9f445c7944177e4e		wood		verified		diskflowerplanet/WoodPanelMat1_v +1
+9f445c7944177e4e	diskflowerplanet/WoodPanelMat1_v	wood	tint=1,0.75,0.15	verified	Good Egg's orange sand star: its lit end adds a flat pale floor to the wood picture and washed it beige; the game shows it deep orange sand	diskflowerplanet/WoodPanelMat1_v
 9f5411abc1665970		brick		verified		mshaperelayplanetlow/StoneWall_v +1
 9f62077ac55f8009		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanetlow/mamenaka_low_v
 9f74c8998a5f8067		painted-metal		verified		flippanelreverse/Reverse_v(2) +2
@@ -2736,7 +2738,7 @@ bf982dc20b126659		not-drawn		verified		demopeachcastlegate/Dark_v_x
 bf9ec071fddc66e9		leaf		verified		cutradish/Leaf_v
 bfa2954516722f75		painted-metal		verified		jumpstand/JumpStand65164_v
 bfbb3c1bea1f6a13		glow-card	emission=45	verified		mariolauncherattractor/AttractorMat +1
-bfbd5d97870b4ad2		brick	art=still	verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallW_v
+bfbd5d97870b4ad2		brick	art=still	verified	C-05: a fifth of its brightness still follows its sides, none under half the lightest; a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallW_v
 bfc8d047528f0564		sky		verified		demopeachcastlegate/DemoSky
 bfc9e40605ea677d		painted-metal		verified		begomanspring/BegomanSpring_m1_v +2
 bfeffba689cd1f7e		brick		verified	its art is rough stone or brick, not glazed tile	icevolcanoappearstepa/appearstepA02_v +8
@@ -3093,7 +3095,7 @@ d63b6890ef9b760a		painted-metal		verified		minikoopajrshiplv1galaxy/MiniKoopaJrS
 d63ff6de5651fbcf		grass	through=0,0,0	verified		twinpeanutsplanetalow/kokedama_b_low_v
 d643f7a410c3aae7		brick		verified		neckdragon/Renga_v
 d649d514be10a94a		silver	rough=0.02	verified		mirror/MirrorMat +1
-d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopavs2partsreststepa/saku00_v +6
+d64f3bf1552e3916		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopavs2partsreststepa/saku00_v +6
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
@@ -3101,7 +3103,7 @@ d68be37ac4bb5c6a		painted-metal	coat=0 rough=0.55	verified	light grey banded spi
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		verified	a jellyfish's body	jellyfish/JellyFish1_v
-d6dc9a37dc251311		painted-metal	albedo=0.013,0.013,0.013	verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
+d6dc9a37dc251311		painted-metal	albedo=0.013,0.013,0.013	verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
 d706edc8c923413b		eye		verified		neckdragon/Tekari_v
 d712faa851e8f8fb		painted-metal		verified		cannonfortressbreakstepa/whiteneji_v +7
 d716e62b507126c6		air		verified		bossplanetr50/lambert41
@@ -3559,7 +3561,7 @@ f1859ee96ecdc536		lacquer		verified	a window with nothing modelled behind it, dr
 f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v
 f1e40469a27c25a1		chitin		verified		submarinevolcanoplanet/lambert14_v
 f1e8cdf4c1aad761		painted-metal		verified		cannonfortressplanet/black_v +1
-f1f0a5161bc38d8f		painted-metal		verified		astrobasecenterb/WhiteMetalMat_v +3
+f1f0a5161bc38d8f		painted-metal		verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours	astrobasecenterb/WhiteMetalMat_v +3
 f20da544a746a820		brick		verified		starduststepa/lambert2_v +4
 f2468ad25f937813		steel		verified		iceupdownshutterdoora/Orange02_v
 f266d21a38fa5f24		painted-metal		verified		cannonfortressbreakstepa/yellowfloorfuti_v +1
