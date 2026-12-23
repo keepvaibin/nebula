@@ -7,7 +7,10 @@
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/Map/WaterAreaHolder.hpp"
+#include "Game/Map/WaterInfo.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/ObjUtil.hpp"
 #include <nebula_math.h>
 #include <string.h>
 
@@ -28,6 +31,7 @@ namespace {
         u32 mRunCount = 0;
         u32 mRunVertices = 6;
         bool mRunStripe = false;
+        u32 mRunAir = 0;  // NEBULA_PARTICLE_IN_AIR for a run of bubbles clear of the water, else 0
         u32 mSource = 0;
         Mtx mCamera;
         // The particle being drawn; whether this is its first draw of the game frame.
@@ -134,8 +138,19 @@ namespace {
         rLocal.mBatchImageBefore = before;
     }
 
+    // NEBULA_PARTICLE_IN_AIR for a bubble's particle in no water, area or ocean: over a sea looked at from above the
+    // tracer makes a sphere of it (the sea hides none of it), and leaves one under the water the game's sprite.
+    u32 airBit(const f32* pPlace) {
+        if (!ParticleMaterial::bubbles()) {
+            return 0;
+        }
+        const Vec3f place(pPlace[0], pPlace[1], pPlace[2]);
+        WaterInfo water;
+        return MR::isInWater(place) || WaterAreaFunction::tryInOceanArea(place, &water) ? 0u : u32(NEBULA_PARTICLE_IN_AIR);
+    }
+
     // The run's next shape, its values, colours, frame and image kept with those of the game frame before: a run is
-    // consecutive rows of one vertex count; a stripe's stands alone. `pFirst`: a first shape's values before it (its turn
+    // consecutive rows of one vertex count, all bubbles of the air or none; a stripe's stands alone. `pFirst`: a first shape's values before it (its turn
     // a step back), or none: as they are.
     NebulaParticleShape& shapeOut(u32 kind, u32 vertices, bool stripe, const f32* pNow, const f32* pBefore, const ParticleShapeValues& rValues,
                                   const ParticleShapeValues* pFirst) {
@@ -157,20 +172,22 @@ namespace {
         useImages(rNow.mImage, rBefore.mImage);
 
         const u32 rows = sizeof(NebulaParticleShape) / 16;
-        if (rLocal.mRunCount != 0 &&
-            (rLocal.mRunVertices != vertices || rLocal.mRunStripe != stripe || FrameRing::instanceRowCount() != rLocal.mRunFirst + rLocal.mRunCount * rows)) {
+        const u32 air = airBit(pNow);
+        if (rLocal.mRunCount != 0 && (rLocal.mRunVertices != vertices || rLocal.mRunStripe != stripe || rLocal.mRunAir != air ||
+                                      FrameRing::instanceRowCount() != rLocal.mRunFirst + rLocal.mRunCount * rows)) {
             ParticleDraw::flush();
         }
         if (rLocal.mRunCount == 0) {
             rLocal.mRunFirst = FrameRing::instanceRowCount();
             rLocal.mRunVertices = vertices;
             rLocal.mRunStripe = stripe;
+            rLocal.mRunAir = air;
         }
         u32 first;
         NebulaParticleShape& rOut = *static_cast< NebulaParticleShape* >(FrameRing::instanceRows(rows, &first));
         rLocal.mRunCount++;
         put3(rOut.now, pNow);
-        rOut.kind = kind | coordBits();
+        rOut.kind = kind | coordBits() | air;
         put3(rOut.before, pBefore);
         rOut.prm = rNow.mPrm;
         put3(rOut.a, rValues.mA);

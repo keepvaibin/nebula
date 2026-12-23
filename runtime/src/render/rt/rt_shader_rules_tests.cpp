@@ -1561,6 +1561,56 @@ bool a_pools_froth_is_beside_its_mirror() {
     return ok;
 }
 
+// The sea as a shallow to the light: a beam's and a picture's absorption counts a longest way (the game's seas are
+// toys tens of metres deep), while the deep water's own colour takes the whole way, or it would vanish.
+bool the_seas_light_counts_a_shallows_way() {
+    const std::string text = shader("rt_common.hlsli");
+    bool ok = expect(holds(text, "static const float kWaterLongestWay = 1500.0f;") &&
+                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay));") &&
+                         holds(text, "static const float kWaterLongestLook = 20000.0f;") &&
+                         holds(text, "const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;") &&
+                         holds(text, "const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));"),
+                     "rt_common.hlsli: the absorption holds its way, the cover takes the whole of it");
+    // Beach Bowl's clear way (4000 x 7) and the sea's ratios: a bed's sun keeps over 7/10 of its red and 9/10 of green.
+    const double clear = 28000.0, held = 1500.0;
+    ok &= expect(std::exp(-held / clear * 0.340 / 0.0565) > 0.7 && std::exp(-held / clear) > 0.9,
+                 "a bed far under the game's surface keeps its colour");
+    // The far look: red all but gone, green and blue kept by about half (a light cyan, not navy).
+    const double look = 20000.0;
+    ok &= expect(std::exp(-look / clear * 0.340 / 0.0565) < 0.05 && std::exp(-look / clear) > 0.4,
+                 "the far water under Beach Bowl's sea is a light cyan");
+    return ok;
+}
+
+// A thin fall in a dim room has white water the eye finds it by; in daylight and on a thick fall it adds none.
+bool a_thin_fall_in_a_dim_room_is_seen() {
+    const std::string text = shader("rt_transmit.hlsl");
+    return expect(holds(text, "white = max(white, fall_dim_white(froth, sheet));") &&
+                      holds(text, "return kFallDimWhite * dim * thin;"),
+                  "rt_transmit.hlsl: a thin fall's white has a floor in a dim room");
+}
+
+// The water seen from under it is hidden behind what is drawn in front of it (Bonefin's far side past its core).
+bool water_from_under_is_hidden_behind_the_drawn() {
+    const std::string text = shader("rt_transmit.hlsl");
+    return expect(holds(text, "-u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f"),
+                  "rt_transmit.hlsl: the surface from below is hidden behind what is drawn");
+}
+
+// Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
+bool thin_water_keeps_a_slight_cyan() {
+    const std::string text = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 800.0f;") &&
+                         holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
+                         holds(text, "seen *= thin_water_tint(m, sheet);"),
+                     "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
+    // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than
+    // a quarter; green keeps over 9/10.
+    const double red = std::exp(-800.0 * 0.340 / 0.0565 / 28000.0), green = std::exp(-800.0 / 28000.0);
+    ok &= expect(red > 0.75 && red < 0.9 && green > 0.9, "a slight cyan, no more");
+    return ok;
+}
+
 // The composite (rt_apply.hlsl) comes after every filter: what it draws by chance is seen as it fell. Its one random pick is
 // a black hole's lens; a thin sheet's far side is the radiance cache's, read between its cells.
 bool the_composite_draws_no_light_by_chance() {
@@ -2125,6 +2175,28 @@ bool a_paths_first_surface_is_the_pixels() {
     return expect(std::abs(far_ - size) < 1e-9 && std::abs(v - want[0]) < 1e-9 && std::abs(w - want[1]) < 1e-9 && std::abs(w - want[0]) > 0.1, "the pixel's place on its triangle");
 }
 
+// A being's own glow stands at its body's middle (RtLamp::own_body) and lights none of its parts: a pixel the eye sees, a hit of any
+// ray, the world cache and the reference all name the body's slot in the one form emitter_light knows it by. By none at a hit, a
+// Luma's arm in a mirror, and what light it sent on, was lit from inside: 700 candela at half a metre, seven times white.
+bool a_beings_glow_lights_none_of_it() {
+    const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli"), paths = shader("rt_reference_paths.hlsli");
+    bool ok = expect(holds(body(common, "float3 emitter_light(uint emitter"),
+                           "slot == (self & ~kSelfOnlyOwnBody) && ((self & kSelfOnlyOwnBody) == 0u || own_body)"),
+                     "rt_common.hlsli: a slot marked kSelfOnlyOwnBody takes its lamps but the one inside its body");
+    ok &= expect(holds(body(shade, "uint rt_hit_self(RtHit h)"), "h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody"), "rt_shade.hlsli: a hit names its slot so");
+    ok &= expect(holds(body(paths, "uint ref_self("), "!= 0u ? slot : slot | kSelfOnlyOwnBody") && holds(shader("rt_lights.hlsl"), "s.slot | kSelfOnlyOwnBody"),
+                 "the reference's pixel and the lamps' pixel name it so");
+    // Every hit by that one function: nowhere else is a slot chosen by whether the hit glows.
+    std::size_t chosen = 0u;
+    for (const auto& file : std::filesystem::directory_iterator(g_root + "/runtime/shaders/rt")) {
+        const std::string text = shader(file.path().filename().string().c_str());
+        for (std::size_t at = text.find("glow_body ? "); at != std::string::npos; at = text.find("glow_body ? ", at + 1u)) {
+            ++chosen;
+        }
+    }
+    return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -2164,6 +2236,7 @@ int main(int argc, char** argv) {
     ok &= two_steps_soften_as_the_square();
     ok &= the_hot_passes_ask_for_less();
     ok &= a_paths_first_surface_is_the_pixels();
+    ok &= a_beings_glow_lights_none_of_it();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
@@ -2190,6 +2263,10 @@ int main(int argc, char** argv) {
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     ok &= a_reliefs_shadow_is_on_its_highlight();
     ok &= a_pools_froth_is_beside_its_mirror();
+    ok &= the_seas_light_counts_a_shallows_way();
+    ok &= a_thin_fall_in_a_dim_room_is_seen();
+    ok &= water_from_under_is_hidden_behind_the_drawn();
+    ok &= thin_water_keeps_a_slight_cyan();
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();

@@ -79,6 +79,7 @@ void ParticleLighting::start(ParticleLight* pLight, const ParticleSubstanceData*
         pLight->mAmbient[c] = 1.0f;
     }
     pLight->mFound = false;
+    pLight->mBubbles = pRow != nullptr && pRow->mSubstance == ParticleSubstance::Kind_Bubbles;
     pLight->mArea.clear();
     pLight->mAreaFind = AreaFindMemo();
 }

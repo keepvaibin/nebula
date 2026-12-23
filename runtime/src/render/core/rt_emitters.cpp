@@ -312,7 +312,14 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.shape = kRtShapeBeam | octahedral_way(way);
         e.kind = kRtEmitterSpot | step(inner) << 16u | std::max(step(outer), 1u) << 24u;
     }
-    if (lamp.kind == 1u && lamp.half_length >= 1.0f) {
+    if (lamp.kind == 1u && lamp.disc) {
+        // A flat part: its way in the eye's space.
+        float way[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            way[r] = eye[r * 4u] * lamp.direction[0] + eye[r * 4u + 1u] * lamp.direction[1] + eye[r * 4u + 2u] * lamp.direction[2];
+        }
+        e.shape = kRtShapeDisc | (lamp.both_sides ? kRtShapeDiscBoth : 0u) | octahedral_way(way);
+    } else if (lamp.kind == 1u && lamp.half_length >= 1.0f) {
         // A tube: its line's way in the eye's space, half its length in its kind word.
         float way[3];
         for (unsigned r = 0; r < 3u; ++r) {
@@ -1794,6 +1801,30 @@ void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept {
     lamp.radius = link.radius;
     lamp.half_length = link.half;
     lamp.kind = 1u;
+}
+
+bool rt_place_pane(RtLamp& lamp, const RtGlowPane& pane, const float (*rows)[4], float luminance) noexcept {
+    float at[3], way[3], scale2 = 0.0f, length2 = 0.0f;
+    for (unsigned r = 0; r < 3u; ++r) {
+        at[r] = rows[r][0] * pane.at[0] + rows[r][1] * pane.at[1] + rows[r][2] * pane.at[2] + rows[r][3];
+        way[r] = rows[r][0] * pane.way[0] + rows[r][1] * pane.way[1] + rows[r][2] * pane.way[2];
+        scale2 += (rows[r][0] * rows[r][0] + rows[r][1] * rows[r][1] + rows[r][2] * rows[r][2]) / 3.0f;
+        length2 += way[r] * way[r];
+    }
+    const float candela = luminance * pane.area * scale2 / (kRtUnitsPerMetre * kRtUnitsPerMetre);
+    if (!std::isfinite(at[0] + at[1] + at[2] + length2 + candela) || !(length2 > 1e-12f) || !(candela > 0.0f)) {
+        return false;
+    }
+    for (unsigned r = 0; r < 3u; ++r) {
+        lamp.position[r] = at[r];
+        lamp.direction[r] = way[r] / std::sqrt(length2);
+    }
+    lamp.radius = pane.radius * std::sqrt(scale2);
+    lamp.candela = candela;
+    lamp.kind = 1u;
+    lamp.disc = true;
+    lamp.both_sides = pane.both_sides;
+    return true;
 }
 
 bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept {
