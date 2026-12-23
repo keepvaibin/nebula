@@ -418,7 +418,7 @@ float3 water_through(WaterMedium m, float way) {
 // tint): its absorption is taken over kThinWaterWay units at least. Beer-Lambert alone left a shore's last metres, Gold
 // Leaf's pond and a fall's strand with no colour at all, so a player could not tell water was there. Red alone goes, by a
 // sixth to a quarter; green and blue stay.
-static const float kThinWaterWay = 800.0f;
+static const float kThinWaterWay = 1600.0f;
 float3 thin_water_tint(WaterMedium m, float way) {
     return rt_water_hue(exp(-m.sigma_a * max(kThinWaterWay - max(way, 0.0f), 0.0f)));
 }

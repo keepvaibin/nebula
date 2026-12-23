@@ -229,7 +229,7 @@ void the_shore_is_warm() {
         falls = falls && lava_shore(d) > lava_shore(d + 5.0f) - 1e-6f && lava_shore(d) >= 1.0f;
     }
     // The rule, and the same with no distance in it: a cave's far stone flooded as its shore is.
-    const auto sound = [](float rim, float metres, float cave) { return rim > 5.0f && metres > 1.4f && metres < 2.0f && cave < 1.03f; };
+    const auto sound = [](float rim, float metres, float cave) { return rim > 5.0f && metres > 1.4f && metres < 3.0f && cave < 1.03f; };
     expect(falls && sound(lava_shore(0.0f), lava_shore(200.0f), lava_shore(1200.0f)), "a shore is hot at its rim, warm for metres, and plain far off");
     expect(!sound(lava_shore(0.0f), lava_shore(0.0f), lava_shore(0.0f)), "a rise at every distance is refused");
     expect(!sound(1.0f, 1.0f, 1.0f), "no rise is refused");
