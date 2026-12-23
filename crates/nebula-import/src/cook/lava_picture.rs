@@ -16,8 +16,8 @@
 use super::art_split::Split;
 use super::debake_map::{Art, Laid, Picture};
 
-/// How many times the light of the picture's middle its lines give. A choice for the eye: between a skin at 900 C and
-/// melt at 1150 C the visible light differs by far more, and a skin with no light at all would lose the game's red.
+/// How many times the light of the picture's middle its lines give. A choice for the eye: a melt at 1150 C shows about 90 times
+/// the light of a skin at 850 C, and with so much between them the game's red is lost.
 pub const VEINS: f64 = 40.0;
 /// The most a dull picture's differences are raised by: its texels are 5 and 6 bits a channel, and more shows their steps.
 const POWER_MOST: f64 = 4.0;
