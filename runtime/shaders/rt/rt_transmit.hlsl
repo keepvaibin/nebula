@@ -855,10 +855,10 @@ static const float kGemShine = 1.2f;
 static const float kGemHeld = 1.0f;
 // A clear stone's hue is its own over any ground: kGemOwnHue of what comes through takes the stone's hue at the brightness it has (by the
 // filter alone gold behind a blue stone came through yellow-green, a white sky behind a green one blue-grey), and where it is dark behind,
-// the light in the stone stands in its facets, kGemLeast of it (over a dark planet they were black).
+// the light in the stone stands at its rims, kGemLeast of it (over a dark planet they were black; laid over whole facets it was frost).
 // A clear crystal takes only kGemOwnClear of it, over every ground the same: with more, what stands behind one was a blue haze, and over
-// lava it was a solid blue block. Its tint comes of the way through it.
-static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.15f, kGemLeast = 0.4f;
+// lava it was a solid blue block. Its tint comes of the way through it, and its own light stands at its rims alone.
+static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.05f, kGemLeast = 0.4f;
 static const float kSilverPasses = 0.3f;  // what a silver stone lets through of the light behind it
 static const float kGemDeep = 0.35f;
 // A deep stone's small faces, by the light each turns back inside: from its dark ones to its bright ones.
@@ -1836,6 +1836,10 @@ void transmit_pixel(uint3 id, bool lone) {
                     const float3 own_bent = refract(dir, h.ns, c_ior);
                     dir = dot(own_bent, own_bent) > 0.0f ? own_bent : bent;
                     phase = kStepLast;
+                } else if (crystal && !deep_stone && segment + 1u >= inside_segments && rt_optics(at).body < kGemClearMost) {
+                    // A clear stone's last way goes out as it runs: its facets show what stands there. By the sky's mean they were
+                    // even panes of one colour, and the stone looked frosted.
+                    phase = kStepLast;
                 } else {
                     dir = reflect(dir, h.ns);  // total internal reflection: on inside
                     from = h.at + h.ns * s.skin;
@@ -2130,7 +2134,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // A clear stone's own light stands at its rims, where the look runs longest in it: even over a whole face it was a veil
             // (Gateway's bell, whose star and tubes stand beside the glass).
             const bool clear_cut = crystal && gem_body < kGemClearMost;
-            const float rim = clear_cut && !deep_stone ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
+            const float rim = clear_cut && !deep_stone ? 2.0f * pow(1.0f - abs(dot(n_eye, look)), 2.0f) : 1.0f;
             const float shown = clear_cut ? rt_gem_shown(at) : 1.0f;
             const float tint_share = clear_cut && !silver && !deep_stone ? shown * gem_tint_share(cast_high, cast_low) : 1.0f;
             const float scatter_w = ice_own || hueless ? 0.0f : tint_share * rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
@@ -2179,7 +2183,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 const float3 taken = 1.0f - cast;
                 const float against = smoothstep(1.0f, 1.4f, dot(passed, taken) / max(dot(taken, float3(1.0f, 1.0f, 1.0f)) * rt_lum(passed), 1e-4f));
                 passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), (shown < 1.0f ? kGemOwnClear : lerp(kGemOwnHue, kGemOwnMost, against)) * held * tint_share);
-                passed += tint_share * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
+                passed += tint_share * min(rim, 1.0f) * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
             if (colours == 3u) {
                 t[c] = passed[c];

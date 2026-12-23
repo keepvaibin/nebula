@@ -2824,7 +2824,7 @@ c1d6b92f9d4cf78f	foostar/lambert2_v	star	albedo=0.75,0.06,0.05 emission=400	veri
 c1d6b92f9d4cf78f	foostar/lambert2_v(2)	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	powerupfoo/GCapture	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	straytico/FooMat	luma	albedo=0.6,0.6,0.65 emission=40	verified	a silver star: its colour was in its painted reflection; one plain colour on many models; on this one it is luma
-c1d6b92f9d4cf78f	tamakoro/FooMat	gold	f0=0.96,0.563,0.06	verified	the star in the star ball: orange gold, not pale yellow	tamakoro/FooMat
+c1d6b92f9d4cf78f	tamakoro/FooMat	gold	f0=paint	verified	the star in the star ball: gold in the run from orange to yellow painted on its corners	tamakoro/FooMat
 c1f4ddc6491517c7		star	emission=280	verified		invincibleluigi/EyeLid_v +33
 c1f6ca54be66caeb		chitin		verified		miniskullsharkgalaxy/lambert14_v +4
 c201eccda8ca763f		rock		verified		submarinevolcanosmallcolumn/NormalAirTower_v
@@ -3514,8 +3514,8 @@ ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.5	verified	a 
 ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalcagemoving/IndTex	gem	through=0.88,0.945,1	verified	clear with a slight blue tint (the user, 12-23): a pale number, the shader tints by as much as it says; one plain colour on many models; this one's numbers are its own	
-ec7cfb84370b273c	crystalcagemoving/IndTex(2)	gem	through=0.88,0.945,1	verified	clear with a slight blue tint (the user, 12-23): a pale number, the shader tints by as much as it says; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalcagemoving/IndTex	gem	through=0.78,0.91,1	verified	clear with a slight blue tint (the user, 12-23): a pale number, the shader tints by as much as it says; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalcagemoving/IndTex(2)	gem	through=0.78,0.91,1	verified	clear with a slight blue tint (the user, 12-23): a pale number, the shader tints by as much as it says; one plain colour on many models; this one's numbers are its own	
 ec7cfb84370b273c	elementblockfire/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblockmetal/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblocksmash/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane

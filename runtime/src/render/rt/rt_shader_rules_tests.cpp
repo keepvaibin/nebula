@@ -2320,7 +2320,7 @@ bool a_pale_stone_is_tinted_palely() {
         return holds(transmit, "tint_share = clear_cut && !silver && !deep_stone ? shown * gem_tint_share(cast_high, cast_low) : 1.0f;") &&
                holds(transmit, "lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share)") &&
                holds(transmit, "(shown < 1.0f ? kGemOwnClear : lerp(kGemOwnHue, kGemOwnMost, against)) * held * tint_share);") &&
-               holds(transmit, "passed += tint_share * kGemLeast * held * own");
+               holds(transmit, "passed += tint_share * min(rim, 1.0f) * kGemLeast * held * own");
     };
     const std::string text = shader("rt_transmit.hlsl");
     std::string dyed = text;
