@@ -123,7 +123,7 @@ void left_out(int2 pixel, int2 size) {
                 const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), gi_drawn_from(at, was.r, now_from_before));
                 r.w *= moved;
                 if (r.m > 0.0f && moved > 0.0f) {
-                    bits = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
+                    bits = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
                     weights = float4(r.light, r.w);
                 }
             }
@@ -300,7 +300,7 @@ void indirect_at(int2 pixel, int2 size) {
     float3 shown;
     const GiReservoir r = gi_end(sums, fresh, x, n, gi_most(), shown, seed);
     const bool lit = rt_lum(shown) > 0.0f;
-    g_reservoirs[id] = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
+    g_reservoirs[id] = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
     g_weights[id] = rt_finite(float4(r.light, min(rt_finite(r.w), kMostWeight)));
     g_raw[id] = rt_finite(float4(rt_radiance(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
 }

@@ -91,6 +91,8 @@ bool gi_sees(float3 at, float3 n, float3 sample) {
     return sample.z < kRoomHigh - 1e-3f ? sample.x * at.x > 0.0f : room_sees(at, sample);
 }
 
+float rsqrt(float x) { return 1.0f / std::sqrt(x); }
+#include "../../../shaders/rt/rt_safe.hlsli"
 #include "../../../shaders/rt/rt_history.hlsli"
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
@@ -339,6 +341,64 @@ static void the_sky_through_a_hole(int frames) {
     g_roof = false;
     g_blind = fault;
     judge("the sky through a hole in a roof", x, got, truth, {0.0f, 32.0f, 64.0f, 96.0f, 128.0f}, 0.03);
+}
+
+// Open ground under an even light as far off as a glowing body is looked for, each pixel sharing its sample with its own of the frame before and a neighbour's: the
+// light comes from every way alike. Planted (g_blind): the place is kept held to a half float's range, each axis by itself.
+static void a_far_light_keeps_its_way() {
+    constexpr int kAcross = 48;
+    constexpr float kApart = 4.0f, kFar = 200000.0f;  // units: between the pixels, to the light
+    const float3 middle = {0.0f, 3500.0f, -2200.0f};  // the eye at 0, the ground below and before it
+    GiReservoir nothing;
+    nothing.m = nothing.w = 0.0f;
+    std::vector<GiReservoir> before(kAcross * kAcross, nothing), now(kAcross * kAcross, nothing);
+    double side = 0.0, along = 0.0, all = 0.0;
+    const int warm = 60, frames = 1600;
+    for (int f = 0; f < warm + frames; ++f) {
+        for (int i = 0; i < kAcross * kAcross; ++i) {
+            const auto stands = [&](int k) {
+                return float3{middle.x + kApart * static_cast<float>(k % kAcross), middle.y + kApart * static_cast<float>(k / kAcross), middle.z};
+            };
+            uint seed = rt_hash(static_cast<uint>(f) * 65536u + static_cast<uint>(i) + 11u);
+            const float3 at = stands(i), dir = rt_cosine(kUp, rt_random2(seed));
+            GiReservoir fresh;
+            fresh.m = 1.0f;
+            fresh.w = 0.0f;
+            fresh.at = gi_sky_at(at, dir, kFar);
+            fresh.n = dir * -1.0f;
+            fresh.light = {4.0f * dir.x * dir.x, 4.0f * dir.y * dir.y, 1.0f};  // each 1 in the mean over the cosine
+            GiSum sums = gi_none();
+            for (uint k = 0; k < 2u && f > 0; ++k) {
+                const int dx = static_cast<int>(rt_random(seed) * 17.0f) - 8, dy = static_cast<int>(rt_random(seed) * 17.0f) - 8;
+                const int x = i % kAcross + (k == 0u ? 0 : dx), y = i / kAcross + (k == 0u ? 0 : dy);
+                if (x < 0 || y < 0 || x >= kAcross || y >= kAcross) {
+                    continue;
+                }
+                const int j = y * kAcross + x;
+                g_pixel = at;
+                gi_add(sums, fresh, GiOther{before[static_cast<size_t>(j)], stands(j), kUp, k == 0u, true}, at, kUp, seed);
+            }
+            float3 shown;
+            GiReservoir& kept = now[static_cast<size_t>(i)];
+            kept = gi_end(sums, fresh, at, kUp, 20.0f, shown, seed);
+            kept.at = g_blind ? rt_finite(kept.at) : gi_place_kept(kept.at);
+            if (f >= warm) {
+                side += static_cast<double>(shown.x);
+                along += static_cast<double>(shown.y);
+                all += static_cast<double>(shown.z);
+            }
+        }
+        before.swap(now);
+    }
+    const double n = static_cast<double>(frames) * kAcross * kAcross;
+    side /= n;
+    along /= n;
+    all /= n;
+    const double worst = std::max({std::abs(side - 1.0), std::abs(along - 1.0), std::abs(all - 1.0)});
+    const bool good = g_blind ? worst > 0.1 : worst < 0.03;
+    g_ok = g_ok && good;
+    std::printf("open ground under a far even light, by the ways across, along, and all: %.3f %.3f %.3f: %s\n", side, along, all,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // The pixel's own reservoir of the frame before was drawn by another pixel of its block, up to a pixel and a half away: over a wall's top
@@ -1863,6 +1923,7 @@ int main() {
         a_highlight_lights_every_way();
         a_wide_lobe_sees_no_speck();
         the_sky_through_a_hole(20000);
+        a_far_light_keeps_its_way();
         straddled();
         lamps(1, 20000);
         lamps(8, 20000);
