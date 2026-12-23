@@ -508,6 +508,9 @@ float3 thin_water_tint(WaterMedium m, float way) {
 // the last hand's breadth at a shore keep their colour (by the square of the way).
 static const float kBedLeanMost = 0.55f;
 static const float kBedLeanWay = 135.0f;
+// A ball of water has no shallows: what lies in it is seen by a way of metres everywhere, and keeps its own colour near by (this part of that way).
+// By the shore's rule Good Egg's sand was mint.
+static const float kBallLean = 0.2f;
 static const float kMoverLean = 0.3f;  // what moves keeps its own colours: this share of it
 float3 water_leaned(float3 seen, float way, bool still, bool moving) {
     const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), body = rt_water_body();
@@ -574,6 +577,9 @@ float3 fall_sheet(float3 seen, float sheet, float3 light, float4 own) {
 // from every side: half the sun at the least, the whole where it faces the sun, the brighter side's sky: never more than a
 // white thing there takes (both sides' light whole, froth was brighter than any white thing; by their mean the Observatory's was duller than its stone).
 static const float kFallBackShare = 0.5f;
+// In a thing's shadow the sun still comes to white water by kFrothRoundShade, from the lit water and air about it, where the place is open to the
+// sky (none in a cave). By its sky alone the Observatory's shaded fall was as dull as its clear water: no streak showed.
+static const float kFrothRoundShade = 0.5f;
 float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 froth) {
 #if RT_TRANSMIT_REFERENCE
     const float3 front = rt_sky_about(n), back = rt_sky_about(-n);
@@ -581,7 +587,9 @@ float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 
     const float3 front = rt_sharc_find_smooth(at, n, rt_sky_about(n)), back = rt_sharc_find_smooth(at, -n, rt_sky_about(-n));
 #endif
     const float facing = dot(n, rt_sun_about(n));
-    froth = sun_lit * (0.5f + 0.5f * max(facing, 0.0f)) + max(max(front, back), 0.0f) + lamps;
+    const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), sky = max(max(front, back), 0.0f);
+    const float3 round_ = max(g_sun_light.rgb, 0.0f) * (kFrothRoundShade * saturate(dot(sky, weight) / max(dot(max(g_sky_light.rgb, 0.0f), weight), 1e-4f)));
+    froth = max(sun_lit, round_) * (0.5f + 0.5f * max(facing, 0.0f)) + sky + lamps;
     return sun_lit * (max(facing, 0.0f) + kFoamThroughShare * max(-facing, 0.0f)) + max(front, 0.0f) + kFallBackShare * max(back, 0.0f) + lamps;
 }
 static const float kFallFootShare = 0.25f, kFallFootFade = 2.0f;  // a fall's foot (transmit_pixel): its share of the drop, its sheets
@@ -598,13 +606,18 @@ static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // That light comes in from above all along the way, not through the face looked through: by the stage's up, as
 // rt_water_scattered takes it. By the face's own normal a ring's side wall and its far rim, seen along the water, had
 // the sky's light alone and drew a nearly black band. The face's own shadow counts as far as the face lies level.
+// A low sun, or one that stands beside a ball of water, still lights a body of water by kSunInWaterLeast of it: what goes in through a wave's face.
+static const float kSunInWaterLeast = 0.5f;
+static const float kSunRoundShade = 0.35f;  // what of it wanders in under a thing's shadow from the lit water about it
 static const float kWaterSideFrom = 0.3f, kWaterSideLevel = 0.8f;  // a face's height (n.up): a side wall, level water
 float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v, float sunlit) {
     const float3 toward = water_sun_toward(n, m.ior);
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v * sunlit;  // the key's light where no sun is traced (sun_v 1)
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
     const float level = dot(g_up.xyz, g_up.xyz) > 0.25f ? smoothstep(kWaterSideFrom, kWaterSideLevel, dot(n, normalize(g_up.xyz))) : 1.0f;
-    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), sun_v, level) * (sunlit * rt_sun_into_water());
+    // How much light wanders in it, not its colour: the water gives that light its own (rt_water_body). A warm sun's turned the cyan to a dull green.
+    const float3 about = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(kSunRoundShade, 1.0f, sun_v), level) * (sunlit * max(rt_sun_into_water(), kSunInWaterLeast));
+    const float3 diffuse = dot(about, float3(0.2126f, 0.7152f, 0.0722f)).xxx;
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
 }
@@ -1900,13 +1913,14 @@ void transmit_pixel(uint3 id, bool lone) {
             const float sunlit = wave_sunlit(at, s.at, n, shape_eye);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sun_v, sunlit);
             const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
-            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, way, still, straight);
+            const bool ball = !rt_eye_under() && water_ball(rt_item_ring(at));
+            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, ball ? kBallLean * way : way, still, straight);
             float3 own = water_glow(medium, dir, n, way, sun_v, sunlit);
             if (still) {
                 own = max(own, kPoolOwn * endless) * lerp(1.0f, net_whole, kPoolNet);
             }
             float3 through = leaned * water_through(medium, way) * thin + own;
-            if (bed && !rt_eye_under() && !water_ball(rt_item_ring(at))) {
+            if (bed && !rt_eye_under() && !ball) {
                 through = deep_over(through, endless, bed_down);
             }
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);

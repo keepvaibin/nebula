@@ -162,6 +162,15 @@ float sun_path(float3 level, float3 look) {
     return 1.0f - smoothstep(kSunPathCore, kSunPathWide, sqrt(max(1.0f - rise * rise, 0.0f)) / rise);
 }
 static const float kWaterMirrorShown = 0.85f;
+// A sky much bluer than water is (from kSkyBlueFrom of its blue over its green on, wholly at kSkyBlueWhole) covers the water's own clear cyan
+// at a flat look: kSkyBlueTaken of its mirror is left out and what lies in the water shows instead. A pale sky, a cloud, whatever stands over the
+// water and the sun's lights are mirrored as ever. By the whole of it Buoy Base's sea was a steel blue sheet.
+static const float kSkyBlueFrom = 0.25f;
+static const float kSkyBlueWhole = 0.5f;
+static const float kSkyBlueTaken = 0.92f;
+float sky_over_water(float3 sky) {
+    return 1.0f - kSkyBlueTaken * smoothstep(kSkyBlueFrom, kSkyBlueWhole, (sky.b - max(sky.r, sky.g)) / max(sky.b, 1e-4f));
+}
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
 // a little greener for the short way through (red and blue are lost first).
@@ -508,7 +517,7 @@ void clear_pixel(uint3 id, bool lone) {
         open_ = 1.0f - taken / float(kIceOpenRays);
     }
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
-    const float water_f = paths.fresnel;
+    const float water_f = paths.fresnel * (water && !rt_eye_under() && !l.hit ? sky_over_water(r) : 1.0f);
     const RtOptics optics = rt_optics(at);
     const bool glass = !water && !foam;
     // An air bubble (an index under kRtAirMost, met in water): a body of air, all of it optics, as a real one is: its

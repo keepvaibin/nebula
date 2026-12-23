@@ -2164,7 +2164,7 @@ void test_shader_guard() {
     // seen along the water, had the sky's light alone and drew a nearly black band.
     {
         const std::string glow = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow("));
-        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*(sunlit*rt_sun_into_water());") !=
+        check(glow.find("constfloat3about=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),lerp(kSunRoundShade,1.0f,sun_v),level)*(sunlit*max(rt_sun_into_water(),kSunInWaterLeast));") !=
                       std::string::npos &&
                   glow.find("water_entry(mu)") == std::string::npos,
               "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
@@ -2190,7 +2190,7 @@ void test_shader_guard() {
               squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=channel_water(r,rt_sky_mean());") != std::string::npos &&
               squash(strip_comments(shader_source("water/water_meniscus.hlsli"))).find("kChannelTint=0.18f,kChannelLeast=0.75f;") != std::string::npos,
           "water: a channel is a slight cyan and never darker than three quarters of what stands behind it");
-    check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+max(max(front,back),0.0f)+lamps;") != std::string::npos,
+    check(walk.find("froth=max(sun_lit,round_)*(0.5f+0.5f*max(facing,0.0f))+sky+lamps;") != std::string::npos,
           "water: froth takes no more light than a white thing there");
 
     // What each pass must carry.
@@ -2286,9 +2286,9 @@ void test_shader_guard() {
     const std::string ratio = squash(function_body(common, "float3 rt_water_ratio("));
     const std::string body = squash(function_body(common, "float3 rt_water_body("));
     const std::string ways = squash(function_body(common, "float rt_water_particle_ways("));
-    check(ratio.find("g_water_absorb.xyz:float3(0.340f,0.0565f,0.038f)/0.0565f") != std::string::npos &&
+    check(ratio.find("g_water_absorb.xyz:float3(0.150f,0.0565f,0.038f)/0.0565f") != std::string::npos &&
               body.find("g_water_body.rgb:") != std::string::npos && ways.find("g_water_body.w:8.0f") != std::string::npos &&
-              kWaterOptics[0].absorb.x == 0.340f / 0.0565f && kWaterOptics[0].particle_ways == 8.0f,
+              kWaterOptics[0].absorb.x == 0.150f / 0.0565f && kWaterOptics[0].particle_ways == 8.0f,
           "shader guard: the tracer's water is its frame's kind, the sea's where none is sent");
     for (const char* stale : {"kWaterAbsorb", "kWaterBody", "kWaterScatterWay"}) {
         check(common.find(stale) == std::string::npos, "shader guard: no fixed water colour is left in rt_common");
@@ -2324,21 +2324,22 @@ void test_water_kinds() {
     const Vec3 lagoon = through(WaterKind::Lagoon, 600.0f), sea = through(WaterKind::Sea, 600.0f), fresh = through(WaterKind::Fresh, 600.0f);
     std::printf("water kinds: 3 m down and back: lagoon %.3f %.3f %.3f, sea %.3f %.3f %.3f, fresh %.3f %.3f %.3f\n", lagoon.x, lagoon.y,
                 lagoon.z, sea.x, sea.y, sea.z, fresh.x, fresh.y, fresh.z);
-    check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(lagoon) > 1.0f && blue_over_green(fresh) < 1.0f,
-          "water kinds: a lagoon's blue grows with the way, a fresh stream's never passes its green");
-    // Deep water with nothing behind it (water_plan.h kClearDeep): light, cyan and never blue (the owner). Planted: the
+    check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(sea) > 1.0f && blue_over_green(fresh) > 1.0f,
+          "water kinds: no water turns green with the way, a lagoon's blue grows most");
+    // Deep water with nothing behind it (water_plan.h kClearDeep): light, a clear cyan between green-teal and sky blue (the owner, 12-23). Planted: the
     // water's own backscatter alone (TearDrop's black ball) and a bluer deep.
-    const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
-    const auto light_cyan = [&](Vec3 d) { return never_blue(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
+    const auto clear_cyan = [](Vec3 d) { return d.z >= 1.2f * d.y && d.z <= 1.45f * d.y; };
+    const auto light_cyan = [&](Vec3 d) { return clear_cyan(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
     for (const WaterKind k : {WaterKind::Sea, WaterKind::Fresh, WaterKind::Cave, WaterKind::Still}) {
-        check(light_cyan(water_optics(k).deep), "water kinds: deep water is light, cyan and never blue, never black");
+        check(light_cyan(water_optics(k).deep), "water kinds: deep water is a light clear cyan, never green, never blue, never black");
     }
-    check(!light_cyan({0.0048f, 0.029f, 0.029f}), "water kinds: planted: a black ball of water is refused");
+    check(!light_cyan({0.0048f, 0.029f, 0.038f}), "water kinds: planted: a black ball of water is refused");
     const Vec3 sand = water_optics(WaterKind::Lagoon).deep;
-    check(never_blue(sand) && std::fabs(sand.y - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.0565f)) < 2e-3f &&
+    check(clear_cyan(sand) && std::fabs(sand.y - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.0565f)) < 2e-3f &&
+              std::fabs(sand.z - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.024f)) < 2e-3f &&
               std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
           "water kinds: a lagoon over no floor is water over its white sand");
-    check(!never_blue({0.03f, 0.296f, 0.356f}), "water kinds: planted: a bluer deep is refused");
+    check(!clear_cyan({0.03f, 0.296f, 0.500f}) && !clear_cyan({0.012f, 0.400f, 0.400f}), "water kinds: planted: a blue deep and a green-teal one are refused");
     check(!light_cyan({0.04f, 0.06f, 0.055f}), "water kinds: planted: a dark grey fresh water is refused");
     check(water_optics(WaterKind::Still).hue == 1.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water holds a slight cyan as every water does; a kind out of the table the sea's");
@@ -4780,7 +4781,7 @@ void test_bed_leans_cyan() {
     check(turquoise(bay) && !turquoise(before), "bed: pale sand under clear water is a light turquoise; planted: the absorption alone is refused");
     check(luminance(bay) > 0.9f * luminance(before) && cap.x > 8.0f * cap.y && most <= 0.6f, "bed: as bright as it was, and a swimmer at the surface keeps his colour");
     const std::string walk = squash(text);
-    check(walk.find("constfloat3leaned=rt_eye_under()?seen:water_leaned(seen,way,still,straight);") != std::string::npos &&
+    check(walk.find("constfloat3leaned=rt_eye_under()?seen:water_leaned(seen,ball?kBallLean*way:way,still,straight);") != std::string::npos &&
               walk.find("float3own=water_glow(medium,dir,n,way,sun_v,sunlit);if(still){own=max(own,kPoolOwn*endless)*lerp(1.0f,net_whole,kPoolNet);}float3through=leaned*water_through(medium,way)*thin+own;") != std::string::npos,
           "bed: laid on what is seen from the air, before the water's own light");
 }
@@ -5326,8 +5327,18 @@ void test_ring_water() {
                   std::string::npos &&
               clear_flat.find("c_still=abs(dot(still,look));") != std::string::npos,
           "sea light: a wave's back shows the bed under it, the still water mirrors whole");
+    // A sky much bluer than water is does not cover the water's own clear cyan; a pale one is mirrored whole.
+    const float blue_from = shader_constant(clear_text, "kSkyBlueFrom")[0], blue_whole = shader_constant(clear_text, "kSkyBlueWhole")[0];
+    check(blue_from >= 0.2f && blue_whole > blue_from && blue_whole <= 0.7f && shader_constant(clear_text, "kSkyBlueTaken")[0] < 1.0f &&
+              clear_flat.find("water_f=paths.fresnel*(water&&!rt_eye_under()&&!l.hit?sky_over_water(r):1.0f);") != std::string::npos,
+          "sea light: a deep blue sky leaves the water its own colour");
     check(clear_flat.find("paths.fresnel=water&&rt_eye_under()?0.0f:water||foam?meniscus_fresnel(") != std::string::npos,
           "sea light: from below the face's mirror is laid once, by the look through it");
+    // The light that wanders in water counts by its amount: a warm sun's own colour turned the cyan to green. And a low sun still lights a sea.
+    const std::string glow_text = squash(function_body(transmit_text, "float3 water_glow("));
+    check(glow_text.find("max(rt_sun_into_water(),kSunInWaterLeast));constfloat3diffuse=dot(about,float3(0.2126f,0.7152f,0.0722f)).xxx;") != std::string::npos &&
+              squash(function_body(strip_comments(shader_source("water/water_optics.hlsli")), "float3 water_light(")).find("diffuse*deep*(1.0f-exp(-sigma_t.g*max(length,0.0f)))") != std::string::npos,
+          "sea light: water's own light is its own colour, near and far, under any sun");
     // A wave's face toward the sun gives back more of it than the still water, one away from it less, never past a share.
     const std::string sunlit = squash(function_body(transmit_text, "float wave_sunlit("));
     const float turn = colour("kWaveSunlit")[0];
