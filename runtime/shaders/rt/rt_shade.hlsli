@@ -12,6 +12,7 @@
 #ifndef NEBULA_RT_SHADE_HLSLI
 #define NEBULA_RT_SHADE_HLSLI
 
+#include "rt_bubble.hlsli"
 #include "rt_common.hlsli"
 #include "shade_core.hlsli"
 #include "rt_environment.hlsli"
@@ -2025,23 +2026,6 @@ float3 rt_mirror_seen(float3 from, float3 dir, float cone, uint options, inout u
 // water (g_more.z bit 12) or where the body is air (an index under kRtAirMost: an air bubble, only ever met in water),
 // air's else. Under 1 (air in water) light from outside turns back whole past the critical angle (asin of it, 48.6
 // degrees for an air bubble): its rim a bright mirror, its middle clear.
-static const float kRtWaterIor = 1.333f, kRtAirMost = 1.05f;
 float rt_ior_seen(float ior) {
-    return (g_more.z & 4096u) != 0u || ior < kRtAirMost ? ior / kRtWaterIor : ior;
-}
-
-// Fresnel's share reflected at a face of relative index `eta` met at cosine `c` (Schlick's, at the wider of the two
-// angles): 1 past the critical angle where eta is under 1.
-float rt_fresnel_seen(float eta, float c) {
-    c = saturate(c);
-    if (eta < 1.0f) {
-        const float s2 = (1.0f - c * c) / (eta * eta);
-        if (s2 >= 1.0f) {
-            return 1.0f;
-        }
-        c = sqrt(1.0f - s2);
-    }
-    const float r = (eta - 1.0f) / (eta + 1.0f);
-    const float g = 1.0f - c;
-    return r * r + (1.0f - r * r) * g * g * g * g * g;
+    return (g_more.z & 4096u) != 0u || ior < kRtAirMost ? rt_ior_in_water(ior) : ior;
 }
