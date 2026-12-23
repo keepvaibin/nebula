@@ -1497,6 +1497,103 @@ static void rt_round_chain(std::vector<RtGlowLink>& chain) {
     chain = std::move(laid);
 }
 
+// A thick straight rod (a fire beam, a pole of light) as one link down its middle, end to end: its longest side four times its width or
+// more, every eighth of it as wide as the whole and about the same middle. `places` along the part's own axes, in the world's units. Its
+// rings of corners stand further apart than they are wide, so by cells each was a line of its own across the rod: five short bars in place
+// of one line, and the light between them a fraction of theirs.
+static bool rt_rod_of(const std::vector<std::array<float, 3>>& places, float from[3], float to[3], float& thick) {
+    if (places.size() < 6u) {
+        return false;
+    }
+    std::array<double, 3> mean{}, way{};
+    for (const auto& p : places) {
+        for (unsigned r = 0; r < 3u; ++r) {
+            mean[r] += p[r] / static_cast<double>(places.size());
+        }
+    }
+    std::array<double, 6> q{};  // xx yy zz xy xz yz
+    double farthest = 0.0;
+    for (const auto& p : places) {
+        const std::array<double, 3> d = {p[0] - mean[0], p[1] - mean[1], p[2] - mean[2]};
+        q = {q[0] + d[0] * d[0], q[1] + d[1] * d[1], q[2] + d[2] * d[2], q[3] + d[0] * d[1], q[4] + d[0] * d[2], q[5] + d[1] * d[2]};
+        const double far2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if (far2 > farthest * 1.001) {  // (the first of equals, whatever the last bit)
+            farthest = far2;
+            way = d;
+        }
+    }
+    for (int step = 0; step < 16; ++step) {
+        const std::array<double, 3> w = {q[0] * way[0] + q[3] * way[1] + q[4] * way[2], q[3] * way[0] + q[1] * way[1] + q[5] * way[2],
+                                         q[4] * way[0] + q[5] * way[1] + q[2] * way[2]};
+        const double size = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+        if (!(size > 1e-9)) {
+            return false;
+        }
+        way = {w[0] / size, w[1] / size, w[2] / size};
+    }
+    // Two ways across it, and its box along the three.
+    const unsigned least = std::fabs(way[0]) <= std::fabs(way[1]) && std::fabs(way[0]) <= std::fabs(way[2]) ? 0u : std::fabs(way[1]) <= std::fabs(way[2]) ? 1u : 2u;
+    std::array<double, 3> across[2]{};
+    double size2 = 0.0;
+    for (unsigned r = 0; r < 3u; ++r) {
+        across[0][r] = (r == least ? 1.0 : 0.0) - way[least] * way[r];
+        size2 += across[0][r] * across[0][r];
+    }
+    for (double& c : across[0]) {
+        c /= std::sqrt(size2);
+    }
+    across[1] = {way[1] * across[0][2] - way[2] * across[0][1], way[2] * across[0][0] - way[0] * across[0][2], way[0] * across[0][1] - way[1] * across[0][0]};
+    struct Box {
+        double lo[3] = {INFINITY, INFINITY, INFINITY}, hi[3] = {-INFINITY, -INFINITY, -INFINITY};
+        void take(const std::array<double, 3>& at) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                lo[r] = std::min(lo[r], at[r]);
+                hi[r] = std::max(hi[r], at[r]);
+            }
+        }
+    };
+    const auto own = [&](const std::array<float, 3>& p) {
+        std::array<double, 3> at{};
+        for (unsigned r = 0; r < 3u; ++r) {
+            at[0] += (p[r] - mean[r]) * way[r];
+            at[1] += (p[r] - mean[r]) * across[0][r];
+            at[2] += (p[r] - mean[r]) * across[1][r];
+        }
+        return at;
+    };
+    Box whole, eighths[8];
+    for (const auto& p : places) {
+        whole.take(own(p));
+    }
+    const double length = whole.hi[0] - whole.lo[0], wide = std::max(whole.hi[1] - whole.lo[1], whole.hi[2] - whole.lo[2]);
+    if (!(length >= 4.0 * wide) || !(std::min(whole.hi[1] - whole.lo[1], whole.hi[2] - whole.lo[2]) > 0.5 * wide)) {
+        return false;
+    }
+    for (const auto& p : places) {
+        const std::array<double, 3> at = own(p);
+        eighths[std::clamp(static_cast<int>((at[0] - whole.lo[0]) / length * 8.0), 0, 7)].take(at);
+    }
+    for (const Box& piece : eighths) {
+        for (unsigned r = 1u; r < 3u && piece.hi[0] >= piece.lo[0]; ++r) {
+            const double off = 0.5 * std::fabs((piece.hi[r] + piece.lo[r]) - (whole.hi[r] + whole.lo[r]));
+            if (piece.hi[r] - piece.lo[r] < 0.5 * wide || off > 0.1 * wide) {
+                return false;  // bent, pointed or a spiral: a line of more than one link
+            }
+        }
+    }
+    thick = 0.0f;
+    for (const auto& p : places) {
+        const std::array<double, 3> at = own(p);
+        thick = std::max(thick, static_cast<float>(std::hypot(at[1] - 0.5 * (whole.hi[1] + whole.lo[1]), at[2] - 0.5 * (whole.hi[2] + whole.lo[2]))));
+    }
+    for (unsigned r = 0; r < 3u; ++r) {
+        const double middle = mean[r] + 0.5 * ((whole.hi[1] + whole.lo[1]) * across[0][r] + (whole.hi[2] + whole.lo[2]) * across[1][r]);
+        from[r] = static_cast<float>(middle + whole.lo[0] * way[r]);
+        to[r] = static_cast<float>(middle + whole.hi[0] * way[r]);
+    }
+    return true;
+}
+
 std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]) {
     struct Place {
         float world[3], own[3];       // own: along the part's own axes, in the world's units
@@ -1527,6 +1624,39 @@ std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t c
         return {};
     }
     const float longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    {
+        std::vector<std::array<float, 3>> own(places.size());
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            std::copy_n(places[n].own, 3u, own[n].data());
+        }
+        float ends[2][3], thick = 0.0f;
+        if (rt_rod_of(own, ends[0], ends[1], thick)) {
+            float at[2][3], far2 = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                for (unsigned e = 0; e < 2u; ++e) {
+                    at[e][r] = rows[r][3];
+                    for (unsigned a = 0; a < 3u; ++a) {
+                        at[e][r] += along[a] > 0.0f ? rows[r][a] * ends[e][a] / along[a] : 0.0f;
+                    }
+                }
+                far2 += (at[1][r] - at[0][r]) * (at[1][r] - at[0][r]);
+            }
+            const float length = std::sqrt(far2);
+            const std::size_t pieces = static_cast<std::size_t>(length / (2.0f * kRtSegmentMostHalf)) + 1u;
+            if (length > 2.0f && pieces <= kRtGlowChainMost) {
+                std::vector<RtGlowLink> rod(pieces);
+                for (std::size_t n = 0; n < pieces; ++n) {
+                    for (unsigned r = 0; r < 3u; ++r) {
+                        rod[n].at[r] = at[0][r] + (at[1][r] - at[0][r]) * (static_cast<float>(n) + 0.5f) / static_cast<float>(pieces);
+                        rod[n].way[r] = (at[1][r] - at[0][r]) / length;
+                    }
+                    rod[n].half = 0.5f * length / static_cast<float>(pieces);
+                    rod[n].radius = std::clamp(thick, kRtGlowChainNarrowest, kRtGlowMostRadius);
+                }
+                return rod;
+            }
+        }
+    }
     // Vertices closer than a 25th of the part's longest side are one clump: a tube's ring of corners is one place on its
     // line. A clump goes whole into one cell, and a cell's line and bend are its clumps', so how thick the part is turns no
     // line across it (the RingBeamer's ring: lines up, down and across the ring where a cube cut a sliver of its tube). A

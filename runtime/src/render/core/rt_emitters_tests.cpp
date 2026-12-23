@@ -1180,6 +1180,51 @@ void test_ring_mesh_lights_evenly() {
     expect(disc < 1.05 * disc_points, "the floor about the ring is no brighter than the point lamps made it");
 }
 
+// A thick straight rod (the fire rods of Cannon Fleet's drum: an eye beamer's mesh, five rings of 17 corners about its middle, drawn half as
+// long again) is one line down its middle from end to end: as much light from every metre of it. Its rings stand further apart than they
+// are wide, so each was a cell of its own, and its line lay across the rod.
+void test_a_thick_rod_is_one_line() {
+    using namespace galaxy::render::core;
+    struct Rod {
+        float thick, length, stretch;
+    };
+    for (const Rod rod : {Rod{136.8f, -1800.0f, 1.5f}, Rod{90.5f, 2727.0f, 1.0f}}) {
+        std::vector<float> corners;
+        for (int ring = 0; ring < 5; ++ring) {
+            for (int n = 0; n < 17; ++n) {
+                const float a = 6.2831853f * static_cast<float>(n) / 16.0f;
+                corners.insert(corners.end(), {rod.thick * std::cos(a), rod.length * static_cast<float>(ring) / 4.0f, rod.thick * std::sin(a)});
+            }
+        }
+        const float min[3] = {-rod.thick, std::min(rod.length, 0.0f), -rod.thick};
+        const RtSpine spine = rt_mesh_spine(reinterpret_cast<const std::byte*>(corners.data()), nullptr, 85u, min, std::fabs(rod.length));
+        // Turned 30 degrees about z, and away from the world's middle.
+        const float c = 0.8660254f, s = 0.5f;
+        const float rows[3][4] = {{c, -s * rod.stretch, 0.0f, 400.0f}, {s, c * rod.stretch, 0.0f, -90.0f}, {0.0f, 0.0f, 1.0f, 70.0f}};
+        const auto chain = rt_glow_chain(reinterpret_cast<const std::byte*>(spine.points.data()), static_cast<std::uint32_t>(spine.points.size() / 3u), 12u, rows);
+        const float whole = std::fabs(rod.length) * rod.stretch, way[3] = {rod.length < 0.0f ? s : -s, rod.length < 0.0f ? -c : c, 0.0f};
+        RtLamp lamp;
+        const float length = rt_lay_strand(lamp, chain);
+        // How much of its light each tenth of the rod gives, and how far its line lies from the rod's.
+        double tenths[10] = {}, aside = 0.0;
+        for (std::size_t n = 0; n < chain.size() && lamp.strand != nullptr; ++n) {
+            for (int k = 0; k < 1000; ++k) {
+                const float t = chain[n].half * (2.0f * (static_cast<float>(k) + 0.5f) / 1000.0f - 1.0f);
+                const float at[3] = {chain[n].at[0] + t * chain[n].way[0] - 400.0f, chain[n].at[1] + t * chain[n].way[1] + 90.0f, chain[n].at[2] + t * chain[n].way[2] - 70.0f};
+                const float on = at[0] * way[0] + at[1] * way[1] + at[2] * way[2];
+                aside = std::max(aside, std::sqrt(std::max(double{at[0]} * at[0] + double{at[1]} * at[1] + double{at[2]} * at[2] - double{on} * on, 0.0)));
+                tenths[std::clamp(static_cast<int>(on / whole * 10.0f), 0, 9)] += (*lamp.strand)[n].share / 1000.0;
+            }
+        }
+        const auto [least, most] = std::minmax_element(tenths, tenths + 10);
+        std::printf("a rod %.0f long and %.0f thick: %zu links, a line of %.0f, at most %.1f off its middle, a tenth of it gives %.3f to %.3f of its light, thickness %.1f\n",
+                    whole, rod.thick, chain.size(), length, aside, *least, *most, lamp.radius);
+        expect(std::fabs(length / whole - 1.0f) < 0.02f && aside < 0.1 * rod.thick, "a thick rod is a line down its middle, end to end");
+        expect(*least > 0.09 && *most < 0.11, "every metre of a thick rod gives as much light");
+        expect(std::fabs(lamp.radius / rod.thick - 1.0f) < 0.1f, "its line is as thick as the rod");
+    }
+}
+
 // ---- The strand against the integral it stands for, summed point by point: its light on a body, its highlight, its light in the air.
 struct AnyNumber {
     std::uint32_t seed;
@@ -1252,7 +1297,7 @@ LineSum line_sum(galaxy::pbr::float3 at, galaxy::pbr::float3 eye, const galaxy::
 void test_strand_is_the_integral() {
     using namespace galaxy::pbr;
     AnyNumber any{7u};
-    double worst = 0.0, lamp_off = 0.0;
+    double worst = 0.0, lamp_off = 0.0, inside = 0.0;
     const float3 up = {0.0f, 0.0f, 1.0f};
     for (int trial = 0; trial < 1200; ++trial) {
         // An open line through the air and the floor, bent at each of its places, or a ring; near and far.
@@ -1265,26 +1310,34 @@ void test_strand_is_the_integral() {
         const float r = any(5.0f, 200.0f), reach = 4000.0f;
         const float3 at = trial % 8 == 0 ? places[0] + (places[1] - places[0]) * any(0.0f, 1.0f) : float3(any(-900.0f, 900.0f), any(-900.0f, 900.0f), 0.0f);
         double sum = 0.0;
+        bool within = false;
         constexpr int kSteps = 4000;
         for (const RtSegment& segment : g_segments) {
             const double p = dot(segment.middle - at, segment.way);
             const double u = std::clamp(-p, double{-segment.half_}, double{segment.half_});  // its nearest place's, where the window is taken
             const float3 near_ = segment.middle + segment.way * static_cast<float>(u) - at;
+            within = within || dot(near_, near_) < r * r;
             double part = 0.0;
+            // Where the floor cuts its body it lights the floor as if it lay on it, and fades with the last eighth of it over the floor.
+            const auto over = [&](double y) { return y >= r ? y : std::clamp(4.0 * (y + r), 0.0, double{r}); };
             for (int n = 0; n < kSteps; ++n) {
                 const double t = segment.half_ * (2.0 * (n + 0.5) / kSteps - 1.0);
                 const double to[3] = {double{segment.middle.x} - at.x + t * segment.way.x, double{segment.middle.y} - at.y + t * segment.way.y, double{segment.middle.z} - at.z + t * segment.way.z};
                 const double d2 = to[0] * to[0] + to[1] * to[1] + to[2] * to[2];
-                part += double{r} * r / (d2 + double{r} * r) * std::max(to[2], 0.0) / std::sqrt(std::max(d2, 1e-12)) / kSteps;
+                part += double{r} * r / (d2 + double{r} * r) * over(to[2]) / std::sqrt(std::max(d2, 1e-12)) / kSteps;
             }
             sum += part * segment.share * rt_reach_window(dot(near_, near_), reach * reach);
         }
         const double got = rt_strand_light(0u, static_cast<uint>(g_segments.size()), at, up, r * r, reach * reach).share;
-        worst = std::max(worst, std::fabs(got - sum) / std::max(sum, 1e-2));  // (a hundredth of the light at the source: under it, off by that much of it)
+        if (within) {  // in its body the sum over a line of no width has no end, the body's light has
+            inside = std::max(inside, got);
+        } else {
+            worst = std::max(worst, std::fabs(got - sum) / std::max(sum, 1e-2));  // (a hundredth of the light at the source: under it, off by that much of it)
+        }
         // A strand of one segment two units long is the lamp.
         const float3 to = places[0] - at;
         const float d2 = dot(to, to);
-        if (d2 > r * r) {
+        if (d2 > r * r && to.z > r) {
             g_segments = {{places[0], 1.0f, {1.0f, 0.0f, 0.0f}, 1.0f}};
             const double lamp = shader_text::rt_lamp_falloff(d2, r * r, reach * reach) * std::max(to.z / std::sqrt(d2), 0.0f);
             lamp_off = std::max(lamp_off, std::fabs(rt_strand_light(0u, 1u, at, up, r * r, reach * reach).share - lamp) / std::max(lamp, 1e-2));
@@ -1292,8 +1345,67 @@ void test_strand_is_the_integral() {
     }
     std::printf("a strand's light on a body against its integral, 1200 lines, open and closed: off %.4f at most; a line of 2 units against the lamp: %.4f\n", worst, lamp_off);
     expect(worst < 0.01, "a strand's light is its line's integral to 1 %");
+    expect(inside > 0.0 && inside <= 1.0, "inside a strand's body its light is no more than a lamp's at its middle");
     expect(lamp_off < 0.01, "a strand of no length is the lamp");
     expect(kRtStrandBoundStep == galaxy::render::core::kRtStrandBoundStep, "the shader reads a strand's bound by the host's step");
+}
+
+// A fire rod that comes down into a floor (Cannon Fleet's drum: 137 thick, 8 degrees, on 1560 units of tiles, its middle under them over the inner
+// half) lays one even band beside it: at a quarter, half and three quarters of what is seen of it, 50 and 150 units from its edge, the floor
+// has the same light within 15 %, and none past its tip. By its middle line alone (planted) the inner half lay dark. Its shadow rays go to
+// what stands over the floor, and a tile mirrors it there.
+void test_a_rod_lights_the_floor_it_lies_in() {
+    using namespace galaxy::pbr;
+    const float3 up = {0.0f, 0.0f, 1.0f};
+    const float r = 137.0f, down = 0.1392f, in = 0.9903f;  // 8 degrees
+    const float3 lamp = {2420.0f, 0.0f, 214.0f};
+    g_segments = strand_of({lamp, {lamp.x - 2700.0f * in, 0.0f, lamp.z - 2700.0f * down}}, false);
+    const auto middle_at = [&](float x) { return lamp.z - (lamp.x - x) * down / in; };
+    const auto light_at = [&](float x, float beside) {
+        const float y = middle_at(x), edge = y >= 0.0f ? r : std::sqrt(std::max(r * r - y * y, 0.0f));
+        const float3 at = {x, edge + beside, 0.0f};
+        double alone = 0.0;  // the middle line's own light, cut where it goes under
+        for (int n = 0; n < 8000; ++n) {
+            const float3 to = g_segments[0].middle + g_segments[0].way * (g_segments[0].half_ * (2.0f * (static_cast<float>(n) + 0.5f) / 8000.0f - 1.0f)) - at;
+            const double d2 = dot(to, to);
+            alone += double{r} * r / (d2 + double{r} * r) * std::max(double{to.z}, 0.0) / std::sqrt(d2) / 8000.0;
+        }
+        return std::pair<double, double>{rt_strand_light(0u, 1u, at, up, r * r, 1.6e7f).share, alone};
+    };
+    bool over = true;
+    // What is seen of it: from the disc's edge to where its top goes under.
+    const float tip = lamp.x - (lamp.z + r) * in / down, from = 1560.0f, seen = from - tip;
+    for (const float beside : {50.0f, 150.0f}) {
+        double low = 1e30, high = 0.0, low_alone = 1e30, high_alone = 0.0, band[3]{};
+        for (int q = 0; q < 3; ++q) {
+            const auto [light, alone] = light_at(from - seen * 0.25f * static_cast<float>(q + 1), beside);
+            band[q] = light;
+            low = std::min(low, light);
+            high = std::max(high, light);
+            low_alone = std::min(low_alone, alone);
+            high_alone = std::max(high_alone, alone);
+        }
+        std::printf("a rod that sinks into a floor, %.0f beside it at a quarter, half, three quarters of it: %.4f %.4f %.4f of its light, %.1f %% apart; by its middle line alone (planted) %.1f %%\n",
+                    beside, band[0], band[1], band[2], 100.0 * (high - low) / high, 100.0 * (high_alone - low_alone) / high_alone);
+        expect((high - low) / high < 0.15, "a rod lays as much light on the floor along its whole length");
+        expect((high_alone - low_alone) / high_alone > 0.5, "by its middle line alone the floor beside the sunk half was dark");
+    }
+    expect(light_at(tip - 400.0f, 100.0f).first < 0.35 * light_at(tip + 0.5f * seen, 100.0f).first, "past its tip the floor goes dark");
+    for (float x = tip + 100.0f; x < from; x += 50.0f) {
+        const float3 at = {x, 200.0f, 0.0f};
+        const float light = rt_strand_light(0u, 1u, at, up, r * r, 1.6e7f).share;
+        for (int n = 0; n < 40; ++n) {
+            const float3 to = rt_strand_point(0u, 1u, at, up, r * r, 1.6e7f, light, (static_cast<float>(n) + 0.5f) / 40.0f);
+            over = over && to.z > 0.0f && rt_strand_thick(to, up, r) <= std::max(to.z, 1.0f) + 1e-3f;
+        }
+    }
+    PbrTurn still{};
+    still.way = {1.0f, 0.0f};
+    const PbrSurface tile = satin(0.25f, 0.0f);
+    const float3 eye = {0.0f, 0.6f, 0.8f}, by = {700.0f, 170.0f, 0.0f};
+    const float shine = rt_strand_shine(0u, 1u, by, up, eye, tile, pbr_look(tile, eye.z, 0.0f, 1e6f), still, {1.0f, 1.0f}, r * r, 1.6e7f).x;
+    expect(over, "a rod's shadow rays go to what stands over the floor");
+    expect(shine > 0.0f, "a tile mirrors the part of a rod that stands over it");
 }
 
 void test_strand_shines_as_its_line() {
@@ -2173,6 +2285,7 @@ int main() {
     test_light_is_in_the_stages_white();
     test_beam_lists_all_it_lights();
     test_a_beam_is_its_body();
+    test_a_thick_rod_is_one_line();
     test_chain_turns_with_its_part();
     test_ring_lights_evenly();
     test_ring_mesh_lights_evenly();
@@ -2180,6 +2293,7 @@ int main() {
     test_strand_shines_as_its_line();
     test_strand_in_the_air();
     test_strand_point();
+    test_a_rod_lights_the_floor_it_lies_in();
     test_strand_in_the_list();
     test_electric_rail_lights_evenly();
     test_rail_and_growing_ring();

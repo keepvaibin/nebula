@@ -64,8 +64,8 @@ RtPiece rt_arc_piece(float3 e, float3 w, float p, float3 v, float2 alphas, float
     piece.l = rt_arc(e, w, over.y);
     const float3 h = piece.l + v;
     const float g = dot(h * h, narrow), d = p / max(cos(over.y), 1e-3f), d2 = d * d;
-    // (The lobe there times g^2 is all of it that turns slowly.)
-    piece.weight = over.x * g * g * d2 / (p * (d2 + r2)) * rt_reach_window(d2, reach2);
+    // (The lobe there times g^2 is all of it that turns slowly. A body the face cuts shows by its height there over its thickness.)
+    piece.weight = over.x * g * g * d2 / (p * (d2 + r2)) * rt_reach_window(d2, reach2) * saturate(piece.l.z * d / max(sqrt(r2), 1e-3f));
     return piece;
 }
 uint rt_arc_pieces(float wide) {
@@ -112,11 +112,16 @@ float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_ey
         if (!(lit.share > 0.0f)) {
             continue;
         }
-        float3 foot, way;
-        rt_in_frame(n, to_eye, seen.foot, unused, foot);
-        rt_in_frame(n, to_eye, seen.way, unused, way);
-        sum += rt_segment_shine(pbr_turned(foot, turn), pbr_turned(way, turn), lit.from, lit.to, v, s, wide, turn.by, shares, r2, reach2) *
-               (seen.share * (lit.to - lit.from) / (2.0f * seen.half_));
+        for (uint cut = 0u; cut < 2u; ++cut) {
+            const RtSeen piece = rt_segment_piece(seen, n, sqrt(r2), cut);
+            if (piece.half_ > 0.0f) {
+                float3 foot, way;
+                rt_in_frame(n, to_eye, piece.foot, unused, foot);
+                rt_in_frame(n, to_eye, piece.way, unused, way);
+                sum += rt_segment_shine(pbr_turned(foot, turn), pbr_turned(way, turn), piece.s - piece.half_, piece.s + piece.half_, v, s, wide, turn.by, shares, r2, reach2) *
+                       (seen.share * piece.half_ / seen.half_);
+            }
+        }
     }
     return sum * kPbrPi;
 }

@@ -294,7 +294,7 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
         g_lamp_from = s.origin;
         g_lamp_facet = float4(s.normal, s.lift);
         g_lamp_penumbra = 0.0f;
-        const bool reaches = lamp_reaches(s.origin, float4(s.at + to, sqrt(line_.r2)), line_.slot, min(uint(rt_unit(rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u)) * float(kLampPoints)), kLampPoints - 1u));
+        const bool reaches = lamp_reaches(s.origin, float4(s.at + to, rt_strand_thick(to, s.smooth_, sqrt(line_.r2))), line_.slot, min(uint(rt_unit(rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u)) * float(kLampPoints)), kLampPoints - 1u));
         open_ = reaches ? 1.0f : 0.0f;
         // Its shadow is as soft as the line is long (rt_diffuse_radius blurs by half of the penumbra).
         const float far_ = max(length(to), 1.0f), across = reaches ? 0.0f : rt_penumbra(min(line_.bound, far_), s_shadow_at, far_);

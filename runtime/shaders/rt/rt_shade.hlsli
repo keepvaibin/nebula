@@ -1595,15 +1595,21 @@ float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, Sh
         if (!(lit.share > 0.0f)) {
             continue;
         }
-        rt_in_frame(n, v, seen.foot, eye, foot);
-        rt_in_frame(n, v, seen.way, eye, way);
-        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
-        const uint pieces = rt_arc_pieces(across);
-        [loop] for (uint j = 0u; j < pieces; ++j) {
-            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
-            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
-            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
-            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        [loop] for (uint cut = 0u; cut < 2u; ++cut) {
+            const RtSeen part = rt_segment_piece(seen, n, r, cut);
+            if (!(part.half_ > 0.0f)) {
+                continue;
+            }
+            rt_in_frame(n, v, part.foot, eye, foot);
+            rt_in_frame(n, v, part.way, eye, way);
+            const float p = max(length(foot), 0.03f * r), x0 = atan2(part.s - part.half_, p), across = atan2(part.s + part.half_, p) - x0;
+            const uint pieces = rt_arc_pieces(across);
+            [loop] for (uint j = 0u; j < pieces; ++j) {
+                const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+                const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+                const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+                sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+            }
         }
     }
     return sum;
@@ -1638,6 +1644,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         float3 to = place.xyz - at, light, glint;
         uint slot;
         [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            const float thick = place.w;
             light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
             to = place.xyz - at;
             if (!(rt_lum(light) > 0.0f)) {
@@ -1647,7 +1654,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
             const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
             const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
             light = colour.rgb;
-            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, thick * thick, line_reach * line_reach);
         }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
