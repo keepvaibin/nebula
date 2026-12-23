@@ -507,8 +507,8 @@ bool a_sea_of_lava_gives_bounded_light() {
 // colour: as cd/m2 it was lost under any stage's white, and the coins of a night sky's planets mirrored that sky olive.
 bool a_gold_collectible_shows_its_own_colour() {
     const std::string material = shader("rt_material.hlsli");
-    bool ok = expect(holds(material, "static const float kRtGoldShareNits = 100.0f;") && holds(material, "return nits / kRtGoldShareNits * f0;"),
-                     "a gold row's 0.5 (50 cd/m2 in the record) is half the stage's white, in the gold's colour");
+    bool ok = expect(holds(material, "static const float kRtGoldShareNits = 70.0f;") && holds(material, "return nits / kRtGoldShareNits * f0;"),
+                     "a gold row's 0.5 (50 cd/m2 in the record) is seven tenths of the stage's white, in the gold's colour");
     ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : m.s.emission / rt_white();") &&
                      holds(material, "return f0.r > 2.0f * f0.b;"),
                  "a gold metal takes it, every other record its cd/m2 over white");
