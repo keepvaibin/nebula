@@ -28,6 +28,7 @@
 // the fog), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
+#define RT_LOOK_PAINT 1  // its sharp mirrors show the paint on a surface
 #include "rt_shade.hlsli"
 #include "rt_mirror_sprites.hlsli"
 #include "rt_sharc.hlsli"

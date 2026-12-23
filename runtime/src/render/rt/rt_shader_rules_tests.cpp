@@ -658,6 +658,48 @@ bool a_look_walks_the_blended_once() {
     return ok;
 }
 
+// The paint a surface wears (rt_paint.h, rt_shade.hlsli): the words and the flag say the same on both sides; the surface pass and a sharp
+// mirror lay it before any light, only in a frame that holds some; a layer is laid as the game's own blend lays it, the farthest first;
+// and a stain keeps no sun from what it lies on.
+bool a_surface_wears_its_paint() {
+    const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli"), surface = shader("rt_surface.hlsl");
+    const auto host = [](const char* name) {
+        std::ifstream in(g_root + "/runtime/src/render/core/" + name, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const std::string walk = host("rt_walk.h"), paint = host("rt_paint.h");
+    bool ok = expect(!common.empty() && !shade.empty() && !surface.empty() && !walk.empty() && !paint.empty(), "the paint's sources are read");
+    ok &= expect(holds(common, "static const uint kRtHasPaint = 1u << 27u;") && holds(walk, "inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;"),
+                 "the frame's flag is one bit on both sides");
+    ok &= expect(holds(common, "kItemPaintCover = 120u, kItemPaint = 124u;") && holds(paint, "kRtItemPaintCoverWord = 30u, kRtItemPaintWord = 31u;"),
+                 "item words 30 and 31 are its cover and its blend");
+    ok &= expect(holds(shade, "kPaintOver = 1u, kPaintTimes = 2u, kPaintPlus = 3u;") && holds(paint, "{ None, Over, Times, Plus };"),
+                 "the blends are numbered alike");
+    ok &= expect(holds(surface, "if ((g_more.z & kRtHasPaint) != 0u && !second && !shows_itself) {"),
+                 "the surface pass lays it where a frame holds some, on a surface that takes light");
+    const std::size_t laid = surface.find("\n            rt_painted_on(rt_paint_layers("), taken = surface.find("\n            colour = rt_lin(painted);");
+    ok &= expect(laid != std::string::npos && taken != std::string::npos && laid < taken && taken < surface.find("p.material = float4(rough, paint.metal,") &&
+                     taken < surface.find(" : colour), own_colour);"),
+                 "and what it makes of the colour and the shine is what the pass writes");
+    ok &= expect(holds(body(common, "float3 let_through_from("), "class_ == kClassTranslucent && g_items.Load(at + kItemPaint) == 0u"),
+                 "a stain keeps no sun from its surface");
+    const std::string lay = body(shade, "void rt_painted_lay(");
+    ok &= expect(holds(lay, "p.keep *= by;") && holds(lay, "p.add *= by;") && holds(lay, "p.add += base * cover;") && holds(lay, "p.keep *= 1.0f - cover;") &&
+                     holds(lay, "p.add = lerp(p.add, base, cover);"),
+                 "times, plus and over are laid as the raster blends them");
+    ok &= expect(holds(body(shade, "RtPainted rt_paint_layers("), "for (uint left = n; left != 0u; --left)"), "the farthest layer goes on first");
+    const std::string look = body(shade, "RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_faces, bool sky)");
+    ok &= expect(holds(look, "rt_painted_on(painted, h.base, h.roughness, h.metal);"), "what a sharp mirror shows has its paint on");
+    for (const char* mirror : {"rt_reflect.hlsl", "rt_clear.hlsl"}) {
+        const std::string text = shader(mirror);
+        const std::size_t asks = text.find("#define RT_LOOK_PAINT 1"), reads = text.find("#include \"rt_shade.hlsli\"");
+        ok &= expect(asks != std::string::npos && reads != std::string::npos && asks < reads, "both mirror passes ask for it");
+    }
+    return ok;
+}
+
 // E2E P1-4: a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, item word 28): on a
 // back end whose structures take no micromap (Metal; Direct3D 12 at Shader Model 6.6) every hit on a leaf read its map.
 // The states are read first, through the coordinate the cook baked them on (none where a block moves it), and decide
@@ -2220,6 +2262,7 @@ int main(int argc, char** argv) {
     ok &= transmit_tells_its_pixels_apart_first();
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
+    ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();
     ok &= an_upscalers_textures_are_read_at_the_shown_size();
     ok &= every_traced_draw_has_its_maps();
