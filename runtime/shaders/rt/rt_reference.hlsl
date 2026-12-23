@@ -26,6 +26,7 @@
 #include "rt_shade.hlsli"
 #include "rt_mirror.hlsli"
 #include "rt_environment.hlsli"
+#include "rt_sheets.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -85,7 +86,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float4 v_mean = g_v_before.Load(here), d_mean = g_d_before.Load(here), i_mean = g_i_before.Load(here), r_mean = g_r_before.Load(here);
     const float count = (g_pass.z & 1u) != 0u ? 0.0f : v_mean.a;
     const bool lit = (item_flags & kItemLit) != 0u;  // the sun's mask (rt_sun_mask)
-    const bool thin = rt_item_leaf(item_flags);  // lit from both sides: a leaf alone (rt_frame.hlsli)
+    const bool thin = rt_item_thin(at, item_flags);  // lit from both sides, by its record as the sun pass has it (kSurfaceTwoSided)
     const float turned = dot(s.smooth_, rt_sun_about(s.smooth_));
     const float facing = thin ? abs(turned) : turned;
     // The light past the edge of the shade on a body it wanders in, asked as rt_sun.hlsl asks it (1 without a ray, it lit skin in shadow).
@@ -150,15 +151,18 @@ void main(uint3 id : SV_DispatchThreadID) {
                                      : turned >= 0.0f ? rt_origin_toward(s, rt_sun_about(s.smooth_)) : s.at - s.normal * s.skin) + within_pixel;
                 // As rt_sun.hlsl's ray: the pixel's own model passed over where the ray leaves it (a clump's whole), and a
                 // character's own body within its skin (g_ray_own_slot). Without them a character's sleeve or cap edge
-                // shadowed itself in the reference where the real time's sun lights it (C7).
-                const bool clump = (g_items.Load(at + 56u) >> 26u) != 0u;
+                // shadowed itself in the reference where the real time's sun lights it (C7). A leaf card's ray starts kCardClear out,
+                // and a thin sheet takes what the sheets over it let by (rt_sheets.hlsli: the nearest first, so not any hit).
+                const float clear = thin && (item_flags & kItemAlphaTested) != 0u ? kCardClear : 0.0f;
+                const uint own = (item - 1u) | ((g_items.Load(at + 56u) >> 26u) != 0u || clear > 0.0f ? kOwnWhole : 0u);
+                const float3 toward = rt_within(rt_sun_about(s.smooth_), g_sun.w, rt_random2(seed)), start = from + toward * clear;
                 g_ray_own_slot = (item_flags & kItemSetCharacter) != 0u ? g_items.Load(at) : 0xFFFFFFFFu;
                 g_ray_own_reach = kCharacterSkin;
                 uint met;
-                const float occluder = occluder_at_but(from, rt_within(rt_sun_about(s.smooth_), g_sun.w, rt_random2(seed)), kRtFarAway, rt_sun_mask(lit),
-                                                       true, (item - 1u) | (clump ? kOwnWhole : 0u), met);
+                const float occluder = occluder_at_but(start, toward, kRtFarAway, rt_sun_mask(lit), !thin, own, met);
+                const float share = occluder < 0.0f ? 1.0f : thin ? through_sheets(start, toward, occluder, met, own) : 0.0f;
                 g_ray_own_slot = 0xFFFFFFFFu;
-                v = occluder >= 0.0f ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);
+                v = float3(share, share, share);
             }
         }
         v_sum += v;
