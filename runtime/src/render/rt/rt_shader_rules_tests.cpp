@@ -915,6 +915,21 @@ bool a_gravity_lights_volume_is_no_lamps_beam() {
            expect(!kept(beamed, light, drawer), "planted: made a lamp's beam it is seen");
 }
 
+// Under a clear coat a mirror's picture fainter than the paint's own light takes the paint's colour: a green wall in the shade wore the
+// pale floor as a grey veil. Its coat's sharp highlight is not in it, and white or black paint keeps the picture's colours. Planted: it is.
+bool a_faint_mirror_over_paint_takes_its_colour() {
+    const std::string own = body(shader("rt_mirror.hlsli"), "float3 mirror_in_paint(");
+    std::string out = shader("rt_reflect_out.hlsl");
+    const auto laid = [](const std::string& text) { return holds(text, "mirror_in_paint(made, shares, mirrors * seen + broad, i) + sharp,"); };
+    bool ok = expect(holds(own, "saturate(4.0f * own / max(own + seen, 1e-6f)) * (1.0f - s.metalness)") && holds(own, "o.coat > 0.0f ?") &&
+                         holds(own, "pbr_hue(s.albedo), faint)"),
+                     "rt_mirror.hlsli: by how faint it is, under a coat, on no metal");
+    ok &= expect(laid(out), "rt_reflect_out.hlsl: the coat's sharp highlight stays the sun's");
+    const std::size_t at = out.find("mirrors * seen + broad, i) + sharp,");
+    if (at != std::string::npos) out.replace(at, 35u, "mirrors * seen + broad + sharp, i),");
+    return ok & expect(!laid(out), "planted: the highlight in the paint's colour is seen");
+}
+
 // A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes
 // have the bit as well. Every file of the renderer is read; the bit may be set in a new name, or taken off where the number is wanted.
 bool the_written_shaders_bit_is_asked_for_in_one_place() {
@@ -1942,7 +1957,7 @@ bool a_reliefs_shadow_is_on_its_highlight() {
     return expect(holds(shader("rt_surface.hlsl"), "float((class_ & 15u) | flags) / 255.0f, 1.0f - relief_shade);") &&
                       holds(shader("rt_apply.hlsl"), "reached * (1.0f - g_material.Load(pixel).a)") &&
                       holds(mirror, ": rt_untraced_v(i)) * (1.0f - material.a);") && mirror.find("material.a)") == mirror.rfind("material.a)") &&
-                      holds(mirror, "mirrors * seen + sun"),
+                      holds(mirror, "mirrors * seen + broad, i) + sharp"),
                   "rt_reflect_out.hlsl: the relief's own shadow is on the sun's highlight once, and on no mirrored sky");
 }
 
@@ -2745,6 +2760,7 @@ int main(int argc, char** argv) {
     ok &= a_surface_that_fades_is_one_solid_for_both();
     ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
     ok &= a_gravity_lights_volume_is_no_lamps_beam();
+    ok &= a_faint_mirror_over_paint_takes_its_colour();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();

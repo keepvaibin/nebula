@@ -110,6 +110,14 @@ void mirror_choose(PbrSurface s, PbrLook o, float u, RT_OUT(float) rough, RT_OUT
         weight = top ? float3(1.0f, 1.0f, 1.0f) * (o.coat / coat) / all : o.mirror / (1.0f - coat) / all;
     }
 }
+// What a painted surface under a clear coat mirrors (`mirrored`, its share in it), in the paint's colour up to three
+// times the paint's own light (`light`: from every side, without the sun): a wall in the shade wore the pale floor, or a blue sky, as a grey veil,
+// and a green or rusty thing lost its colour. What is brighter than that, and all on white or black paint, stays as it is.
+float3 mirror_in_paint(PbrSurface s, PbrLook o, float3 mirrored, float3 light) {
+    const float own = pbr_luminance(o.diffuse * light), seen = pbr_luminance(mirrored);
+    const float faint = o.coat > 0.0f ? saturate(4.0f * own / max(own + seen, 1e-6f)) * (1.0f - s.metalness) : 0.0f;
+    return mirrored * lerp(float3(1.0f, 1.0f, 1.0f), pbr_hue(s.albedo), faint);
+}
 // A ray's way in the lobe mirror_choose chose, by one draw (`u`: the samples' own pair whole in it, never drawn again); its light is
 // times `weight` as well. Over the draws a mean of the light by the lobe, as rt_ggx_way's is. A way under the geometric face is the
 // caller's to lay along it (rt_reflect.hlsl kReflectLift). `rough` under 0.03: the mirror's own.
