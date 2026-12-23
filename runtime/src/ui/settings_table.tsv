@@ -36,7 +36,7 @@ far_scenery_governor	config	render.far_scenery_governor	bool	0|1	1	Graphics	FarS
 frame_generation	config	render.chosen.frame_generation	enum	off|dlss|fsr	0	Graphics	Interpolation	rebuild	-	y	y	dlss on NVIDIA RTX with DLSS, fsr with FSR 3 or XeSS on a display of 119 Hz or more	Interpolation
 max_fps	config	render.max_fps	float	0;1..;unlimited	60	Graphics	FrameRate	now	-	y	y	0 the display's rate, unlimited no cap (VSync off); without interpolation 30 or 60	Frame rate limit
 reflex	config	render.chosen.reflex	enum	off|on|boost	off	Graphics	Reflex	rebuild	-	y	-	NVIDIA, where the renderer offers it; on while DLSS frame generation runs	Reflex
-aa	config	render.aa_mode	enum	off|smaa|auto	0	Graphics	AntiAliasing	now	-	y	y	no temporal upscaler	Anti-aliasing
+aa	config	render.aa_mode	enum	off|smaa|auto	2	Graphics	AntiAliasing	now	-	y	y	no temporal upscaler	Anti-aliasing
 smaa_quality	config	render.smaa_quality	enum	low|medium|high|ultra	2	Graphics	SmaaQuality	now	-	y	y	aa smaa or auto	Anti-aliasing quality
 msaa_samples	config	render.msaa_samples	set	1|2|4|8	1	Graphics	Msaa	now	-	y	y	the original look, no temporal upscaler	MSAA
 anisotropic_filtering	config	render.anisotropic_filtering	set	1|2|4|8|16	1	Graphics	Anisotropy	now	-	y	y	-	Texture filtering
