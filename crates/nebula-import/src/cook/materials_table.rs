@@ -305,6 +305,54 @@ pub struct Surface {
     /// Bindless slots (TextureSlot words): albedo, mask, normal, emission.
     pub texture: [u32; 4],
     pub height: Height,
+    /// A thick liquid, whose own picture is its relief (rt_thick.hlsli); with a height map of a pack's there it is none.
+    pub thick: Option<Thick>,
+}
+
+/// A thick liquid as the record names it, in the upper half of its height word where that names no height map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thick {
+    pub kind: ThickKind,
+    /// How light its colour map is in its hollows and on its ridges, 0 to 1 in 31 steps; either may be the lighter.
+    pub hollow: f32,
+    pub ridge: f32,
+}
+
+/// The kinds and their numbers are rt_thick.hlsli's (kThick*).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThickKind {
+    Slime = 1,
+    Mud = 2,
+    DarkMatter = 3,
+    Lava = 8,
+    LavaCrust = 9,
+}
+
+const THICK_KINDS: [(&str, ThickKind); 5] = [
+    ("slime", ThickKind::Slime),
+    ("mud", ThickKind::Mud),
+    ("dark-matter", ThickKind::DarkMatter),
+    ("lava", ThickKind::Lava),
+    ("lava-crust", ThickKind::LavaCrust),
+];
+
+impl Thick {
+    /// `KIND:HOLLOW:RIDGE`.
+    fn parse(text: &str) -> Option<Thick> {
+        let mut parts = text.split(':');
+        let (name, hollow, ridge) = (parts.next()?, parts.next()?, parts.next()?);
+        let light = |t: &str| t.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
+        let of = Thick { kind: THICK_KINDS.iter().find(|k| k.0 == name)?.1, hollow: light(hollow)?, ridge: light(ridge)? };
+        // Two lights that fall on one step give no relief.
+        (parts.next().is_none() && unorm(of.hollow, 5) != unorm(of.ridge, 5)).then_some(of)
+    }
+    fn word(&self) -> u32 {
+        u32::from(NO_HEIGHT) | (self.kind as u32) << 16 | unorm(self.hollow, 5) << 20 | unorm(self.ridge, 5) << 25
+    }
+    fn of_word(word: u32) -> Option<Thick> {
+        let kind = THICK_KINDS.iter().find(|k| k.1 as u32 == word >> 16 & 15)?.1;
+        (word as u16 == NO_HEIGHT).then(|| Thick { kind, hollow: from_unorm(word >> 20, 5), ridge: from_unorm(word >> 25, 5) })
+    }
 }
 
 /// A pack's height map (`<name>_height`), none by default and free then.
@@ -377,6 +425,7 @@ impl Default for Surface {
             pulse: false,
             texture: [NO_TEXTURE; 4],
             height: Height { slot: NO_HEIGHT, scale: 0.0, mid: 0.5, mode: HeightMode::Auto },
+            thick: None,
         }
     }
 }
@@ -466,6 +515,9 @@ impl SurfaceRecord {
             | unorm((s.height.scale.max(0.0) / 64.0).sqrt(), 8) << 16
             | unorm(s.height.mid, 6) << 24
             | (s.height.mode as u32) << 30;
+        if let Some(thick) = s.thick.filter(|_| s.height.slot == NO_HEIGHT) {
+            w[15] = thick.word();
+        }
         SurfaceRecord { words: w }
     }
 
@@ -474,6 +526,7 @@ impl SurfaceRecord {
         let bit = |k: usize, at: u32| w[k] >> at & 1 != 0;
         let own_metal = w[3] >> 8 & 255 != 0 && !bit(1, 30);
         let opened = |w11: u32, w: u32| from_signed10(w).map(|v| v * (1u32 << (w11 >> 28 & 3)) as f32);
+        let thick = Thick::of_word(w[15]);
         Surface {
             art: ArtColour {
                 gain: opened(w[11], w[0]),
@@ -510,12 +563,15 @@ impl SurfaceRecord {
             scatter: from_shared_exponent(w[9]),
             emission: from_shared_exponent(w[10]),
             texture: [w[11] & SLOT_BITS, w[12], w[13] & SLOT_BITS, w[14]],
-            height: Height {
-                slot: w[15] as u16,
-                scale: from_unorm(w[15] >> 16, 8).powi(2) * 64.0,
-                mid: from_unorm(w[15] >> 24, 6),
-                mode: [HeightMode::Auto, HeightMode::Geometry, HeightMode::Parallax, HeightMode::Auto][(w[15] >> 30) as usize],
+            height: if thick.is_some() { Surface::default().height } else {
+                Height {
+                    slot: w[15] as u16,
+                    scale: from_unorm(w[15] >> 16, 8).powi(2) * 64.0,
+                    mid: from_unorm(w[15] >> 24, 6),
+                    mode: [HeightMode::Auto, HeightMode::Geometry, HeightMode::Parallax, HeightMode::Auto][(w[15] >> 30) as usize],
+                }
             },
+            thick,
         }
     }
 }
@@ -677,6 +733,8 @@ pub struct Overrides {
     pub f0_from_art: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
+    /// Its own picture is its relief, under a slow swell.
+    pub thick: Option<Thick>,
     /// A tube, a ring or a spot stands for the surface when its light is sampled.
     pub proxy: Option<Proxy>,
 }
@@ -720,6 +778,11 @@ impl Overrides {
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "wet" if value == "mask" => out.wet = true,
+                "thick" => {
+                    out.thick = Some(Thick::parse(value).ok_or_else(|| {
+                        format!("{word:?}: not a thick liquid's kind, then how light its picture is in its hollows and on its ridges, two lights that differ")
+                    })?)
+                }
                 "proxy" => {
                     out.proxy = Some(match value {
                         "tube" => Proxy::Tube,
@@ -868,6 +931,7 @@ pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
     }
     s.f0_from_art = set.f0_from_art;
     s.wet_mask = set.wet;
+    s.thick = set.thick;
     // With none given, the middle of what the substance gives, by its steps and not its sum.
     let give = set.emission.unwrap_or((substance.emission[0] * substance.emission[1]).sqrt());
     s.emission = [give; 3];
@@ -1151,6 +1215,29 @@ mod tests {
         let gold = Surface { metalness: 1.0, f0: [1.0, 0.78, 0.34], art: ArtColour { base: [0.5; 3], ..ArtColour::MAP }, ..Surface::default() };
         let back = SurfaceRecord::pack(&gold).unpack();
         assert!(back.f0.iter().zip(gold.f0).all(|(a, b)| (a - b).abs() < 0.002) && back.art == ArtColour::MAP);
+    }
+
+    /// A thick liquid lies in the upper half of a height word that names no map, and nowhere else in the record; with a
+    /// pack's height map it gives way. rt_thick.hlsli reads the same bits (thick_kind, thick_level_of).
+    #[test]
+    fn a_thick_liquid_is_named_beside_no_height_map() {
+        let set = Overrides::parse("thick=slime:1:0.15").unwrap();
+        let of = set.thick.unwrap();
+        let (none, slime) = (Surface::default(), Surface { thick: Some(of), ..Surface::default() });
+        let (a, b) = (SurfaceRecord::pack(&none), SurfaceRecord::pack(&slime));
+        assert_eq!((a.words[15], b.words[15], &a.words[..15]), (0x2000_FFFF, 0x0BF1_FFFF, &b.words[..15]));
+        assert_eq!((a.unpack().thick, b.unpack().height), (None, none.height));
+        let back = b.unpack().thick.unwrap();
+        assert!(back.kind == ThickKind::Slime && back.hollow == 1.0 && (back.ridge - 0.15).abs() < 0.5 / 31.0 + 1e-6);
+        let mapped = Surface { height: Height { slot: 42, scale: 4.0, mid: 0.5, mode: HeightMode::Parallax }, ..slime };
+        assert_eq!(SurfaceRecord::pack(&mapped), SurfaceRecord::pack(&Surface { thick: None, ..mapped }));
+        for (name, kind) in THICK_KINDS {
+            let t = Thick { kind, hollow: 0.0, ridge: 1.0 };
+            assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some(t), Some(t)));
+        }
+        for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:1", "thick=slime:NaN:1"] {
+            assert!(Overrides::parse(bad).is_err(), "{bad} is taken");
+        }
     }
 
     /// Writes surface_record_golden.txt anew (`cargo test -- --ignored write_the_golden_records`) after the layout or a
