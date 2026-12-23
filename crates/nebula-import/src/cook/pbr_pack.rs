@@ -558,8 +558,11 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
 }
 
 /// A paint's split `x` with its painted reflections at `level` (art_split::at_level). One whose stages take a half off is read there with
-/// its reflections in, which saves a paint that stands on them; Bonefin's coast stands on its corners' colour, and read so it was
-/// black but for a blue the half leaves. Over the mesh the brighter of the two readings is the paint.
+/// its reflections in, or with them out: the reading as bright as what the stages show over the reflection's whole picture is the
+/// paint's. A bean planet's fur leads from its corners' colour to a dark one by a map near white; with that map out the half took
+/// nothing off, a flat green three times as bright. Where the reading with them out is more than REFLECTION_DARKENS times what the
+/// stages show, the reflection is what hides the paint, and that reading stays: Bonefin's coast and its fish's bones stand on
+/// their corners' colour, and were black but for a blue the half leaves.
 fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Split, level: f64) -> Split {
     if !x.sunk {
         return art_split::at_level(m, x, level);
@@ -567,13 +570,29 @@ fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Spli
     let bright = |split: &Split| {
         let art = Art { laid, m, split };
         let (points, _) = art.points(material, 256);
-        points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>()
+        points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>().max(1e-6)
     };
+    let mut greys: Vec<f64> = x.view_maps.iter().filter_map(|&n| laid.picture(m, n)).flat_map(|(p, _)| p.texels.iter().map(grey_of)).collect();
+    greys.sort_by(f64::total_cmp);
     let raised = art_split::at_level(m, x, level);
-    match art_split::split_under(m, level) {
-        Ok(plain) if bright(&plain) > bright(&raised) => plain,
-        _ => raised,
-    }
+    let (Ok(plain), false) = (art_split::split_under(m, level), greys.is_empty()) else { return raised };
+    // The reflection's picture in equal shares, each at its middle.
+    let steps = 0..REFLECTION_SHARES;
+    let shown = steps.map(|n| art_split::split(m).map_or(0.0, |x| bright(&art_split::at_level(m, x, greys[greys.len() * (2 * n + 1) / (2 * REFLECTION_SHARES)])))).sum::<f64>();
+    let times = |split: &Split| bright(split) * REFLECTION_SHARES as f64 / shown.max(1e-6);
+    let off = |split: &Split| times(split).ln().abs();
+    if off(&plain) < off(&raised) || times(&plain) > REFLECTION_DARKENS { plain } else { raised }
+}
+
+/// `read_at_level`: over the game's models the paints the stages show are up to 3.1 times darker than without their reflection, the
+/// hidden ones 4.9 times and more.
+const REFLECTION_DARKENS: f64 = 4.0;
+
+/// How many shares of a painted reflection's picture `read_at_level` runs the stages at.
+const REFLECTION_SHARES: usize = 8;
+
+fn grey_of(t: &[u8; 4]) -> f64 {
+    (f64::from(t[0]) + f64::from(t[1]) + f64::from(t[2])) / 765.0
 }
 
 fn three_luma(c: [f64; 4]) -> f64 {
@@ -1670,7 +1689,7 @@ fn reflection_level(laid: &Laid, m: &super::model_ir::MaterialIr, split: &Split)
         .view_maps
         .iter()
         .filter_map(|&n| laid.picture(m, n))
-        .map(|(p, _)| p.texels.iter().map(|t| (f64::from(t[0]) + f64::from(t[1]) + f64::from(t[2])) / 765.0).sum::<f64>() / p.texels.len().max(1) as f64)
+        .map(|(p, _)| p.texels.iter().map(grey_of).sum::<f64>() / p.texels.len().max(1) as f64)
         .collect();
     (!means.is_empty()).then(|| means.iter().sum::<f64>() / means.len() as f64)
 }
@@ -2702,6 +2721,45 @@ pub(super) mod tests {
         assert!(made[0].fit.off < PAINT_WORTH, "{:?}", made[0].fit);
         held_stops(&ir, &made, &BTreeSet::new(), &[], &mut stops);
         assert!(!stops[0].is_empty(), "the gains that take the paint out reach the game file");
+    }
+
+    /// A bean planet's fur: map * corners, then + lerp(corners, a dark constant, a map by the normal) - 1/2, doubled. The map is near
+    /// white, so the half bites: read with the map out it was over twice as bright, and flat. The same stages over corners all of one
+    /// grey show next to nothing of them, and there the corners' colour stays (Bonefin's bones).
+    #[test]
+    fn a_fur_that_stands_on_a_half_taken_off_is_read_as_the_stages_show_it() {
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::debake_map::Picture;
+        // The mean light with the map out, at the map's level, and as it is read.
+        let read = |paint: fn(V3) -> f64| {
+            let (mut ir, mut pictures, mesh, posed): (_, Vec<Option<Picture>>, _, _) = ball(&asset("bean", [[30, 130, 48], [40, 160, 60]], paint, "felt", ""));
+            pictures.push(Some(Picture::new(4, 1, vec![[164, 164, 164, 255], [204; 4], [204; 4], [244, 244, 244, 255]])));
+            let second = ir.textures[0].clone();
+            ir.textures.push(second);
+            let m = &mut ir.materials[0];
+            let mut second = m.stages[0].clone();
+            (second.map, second.coord, second.color_in, second.color_bias, second.color_scale) = (1, 1, [10, 14, 8, 0], 2, 1);
+            m.stages.push(second);
+            m.pixel_stage_count = 2;
+            m.constants[0] = [105, 63, 95, 255];
+            m.textures.push(1);
+            m.coords.push(super::super::model_ir::CoordIr { kind: 1, source: 1, matrix: 0 });
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let x = art_split::split(m).unwrap();
+            assert!(x.sunk);
+            let level = reflection_level(&laid, m, &x).unwrap();
+            let light = |split: &Split| {
+                let art = Art { laid: &laid, m, split };
+                let (points, _) = art.points(0, 256);
+                points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>() / points.len() as f64
+            };
+            [light(&art_split::split_under(m, level).unwrap()), light(&art_split::at_level(m, art_split::split(m).unwrap(), level)), light(&read_at_level(&laid, m, 0, x, level))]
+        };
+        let [without, shown, bean] = read(|n| 0.2 + 0.8 * (0.5 + 0.5 * n[1]));
+        assert!(without > 2.0 * shown && bean == shown, "the fur: {without} {shown} {bean}");
+        let [without, shown, bones] = read(|_| 0.4);
+        assert!(without > 4.0 * shown && bones == without, "the bones: {without} {shown} {bones}");
     }
 
     /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`, `.bmd`) as both writers take it, the
