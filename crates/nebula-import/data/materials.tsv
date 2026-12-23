@@ -1047,7 +1047,7 @@ signature	only	substance	set	state	reason	seen on
 4b2202ff7e99db4a		rock		verified		normalmapobj/lambert1
 4b3a2fc3d41f9527		wood		verified		wormeatenplanetd/lambert2_v(3)
 4b3ee0c8a9d62bcb		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	watermelon/WaterMelonMat_v
-4b4b338d897be3ff		energy	proxy=tube emission=100	verified	the fence post: a golden ball, not a lamp (at 3000 the deck mirrored it as a yellow blob)	electricrailpoint/BiribiriMat_v
+4b4b338d897be3ff		gold	rough=0.05	verified	the fence post: a polished golden ball, no lamp. Its only picture is a chrome ball with a sky and a ground painted in it, laid on by the mesh: as a glow that picture stood there as a reflection of nothing near it; as gold it mirrors the fence and the deck	electricrailpoint/BiribiriMat_v
 4b68e3c31e5a10ec		fur		verified		metbo/BodyMat_v
 4b7706d3b1abe5b0		lamp	emission=250	verified		teresamansionlighta/omote_v +1
 4b7a99ebcae236d0		energy	emission=64	verified		jellyfishelectric/JellyFishElectric4_v
@@ -2107,7 +2107,7 @@ signature	only	substance	set	state	reason	seen on
 92f1b629cb6e237b		wood		verified		raygunplanet/GS_Wood_v +4
 92f6471dd1e2d68c		painted-metal		verified		biribiribegomanspikepistona/tenmen_v +1
 9309d027d8e8eb10		steel		verified		koopaplate/MetalMat_v +1
-9309d027d8e8eb10	koopaplatecoin/MetalMat_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
+9309d027d8e8eb10	koopaplatecoin/MetalMat_v	gold		verified	a gold collectible as the coins are (rt_census.rs GOLD_COLLECTIBLES): as painted metal it glowed and showed the game's painted reflection in a dark place
 93139077d595e7c8		skin-smooth		verified		bossstinkbugcore/lambert18_v
 93352a122fca11cb		painted-metal		verified		minibattleshipgalaxy/Gun_v
 9344eeb8332f3814		wood		verified		forestappearstepa/wood02_v
@@ -3024,8 +3024,8 @@ d293027f136e0a96	powerstarkeepera/redplastic_v	plastic		verified	one plain colou
 d293027f136e0a96	powerstarkeeperb/plastic_v	plastic		verified	one plain colour on many models; on this one it is plastic
 d293027f136e0a96	powerstarkeeperc/plastic_v	plastic		verified	C-08: a deep blue, lifted no further than where its bright parts reach white; one plain colour on many models; on this one it is plastic
 d293027f136e0a96	rollingovalplanetparts/whitemetal_v	steel		verified	one plain colour on many models; on this one it is steel
-d293027f136e0a96	stardustrollingstepa/Madara_v	wood-varnished		verified	one plain colour on many models; on this one it is wood varnished
-d293027f136e0a96	stardustrollingstepa/lambert13_v	wood-varnished		verified	one plain colour on many models; on this one it is wood varnished
+d293027f136e0a96	stardustrollingstepa/Madara_v	steel	f0=art rough=0.06	verified	the gilt bolts and frame of Space Junk's glass pipe: bare metal of its own colour, no wood; one plain colour on many models
+d293027f136e0a96	stardustrollingstepa/lambert13_v	steel	f0=art rough=0.06	verified	the bolted eight-sided lid of Space Junk's glass pipe: teal metal that mirrors what stands about it, no wood; one plain colour on many models
 d293027f136e0a96	starduststartplanet/MetalC_v	steel		verified	one plain colour on many models; on this one it is steel
 d293027f136e0a96	teardropplanet/lambert8_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
 d293027f136e0a96	teresamansiondoora/kin_m_v	gold		verified	one plain colour on many models; on this one it is gold
