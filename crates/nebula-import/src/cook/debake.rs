@@ -668,8 +668,50 @@ pub fn unpaint(part: &Part, occluders: &Occluders) -> Unpainted {
         light_in(&Samples { paint: &part.paint, normals, height: &height, open: &cavity, weight: &weight, places: known.len(), flat: true });
     let light: Vec<f64> = part.paint.iter().map(|&c| luma(c)).collect();
     level(&mut out, part.albedo, part.range, &light, &weight, &painted);
+    deep_and_under(&mut out.stops, &light, normals, &cavity, &weight);
     out.cavity = cavity;
     out
+}
+
+/// Paint under this share of the lit corners' is near black.
+const NEAR_BLACK: f64 = 0.25;
+/// What an open face turned down and painted near black keeps of the lit corners' light.
+const UNDER_FLOOR: f64 = 0.25;
+/// A place open less than this share of what the lit corners are is closed in: a pit, a trench, a mouth.
+const CLOSED_IN: f64 = 0.8;
+
+/// Painted near black, a corner is either a depth or a face the game's lamps never reach. Where the shape closes in
+/// there, the darkness is the drawing's mark of a depth (a sand pit, a trench) and goes far past what the shape's own
+/// shade gives back: only that shade is taken out of it. An open face turned down was painted for lamps from above:
+/// traced light reaches it, so it keeps a floor of the lit corners' light. And no dark corner ends darker beside the
+/// lit ones than it was painted. `stops`: `level`'s, moved in place; `open`: each corner's own openness.
+pub fn deep_and_under(stops: &mut [f64], light: &[f64], normals: &[V3], open: &[f64], weight: &[f64]) {
+    let bright = quantile_of(light, weight, 0.9);
+    let lit: Vec<usize> = (0..stops.len()).filter(|&v| light[v] >= 0.6 * bright).collect();
+    if bright <= PAINT_LEAST || lit.is_empty() {
+        return;
+    }
+    let of_lit = |values: &[f64]| {
+        let (a, w): (Vec<f64>, Vec<f64>) = lit.iter().map(|&v| (values[v], weight[v])).unzip();
+        quantile_of(&a, &w, 0.5)
+    };
+    let (gain, clear) = (of_lit(stops), of_lit(open).max(1.0 / 16.0));
+    for v in 0..stops.len() {
+        let share = light[v] / bright;
+        if share >= 0.5 {
+            continue;
+        }
+        let mut s = stops[v].max(gain);
+        if share < NEAR_BLACK {
+            let shade = open[v] / clear;
+            if shade < CLOSED_IN {
+                s = gain + (1.0 / shade.max(0.25)).log2();
+            } else if normals[v][1] < -0.3 {
+                s = s.max(gain + (UNDER_FLOOR / share.max(PAINT_LEAST)).log2());
+            }
+        }
+        stops[v] = s.clamp(-STOPS, STOPS);
+    }
 }
 
 /// Points of a surface with paint on them: a mesh's vertices, or a map's texels where they lie on the mesh
@@ -874,6 +916,25 @@ mod tests {
         assert!(parse("model\tmaterial\tdebake\na\tb\t1.5\n").is_err(), "a share past 1 is refused");
         assert!(parse("model\tmaterial\tdebake\na\tb\tsome\n").is_err(), "a share that is not a number is refused");
         assert_eq!(parse("model\tmaterial\na\tb\n").unwrap().row("a", "b"), None, "a table may have no such column");
+    }
+
+    #[test]
+    fn a_pit_stays_dark_and_an_open_underside_does_not_stay_black() {
+        // Lit sand; a pit's floor (closed in) and its wall painted near black; a black underside in the open; a face
+        // the light's fit darkened past its paint; a black face turned up, in the open: the drawing's own mark.
+        let light = [1.0, 1.0, 1.0, 0.02, 0.1, 0.02, 0.4, 0.02];
+        let normals: Vec<V3> = [1.0, 1.0, 1.0, 1.0, 0.0, -1.0, 0.0, 1.0].iter().map(|&y| [0.0, y, 1.0 - f64::abs(y)]).collect();
+        let open = [1.0, 1.0, 1.0, 0.4, 0.7, 1.0, 1.0, 1.0];
+        // What the fit gave: the pit lifted by three stops, one face pushed down.
+        let mut stops = [0.0, 0.0, 0.0, 3.0, 2.5, 0.5, -1.0, 0.0];
+        deep_and_under(&mut stops, &light, &normals, &open, &[0.125; 8]);
+        let after: Vec<f64> = (0..8).map(|v| light[v] * 2f64.powf(stops[v])).collect();
+        assert!((after[3] - 0.05).abs() < 1e-6, "the floor of the pit keeps its dark but for the shape's own shade: {after:?}");
+        assert!((after[4] - 0.1 / 0.7).abs() < 1e-6, "and the wall: {after:?}");
+        assert!((after[5] - UNDER_FLOOR).abs() < 1e-6, "an open underside is lifted to the floor: {after:?}");
+        assert_eq!(stops[6], 0.0, "no dark corner ends darker than it was painted");
+        assert_eq!(&stops[..3], &[0.0; 3], "the lit corners are left");
+        assert_eq!(stops[7], 0.0, "a black mark in the open, turned up, stays");
     }
 
     #[test]
