@@ -255,7 +255,7 @@ struct RenderConfig {
     // presents with the plain bilinear blit.
     bool     post_process        = true;
     // 0 off, 1 SMAA, 2 auto (SMAA unless the game image already has 1.5x the window's pixels on both axes).
-    unsigned aa_mode             = 0;
+    unsigned aa_mode             = 2;
     // 0 low .. 3 ultra.
     unsigned smaa_quality        = 2;
     // Derived (upscaler). 0 bilinear; 1 FidelityFX FSR 1 when the game image is smaller than the window; 2 FidelityFX FSR 3, 3 NVIDIA
