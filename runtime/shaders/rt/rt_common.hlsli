@@ -819,18 +819,13 @@ float rt_water_clear() {
     return (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
-// Water's absorption against green's: pure water's red and green (Pope and Fry 1997: 0.340, 0.0565 per metre at 650 and
-// 550 nm) and a coastal or reef sea's blue as much as its green (pure water's 0.0092 at 450 nm and the dissolved matter
-// of Jerlov's coastal types, which takes blue first), so a long way reads cyan to teal, as the game's seas are, and never
-// bluer than them (the owner's rule: clearer, never bluer). By pure water's blue a few metres of it turned a white bed
-// royal blue and the open sea navy; at 0.035 Sea Slide's wave still went from the game's cyan to a deep navy and
-// Loopdeeloop's green sea blue (RTQA-016). With blue as green's a white bed under water read green (Beach Bowl's sand
-// from under its water, RTAAA-029); a tropical reef's blue, 0.038, keeps it sand under a turquoise cast, at twice the
-// clear way (kWaterClarity 7) a half of the old 0.035's shift toward blue. The way is in units of the stage's water
-// clear, green's 1/e way.
+// Water's absorption against green's. Blue: a coastal or reef sea's (pure water's 0.0092 per metre at 450 nm and the dissolved matter of Jerlov's
+// coastal types, which takes blue first), 0.038, so a long way reads cyan: by pure water's a few metres turned a white bed royal blue, by as much
+// as green's a bed read green (RTAAA-029). Red: 0.150, under half of pure water's 0.340 (Pope and Fry 1997), by which sand a few metres down
+// was mint: the way nearly without colour where it is short, cyan where it is long. In units of the stage's water clear, green's 1/e way.
 // That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_absorb).
 float3 rt_water_ratio() {
-    return g_water_absorb.y > 0.0f ? g_water_absorb.xyz : float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
+    return g_water_absorb.y > 0.0f ? g_water_absorb.xyz : float3(0.150f, 0.0565f, 0.038f) / 0.0565f;
 }
 // Water's colour: what its way absorbs, at the share of its hue its kind keeps (g_water_absorb.w). Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
@@ -884,20 +879,12 @@ float rt_water_cover(float way) {
     const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
     return 1.0f - dot(whole, float3(0.2126f, 0.7152f, 0.0722f));
 }
-// The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
-// single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
-// game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at its whole hue, at luminance
-// 0.24. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
-// to 0.05 in the open ocean, more over a pale bed: a lagoon's sand and lime); at 0.3 deep water read as pale paint over
-// its bed, hiding what lies under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at
-// 0.12 it read dim and grey beside the sky its surface mirrors, the sum a cobalt where the game's water is turquoise;
-// at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35. Its hue
-// turquoise, near the game's open water as it shows it (Beach Bowl's: 0.02 : 0.83 : 1 in linear light; red kept a little
-// over it): by the art's sky-blue 0x76D7FF the deep water read a royal blue beside the game's.
-// That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_body: a lagoon's lighter and
-// bluer, a fresh stream's dark and near grey).
+// The colour a body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's single layer water take one with
+// an absorption distance): a light clear cyan, hue 190, its blue a third over its green and its red far below both (water_plan.h kWaterOptics; the
+// game's own water colour, OceanRing's cWaterColor 0x76D7FF, is hue 198). By green and blue alike every sea was a dull green-teal beside the
+// game's (the owner: clear with a slight cyan, never green, never blue). Each stage's water kind gives its own (g_water_body).
 float3 rt_water_body() {
-    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0300f, 0.2960f, 0.3560f);
+    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.070f, 0.560f, 0.740f);
 }
 // The share of the sun's light on a face square to it that enters level water: its height over it (mu) times what the
 // surface lets through there (Fresnel, F0 0.02). By the stage's up, not the surface's own normal: by that a ball of water
@@ -944,7 +931,7 @@ float rt_under_sight(float way) {
 // The light far water sends a swimmer along `look`: the water's own colour a little toward blue, never navy, under the stage's light (`v` the sun's
 // share). What comes down through the water falls off with depth by kUnderDown of what a look loses on its way, so a look up ends in lighter water
 // and a look down in darker: the sum of its light along the look, 1 / (1 - kUnderDown x the look's rise) of a level one's.
-static const float3 kUnderFar = float3(2.0f, 1.45f, 1.75f);
+static const float3 kUnderFar = float3(1.0f, 1.20f, 1.10f);
 static const float kUnderDown = 0.65f;
 float3 rt_under_far(float3 v, float3 look) {
     const float rise = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(look, normalize(g_up.xyz)) : 0.0f;

@@ -79,8 +79,9 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn (a cut stone's facets each turn it
 // its own way: bent whole the thing inside broke into shreds across the facets).
 // A cut stone takes its item's tint of its hue (rt_records.h rt_gem; its cast's brightest channel whole) from what passes, once over its
-// way: whatever its size and however often the light turns inside.
-static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.15f;
+// way whatever its size, and twice (kGemTurned) where the light turned back inside, or those facets were grey. A thing it holds is seen through kGemBefore of that, the part before it:
+// dyed and veiled by the whole stone, a coin was green and Star Bits pale.
+static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.05f, kGemBefore = 0.3f, kGemTurned = 2.0f;
 // A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
 // Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
@@ -110,7 +111,8 @@ static const float kGemGrazeLeast = 0.25f;
 static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
 // Water over a bed that sends back less light than the water itself does where it is deep shows its own light in place of it: from
 // kDeepFrom units under the surface on, whole at kDeepWhole. The rock under a shore is painted black toward its lower end and ends there:
-// it stood in the Star Festival's moat as a black polygon. A lit bed is brighter than the deep and stays as clear at any depth.
+// it stood in the Star Festival's moat as a black polygon. A lit bed is brighter than the deep and stays as clear at any depth. A ball of water
+// has no such shore: what lies in it is its core, seen by its way alone (rt_sea.hlsli water_ball). By this rule Bonefin's was gone.
 static const float kDeepFrom = 100.0f, kDeepWhole = 900.0f;
 float3 deep_over(float3 through, float3 endless, float down) {
     const float3 weight = float3(0.2126f, 0.7152f, 0.0722f);
@@ -507,6 +509,9 @@ float3 thin_water_tint(WaterMedium m, float way) {
 // the last hand's breadth at a shore keep their colour (by the square of the way).
 static const float kBedLeanMost = 0.55f;
 static const float kBedLeanWay = 135.0f;
+// A ball of water has no shallows: what lies in it is seen by a way of metres everywhere, and keeps its own colour near by (this part of that way).
+// By the shore's rule Good Egg's sand was mint.
+static const float kBallLean = 0.2f;
 static const float kMoverLean = 0.3f;  // what moves keeps its own colours: this share of it
 float3 water_leaned(float3 seen, float way, bool still, bool moving) {
     const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), body = rt_water_body();
@@ -570,9 +575,12 @@ float3 fall_sheet(float3 seen, float sheet, float3 light, float4 own) {
 // inside and the open air outside: by the open sky's on both, the sheet seen from behind a fall was lit as the open
 // air, a flat grey wall), its far side's light passed through by kFallBackShare, the sun on its face and through it
 // (kFoamThroughShare), and the lamps. `froth`: the light on its white water, a dense froth that scatters what reaches it
-// from every side: half the sun at the least, the whole where it faces the sun, the two sides' mean sky: never more than
-// a white thing there takes (both sides' light whole, froth was brighter than any white thing).
+// from every side: half the sun at the least, the whole where it faces the sun, the brighter side's sky: never more than a
+// white thing there takes (both sides' light whole, froth was brighter than any white thing; by their mean the Observatory's was duller than its stone).
 static const float kFallBackShare = 0.5f;
+// In a thing's shadow the sun still comes to white water by kFrothRoundShade, from the lit water and air about it, where the place is open to the
+// sky (none in a cave). By its sky alone the Observatory's shaded fall was as dull as its clear water: no streak showed.
+static const float kFrothRoundShade = 0.5f;
 float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 froth) {
 #if RT_TRANSMIT_REFERENCE
     const float3 front = rt_sky_about(n), back = rt_sky_about(-n);
@@ -580,7 +588,9 @@ float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 
     const float3 front = rt_sharc_find_smooth(at, n, rt_sky_about(n)), back = rt_sharc_find_smooth(at, -n, rt_sky_about(-n));
 #endif
     const float facing = dot(n, rt_sun_about(n));
-    froth = sun_lit * (0.5f + 0.5f * max(facing, 0.0f)) + 0.5f * (max(front, 0.0f) + max(back, 0.0f)) + lamps;
+    const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), sky = max(max(front, back), 0.0f);
+    const float3 round_ = max(g_sun_light.rgb, 0.0f) * (kFrothRoundShade * saturate(dot(sky, weight) / max(dot(max(g_sky_light.rgb, 0.0f), weight), 1e-4f)));
+    froth = max(sun_lit, round_) * (0.5f + 0.5f * max(facing, 0.0f)) + sky + lamps;
     return sun_lit * (max(facing, 0.0f) + kFoamThroughShare * max(-facing, 0.0f)) + max(front, 0.0f) + kFallBackShare * max(back, 0.0f) + lamps;
 }
 static const float kFallFootShare = 0.25f, kFallFootFade = 2.0f;  // a fall's foot (transmit_pixel): its share of the drop, its sheets
@@ -597,21 +607,33 @@ static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // That light comes in from above all along the way, not through the face looked through: by the stage's up, as
 // rt_water_scattered takes it. By the face's own normal a ring's side wall and its far rim, seen along the water, had
 // the sky's light alone and drew a nearly black band. The face's own shadow counts as far as the face lies level.
+// A low sun, or one that stands beside a ball of water, still lights a body of water by kSunInWaterLeast of it: what goes in through a wave's face.
+static const float kSunInWaterLeast = 0.5f;
+static const float kSunRoundShade = 0.35f;  // what of it wanders in under a thing's shadow from the lit water about it
 static const float kWaterSideFrom = 0.3f, kWaterSideLevel = 0.8f;  // a face's height (n.up): a side wall, level water
-float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) {
+float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v, float sunlit) {
     const float3 toward = water_sun_toward(n, m.ior);
-    const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;  // the key's light where no sun is traced (sun_v 1)
+    const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v * sunlit;  // the key's light where no sun is traced (sun_v 1)
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
     const float level = dot(g_up.xyz, g_up.xyz) > 0.25f ? smoothstep(kWaterSideFrom, kWaterSideLevel, dot(n, normalize(g_up.xyz))) : 1.0f;
-    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), sun_v, level) * rt_sun_into_water();
+    // How much light wanders in it, not its colour: the water gives that light its own (rt_water_body). A warm sun's turned the cyan to a dull green.
+    const float3 about = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(kSunRoundShade, 1.0f, sun_v), level) * (sunlit * max(rt_sun_into_water(), kSunInWaterLeast));
+    const float3 diffuse = dot(about, float3(0.2126f, 0.7152f, 0.0722f)).xxx;
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
 }
 // How much more of the sun a wave's face takes in than its body's still water (kWaveSunlit), whose shape is `shape` where no ring takes it.
+// The light that goes round inside a body comes in from above (water_glow): on the side of a ball or a ring of water a wave turned up takes in
+// more of it by as much as its cosine to the stage's up is more than the still face's (kWaveSideLeast at the least), kWaveSide of that: such a
+// side mirrors a dark sky and shows nothing else of its waves. By the sun alone a ball of water it stands straight over, or every way about,
+// sent the same light back from every wave. Level water has no such side.
+static const float kWaveSide = 4.5f, kWaveSideLeast = 0.5f;
 float wave_sunlit(uint at, float3 place, float3 n, float3 shape) {
     const uint ring = rt_item_ring(at);
     const float3 still = ring != 0u ? rt_ring_normal(ring, place) : shape, sun = rt_sun_about(still);
-    return clamp(1.0f + kWaveSunlit * dot(n - still, sun), 0.5f, 1.6f);
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : still;
+    const float level = dot(up, still);
+    return clamp(1.0f + dot(n - still, kWaveSunlit * sun + (up - still * level) * (kWaveSide / max(level, kWaveSideLeast))), 0.5f, 1.6f);
 }
 // What a fall's water sends toward the eye at a point, its share `white` white water (lit as froth), the rest clear
 // water: its surface's Fresnel share `mirror` goes to the mirror rt_clear.hlsl lays over it (that share's light is the
@@ -756,6 +778,7 @@ static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 // stage lays on a white thing, half as much again through a facet that looks down and half as little through one that looks up: the light
 // comes in from above and leaves the stone below, so its upper facets are clear and its lower ones hold its hue.
 static const float kGemShine = 1.2f;
+static const float kGemClearMost = 0.3f;  // the most body of a clear stone (rt_records.h kRtGemClear); a dyed one has more
 // Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
 // every facet of one side was as bright as the next, and a crystal in a dark place stood as one even block (Star Festival's).
 float gem_shine(float3 n, float3 out_) {
@@ -1092,6 +1115,11 @@ void transmit_pixel(uint3 id, bool lone) {
         const bool look_back = mirror_share > 0.0f && (cut.trace_reflection || !cut.trace_refraction);
         under = (look_out || !window ? float3(0.0f, 0.0f, 0.0f) : (1.0f - mirror_share) * window_pre) +
                 (look_back ? float3(0.0f, 0.0f, 0.0f) : mirror_share * mirror_pre);
+        // The sun and the open sky by every wave that is drawn, not by the window's calm face: many small lights that run with the waves, where the
+        // window's face drew one soft patch, and a sky bent wave by wave (it has no outline a wave could tear).
+        float sun_hidden;
+        const float3 sun_face = water_under_face(int2(id.xy), at, u.at, eye_dir, kUnderSunTurn, sun_hidden);
+        const float3 sky_bent = refract(eye_dir, sun_face, water_ior);
         const uint looks = (look_out ? 1u : 0u) + (look_back ? 1u : 0u);
         [loop] for (uint w = 0u; w < looks; ++w) {
             const bool out_ = look_out && w == 0u;
@@ -1103,15 +1131,16 @@ void transmit_pixel(uint3 id, bool lone) {
             g_water_left = 0xFFFFFFFFu;
             g_look_under = false;
             const float share = out_ ? 1.0f - mirror_share : mirror_share;
-            const float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
+            float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
+#if !RT_TRANSMIT_REFERENCE
+            if (out_ && !k.l.hit && dot(sky_bent, sky_bent) > 0.0f) {
+                met = k.l.added + k.l.tint * rt_sky_picture(sky_bent);
+            }
+#endif
             // What the underside mirrors is seen through its own way of water (rt_eye_medium), the deep past a swimmer's sight.
             const float sight = rt_under_sight(k.met ? k.far_ : 1e30f);
             under += share * (out_ ? met : met * sight + rt_under_far(under_sun.xxx, mirror_dir) * rt_under_sent(sight, mirror_dir));
         }
-        // The sun by every wave that is drawn, not by the window's calm face: many small lights that run with the waves, where the window's face
-        // drew one soft patch.
-        float sun_hidden;
-        const float3 sun_face = water_under_face(int2(id.xy), at, u.at, eye_dir, kUnderSunTurn, sun_hidden);
         // About the sun the water and the sky glow (kUnderGlowWide: how far a wave's slope still finds it): by it every wave is seen from below.
         under += (under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden) + kUnderGlow * under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden + kUnderGlowWide)) *
                  (g_sun_light.rgb * under_sun);
@@ -1329,6 +1358,7 @@ void transmit_pixel(uint3 id, bool lone) {
         float inside = 0.0f;    // a body: the way inside
         float chord = 0.0f;     // a body: its first chord inside (a crystal's colour over it where the record gives no thickness)
         bool trapped = false;   // a body: its last turn inside was total internal reflection (no way out was left)
+        float before = 1.0f;    // a crystal: the share of its way that lies before the thing it holds, kGemBefore where the look met one
         // A crystal: its placement's hue, the vertex colour of the first face met inside (the Star Bit boxes' emerald in
         // Gusty Garden, teal in Melty Molten), at its brightest channel whole: a grey vertex colour (a cage's) is white.
         float3 placement = float3(1.0f, 1.0f, 1.0f);
@@ -1639,6 +1669,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (kMeetsGlass && way_kind == kWayBody && solid) {
                     inside += k.far_;
+                    before = gem_inside ? kGemBefore : 1.0f;
                 } else if (kMeetsGlass && way_kind == kWayBody && first && !gem_sheet) {
                     // No face to leave by (an open mesh walked as a solid): one wall's way at its thickness and the
                     // slant, never none (a way of 0 gave the stone none of its own light).
@@ -1886,16 +1917,17 @@ void transmit_pixel(uint3 id, bool lone) {
             // colour this way traces, and laid at a share over the traced way it took the game's tint twice and wrote a
             // repeating ripple grid over Beach Bowl's shallows (100007).
             const WaterMedium medium = water_medium();
-            const float3 sunlit = sun_v * wave_sunlit(at, s.at, n, shape_eye);
-            const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
+            const float sunlit = wave_sunlit(at, s.at, n, shape_eye);
+            const float3 endless = water_glow(medium, dir, n, 1.0e30f, sun_v, sunlit);
             const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
-            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, way, still, straight);
-            float3 own = water_glow(medium, dir, n, way, sunlit);
+            const bool ball = !rt_eye_under() && water_ball(rt_item_ring(at));
+            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, ball ? kBallLean * way : way, still, straight);
+            float3 own = water_glow(medium, dir, n, way, sun_v, sunlit);
             if (still) {
                 own = max(own, kPoolOwn * endless) * lerp(1.0f, net_whole, kPoolNet);
             }
             float3 through = leaned * water_through(medium, way) * thin + own;
-            if (bed && !rt_eye_under()) {
+            if (bed && !rt_eye_under() && !ball) {
                 through = deep_over(through, endless, bed_down);
             }
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
@@ -1963,12 +1995,15 @@ void transmit_pixel(uint3 id, bool lone) {
             // A slab's is clear to its far wall, tinted by the way alone: its milky light lies in its facets (rt_clear.hlsl).
             const bool ice_own = ice && gem_body < kIcePainted;
             // A cut stone's way counts once over, long or short: one tint for every crystal, whatever its size.
-            const float way = crystal ? body_thick : inside;
+            const float way = crystal ? body_thick * (trapped ? kGemTurned : before) : inside;
             const float3 placed_cast = colour * saturate(placement);
             const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
             // A stone of no hue is clear and sends back nothing: the grey shell of a fading Star Bit hid the blue one inside it.
             const bool hueless = crystal && cast_high - cast_low < 0.05f * cast_high;
-            const float scatter_w = ice_own || hueless ? 0.0f : (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
+            // A clear stone's own light stands at its rims, where the look runs longest in it: even over a whole face it was a veil
+            // (Gateway's bell, whose star and tubes stand beside the glass).
+            const float rim = crystal && gem_body < kGemClearMost ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
+            const float scatter_w = ice_own || hueless ? 0.0f : rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
             const float3 cast = crystal ? gem_hue(placed_cast) : colour;
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /

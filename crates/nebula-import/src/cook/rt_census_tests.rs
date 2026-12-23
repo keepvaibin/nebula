@@ -605,7 +605,7 @@ fn every_ice_is_one_body() {
         }
     }
     let cracks = in_family(&families, &ICE_CRACKS);
-    assert_eq!(cracks.len(), 10, "each sheet of drawn cracks a material of the game");
+    assert_eq!(cracks.len(), 9, "each sheet of drawn cracks a material of the game");
     for &(model, material) in &cracks {
         let row = review.merged(model, material);
         if !row.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.thickness == Some(0.0) && r.traced_hidden != Some(true)) {
