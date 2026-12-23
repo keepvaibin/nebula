@@ -212,7 +212,7 @@ signature	only	substance	set	state	reason	seen on
 0dfc565452f99d90		petal		verified		fluffleaf/LeefMat
 0e0552d9e7924f65		painted-metal		verified		kameckshiplv1/lambert34_v
 0e07ad944cf05c3d		grass	through=0,0,0	verified		planetdisk/PlanetDisk_lambert2 +3
-0e0af8096a7e7d5c		wood		verified		koopastatue/StatueBaseMat_v +2
+0e0af8096a7e7d5c		wood	tint=0.15,0.16,0.22	verified	the foot of the stone Bowser is dark grey-brown in the game; its art alone is orange beside a Star Bit's light	koopastatue/StatueBaseMat_v +2
 0e1a8094d01c6b51		painted-metal		verified		cannonfortressplanet/FrameEnd_v
 0e1b330d2a801f66		sand		verified		sunakazekun/lambert2_v +2
 0e59c04c35c5795f		paper		verified		choconveyorplaneta/cup_v +1
@@ -384,6 +384,7 @@ signature	only	substance	set	state	reason	seen on
 19d014eb07ce2a32		grass	through=0,0,0	verified		diskflowerplanet/GrassBorderMat_v +1
 19d3edb028b182c1		rock		verified		gravestonealow/Akaiwa_v
 19ed95786d99eb28		snow		verified		icewaterupdownplanet/Snow01_v +1
+19ed95786d99eb28	icewaterupdownplanet/Snow01_v	snow	under=0.0908,0.0597,0.005	verified	the snow in Freezeflame's cave is white in the game: a blue register alone cooked it violet	icewaterupdownplanet/Snow01_v
 19ee6a6c642eb8da		brick		verified		teresamansionplanetc/naka_00_v
 19ef8e7c90668ccc		wood		verified		astrodomeentranceobservatory/insidewood_v
 19ef8e7c90668ccc	astrodomeentranceobservatory/insidewood_v	wood		verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -1063,7 +1064,7 @@ signature	only	substance	set	state	reason	seen on
 4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icemountainplanet/marb02L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	rock	tint=0.55,0.32,0.2 art=warp	verified	the cave's three brown stone posts, cracked: brown where their painted highlight is dark, facing the viewer, as the game shows them; without it pale green-grey
-4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock	art=warp	verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice
+4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock	tint=0.6,0.46,0.36 art=warp	verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice; the cave in Freezeflame is grey stone in the game, its corner colours alone cooked it blue
 4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 tint=0.8,0.87,1 art=warp	verified	the game shows blue-grey mottled stone with joints; a polished pale wall, drawn opaque: marble under a satin coat, no clear ice; turned about its mean (warp:-2) it went past white and lost its joints
 4bb5e2601da1965c	yoshiheadplanet/Rock_v	rock	art=warp	verified	C-05: one side is painted darker than the four stops a gain may lift
 4bf8a96ee3213f80		skin-smooth		verified		fishc/body_v
@@ -1335,7 +1336,7 @@ signature	only	substance	set	state	reason	seen on
 5dc784169319dd99		sand		verified		pukupukugambolplanetlow/sand_v
 5df967da170594fe		grass	through=0,0,0	verified		lavamazecubeplanetlow/TurfMat_v
 5dffa21aec2ed5cd		painted-metal		verified		teardropplanet/kinoko_naka_v
-5e05bcd377fbec82		brick		verified		koopastatue/StatueStone_v +2
+5e05bcd377fbec82		brick	tint=0.2,0.2,0.24	verified	the stone Bowser is dark grey in the game; its art alone is cream	koopastatue/StatueStone_v +2
 5e061a03ddd8600d		eye		verified		trickrabbit/TrickRabbitEye_m_v +1
 5e2bcd89fdac1b94		steel		verified		biribiribegomanspikepistona/MetalMat_v +15
 5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	the Dreadnought's saucer: the dark mirroring steel of Battlerock's saucers, its painted plates and rivets kept
@@ -3655,7 +3656,7 @@ f6b52337f205ddf8		brick		verified		koopavs1partsbattlestage/stone03_v +3
 f6b908a3ce7bb10d		star	emission=400	verified		powerupinvincible/Muteki_v
 f6bcb9fccf0e42ea		ice		verified		karikariice/OmoteMat_v(2)
 f6c9bbe391d5a075		rock		verified		deathsandlandpartsa/Strata_v +6
-f6de927c93a53aca		brass		verified		peachcastlegardenplanet/aa_Gaito_v +1
+f6de927c93a53aca		paint-matte		verified	the lamp posts are painted red-brown in the game, no bare brass	peachcastlegardenplanet/aa_Gaito_v +1
 f70109331523560c		lacquer		verified	a window with nothing modelled behind it, drawn opaque: a clear coat, no glass	lavabegomanplanet/WindowMat +3
 f71e988212771962		painted-metal	coat=0 rough=0.7	verified		koopajrkillershipa/KoopaShipB_0508:lambert2_v +6
 f729495029c3e196		rock		verified		ghostshipcaveplanet/Wall01_v
