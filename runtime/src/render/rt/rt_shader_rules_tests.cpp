@@ -2669,11 +2669,12 @@ bool a_miss_in_water_is_deep_water() {
         return through + (endless - through) * a * a * (3.0 - 2.0 * a) * std::clamp(1.0 - through / endless, 0.0, 1.0);
     };
     const auto no_border = [&](const std::string& text) {
-        return holds(text, "if (bed && !rt_eye_under() && !water_ball(rt_item_ring(at))) {\n                through = deep_over(through, endless, bed_down);") && deep_over(text, 0.004, 0.2, 1000.0) > 0.19 && deep_over(text, 0.004, 0.2, 60.0) < 0.005 &&
+        return holds(text, "const bool ball = !rt_eye_under() && water_ball(rt_item_ring(at));") &&
+               holds(text, "if (bed && !rt_eye_under() && !ball) {\n                through = deep_over(through, endless, bed_down);") && deep_over(text, 0.004, 0.2, 1000.0) > 0.19 && deep_over(text, 0.004, 0.2, 60.0) < 0.005 &&
                deep_over(text, 0.35, 0.2, 3400.0) == 0.35;
     };
     const std::string alone = planted("through = deep_over(through, endless, bed_down);", ""), far_down = planted("kDeepWhole = 900.0f", "kDeepWhole = 4000.0f");
-    const std::string core_gone = planted(" && !water_ball(rt_item_ring(at))) {\n                through", ") {\n                through");
+    const std::string core_gone = planted(" && !ball) {\n                through", ") {\n                through");
     const std::string left = planted("                deep = true;\n", "                deep = own_met;\n"), through = planted("deep || (turned_back && open_end) ? 1.0f :", "deep ? 1.0f :");
     // Seen from under water the open sky is bent by every wave that is drawn, what stands before it by the calm face. Planted: the sky by the calm face too,
     // and the surface from below was a blurred pane with no wave in it.
