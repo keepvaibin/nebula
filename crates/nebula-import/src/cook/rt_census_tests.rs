@@ -259,6 +259,16 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
+/// The Dark Matter Plant's arrow walls are brick that no light leaves: as signs glowing at 45 they were flat sheets.
+#[test]
+fn the_arrow_walls_are_brick() {
+    let table = include_str!("../../data/materials.tsv");
+    for signature in ["f0c4ff47441f5106", "851debca4d768d66", "cc06ae809cec26d9", "bfbd5d97870b4ad2", "d27eb67603f6c573"] {
+        let row = table.lines().find(|l| l.starts_with(signature)).unwrap_or_else(|| panic!("{signature}: no row"));
+        assert_eq!(row.split('\t').collect::<Vec<_>>()[2..4], ["brick", ""], "{row}");
+    }
+}
+
 /// Marble planet's frame has no picture but a gold reflection: taken as its art it was a black metal. Its gold is by the
 /// paint on its corners.
 #[test]
@@ -278,6 +288,7 @@ fn the_gratings_keep_their_paint_and_the_thorns_are_dull() {
     let row = |model, material| review.merged(model, material).unwrap_or_else(|| panic!("{model} {material}: no row"));
     assert_eq!(row("darkhopperrotatestepa", "Color01_v").colour, Some([1.0; 3]), "pink, purple, grey and brown, not olive");
     assert_eq!(row("spacemine", "Body_Mat").colour, Some([1.0; 3]), "green, grey and cream, not dark olive");
+    assert_eq!(row("icemountainplanet", "Hyouga03_v").colour, None, "Freezeflame's tower: its own art, not a dark hand colour");
     assert!(row("flexiblesandplanet", "TogeMat_v").roughness.is_some_and(|r| r >= 0.4), "polished, they mirrored black space");
 }
 
@@ -540,7 +551,7 @@ fn every_ice_floor_is_one_clear_ice() {
     faults.extend(more);
     for &(model, material) in &stones {
         let row = review.merged(model, material);
-        let grey = row.as_ref().and_then(|r| r.colour).is_some_and(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
+        let grey = row.as_ref().and_then(|r| r.colour).is_none_or(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
         if !grey || !row.as_ref().is_some_and(|r| !r.keep_program && r.thickness.is_none() && r.body.is_none()) {
             faults.push(format!("stone {model} {material}: not a stone's own grey, or a program or a clear thing's cells"));
         }
