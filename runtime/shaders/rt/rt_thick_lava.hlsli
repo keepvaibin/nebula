@@ -9,8 +9,9 @@
 
 #include "rt_thick.hlsli"
 
-// The light a texel of 1 stands for, over the light the surface's row sets (lava_picture.rs LIGHT_MOST).
-static const float kLavaLightMost = 1.0f;
+// The light a texel of 1 stands for, over the stage's white (lava_picture.rs SHOWN): a lava is as bright as the game draws it
+// in every stage, however dark the stage is. What it gives to other things is bounded apart (rt_shade.hlsli rt_sea_given).
+static const float kLavaShown = 3.0f;
 // Fresh basalt, its glassy skin whole, and the melt where it lies open: a liquid's own even face. Albedos linear; the melt's
 // is nearly none, or the sun lays a pale veil over the red with a hard edge where a shadow begins.
 static const float3 kLavaCrustColour = float3(0.028f, 0.021f, 0.018f);
@@ -43,8 +44,7 @@ struct LavaLook {
 inline LavaLook lava_look(ThickLook l, float3 light, float3 given) {
     LavaLook s;
     const float3 kept = max(light, float3(1e-6f, 1e-6f, 1e-6f));
-    // The row says how much light, the picture its colour.
-    s.emission = given / kept * (kLavaLightMost * dot(light, float3(0.2126f, 0.7152f, 0.0722f)));
+    s.emission = given / kept * kLavaShown;
     const float open = lava_open(l.height);
     s.colour = lerp(kLavaCrustColour, kLavaMeltColour, open);
     const float own = lerp(kLavaCrustRough, kLavaMeltRough, saturate(2.0f * open));  // dull on the plates alone

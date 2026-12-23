@@ -213,8 +213,9 @@ void the_melt_gives_the_light() {
     const LavaLook melt = lava_look(l, row, row * texel);
     l.height = 0.95f;
     const LavaLook plate = lava_look(l, row, row * texel);
-    const float want = light_of(texel) * kLavaLightMost * light_of(row);
-    expect(near(light_of(melt.emission) / want, 1.0f, 1e-4f), "the light is the row's times the picture's");
+    const float want = light_of(texel) * kLavaShown;
+    expect(near(light_of(melt.emission) / want, 1.0f, 1e-4f) && near(light_of(lava_look(l, row * 1.6f, row * 1.6f * texel).emission) / want, 1.0f, 1e-4f),
+           "the light is the picture's, in a dark stage as in a bright one");
     expect(near(melt.emission / melt.emission.x, texel / texel.x, 1e-4f), "in the picture's colour, the row's laid over it no second time");
     expect(!near(row * texel / (row.x * texel.x), texel / texel.x, 1e-2f), "a light with the row's colour in it twice is refused");
     expect(light_of(plate.colour) > light_of(melt.colour) && plate.rough > melt.rough + 0.2f, "crust is dull rock, melt smooth");

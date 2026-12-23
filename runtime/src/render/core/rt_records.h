@@ -155,6 +155,11 @@ private:
 // keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
 std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
 
+// Whether a record is a lava's: its height word names no map and a kind from kThickLava up (rt_thick.hlsli, rt_thick_lava.hlsli).
+[[nodiscard]] constexpr bool rt_record_is_lava(const pbr::SurfaceRecord& record) noexcept {
+    return (record.words[15] & 0xFFFFu) == pbr::kNoHeight && (record.words[15] >> 16u & 15u) >= 8u;
+}
+
 // Item word 12 (RtLook::colour) of a clear gem (look class glass, index 1.7 up: `index` is item word 15) whose row gives
 // no colour of its own, only a plain grey way through, and whose record is all colour and no map: the hue the game gives
 // this draw, the record's gain, at its brightest channel whole. A Star Bit's colour is set at run time and stands in its
