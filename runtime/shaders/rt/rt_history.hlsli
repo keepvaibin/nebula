@@ -108,6 +108,12 @@ static const float kRtGrainStrays = 2.0f, kRtGrainLight = 0.004f, kRtGrainDark =
 float rt_noise_most(float3 grain, float light) {
     return kRtGrainStrays * rt_stray(grain, 0.0f) + kRtGrainLight * light + kRtGrainDark;
 }
+// The grain where hardly a neighbour is the pixel's own surface (`count` of the nine, itself among them): a finger, a strap, a leaf a pixel wide.
+// One pixel has no spread, so its rays' noise was taken for a light that changes: four frames held, no blur, and single dark pixels stood on
+// Mario's gloves. What it strays by from its own memory (`strayed`, perceived) says it instead.
+float3 rt_grain_alone(float3 grain, float3 strayed, float count) {
+    return max(grain, max(strayed, strayed * -1.0f) * saturate((4.0f - count) / 3.0f));
+}
 // How many frames the noise asks for: so many that what is left of it is kRtGrainLight of the light, for noise falls as their root. A light without
 // any is shown as it comes: thirty frames of it are no smoother, only later.
 static const float kRtAskedLeast = 1.5f, kRtAskedDark = 3e-4f;
