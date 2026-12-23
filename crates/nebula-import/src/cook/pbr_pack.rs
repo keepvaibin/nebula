@@ -963,7 +963,9 @@ const WHITE_CD: f32 = 100.0;
 /// The surfaces that are a light of their own behind a shell (data/rt_face.tsv: an assembly block's cores).
 const FACE_TABLE: &str = include_str!("../../data/rt_face.tsv");
 
-/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives.
+/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives: white here, for
+/// the tracer takes the light of a record with no emission map times its art (surface_record.hlsli pbr_light_is_art). Times
+/// the gain here as well, an assembly block's core was its colour twice over: a dark blue square behind the glass.
 fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
     let one = format!("{model}/{}", material.to_ascii_lowercase());
     let share = FACE_TABLE.lines().filter(|line| !line.starts_with('#')).find_map(|line| {
@@ -971,7 +973,7 @@ fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
         (key == one).then(|| share.trim().parse::<f32>().ok()).flatten()
     });
     if let Some(share) = share {
-        s.emission = s.art.gain.map(|v| v * WHITE_CD * share);
+        s.emission = [WHITE_CD * share; 3];
     }
 }
 
@@ -1751,7 +1753,7 @@ mod tests {
         for model in ["assemblyblockpartsa", "assemblyblockpartse", "assemblyblockpartstimera"] {
             for material in ["coreA_v", "coreE_v"] {
                 let e = core(model, material);
-                assert!(e[0] == 0.0 && (e[1] - 104.0).abs() < 0.01 && (e[2] - 65.0).abs() < 0.01, "{model}/{material}: a light inside the glass, {e:?}");
+                assert!(e.iter().all(|&v| (v - 130.0).abs() < 0.01), "{model}/{material}: white, the tracer takes it times the core's art, {e:?}");
             }
         }
         assert_eq!(core("assemblyblockpartsa", "crystal_v"), [0.0; 3], "its shell is glass, not a light");

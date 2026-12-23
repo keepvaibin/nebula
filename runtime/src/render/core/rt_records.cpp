@@ -3,6 +3,7 @@
 #include "render/core/rt_records.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -557,9 +558,47 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
     return (look & 0xFFFFu) | (record.words[3] & 0xFFFFu) << 16u;  // roughness, then metal: the same order in both
 }
 
+namespace {
+
+// A gem (glass of index 1 + `least_index` / 100 up, item word 15) all of whose colour is its record's gain: that gain, where
+// it has a hue.
+std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t index, std::uint32_t least_index, const pbr::SurfaceNumbers& s,
+                                             const pbr::SurfaceRecord& record) {
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < least_index) {
+        return std::nullopt;
+    }
+    if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
+        return std::nullopt;  // its colour is in its map or its vertices: the pixel's own paint gives it
+    }
+    const std::array<float, 3> gain = {std::max(s.gain.x, 0.0f), std::max(s.gain.y, 0.0f), std::max(s.gain.z, 0.0f)};
+    const float high = std::max({gain[0], gain[1], gain[2]}), low = std::min({gain[0], gain[1], gain[2]});
+    if (high < 0.05f || high - low < 0.05f * high) {
+        return std::nullopt;  // no hue of its own: a clear or white gem
+    }
+    return gain;
+}
+
+}  // namespace
+
+bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept {
+    pbr::SurfaceNumbers s = pbr::unpack_surface(record);
+    // 1.55: the gem substance (substances.tsv), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
+    if (s.transport == pbr::Transport::Opaque || !gem_gain(look, index, 55u, s, record)) {
+        return false;
+    }
+    constexpr float kGlint = 40.0f;  // cd/m2, times the stone's colour: the game's Star Bits sparkle
+    s.transport = pbr::Transport::Opaque;
+    s.through = {0.0f, 0.0f, 0.0f};
+    s.depth = 0.0f;
+    s.roughness = 0.08f;
+    s.metalness = 0.0f;
+    s.emission = {kGlint, kGlint, kGlint};
+    record = pbr::pack_surface(s);
+    return true;
+}
+
 std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept {
-    const std::uint32_t ior = index >> 12u & 255u;  // hundredths over 1
-    if ((look & 255u) != kRtmtGlass || ior < 70u) {
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 70u) {
         return colour;
     }
     const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
@@ -567,18 +606,14 @@ std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint3
     if (most - least > 8u || most < 16u || least >= 0xF0u) {
         return colour;  // a row with a colour of its own, or a black or white one (the clear layer takes the pixel's paint)
     }
-    const pbr::SurfaceNumbers s = pbr::unpack_surface(record);
-    if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
-        return colour;  // its colour is in its map or its vertices: the pixel's own paint gives it
+    const std::optional<std::array<float, 3>> gain = gem_gain(look, index, 70u, pbr::unpack_surface(record), record);
+    if (!gain) {
+        return colour;
     }
-    const float gain[3] = {std::max(s.gain.x, 0.0f), std::max(s.gain.y, 0.0f), std::max(s.gain.z, 0.0f)};
-    const float high = std::max({gain[0], gain[1], gain[2]}), low = std::min({gain[0], gain[1], gain[2]});
-    if (high < 0.05f || high - low < 0.05f * high) {
-        return colour;  // no hue of its own: a clear or white gem
-    }
+    const float high = std::max({(*gain)[0], (*gain)[1], (*gain)[2]});
     std::uint32_t worn = colour & 0xFF000000u;
     for (std::uint32_t c = 0u; c < 3u; ++c) {
-        worn |= static_cast<std::uint32_t>(std::lround(255.0f * std::min(gain[c] / high, 1.0f))) << (8u * c);
+        worn |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*gain)[c] / high, 1.0f))) << (8u * c);
     }
     return worn;
 }

@@ -950,6 +950,31 @@ void a_gem_wears_its_records_colour() {
     expect(rt_gem_colour(glass, plain, index, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
 }
 
+// A floating Star Bit is drawn solid: nothing is traced through it, so as glass of no depth it had no colour at all.
+void a_gem_drawn_solid_is_a_stone_of_its_colour() {
+    pbr::SurfaceNumbers s;
+    s.gain = {0.188f, 0.503f, 0.0f};
+    s.transport = pbr::Transport::Solid;
+    s.through = {0.5f, 0.5f, 0.5f};
+    s.ior = 1.55f;  // a Star Bit as cooked: the gem substance, a body 40 units deep
+    s.depth = 40.0f;
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 55u << 12u | 153u;
+    pbr::SurfaceRecord record = pbr::pack_surface(s);
+    const pbr::SurfaceRecord cooked = record;
+    expect(rt_gem_stone(glass, index, record), "a solid gem of a hue is made a stone");
+    const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
+    expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
+           "opaque and polished");
+    expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
+    expect(made.emission.x > 20.0f && made.emission.x < 90.0f, "with a glint of its own, under the old glow's");
+    s.gain = {0.5f, 0.5f, 0.5f};
+    pbr::SurfaceRecord grey = pbr::pack_surface(s);
+    expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");
+    pbr::SurfaceRecord pane = cooked, water = cooked;
+    expect(!rt_gem_stone(glass, 50u << 12u, pane) && !rt_gem_stone(kRtmtWater | 13u << 16u, index, water) && pane == cooked && water == cooked,
+           "a window and water are no gem");
+}
+
 void the_list() {
     pbr::SurfaceNumbers s;
     const pbr::SurfaceRecord one = pbr::pack_surface(s);
@@ -1222,6 +1247,7 @@ int main(int count, char** arguments) {
     a_glow_of_two_colours();
     the_look_of_a_record();
     a_gem_wears_its_records_colour();
+    a_gem_drawn_solid_is_a_stone_of_its_colour();
     the_observatory_pipes();
     the_list();
     if (g_failed == 0) {
