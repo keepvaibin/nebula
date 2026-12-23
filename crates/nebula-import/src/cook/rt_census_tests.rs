@@ -289,6 +289,8 @@ fn freezeflames_slabs_keep_their_tiles() {
         let only = format!("icewaterupdownplanet/{material}");
         let row = table.lines().find(|l| l.split('\t').nth(1) == Some(&only)).unwrap_or_else(|| panic!("{only}: no row"));
         assert!(row.split('\t').nth(3).is_some_and(|set| set.split(' ').any(|v| v == "art=warp")), "{row}");
+        // The cave's posts are brown stone: untinted they stood pale green-grey.
+        assert_eq!(material == "Amarb01L_v", row.split('\t').nth(3).is_some_and(|set| set.contains("tint=0.55,0.32,0.2")), "{row}");
     }
 }
 
