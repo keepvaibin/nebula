@@ -638,12 +638,12 @@ float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, f
     const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }
-// What stands behind a sheet at `at`, `far_` off. Where a river runs over its lip with no bed under it, a look goes under the river into the hollow and,
-// lower, meets the rock: an edge right across the sheet (Beach Bowl). There the river's white water (kFallRiver of `froth`) stands in place of what
-// is `seen`, less the farther the sheet has fallen (`air`) and the nearer the thing met (kFallRiverWay). One place is asked for a whole
-// strand, under the lip and behind it, whether the river lies over it.
-static const float kFallRiver = 0.4f, kFallRiverWay = 300.0f, kFallRiverUnder = 200.0f;
-float3 fall_river(float3 at, float3 look, FallPlace f, float far_, float3 seen, float3 froth, float air) {
+// What stands behind a sheet at `at`. Where a river runs over its lip with no bed under it, a look goes under the river into the hollow
+// and, lower, meets the rock: an edge right across the sheet (Beach Bowl). There the river's white water (kFallRiver of `froth`) stands in
+// place of what is `seen`. It thins out by the way fallen (`air`, kFallRiverThins to kFallRiverGone), so the rock shows through the lower
+// half. One place is asked for a whole strand, under the lip and behind it, whether the river lies over it.
+static const float kFallRiver = 0.4f, kFallRiverThins = 0.6f, kFallRiverGone = 0.9f, kFallRiverWay = 300.0f, kFallRiverUnder = 200.0f;
+float3 fall_river(float3 at, float3 look, FallPlace f, float3 seen, float3 froth, float air) {
     const float3 up = rt_eye_dir(-f.down), out_ = rt_eye_dir(f.out_);
     const float3 from = at + up * (f.at.z - kFallRiverUnder) + out_ * ((dot(out_, look) < 0.0f ? -kFallRiverWay : kFallRiverWay) - f.at.y);
     uint item, triangle_;
@@ -651,7 +651,7 @@ float3 fall_river(float3 at, float3 look, FallPlace f, float far_, float3 seen, 
     float rise;
     [branch] if (f.drop > 0.0f && rt_closest(from, up, 2.0f * kFallRiverUnder, kMaskSeen | kMaskBlended, item, triangle_, where_, rise) &&
                  abs(rt_clear_ior(g_at.x + item * kItemBytes) - kRtWaterIor) < 0.015f) {
-        seen = lerp(kFallRiver * froth, seen, air * air * air * exp(-far_ / kFallRiverWay));
+        seen = lerp(kFallRiver * froth, seen, smoothstep(kFallRiverThins, kFallRiverGone, air));
     }
     return seen;
 }
@@ -2102,7 +2102,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true), froth);
             // Its surface's Fresnel share, as rt_clear.hlsl's for the same face (n_eye, the item's index): the mirror's.
             const float mirror = meniscus_fresnel(saturate(-dot(n_eye, look)), ior, 1.0e4f);
-            seen = fall_river(s.at, look, fp, last.far_, seen, froth, fall_w.air);
+            seen = fall_river(s.at, look, fp, seen, froth, fall_w.air);
             t = lerp(seen, fall_water_light(medium, seen, sheet, light, froth, fall_w.white, mirror), fall_w.water);
             foam_passed = 1.0f - fall_foot;
             fall_sum += t;
