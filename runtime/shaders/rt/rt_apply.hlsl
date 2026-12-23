@@ -240,16 +240,16 @@ static const float kRodDense = 3.0f;                     // how dense over a way
 static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
 static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
-// Whether a rod's skin is seen, `at` a point of its middle line: nothing drawn there stands before it.
+// Whether a rod's skin is seen, `at` a point of its middle line: nothing drawn there stands before it. Out of the picture it counts as seen.
 bool rod_seen(float3 at, float r) {
     if (!(at.z < -1.0f)) {
-        return false;
+        return true;
     }
     const int2 there = int2((float2(at.x, at.y) / -at.z - g_ray.yw) / g_ray.xz);
     uint width, height;
     g_factor.GetDimensions(width, height);
     if (any(there < 0) || there.x >= int(width) || there.y >= int(height)) {
-        return false;
+        return true;
     }
     const float3 place = place_at(there);
     return !any(place) || length(place) > length(at) - r;
