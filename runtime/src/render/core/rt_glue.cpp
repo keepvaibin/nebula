@@ -3380,7 +3380,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             // A map of the draw's table at `slot`, kRtNoMap where it binds none or a target. The particles' passes are walked
             // after this point: a new effect's table, or one that came back after its idle frames, has no pairs before that,
             // and its particles were mirrored as plain white squares. So it is walked here (rt_draw_maps.h).
-            const core::TextureTable& maps = core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);
+            const core::TextureTable& maps = core::rt_walked_table(registries_, item.textures, walk_table);
             const auto map_at = [&](std::uint32_t slot) { return core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap); };
             const std::uint32_t map = map_at((flags & 8u) != 0u ? 1u : 0u);
             const std::uint32_t mask = (flags & 2u) != 0u ? map_at(3u) : kRtNoMap;
@@ -4524,8 +4524,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // Junk's crystals and bubbles read no colour map and no painted reflection (the census: entry 0 past the draw's
             // list), its crystal a black-striped cylinder. And a solid, a cutout or a code-drawn part the raster culls, fades
             // out or draws after the tracer's point lost its map and its surface record in the same way.
-            const bool clear_layer = blended || water_body || (drawn_material.look.look & 255u) == kRtClassGlass;
-            (void)core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer, [this](std::uint32_t table) {
+            (void)core::rt_walked_table(registries_, item.textures, [this](std::uint32_t table) {
                 gpu::Address lists = 0u;
                 std::uint32_t list_first = 0u, list_targets = 0u;
                 walk_tables(table, lists, list_first, list_targets);
