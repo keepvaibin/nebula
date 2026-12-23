@@ -2132,6 +2132,10 @@ const FILED_WITH_THE_FLUIDS: [(&str, &str); 33] = [
     ("waterroadcaveplanetlow", "WaterRoadCaveStepA:PhantomCaveStepA_00_v"),
 ];
 
+/// Gilded paint that is lit a little by itself, so its row is a panel's: the Observatory pad's rim (row 4) lies in the terrace's
+/// shade, where only red-brown light comes, and neither bare gold nor paint alone was gold there.
+const GILDED_AND_LIT: [(&str, &str); 2] = [("astrorotatestepa", "gold_v(2)"), ("astrorotatestepb", "gold_v(2)")];
+
 /// Row 489: the census's families were given by names, so a model called ice had its rocks and its wood filed as ice,
 /// and the guards judged them as ice. A surface materials.tsv names (by its `only`, or first in its `seen on`) is filed
 /// under a family that can be made of that substance. The families that are no kind of stuff (character, lamp or glow,
@@ -2164,7 +2168,7 @@ fn a_surface_is_filed_as_what_it_is_made_of() {
         // Paint lies on stone and wood as on metal; painted metal is metal.
         let paint = made == F::Paint && substance != "painted-metal";
         let can = match filed.as_str() {
-            "metal" => matches!(made, F::Metal | F::Paint),
+            "metal" => matches!(made, F::Metal | F::Paint) || made == F::Light && GILDED_AND_LIT.contains(&(model, material)),
             "wood" => made == F::Wood || paint,
             "ice" => matches!(made, F::Ice | F::Glass),
             "snow" => made == F::Snow,
