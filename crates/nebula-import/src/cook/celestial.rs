@@ -792,6 +792,25 @@ mod tests {
         })
     }
 
+    /// A night stage's shaded side stays readable: its moon stands behind what the player first looks at, so the sides
+    /// toward him get the lighting sky alone, and at the open least (0.22 of white) the ship's white porthole read dim grey.
+    #[test]
+    fn a_night_stages_shaded_side_is_readable() {
+        let table = include_str!("../../data/celestial.tsv");
+        let mut seen = 0;
+        for line in table.lines() {
+            let cells: Vec<&str> = line.split('\t').collect();
+            if cells.len() < 11 || cells[1] != "stage" || !cells[10].starts_with("night") {
+                continue;
+            }
+            seen += 1;
+            let white: f32 = cells[7].split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(f32::MAX);
+            let lighting: f32 = cells[9].trim().parse().unwrap_or(0.0);
+            assert!(lighting >= 0.35 * white, "{}: the lighting sky's least is under a third of its white", cells[0]);
+        }
+        assert!(seen >= 3, "the night stages are read: {seen}");
+    }
+
     #[test]
     fn matter_splatters_light_casts_a_shadow_that_reads() {
         let table = include_str!("../../data/celestial.tsv");
