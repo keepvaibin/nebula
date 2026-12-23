@@ -97,6 +97,8 @@ static const float kBedWays = 4.0f, kBedSlack = 30.0f;
 // on past it to the floor is the true view, and one aimed at it laid a second Mario over the bent one. Item word 1
 // (rt_glue.cpp kRtItemDynamic).
 static const uint kItemMoves = 1u << 26u;
+// A look past something that moves starts again this far before what stands behind it, or this far behind it over the open.
+static const float kMoverBack = 2.0f, kMoverPast = 200.0f;
 static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the thickness (was 0.5)
 static const float kSeenReach = 4000000.0f;
 // The path-traced reference's turns inside a body (RTQA-050): total internal reflection followed on, never ended by the
@@ -336,6 +338,14 @@ float water_entry(float mu) {
     return 1.0f - (0.02f + 0.98f * g * g * g * g * g);
 }
 
+// A still pool (rt_sea.hlsli still_pool). Its net is drawn as its waves gather light kPoolFocus units down: over its few metres they gather it
+// nowhere, and the net was an even grain. The light its water sends back is gathered as the floor's is (kPoolNet of it): on a dark floor
+// (Freezeflame's) the net shows in the water alone. Its water sends kPoolOwn of the deep water's own light at least, and what lies in it leans
+// further toward the water's hue the less clear the stage's water is.
+static const float kPoolFocus = 800.0f;  // by no disc: where the sky lights a stage its sun is as wide as the sky, and blurred the net away
+static const float kPoolNet = 1.0f;
+static const float kPoolOwn = 0.35f;
+
 #if !RT_TRANSMIT_REFERENCE
 // A bed under water as the light there meets it (bed_light). Everything that enters the water travels within Snell's
 // cone about the surface's normal (48.6 degrees at 1.333: the whole sky and the sun refracted into it), spread further
@@ -398,13 +408,6 @@ float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, flo
 // The waves' net on a bed the sun does not reach (a cave's floor, a night's pool), by kShadeNet: what light there is comes down
 // through the surface too. Without it Freezeflame's cave water showed no wave at all, over a floor that lay still. None is added where the sun is.
 static const float kShadeNet = 1.0f;
-// A still pool (rt_sea.hlsli still_pool). Its net is drawn as its waves gather light kPoolFocus units down: over its few metres they gather it
-// nowhere, and the net was an even grain. The light its water sends back is gathered as the floor's is (kPoolNet of it): on a dark floor
-// (Freezeflame's) the net shows in the water alone. Its water sends kPoolOwn of the deep water's own light at least, and what lies in it leans
-// further toward the water's hue the less clear the stage's water is.
-static const float kPoolFocus = 800.0f;  // by no disc: where the sky lights a stage its sun is as wide as the sky, and blurred the net away
-static const float kPoolNet = 1.0f;
-static const float kPoolOwn = 0.35f;
 // The bed's sun ray (`toward` its way refracted into the water, not 0): from the bed to the surface above it.
 void bed_sun_way(RtHit h, float3 up, float3 toward, float depth, out float3 from, out float to_surface) {
     to_surface = max(depth, 0.0f) / max(dot(toward, up), 0.05f);
@@ -493,12 +496,13 @@ float3 thin_water_tint(WaterMedium m, float way) {
 // of it, by kBedLeanWay units. The absorption alone takes red, and yellow sand holds little blue: with its red gone Beach Bowl's shallows
 // were beige to steel and Sea Slide's olive, where clear water over pale sand is a light turquoise. A swimmer just under the surface and
 // the last hand's breadth at a shore keep their colour (by the square of the way).
-static const float kBedLeanMost = 0.5f;
-static const float kBedLeanWay = 300.0f;
-float3 water_leaned(float3 seen, float way, bool still) {
+static const float kBedLeanMost = 0.55f;
+static const float kBedLeanWay = 135.0f;
+static const float kMoverLean = 0.3f;  // what moves keeps its own colours: this share of it
+float3 water_leaned(float3 seen, float way, bool still, bool moving) {
     const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), body = rt_water_body();
     const float ways = max(way, 0.0f) / kBedLeanWay;
-    const float most = still ? lerp(1.0f, kBedLeanMost, exp(-2.0f * kThinWaterWay / rt_water_clear())) : kBedLeanMost;
+    const float most = (still ? lerp(1.0f, kBedLeanMost, exp(-2.0f * kThinWaterWay / rt_water_clear())) : kBedLeanMost) * (moving ? kMoverLean : 1.0f);
     return lerp(seen, dot(seen, weight) * body / max(dot(body, weight), 1e-4f), most * rt_water_hue_share() * (1.0f - exp(-ways * ways)));
 }
 // A fall's white water's colour: light scattered among a strand's bubbles crosses some kFallWhitePaths strands of its
@@ -801,6 +805,34 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
         turn = max(turn, least < 2.0f ? least : 0.0f);
     }
     return turn;
+}
+
+// The nearest solid thing of the characters and moving parts (`moving`), or of everything else, on the ray between `least` and `reach`:
+// its way, or -1.
+float water_nearest(float3 from, float3 dir, float least, float reach, bool moving) {
+    if (!(reach > least)) {
+        return -1.0f;
+    }
+    RayDesc ray;
+    ray.Origin = from;
+    ray.Direction = dir;
+    ray.TMin = least;
+    ray.TMax = reach;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskSeen, ray);
+    while (query.Proceed()) {
+        if (((g_items.Load(g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes + 4u) & kItemMoves) != 0u) == moving) {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0f;
+}
+// Water shows Mario, and whatever else moves, where he is (the owner, 12-23): the look at a pixel the game draws him in goes straight on to
+// him, and a bent look that meets him goes on past him to what stands there. By Snell's law a swimmer was thrown to the rim of Good Egg's
+// ball of water, and off the sunken floor he stands on at Beach Bowl, so the player steered a Mario who was not there.
+bool water_shows_mover(float3 place, float3 look, float3 drawn) {
+    const float deep_in = length(drawn) - length(place), slack = max(0.005f * length(drawn), 2.0f);
+    return dot(drawn, drawn) > 0.0f && deep_in > 0.0f && water_nearest(place, look, max(deep_in - slack, 0.0f), deep_in + slack, true) >= 0.0f;
 }
 
 // The still surface's normal at a pixel of water, toward the eye: with none of the waves over it.
@@ -1266,6 +1298,7 @@ void transmit_pixel(uint3 id, bool lone) {
         bool still = false;      // water seen from the air: a still pool's (still_pool)
         float net_whole = 1.0f;  // its waves' net of light on the bed, whole (bed_caustic)
         float shelf_way = 0.0f;  // water past a shelf's edge: the way down from it (shelf_near)
+        bool straight = false;   // water: the look goes straight on, to something that moves (water_shows_mover)
         float3 face = float3(1.0f, 1.0f, 1.0f), factor = face;  // walls: half the body a face, what the walls take
         float3 inner_glint = float3(0.0f, 0.0f, 0.0f);          // walls: the sun off the far wall's inside, seen through
         if (way_kind == kWayWater) {
@@ -1274,7 +1307,8 @@ void transmit_pixel(uint3 id, bool lone) {
             // Snell's law at the surface's own face, its waves and its round shape alike: a ball of water is a strong lens,
             // a bed stands nearer than it is, and the way under it is the bent one (straight on, a low look took its
             // colour over up to 3.9 times the way). The face is without the waves that would tear the bed apart (water_bend_face).
-            dir = refract(look, water_bend_face(int2(id.xy), at, s, look, n, c_ior), 1.0f / c_ior);
+            straight = !rt_eye_under() && water_shows_mover(s.at, look, place_at(int2(id.xy)));
+            dir = straight ? look : refract(look, water_bend_face(int2(id.xy), at, s, look, n, c_ior), 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;
             to_surface = s.skin / max(-dot(dir, n), 1e-4f);
@@ -1441,8 +1475,8 @@ void transmit_pixel(uint3 id, bool lone) {
             float q_reach = look_reach;
             bool q_solid = solid, q_waters = solid && (way_kind == kWayWalls || (kMeetsGlass && way_kind == kWayBody && !crystal));
             float3 bed_at = float3(0.0f, 0.0f, 0.0f);
-            float eye_way = -1.0f, shelf_off = 0.0f;
-            [loop] for (uint turn = 0u; turn < 4u; ++turn) {
+            float eye_way = -1.0f, shelf_off = 0.0f, past_mover = 0.0f;
+            [loop] for (uint turn = 0u; turn < 5u; ++turn) {
                 g_look_under = under_glass && !q_solid;
                 // From over the surface (`above`) a bubble counts past it; what stands nearer the eye's ray met.
                 g_bubble_from = way_kind == kWayWater && q_solid && all(q_from == above) ? s.skin / max(-dot(q_dir, n), 1e-4f) : 0.0f;
@@ -1454,13 +1488,15 @@ void transmit_pixel(uint3 id, bool lone) {
                 g_bubble_seek = false;
                 g_look_under = false;
                 if (stage == 0u) {
-                    k = got;
-                } else if (stage == 4u) {
-                    if (got.met && got.moving) {
-                        k = got;
-                        dir = got.dir;
+                    if (got.moving && way_kind == kWayWater && !straight && !(past_mover > 0.0f)) {
+                        const float still_far = water_nearest(q_from, q_dir, got.far_, q_reach, false);
+                        past_mover = still_far > 0.0f ? max(still_far - kMoverBack, 0.0f) : got.far_ + kMoverPast;
+                        q_from += q_dir * past_mover;
+                        q_reach = max(q_reach - past_mover, 1.0f);
+                        continue;
                     }
-                    break;
+                    k = got;
+                    k.far_ += past_mover;
                 } else if (got.met && !got.moving) {
                     k = got;
                     if (stage == 3u) {
@@ -1480,20 +1516,6 @@ void transmit_pixel(uint3 id, bool lone) {
                             const float floor_way = clamp(eye_way - look_way, edge_way, kFloorFarthest);
                             shelf_way = edge_way + smoothstep(0.0f, kShelfReach, shelf_off) * (floor_way - edge_way);
                         }
-                    }
-                }
-                // A swimmer in a ball of water stands where the game draws him: bent alone, the lens throws him to the
-                // ball's rim and the player loses sight of himself. One look along the eye's ray, taken only for a mover.
-                if (stage == 0u && water_body && first && segment == 0u && !k.moving) {
-                    const float3 drawn = place_at(int2(id.xy));
-                    const float deep_in = length(drawn) - length(s.at);
-                    if (dot(drawn, drawn) > 0.0f && deep_in > s.skin) {
-                        q_from = from;
-                        q_dir = look;
-                        q_reach = deep_in + kBedSlack;
-                        q_waters = false;
-                        stage = 4u;
-                        continue;
                     }
                 }
                 if (!(way_kind == kWayWater && first)) {
@@ -1588,10 +1610,10 @@ void transmit_pixel(uint3 id, bool lone) {
             if (way_kind == kWayWater) {
                 way = own_far + to_surface;
                 const float3 bent = refract(dir, h.ns, c_ior);  // h.ns faces the ray: inside; water to air
-                const bool leaves = dot(bent, bent) > 0.0f;
+                const bool leaves = straight || dot(bent, bent) > 0.0f;
                 const float exit_skin = max(0.003f * length(h.at), 0.5f);
                 from = h.at + (leaves ? -h.ns : h.ns) * exit_skin;
-                dir = leaves ? bent : reflect(dir, h.ns);
+                dir = straight ? look : leaves ? bent : reflect(dir, h.ns);
                 deep_test = true;
                 turned_back = !leaves;
                 phase = kStepLast;
@@ -1817,7 +1839,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 sunlit = sun_v * wave_sunlit(at, s.at, n);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
             const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
-            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, way, still);
+            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, way, still, straight);
             float3 own = water_glow(medium, dir, n, way, sunlit);
             if (still) {
                 own = max(own, kPoolOwn * endless) * lerp(1.0f, net_whole, kPoolNet);
