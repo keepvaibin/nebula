@@ -315,7 +315,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
     const uint4 w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     if ((w0.y & kItemSurface) != 0u && w0.z < kMeshNone && triangle_ != kItemNoTriangle) {
         // The exact hit: where the eye's ray meets the named triangle, and how its coordinates change from pixel to pixel.
-        const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), triangle_);
+        const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), g_items.Load(at + 88u), triangle_);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], c.uv[0], c.uv[1], c.uv[2], ray,
                                               float3(g_ray.x, 0.0f, 0.0f), float3(0.0f, g_ray.z, 0.0f));
         const float3 weight = hit.weight;

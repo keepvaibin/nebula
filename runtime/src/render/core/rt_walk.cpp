@@ -2459,6 +2459,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const float fall[4] = {o.fall_absorb / water::kFallStrandWay, o.fall_scatter / water::kFallStrandWay, in.texture_level, 0.0f};
         std::copy(std::begin(fall), std::end(fall), fc.fall);
     }
+    fc.fall[3] = in.water_falls_phase;
+    std::memcpy(fc.water_falls, in.water_falls, sizeof(fc.water_falls));
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
     // cell's most samples; cleared first where its key (the stage, the anchor) is new.

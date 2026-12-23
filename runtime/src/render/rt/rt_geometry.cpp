@@ -3,6 +3,7 @@
 #include "render/rt/rt_geometry.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace galaxy::render::rt {
 
@@ -267,12 +268,32 @@ void Geometry::want(std::uint64_t key, const TriangleInput& input) {
     retire(entry);
     entry.input = input;
     entry.kind = BuildKind::Static;
+    queue_build(key, entry);
+}
+
+void Geometry::queue_build(std::uint64_t key, Entry& entry) {
     entry.queued = true;
+    entry.released = false;
     queue_.push_back(key);
     ++stats_.waiting;
 }
 
+void Geometry::leave_queue(Entry& entry) noexcept {
+    if (entry.queued) {
+        --(entry.aside ? stats_.refused_waiting : stats_.waiting);
+    }
+    entry.queued = entry.aside = false;
+    entry.refusals = 0u;
+    entry.retry_frame = 0u;
+}
+
 void Geometry::drawn_at(std::uint64_t key, float distance_sq) {
+    // Released past the ceiling while nothing drew it, and drawn now: nobody else asks for it again (a mesh is wanted
+    // once, when it arrives).
+    if (const auto found = entries_.find(key); found != entries_.end() && found->second.released) {
+        queue_build(key, found->second);
+        ++stats_.wanted_again;
+    }
     if (drawn_waiting_.size() < 65536u && distance_sq >= 0.0f) {
         drawn_waiting_.emplace_back(distance_sq, key);
     }
@@ -290,7 +311,7 @@ void Geometry::order_queue() {
     first.reserve(drawn_waiting_.size());
     for (const auto& [distance_sq, key] : drawn_waiting_) {
         const auto found = entries_.find(key);
-        if (found != entries_.end() && found->second.queued && first.emplace(key, true).second) {
+        if (found != entries_.end() && found->second.queued && !found->second.aside && first.emplace(key, true).second) {
             ordered.push_back(key);
         }
     }
@@ -315,8 +336,8 @@ void Geometry::move(std::uint64_t key, const TriangleInput& input, bool rebuild)
     if (fresh || entry.kind != BuildKind::Moving) {
         if (!fresh) {
             // A key that named a mesh standing still: its structure and its place in the queue are that mesh's.
-            stats_.waiting -= entry.queued ? 1u : 0u;
-            entry.queued = false;
+            leave_queue(entry);
+            entry.released = false;
             retire(entry);
         }
         moving_.push_back(key);
@@ -366,7 +387,7 @@ void Geometry::forget(std::uint64_t key) {
     if (found == entries_.end()) {
         return;
     }
-    stats_.waiting -= found->second.queued ? 1u : 0u;
+    leave_queue(found->second);
     retire(found->second);
     if (found->second.kind == BuildKind::Moving) {
         std::erase(moving_, key);
@@ -396,6 +417,8 @@ void Geometry::clear() noexcept {
     micromap_queue_.clear();
     entries_.clear();
     queue_.clear();
+    aside_.clear();
+    refusals_told_ = 0u;
     drawn_waiting_.clear();
     moving_.clear();
     retired_.clear();
@@ -409,25 +432,45 @@ void Geometry::clear() noexcept {
     stats_ = GeometryStats{};
 }
 
+bool Geometry::lacks(const char* what, std::uint64_t bytes) noexcept {
+    lacked_ = what;
+    lacked_bytes_ = bytes;
+    return false;
+}
+
+void Geometry::refuse(std::uint64_t key, Entry& entry) {
+    entry.retry_frame = frame_index_ + std::min(1u << std::min(entry.refusals, 16u), kMostFramesToRetry);
+    ++stats_.refused;
+    if (entry.refusals++ == 0u && refusals_told_ < kMostRefusalsTold) {
+        ++refusals_told_;
+        std::fprintf(stderr, "[rt] frame %llu: mesh %llx (%u triangles) got no structure: %s (%llu bytes); it is tried again, the others are built meanwhile%s\n",
+                     static_cast<unsigned long long>(frame_index_), static_cast<unsigned long long>(key), entry.input.triangles(), lacked_,
+                     static_cast<unsigned long long>(lacked_bytes_), refusals_told_ == kMostRefusalsTold ? " (no more of these lines)" : "");
+    }
+}
+
 // The scratch is taken before a structure: a structure is made only for a build recorded at once, so none is ever named
 // before it is built.
 bool Geometry::build(Entry& entry, bool refit) {
     // A refit keeps the counts, formats and flags its build had, on which alone the sizes depend.
     const BuildSizes sizes = refit ? entry.sizes : backend_.sizes(entry.input, entry.kind);
+    if (!refit && sizes.structure == 0u) {
+        return lacks("the device gave no size for it", 0u);
+    }
     const Range scratch = take_scratch(refit ? sizes.update_scratch : sizes.build_scratch);
     if (!scratch) {
-        return false;
+        return lacks("no memory for its build's scratch", refit ? sizes.update_scratch : sizes.build_scratch);
     }
     if (!refit && (!entry.structure || entry.built_bytes < sizes.structure)) {
         retire(entry);
         const Range range = take_structure(sizes.structure);
         if (!range) {
-            return false;
+            return lacks("no memory for a page of structures", sizes.structure);
         }
         entry.structure = backend_.make_structure(range, false);
         if (!entry.structure) {
             pages_.give_back(range);
-            return false;
+            return lacks("the device did not place it in its page", sizes.structure);
         }
         entry.built_bytes = range.size;
         ++stats_.structures;
@@ -440,11 +483,14 @@ bool Geometry::build(Entry& entry, bool refit) {
     }
     entry.state = State::Built;
     entry.used_frame = frame_index_;
+    entry.refusals = 0u;
+    entry.retry_frame = 0u;
     return true;
 }
 
 // Past the ceiling, the least recently named static structures go, down to seven eighths of it (what retired
-// structures still hold is counted gone). A mesh seen again asks for its structure again (RenderCore::rt_want_form).
+// structures still hold is counted gone). What the mesh is built from stays known: the first draw that asks for it
+// (drawn_at) has it built again.
 void Geometry::keep_under_ceiling() {
     const std::uint64_t budget = backend_.memory_budget();
     ceiling_ = budget != 0u ? std::min(budget / kBudgetShare, kStructureCeiling) : kStructureCeiling;
@@ -452,6 +498,12 @@ void Geometry::keep_under_ceiling() {
     std::uint64_t live = pages_.used_bytes();
     for (const Retired& retired : retired_) {
         live -= std::min(live, retired.structure.range.size);
+    }
+    if (live <= ceiling_) {
+        return;
+    }
+    for (const std::uint64_t key : moving_) {
+        live -= std::min(live, entries_[key].structure.range.size);  // not of those that can go
     }
     if (live <= ceiling_) {
         return;
@@ -468,9 +520,14 @@ void Geometry::keep_under_ceiling() {
         if (live <= goal) {
             break;
         }
-        live -= std::min(live, entries_[key].structure.range.size);
-        forget(key);
-        ++stats_.released;
+        Entry& entry = entries_[key];
+        live -= std::min(live, entry.structure.range.size);
+        retire(entry);
+        entry.released = true;
+        if (stats_.released++ == 0u) {  // told once a start
+            std::fprintf(stderr, "[rt] frame %llu: the structures of standing meshes passed their ceiling of %llu MB: those not drawn lately go, built again when drawn\n",
+                         static_cast<unsigned long long>(frame_index_), static_cast<unsigned long long>(ceiling_ >> 20u));
+        }
     }
 }
 
@@ -503,16 +560,32 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
         }
     }
 
+    // What the device refused and is due again.
+    std::erase_if(aside_, [this](std::uint64_t key) {
+        const auto found = entries_.find(key);
+        if (found == entries_.end() || !found->second.aside) {
+            return true;  // forgotten since, or it moves now
+        }
+        if (found->second.retry_frame > frame_index_) {
+            return false;
+        }
+        found->second.aside = false;
+        --stats_.refused_waiting;
+        ++stats_.waiting;
+        queue_.push_back(key);
+        return true;
+    });
     // What stands still: what the last frame drew first, the nearest first; then the oldest; within the budget (one
     // build at least).
     order_queue();
     std::uint64_t used = 0u;
     bool any = false;
+    std::uint32_t refusals = 0u;
     const bool askable = until == nullptr || queue_.empty() || backend_.sizes_ready();  // else the warming comes again
     while (askable && !queue_.empty()) {
         const std::uint64_t key = queue_.front();
         const auto found = entries_.find(key);
-        if (found == entries_.end() || !found->second.queued) {
+        if (found == entries_.end() || !found->second.queued || found->second.aside) {
             queue_.pop_front();
             continue;
         }
@@ -521,20 +594,28 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
         if (any && (past() || (budget_triangles != 0u && used + triangles > budget_triangles))) {
             break;
         }
-        if (!build(entry, false)) {
-            break;  // no memory now: it stays first in the queue
-        }
         queue_.pop_front();
-        entry.queued = false;
-        --stats_.waiting;
+        if (!build(entry, false)) {
+            refuse(key, entry);
+            entry.aside = true;
+            aside_.push_back(key);
+            --stats_.waiting;
+            ++stats_.refused_waiting;
+            if (++refusals >= kMostRefusals) {
+                break;
+            }
+            continue;
+        }
+        leave_queue(entry);
         to_ask_.push_back(key);
         used += triangles;
         any = true;
         ++stats_.builds;
         stats_.built_triangles += triangles;
     }
-    // Then the micromaps whose input a pass wrote, each with its structure built again over it.
-    while (!micromap_queue_.empty()) {
+    // Then the micromaps whose input a pass wrote, each with its structure built again over it; one refused goes behind
+    // the others until it is due again.
+    for (std::size_t left = micromap_queue_.size(); left != 0u; --left) {
         const std::uint64_t key = micromap_queue_.front();
         const auto found = entries_.find(key);
         if (found == entries_.end() || found->second.omm.buffer == kNoBuffer || found->second.micromap || !found->second.structure ||
@@ -544,13 +625,21 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
         }
         Entry& entry = found->second;
         const std::uint64_t triangles = entry.input.triangles();
-        if (any && (past() || (budget_triangles != 0u && used + triangles > budget_triangles))) {
+        const bool due = entry.retry_frame <= frame_index;
+        if (due && any && (past() || (budget_triangles != 0u && used + triangles > budget_triangles))) {
             break;
         }
-        if (!build_with_micromap(entry)) {
-            break;  // no memory now: it stays first
-        }
         micromap_queue_.pop_front();
+        if (!due || !build_with_micromap(entry)) {
+            micromap_queue_.push_back(key);
+            if (due) {
+                refuse(key, entry);
+                if (++refusals >= kMostRefusals) {
+                    break;
+                }
+            }
+            continue;
+        }
         to_ask_.push_back(key);
         used += triangles;
         any = true;
@@ -656,6 +745,10 @@ void Geometry::refit() {
         }
         entry.moved = false;
         const bool first = !entry.structure;
+        if (first && entry.retry_frame > frame_index_) {
+            ++stats_.moving_waiting;  // refused, not due again yet
+            continue;
+        }
         const bool skin = (key & kSkinKeyBit) != 0u;  // never waits (kSkinKeyBit)
         if (first && !skin && budget_ != 0u && first_built && budget_used_ + entry.input.triangles() > budget_) {
             ++stats_.moving_waiting;
@@ -684,7 +777,8 @@ void Geometry::refit() {
             ++(refit ? stats_.refits : stats_.rebuilds);
             stats_.refit_triangles += entry.input.triangles();
         } else if (first) {
-            ++stats_.moving_waiting;  // no memory now
+            ++stats_.moving_waiting;
+            refuse(key, entry);
         }
     }
     if (budget_ != 0u) {
@@ -703,22 +797,22 @@ void Geometry::refit() {
 bool Geometry::build_with_micromap(Entry& entry) {
     const BuildSizes micromap_sizes = backend_.micromap_sizes(entry.omm);
     if (micromap_sizes.structure == 0u) {
-        return false;  // no size yet (no page or buffer for the query to name): it waits first in the queue
+        return lacks("the device gave no size for its micromap yet", 0u);  // no page or buffer for the query to name
     }
     const Range micromap_range = take_structure(micromap_sizes.structure);
     if (!micromap_range) {
-        return false;
+        return lacks("no memory for its micromap", micromap_sizes.structure);
     }
     Structure micromap = backend_.make_micromap(micromap_range);
     if (!micromap) {
         pages_.give_back(micromap_range);
-        return false;
+        return lacks("the device did not place its micromap in its page", micromap_sizes.structure);
     }
     const Range micromap_scratch = take_scratch(micromap_sizes.build_scratch);
     if (!micromap_scratch) {
         backend_.free_micromap(micromap);
         pages_.give_back(micromap_range);
-        return false;
+        return lacks("no memory for its micromap's scratch", micromap_sizes.build_scratch);
     }
     backend_.build_micromap(entry.omm, micromap, micromap_scratch);
     TriangleInput input = entry.input;
@@ -739,7 +833,7 @@ bool Geometry::build_with_micromap(Entry& entry) {
             pages_.give_back(range);
         }
         retired_.push_back({frame_index_, micromap, true});
-        return false;
+        return lacks("no memory for its structure over its micromap", sizes.structure);
     }
     backend_.build(input, BuildKind::Static, structure, scratch, false);
     built_since_barrier_ = true;
@@ -751,6 +845,8 @@ bool Geometry::build_with_micromap(Entry& entry) {
     entry.state = State::Built;
     entry.used_frame = frame_index_;
     entry.micromap = micromap;
+    entry.refusals = 0u;
+    entry.retry_frame = 0u;
     // The two builds read the input (the micromap's states and descriptors, the structure's micromap indices) and
     // nothing after them (DXR, BuildRaytracingAccelerationStructure: "GPU-side input resources are not referenced
     // after the build has finished executing"); only the micromap itself is read by rays. The buffer goes once no
@@ -807,9 +903,7 @@ bool Geometry::drop_micromap(std::uint64_t key) {
     entry.input.micromap_indices = 0u;
     entry.input.micromap_level = TriangleInput{}.micromap_level;
     if (!entry.queued) {
-        entry.queued = true;
-        queue_.push_back(key);
-        ++stats_.waiting;
+        queue_build(key, entry);
     }
     return true;
 }

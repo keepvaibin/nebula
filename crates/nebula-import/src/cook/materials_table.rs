@@ -304,6 +304,9 @@ pub struct Surface {
     pub pulse: bool,
     /// Bindless slots (TextureSlot words): albedo, mask, normal, emission.
     pub texture: [u32; 4],
+    /// The material's coordinate the albedo's map is read through, from 1, where that is not the first its stages read a colour through
+    /// (rt_measure.rs base_coordinate, which the tracer moves a picture by); 0: that one.
+    pub read_by: u8,
     pub height: Height,
     /// A thick liquid, whose own picture is its relief (rt_thick.hlsli); with a height map of a pack's there it is none.
     pub thick: Option<Thick>,
@@ -324,14 +327,16 @@ pub enum ThickKind {
     Slime = 1,
     Mud = 2,
     DarkMatter = 3,
+    Honey = 4,
     Lava = 8,
     LavaCrust = 9,
 }
 
-const THICK_KINDS: [(&str, ThickKind); 5] = [
+const THICK_KINDS: [(&str, ThickKind); 6] = [
     ("slime", ThickKind::Slime),
     ("mud", ThickKind::Mud),
     ("dark-matter", ThickKind::DarkMatter),
+    ("honey", ThickKind::Honey),
     ("lava", ThickKind::Lava),
     ("lava-crust", ThickKind::LavaCrust),
 ];
@@ -431,6 +436,7 @@ impl Default for Surface {
             fibre: false,
             pulse: false,
             texture: [NO_TEXTURE; 4],
+            read_by: 0,
             height: Height { slot: NO_HEIGHT, scale: 0.0, mid: 0.5, mode: HeightMode::Auto },
             thick: None,
         }
@@ -517,6 +523,7 @@ impl SurfaceRecord {
         w[10] = shared_exponent(s.emission);
         w[11..15].copy_from_slice(&s.texture);
         w[11] = w[11] & SLOT_BITS | bit(s.art.vertex_on_map, 27) | step << 28 | bit(s.art.vertex_on_base, 30);
+        w[12] = w[12] & SLOT_BITS | u32::from(s.read_by & 15) << 27;
         w[13] = w[13] & SLOT_BITS | unorm(1.0 - s.art.detail, 5) << 27;
         w[15] = u32::from(s.height.slot)
             | unorm((s.height.scale.max(0.0) / 64.0).sqrt(), 8) << 16
@@ -569,7 +576,8 @@ impl SurfaceRecord {
             film_nm: (w[8] >> 16) as f32 / 16.0,
             scatter: from_shared_exponent(w[9]),
             emission: from_shared_exponent(w[10]),
-            texture: [w[11] & SLOT_BITS, w[12], w[13] & SLOT_BITS, w[14]],
+            texture: [w[11] & SLOT_BITS, w[12] & SLOT_BITS, w[13] & SLOT_BITS, w[14]],
+            read_by: (w[12] >> 27 & 15) as u8,
             height: if thick.is_some() { Surface::default().height } else {
                 Height {
                     slot: w[15] as u16,
@@ -1263,6 +1271,8 @@ mod tests {
             assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some((t, None)), Some(t)));
         }
         assert_eq!(Overrides::parse("thick=dark-matter:1:0.47:B_Numa").unwrap().thick_picture.as_deref(), Some("B_Numa"));
+        let honey = Overrides::parse("thick=honey:0.58:0.77").unwrap().thick.unwrap();
+        assert_eq!((honey.kind, honey.word() >> 16 & 15, Thick::of_word(honey.word()).unwrap().kind), (ThickKind::Honey, 4, ThickKind::Honey));
         for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:", "thick=slime:0:1:a:b", "thick=slime:NaN:1"] {
             assert!(Overrides::parse(bad).is_err(), "{bad} is taken");
         }

@@ -503,7 +503,7 @@ impl Art<'_> {
         }
         let maps = |f: Fetch| -> [f64; 4] {
             match self.laid.picture(self.m, f.map) {
-                Some((p, _)) if super::art_split::is_light_by_the_place(self.m, f.map, f.coord) => [0.0, 0.0, 0.0, p.mean[3]],
+                Some((p, _)) if super::place_light::is_no_colour(self, p, f) => [0.0, 0.0, 0.0, p.mean[3]],
                 Some((p, _)) if neutral => {
                     let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
                     [grey, grey, grey, p.mean[3]]

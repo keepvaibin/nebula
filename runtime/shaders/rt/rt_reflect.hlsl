@@ -134,7 +134,7 @@ float3 stood_before(RtHit h, float3 dir, float far_, out bool own) {
             !rt_ring_hit(triangle_)) {
             const uint4 w0 = RT_WIDE(g_items, at);
             if (w0.z < kMeshNone) {
-                const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), triangle_);
+                const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), g_items.Load(at + 88u), triangle_);
                 const uint first_row = g_items.Load(at + 52u);
                 const float3 weight = float3(1.0f - where_.x - where_.y, where_.x, where_.y);
                 float3 before = float3(0.0f, 0.0f, 0.0f);

@@ -83,6 +83,7 @@ cbuffer FrameConstants : register(b0) {
     float4 g_sky_body;      // rgb: the light of the stage's second body where it lies (rt_sky.hlsli), black: none
     float4 g_sky_body_way;  // xyz: the way to it, in the eye's space; w the cosine of its radius
     float4 g_room;          // rgb: the light a closed room's own air carries (rt_room.hlsli rt_room_light), light units; black: none
+    float4 g_water_falls[8];      // where water falls in (rt_sea.hlsli sea_falls): the falling water's centre (the world), w its reach (0: none)
 };
 
 // The stage's white, cd/m2 (rt_records.h RtStageLight::white): a luminance L is L / rt_white() in the scene's units.

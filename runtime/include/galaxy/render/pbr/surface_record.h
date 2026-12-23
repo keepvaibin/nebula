@@ -22,7 +22,9 @@
 //         23-24 and 25-26 the wraps (0 held, 1 repeated, 2 mirrored; 3 a made picture over several tiles of its coordinate
 //         that way, repeated, and 20-22 then how many less one: rt_shade.hlsli rt_map); of the albedo's 27: the gain is times the
 //         vertex colour too, 28-29: gain and base are over 1, 2, 4 or 8, 30: the base is times the vertex colour; of the
-//         normal's 27-31: what the albedo's map lacks of its whole strength, of 31 (a faint pattern over a painted mesh)
+//         normal's 27-31: what the albedo's map lacks of its whole strength, of 31 (a faint pattern over a painted mesh); of the
+//         mask's 27-30: the material's coordinate the albedo's map is read through, from 1, where that is not its first colour's
+//         (rt_map_places.h rt_record_read_by), 0 that. The emission's coordinate 7: its map lies by the place in the world
 //   15    0-15 height map's slot (0xFFFF none), 16-23 its scale (64 (v / 255)^2 units), 24-29 the level
 //         that lies on the mesh, 30-31 its mode (auto, geometry, parallax)
 //
