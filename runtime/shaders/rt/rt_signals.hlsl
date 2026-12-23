@@ -51,7 +51,7 @@ float3 result_at(int2 p) {
 float frames_at(int2 p) {
     const float held = g_average.Load(int3(p, 0)).a;
     if (g_pass.y == kSignalSun) {
-        return rt_age_of(held) * kRtSunFrames;
+        return rt_age_of(held) * rt_lasts(kRtSunFrames, rt_history_scale());
     }
     if (g_pass.y == kSignalClear) {
         return floor(held * 0.5f);  // rt_clear_time.hlsl clear_pack

@@ -482,6 +482,11 @@ void SaveDataHandleSequence::exePreLoad() {
 
     if (result == SaveRequest::Result_Done) {
         setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoadDone));
+    } else if (result == SaveRequest::Result_Held) {
+        // The save is there and cannot be read now: not damage and not no save. The player tries again or plays without
+        // saving (exePreLoadStuck), and nothing is written over it.
+        nebula_log("save: the save cannot be read now\n");
+        setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoadStuck));
     } else {
         if (result != SaveRequest::Result_NoFile) {
             mSaveDamaged = true;
@@ -541,12 +546,15 @@ void SaveDataHandleSequence::tellPowerStarsOfSave() {
     mSaveDataHandler->setPowerStarsOfSave(inPlay ? mCurrentUserFile->getPowerStarNum() : -1);
 }
 
-// SV8: the read is still with the host. Yes waits on (another SaveDataHandler::cStuckNs before asking again); No plays
-// on without saving: every save says it could not be made, and nothing is written over the save on the drive. A read
-// that ends while the question is up is taken whichever the answer.
+// SV8: the read is still with the host, or it ended because the file cannot be read now. Yes waits on (another
+// SaveDataHandler::cStuckNs before asking again) or reads the held file again; No plays on without saving: every save
+// says it could not be made, and nothing is written over the save on the drive. A read that ends while the question is up
+// is taken whichever the answer.
 void SaveDataHandleSequence::exePreLoadStuck() {
+    const bool held = mSaveDataHandler->isDone() && mSaveDataHandler->getLastResult() == SaveRequest::Result_Held;
     if (MR::isFirstStep(this)) {
-        NebulaText::get(sNoticeText, static_cast< s32 >(sizeof(sNoticeText) / sizeof(sNoticeText[0])), "SaveLoadStuck");
+        NebulaText::get(sNoticeText, static_cast< s32 >(sizeof(sNoticeText) / sizeof(sNoticeText[0])),
+                        held ? "SaveHeld" : "SaveLoadStuck");
         mSysInfoWindowConfirm->appearYesNoWithText(sNoticeText);
         MR::startSystemSE("SE_SY_SAVE_CONFIRM_INFO");
     }
@@ -555,15 +563,16 @@ void SaveDataHandleSequence::exePreLoadStuck() {
         return;
     }
 
-    // A read that ended while the question was up is taken whichever the answer.
-    if (mSysInfoWindowConfirm->isSelectedYes() || mSaveDataHandler->isDone()) {
+    // A read that ended while the question was up is taken whichever the answer. A held file's read is made again; one
+    // still with the host is waited for.
+    if (mSysInfoWindowConfirm->isSelectedYes() || (mSaveDataHandler->isDone() && !held)) {
         mSaveDataHandler->keepWaiting();
-        mPreLoadResume = true;
+        mPreLoadResume = !held;
         setNerve(GET_NERVE_ANON(SaveDataHandleSequencePreLoad));
         return;
     }
 
-    nebula_log("save: the player plays on without saving while the drive does not answer the read\n");
+    nebula_log("save: the player plays on without saving while the save cannot be read\n");
     mSaveCopyLoading = 0;
     mSaveDamaged = false;
     mSaveUnread = true;

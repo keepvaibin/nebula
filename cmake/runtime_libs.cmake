@@ -28,6 +28,7 @@ target_link_libraries(galaxy_asset_store PUBLIC galaxy_runtime_abi)
 
 add_library(galaxy_save_files STATIC ${galaxy_rt}/save_files.cpp)
 target_link_libraries(galaxy_save_files PUBLIC galaxy_runtime_abi galaxy_atomic_file)
+galaxy_runtime_lib_options(galaxy_save_files)
 
 # Every console's Mii files (mii_formats.h): the Mii import's reader, and where a Wii save folder keeps its Mii database.
 add_library(galaxy_mii_formats STATIC ${galaxy_rt}/mii_formats.cpp)
@@ -40,6 +41,9 @@ add_library(galaxy_save_transfer STATIC ${galaxy_rt}/save_transfer.cpp)
 target_link_libraries(galaxy_save_transfer PUBLIC galaxy_runtime_abi galaxy_atomic_file nebula_bssl_crypto nebula_zinflate
     PRIVATE galaxy_mii_formats)
 target_include_directories(galaxy_save_transfer PRIVATE "${galaxy_root}/native/petari/include")
+# A save from a stranger: what reads it and what unpacks it are built with the host's guards.
+galaxy_runtime_lib_options(galaxy_save_transfer)
+galaxy_runtime_lib_options(nebula_zinflate)
 
 # The host's extensions (host_extension.h, --extension).
 add_library(galaxy_host_extension STATIC ${galaxy_rt}/host_extension.cpp ${galaxy_rt}/luma_services_host.cpp)

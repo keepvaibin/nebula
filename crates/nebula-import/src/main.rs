@@ -25,8 +25,13 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-/// Bytes between PROGRESS lines.
-const PROGRESS_STEP: u64 = 64 << 20;
+/// A PROGRESS line every quarter percent, and at the start and the end.
+fn print_progress(reported: &mut u64, done: u64, total: u64) {
+    if done == 0 || done == total || done.saturating_sub(*reported) >= (total / 400).max(1) {
+        println!("PROGRESS {done} {total}");
+        *reported = done;
+    }
+}
 
 fn main() -> ExitCode {
     // The delay-load hook that lets the program run on Windows 7 (windows7.rs): named so the link keeps it.
@@ -106,10 +111,7 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("STEP 2/2 Packing the game files");
             let mut reported = 0u64;
             let (size, stats) = partition.write_content(Path::new(output), &mut |done, total| {
-                if done == 0 || done == total || done - reported >= PROGRESS_STEP {
-                    println!("PROGRESS {done} {total}");
-                    reported = done;
-                }
+                print_progress(&mut reported, done, total);
                 true
             })?;
             say_left_out(&stats);
@@ -145,10 +147,7 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             println!("STEP 1/1 Cooking the game files");
             let mut reported = 0u64;
             let stats = cook::cook_content(Path::new(input), Path::new(output), &mut |done, total| {
-                if done == 0 || done == total || done - reported >= PROGRESS_STEP {
-                    println!("PROGRESS {done} {total}");
-                    reported = done;
-                }
+                print_progress(&mut reported, done, total);
                 true
             })?;
             // Each file the store leaves out, named with why, so each can be checked against what the game opens.
@@ -157,6 +156,7 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             for item in &left_out {
                 println!("LEFT OUT {}: {}", item.path, luma_validate::phrase(item.why, "UsEnglish"));
             }
+            say_left_out(&stats);
             println!("{}", stats.summary());
             Ok(ExitCode::SUCCESS)
         }
@@ -169,6 +169,15 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
 fn say_left_out(stats: &cook::Stats) {
     if let Some(why) = &stats.surfaces {
         println!("LEFT OUT the surfaces' section: {why}");
+    }
+    if !stats.lacking.is_empty() {
+        let files: Vec<&str> = stats.lacking.iter().map(String::as_str).collect();
+        println!(
+            "LEFT OUT {} stage files this disc does not have: {}. Those places have no water or sky and cannot be played. \
+             Make the game file again from a complete copy of your disc.",
+            files.len(),
+            files.join(", ")
+        );
     }
 }
 

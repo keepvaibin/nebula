@@ -2629,6 +2629,9 @@ unsigned gStartCheckResizeHeight = 0u;
 
 // Official Dev Mode's session, taken at this start, handed on to the start that takes over (take_dev_session).
 void hand_on_dev_session();
+// The same for a program this process starts and waits for in its place (hand_off_to): its session file. Empty: Dev
+// Mode is off. Nullopt: it is on and no session could be written.
+std::optional<fs::path> dev_session_for_sibling();
 
 #if defined(NEBULA_HOST_RENDERER)
 // The renderer: the game's records reach it in frames (render_frame at the game's frame end and, while the start runs
@@ -3197,6 +3200,7 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModsCodeAsk) == NEBULA_SETTINGS_STATUS_MODS_CODE_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::XessAsk) == NEBULA_SETTINGS_STATUS_XESS_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::License) == NEBULA_SETTINGS_STATUS_LICENSE &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::KeepInput) == NEBULA_SETTINGS_STATUS_KEEP_INPUT &&
               galaxy::render::kJoyConLeftBit == NEBULA_JOYCON_LEFT && galaxy::render::kJoyConRightBit == NEBULA_JOYCON_RIGHT &&
               galaxy::render::kJoyConLeftHeldBit == NEBULA_JOYCON_LEFT_HELD &&
               galaxy::render::kJoyConRightHeldBit == NEBULA_JOYCON_RIGHT_HELD &&
@@ -4718,7 +4722,7 @@ uint32_t svc_option(void*, uint32_t what) {
 
 static_assert(int{galaxy::saves::kDone} == NEBULA_SAVE_DONE && int{galaxy::saves::kNoFile} == NEBULA_SAVE_NO_FILE &&
                   int{galaxy::saves::kTooLarge} == NEBULA_SAVE_TOO_LARGE &&
-                  int{galaxy::saves::kFailed} == NEBULA_SAVE_FAILED,
+                  int{galaxy::saves::kFailed} == NEBULA_SAVE_FAILED && int{galaxy::saves::kHeld} == NEBULA_SAVE_HELD,
               "save results are the game's");
 
 // The save half of the Mods page's REMOVED MODS line (services/save.md 5, services/mods.md 8): the mods' global files,
@@ -4775,6 +4779,24 @@ std::vector<std::pair<std::string, std::string>> gCookOwners;
 std::mutex gSavesMutex;
 std::condition_variable gSavesDone;
 
+// A save import that stopped half way and cannot be undone yet leaves the main save folder half old and half new
+// (save_transfer::recover_import): nothing of it is read or written until it is undone. Every save request tries again;
+// with no journal that costs one question of the file system. On the save worker.
+bool saves_half_imported() {
+#if !defined(NEBULA_HOST_RENDERER)
+    return false;  // no menu, no import
+#else
+    const fs::path& root = gModSaveRoot.empty() ? gSaveRoot : gModSaveRoot;  // the saves the game plays
+    if (root.empty()) return false;
+    bool unfinished = false;
+    const std::string said = galaxy::save_transfer::recover_import(root, &unfinished);
+    static bool told = false;
+    if (!said.empty() && !(unfinished && told)) log_line("saves:", said.c_str());
+    told = unfinished;
+    return unfinished;
+#endif
+}
+
 // gFs stays one worker taking its queue in order (FIFO): the game's save, save.global's luma/<id>.bin writes and a
 // broken file's luma/<id>.bin.broken copy rely on a later request never passing an earlier one.
 void svc_save_request(void*, const NebulaSaveRequest* request) {
@@ -4813,7 +4835,9 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
                 std::error_code made;
                 placed = !file.empty() && (r.op != NEBULA_SAVE_WRITE || fs::create_directories(folder, made) || !made);
             }
-            if (placed) {
+            if (placed && saves_half_imported()) {
+                result = r.op == NEBULA_SAVE_READ ? galaxy::saves::kHeld : galaxy::saves::kFailed;
+            } else if (placed) {
                 switch (r.op) {
                 case NEBULA_SAVE_READ:
                     result = galaxy::saves::read(folder, file, r.buffer, r.size, r.length);
@@ -6287,10 +6311,23 @@ void hand_off_to(galaxy::render::RendererKind kind, const char* why) {
     if (path.empty()) {
         return;
     }
+    // This start took Dev Mode's session and its file is gone: the other program gets one of its own, or it would play
+    // on the player's saves.
+    const std::optional<fs::path> session = dev_session_for_sibling();
+    if (!session) {
+        log_line("dev mode:", "the session could not be handed on: this program plays");
+        return;
+    }
+    const std::wstring more = session->empty() ? std::wstring() : L" --dev-session \"" + session->wstring() + L"\"";
     log_line((std::string("host: ") + renderer_title(kind) + " takes the start:").c_str(), why);
     galaxy::whole_lines::flush();
     unsigned long code = 1u;
-    if (!nebula_run_sibling(path.c_str(), &code)) {
+    const int ran = nebula_run_sibling_adding(path.c_str(), more.c_str(), &code);
+    if (!session->empty()) {
+        std::error_code error;
+        fs::remove(*session, error);  // taken by the other program, or left by one that did not start
+    }
+    if (!ran) {
         log_line((std::string("host: the ") + renderer_title(kind) + " program did not start or was lost (ended):").c_str(), why);
         return;
     }
@@ -6587,8 +6624,15 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #else
         std::string exe = "/proc/self/exe";
         // An AppImage: the image file itself, which mounts itself again (the program in the old mount goes with the
-        // mount, which ends when the descriptors closed at the exec do).
-        if (const char* image = std::getenv("APPIMAGE"); image != nullptr && image[0] == '/') exe = image;
+        // mount, which ends when the descriptors closed at the exec do). A folder install that an update moved to another
+        // version: its nebula-launch, which starts that one (/proc/self/exe is still the version that was running).
+        if (const char* image = std::getenv("APPIMAGE"); image != nullptr && image[0] == '/') {
+            exe = image;
+#if defined(NEBULA_UPDATE_CHECK)
+        } else if (const fs::path launcher = galaxy::update::restart_launcher(galaxy::program_directory()); !launcher.empty()) {
+            exe = launcher.string();
+#endif
+        }
         const char* const folder = "/proc/self/fd";
 #endif
         std::vector<char*> arguments;
@@ -7019,14 +7063,16 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         // Each copy is made whole beside its place first, so a start cut off or a full drive never leaves a part of a save as the pack's.
         // Copy Vanilla Save Here (a pack's own saves): the player's main save in place of the pack's, which is kept
         // beside until the next such copy.
-        if (galaxy::mods::main_save_copy_waits(plan.save_folder) && fs::exists(mine, save_error)) {
+        // Never a copy of a main save an import left half changed.
+        const bool half = saves_half_imported();
+        if (!half && galaxy::mods::main_save_copy_waits(plan.save_folder) && fs::exists(mine, save_error)) {
             const fs::path kept = theirs.parent_path() / (theirs.filename().native() + fs::path(".before-copy").native());
             const bool copied = copy_folder_whole(mine, theirs, kept);
             // The wish goes once it is done or refused; a start cut off before this does it again.
             (void)galaxy::mods::take_main_save_copy(plan.save_folder);
             log_line("mods:", copied ? "the main save was copied to the pack's saves"
                                      : "the main save could not be copied to the pack's saves (is the drive full?): the pack's own stay as they were");
-        } else if (!fs::exists(theirs, save_error)) {
+        } else if (!fs::exists(theirs, save_error) && !(half && plan.save_clone)) {
             if (!plan.save_start.empty()) {
                 const fs::path start = plan.save_start / gSaveDataPath.substr(1);
                 fs::create_directories(plan.save_folder, save_error);
@@ -7694,6 +7740,15 @@ void hand_on_dev_session() {
     add_restart_argument(file);
 #endif
 }
+
+#if defined(_WIN32)
+std::optional<fs::path> dev_session_for_sibling() {
+    if (!gDevStart.on) return fs::path();
+    fs::path file = galaxy::dev_session::hand_on(gDevStart.session, GetCurrentProcessId());
+    if (file.empty()) return std::nullopt;
+    return file;
+}
+#endif
 
 // The save folder a start plays on: the player's, or Dev Mode's own under it.
 fs::path dev_save_root(const fs::path& saves) {
@@ -8794,7 +8849,12 @@ int main(int argc, char** argv) {
         // it, and the game's first load converts it once and writes Nebula.sav (nebula_save_import.h). Every player's
         // host has the importer; the headless test host has none and reads Nebula.sav only.
         const fs::path root = !gModSaveRoot.empty() ? gModSaveRoot : gSaveRoot;
-        if (!root.empty() && !gSaveDataPath.empty()) {
+        // A mod that keeps its own saves: the SAVES rows export and import the save the game plays, never the main one.
+        if (!gModSaveRoot.empty()) {
+            galaxy::save_transfer::set_game_saves(gModSaveRoot, std::string_view(gPak.id, 4), true);
+            log_line("saves:", "export and import use the mod's own save");
+        }
+        if (!root.empty() && !gSaveDataPath.empty() && !saves_half_imported()) {
             gLeftConsoleSave = galaxy::save_transfer::left_console_save(root, std::string_view(gPak.id, 4));
         }
         if (!gLeftConsoleSave.empty() && gLeftConsoleSave.size() <= UINT32_MAX) {
@@ -8899,9 +8959,8 @@ int main(int argc, char** argv) {
     // This loop ticks each second: a gap this long between two ticks is the machine asleep, not the game stalled.
     constexpr auto kAsleep = std::chrono::seconds(3);
     auto last_tick = Clock::now();
-    uint32_t stall_frames = 0;
+    galaxy::StallGap stall_gap;
     std::uint32_t stall_made = 0;  // rt_pipelines_made at the last tick, while a start's hold lasts
-    auto stall_since = Clock::now();
     auto rebuild_since = Clock::time_point{};
     bool stall_dumped = false;
 #endif
@@ -9068,21 +9127,23 @@ int main(int argc, char** argv) {
         const std::uint32_t made = held ? start_made() : 0u;
         const bool hold_moved = held && made != stall_made;
         stall_made = made;
-        if (frames != stall_frames || frames == 0u || gSuspended || slept || IsDebuggerPresent() ||
-            (rebuilding && tick - rebuild_since < kRebuild) || hold_moved) {
-            stall_frames = frames;
-            stall_since = tick;
-        } else if (!stall_dumped && gCrashing.load() == 0 &&
-                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop
-                                          : held                                  ? kStartStill
-                                                                                  : kStall)) {
+#if defined(NEBULA_HOST_RENDERER)
+        const std::uint64_t prepared = galaxy::render::pipelines_prepared();
+#else
+        constexpr std::uint64_t prepared = 0u;
+#endif
+        const double still_s = stall_gap.tick(std::chrono::duration<double>(tick - watch_began).count(), frames, prepared,
+                                              gSuspended || slept || IsDebuggerPresent() ||
+                                                  (rebuilding && tick - rebuild_since < kRebuild) || hold_moved);
+        const auto limit = galaxy::luma_guard::mod_code_running() ? kGuardBackstop : held ? kStartStill : kStall;
+        if (!stall_dumped && gCrashing.load() == 0 && still_s >= std::chrono::duration<double>(limit).count()) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
             // Said now, with what the stall is now; the dump is the watcher's, on a thread of its own (StallDump), so
             // this loop goes on (on Windows it is the window's: its messages stay answered while a dump takes long).
             const char* const inside = gHostWait.load(std::memory_order_acquire);
             std::snprintf(gStallDump.facts, sizeof(gStallDump.facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
-                          static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(tick - stall_since).count()), frames,
+                          static_cast<long long>(still_s), frames,
                           inside != nullptr ? inside : "the game's own code, or a wait not named here");
             log_line("host:", (std::string(gStallDump.facts) + "; every thread's stack is being written").c_str());
             gStallDump.asked = tick;

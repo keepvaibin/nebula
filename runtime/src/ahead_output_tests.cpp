@@ -544,13 +544,14 @@ void test_threads() {
     const std::uint64_t allocations = g_allocations.load(std::memory_order_relaxed);
     std::int64_t now = 0;
     while (heard < 10'000'000u) {
-        const std::uint32_t frames = 1u + static_cast<std::uint32_t>(random() % 700u);
-        now += static_cast<std::int64_t>(frames) * kSecond / 48000;
-        // Taken only when it is there, so no gain is below one and every sample can be read.
+        // Taken only when it is there, so no gain is below one and every sample can be read. The device's clock stands while the
+        // maker is waited for: over a wait of hours, on a PC that is busy, what it takes at once would rightly be forgotten.
         if (out.held() < out.target()) {
             std::this_thread::yield();
             continue;
         }
+        const std::uint32_t frames = 1u + static_cast<std::uint32_t>(random() % 700u);
+        now += static_cast<std::int64_t>(frames) * kSecond / 48000;
         out.pull(now, frames, 0u, 0u, [&](const float* samples, std::uint32_t count, std::uint32_t) {
             for (std::uint32_t i = 0u; i < count; ++i, ++heard, ++next) {
                 if (heard >= 240u && (samples[i * 2u] != static_cast<float>(next & 0xFFFFFu) || samples[i * 2u + 1u] != -samples[i * 2u])) {

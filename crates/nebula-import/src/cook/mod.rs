@@ -28,6 +28,7 @@ pub mod material;
 pub mod hit_record;
 pub mod material_marks;
 pub mod kcl;
+pub mod lava_picture;
 pub mod layout_anim;
 pub mod layout_json;
 pub mod layout_patch;
@@ -92,7 +93,7 @@ pub mod texture;
 pub mod thp;
 
 use anyhow::{bail, Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -116,6 +117,8 @@ pub struct Stats {
     pub gathered: pbr_pack::Gathered,
     /// Why the store has no surfaces' section (place_surfaces); None: it has one, or nothing asked for it.
     pub surfaces: Option<String>,
+    /// Stage files the disc does not carry (a trimmed or damaged copy): their places have no water or sky.
+    pub lacking: BTreeSet<String>,
 }
 
 impl Stats {
@@ -138,6 +141,7 @@ impl Stats {
         self.octree_leaves += other.octree_leaves;
         self.gathered.merge(other.gathered);
         self.surfaces = self.surfaces.take().or(other.surfaces);
+        self.lacking.extend(other.lacking);
     }
 
     pub fn summary(&self) -> String {
@@ -546,17 +550,21 @@ const SKY_SIDE: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
 /// `tell` takes the share done by now, and says whether the player lets it go on.
 fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> bool, stats: &mut Stats) -> Result<Vec<store::Placed>> {
     let tables = census_invariants::shipped()?;
-    let gathered = std::mem::take(&mut stats.gathered);
+    let mut gathered = std::mem::take(&mut stats.gathered);
     let item = |bytes: Vec<u8>| vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }];
     let start = *at;
-    let mut skies = 0usize;
-    let count = pbr_pack::sky_count(&tables).max(1);
-    let mut drop_sky = |_: pbr_pack::SkyStream| -> Result<()> {
-        skies += 1;
-        if tell(skies as f64 / count as f64) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
-    };
-    match gathered.cook(&tables, SKY_SIDE, &mut drop_sky) {
-        Ok((pack, _)) => place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats),
+    // Told through the skies' preparation and each sky's steps: the minutes they take move the bar.
+    let mut told = |share: f64| -> Result<()> { if tell(share) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) } };
+    // The finished colour pictures the section's records name (pbr_pack.rs Gathered::finish): placed with it or not at all.
+    let pictures = gathered.take_pictures();
+    match gathered.cook_told(&tables, SKY_SIDE, &mut |_| Ok(()), &mut told) {
+        Ok((pack, _)) => {
+            let mut placed = place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats)?;
+            for (hash, record) in pictures {
+                placed.extend(place(pak, at, &pbr_pack::picture_path(hash), item(record), stats)?);
+            }
+            Ok(placed)
+        }
         // A stop, or a disk that does not take it, ends the import.
         Err(why) if why.is::<Cancelled>() || why.chain().any(|e| e.is::<std::io::Error>()) => Err(why),
         Err(why) => {
@@ -578,6 +586,45 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
+/// The import's parts on its progress bar by the time each takes, in thousandths: the first reading of the models, the
+/// files, the stages' water; the skies take the rest. From one timed import kept to 12 threads (row 588, 2026-12-22).
+const PARTS: [u64; 3] = [240, 590, 5];
+
+/// What a file's cook is worth on the bar, in bytes: a film or a sound is all but written as it is, in about 1/170 of
+/// the time a byte of a model archive takes (the same timed import).
+fn work(file: &PakFile) -> u64 {
+    match extension(&file.path).as_str() {
+        "thp" | "ast" | "aw" => file.length / 170,
+        _ => file.length,
+    }
+}
+
+/// Where each part of the import ends on the progress bar, whose length is `total`.
+struct Bar {
+    first: u64,
+    files: u64,
+    water: u64,
+    total: u64,
+    work: u64,
+}
+
+impl Bar {
+    fn of(files: &[PakFile]) -> Self {
+        // Of the files' size, so that a bar shown in bytes (Android's) stays near the disc's own.
+        let bytes: u64 = files.iter().map(|f| f.length).sum();
+        let total = bytes + bytes / 8 + bytes / 2;
+        let part = |thousandths: u64| (u128::from(total) * u128::from(thousandths) / 1000) as u64;
+        let first = part(PARTS[0]);
+        let cooked = first + part(PARTS[1]);
+        Self { first, files: cooked, water: cooked + part(PARTS[2]), total, work: files.iter().map(work).sum::<u64>().max(1) }
+    }
+
+    /// Where the bar stands with `done` of the files' work done.
+    fn in_files(&self, done: u64) -> u64 {
+        self.first + (u128::from(done.min(self.work)) * u128::from(self.files - self.first) / u128::from(self.work)) as u64
+    }
+}
+
 /// Writes a cooked game.pak at `output` from a system area and a reader of the files' bytes. `progress(done, total)`
 /// reports the files' bytes read and returns false to stop.
 pub fn write_cooked_pak(
@@ -589,14 +636,14 @@ pub fn write_cooked_pak(
 ) -> Result<u64> {
     let _cook = COOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let files = pak_files(system.fst())?;
-    // Of the whole: the models' first reading about a twelfth, the files, the skies about a third.
-    let of_files: u64 = files.iter().map(|f| f.length).sum();
-    let first = of_files / 8;
-    let total = first + of_files + of_files / 2;
+    // A disc without some of the stages' files is made all the same, without those stages' water and sky (row 588).
+    let lacked = fluid_pack::embed::lacked_stages(&files, &fluid_bodies::stage_names());
+    let bar = Bar::of(&files);
+    let total = bar.total;
     if !progress(0, total) {
         bail!("the import was cancelled");
     }
-    programs::prepare_written_files(&files, read, &mut |share| progress((share * first as f64) as u64, total))?;
+    programs::prepare_written_files(&files, read, &mut |share| progress((share * bar.first as f64) as u64, total))?;
     // This cook's list, from none: each file's is merged into it as the file is written.
     stats.pipelines = pipeline_list::Pipelines::default();
     // Every named texture's row, for NebulaData/TextureNames.tsv; collecting ends with this cook, however it ends.
@@ -611,12 +658,19 @@ pub fn write_cooked_pak(
     let _collecting = Collecting;
     *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(census_invariants::shipped()?));
     stats.gathered = pbr_pack::Gathered::default();
+    stats.gathered.lack(lacked.iter().map(|(stage, _)| stage.to_string()));
+    stats.lacking = lacked.into_iter().map(|(_, file)| file).collect();
     *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
     let mut pak = store::create(output).with_context(|| format!("{} cannot be created", output.display()))?;
     pak.write_all(&[0u8; store::HEADER as usize])?;
     let mut at = store::HEADER.div_ceil(ALIGN) * ALIGN;
     let mut placed = Vec::with_capacity(files.len());
-    let mut done = first;
+    // The files' work done, counted as each file is cooked, in whatever order: one slow file does not hold the bar.
+    let mut done = 0u64;
+    let mut count = |file: &PakFile| {
+        done += work(file);
+        if progress(bar.in_files(done), total) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
+    };
     // AW files have no header: the audio archive's wave systems say where their waves lie.
     let mut waves = std::collections::BTreeMap::new();
     for file in files.iter().filter(|f| f.path.ends_with("AudioRes/SMR.szs")) {
@@ -679,6 +733,7 @@ pub fn write_cooked_pak(
                 if console_only(&file.path) {
                     let left_out = vec![LeftOut { path: file.path.clone(), why: CONSOLE_ONLY }];
                     ready.insert(next_read, (Ok((Vec::new(), 0)), Stats { left_out, ..Stats::default() }));
+                    count(file)?;
                 } else {
                     let bytes = read(file)?;
                     if bytes.len() as u64 != file.length {
@@ -691,6 +746,7 @@ pub fn write_cooked_pak(
                 // Each one cooked meanwhile is written as soon as its turn comes.
                 while let Ok((index, result, stats)) = done_rx.try_recv() {
                     ready.insert(index, (result, stats));
+                    count(order[index])?;
                 }
                 if ready.contains_key(&next_write) {
                     break;
@@ -699,21 +755,16 @@ pub fn write_cooked_pak(
             while !ready.contains_key(&next_write) {
                 let (index, result, stats) = done_rx.recv().map_err(|_| anyhow::anyhow!("the cook's workers stopped"))?;
                 ready.insert(index, (result, stats));
+                count(order[index])?;
             }
             while let Some((result, file_stats)) = ready.remove(&next_write) {
                 let file = order[next_write];
                 stats.merge(file_stats);
-                if console_only(&file.path) {
-                    done += file.length;
-                } else {
+                if !console_only(&file.path) {
                     let (items, hash) = result?;
                     in_flight -= file.length;
                     disc_rows.push((file.path.clone(), file.length, hash));
                     placed.extend(place(&mut pak, &mut at, &file.path, items, stats)?.into_iter().map(|p| (file.node, p)));
-                    done += file.length;
-                    if !progress(done, total) {
-                        bail!("the import was cancelled");
-                    }
                 }
                 next_write += 1;
             }
@@ -744,10 +795,10 @@ pub fn write_cooked_pak(
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
     // The stages' fluids, some 100 s on one thread: stopped between stages when the player stops the import (C-03).
-    placed.extend(fluid_pack::embed::place_fluid_paks_told(&mut pak, &mut at, &files, read, stats, &mut |_| {
-        progress(first + of_files, total)
+    placed.extend(fluid_pack::embed::place_fluid_paks_told(&mut pak, &mut at, &files, read, stats, &mut |share| {
+        progress(bar.files + (share.clamp(0.0, 1.0) * (bar.water - bar.files) as f64) as u64, total)
     })?);
-    let mut tell = |share: f64| progress(first + of_files + (share.clamp(0.0, 1.0) * (total - first - of_files) as f64) as u64, total);
+    let mut tell = |share: f64| progress(bar.water + (share.clamp(0.0, 1.0) * (total - bar.water) as f64) as u64, total);
     placed.extend(place_surfaces(&mut pak, &mut at, &mut tell, stats)?);
     if !progress(total, total) {
         bail!("the import was cancelled");
@@ -893,6 +944,35 @@ pub fn cook_content(input: &Path, output: &Path, progress: &mut dyn FnMut(u64, u
         return Err(error);
     }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod bar_tests {
+    use super::{work, Bar, PakFile};
+
+    #[test]
+    fn the_bar_only_grows_and_ends_at_the_total() {
+        let file = |path: &str, length: u64| PakFile { node: 0, path: path.to_string(), offset: 0, length };
+        // A film and a sound far larger than the models, as on the disc.
+        let files = [file("MovieData/A.thp", 1 << 30), file("ObjectData/B.arc", 4 << 20), file("AudioRes/C.ast", 200 << 20),
+                     file("ObjectData/D.arc", 9 << 20), file("Music/E.aw", 1 << 20), file("opening.bnr", 6 << 10)];
+        assert_eq!(work(&files[1]), files[1].length);
+        assert!(work(&files[0]) < files[0].length / 100 && work(&files[0]) > 0);
+        let bar = Bar::of(&files);
+        let bytes: u64 = files.iter().map(|f| f.length).sum();
+        assert_eq!(bar.total, bytes + bytes / 8 + bytes / 2);
+        assert!(0 < bar.first && bar.first < bar.files && bar.files < bar.water && bar.water < bar.total);
+        let (mut done, mut at) = (0, bar.in_files(0));
+        assert_eq!(at, bar.first);
+        for f in &files {
+            done += work(f);
+            assert!(bar.in_files(done) >= at, "{}", f.path);
+            at = bar.in_files(done);
+        }
+        assert_eq!(at, bar.files);
+        // The models, a hundredth of the disc here, take most of the files' part: not the films that are only copied.
+        assert!(bar.in_files(work(&files[1]) + work(&files[3])) - bar.first > (bar.files - bar.first) / 2);
+    }
 }
 
 #[cfg(test)]

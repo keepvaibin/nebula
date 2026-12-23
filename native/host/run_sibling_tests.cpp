@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <string>
 
 namespace {
@@ -27,6 +28,7 @@ void check(bool ok, const char* what) {
 constexpr wchar_t kStarted[] = L"NEBULA_SIBLING_TEST_STARTED";
 constexpr wchar_t kStay[] = L"NEBULA_SIBLING_TEST_STAY";
 constexpr unsigned long kChildCode = 7u;
+constexpr unsigned long kAddedCode = 9u;
 
 std::wstring variable(const wchar_t* name) {
     wchar_t value[1024];
@@ -44,7 +46,8 @@ int run_child(const std::wstring& started) {
         CloseHandle(file);
     }
     if (!variable(kStay).empty()) Sleep(120000u);
-    return static_cast<int>(kChildCode);
+    // What the parent added to the command line reached the child.
+    return static_cast<int>(std::wcsstr(GetCommandLineW(), L"--added-for-the-child") != nullptr ? kAddedCode : kChildCode);
 }
 
 std::wstring sStarted;  // the file this run's child writes
@@ -171,6 +174,11 @@ int main() {
     const Run unread = run(self, &code, false);
     check(unread.result == FALSE && unread.error == ERROR_INVALID_HANDLE && unread.code == 12345u,
           "a code that cannot be read: false, no made-up code");
+
+    DeleteFileW(sStarted.c_str());
+    unsigned long added = 0u;
+    check(nebula_run_sibling_adding(self, L" --added-for-the-child \"a b\"", &added) == TRUE && added == kAddedCode,
+          "what is added to the command line reaches the child");
 
     DeleteFileW(sStarted.c_str());
     if (sFailures != 0) return 1;

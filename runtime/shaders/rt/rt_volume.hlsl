@@ -282,7 +282,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
 #if defined(RT_VOLUME_REFERENCE)
                     const float held = kRefAirKeep;
 #else
-                    const float held = clamp(keep, 0.6f, 0.92f);  // a count of frames, at any rate
+                    const float held = pow(clamp(keep, 0.6f, 0.92f), 1.0f / rt_history_scale());  // the same share gone in a second at any rate
 #endif
                     now = lerp(now, kept, held);
                     now_lamps = lerp(now_lamps, kept_lamps, held);

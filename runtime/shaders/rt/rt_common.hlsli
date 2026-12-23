@@ -957,6 +957,11 @@ RtOptics rt_optics(uint at) {
 // record's colour alone, kRtLayerOwn the mesh's own (its maps and vertex colour) with no alpha the game blends it by,
 // from kRtLayerPaint to 1 the game's own colour (its program's, a code-drawn sea's) with that alpha from 0 to 1.
 static const float kRtLayerOwn = 0.25f, kRtLayerPaint = 0.5f;
+// A sheet of white the game blends over still water (a water record with a body: Freezeflame's ice slide): the share of
+// the pixel its froth covers, from the alpha the surface pass wrote for it (0 for every other colour of the layer).
+float rt_froth_cover(float layer_alpha) {
+    return layer_alpha > 0.5f * (kRtLayerOwn + kRtLayerPaint) ? saturate((layer_alpha - kRtLayerPaint) / (1.0f - kRtLayerPaint)) : 0.0f;
+}
 // A code-drawn sea's own paint (rt_glue.cpp rt_sea_block): item word 23's flag, word 17 its block (a byte in g_items).
 static const uint kRtOpticsSea = 1u << 31u;
 // Item word 23 (rt_glue.cpp kRtOpticsDrawnOpaque): a clear layer's draw the game draws opaque, its alpha covering nothing.
@@ -1190,6 +1195,7 @@ bool blocked(float3 origin, float3 direction, float reach, uint mask, bool any, 
 // `plain`: blocked's walk instead, the same answer as blocked(origin, direction, reach, mask, true, met) (`own`, `body`
 // and `sphere` unread): forced opaque unless the mask holds cutouts, the first hit ends it, a cutout's only where its
 // texture is there. One walk for both, so a caller that picks between them by its `own` traces one ray query, not two.
+static float s_shadow_at = -1.0f;  // how far the last walk went to what stopped it; under 0: nothing did
 bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere, bool plain) {
     RayDesc ray;
     ray.Origin = origin;
@@ -1223,7 +1229,9 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
         }
     }
     rt_count(17u);
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    const bool stopped = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    s_shadow_at = stopped ? query.CommittedRayT() : -1.0f;
+    return stopped;
 }
 bool blocked_but(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere) {
     return shadow_walk(origin, direction, reach, mask, own, body, sphere, false);
@@ -1255,6 +1263,7 @@ float3 emitter_way(uint shape) {
     n.xy += float2(n.x >= 0.0f ? -fold : fold, n.y >= 0.0f ? -fold : fold);
     return normalize(n);
 }
+#include "rt_tube.hlsli"
 // `self`: the slot whose lamps light nothing here (none: 0xFFFFFFFF). Its bit 31 set: the slot in its low bits is lit
 // by its lamps but those inside its body (shape bit 3 on a sphere, kRtShapeOwnBody: a being's own glow).
 static const uint kSelfOnlyOwnBody = 0x80000000u, kShapeOwnBody = 8u;
@@ -1273,6 +1282,20 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     }
     slot = g_drops.Load(emitter + 32u);
     const uint kind_word = g_drops.Load(emitter + 36u);
+    // A tube (rt_emitters.h kRtEmitterTube: a link of a glowing part's chain): its line's light (rt_tube.hlsli), its
+    // colour.w reaching half its length past its reach. `place`: the sphere at its brightest point for this face.
+    [branch] if ((kind_word & 0xFFFFu) == kRtEmitterTube) {
+        const float3 way = emitter_way(g_drops.Load(emitter + 40u));
+        const float half_ = float(kind_word >> 16u) * kRtTubeHalfStep;
+        const float3 middle = place.xyz - at;
+        const float s = dot(middle, way);
+        const float3 foot = middle - s * way;
+        const float reach = max(colour.w - half_, 0.0f);
+        const RtTubeLight tube = rt_tube_light(dot(foot, foot), dot(facing, foot), dot(facing, way), s, half_, place.w * place.w, reach * reach);
+        place.xyz += way * tube.at;
+        const bool on_it = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
+        return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * tube.share;
+    }
     const bool beam = (kind_word & 0xFFFFu) == kRtEmitterBeam;
     const float beam_spread = beam ? float(kind_word >> 16u) * (1.0f / 4096.0f) : 0.0f;
     float beam_share = 1.0f;
@@ -1347,7 +1370,7 @@ struct RtSurface {
     float lift;        // the smooth surface's point over `at` along the geometric normal (S.motion.w)
     uint slot;         // the object's slot
     float skin;        // how far off the surface a ray leaves (the depth's steps grow with distance)
-    float3 origin;     // where a ray toward a light leaves from on the lit side
+    float3 origin;     // where a ray toward a light leaves from on the lit side, its whole lift taken (rt_origin_toward: a ray's own part)
 };
 
 // The opaque layer's place comes from the depth at full precision; the blended layer's (which has no depth of its own)
@@ -1373,6 +1396,11 @@ RtSurface rt_surface(int2 pixel, float4 guide, float4 normals, float lift) {
     const float3 smooth_at = s.at + s.normal * s.lift;
     s.origin = offset_ray(smooth_at + s.normal * (length(smooth_at) / 131072.0f + 1.0f / 128.0f), s.normal);
     return s;
+}
+// The same for a ray toward `way` (unit): with the part of the lift that ray needs (rt_offset.hlsli lift_toward).
+float3 rt_origin_toward(RtSurface s, float3 way) {
+    const float3 from = s.at + s.normal * lift_toward(s.lift, dot(s.normal, way), s.away);
+    return offset_ray(from + s.normal * (length(from) / 131072.0f + 1.0f / 128.0f), s.normal);
 }
 
 #endif

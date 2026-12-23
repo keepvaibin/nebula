@@ -250,7 +250,7 @@ bool dolphin_pack_waits(const fs::path& folder, std::span<const TextureName> nam
     std::error_code error;
     if (fs::is_directory(folder / from_utf8(kKept), error)) {
         std::string mark;
-        if (io::read_file(folder / from_utf8(kKept) / kMark, mark) != io::ReadResult::Read || mark != names_mark(names)) return true;
+        if (io::read_file(folder / from_utf8(kKept) / kMark, mark) != io::ReadResult::Found || mark != names_mark(names)) return true;
     }
     return has_dolphin_files(folder);
 }
@@ -263,7 +263,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
     std::error_code mark_error;
     // Files converted before with other names, or not to the end, are looked through again.
     const bool again = fs::is_directory(kept, mark_error) &&
-                       (io::read_file(kept / kMark, converted_with) != io::ReadResult::Read || converted_with != mark);
+                       (io::read_file(kept / kMark, converted_with) != io::ReadResult::Found || converted_with != mark);
     struct Source {
         fs::path path;
         std::string relative;  // in the pack, '/' separated

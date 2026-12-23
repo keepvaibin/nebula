@@ -40,6 +40,9 @@ enum class Failure : unsigned {
 // and change time it is seen with.
 [[nodiscard]] bool installed(Package package, const std::filesystem::path& directory);
 [[nodiscard]] bool installed(Feature feature, const std::filesystem::path& directory);
+// `file` is the pinned file of its name in `package`, read now (no memory of an earlier look). Whoever loads it holds it
+// against writes first: any program can write to the folder it lies in.
+[[nodiscard]] bool is_pinned(Package package, const std::filesystem::path& file);
 
 // Starts the download of what is missing into `directory`, or queues it behind the one that runs. False when this package
 // already downloads or waits.

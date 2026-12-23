@@ -14,11 +14,10 @@
 //     (Ouyang et al. 2021, "ReSTIR GI: Path Resampling for Real-Time Path Tracing"): the frame before's reservoir of
 //     the same surface (M up to 20) and one neighbour's within 24 pixels, each sharing with this frame's ray by
 //     what the two could have drawn and can see (rt_indirect_reuse.hlsli: a ray from here to theirs, one from there to
-//     ours); its own kept sample asked for again every fourth frame, by squares of 8 x 8;
+//     ours); its own kept sample asked for again by every fourth of its rays, by squares of 8 x 8;
 //   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time);
 //     Ultra two neighbours, its own sample asked for in every frame, M up to 30.
-// A reservoir's M is a count of frames' rays and never grows with the frame rate: stretched to four times at 240 pictures a second it
-// handed one sample on for half a second of moving light.
+// A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
 // Writes I raw (rgb the light, a the kept sample's way from the surface, kNoOccluder where nothing stands there), and the reservoirs: the
 // sample's place (float bits, eye space of this frame) with its normal and M in Rgba32ui, its radiance and W in Rgba16f.
 // Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs count, bit 1 the frame before's light on the screen
@@ -43,7 +42,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u2);
 
 static const uint kModeSky = 0u, kModeMedium = 1u, kModeHigh = 2u;
 static const float kSkyReach = 800.0f;
-static const float kMostM = 20.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most
+static const float kMostM = 20.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most, at 60 pictures a second
 static const float kReuseRadius = 24.0f;    // pixels
 static const float kMostWeight = 60000.0f;  // W in a half float
 
@@ -57,7 +56,7 @@ uint gi_pack(float3 n, float m) {
 }
 
 float gi_most() {
-    return g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : kMostM;
+    return rt_lasts(g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : kMostM, rt_history_scale());
 }
 
 GiReservoir gi_load(int2 at, float3x4 now_from_before) {
@@ -124,7 +123,7 @@ void left_out(int2 pixel, int2 size) {
                 const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), gi_drawn_from(at, was.r, now_from_before));
                 r.w *= moved;
                 if (r.m > 0.0f && moved > 0.0f) {
-                    bits = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
+                    bits = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
                     weights = float4(r.light, r.w);
                 }
             }
@@ -140,7 +139,7 @@ void indirect_at(int2 pixel, int2 size) {
     const uint2 id = uint2(pixel);
     const float4 guide = g_guide.Load(here);
     if (guide.a == 0.0f || (uint(g_material.Load(here).b * 255.0f + 0.5f) & kSurfaceEmissive) != 0u) {
-        write_nothing(id, kNoOccluder);  // the sky, or a surface that shows itself: takes no light
+        write_nothing(id, -1.0f);  // the sky, or a surface that shows itself: takes no light, and none beside it may read one here
         return;
     }
     rt_shade_begin(g_pass.w);
@@ -196,7 +195,7 @@ void indirect_at(int2 pixel, int2 size) {
         [loop] for (uint look = far_met ? 0u : 1u; look < 2u; ++look) {
             const bool far_look = look == 0u;
             if (!far_look && met == 0u) {
-                fresh.at = from + dir * kIndirectReach;
+                fresh.at = gi_sky_at(from, dir, kIndirectReach);
                 fresh.light = rt_sky_mean();  // nothing at all, no dome: the lighting sky's mean
                 break;
             }
@@ -212,7 +211,7 @@ void indirect_at(int2 pixel, int2 size) {
                 }
                 continue;
             }
-            fresh.at = h.at;
+            fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;
             if (met == 1u || (h.item_flags & kItemSky) != 0u) {
                 fresh.light = rt_sky_lighting(rt_dome_light(h));  // against the dome's mean: rt_count_dome_directions
             } else {
@@ -230,9 +229,12 @@ void indirect_at(int2 pixel, int2 size) {
                     o = known;
                 }
                 // (Where it is known whole its mirror shows that light too: rt_hit_radiance_lit's rule.)
+                const float closed = !shown || rt_sharc_find(h.at, h.ns, seed, known) ? s_sharc_closed : 0.0f;
                 fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown, float3(0.0f, 0.0f, 0.0f), seed);
+                fresh.light += rt_room_light(dir, far_, closed);
             }
         }
+        fresh.light = rt_radiance(fresh.light, kMostWeight);
         // High: what the water on the way lets through.
         if (mode == kModeHigh) {
             fresh.light *= rt_water_way(from, dir, met == 2u ? far_ : kIndirectReach);
@@ -285,7 +287,7 @@ void indirect_at(int2 pixel, int2 size) {
             }
             o.r = gi_load(at, now_from_before);
             o.own = own;
-            o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y);  // at Ultra a ray asks every frame
+            o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);  // at Ultra a ray asks every frame
             if (o.r.m > 0.0f) {
                 gi_add(sums, fresh, o, x, n, seed);
             }
@@ -293,14 +295,14 @@ void indirect_at(int2 pixel, int2 size) {
     }
 
     // The estimate f W of each, f = L cos / pi and W = share / (lum(L) cos): (L / lum(L)) share / pi, the cosine cancelled rather than
-    // divided out (a grazing sample's W alone can pass a float's range). Whole, a half float's range only: the denoiser
-    // holds the mean of the pixels about it (rt_indirect_held).
+    // divided out (a grazing sample's W alone can pass a float's range). Whole, a half float's range only: no
+    // limit by the sky's light stands after it, which took a night stage's sunlit ground out of its bounce.
     float3 shown;
     const GiReservoir r = gi_end(sums, fresh, x, n, gi_most(), shown, seed);
     const bool lit = rt_lum(shown) > 0.0f;
-    g_reservoirs[id] = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
-    g_weights[id] = rt_finite(float4(r.light, min(r.w, kMostWeight)));
-    g_raw[id] = rt_finite(float4(min(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
+    g_reservoirs[id] = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
+    g_weights[id] = rt_finite(float4(r.light, min(rt_finite(r.w), kMostWeight)));
+    g_raw[id] = rt_finite(float4(rt_radiance(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
 }
 
 // The checkerboard: a thread a pair of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave

@@ -4,7 +4,7 @@
 // each light a pixel and frame, its stipple plain on shallow water and on a bubble's film) averaged with what the same
 // surface point showed in the frames before, found by where it was (the clear layer's motion) and taken only where the
 // pixel there was the same item at the same depth (its guide's: a moving edge, a bubble that pops, leaves no trail).
-// What is averaged is light: the tone and the game's fog are laid on the average, at the end (g_shown), not on each frame's
+// What is averaged is light: the tone is laid on the average, at the end (g_shown), not on each frame's
 // one ray. Averaged after them, a glint's thousand counted as one, and water and crystal read darker the noisier they were.
 // The history is held inside what this frame shows over three by three pixels of the same item and face (kFacetAgree), their mean give or
 // take 1.25 of their spread, so a wave's or a moving reflection's change is taken at once; the pixel's own ray does not widen
@@ -58,15 +58,11 @@ float2 clear_unpack(float a) {  // frames, cover
     return a > 0.0f ? float2(n, a - 2.0f * n) : float2(0.0f, 0.0f);
 }
 
-// The pixel's results: its light and cover, and the picture of them, toned and under the game's fog (its item's, at t6).
+// The pixel's results: its light and cover, and the picture of them, toned.
 void put(uint3 id, float4 guide, float3 light, float frames, float cover) {
     g_out[id.xy] = rt_finite(float4(light, clear_pack(frames, cover)));
-    const uint view = g_more.z >> 16u & 7u;  // a developer's view: as rt_clear.hlsl wrote it (1), or with no fog
-    float3 shown = view == 1u ? light : rt_tone(light);
-    const uint item = g_item_map.Load(int3(id.xy, 0)).x;
-    if (view == 0u && item != 0u && (g_more.z & 4096u) == 0u) {
-        shown = rt_fogged(g_at.x + (item - 1u) * kItemBytes, shown, rt_eye_ray(g_ray, float2(id.xy) + 0.5f) * guide.r);
-    }
+    const uint view = g_more.z >> 16u & 7u;  // a developer's view: as rt_clear.hlsl wrote it (1)
+    const float3 shown = view == 1u ? light : rt_tone(light);
     g_shown[id.xy] = rt_finite(float4(cover > 0.0f ? shown : float3(0.0f, 0.0f, 0.0f), cover));
 }
 

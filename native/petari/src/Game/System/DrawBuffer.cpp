@@ -5,6 +5,7 @@
 #include "Game/Util/ModelUtil.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/LumaDrawInst.hpp"
 
 DrawBufferShapeDrawer::DrawBufferShapeDrawer(Material* pMaterial, MaterialEntry* pMatPacket)
     : mMaterial(pMaterial), mMatPacket(pMatPacket), mNumShapes(1), mMaxPackets(0), mNumPackets(0), mPackets(nullptr), mFirst(-1),
@@ -72,6 +73,8 @@ void DrawBufferShapeDrawer::draw() const {
                 draw.sendOwn(packet->mMaterial, pShared);
             }
             if (!packet->isHidden()) {
+                // A mod's colour of the player (draw.inst) on the light a model of his takes here.
+                const luma::draw::inst::PlayerLight light(packet->mModel);
                 draw.draw(packet->mModel, packet->mMesh);
             }
         }

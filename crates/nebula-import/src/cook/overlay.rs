@@ -642,6 +642,7 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
         last_of.insert(store::store_path(change.path.trim_start_matches('/')).to_ascii_lowercase(), i);
     }
     let progress = PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut owner: Vec<usize> = Vec::new(); // the change each placed entry came of
     for (done, change) in changes.iter().enumerate().filter(usable) {
         let key = store::store_path(change.path.trim_start_matches('/')).to_ascii_lowercase();
         if last_of.get(&key) != Some(&done) {
@@ -665,6 +666,7 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
                 for (path, items) in files {
                     placed.extend(place(&mut pak, &mut at, &path, items, stats)?);
                 }
+                owner.resize(placed.len(), done);
             }
             Err(error) => refused(change, &error),
         }
@@ -672,6 +674,30 @@ fn write_overlay_locked(game_id: &str, changes: &[Change], patches: &PlanPatches
         for finding in super::refuse::take_notes() {
             super::refuse::record(super::refuse::CookFact::Noted { path: change.path.clone(), source: change.path.clone(), finding });
         }
+    }
+    // Two files of different names may still hold one file of the game (a whole archive and one file of it): the later one
+    // stands here too, and the store is written. The other is named.
+    let mut last: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, entry) in placed.iter().enumerate().filter(|(_, entry)| !entry.folder) {
+        last.insert(store::place_key(&entry.path), i);
+    }
+    let winner = |entry: &store::Placed| last.get(&store::place_key(&entry.path)).copied();
+    let stands = |i: usize, entry: &store::Placed| entry.folder || winner(entry) == Some(i);
+    let mut lost: BTreeMap<usize, usize> = BTreeMap::new(); // a change that lost a file, and one that took it
+    for (i, entry) in placed.iter().enumerate().filter(|(i, entry)| !stands(*i, entry)) {
+        if let Some(later) = winner(entry) {
+            lost.entry(owner[i]).or_insert(owner[later]);
+        }
+    }
+    for (&loser, &later) in &lost {
+        let partly = placed.iter().enumerate().any(|(i, entry)| !entry.folder && owner[i] == loser && stands(i, entry));
+        let what = if partly { "one of its files is " } else { "" };
+        refused(&changes[loser], &anyhow::anyhow!("{what}the same file of the game as {}, which is used instead", changes[later].path));
+    }
+    if !lost.is_empty() {
+        let kept: Vec<bool> = placed.iter().enumerate().map(|(i, entry)| stands(i, entry)).collect();
+        let mut kept = kept.into_iter();
+        placed.retain(|_| kept.next().unwrap_or(true));
     }
     apply_merges(changes, base, &mut pak, &temporary, &mut at, &mut placed, &mut failed, stats)?;
     let patches = effect_table_patches(patches, base, &mut pak, &temporary, &placed, &mut failed)?;
@@ -1587,6 +1613,36 @@ mod tests {
         assert_eq!(cook_source("ObjectData/Thing.arc", &at, &arc, None, None).unwrap(), 1);
         let notes = super::super::refuse::said_notes();
         assert_eq!(notes, vec![("Cook.ToolFile", vec![("file", "ObjectData/Thing.arc/a.ini".to_string())])]);
+    }
+
+    #[test]
+    fn two_files_that_end_as_one_game_file_leave_the_later_one_and_say_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let at = dir.path().join(name);
+            std::fs::write(&at, bytes).unwrap();
+            at
+        };
+        let arc = file("whole", &super::super::archive::tests::small_archive());
+        let alone = file("member", b"the member alone");
+        let another = file("other", b"another mod's");
+        let change = |path: &str, source: &Path| Change { path: path.into(), source: source.to_path_buf(), merge: false };
+        let whole = || change("ObjectData/Thing.arc", &arc);
+        let member = || change("ObjectData/Thing.arc/a.bin", &alone);
+        let other = || change("ObjectData/Other.bin", &another);
+        for (order, changes, won, loser, winner) in [
+            ("member later", vec![whole(), member(), other()], &b"the member alone"[..], whole().path, member().path),
+            ("archive later", vec![member(), whole(), other()], &b"aa"[..], member().path, whole().path),
+        ] {
+            let out = dir.path().join("store.pak");
+            let failed = write_overlay("RMGE01", &changes, &PlanPatches::default(), None, &out, &mut Vec::new(), &mut Stats::default()).unwrap();
+            // A whole archive that lost one file says so: the rest of it is used.
+            let part = if order == "member later" { "one of its files is " } else { "" };
+            assert_eq!(failed, [(loser.clone(), format!("{part}the same file of the game as {winner}, which is used instead"))], "{order}");
+            assert_eq!(super::super::store::read_file(&out, "ObjectData/Thing.arc/a.bin").unwrap(), won, "{order}");
+            assert_eq!(super::super::store::read_file(&out, "ObjectData/Thing.arc/sub/b.bin").unwrap(), b"bbb", "{order}");
+            assert_eq!(super::super::store::read_file(&out, "ObjectData/Other.bin").unwrap(), b"another mod's", "{order}");
+        }
     }
 
     #[test]

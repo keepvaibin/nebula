@@ -3,7 +3,7 @@
 // The unified denoiser's first pass: this frame's rays made two clean signals before any history sees them.
 //   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its roughness
 //   allows, none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
-//   whole here. A ray that brings far more than all the others about it is held to them (rt_lone_most).
+//   whole here. Every ray counts whole: a lone one far over the others is held once, by what the history knows (rt_followed).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
 //   what a lobe that wide sees.
@@ -119,8 +119,7 @@ void gather_pixel(uint2 id, int2 size) {
     }
     const bool have_d = d.weight > 0.0f, have_i = i.weight > 0.0f, have_r = r.weight > 0.0f, have_s = s.weight > 0.0f;
     const float4 all_d = sum_mean(d), all_r = sum_mean(r), all_s = sum_mean(s);
-    float4 all_i = sum_mean(i);
-    all_i.rgb = rt_indirect_held(all_i.rgb);
+    const float4 all_i = sum_mean(i);
     {
         const bool any_ = have_i && (have_d || !lamps);
         const float3 one = max(all_d.rgb, 0.0f) + all_i.rgb;
@@ -128,13 +127,14 @@ void gather_pixel(uint2 id, int2 size) {
         g_diffuse[id] = rt_finite(any_ ? float4(one, hit > 0.0f ? hit : max(all_i.a, 1.0f)) : float4(0.0f, 0.0f, 0.0f, -1.0f));
     }
     // The specular, and its image's way: this frame's rays' toward what the image's was.
-    const float3 seen = traced ? all_r.rgb : rt_indirect_held(all_r.rgb);
+    const float3 seen = max(all_r.rgb, 0.0f);
     const float3 shine = have_s ? max(all_s.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float hit = clamp(rt_fused_hit(rt_ycocg_luma(max(seen, 0.0f)), max(all_r.a, 1.0f), rt_ycocg_luma(shine), max(all_s.a, 1.0f)), 1.0f, kFar);
     const float4 motion = g_motion.Load(here);
     const float2 centre = float2(pixel) + 0.5f;
     float3 normal_before = rt_normal_before(normal);
     bool moves = false;
+    float other = 0.0f;
     if (motion.z > 0.0f && g_kept.z != 0u) {
         const int2 was = int2(floor(centre + motion.xy));
         moves = rt_surface_moves(pixel, guide.r, motion);
@@ -146,39 +146,52 @@ void gather_pixel(uint2 id, int2 size) {
                 }
                 const float held = (g_pass.w & 8u) != 0u ? g_specular_before.Load(int3(was, 0)).a : 0.0f;
                 if (held > 0.0f && rough >= 0.03f) {
-                    hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, 0.15f) : held;
+                    other = have_r ? rt_other_image(rough, hit, held) : 0.0f;
+                    hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, max(0.15f, other)) : held;
                 }
             }
         }
     }
     g_specular[id] = rt_finite(have_r ? float4(seen + shine, hit) : float4(0.0f, 0.0f, 0.0f, -1.0f));
     float2 move = motion.xy;
-    float most = kRtSlowFrames;
+    const float rate = rt_history_scale();
+    float most = rt_lasts(kRtSlowFrames, rate);
     if (motion.z > 0.0f) {
-        const float bulge = denoise_bulge(g_guide, g_normals, pixel, guide, size), share = rr_mirror_share(smooth_as);
+        const float share = rr_mirror_share(smooth_as);
         const float3 look = normalize(place);
         const float3 smooth_ = rt_unoct(g_normals.Load(here).rg);
         const float3 facing = dot(smooth_, look) < 0.0f ? smooth_ : normal;
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
         const float3 on_before = rt_eye_ray(g_ray_before, centre + motion.xy) * motion.z;
-        const float image = rt_image_distance(hit, bulge);
-        // The image's own place: still where the world moves with the eye alone, else across the surface where it stood then.
-        const float3 image_before = moves ? rt_mirrored(mul(to_before, float4(place + reflect(look, facing) * hit, 1.0f)), on_before, normal_before, bulge)
-                                          : mul(to_before, float4(place + look * image, 1.0f));
+        // The image's own place, as in a flat mirror: still where the world moves with the eye alone, else across the surface where it stood then.
+        const float3 seen_before = mul(to_before, float4(place + reflect(look, facing) * hit, 1.0f));
+        const float3 image_before = moves ? rt_mirrored(seen_before, on_before, normal_before, 0.0f) : mul(to_before, float4(place + look * hit, 1.0f));
         float2 whole = motion.xy;
         if (image_before.z < -1e-3f) {
             whole = float2((image_before.x / -image_before.z - g_ray_before.y) / g_ray_before.x,
                            (image_before.y / -image_before.z - g_ray_before.w) / g_ray_before.z) - centre;
         }
-        // A body that moves by itself, where the rays met one: its own move, by how many of the rays about the pixel did (a mirror's one ray
-        // is all there is to it).
-        if (met > 0.0f) {
-            whole = lerp(whole, bodies / met, met / asked);
+        // What the surface's bend makes of that: the steps to where it showed the same thing, less those a flat one would ask.
+        float3 turn_across, turn_down;
+        denoise_bends(g_guide, g_normals, pixel, guide, size, turn_across, turn_down);
+        const float3 ray = place / guide.r;
+        const float square = dot(ray, facing), slope = abs(square) > 1e-3f ? 1.0f / square : 0.0f;
+        const float3 across = (float3(g_ray.x, 0.0f, 0.0f) - ray * (g_ray.x * facing.x * slope)) * guide.r, down = (float3(0.0f, g_ray.z, 0.0f) - ray * (g_ray.z * facing.y * slope)) * guide.r;
+        const float bulge = rt_bulge_of(rt_bulge(across * 4.0f, turn_across * 4.0f), rt_bulge(down * 4.0f, turn_down * 4.0f));
+        [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
+            const float3x3 turned = (float3x3)to_before;
+            const float3 faced = moves ? normal_before : mul(turned, facing), along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
+            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before) -
+                     rt_image_steps(on_before, faced, along, under, none, none, seen_before);
         }
+        // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
+        // the other: at the mean of the two moves stood the image of neither.
+        whole = met > 0.5f * asked ? bodies / met : whole;
         move = lerp(motion.xy, whole, share);
         // What the widened lobe leaves unfollowed drags behind: the frames held fall with it.
-        const float hides = rt_lobe_hides(smooth_as, guide.r, image, abs(g_ray.x));
-        most = rt_frames_drifting(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), distance(move, whole), hides, 4.0f);
+        const float hides = rt_lobe_hides(smooth_as, guide.r, rt_image_distance(hit, bulge), abs(g_ray.x));
+        most = rt_frames_drifting(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(move, whole), hides, rt_lasts(4.0f, rate));
+        most = lerp(most, min(most, kRtFreshFrames), other);
     } else {
         most = 0.0f;
     }

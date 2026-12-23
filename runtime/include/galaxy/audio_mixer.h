@@ -24,6 +24,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -121,6 +122,8 @@ public:
     [[nodiscard]] std::uint32_t rate() const noexcept { return rate_; }
     [[nodiscard]] bool configured() const noexcept { return voices_ != nullptr; }
     [[nodiscard]] const AudioMixerStats& stats() const noexcept { return stats_; }
+    // The times a voice's filter gave a value that was not finite and started again from silence; read by any thread.
+    [[nodiscard]] std::uint64_t filter_restarts() const noexcept { return filter_restarts_.load(std::memory_order_relaxed); }
 
 private:
     static constexpr std::size_t kMaxSubframe = 512u;  // output samples of one subframe at 192 kHz, rounded up
@@ -338,6 +341,7 @@ private:
     std::array<float, 5> category_gains_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     bool category_gains_set_{};
     AudioMixerStats stats_{};
+    std::atomic<std::uint64_t> filter_restarts_{};
 };
 
 }  // namespace galaxy::audio

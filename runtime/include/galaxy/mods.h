@@ -154,6 +154,13 @@ struct ModInfo {
     bool install_ask_never = false;  // install.ask=no: the player's DON'T ASK AGAIN to its install requests (J-SM4)
     // The player's answers by permission name, as stored (mod_consent.h reads them against the manifest's declarations).
     std::map<std::string, PermissionAnswer> permission_answers;
+    // What mods.ini holds of this mod that its reading this start had nothing for (its description could not be read): the
+    // lines of its choices and of its answers about code, written back as they were.
+    std::string kept_choices;
+    std::string kept_answers;
+    // The list was read without mods.ini or the blocklist (another program held them): it is not the player's, so no mod of
+    // it is on and it is never written over them.
+    bool choices_unread = false;
     // The certificate files its permissions name (net.roots), each with its content's SHA-256 when the list was read; empty
     // for one that could not be read. The player's answer covers them (mod_consent.h permission_digest).
     std::map<std::string, std::string> root_hashes;

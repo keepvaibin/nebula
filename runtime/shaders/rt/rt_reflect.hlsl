@@ -266,6 +266,7 @@ void reflect_at(uint2 px, int2 size) {
                 o = sky;
             }
         }
+        s_rt_lobe_wide = roughness >= 0.03f ? 2.0f * roughness * roughness : 0.0f;  // a normal's turn turns the way by twice as much
         [loop] for (uint shade = first; shade < 2u; ++shade) {
             const bool metal_hit = shade == 1u;
             if (metal_hit) {
@@ -280,6 +281,7 @@ void reflect_at(uint2 px, int2 size) {
             }
         }
     }
+    s_rt_lobe_wide = 0.0f;
     float3 seen = look_.added + look_.tint * end;
     // The sprites before the first thing the ray met (look_.far_, from `from`): they lie over all of it, untinted.
     // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.
@@ -288,7 +290,7 @@ void reflect_at(uint2 px, int2 size) {
     }
     // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
     // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
-    g_raw[px] = rt_finite(float4(min(lobe_weight * seen, 64.0f), clamp(look_.far_, 1.0f, kNoOccluder)));
+    g_raw[px] = rt_finite(float4(rt_radiance(lobe_weight * seen, 64.0f), clamp(look_.far_, 1.0f, kNoOccluder)));
 }
 
 // The checkerboard: a thread a pair of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave

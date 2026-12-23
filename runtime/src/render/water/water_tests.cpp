@@ -2076,11 +2076,11 @@ void test_shader_guard() {
     {
         const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
         check(t.find("fall_plunge(") == std::string::npos &&
-                  clear_t.find("constfloat3froth=kPlungeAlbedo*(sun*v+sky)*plunge;") != std::string::npos &&
-                  clear_t.find("constfloat3below=keep_rgb*under+froth;") != std::string::npos &&
+                  clear_t.find("constfloat3froth=(kPlungeAlbedo*plunge_waves*(1.0f-froth_sheet)+min(rt_lin(froth_layer.rgb),0.9f)*froth_sheet)*(sun*v+sky);") != std::string::npos &&
+                  clear_t.find("constfloat3below=keep_rgb*under*film_dye+froth;") != std::string::npos &&
                   clear_t.find("under=lerp(under,kPlungeAlbedo") == std::string::npos &&
                   clear_t.find("constfloatstruck=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
-                  clear_t.find("constfloatplunge=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
+                  clear_t.find("constfloatplunge_waves=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
                   clear_t.find("constfloatmatte_share=foam?fall_matte:plunge;") != std::string::npos,
               "shader guard: a fall's plunge is white water on the water it strikes, mirrorless");
     }
@@ -2095,6 +2095,22 @@ void test_shader_guard() {
         check(of.find("constfloatband=max(smoothstep(kFallRibbonFrom,kFallRibbonFrom+kFallRibbonRise,churn),impact);") != std::string::npos &&
                   of.find("w.white=lerp(w.white,1.0f,impact);") == std::string::npos,
               "shader guard: a fall's impact is white threads at full churn, not a solid white");
+        // Its air from the lip down, more the farther it has fallen: white over the drop, not near its foot alone (the falls of
+        // Beach Bowl, Honeyhive and the fountain read as clear as glass, 12-12 and 12-22).
+        check(of.find("constfloatair=f.aeration_length>0.0f?1.0f-exp(-max(s,0.0f)/f.aeration_length):broken;constfloatchurn=air*(ribbon+kClumpWhite*clump);") != std::string::npos &&
+                  of.find("max(fall_filaments(x,cells,band),kFallDeepWhite*air*air);") != std::string::npos &&
+                  waves.find("kFallDeepWhite=0.6f;") != std::string::npos,
+              "water: a fall is white down its whole drop, more the farther it has fallen");
+        // And broken as it whitens: threads of white over the whole sheet, its face rougher and its sharp mirror gone to
+        // the sky's mean light, or it mirrors whole palm trees as polished glass (the owner, 12-22).
+        check(of.find("w.white=max(w.white,kFallSprayWhite*air*air*fall_filaments(x,cells,air));w.air=air;") != std::string::npos &&
+                  waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
+                  squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
+              "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
+        const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,kSeaFarCalm*far_sea)));") != std::string::npos &&
+                  seen_far.find("r=lerp(r,rt_environment_sky(g_wrap,dir,kSeaFarRough),far_sea);") != std::string::npos,
+              "water: far waves under a pixel leave the mirror's normal for the sky's blur, no white specks over the far sea");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
         // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
         check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
@@ -2115,6 +2131,54 @@ void test_shader_guard() {
     check(under.find("fresnel_dielectric(") != std::string::npos && under.find("decide_paths(") != std::string::npos &&
               under.find("rt_fresnel_seen(") == std::string::npos,
           "shader guard: under water the exact Fresnel with total internal reflection and R1");
+
+    // Water bends what is under it by Snell's law (a ball of it is a lens), a channel is the pixel's own ring's and takes
+    // no hand-written colour or lifted shadow.
+    const std::string walk = squash(strip_comments(shader_source("rt/rt_transmit.hlsl")));
+    check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),item,n),1.0f/c_ior);") != std::string::npos &&
+              walk.find("unbent") == std::string::npos && walk.find("kWaterWaveBend") == std::string::npos,
+          "water: what lies under it is seen by Snell's law at its face, a ball of it a lens");
+    const std::string bend = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_bend_face("));
+    check(bend.find("constintwhole=max(kBendPixelsLeast,int(h_)/kBendLinesEach);") != std::string::npos,
+          "water: the face it bends by is as wide on the picture at every size, so fish under it are not torn");
+    check(walk.find("if(own_met&&ring_on_rail(rt_item_ring(at))){") != std::string::npos && walk.find("rail_water(") == std::string::npos &&
+              walk.find("kTubeBody") == std::string::npos && walk.find("kTubeBedLit") == std::string::npos &&
+              walk.find("kTubeTint") == std::string::npos &&
+              squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("kRailMirror") == std::string::npos,
+          "water: a channel is its own ring's, clear as the stage's water, with no colour written for it");
+    // The light a water body scatters back weighs the sun by its height over the stage's water, and comes in from above
+    // all along the way, not through the face looked through: by that face's own normal a ring's side wall and far rim,
+    // seen along the water, had the sky's light alone and drew a nearly black band.
+    {
+        const std::string glow = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow("));
+        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*rt_sun_into_water();") !=
+                      std::string::npos &&
+                  glow.find("water_entry(mu)") == std::string::npos,
+              "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
+    }
+    // A sheet of white the game blends over still water (a water row with a body: Freezeflame's ice slide) lies on the
+    // water's pixel as froth by the alpha the game blends it by: drawn as a clear pane it took the pixel from the water
+    // and the slide read as dark deep water.
+    {
+        const std::string froth_clear = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        const std::string surface = squash(strip_comments(shader_source("rt/rt_surface.hlsl")));
+        check(surface.find("constfloatfroth=second&&class_==kClassWater?rt_optics(at).body:0.0f;") != std::string::npos &&
+                  froth_clear.find("constfloatplunge=saturate(plunge_waves+froth_sheet*(1.0f-plunge_waves));") != std::string::npos &&
+                  froth_clear.find("min(rt_lin(froth_layer.rgb),0.9f)*froth_sheet)*(sun*v+sky);") != std::string::npos,
+              "water: a white sheet blended over still water is froth on it, by its own alpha, never a pane in its place");
+    }
+    check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
+              walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
+          "water: a ball of it bends the look in and out and takes the lamps' light");
+    check(walk.find(":water_body&&!rt_eye_under()?kGlobeIor:") != std::string::npos,
+          "water: a globe is a hollow shell, so what it holds is seen upright and in its place");
+    check(squash(strip_comments(shader_source("rt/rt_transmit.hlsl"))).find("kGlobeIor=1.0f;") != std::string::npos, "water: a globe turns the look nowhere");
+    check(walk.find("if(!rt_eye_under()&&ring_on_rail(rt_item_ring(at))){t=channel_water(t,seen);}") != std::string::npos &&
+              squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=channel_water(r,rt_sky_mean());") != std::string::npos &&
+              squash(strip_comments(shader_source("water/water_meniscus.hlsli"))).find("kChannelTint=0.18f,kChannelLeast=0.75f;") != std::string::npos,
+          "water: a channel is a slight cyan and never darker than three quarters of what stands behind it");
+    check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
+          "water: froth takes no more light than a white thing there");
 
     // What each pass must carry.
     check(t.find("#include\"../water/water_meniscus.hlsli\"") != std::string::npos, "shader guard: rt_transmit shares the waterline");
@@ -2209,9 +2273,8 @@ void test_shader_guard() {
     const std::string body = squash(function_body(common, "float3 rt_water_body("));
     const std::string ways = squash(function_body(common, "float rt_water_particle_ways("));
     check(ratio.find("g_water_absorb.xyz:float3(0.340f,0.0565f,0.038f)/0.0565f") != std::string::npos &&
-              body.find("g_water_body.rgb:float3(0.0300f,0.2960f,0.3560f)") != std::string::npos &&
-              ways.find("g_water_body.w:8.0f") != std::string::npos && kWaterOptics[0].absorb.x == 0.340f / 0.0565f &&
-              kWaterOptics[0].deep.y == 0.2960f && kWaterOptics[0].particle_ways == 8.0f,
+              body.find("g_water_body.rgb:") != std::string::npos && ways.find("g_water_body.w:8.0f") != std::string::npos &&
+              kWaterOptics[0].absorb.x == 0.340f / 0.0565f && kWaterOptics[0].particle_ways == 8.0f,
           "shader guard: the tracer's water is its frame's kind, the sea's where none is sent");
     for (const char* stale : {"kWaterAbsorb", "kWaterBody", "kWaterScatterWay"}) {
         check(common.find(stale) == std::string::npos, "shader guard: no fixed water colour is left in rt_common");
@@ -2249,11 +2312,20 @@ void test_water_kinds() {
                 lagoon.z, sea.x, sea.y, sea.z, fresh.x, fresh.y, fresh.z);
     check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(lagoon) > 1.0f && blue_over_green(fresh) < 1.0f,
           "water kinds: a lagoon's blue grows with the way, a fresh stream's never passes its green");
-    const Vec3 lagoon_deep = water_optics(WaterKind::Lagoon).deep, fresh_deep = water_optics(WaterKind::Fresh).deep;
-    check(lagoon_deep.z > lagoon_deep.y && lagoon_deep.y > 4.0f * lagoon_deep.x &&
-              std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}) &&
-              fresh_deep.y < 0.25f * lagoon_deep.y,
-          "water kinds: a lagoon's deep water turquoise-blue, a fresh stream's dark and near grey");
+    // Deep water with nothing behind it (water_plan.h kClearDeep): light, cyan and never blue (the owner). Planted: the
+    // water's own backscatter alone (TearDrop's black ball) and a bluer deep.
+    const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
+    const auto light_cyan = [&](Vec3 d) { return never_blue(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Fresh, WaterKind::Cave, WaterKind::Still}) {
+        check(light_cyan(water_optics(k).deep), "water kinds: deep water is light, cyan and never blue, never black");
+    }
+    check(!light_cyan({0.0048f, 0.029f, 0.029f}), "water kinds: planted: a black ball of water is refused");
+    const Vec3 sand = water_optics(WaterKind::Lagoon).deep;
+    check(never_blue(sand) && std::fabs(sand.y - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.0565f)) < 2e-3f &&
+              std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
+          "water kinds: a lagoon over no floor is water over its white sand");
+    check(!never_blue({0.03f, 0.296f, 0.356f}), "water kinds: planted: a bluer deep is refused");
+    check(!light_cyan({0.04f, 0.06f, 0.055f}), "water kinds: planted: a dark grey fresh water is refused");
     check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
 }
@@ -2854,7 +2926,7 @@ void test_constant_layouts() {
               at("SeaBody", "waves") == offsetof(SeaBodyC, waves) && at("SeaBody", "rippled") == offsetof(SeaBodyC, rippled) &&
               at("SeaBody", "swell") == offsetof(SeaBodyC, swell) && at("SeaBody", "bed_size") == offsetof(SeaBodyC, bed_size) &&
               at("SeaBody", "bed_first") == offsetof(SeaBodyC, bed_first) &&
-              at("SeaBody", "radius") == offsetof(SeaBodyC, radius) &&
+              at("SeaBody", "radius") == offsetof(SeaBodyC, radius) && at("SeaBody", "turns") == offsetof(SeaBodyC, pad) &&
               at("GatherConstants", "front") == offsetof(GatherConstantsC, front),
           "constants: the members land where HLSL puts them");
     const std::string sea = strip_comments(shader_source("rt/rt_sea.hlsli"));
@@ -3485,27 +3557,22 @@ void test_sea_layers() {
         return 0.35f + 0.65f * t * t * (3.0f - 2.0f * t);
     };
     const std::array<float, 3> pool = shader_constant(common, "kPoolRipples");
-    const std::string heights = squash(function_body(common, "float3 sea_heights("));
-    check(l.still.x > 0.0f && part(0.25f) < 0.45f && part(0.30f) == 1.0f && part(0.45f) == 1.0f && part(1.0f) == 1.0f &&
-              heights.find("constfloatlives=smoothstep(kSeaStill.x,kSeaStill.y,waves);") != std::string::npos &&
-              heights.find("returnmax(waves*lerp(0.35f,1.0f,lives),kPoolRipples*lives)*sea_gusts(p)*tanh(") != std::string::npos,
-          "sea layers: a spring lies still, a fountain and a lagoon do not");
+    check(l.still.x > 0.0f && part(0.25f) < 0.45f && part(0.30f) == 1.0f && part(0.45f) == 1.0f && part(1.0f) == 1.0f, "sea layers: a spring lies still, a fountain and a lagoon do not");
     const float lives_in_spring = (part(0.25f) - 0.35f) / 0.65f;
     check(pool[0] == 0.0f && pool[1] > 0.35f && pool[1] <= 0.5f && pool[2] > pool[1] && pool[2] <= 1.0f && pool[2] * lives_in_spring < 0.25f * part(0.25f),
           "sea layers: a pool's fine ripples have a least height, its long waves and a spring none");
-    // The same pool where the tracer meets its drawn sheet (rt_surface.hlsl water_normal): over 14 units of water its ripples keep over
-    // half their height, 4 units from its edge none, and a lagoon's shore laps as it did.
-    const std::string surface = strip_comments(shader_source("rt/rt_surface.hlsl")), seen = squash(surface);
-    const auto two = [&surface](const char* name) {
+    // What a shore leaves of the waves, and each set's share over a depth, by the shader's own numbers: a pool of 14 units keeps over half
+    // its ripples' height, 4 units from its edge none; a lagoon laps as it did, and its ripples are its own share's, less over its sand.
+    const auto two = [&common](const char* name) {
         const std::string head = std::string(name) + " = float2(";
-        std::size_t at = surface.find(head);
+        std::size_t at = common.find(head);
         if (at == std::string::npos) return Vec2{};
         at += head.size();
-        const float x = parse_number(surface, at);
-        return Vec2{x, parse_number(surface, at)};
+        const float x = parse_number(common, at);
+        return Vec2{x, parse_number(common, at)};
     };
     const Vec2 bed = two("kPoolBed"), calm = two("kPoolWaves");
-    const float shore = shader_constant(surface, "kShoreCalm")[0], kept_most = shader_constant(surface, "kPoolKept")[0];
+    const float shore = shader_constant(common, "kShoreCalm")[0], kept_most = shader_constant(common, "kPoolKept")[0], on_shore = shader_constant(common, "kShoreRipples")[0];
     const auto eased = [](float from, float to, float x) {
         const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
         return t * t * (3.0f - 2.0f * t);
@@ -3513,12 +3580,64 @@ void test_sea_layers() {
     const auto kept = [&](float depth, float waves, float most) {
         return std::max(eased(0.0f, shore, depth), most * eased(bed.x, bed.y, depth) * (1.0f - eased(calm.x, calm.y, waves)));
     };
+    const auto fine = [&](float waves, float depth, bool pools_alone) {   // the finest set's share
+        const float lives = eased(l.still.x, l.still.y, waves), raised = lives * (pools_alone ? 1.0f - eased(calm.x, calm.y, waves) : 1.0f);
+        return std::max(waves * (0.35f + 0.65f * lives), pool[2] * raised) * std::lerp(on_shore, 1.0f, kept(depth, waves, kept_most));
+    };
     check(kept(14.0f, 0.30f, kept_most) > 0.5f && kept(14.0f, 0.35f, kept_most) > 0.5f && kept(4.0f, 0.30f, kept_most) < 0.05f && kept(14.0f, 0.45f, kept_most) == eased(0.0f, shore, 14.0f),
           "pool ripples: a shallow pool lives, its edge and a lagoon's shore lie down");
     check(!(kept(14.0f, 0.30f, 0.0f) > 0.5f), "pool ripples: planted: by the shore's calm alone a pool is glass");
-    check(seen.find("constfloatpool=kPoolKept*smoothstep(kPoolBed.x,kPoolBed.y,bed)*(1.0f-smoothstep(kPoolWaves.x,kPoolWaves.y,water.waves));") != std::string::npos &&
-              seen.find("none?1.0f:max(smoothstep(0.0f,kShoreCalm,bed),pool);") != std::string::npos,
-          "pool ripples: rt_surface.hlsl keeps them");
+    std::printf("ripples: the finest of Beach Bowl's %.2f of the sea's over the deep, %.2f over 15 units of water (planted: raised as a pool's %.2f), Honeyhive's pools' %.2f\n",
+                fine(0.45f, 900.0f, true), fine(0.45f, 15.0f, true), fine(0.45f, 900.0f, false), fine(0.35f, 14.0f, true));
+    check(fine(0.45f, 900.0f, true) < 0.46f && fine(0.45f, 15.0f, true) < 0.30f && fine(0.35f, 14.0f, true) > 0.5f && fine(1.0f, 900.0f, true) == 1.0f,
+          "ripples: a lagoon's are its own share's, less over its sand; a pool's stand");
+    check(!(fine(0.45f, 900.0f, false) < 0.46f), "ripples: planted: raised with the pools a lagoon's are refused");
+    const std::string share = squash(function_body(common, "float3 sea_share(")), over_bed = squash(function_body(common, "float sea_kept("));
+    check(share.find("constfloatlives=smoothstep(kSeaStill.x,kSeaStill.y,waves),pool=lives*(1.0f-smoothstep(kPoolWaves.x,kPoolWaves.y,waves));") != std::string::npos &&
+              share.find("constfloatfine=lerp(kShoreRipples,1.0f,sea_kept(waves,depth));") != std::string::npos &&
+              share.find("returnmax(waves*lerp(0.35f,1.0f,lives),kPoolRipples*pool)*float3(1.0f,fine,fine);") != std::string::npos &&
+              over_bed.find("returnmax(smoothstep(0.0f,kShoreCalm,bed),pool);") != std::string::npos &&
+              squash(function_body(common, "float3 sea_heights(")).find("returnsea_share(waves,depth)*sea_gusts(p)*tanh(") != std::string::npos,
+          "ripples: water_common.hlsli shares them so");
+    const std::string surface = squash(strip_comments(shader_source("rt/rt_surface.hlsl"))), sea = strip_comments(shader_source("rt/rt_sea.hlsli"));
+    check(surface.find("kept=over>=0.0f?0.0f:none?1.0f:sea_kept(water.waves,bed);") != std::string::npos, "pool ripples: rt_surface.hlsl keeps them");
+    // The light on a bed: focused by the waves that are drawn over it, none finer than the pixel that sees it.
+    const std::string bend = squash(function_body(sea, "float3 sea_curvature(SeaWater w,")), transmit = strip_comments(shader_source("rt/rt_transmit.hlsl"));
+    check(bend.find("constfloat3share=sea_share(waves,depth);constfloatthrown=0.25f*depth*sqrt(kSeaSteep*dot(share*share,whole.xyz));constfloatreach=max(max(disc,thrown),1.0f);") != std::string::npos &&
+              bend.find("constfloatkept=w.body!=0u?1.0f:sea_kept(waves,depth);") != std::string::npos && bend.find("*(kept/reach);") != std::string::npos,
+          "bed light: by the waves drawn, each set by its own height");
+    check(count_of(bend, "sea_rise") == 1u && bend.find("[loop]for(uintk=0u;k<4u;++k){") != std::string::npos && bend.find("=sea_rise_off_plane(words,w,") != std::string::npos,
+          "bed light: one copy of the waves' read in every pass that shades a hit, its four ends in turn");
+    const float pixels = shader_constant(transmit, "kCausticPixels")[0];
+    check(pixels >= 1.0f && pixels <= 4.0f && squash(function_body(transmit, "float bed_caustic(")).find("max(2.0f*g_sun.w*depth,kCausticPixels*pixel),depth);") != std::string::npos &&
+              squash(function_body(transmit, "float3 bed_sun(")).find("constfloatpixel=-h_at.z*abs(g_ray.x)/max(abs(dot(normalize(h_at),up)),0.25f);") != std::string::npos,
+          "bed light: no line finer than the pixel that sees it");
+}
+
+// Where the waves of a place are read (water_common.hlsli sea_place): the shader's own sums, by the constants of its text.
+struct SeaWander {
+    float reach = 0.0f, cell = 1.0f;
+};
+SeaWander sea_wander(const std::string& common) { return {shader_constant(common, "kSeaWander")[0], shader_constant(common, "kSeaWanderCell")[0]}; }
+struct SeaPlaceAt {
+    Vec2 at, by_x, by_z;
+};
+std::array<float, 3> noise_rise(float x, float y) {
+    const auto corner = [](int i, int j) {
+        std::uint32_t h = static_cast<std::uint32_t>(i) * 0x8DA6B343u ^ static_cast<std::uint32_t>(j) * 0xD8163841u;
+        h ^= h >> 15u, h *= 0x2C1B3C6Du, h ^= h >> 12u;
+        return static_cast<float>(h & 0xFFFFu) / 65535.0f;
+    };
+    const float cx = std::floor(x), cy = std::floor(y), tx = x - cx, ty = y - cy;
+    const float fx = tx * tx * (3.0f - 2.0f * tx), fy = ty * ty * (3.0f - 2.0f * ty), dx = 6.0f * tx * (1.0f - tx), dy = 6.0f * ty * (1.0f - ty);
+    const int i = static_cast<int>(cx), j = static_cast<int>(cy);
+    const float a = corner(i, j), b = corner(i + 1, j), c = corner(i, j + 1), d = corner(i + 1, j + 1);
+    return {std::lerp(std::lerp(a, b, fx), std::lerp(c, d, fx), fy), dx * std::lerp(b - a, d - c, fy), dy * (std::lerp(c, d, fx) - std::lerp(a, b, fx))};
+}
+SeaPlaceAt sea_place(SeaWander w, float x, float z) {
+    const auto a = noise_rise(x / w.cell + 3.0f, z / w.cell + 71.0f), b = noise_rise(x / w.cell + 44.0f, z / w.cell + 9.0f);
+    const float rise = 2.0f * w.reach / w.cell;
+    return {{x + 2.0f * w.reach * (a[0] - 0.5f), z + 2.0f * w.reach * (b[0] - 0.5f)}, {1.0f + rise * a[1], rise * b[1]}, {rise * a[2], 1.0f + rise * b[2]}};
 }
 
 // The sea's surface as the mesh holds it (water_common.hlsli sea_shift over the two widest wave sets, gusts at their most) at quads of
@@ -3529,7 +3648,7 @@ struct SeaFolds {
     double white = 0.0;       // the share of a sea of no gust under foam (water_optics.hlsli jacobian_foam's mean)
 };
 SeaFolds sea_folds(const std::array<std::vector<std::complex<float>>, 2>& h0, const SeaLayers& l, float choppiness, float gust, float most,
-                   std::array<float, 2> foam) {
+                   std::array<float, 2> foam, SeaWander wander = {}) {
     SeaFolds out;
     constexpr int n = 320;
     constexpr float quad = 8.0f;
@@ -3555,17 +3674,19 @@ SeaFolds sea_folds(const std::array<std::vector<std::complex<float>>, 2>& h0, co
         for (int z = 0; z < n; ++z) {
             for (int x = 0; x < n; ++x) {
                 const float px = quad * static_cast<float>(x) + 17.0f * t, pz = quad * static_cast<float>(z) - 11.0f * t;
-                const float qx = (l.turn.x * px + l.turn.y * pz) / l.stretch + l.moved.x, qz = (l.turn.x * pz - l.turn.y * px) / l.stretch + l.moved.y;
+                const SeaPlaceAt on = sea_place(wander, px, pz);
+                const float qx = (l.turn.x * on.at.x + l.turn.y * on.at.y) / l.stretch + l.moved.x, qz = (l.turn.x * on.at.y - l.turn.y * on.at.x) / l.stretch + l.moved.y;
                 const float sideways = std::min(gust, most);
+                const float even = 2.0f / (on.by_x.x * on.by_x.x + on.by_x.y * on.by_x.y + on.by_z.x * on.by_z.x + on.by_z.y * on.by_z.y);
                 float h = 0.0f, sx = 0.0f, sz = 0.0f, area = 0.0f;
                 for (int c = 0; c < 2; ++c) {
-                    const auto a = read(c, px, pz), b = read(c, qx, qz);
+                    const auto a = read(c, on.at.x, on.at.y), b = read(c, qx, qz);
                     h += gust * (l.share.x * a[1] + l.share.y * b[1]);
                     sx += sideways * (l.share.x * a[0] + l.share.y * (l.turn.x * b[0] - l.turn.y * b[2]));
                     sz += sideways * (l.share.x * a[2] + l.share.y * (l.turn.y * b[0] + l.turn.x * b[2]));
                     area += sideways * (l.share.x * (a[3] - 1.0f) + l.share.y / l.stretch * (b[3] - 1.0f));
                 }
-                at[static_cast<std::size_t>(z * n + x)] = {px + sx, pz + sz};
+                at[static_cast<std::size_t>(z * n + x)] = {px + even * (sx * on.by_x.x + sz * on.by_x.y), pz + even * (sx * on.by_z.x + sz * on.by_z.y)};
                 hj += double{h} * area, hh += double{h} * h, jj += double{area} * area;
                 ++seen, white += std::clamp((foam[0] - 1.0f - area) / (foam[0] - foam[1]), 0.0f, 1.0f);
             }
@@ -3582,6 +3703,86 @@ SeaFolds sea_folds(const std::array<std::vector<std::complex<float>>, 2>& h0, co
     out.crest = hj / std::sqrt(std::max(hh * jj, 1e-12));
     out.white = white / seen;
     return out;
+}
+
+// The sea over the plane, its two widest wave sets each laid twice with their own gusts, 512 places a side at 24 units: how like itself it
+// is a tile further on (1: the same waves again), the most of the eight ways round.
+double sea_likeness(const std::array<std::vector<std::complex<float>>, 2>& h0, const SeaLayers& l, SeaWander wander) {
+    constexpr int n = 512;
+    constexpr float quad = 24.0f;
+    const std::array<CascadeField, 2> f{evaluate_cascade(h0[0], WaveSpectrum::kTiles[0], 41.3f, 0.0f), evaluate_cascade(h0[1], WaveSpectrum::kTiles[1], 41.3f, 0.0f)};
+    const auto height = [&](float x, float z) {
+        const SeaPlaceAt on = sea_place(wander, x, z);
+        const float qx = (l.turn.x * on.at.x + l.turn.y * on.at.y) / l.stretch + l.moved.x, qz = (l.turn.x * on.at.y - l.turn.y * on.at.x) / l.stretch + l.moved.y;
+        const auto read = [&](std::size_t c, float u, float v) {
+            const float to = 256.0f / WaveSpectrum::kTiles[c], a = u * to, b = v * to;
+            const int i = static_cast<int>(std::floor(a)), j = static_cast<int>(std::floor(b));
+            const float s = a - std::floor(a), t = b - std::floor(b);
+            const auto at = [&](int p, int q) { return f[c].displacement[static_cast<std::size_t>(((j + q) & 255) * 256 + ((i + p) & 255))][1]; };
+            return std::lerp(std::lerp(at(0, 0), at(1, 0), s), std::lerp(at(0, 1), at(1, 1), s), t);
+        };
+        const float swell = 0.85f + 0.3f * noise_rise(x / 2100.0f + 5.0f, z / 2100.0f + 9.0f)[0];  // the widest set's slight gusts
+        return swell * (l.share.x * read(0, on.at.x, on.at.y) + l.share.y * read(0, qx, qz)) + l.share.x * read(1, on.at.x, on.at.y) + l.share.y * read(1, qx, qz);
+    };
+    std::vector<float> field(static_cast<std::size_t>(n) * n);
+    for (int z = 0; z < n; ++z) {
+        for (int x = 0; x < n; ++x) field[static_cast<std::size_t>(z * n + x)] = height(quad * static_cast<float>(x) - 6000.0f, quad * static_cast<float>(z) - 6000.0f);
+    }
+    double most = 0.0;
+    for (int way = 0; way < 8; ++way) {
+        const float turn = static_cast<float>(way) * 0.25f * std::numbers::pi_v<float>;
+        const float reach = WaveSpectrum::kTiles[0] * (way % 2 == 0 ? 1.0f : std::numbers::sqrt2_v<float>);  // the tile's side, and its diagonal
+        const float dx = reach * std::cos(turn), dz = reach * std::sin(turn);
+        double ab = 0.0, aa = 0.0, bb = 0.0;
+        for (int z = 0; z < n; z += 3) {
+            for (int x = 0; x < n; x += 3) {
+                const double a = field[static_cast<std::size_t>(z * n + x)], b = height(quad * static_cast<float>(x) - 6000.0f + dx, quad * static_cast<float>(z) - 6000.0f + dz);
+                ab += a * b, aa += a * a, bb += b * b;
+            }
+        }
+        most = std::max(most, ab / std::sqrt(std::max(aa * bb, 1e-12)));
+    }
+    return most;
+}
+
+// No two tiles of the sea alike (gold7): the place the waves are read at wanders, and their light turns with it. Planted: no wander, and
+// a slope left as it was read.
+void test_sea_wander() {
+    const std::string common = strip_comments(shader_source("water/water_common.hlsli")), flat = squash(common);
+    const SeaWander w = sea_wander(common);
+    const SeaLayers l = sea_layers(common);
+    WaveSpectrum fresh;
+    fresh.wind_speed = 600.0f;
+    fresh.fetch = 150000.0f;
+    const WaveSpectrum open;
+    const auto alike = [&l](const WaveSpectrum& s, SeaWander by) { return sea_likeness({initial_spectrum(s, 0u, 1u), initial_spectrum(s, 1u, 1u)}, l, by); };
+    const double sea = alike(open, w), bay = alike(fresh, w), still = alike(open, {});
+    // How the place read moves as the place does, against the place itself a little further on; and the most it draws the waves out.
+    float off = 0.0f, drawn = 0.0f, unturned = 0.0f;
+    for (int k = 0; k < 4000; ++k) {
+        const float x = 173.0f * static_cast<float>(k % 63) - 5000.0f, z = 211.0f * static_cast<float>(k / 63) - 6000.0f;
+        const SeaPlaceAt p = sea_place(w, x, z), px = sea_place(w, x + 4.0f, z), mx = sea_place(w, x - 4.0f, z), pz = sea_place(w, x, z + 4.0f), mz = sea_place(w, x, z - 4.0f);
+        const float a = (px.at.x - mx.at.x) / 8.0f, b = (px.at.y - mx.at.y) / 8.0f, c = (pz.at.x - mz.at.x) / 8.0f, d = (pz.at.y - mz.at.y) / 8.0f;
+        off = std::max({off, std::fabs(a - p.by_x.x), std::fabs(b - p.by_x.y), std::fabs(c - p.by_z.x), std::fabs(d - p.by_z.y)});
+        unturned = std::max({unturned, std::fabs(a - 1.0f), std::fabs(b), std::fabs(c), std::fabs(d - 1.0f)});
+        drawn = std::max({drawn, std::hypot(p.by_x.x, p.by_x.y), std::hypot(p.by_z.x, p.by_z.y), 1.0f / std::hypot(p.by_x.x, p.by_x.y), 1.0f / std::hypot(p.by_z.x, p.by_z.y)});
+    }
+    std::printf("sea wander: a tile further on the open sea is like itself by %.2f, Buoy Base's by %.2f (planted: no wander %.2f); its slopes off by %.4f at the most (unturned %.2f), "
+                "a wave drawn %.2f times at the most\n", sea, bay, still, off, unturned, drawn);
+    check(sea < 0.25 && bay < 0.1, "sea wander: no two tiles of the sea are alike");
+    check(still > 0.5, "sea wander: planted: without it the sea comes again a tile further on");
+    check(off < 0.004f && unturned > 0.1f, "sea wander: the light turns as the place it is read at does");
+    check(drawn < 1.5f, "sea wander: no wave is drawn out past half its size");
+    check(flat.find("returnfloat2(dot(rise,q.by_x),dot(rise,q.by_z));") != std::string::npos && flat.find("q.at+=off.x*q.by_x+off.y*q.by_z;") != std::string::npos &&
+              flat.find("q.at=p+2.0f*kSeaWander*(float2(x.x,z.x)-0.5f);q.by_x=float2(1.0f+rise*x.y,rise*z.y);q.by_z=float2(rise*x.z,1.0f+rise*z.z);") != std::string::npos &&
+              flat.find("sum.xz=sea_by_place(place,sum.xz)*(2.0f/(dot(place.by_x,place.by_x)+dot(place.by_z,place.by_z)));") != std::string::npos,
+          "sea wander: water_common.hlsli reads it so");
+    const std::string mesh = squash(strip_comments(shader_source("water/water_displace_clipmap.hlsl"))), light = strip_comments(shader_source("rt/rt_sea.hlsli")), lit = squash(light);
+    check(mesh.find("constSeaPlaceplace=sea_place(p);") != std::string::npos && mesh.find("d.slopes=sea_by_place(place,d.slopes);") != std::string::npos,
+          "sea wander: the mesh takes it");
+    check(squash(function_body(light, "float2 sea_slopes_seen(")).find("returnsea_by_place(place,sum);") != std::string::npos && count_of(lit, "sea_place(") == 3u &&
+              lit.find("l.place=sea_beside(seen,l.p-here);") != std::string::npos && lit.find("constSeaPlaceplace=sea_beside(seen,p-here);") != std::string::npos,
+          "sea wander: and every read of its light");
 }
 
 // The crests drawn to peaks (gold7), by the choppiness every stage runs at, and no water folded over itself. Planted: the shift's sign
@@ -3611,7 +3812,8 @@ void test_choppiness() {
     constexpr float kGustMost = 0.35f + 1.3f;
     const WaveSpectrum open;
     const std::array<std::vector<std::complex<float>>, 2> h0{initial_spectrum(open, 0u, 1u), initial_spectrum(open, 1u, 1u)};
-    const SeaFolds sea = sea_folds(h0, l, now, kGustMost, l.most, foam), still = sea_folds(h0, l, now, 1.0f, l.most, foam);
+    const SeaWander wander = sea_wander(strip_comments(shader_source("water/water_common.hlsli")));
+    const SeaFolds sea = sea_folds(h0, l, now, kGustMost, l.most, foam, wander), still = sea_folds(h0, l, now, 1.0f, l.most, foam);
     const SeaFolds gold6 = sea_folds(h0, l, 0.8f, 1.0f, l.most, foam), past = sea_folds(h0, l, 2.4f * now / 1.28f, kGustMost, kGustMost, foam);
     const SeaFolds wide = sea_folds(h0, l, now, 1.0f, l.most, {0.9f, 0.4f});  // gold6's threshold
     // The wind the code-drawn seas are cooked with (Beach Bowl, Buoy Base): lower waves, their crests white still.
@@ -3666,7 +3868,7 @@ void test_water_light() {
           "crest light, white water: read for water alone");
     check(c.find("under+=rt_water_body()*kCrestHue*sun*v*(crest_sss*(toward*toward*toward+kCrestWrap*saturate(1.0f-c)));") != std::string::npos &&
               c.find("}elseif(water){constfloattoward=saturate(dot(look,rt_sun_about(n)));") != std::string::npos &&
-              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under+froth;"),
+              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under*film_dye+froth;"),
           "crest light: the sun that reaches it alone, in the stage's own water, under the mirror and beside the white water");
     const std::array<float, 3> hue = shader_constant(clear, "kCrestHue");
     check(hue[0] <= 1.0f && hue[1] >= 1.0f && hue[1] <= 1.4f && hue[2] >= 1.0f && hue[2] <= 1.4f, "crest light: a shade toward teal, no neon");
@@ -4492,6 +4694,161 @@ void test_water_start() {
     scene.clear(dev);
 }
 
+// A channel's rail from three places and their handles, in the golden pak's ring; `second`: each point's width in twelfths of 1200.
+Blob ring_blob(const float (&places)[3][9], bool closed, std::int32_t second) {
+    constexpr std::size_t kBody = 96 + 256, kRails = 96 + 3 * 256;
+    Blob b = blob_of(kGolden, sizeof kGolden);
+    put_u32(b, kBody + offsetof(NfldBody, kind), static_cast<std::uint32_t>(FluidBodyKind::Ring));
+    put_u32(b, kBody + offsetof(NfldBody, flags), kNfldBodyRail | (closed ? kNfldBodyRailClosed : 0u));
+    put_f32(b, kBody + offsetof(NfldBody, waves), 1.0f);
+    put_f32(b, kBody + offsetof(NfldBody, size), 1200.0f);
+    for (std::size_t k = 0; k < 3u; ++k) put_f32(b, kBody + offsetof(NfldBody, up) + 4u * k, k == 1u ? 1.0f : 0.0f);
+    for (std::size_t p = 0; p < 3u; ++p) {
+        for (std::size_t k = 0; k < 9u; ++k) put_f32(b, kRails + 80u * p + 4u * k, places[p][k]);
+        put_u32(b, kRails + 80u * p + offsetof(NfldRailPoint, args) + 4u, static_cast<std::uint32_t>(second));
+    }
+    reseal(b);
+    return b;
+}
+
+// The surf courses (gold7: Loopdeeloop, Loopdeeswoop): their water keeps to its channel round a loop, its waves meet where a closed
+// course's ends do, the light lies on the waves that stand there, and Mario swims on the game's own.
+void test_ring_course(const std::string& common, const std::string& sea, const std::string& sheet) {
+    namespace rt = galaxy::render::rt;
+    constexpr float kTau = 2.0f * std::numbers::pi_v<float>;
+    // Whole turns round a closed channel, the nearest to the game's.
+    const std::array<float, 2> joined = ring_turns(153547.0f, 157482.0f), open_ = ring_turns(0.0f, 157482.0f);
+    const auto part = [](float x) { return std::fabs(x - std::round(x)); };
+    check(open_ == kRingTurns && part(joined[0] * 153547.0f / kTau) < 1e-3f && part(joined[1] * 153547.0f / kTau) < 1e-3f &&
+              std::fabs(joined[0] * 153547.0f - kRingTurns[0] * 157482.0f) <= 0.501f * kTau && std::fabs(joined[1] * 153547.0f - kRingTurns[1] * 157482.0f) <= 0.501f * kTau,
+          "ring course: a closed channel's waves go round it whole, the nearest to the game's; an open one's are the game's");
+    // What stands of them away from Mario.
+    check(ring_share(400.0f, 0.3f, 0.0f) == 1.0f && ring_share(400.0f, 0.3f, kRingNear) == 1.0f && std::fabs(ring_share(2400.0f, 1.0f, 1e6f) - 1.0f) < 1e-6f &&
+              std::fabs(ring_share(500.0f, 1.0f, 1e6f) - kRingNarrowShare) < 1e-6f && ring_share(2400.0f, 0.2f, 1e6f) < 0.05f,
+          "ring course: whole about Mario and on wide level water; low on a narrow course, next to none on one that falls");
+    const std::string text = strip_comments(shader_source("water/water_common.hlsli"));
+    check(shader_constant(text, "kRingNear")[0] == kRingNear && shader_constant(text, "kRingFar")[0] == kRingFar && shader_constant(text, "kRingNarrow")[0] == kRingNarrow &&
+              shader_constant(text, "kRingWide")[0] == kRingWide && shader_constant(text, "kRingNarrowShare")[0] == kRingNarrowShare &&
+              common.find("constfloatfar_=lerp(kRingNarrowShare,1.0f,smoothstep(kRingNarrow,kRingWide,bank))*saturate(level)*saturate(level);returnlerp(1.0f,far_,smoothstep(kRingNear,kRingFar,away));") !=
+                  std::string::npos &&
+              sheet.find("share=ring_share(half_,dot(v.normal,g_displace.up),") != std::string::npos && sea.find("share=ring_share(r.half_,dot(cross(r.tangent,r.side),b.up),away);") != std::string::npos,
+          "ring course: the mesh and its light take the same share");
+    // A loop (in along +x, round over the top and out along +x again, 1,500 to the side): its water faces the middle all the way.
+    constexpr float kR = 3000.0f, kC = 4000.0f;
+    const float loop[3][9] = {{0, 0, 0, -kC, 0, 0, kC, 0, 0}, {0, 2 * kR, 700, kC, 2 * kR, 700, -kC, 2 * kR, 700}, {0, 0, 1500, -kC, 0, 1500, kC, 0, 1500}};
+    WaterStageData looped;
+    check(load_water_pak(ring_blob(loop, false, 5).span(), looped) == PakError::None, "ring course: a loop loads");
+    const ChannelDesc course = rt::rt_channel_of(looped, 1);
+    float in_ = 1.0f, turned = 1.0f;
+    float strays = 0.0f;   // from the curve the pak gives
+    if (course.points.size() == 9u) {
+        ChannelDesc whole;
+        for (const float (&p)[9] : loop) whole.points.push_back({{p[0], p[1], p[2]}, {p[3], p[4], p[5]}, {p[6], p[7], p[8]}, 1000.0f, {0.0f, 1.0f, 0.0f}});
+        Vec3 last{};
+        for (int k = 0; k <= 800; ++k) {
+            const RailSample s = sample_rail(course, 0.01f * static_cast<float>(k));
+            strays = std::max(strays, length(s.position - sample_rail(whole, 0.0025f * static_cast<float>(k)).position) + std::fabs(s.width - 1000.0f));
+            const Vec3 side = normalize(cross(s.up, s.tangent)), up = cross(s.tangent, side), middle = Vec3{0.0f, kR, s.position.z} - s.position;
+            in_ = std::min(in_, dot(up, normalize(middle)));
+            turned = k != 0 ? std::min(turned, dot(side, last)) : turned;
+            last = side;
+        }
+    }
+    std::printf("ring course: round a loop its water faces the middle by %.2f at the least, its side turns by %.3f a hundredth, its rail strays %.2f units\n", in_, turned, strays);
+    check(course.points.size() == 9u && in_ > 0.5f && turned > 0.95f && strays < 1.0f, "ring course: round a loop its water faces the middle and never turns over");
+    // A spiral up, as steep but never over the top, keeps the world's way up.
+    const float climb[3][9] = {{3000, 0, 0, 3000, -3000, -900, 3000, 3000, 900}, {0, 9000, 3000, 900, 6000, 3000, -900, 12000, 3000}, {-3000, 18000, 0, -3000, 15000, 900, -3000, 21000, -900}};
+    WaterStageData climbing;
+    check(load_water_pak(ring_blob(climb, false, 5).span(), climbing) == PakError::None, "ring course: a climb loads");
+    bool world = true;
+    for (const ChannelPoint& p : rt::rt_channel_of(climbing, 1).points) world = world && p.up.y == 1.0f && p.up.x == 0.0f && p.up.z == 0.0f;
+    check(world, "ring course: a climb that never goes over the top keeps the body's way up");
+    // A closed round of 12,000: what the mesh is sent against where the light finds it, and the waves under Mario against the game's.
+    constexpr float kRound = 12000.0f, kReach = kRound * 0.76980036f;   // a third of a circle a part
+    float round[3][9];
+    for (int p = 0; p < 3; ++p) {
+        const float a = kTau * static_cast<float>(p) / 3.0f, x = std::cos(a), z = std::sin(a);
+        const float place[9] = {kRound * x, 0, kRound * z, kRound * x + kReach * z, 0, kRound * z - kReach * x, kRound * x - kReach * z, 0, kRound * z + kReach * x};
+        std::copy(std::begin(place), std::end(place), round[p]);
+    }
+    RecordingDevice dev;
+    rt::RtWaterScene scene;
+    WaterStageData rounded;
+    const Blob round_pak = ring_blob(round, true, 9);
+    check(load_water_pak(round_pak.span(), rounded) == PakError::None && scene.load(dev, round_pak.span()) == PakError::None, "ring course: a closed round loads");
+    rt::RtWaterView view;
+    const float f = 1.0f / std::tan(0.5f);
+    view.world_to_clip = {f, 0, 0, 0, 0, f, 0, -400.0f * f, 0, 0, -1.0002f, -10.0f, 0, 0, -1, 0};
+    view.eye = {0.0f, 400.0f, 0.0f};
+    view.viewport_height = 1080.0f;
+    view.fov_y = 1.0f;
+    view.game_step = view.water_drawn = true;
+    const float where = 4.4f;   // Mario's turn round it
+    view.focus = {kRound * std::cos(where), 0.0f, kRound * std::sin(where)};
+    view.waves.ring_known = true;
+    view.waves.ring_wave = {0.7f, -1.9f, 80.0f, 100.0f};
+    for (std::uint64_t frame = 1; frame < 4; ++frame) {
+        view.frame = view.game_step_index = frame;
+        view.fence_value = 950u + frame;
+        view.time = 2.0 + static_cast<double>(frame) / 60.0;
+        check(scene.record(dev, view).empty(), "ring course: its frame is recorded");
+    }
+    std::vector<Vec3> places;
+    std::vector<float> along;
+    for (const rt::RtWaterRow& row : scene.body_rows(1)) {
+        along.push_back(along.empty() ? 0.0f : along.back() + length(row.place - places.back()));
+        places.push_back(row.place);
+    }
+    float across_off = 0.0f, along_off = 0.0f, mario_off = 1e9f, seam_off = 1e9f;
+    std::uint32_t sent = 0u;
+    for (const RecordedOp& op : dev.ops) {
+        DisplaceConstantsC c;
+        if (op.kind != RecordedOp::Kind::Dispatch || op.program != WaterProgram::DisplaceSurface || op.binds.constants[0].size() != sizeof c || places.size() < 2u) continue;
+        std::memcpy(&c, op.binds.constants[0].data(), sizeof c);
+        const auto rise = [&](float from_rail, float on) {
+            return ring_height(c.ring_wave[0], c.ring_wave[1], c.ring_wave[2], c.ring_wave[3], from_rail, on, 1.0f, {c.bowl_clock, c.bowl_share});
+        };
+        // The waves where its ends meet, from either side; under Mario, the game's by the rail's true length (a cubic a third round).
+        seam_off = std::fabs(rise(1200.0f, 0.0f) - rise(1200.0f, along.back()));
+        const RailSpot under = rail_spot(places, along, true, view.focus);
+        const ChannelDesc rail = rt::rt_channel_of(rounded, 1);
+        float arc = 0.0f, best = 1e9f, at_ = 0.0f;
+        for (int k = 1; k <= 3000; ++k) {
+            const Vec3 a = sample_rail(rail, 0.001f * static_cast<float>(k - 1)).position, b = sample_rail(rail, 0.001f * static_cast<float>(k)).position;
+            arc += length(b - a);
+            if (length(b - view.focus) < best) best = length(b - view.focus), at_ = arc;
+        }
+        mario_off = std::fabs(rise(1200.0f, under.along) - ring_height(0.7f, -1.9f, 80.0f, 100.0f, 1200.0f, at_, 1.0f));
+        const std::vector<std::uint8_t>& vertices = dev.filled[op.binds.refs[*water_binding(WaterProgram::DisplaceSurface, "g_surface")].handle];
+        for (std::size_t v = 0; v + 32u <= vertices.size(); v += 32u) {
+            float row[8];
+            std::memcpy(row, vertices.data() + v, sizeof row);
+            const Vec3 at{row[0], row[1], row[2]};
+            const RailSpot spot = rail_spot(places, along, true, at);
+            const float off = std::fabs(spot.along - row[7]);
+            across_off = std::max(across_off, std::fabs(dot(at - spot.place, normalize(cross(Vec3{0.0f, 1.0f, 0.0f}, spot.way))) - row[3]));
+            along_off = std::max(along_off, std::min(off, along.back() - off));
+            ++sent;
+        }
+    }
+    std::printf("ring course: %u places of a round, the light %.1f across and %.1f along from the mesh; its ends meet to %.2f units, Mario's water is the game's to %.2f\n", sent, across_off,
+                along_off, seam_off, mario_off);
+    check(sent != 0u && across_off < 25.0f && along_off < 25.0f, "ring course: the light finds each place of the sheet where the mesh has it");
+    check(seam_off < 0.5f, "ring course: the waves meet where the channel's ends do");
+    check(mario_off < 3.0f, "ring course: under Mario they are the game's own");
+    scene.clear(dev);
+    // The light reads its rows as that curve, and each row's bank by itself.
+    const std::string rail_text = squash(function_body(strip_comments(shader_source("rt/rt_sea.hlsli")), "bool sea_rail("));
+    check(rail_text.find("float3on=rail_curve(from.xyz,to.xyz,way_from,way_to,share,way);share=clamp(share+dot(at-on,way)/max(dot(way,way),1e-6f),-0.25f,1.25f);on=rail_curve(from.xyz,to.xyz,way_from,way_to,share,way);way=normalize(way);") !=
+                  std::string::npos &&
+              rail_text.find("r.along=lerp(from.w,to.w,share);r.across=dot(at-on,side);") != std::string::npos &&
+              rail_text.find("r.half_=lerp(ring_bank_of(up0),ring_bank_of(up1),share);") != std::string::npos && rail_text.find("constboolclosed=dot(apart,apart)<1.0f;") != std::string::npos &&
+              common.find("way=6.0f*s*r*(to-from)+reach*(r*(1.0f-3.0f*s)*way_from-s*(2.0f-3.0f*s)*way_to);returnfrom+s*s*(3.0f-2.0f*s)*(to-from)+reach*s*r*(r*way_from-s*way_to);") !=
+                  std::string::npos &&
+              common.find("returnnormalize(before*(b/a)+after*(a/b));") != std::string::npos,
+          "ring course: the light reads the rail as the curve it is");
+}
+
 // A ring of water is the game's OceanRing (gold7: Sea Slide, Loopdeeloop, Loopdeeswoop; OceanRing.cpp): its half width the pak's default
 // width by a point's second argument in twelfths, its ends joined where the pak says so, its waves the ones Mario swims on.
 void test_ring_water() {
@@ -4544,9 +4901,9 @@ void test_ring_water() {
         off = std::max(off, std::fabs(game - ours));
     }
     check(from == 1200.0f && falls && off < 1.0f, "ring water: across it from the game's own bank, the way the game counts");
-    check(displace.find("ring_across(v.across),v.along,g_displace.ring_rate)") != std::string::npos &&
-              sea.find("cos(b.swell.x+0.003f*ring_across(r.across)+0.0003f*r.along);") != std::string::npos &&
-              sea.find("returnr.bank*(r.side*(-0.003f*a)+r.tangent*(0.0003f*a+0.0025f*c))+r.fade*h;") != std::string::npos,
+    check(displace.find("ring_across(v.across),v.along,g_displace.ring_rate,float2(g_displace.bowl_clock,g_displace.bowl_share))") != std::string::npos &&
+              sea.find("cos(b.swell.x+0.003f*ring_across(r.across)+b.turns.x*r.along);") != std::string::npos &&
+              sea.find("returnshare*(r.bank*(r.side*(-0.003f*a)+r.tangent*(b.turns.x*a+b.turns.y*c))+r.fade*h);") != std::string::npos,
           "ring water: the mesh and its light take the waves at that place");
     // Its waves lie down at its banks as the game's points do (OceanRing.cpp initPoints: fifteen across, two a side eased), and
     // how that share changes is the light's own.
@@ -4569,8 +4926,8 @@ void test_ring_water() {
               bank_text.find("returnsin(0.5f*kWaterPi*t);") != std::string::npos,
           "ring water: the shaders' banks are those");
     const std::string sheet = squash(function_body(strip_comments(shader_source("water/water_displace_clipmap.hlsl")), "void displace_surface("));
-    check(sheet.find("bank=ring_bank(v.across,ring_bank_of(v.normal),slope);v.normal=normalize(v.normal);") != std::string::npos &&
-              sheet.find("h0=bank*ring_height(") != std::string::npos && sheet.find("height*=bank;jac=1.0f+bank*(jac-1.0f);up_by*=bank;") != std::string::npos &&
+    check(sheet.find("constfloathalf_=ring_bank_of(v.normal);bank=ring_bank(v.across,half_,slope);v.normal=normalize(v.normal);") != std::string::npos &&
+              sheet.find("h0=bank*share*ring_height(") != std::string::npos && sheet.find("height*=bank;jac=1.0f+bank*(jac-1.0f);up_by*=bank;") != std::string::npos &&
               sheet.find("ripple=bank*(") != std::string::npos,
           "ring water: the swell, the waves and the ripples all lie down there");
     check(count_of(sea, "sea_banked(w,b.kind,at,") == 2u && sea.find("rise=rise*r.bank+r.fade*m.crest_height;variance*=r.bank*r.bank;m.crest_height*=r.bank;m.jacobian=1.0f+r.bank*(m.jacobian-1.0f);") != std::string::npos,
@@ -4642,6 +4999,7 @@ void test_ring_water() {
         check(here == 1u && there == 0u, "ring water: of two rings the drawn one is the one the eye is at");
         scene.clear(dev);
     }
+    test_ring_course(common, sea, sheet);
     // The waves' light is read where the mesh took them: on a body's own plane for the clipmap's bodies alone.
     const auto number = [](FluidBodyKind k) { return std::to_string(static_cast<unsigned>(k)) + "u"; };
     check(sea.find("kSeaBowl=" + number(FluidBodyKind::Bowl) + ",kSeaRing=" + number(FluidBodyKind::Ring) + ";") != std::string::npos &&
@@ -4649,44 +5007,96 @@ void test_ring_water() {
                        ")&&dot(n,up)>0.999f;") != std::string::npos &&
               count_of(sea, "sea_on_plane(") == 4u && count_of(sea, "0.999f") == 1u,
           "ring water: a ring is lit by the waves it is raised by, level or not");
-    // The tracer's walls of it (rt_transmit.hlsl): a ring's own turquoise, a ball of water left clear.
+    // The tracer's ring of it (rt_transmit.hlsl, rt_clear.hlsl): the stage's own water, with no tint, body or lift of its own
+    // (checked with the channel's optics above; the owner, 12-08 and 12-21: clear, never blue).
     const std::string transmit_text = strip_comments(shader_source("rt/rt_transmit.hlsl")), transmit = squash(transmit_text);
-    const float open = shader_constant(transmit_text, "kTubeOpen")[0], way = shader_constant(transmit_text, "kTubeWay")[0], bed = shader_constant(transmit_text, "kTubeBed")[0];
-    check(way > 300.0f && way < 1500.0f && open >= 0.85f && open < 1.0f && bed > 0.4f && bed < open &&
-              transmit.find("constbooltube=way_kind==kWayWater&&!unbent&&!rt_eye_under()&&rail_water();") != std::string::npos &&
-              transmit.find("tube_way=tube?smoothstep(0.0f,open_sheet?2.0f*kTubeWay:kTubeWay,way):0.0f;bottomless=max(bottomless,tube_way*(open_end?kTubeOpen:kTubeBed));") !=
-                  std::string::npos &&
-              squash(function_body(transmit_text, "bool rail_water(")).find("returnrows>1u;") != std::string::npos,
-          "ring water: its walls show the sea's own colour, a ball of water none");
-    // That colour: a sunlit turquoise by the stage's light, what is seen through it losing its red; every other water keeps its own.
+    const std::string clear_text = strip_comments(shader_source("rt/rt_clear.hlsl")), clear_flat = squash(clear_text);
     const auto colour = [&](const char* name) { return shader_constant(transmit_text, name); };
-    const auto lit = colour("kTubeBody"), tint = colour("kTubeTint");
-    check(lit.size() >= 3u && lit[0] < 0.05f && lit[1] > 0.35f && lit[1] < 0.6f && lit[2] > 1.3f * lit[1] && lit[2] < 0.96f && tint.size() >= 3u &&
-              tint[0] < 0.5f && tint[1] > 0.8f && tint[1] <= tint[2] && tint[2] <= 1.0f && transmit.find("float3body=rt_water_body(),sun_in=sun_v;if(tube){body=kTubeBody*tube_light(") != std::string::npos &&
-              count_of(transmit, "kTubeBody") == 2u && transmit.find("lerp(float3(1.0f,1.0f,1.0f),kTubeTint,tube_way)") != std::string::npos,
-          "ring water: a sunlit turquoise, its own alone");
-    // What its sheet mirrors is seen in that turquoise, on a rail alone: every other water mirrors white as white.
-    const std::string clear_text = strip_comments(shader_source("rt/rt_clear.hlsl"));
-    const auto mirror = shader_constant(clear_text, "kRailMirror");
-    check(mirror[0] >= 0.35f && mirror[0] <= 0.6f && mirror[1] >= 0.75f && mirror[1] <= mirror[2] && mirror[2] <= 1.0f &&
-              squash(clear_text).find("r*=clear_on_rail(ring)?kRailMirror:float3(1.0f,1.0f,1.0f);") != std::string::npos &&
-              squash(function_body(clear_text, "bool clear_on_rail(")).find("returnring!=0u&&g_items.Load(g_at.x+asuint(g_sky_faces.z)+20u+(ring&~kRingHit)*16u)>1u;") != std::string::npos,
-          "ring water: mirrors the sky in its own colour, no other water does");
-    // Lit through its top and both its sides, a wall in its own shade is no grey one; the patches of light in it wander without a
-    // jump when the stage clock's hour closes, and darken nothing past a third.
-    const float kept_sun = colour("kTubeLit")[0], shafts = colour("kTubeShafts")[0], rounds = 3600.0f / colour("kTubeDriftTime")[0];
-    check(kept_sun >= 0.4f && kept_sun <= 0.8f && transmit.find("sun_in=lerp(sun_v,float3(1.0f,1.0f,1.0f),kTubeLit);}") != std::string::npos &&
-              colour("kTubeBedLit")[0] >= 0.2f && colour("kTubeBedLit")[0] <= 0.5f && transmit.find("v=tube?lerp(v,float3(1.0f,1.0f,1.0f),kTubeBedLit):v;") != std::string::npos,
-          "ring water: its shade keeps the sun that comes through its water");
-    check(shafts > 0.1f && shafts < 0.34f && rounds > 1.0f && std::fabs(rounds - std::round(rounds)) < 1e-3f &&
-              squash(function_body(transmit_text, "float tube_light(")).find("return1.0f+kTubeShafts*clamp(") != std::string::npos,
-          "ring water: the light in it wanders, closed in the hour");
+    // From above, nothing solid under it: a body kTubeDepth deep over the open, in by the wave and out by its flat underside. Over still
+    // water the view leaves as it came, moved aside; through a wave's face it turns, and by no more than a wave can turn it.
+    const auto through_body = [](Vec3 look, Vec3 n, Vec3 up, float ior, bool jumps) {
+        const auto bend = [](Vec3 d, Vec3 m, float eta) {
+            const float c = -dot(d, m), k = 1.0f - eta * eta * (1.0f - c * c);
+            return k < 0.0f ? Vec3{} : d * eta + m * (eta * c - std::sqrt(k));
+        };
+        const Vec3 in = bend(look, n, 1.0f / ior), out = bend(in, up, ior);
+        return dot(out, out) > 0.0f ? out : jumps ? look : normalize(in - up * dot(in, up));
+    };
+    float still_turn = 0.0f, least_turn = 9.0f, most_turn = 0.0f, step_ = 0.0f, planted_step = 0.0f;
+    for (const float down : {0.25f, 0.5f, 0.75f, 0.95f}) {
+        const Vec3 look{std::sqrt(1.0f - down * down), -down, 0.0f}, up{0.0f, 1.0f, 0.0f};
+        still_turn = std::max(still_turn, length(through_body(look, up, up, kWaterIor, false) - look));
+        for (const float tilt : {-0.2f, 0.2f}) {
+            const float bent_by = length(through_body(look, normalize(Vec3{tilt, 1.0f, 0.0f}), up, kWaterIor, false) - look);
+            least_turn = std::min(least_turn, bent_by), most_turn = std::max(most_turn, bent_by);
+        }
+        for (int k = -250; k < 250; ++k) {  // along a wave, a thousandth of a turn at a time
+            const Vec3 a = normalize(Vec3{static_cast<float>(k) * 0.001f, 1.0f, 0.0f}), b = normalize(Vec3{static_cast<float>(k + 1) * 0.001f, 1.0f, 0.0f});
+            step_ = std::max(step_, length(through_body(look, a, up, kWaterIor, false) - through_body(look, b, up, kWaterIor, false)));
+            planted_step = std::max(planted_step, length(through_body(look, a, up, kWaterIor, true) - through_body(look, b, up, kWaterIor, true)));
+        }
+    }
+    std::printf("ring water: over the open the view turns %.5f through still water, %.3f to %.3f through a wave's face of 11 degrees, %.3f at a step at the most (planted, unbent past the turn: %.3f)\n", still_turn, least_turn,
+                most_turn, step_, planted_step);
+    check(still_turn < 1e-3f && least_turn > 0.02f && most_turn < 0.6f, "ring water: the view through its body is bent by its waves alone");
+    check(step_ < 0.08f && planted_step > 0.2f, "ring water: and never by a jump (planted: one is refused)");
+    const float depth_ = colour("kTubeDepth")[0];
+    const std::size_t opened = transmit.find("if(own_met&&ring_on_rail(rt_item_ring(at))){"), ended = transmit.find("if(own_met){deep=true;");
+    check(depth_ >= 300.0f && depth_ <= 1500.0f && opened != std::string::npos && ended != std::string::npos && opened < ended &&
+              transmit.find("way=kTubeDepth/max(-dot(dir,up),0.25f);from=s.at+dir*way;constfloat3bent=refract(dir,up,c_ior);dir=dot(bent,bent)>0.0f?bent:normalize(dir-up*dot(dir,up));over_open=true;phase=kStepLast;continue;}") <
+                  ended,
+          "ring water: with nothing solid under it the sky is seen through it, no sea's deep colour");
+    // Red kept against green by that slab, seen straight down, on the tropical lagoons' water at Sea Slide's clear way (rt_stages.tsv
+    // 4000, times kWaterClarity 7) and at the surfing courses' (2200): under 0.8 it shows beside the white of the sky; over 0.5 it stays
+    // a slight cyan.
+    const auto red_kept = [&](float slab, float clear) { return std::exp(-(kWaterOptics[1].absorb.x - 1.0f) * slab / (clear * 7.0f)); };
+    std::printf("ring water: the slab keeps %.3f of red against green on Sea Slide, %.3f on the surfing courses (planted 700: %.3f)\n",
+                red_kept(depth_, 4000.0f), red_kept(depth_, 2200.0f), red_kept(700.0f, 4000.0f));
+    check(red_kept(depth_, 4000.0f) < 0.8f && red_kept(depth_, 2200.0f) > 0.5f, "ring water: thin over the sky it still reads a slight cyan");
+    // A swimmer the depth holds behind the surface is no bed: the aim at it would lay him straight over the bent view of him.
+    check(transmit.find("if(stage==0u&&water_body&&first&&segment==0u&&!k.moving){") != std::string::npos &&
+              transmit.find("}elseif(stage==4u){if(got.met&&got.moving){k=got;") != std::string::npos,
+          "water: a swimmer in a ball of water shows where the game draws him");
+    check(transmit.find("}elseif(got.met&&!got.moving){") != std::string::npos &&
+              transmit.find("k.moving=k.l.hit&&(g_items.Load(g_at.x+k.l.h.item*kItemBytes+4u)&kItemMoves)!=0u;") != std::string::npos,
+          "water: the look is aimed at the drawn bed only where that is no swimmer");
+    // Thin water over ground: none of its own surface at no thickness, all of it past kWaterEdgeWay, and no step between.
+    const std::string optics_text = strip_comments(shader_source("water/water_optics.hlsli"));
+    const float edge = shader_constant(optics_text, "kWaterEdgeWay")[0];
+    const auto edge_share = [](float way, float full) {
+        const float x = std::clamp(way / full, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    };
+    float rise = 0.0f, last_share = 0.0f, planted_rise = 0.0f;
+    bool falls_back = false;
+    for (float way = 0.0f; way <= 2.0f * edge; way += 0.25f) {
+        const float here = edge_share(way, edge);
+        falls_back = falls_back || here < last_share;
+        rise = std::max(rise, here - last_share), last_share = here;
+        planted_rise = std::max(planted_rise, (way >= edge ? 1.0f : 0.0f) - (way - 0.25f >= edge ? 1.0f : 0.0f));
+    }
+    std::printf("thin water: its surface comes in over %.0f units, %.4f a quarter unit at the most (planted, cut at once: %.1f)\n", edge, rise, planted_rise);
+    check(edge >= 18.0f && edge <= 36.0f && edge_share(0.0f, edge) == 0.0f && edge_share(edge, edge) == 1.0f && !falls_back && rise < 0.02f && planted_rise == 1.0f,
+          "thin water: none of its surface at no thickness, all at full, without a step");
+    check(squash(function_body(optics_text, "float water_edge_share(")).find("returnsmoothstep(0.0f,kWaterEdgeWay,way);") != std::string::npos &&
+              transmit.find("if(bed&&!rt_eye_under()){share=max(share*water_edge_share(way),1.0f/255.0f);}") != std::string::npos,
+          "thin water: the surface goes by the way through it to the ground behind it");
+    check(clear_flat.find("cover=plunge+(1.0f-plunge)*share;colour=(froth+share*(colour-froth))/max(cover,1e-3f);") != std::string::npos,
+          "thin water: its white water stays whole, so a shore's line does not fade with it");
+    check(clear_flat.find("kRailMirror") == std::string::npos && clear_flat.find("clear_on_rail") == std::string::npos, "ring water: mirrors the sky as every water does");
+    // What a wave's turn adds to the mirror is laid in part, so the backs of the waves show the bed; the still water's mirror is whole.
+    const float wave_mirror = shader_constant(clear_text, "kWaveMirror")[0];
+    check(wave_mirror > 0.2f && wave_mirror < 0.8f &&
+              clear_flat.find("if(ring!=0u&&!rt_eye_under()){constfloatlevel=meniscus_fresnel(c_still,seen_ior,1.0e4f);paths.fresnel=min(paths.fresnel,lerp(level,paths.fresnel,kWaveMirror));}") !=
+                  std::string::npos &&
+              clear_flat.find("c_still=abs(dot(still,look));") != std::string::npos,
+          "sea light: a wave's back shows the bed under it, the still water mirrors whole");
     // A wave's face toward the sun gives back more of it than the still water, one away from it less, never past a share.
     const std::string sunlit = squash(function_body(transmit_text, "float wave_sunlit("));
     const float turn = colour("kWaveSunlit")[0];
     check(turn >= 0.8f && turn <= 1.6f && sunlit.find("if(ring==0u){return1.0f;}") != std::string::npos &&
               sunlit.find("returnclamp(1.0f+kWaveSunlit*dot(n-still,sun),0.5f,1.6f);") != std::string::npos &&
-              transmit.find("sunlit=sun_in*wave_sunlit(at,s.at,n);") != std::string::npos && count_of(transmit, "sunlit,body);") == 2u,
+              count_of(transmit, "sunlit);") == 2u,
           "sea light: a wave's face to the sun is brighter, one away from it darker");
     const std::string surface_text = strip_comments(shader_source("rt/rt_surface.hlsl"));
     const float whitens = shader_constant(surface_text, "kRailWhite")[0];
@@ -4703,6 +5113,55 @@ void test_ring_water() {
     const float inside = nearest_distance(box, v);
     v.eye.y = 2500.0f;
     check(inside == 10.0f && std::fabs(nearest_distance(box, v) - 1000.0f) < 0.01f, "ring water: the eye's distance is to the rail's box");
+}
+
+// Clear bodies that are not water (glass, crystal, ice, a soap film): each keeps its own colour and can be seen.
+void test_clear_bodies() {
+    const std::string transmit = squash(strip_comments(shader_source("rt/rt_transmit.hlsl")));
+    const std::string clear_text = strip_comments(shader_source("rt/rt_clear.hlsl"));
+    const std::string clear = squash(clear_text);
+    check(transmit.find("constboolcast_given=configured&&!clear_blank_row(colour);constboolpainted=own||(!cast_given&&layer.a>0.5f*kRtLayerOwn);") !=
+              std::string::npos,
+          "glass: a row of white or black gives no cast, so the art keeps its colour (the pink walkway)");
+    check(transmit.find("returnmax(lerp(cast,lin/max(max(lin.r,max(lin.g,lin.b)),0.002f),dyed),1e-4f);") != std::string::npos &&
+              transmit.find("kGlassPale=0.35f,kGlassDyed=0.7f;") != std::string::npos,
+          "glass: saturated art is a dye: it passes that hue whole, not a tenth of its colour (the door jewels)");
+    check(transmit.find("constboolblank=clear_blank_row(colour);constfloat3art=configured&&!blank?") != std::string::npos,
+          "glass: a black or white row is no cast on a stone: the pixel's paint colours it (the green warp star, the door jewels)");
+    check(clear.find("constfloatkIceFrost=0.2f,kIcePaintedFrost=0.7f;") != std::string::npos &&
+              clear.find("constfloatpainted=lerp(kIceFrost,kIcePaintedFrost,smoothstep(kIceArtFrom,kIceArtWhite,luminance(art)));") != std::string::npos,
+          "ice: its frost follows its art, so a white floor is seen to stand on");
+    check(clear.find("constfloatfrost=optics.body<kIceBodyOwn?painted:0.0f;") != std::string::npos,
+          "ice: an ice creature whose row says its own milk takes no frost by its art");
+    check(clear.find("constfloat3art=clear_blank_row(row_colour)&&layer.a>0.5f*kRtLayerOwn?min(rt_lin(layer.rgb),0.9f):rt_clear_body_art(at,layer);") !=
+              std::string::npos,
+          "ice: a white row does not bleach a blue block: the art says the colour");
+    const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
+    check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
+          "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
+    check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
+          "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
+    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
+              clear.find("own_body?max(art,float3(0.35f,0.35f,0.35f))*kIceHue:art;") != std::string::npos &&
+              clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
+              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
+          "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
+    // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
+    // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.
+    const std::size_t bounds_at = clear.find("staticconstfloatkGlassSkyEmpty=");
+    float empty_most = 1.0f, drawn_least = 1.0f;
+    if (bounds_at != std::string::npos) {
+        const std::string bounds = clear.substr(bounds_at, clear.find(';', bounds_at) - bounds_at);
+        empty_most = std::stof(bounds.substr(bounds.find('=') + 1));
+        drawn_least = std::stof(bounds.substr(bounds.find("kGlassSkyDrawn=") + 15));
+    }
+    check(empty_most > 0.001f && drawn_least < 0.033f && empty_most < drawn_least &&
+              clear.find("return1.0f-smoothstep(kGlassSkyEmpty,kGlassSkyDrawn,drawn);") != std::string::npos &&
+              clear.find("returnmax(g_sun_light.rgb,0.0f)*light*glass_empty_sky(dir);") != std::string::npos,
+          "glass: a flat pane under a dark blue sky mirrors that sky, not a white studio plate");
+    check(clear.find("constfloatfloor_=smoothstep(0.995f,0.999f,dot(n,up));") != std::string::npos &&
+              clear.find("(1.0f-floor_)*(kGlassFill*") != std::string::npos,
+          "glass: on a floor in black space the studio's fill and strip do not lie over the pane as one white plate");
 }
 
 void test_water_owner() {
@@ -4990,6 +5449,7 @@ int main() {
     test_vk_async_chain();
     test_sea_headings();
     test_sea_layers();
+    test_sea_wander();
     test_choppiness();
     test_water_light();
 #if defined(GALAXY_WATER_RT_DEVICE_TESTS)
@@ -4998,6 +5458,7 @@ int main() {
     test_sea_waves();
     test_water_contacts();
     test_ring_water();
+    test_clear_bodies();
     test_water_owner();
     test_water_start();
     test_bowl_rim();

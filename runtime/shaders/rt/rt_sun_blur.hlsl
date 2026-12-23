@@ -111,7 +111,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     }
     const float penumbra = nl_sun > 0.0f ? 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(nl_sun, 0.35f) : 0.0f;
     float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
-    const float frames = rt_age_of(centre.a) * kRtSunFrames;
+    const float frames = rt_age_of(centre.a) * rt_lasts(kRtSunFrames, rt_history_scale());
     radius *= clamp(sqrt(8.0f / max(frames, 1.0f)), 1.0f, 2.0f);
     const bool second = g_pass.y != 0u, hard = radius <= kHardRadius;
     const float settled = saturate((frames - 1.0f) / 4.0f);

@@ -83,10 +83,10 @@ static const float kUnderGlowHue = 0.25f;
 // kLensReach R with no step in it or its first two slopes. The stars and the faces behind stretch round the horizon
 // and close up at its edge, every side alike. By a fixed bend (0.3 rad at the horizon, far past the hole's own width
 // on the screen) the ray crossed to the far side and showed the sky beside the tower: a blue crescent in the disc.
-// The bent ray goes on from the hole's plane and shows what it meets (the reflections' walk,
+// The bent ray goes on from where it crosses the hole's plane and shows what it meets (the reflections' walk,
 // rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole), over the game's own
-// pixel by the same ease (`share`): whole at the horizon, none where the bend ends, so no edge shows where the lens
-// stops and the scene's own light carries on. A ray passing inside R is swallowed: black, its edge eased over a tenth
+// pixel by the same ease (`share`; a surface's own pixel also stays near that plane): whole at the horizon, none where
+// the bend ends, so no edge shows where the lens stops and the scene's own light carries on. A ray passing inside R is swallowed: black, its edge eased over a tenth
 // of R. The photon ring (the light circling the hole once before it leaves) a faint sheen on what is seen at 1.5R, no
 // light of its own. At 1.4 rad over 5R, replacing the scene with its own warm rim, the lens read as a cartoon eye with a
 // hard round seam. `far_`: how far the pixel's own surface is along the ray (0: none, the sky): a surface nearer than
@@ -115,16 +115,26 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         if (b >= kLensReach * r) {
             continue;
         }
-        rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
         share = 1.0f;
         if (b < r) {
+            rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
             return true;  // past its horizon: no light comes back
         }
         const float x = saturate((b - r) / ((kLensReach - 1.0f) * r));
         const float ease = (1.0f - x * x) * (1.0f - x * x) * (1.0f - x * x);
-        const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R
-        const float3 source = lens.xyz - (off / b) * source_b;  // on the hole's plane, where the light seen comes from
-        const float3 bent = normalize(source);
+        // A surface keeps its own pixel at the hole's plane, where nothing of it is moved yet, and goes over to the bent picture by
+        // kLensReach R behind it.
+        share = far_ > 0.0f ? ease * smoothstep(0.0f, kLensReach * r, far_ - t) : ease;
+        if (!(share > 0.0f)) {
+            continue;
+        }
+        rt_count_sum(39u, 1u);
+        const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R: what is far off is seen from there
+        // The ray crosses the hole's plane where it was going and only turns there, so what stands close behind the plane
+        // is hardly moved. Started where the far light comes from, up to R beside its own way, it missed the near faces:
+        // Bowser's slide by the hole was half sky (row 341).
+        const float3 crossing = t * dir;
+        const float3 bent = normalize(lens.xyz - (off / b) * source_b);
         // From the hole's plane on (its core and dust are out of the tracer's scene): what stands behind it. No filter comes after,
         // so its sun's point and lamps are two fixed draws, the same at every pixel and frame: drawn anew each time, the
         // whole bent picture boiled. Two, so that a soft shadow has a step between.
@@ -132,12 +142,11 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         [loop] for (uint k = 0u; k < kLensDraws; ++k) {
             uint seed = rt_seed(uint2(0u, 0u), k, 71u);
             g_look_eye = true;  // the eye's own view, bent: the drawn sky
-            behind += rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
+            behind += rt_mirror_seen(crossing, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
             g_look_eye = false;
         }
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
-        share = ease;
         return true;
     }
     return false;
@@ -270,7 +279,7 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
-    const bool gives = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
@@ -278,7 +287,9 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
         const float2 none = float2(0.0f, 0.0f);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
         RtHit h;
+        g_thick_whole = true;  // lava's light from where the eye meets its relief, as the surface pass
         rt_hit_read(item - 1u, triangle_, hit.weight.yz, hit.t * length(ray), float3(0.0f, 0.0f, 0.0f), normalize(ray), abs(g_ray.x), h);
+        g_thick_whole = false;
         sent = h.emission;
     }
     return sent;
@@ -345,12 +356,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 hot_at = place_at(pixel.xy);
             hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
         }
-        // Under water the glow comes to the eye through the water as every surface does (rt_eye_medium): its colour,
-        // the game's picture, first freed of the game's fog its draw laid (rt_unfog: the medium is the one fog under
-        // water), then by what the water lets through and its light added. Its picture went to the eye whole while
-        // everything about it took the water twice.
+        // The game's picture first freed of the fog its draw laid, which was painted over the end of the console's reach: what
+        // lies between the eye and a glow is the traced medium alone, the water's or the air's, as for every surface.
+        const float3 glow_at = place_at(pixel.xy);
+        const float4 fog = hot_item != 0u ? rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        const float3 freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;
+        // Under water it comes to the eye through the water as every surface does (rt_eye_medium): its colour by what the
+        // water lets through, and the water's light added.
         if (rt_eye_under()) {
-            const float3 glow_at = place_at(pixel.xy);
             const bool air_traced = (g_pass.w & 16u) != 0u;
             const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -glow_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
             // The water takes the glow's light by its luminance and kUnderGlowHue of its hue: a lava lake seen through a few
@@ -359,19 +372,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
             const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue);
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
-            float4 fog = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            if (hot_item != 0u) {
-                fog = rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at);
-            }
-            const float3 factor = hot * through / max(1.0f - fog.a, 0.05f);
-            apply_put(id.xy, float4(factor, 1.0f), float4(medium - fog.rgb * fog.a * factor, 0.0f));
+            apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + laid * through, 0.0f));
         } else {
             // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
             // through, its own light added, exact for a glow as bright as white. Without it a far glow stood out of the
             // haze at full strength.
             float3 air_through = 1.0f.xxx, haze = 0.0f.xxx;
             if ((g_pass.w & 16u) != 0u) {
-                const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -place_at(pixel.xy).z);
+                const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -glow_at.z);
                 air_through = rt_enc(saturate(air.a).xxx);
                 haze = max(rt_enc(saturate(air.a) + max(air.rgb, 0.0f)) - air_through, 0.0f);
             }
@@ -380,10 +388,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
                 const float4 coat = g_mirror.Load(pixel);
                 const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
-                const float through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * hot;
-                apply_put(id.xy, float4(through * air_through, 1.0f), float4(rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
+                const float3 through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * air_through;
+                apply_put(id.xy, float4(freed * through, 1.0f), float4(laid * through + rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
             } else {
-                apply_put(id.xy, float4(hot * air_through, 1.0f), float4(haze, 0.0f));
+                apply_put(id.xy, float4(freed * air_through, 1.0f), float4(laid * air_through + haze, 0.0f));
             }
         }
         return;
@@ -422,7 +430,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const RawAbout about = denoise_raw_about(g_guide, pixel.xy, guide, int2(across, high));
         float4 raw;
         if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, about, pixel.xy, false, raw)) {
-            light = rt_indirect_held(raw.rgb);
+            light = max(raw.rgb, 0.0f);
         }
         if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, about, pixel.xy, false, raw)) {
             light += max(raw.rgb, 0.0f);
@@ -467,10 +475,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
     // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
-    // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light. All of it by
-    // the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
-    // specular picture's, or where none was made the light from every side.
-    const float3 around = pbr_flesh_light(light * cue, made.scatter);
+    // Skin takes the hue of the light that falls on it, as everything does. All of it by the closure's one sum (pbr_gather), as a
+    // ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the specular picture's, or where none was made the
+    // light from every side.
+    const float3 around = light * cue;
     const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
     // A thin sheet's far side takes its own side's light (the radiance cache's), through it toward the eye by its `behind` and
     // `straight` shares; its near side's light here passed the face's own light through to itself (W5 thin-sheet
@@ -479,10 +487,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // sheet seen first hand, all of it new each frame (12-18, the Observatory's ring: 11 levels of 255).
     float3 rear = around;
     [branch] if (rt_has_rear(shares)) {
-        rear = pbr_flesh_light(rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light), made.scatter);
+        rear = rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light);
     }
     float3 shaded = pbr_gather(made, shares, around, rear, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), rear,
-                               sun_shown * pbr_flesh_light(square * cue, made.scatter)) + mirrored;
+                               sun_shown * (square * cue)) + mirrored;
     // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
     shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);
@@ -494,13 +502,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
-    // The game's fog over the draw's colour, as its program lays it (rt_fogged): the traced colour in its place. Not
-    // under water: there the traced medium (rt_eye_medium) is the fog, and the game's teal fog over it fogged every
-    // surface twice into a flat murk.
+    // The one fog is the traced medium (rt_eye_medium): the game's own, a flat colour laid over the finished picture, is not.
     float3 shown = rt_tone(shaded);
-    if (own_item != 0u && !rt_eye_under()) {
-        shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy));
-    }
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
     rt_count_sum(52u, rt_is_finite(light) && rt_is_finite(shown) ? 0u : 1u);
     // Matter Splatter's glow along the paint's edge, on a map part the paint shows (kItemClipped): the game lays its

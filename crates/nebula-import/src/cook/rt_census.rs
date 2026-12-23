@@ -81,8 +81,19 @@ pub const JADE_BODY_RANGE: (f32, f32) = (0.25, 0.32);
 /// cast. Dense jade scatter (m15's 0.40 on every crystal) read these opaque teal.
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), body: Some(CLEAR_BODY), ..CRYSTAL };
 pub const CLEAR_BODY: f32 = 0.10;
+/// The crystal cages' bodies (TINTED_CAGES): clear cut crystal that shows its own colour. At CLEAR_CRYSTAL's 0.06 a
+/// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
+/// through it. Its body stays in CLEAR_BODY_RANGE.
+pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
+/// So is the crystal box an item stands in: bright green in the game, a faint grey-blue diamond at CLEAR_CRYSTAL.
+/// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
+pub const TINTED_CAGES: [(&str, &str); 6] = [("crystalcage*", "IndTex*"), ("crystalbox*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
 pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
-pub const CLEAR_CRYSTALS: [(&str, &str); 9] = [
+pub const CLEAR_CRYSTALS: [(&str, &str); 13] = [
+    ("demopeachcastlegate", "StarPiece1_v*"),
+    ("*star*", "StarPiece1_v*"),
+    ("starpiececluster", "StarPieceClusterMat_v"),
+    ("starpiececluster", "StarPieceClusterMat_v(2)"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
     ("crystalbox*", "IndTex*"),
@@ -117,7 +128,11 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 25] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
+    ("demopeachcastlegate", "StarPiece1_v*"),
+    ("*star*", "StarPiece1_v*"),
+    ("starpiececluster", "StarPieceClusterMat_v"),
+    ("starpiececluster", "StarPieceClusterMat_v(2)"),
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
@@ -334,7 +349,11 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
 /// The cages' second IndTex (crystalcagem, crystalcages) is their cracks, a picture of its own: no cast.
-pub const CRYSTAL_CASTS: [(&str, &str); 9] = [
+pub const CRYSTAL_CASTS: [(&str, &str); 11] = [
+    // The box an item stands in: green in the game before any background, though its MAT0 alone is a pale blue (the
+    // green is its added sheen and what is set live), and a faint grey-blue diamond traced by its MAT0.
+    ("crystalbox", "IndTex*"),
+    ("crystalboxbreak", "IndTex*"),
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcagel", "IndTex*"),
     ("crystalcagelbreak", "IndTex*"),
@@ -351,10 +370,6 @@ pub const CRYSTAL_CASTS: [(&str, &str); 9] = [
 /// their stage's own: K0 (0 136 131) x (1 - MAT0) + the screen x MAT0, over the dark (Agent 3 12-10 20:33).
 pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
 pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
-/// The Star Bit boxes: their stage is the screen behind them times MAT0, cooked CRYSTAL_BOX_MAT0, a pale blue filter
-/// (Agent 3 12-10 20:33); each row's colour is that MAT0 over its largest channel. A placement's MAT0 is set live.
-pub const CRYSTAL_BOXES: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
-pub const CRYSTAL_BOX_MAT0: [f32; 3] = [161.0, 188.0, 238.0];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
@@ -406,8 +421,10 @@ pub const TIER_A_WEATHERED: f32 = 0.22;
 pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
 /// Bare metals the owner gave a finish of their own (model, material, roughness): Battlerock's disks an industrial iron
 /// deck (12-17: darker metallic grey, its roughness and highlights), which polished mirrored its bright sky as cream.
-pub const OWNER_FINISHES: [(&str, &str, f32); 6] = [
+pub const OWNER_FINISHES: [(&str, &str, f32); 7] = [
     ("hugebattleshipplanet", "partsY_v", 0.30),
+    // The sand planet's horns (row 639): a dull grey steel; polished they mirrored the sky and stood blue.
+    ("flexiblesandplanet", "TogeMat_v", 0.45),
     // Battlerock's saucers: mirror-polished chrome (the owner's Wii reference, 12-18: the starfield, the nebula's streaks
     // and Mario sharp in them; at 0.40 the nebula smeared into cream over their tops).
     ("ufonormalb", "MetalMat", 0.08),
@@ -447,9 +464,13 @@ pub const CAPTAIN_TOAD_SPOT: (f32, f32) = (20.0, 38.0);
 pub const GLINTS: [&str; 8] =
     ["coin", "coinflower", "koopaplatecoin", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece"];
 pub const GLINT: (f32, f32) = (45.0, 60.0);
+/// The electric rails' light on what they run beside, candela a metre (their posts' balls: a lamp): a faint even glow in the rail's own
+/// colour (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure).
+pub const RAILS: [&str; 3] = ["electricrail", "electricrailmoving", "electricrailpoint"];
+pub const RAIL: (f32, f32) = (4.0, 20.0);
 /// The heroes' and hazards' lights (rt_glow.tsv key, least candela): the spec's values (AAA 12-10).
 /// The player's forms are FORM_LIGHTS (their light split over their materials).
-pub const HERO_LIGHTS: [(&str, f32); 17] = [
+pub const HERO_LIGHTS: [(&str, f32); 15] = [
     ("powerstar", 1000.0),
     ("grandstar", 2500.0),
     ("tico", 650.0),
@@ -458,10 +479,8 @@ pub const HERO_LIGHTS: [(&str, f32); 17] = [
     ("ticocomet", 650.0),
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
-    ("electricrail", 200.0),
-    ("electricrailmoving", 200.0),
     ("beamgoroundbeam/sparkmat", 800.0),
-    ("jumpbeamerbeam/beam", 800.0),
+    ("jumpbeamerbeam/beam", 80.0),
     ("ringbeamer/ray_v", 800.0),
     ("bosskameckbarrier/kekkai_v_x", 600.0),
     ("dorayakifortressplanet/birikage_v_x", 600.0),
@@ -620,11 +639,6 @@ pub const HIDDEN_FILLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat"
 /// cage from within as a lamp); the shell's search light under water a headlight (600, a searchlight's, bleached Mario
 /// white-mint at L-MTL-shell, 2.11x RT off).
 pub const STAR_BITS_IN_CAGE: (f32, f32) = (25.0, 35.0);
-/// What a Star Bit's own surface gives, cd/m2 at the brightest of its colour (its rows of materials.tsv: an opaque body, a
-/// `star`): about white paper's in the game's light, so its live colour shows as the game sets it in shade and in a
-/// mirror, and its lit side stays a body. The lamp its glow row lists is what lights others; a ray that lights something
-/// takes the light there alone (rt_shade.hlsli rt_hit_emission).
-pub const STAR_BIT_LIGHT: f32 = 90.0;
 /// Each crystal cage's and box's body (CAGE_BODIES) an explicit 0 row of its own in rt_glow.tsv, by material:
 /// a model's row (any strength) makes the cook stop reading its emissive layers as sheens (hit_record.rs sheen_layer),
 /// so the coin cages keep no model row (their HiLightMat stays a drawn sheen over its body, the m9 bar lk-ice-cage).
@@ -641,9 +655,9 @@ pub const EFFECT_LIGHTS_LEAST: usize = 1300;
 /// A bubble emitter (rt_effects.tsv shape bubble, the owner's m16 order 12-11): an effect named for a bubble
 /// (BUBBLE_WORD), of class water, whose sprite is a round water ball (BUBBLE_SPRITES) drawn as a billboard: the
 /// underwater air bubbles (Mario's, the Penguru's, the fish's, the generators', the Gringill's and Kingfin's), the
-/// soap bubbles' breaking and merging. While tracing the renderer draws each particle as a refractive sphere, not its
-/// flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a wind streak (BigBubblePushWind), the
-/// steam or sand trail an emitter leaves beside its bubbles, or a sleeping Mario's snore (an emote). No bubble is a
+/// soap bubbles' breaking and merging, and the bubble a sleeping Mario snores. While tracing the renderer draws each
+/// particle as a refractive sphere, not its flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a
+/// wind streak (BigBubblePushWind), or the steam or sand trail an emitter leaves beside its bubbles. No bubble is a
 /// light (luminance 0). The sprites are the game's round water balls as their textures show them (m17, each decoded
 /// and looked at): mr_mizutama00_i, 01_ia and 03_ia (the soap film), dkm_mizutama_i, IP2_mizutama1_ia. Not
 /// test_Bubble00 or mr_steam03_ia (a foam splatter), mr_sand00_ia (a cloud of fine specks, a fizz on one card, not one
@@ -677,8 +691,8 @@ pub const TIER_A: [(&str, &str, Option<u8>); 10] = [
 /// gloss), the fleet's hulls.
 pub const TIER_B: Recipe = Recipe { class: "gloss", roughness: Some(0.32), ior: None, tint_keep: None, body: None };
 pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
-/// Tier B's unlit tones (Space Junk's MetalA_v panels: the game shows them the same on every side): painted, shown as
-/// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
+/// Tier B's unlit tones (Space Junk's MetalA_v panels: the game shows them the same on every side): painted metal in
+/// their art's colour (kind art), lit like any paint (gloss), under a clear coat (shine 1, roughness in
 /// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
 /// The bare metals the m8 to m10 rows held as a satin or worn coat to match RT-off, restored (AAA 12-10): class metal,
@@ -798,7 +812,7 @@ pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool
         || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
-pub const PAINTED_OVER_METAL: [(&str, &str, &str); 13] = [
+pub const PAINTED_OVER_METAL: [(&str, &str, &str); 15] = [
     ("astrostarplate*", "silver_v(3)", "the Observatory's pipes: neon tubes, silver by name only (LIVE_NEON)"),
     ("astrodomeentrance*", "whitemetal_v", "the Observatory domes' shells: glossy white enamel over metal, a clearcoat (the owner 12-18: as bare mirror metal they were blotchy chrome, dark space and the seams in them)"),
     ("beamgoroundplanet", "whitemetal_v*", "yellow paint over brushed metal (its map yellowMetalBase): a clearcoat"),
@@ -808,7 +822,9 @@ pub const PAINTED_OVER_METAL: [(&str, &str, &str); 13] = [
     ("minioceanfloaterlandgalaxy", "*metal*", "the Observatory's Buoy Base miniature's orange and red paint: a clearcoat"),
     ("ufobattlestage?", "colormetal", "a colour metal: coloured paint over metal, a clearcoat"),
     ("koopavs1partsrotatemovestep?", "iron_v", "blue and yellow paint over iron: a clearcoat (Agent 3, 12-10 14:16)"),
-    ("astrobasecenter*", "WhiteMetalMat_v", "the Observatory dome's underside, painted maroon, drawn unlit by the game"),
+    ("astrobasecenter*", "WhiteMetalMat_v", "the Observatory dome's underside, painted maroon"),
+    ("astrobasecenter*", "PinkMetalMat_v", "the Observatory dome's underside, painted magenta bands"),
+    ("astrobasecenter*", "PurpleMetalMat_v", "the Observatory dome's underside, painted bands"),
     ("starduststartplanet", "MetalA_v", "Space Junk's painted panels, an unlit tone under a coat (TIER_B_COATED)"),
     ("assemblyblockplanet", "MetalA_v", "Space Junk's painted panels, an unlit tone under a coat (TIER_B_COATED)"),
     ("koopaplatecoin", "MetalMat_v*", "a gold collectible: gloss of metal 0.95 (GOLD_COLLECTIBLES)"),
@@ -995,14 +1011,9 @@ pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalam
 /// asteroidclow read lit in their file's colour channel, but at the launch stop the game draws every asteroid_v unlit
 /// (engine log d150, 359 items: "set 3, unlit"), and with only the other three shown as drawn the frame did not move
 /// (Agent 3 12-10 05:09): the rocks in view are these.
-pub const UNLIT_INSIDES: [(&str, &str); 7] = [
+pub const UNLIT_INSIDES: [(&str, &str); 1] = [
+    // The drifting backdrop rocks (asteroid*/Asteroid_v) are out: lit like every other surface.
     ("whiteroom", "LiughtStreamMat_v"),
-    ("asteroidb", "Asteroid_v"),
-    ("asteroidblow", "Asteroid_v"),
-    ("asteroidmovea", "Asteroid_v"),
-    ("asteroida", "Asteroid_v"),
-    ("asteroidc", "Asteroid_v"),
-    ("asteroidclow", "Asteroid_v"),
 ];
 
 /// Lit physically, never a flat unlit row (AAA 12-10): Good Egg's capsule inside (by its lamps, CAPSULE_LAMPS) and every
@@ -1069,11 +1080,6 @@ pub const VISIBLE_SUN_STAGES: [&str; 10] = [
     "StarDustGalaxy",
     "TriLegLv1Galaxy",
 ];
-/// The most fill a stage with the game's sun in its sky takes (ambient gain), and the most sun (sun gain): with the
-/// engine's shade floor (r33) more lifted the shade toward grey (pak-m5b, ambient 1.6 and Buoy Base's sun 1.25: the
-/// tower 1.42x RT-off, saturation 0.81x, pink-white where the game's walls are terracotta).
-pub const SUN_STAGE_FILL_MOST: f32 = 1.25;
-pub const SUN_STAGE_SUN_MOST: f32 = 1.0;
 /// Highest a fixed sun stands over a stage whose sun the game sets low on its horizon (Sea Slide's), in degrees.
 pub const LOW_SUN_STAGES: [(&str, f32); 1] = [("OceanFloaterLandGalaxy", 25.0)];
 /// The most air a desert's golden haze may hold (Dusty Dune's: more washed its far planets to grey olive).

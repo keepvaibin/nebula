@@ -6,6 +6,7 @@ use super::debake::{self, luma, srgb_to_linear, Cleaned, V3};
 use super::debake_map::{clean_model, Art, At, How, Laid, MapState};
 use super::materials_table::{self, ArtColour, Family, Materials, ParticleKind, ParticleLight, Particles, Row, State, Substance, Substances, Surface, Transport};
 use super::model_ir::{self, MaterialIr, ModelIr};
+use super::pbr_pack::{self, Pack};
 use super::programs::{Registers, Written};
 use super::table::{column_hash, Cell, TableIr};
 use super::art_split::{self, Cover, Review, Split};
@@ -158,6 +159,18 @@ pub struct Fact {
     /// Whether its colour reads a register, a constant or a material colour: what the game sets there as it runs reaches
     /// the tracer's records (rt_records.cpp rt_record_live).
     pub live: bool,
+    /// What the game file holds of this surface (`finish`); None: the rules judge what the tables make of it.
+    pub finished: Option<Finished>,
+}
+
+/// A surface as the game file holds it: what the renderer reads, after everything the cook lays over its substance.
+#[derive(Clone, Copy, Debug)]
+pub struct Finished {
+    /// Its record's place in the section.
+    pub record: u32,
+    pub surface: Surface,
+    /// The mean colour its record shows over its model, linear: what a metal reflects and a body keeps.
+    pub colour: V3,
 }
 
 /// What the rules look at: the disc's surfaces, stages, skies and particles.
@@ -168,6 +181,8 @@ pub struct Corpus {
     pub skies: SkyBodies,
     pub emitters: BTreeSet<String>,
     pub started: Vec<Started>,
+    /// Drawn surfaces the game file holds no record of.
+    pub lost: Vec<String>,
 }
 
 /// The tables the rules hold the disc to.
@@ -279,7 +294,7 @@ pub(super) fn written(disc: &Path) -> Result<Written> {
     walk(disc, &mut |name, bytes| {
         // C-13: the file's kind, by its ending.
         if name.to_ascii_lowercase().ends_with(".brk") {
-            out.add(&super::clip::read(&bytes).with_context(|| name.to_string())?);
+            out.add(name, &super::clip::read(&bytes).with_context(|| name.to_string())?);
         }
         Ok(())
     })?;
@@ -326,6 +341,7 @@ pub(super) fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Wr
             cast: [0.0; 3],
             pulse: false,
             live: false,
+            finished: None,
         };
         if let Some(split) = &kept[i] {
             fact.view = split.reachable_view();
@@ -368,11 +384,41 @@ pub(super) fn stage_of(name: &str) -> Option<String> {
     (folder.eq_ignore_ascii_case("StageData") && archive.eq_ignore_ascii_case(&format!("{stage}Scenario.arc"))).then(|| stage.to_string())
 }
 
+/// Lays beside each surface of a model the record the game file holds of it (`key`: the model's in the file's uses).
+/// A drawn surface with no record there stays as the tables make it, and is named.
+pub(super) fn finish(facts: &mut [Fact], laid: &Laid, tables: &Tables, pack: &Pack, key: u64, written: &Written) -> Vec<String> {
+    let mut lost = Vec::new();
+    let Some(model) = facts.first().map(|f| f.model.clone()) else { return lost };
+    // A model the cook refuses has no surface in the file (C-01).
+    let gains = pbr_pack::cooked_stops(&model, laid, tables, written).unwrap_or_default();
+    for (i, (fact, m)) in facts.iter_mut().zip(&laid.ir.materials).enumerate() {
+        let Some((_, substance)) = tables.of(fact).filter(|r| r.1.drawn) else { continue };
+        let Ok(split) = art_split::split(m) else { continue };
+        let found = pack.uses.binary_search_by_key(&(key, i as u32), |u| (u.model, u.material)).ok().map(|at| pack.uses[at].record);
+        let one = found.and_then(|record| {
+            let surface = pack.records.get(record as usize)?.unpack();
+            let share = super::pack_tables::debake_share(&model, &m.name);
+            let colour = pbr_pack::finished_colour(&Art { laid, m, split: &split }, i, &surface, &pack.maps, albedo_range(substance).is_some(), &gains, share)?;
+            Some(Finished { record, surface, colour })
+        });
+        match one {
+            Some(one) => fact.finished = Some(one),
+            None => lost.push(called(fact)),
+        }
+    }
+    lost
+}
+
 /// Reads the whole disc by the tables.
 pub fn corpus(disc: &Path, tables: &Tables) -> Result<Corpus> {
+    corpus_of(disc, tables, None)
+}
+
+/// The same with the game file's surfaces beside the disc's: the rules then judge the finished ones.
+pub fn corpus_of(disc: &Path, tables: &Tables, pack: Option<&Pack>) -> Result<Corpus> {
     let written = written(disc)?;
     let skies: BTreeSet<&str> = tables.celestial.iter().flat_map(|s| s.bodies.iter()).filter_map(|b| b.painted.as_ref()).map(|p| p.model.as_str()).collect();
-    let made = each_model(disc, &|file, _, ir| -> Result<(Vec<Fact>, SkyBodies)> {
+    let made = each_model(disc, &|file, hash, ir| -> Result<(Vec<Fact>, SkyBodies, Vec<String>)> {
         let model = stem(file);
         let mut bodies = SkyBodies::new();
         let laid = Laid::new(ir).with_context(|| file.to_string())?;
@@ -383,13 +429,16 @@ pub fn corpus(disc: &Path, tables: &Tables) -> Result<Corpus> {
                 }
             }
         }
-        Ok((laid_facts(&model, &laid, tables, &written), bodies))
+        let mut facts = laid_facts(&model, &laid, tables, &written);
+        let lost = pack.map_or_else(Vec::new, |pack| finish(&mut facts, &laid, tables, pack, pbr_pack::model_key(&model, hash), &written));
+        Ok((facts, bodies, lost))
     })?;
     let mut out = Corpus::default();
     for one in made {
-        let (facts, bodies) = one?;
+        let (facts, bodies, lost) = one?;
         out.surfaces.extend(facts);
         out.skies.extend(bodies);
+        out.lost.extend(lost);
     }
     out.stages = stages(disc)?;
     let game = emitters(disc)?;
@@ -406,13 +455,19 @@ pub struct Verdict {
     pub checked: usize,
     /// What breaks it: the cook stops on one.
     pub failures: Vec<String>,
+    /// The surface, emitter or line each failure is of, in the same order: what a list of known faults names.
+    pub broken: Vec<String>,
     /// What passes and is listed all the same, with why.
     pub review: Vec<String>,
 }
 
 impl Verdict {
     fn new(id: &'static str, what: &'static str) -> Verdict {
-        Verdict { id, what, checked: 0, failures: Vec::new(), review: Vec::new() }
+        Verdict { id, what, checked: 0, failures: Vec::new(), broken: Vec::new(), review: Vec::new() }
+    }
+    fn fail(&mut self, of: impl Into<String>, why: String) {
+        self.broken.push(of.into());
+        self.failures.push(why);
     }
     pub fn passed(&self) -> usize {
         self.checked.saturating_sub(self.failures.len())
@@ -432,6 +487,10 @@ pub fn gate(verdicts: &[Verdict]) -> Result<()> {
     Ok(())
 }
 
+/// The least a metal reflects straight on (C-07).
+const METAL_LEAST: f64 = 0.4;
+/// The one metal under it: its black oxide coat is what reflects (substances.tsv "gunmetal").
+const DARK_METAL: (&str, f64) = ("gunmetal", 0.2);
 /// The reflectance a dielectric's index gives: the lowest is clear ice's, the highest a bright gem's (C-07).
 pub const DIELECTRIC_F0: [f32; 2] = [0.0175, 0.08];
 /// Paint with every channel under this is black: there is no colour in it to lift, and it needs a reason.
@@ -462,7 +521,7 @@ pub fn judge(corpus: &Corpus, tables: &Tables, sources: &[(&str, &str)]) -> Vec<
         ("C-08", "albedo lies between 0.02 and 0.90, and skin keeps its colour"),
         ("C-09", "a surface lights by what it shows"),
         ("C-10", "nothing drawn is a painted reflection alone"),
-        ("C-11", "smooth ground is wet, coated or polished"),
+        ("C-11", "smooth ground is wet, coated or polished; grass, snow and sand are matt"),
         ("C-12", "every emitter is of a substance and lights once"),
         ("C-13", "no rule reads a name"),
         ("C-14", "every stage has its sky's bodies"),
@@ -480,11 +539,19 @@ pub fn judge(corpus: &Corpus, tables: &Tables, sources: &[(&str, &str)]) -> Vec<
     for (file, text) in sources {
         let (lines, faults) = name_rules(text);
         c[12].checked += lines;
-        c[12].failures.extend(faults.into_iter().map(|(line, l)| format!("{file}:{line}: {l}")));
+        faults.into_iter().for_each(|(line, l)| c[12].fail(format!("{file}: {l}"), format!("{file}:{line}: {l}")));
     }
     c[13].checked = corpus.stages.len();
-    c[13].failures = celestial::faults(&tables.celestial, &corpus.stages, &corpus.skies);
-    furnace(tables, &mut c[14]);
+    for fault in celestial::faults(&tables.celestial, &corpus.stages, &corpus.skies) {
+        c[13].fail(fault.clone(), fault);
+    }
+    match corpus.surfaces.iter().any(|f| f.finished.is_some()) {
+        true => finished_furnace(corpus, tables, &mut c[14]),
+        false => furnace(tables, &mut c[14]),
+    }
+    for of in &corpus.lost {
+        c[0].fail(of.clone(), format!("{of}: the game file holds no surface of it"));
+    }
     c
 }
 
@@ -500,36 +567,42 @@ fn by_signature(corpus: &Corpus, tables: &Tables, c: &mut [Verdict]) {
         c[0].checked += 1;
         c[1].checked += 1;
         if let Some(f) = facts.iter().find(|f| tables.of(f).is_none()) {
-            c[0].failures.push(format!("{signature:016x} {} has no row", called(f)));
+            c[0].fail(called(f), format!("{signature:016x} {} has no row", called(f)));
         } else if let Some(f) = facts.iter().find(|f| tables.of(f).is_some_and(|r| r.0.state != State::Verified)) {
-            c[0].failures.push(format!("{signature:016x} {} is only proposed", called(f)));
+            c[0].fail(called(f), format!("{signature:016x} {} is only proposed", called(f)));
         }
         let rows: BTreeMap<&str, (&Row, &Fact)> = facts.iter().filter_map(|f| tables.of(f).map(|(r, _)| (r.only.as_str(), (r, *f)))).collect();
         // The signature's own row comes first: its `only` is empty.
         let Some((first, _)) = rows.values().next() else { continue };
         let unlike: Vec<&(&Row, &Fact)> = rows.values().filter(|r| (&r.0.substance, &r.0.set) != (&first.substance, &first.set)).collect();
         if let Some((_, f)) = unlike.iter().find(|r| r.0.reason.is_empty()) {
-            c[1].failures.push(format!("{signature:016x} is two surfaces, and {} gives no reason", called(f)));
+            c[1].fail(called(f), format!("{signature:016x} is two surfaces, and {} gives no reason", called(f)));
         }
         c[1].review.extend(unlike.iter().filter(|r| !r.0.reason.is_empty()).map(|(r, f)| format!("{} {}: {}", called(f), r.substance, r.reason)));
     }
     for r in tables.materials.iter().filter(|r| !groups.contains_key(&r.signature)) {
-        c[0].failures.push(format!("{:016x} (line {}) is on no surface of the disc", r.signature, r.line));
+        c[0].fail(format!("{:016x}", r.signature), format!("{:016x} (line {}) is on no surface of the disc", r.signature, r.line));
     }
 }
+
+/// What must never shine (C-11), and the least roughness it has.
+const SOFT: [&str; 7] = ["grass", "snow", "sand", "earth", "petal", "felt", "fur"];
+const SOFT_LEAST: f32 = 0.7;
 
 /// C-03 to C-11, a surface at a time.
 fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact>, c: &mut [Verdict]) {
     let what = called(f);
     c[3].checked += 1;
     match &f.unsplit {
-        Some(why) => c[3].failures.push(format!("{what} could not be split: {why}")),
-        None if f.view > 0 => c[3].failures.push(format!("{what}: {} looks by the view", f.view)),
+        Some(why) => c[3].fail(&what, format!("{what} could not be split: {why}")),
+        None if f.view > 0 => c[3].fail(&what, format!("{what}: {} looks by the view", f.view)),
         None => c[3].review.extend(f.review.iter().map(|r| format!("{what}: {}", r.text()))),
     }
     let Some((row, s)) = tables.of(f) else { return };
     let excused = |rule: u8| row.excused.contains(&rule);
-    let surface = materials_table::surface(row, s, ArtColour::MAP);
+    // The finished surface where the game file is read; else what the substance and the row make of it.
+    let surface = f.finished.map_or_else(|| materials_table::surface(row, s, ArtColour::MAP), |d| d.surface);
+    let colour = f.finished.map_or(f.albedo, |d| d.colour);
 
     // C-03: a coarse copy stands beside its model under the game's own ending.
     // C-13: the ending is the game's file convention (LOD_FILES).
@@ -540,7 +613,7 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
             if excused(3) || other.excused.contains(&3) {
                 c[2].review.push(format!("{what}: {}", if excused(3) { &row.reason } else { &other.reason }));
             } else {
-                c[2].failures.push(format!("{what} is {}, {} is {}", row.substance, called(g), other.substance));
+                c[2].fail(&what, format!("{what} is {}, {} is {}", row.substance, called(g), other.substance));
             }
         }
     }
@@ -552,7 +625,7 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
         c[4].checked += 1;
         match f.how {
             How::Vertex(Cleaned::Left) | How::Map(MapState::Left) if !excused(5) => {
-                c[4].failures.push(format!("{what}: {:.3} of its brightness still follows its sides", f.after))
+                c[4].fail(&what, format!("{what}: {:.3} of its brightness still follows its sides", f.after))
             }
             How::Vertex(Cleaned::Left) | How::Map(MapState::Left) => c[4].review.push(format!("{what} {:.3}: {}", f.after, row.reason)),
             How::Vertex(Cleaned::TintBySide) | How::Map(MapState::TintBySide) => {
@@ -569,37 +642,41 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
     ) {
         c[5].checked += 1;
         if surface.transport == Transport::Solid || surface.metalness > 0.0 || surface.f0_from_art {
-            c[5].failures.push(format!("{what}: {}, of family {:?}, as glass or metal", row.substance, s.family));
+            c[5].fail(&what, format!("{what}: {}, of family {:?}, as glass or metal", row.substance, s.family));
         }
     }
 
     c[6].checked += 1;
     if surface.metalness > 0.0 {
-        if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < 0.4 {
-            c[6].failures.push(format!("{what}: {} is a metal with no reflectance of its own", row.substance));
+        let least = if row.substance == DARK_METAL.0 { DARK_METAL.1 } else { METAL_LEAST };
+        if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < least {
+            c[6].fail(&what, format!("{what}: {} is a metal with no reflectance of its own", row.substance));
+        } else if surface.f0_from_art && luma(colour) < METAL_LEAST {
+            // A metal that takes its colour from the paint reflects what the paint keeps, and no less is asked of it.
+            c[6].fail(&what, format!("{what}: {} takes its reflectance from its paint, {:.3}", row.substance, luma(colour)));
         }
     } else {
         let f0 = ((surface.ior - 1.0) / (surface.ior + 1.0)).powi(2);
         if !(DIELECTRIC_F0[0]..=DIELECTRIC_F0[1]).contains(&f0) {
-            c[6].failures.push(format!("{what}: {} reflects {f0:.4} straight on", row.substance));
+            c[6].fail(&what, format!("{what}: {} reflects {f0:.4} straight on", row.substance));
         }
     }
 
     if !shines(s) && !matches!(s.family, Family::Mark | Family::Sky) && surface.metalness == 0.0 {
-        albedo_rule(f, row, &surface, &what, &mut c[7]);
-        colour_rule(f, row, s, &what, &mut c[7]);
+        albedo_rule(f, row, &surface, colour, &what, &mut c[7]);
+        colour_rule(f, row, s, colour, &what, &mut c[7]);
     }
     if shines(s) && f.area > 0.0 {
-        light_rule(f, row, s, &what, &mut c[8]);
+        light_rule(f, row, s, f.finished.map(|d| d.surface), &what, &mut c[8]);
     }
 
     c[9].checked += 1;
     if f.review.contains(&Review::OnlyView) && row.set.albedo.is_none() && row.set.through.is_none() {
         // A metal is its reflectance, and shows the place it stands in by it.
-        if surface.metalness > 0.0 && !surface.f0_from_art {
+        if surface.metalness > 0.0 && (!surface.f0_from_art || row.set.f0_paint) {
             c[9].review.push(format!("{what}: {}, by the metal's own reflectance", row.substance));
         } else {
-            c[9].failures.push(format!("{what}: {} with nothing of its own to show", row.substance));
+            c[9].fail(&what, format!("{what}: {} with nothing of its own to show", row.substance));
         }
     }
 
@@ -609,14 +686,22 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
             if excused(11) {
                 c[10].review.push(format!("{what}: {}", row.reason));
             } else {
-                c[10].failures.push(format!("{what}: {} at roughness {:.2}, dry and bare", row.substance, surface.roughness));
+                c[10].fail(&what, format!("{what}: {} at roughness {:.2}, dry and bare", row.substance, surface.roughness));
             }
+        }
+    }
+    // Blades, grains, flakes and hairs have no skin a light could gleam on, and no reason excuses one: grass or snow that
+    // shines is a fault to be seen at once. What is wet has a substance of its own (mud-wet, rock-wet).
+    if SOFT.contains(&row.substance.as_str()) {
+        c[10].checked += 1;
+        if surface.roughness < SOFT_LEAST || surface.coat > 0.0 || surface.metalness > 0.0 {
+            c[10].fail(&what, format!("{what}: {} at roughness {:.2} and coat {:.2}, and it must be matt", row.substance, surface.roughness, surface.coat));
         }
     }
 }
 
 /// C-08.
-fn albedo_rule(f: &Fact, row: &Row, surface: &Surface, what: &str, v: &mut Verdict) {
+fn albedo_rule(f: &Fact, row: &Row, surface: &Surface, colour: V3, what: &str, v: &mut Verdict) {
     v.checked += 1;
     let given = row.set.albedo.map(|a| a.map(f64::from));
     // A clear body shows what it lets through; its albedo is of what little it scatters, and a solid has none.
@@ -624,26 +709,28 @@ fn albedo_rule(f: &Fact, row: &Row, surface: &Surface, what: &str, v: &mut Verdi
     let through = luma(surface.through.map(f64::from));
     if given.is_none() && (clear || (surface.transport == Transport::Thin && through >= 0.5)) {
         if through < 0.02 {
-            v.failures.push(format!("{what}: {} that lets nothing through and is black", row.substance));
+            v.fail(what, format!("{what}: {} that lets nothing through and is black", row.substance));
         }
         return;
     }
     let excused = row.excused.contains(&8);
-    let albedo = given.unwrap_or(f.albedo);
+    // A finished surface's colour is its record's, a row's own colour in it.
+    let albedo = if f.finished.is_some() { colour } else { given.unwrap_or(colour) };
     let (dark, bright) = (luma(albedo), albedo.iter().fold(0.0f64, |a, &v| a.max(v)));
     let fault = if given.is_none() && f.painted.iter().all(|&v| v < BLACK) {
         "black on the disc".to_string()
     } else if given.is_none() && !f.varies && luma(f.painted) > 0.9 && surface.transport == Transport::Opaque && bright > 0.9005 {
         "one plain white".to_string()
     } else if dark < 0.0199 || bright > 0.9005 {
-        format!("a mean albedo of {:.4} {:.4} {:.4}", albedo[0], albedo[1], albedo[2])
+        let cleaned = f.finished.map_or_else(String::new, |_| format!(" in the game file, {:.4} {:.4} {:.4} cleaned", f.albedo[0], f.albedo[1], f.albedo[2]));
+        format!("a mean albedo of {:.4} {:.4} {:.4}{cleaned}", albedo[0], albedo[1], albedo[2])
     } else {
         return;
     };
     if excused {
         v.review.push(format!("{what}, {fault}: {}", row.reason));
     } else {
-        v.failures.push(format!("{what}: {fault}, and no reason"));
+        v.fail(what, format!("{what}: {fault}, and no reason"));
     }
 }
 
@@ -654,35 +741,36 @@ fn albedo_rule(f: &Fact, row: &Row, surface: &Surface, what: &str, v: &mut Verdi
 /// came up to it: his eyelids were cooked (0.80, 0.78, 0.60) from a paint of (0.80, 0.52, 0.44), and the tracer showed a
 /// grey face. And what is cooked dark and grey follows the colour the game gives it as it runs (`live`): a skin, and any
 /// surface let be because its own art is black.
-fn colour_rule(f: &Fact, row: &Row, s: &Substance, what: &str, v: &mut Verdict) {
+fn colour_rule(f: &Fact, row: &Row, s: &Substance, colour: V3, what: &str, v: &mut Verdict) {
     if row.set.albedo.is_some() {
         return;
     }
     let most = |c: V3| c.iter().fold(0.0f64, |a, &v| a.max(v));
     let saturation = |c: V3| if most(c) > 0.0 { (most(c) - c.iter().fold(f64::MAX, |a, &v| a.min(v))) / most(c) } else { 0.0 };
     let skin = s.family == Family::Skin;
-    if skin && saturation(f.painted) - saturation(f.albedo) > HUE_LOST {
-        v.failures.push(format!("{what}: its colour is lost, a saturation of {:.2} painted and {:.2} cooked", saturation(f.painted), saturation(f.albedo)));
+    if skin && saturation(f.painted) - saturation(colour) > HUE_LOST {
+        v.fail(what, format!("{what}: its colour is lost, a saturation of {:.2} painted and {:.2} cooked", saturation(f.painted), saturation(colour)));
     }
-    let dead = most(f.albedo) < BLACK || (skin && most(f.albedo) < GREY_SKIN && saturation(f.albedo) < GREY_SATURATION);
+    let dead = most(colour) < BLACK || (skin && most(colour) < GREY_SKIN && saturation(colour) < GREY_SATURATION);
     if dead && !f.live && (skin || row.excused.contains(&8)) {
-        v.failures.push(format!("{what}: cooked {:.3} {:.3} {:.3}, and it follows no colour the game gives it", f.albedo[0], f.albedo[1], f.albedo[2]));
+        v.fail(what, format!("{what}: cooked {:.3} {:.3} {:.3}, and it follows no colour the game gives it", colour[0], colour[1], colour[2]));
     }
 }
 
 /// C-09.
-fn light_rule(f: &Fact, row: &Row, s: &Substance, what: &str, v: &mut Verdict) {
+fn light_rule(f: &Fact, row: &Row, s: &Substance, finished: Option<Surface>, what: &str, v: &mut Verdict) {
     v.checked += 1;
-    let emission = row.set.emission.unwrap_or((s.emission[0] * s.emission[1]).sqrt());
+    let tabled = || row.set.emission.unwrap_or((s.emission[0] * s.emission[1]).sqrt());
+    let emission = finished.map_or_else(tabled, |d| d.emission.into_iter().fold(0.0, f32::max));
     let (shown, cast) = (luma(f.shown), luma(f.cast));
     if emission <= 0.0 {
-        v.failures.push(format!("{what}: {} that gives no light", row.substance));
+        v.fail(what, format!("{what}: {} that gives no light", row.substance));
     } else if row.set.albedo.is_some() {
         // One colour all over: what it shows and what it casts are one number.
     } else if shown <= 1e-5 && cast <= 1e-5 {
         v.review.push(format!("{what}: dark until the game lights it"));
     } else if (cast - shown).abs() > 0.05 * shown.max(1e-5) {
-        v.failures.push(format!("{what}: shows {shown:.4} and casts {cast:.4}"));
+        v.fail(what, format!("{what}: shows {shown:.4} and casts {cast:.4}"));
     }
 }
 
@@ -714,7 +802,7 @@ fn particles(corpus: &Corpus, tables: &Tables, v: &mut Verdict) {
     v.checked = corpus.emitters.len();
     for e in &corpus.emitters {
         let Some(p) = tables.particles.get(e) else {
-            v.failures.push(format!("{e} has no substance"));
+            v.fail(e, format!("{e} has no substance"));
             continue;
         };
         let Some(kind) = Particles::kind(&p.substance).filter(|_| p.light != ParticleLight::None) else { continue };
@@ -727,14 +815,16 @@ fn particles(corpus: &Corpus, tables: &Tables, v: &mut Verdict) {
             .collect();
         let named: BTreeSet<&str> = p.owners.iter().map(String::as_str).collect();
         if let Some(m) = twice.difference(&named).next() {
-            v.failures.push(format!("{e}: {m} gives this light already"));
+            v.fail(e, format!("{e}: {m} gives this light already"));
         } else if let Some(m) = named.difference(&twice).next() {
-            v.failures.push(format!("{e}: {m} does not start it, or gives no such light"));
+            v.fail(e, format!("{e}: {m} does not start it, or gives no such light"));
         } else if !named.is_empty() {
             v.review.push(format!("{e}: its light is {}'s", p.owners.join(", ")));
         }
     }
-    v.failures.extend(tables.particles.iter().filter(|p| !corpus.emitters.contains(&p.effect)).map(|p| format!("{}: the game has no such emitter", p.effect)));
+    for p in tables.particles.iter().filter(|p| !corpus.emitters.contains(&p.effect)) {
+        v.fail(&p.effect, format!("{}: the game has no such emitter", p.effect));
+    }
 }
 
 const NAME_WORDS: [&str; 10] = ["name", "names", "stem", "model", "material", "texture", "textures", "object", "actor", "file"];
@@ -983,7 +1073,19 @@ fn furnace(tables: &Tables, v: &mut Verdict) {
         }
         v.checked += 1;
         if let Some(why) = furnace_fault(&record.unpack(), tables.floor) {
-            v.failures.push(format!("line {} {}: {why}", row.line, row.substance));
+            v.fail(format!("{} line {}", row.substance, row.line), format!("line {} {}: {why}", row.line, row.substance));
+        }
+    }
+}
+
+/// C-15 over the game file's records, each once, named by the first surface that wears it.
+fn finished_furnace(corpus: &Corpus, tables: &Tables, v: &mut Verdict) {
+    let mut seen = BTreeSet::new();
+    for f in &corpus.surfaces {
+        let Some(d) = f.finished.filter(|d| seen.insert(d.record)) else { continue };
+        v.checked += 1;
+        if let Some(why) = furnace_fault(&d.surface, tables.floor) {
+            v.fail(called(f), format!("{}: {why}", called(f)));
         }
     }
 }
@@ -1267,6 +1369,21 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn c07_a_metal_that_reflects_its_dark_paint_is_refused() {
+        // Row 398: a metal that takes its colour from the paint is held to a metal's reflectance like any other.
+        let mut assets = game();
+        assets[4] = asset("pipe", [[90, 90, 90], [96, 96, 96]], even, "steel", "f0=art");
+        let (corpus, tables) = read(&assets);
+        let (id, said) = refused(&corpus, &tables, CLEAN);
+        assert_eq!(id, "C-07", "{said}");
+        assert!(said.contains("takes its reflectance from its paint"), "{said}");
+        // The same metal painted light passes: it is the paint that is refused.
+        assets[4] = asset("pipe", [[245, 245, 245], [250, 250, 250]], even, "steel", "f0=art");
+        let (corpus, tables) = read(&assets);
+        gate(&judge(&corpus, &tables, &[("made_of.rs", CLEAN)])).unwrap();
+    }
+
+    #[test]
     fn c08_black_paint_with_no_reason_is_refused() {
         let mut assets = game();
         assets[2].map = [[0; 3]; 2];
@@ -1337,6 +1454,13 @@ pub(super) mod tests {
         assets[0].row.1 = "rough=0.1 coat=0.6";
         let (corpus, tables) = read(&assets);
         gate(&judge(&corpus, &tables, &[("made_of.rs", CLEAN)])).unwrap();
+        // Grass, snow, sand and their kin are matt, with no coat and no excuse.
+        assert!(SOFT.iter().all(|s| tables.substances.get(s).is_some()), "every name of SOFT is a substance");
+        for (substance, set, said) in [("snow", "rough=0.5", "snow at roughness 0.50"), ("sand", "coat=0.4", "coat 0.40, and it must be matt"), ("earth", "rough=0.6", "earth at roughness 0.60")] {
+            // The hill and its far twin alike (C-03).
+            assets.iter_mut().filter(|a| a.model.starts_with("hill")).for_each(|a| a.row = (substance, set, "C-11: a reason that does not excuse it"));
+            plant("C-11", said, &assets, &|_, _| {});
+        }
     }
 
     #[test]

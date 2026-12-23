@@ -54,6 +54,19 @@ void d3d12() {
           "d3d12: the HUD-less picture is in the swap chain's format, made again when it changes");
     check(has(hudless, "PostOutput shown = hdr_active_ ? hdr_output_ : PostOutput{};") && has(hudless, "kFramesInFlight, shown);"),
           "d3d12: the HUD-less picture is written with the swap chain's levels");
+    // Row 859: with HDR output the scene is float, and CopyResource takes no other format.
+    const std::string take = body(text, "void RendererD3D12::take_fg_hudless_scene() {");
+    check(has(take, "const bool wide = live_->color->GetDesc().Format == kSceneHdrColorFormat;") &&
+              has(take, "fg_hudless_scene_target_.hdr != wide") && has(take, "live_->map, true, false, 1u,"),
+          "d3d12: the scene is taken into a target of its own format, made again when that changes");
+    const std::string copy = body(text, "void RendererD3D12::copy_fg_hudless_display(");
+    check(has(copy, "fg_hudless_display_.texture->GetDesc().Format != desc.Format"),
+          "d3d12: the HUD-less display picture follows the shown picture's format");
+    // The SDKs record legacy barriers: on the enhanced path they meet only in the common layout.
+    check(has(hudless, "handed.texture(fg_hudless_target_.Get(), gpu::Use::ColorWrite, gpu::Use::Common);") &&
+              has(hudless, "taken.texture(fg_hudless_target_.Get(), gpu::Use::Common, gpu::Use::ColorWrite);") &&
+              has(text, "fg_hudless_common_, fsr_rect_[0]"),
+          "d3d12: the HUD-less picture is handed to the SDKs in the common state and taken back");
     const std::string prepare = body(text, "void RendererD3D12::prepare_frame_generation() {");
     check(has(prepare, "fsr_generation_.matches(sizes[0], sizes[1], sizes[2], sizes[3], format, hdr_active_)") &&
               has(prepare, "fsr_generation_.create(device_.Get(), sizes[0], sizes[1], sizes[2], sizes[3], format, hdr_active_)") &&
@@ -85,6 +98,20 @@ void vulkan() {
               has(text, "fsr_generation_.create(sizes[0], sizes[1], sizes[2], sizes[3], swapchain_.format, swapchain_.hdr)"),
           "vulkan: AMD's context follows the swap chain's format and encoding");
     check(!has(text, "held_sdr") && !has(frame, "held_sdr"), "vulkan: no picture held SDR");
+    const std::string copy = body(frame, "void RendererVk::copy_fg_hudless_display(");
+    check(has(copy, "const bool wide = dest.texture->format == VK_FORMAT_R16G16B16A16_SFLOAT;") &&
+              has(copy, "fg_hudless_display_->format != format") && has(copy, "begin.renderPass = wide ? color_pass_wide_ : color_pass_;"),
+          "vulkan: the HUD-less display picture keeps the shown picture's light past white");
+    // The present pipelines draw in the HUD-less pass, so its dependencies are the present pass's, and its target's
+    // framebuffer is made for it whatever its format (10-bit: also the scene copies' format).
+    check(!has(text, "hudless_dependencies") && has(hudless, "framebuffer_for(*fg_hudless_target_, hudless_pass_);"),
+          "vulkan: the HUD-less pass and its framebuffer are ones the present pipelines may draw in");
+    // Row 936: AMD's swap chain is AMD's object; its own call takes the metadata.
+    const std::string metadata = body(text, "void RendererVk::apply_hdr_metadata(");
+    check(has(metadata, "swapchain_calls_.set_hdr_metadata(context.device(), 1u, &swapchain_.handle, &meta);") &&
+              !has(metadata, "vkSetHdrMetadataEXT(") &&
+              has(read(GALAXY_FSR_GENERATION_VK_CPP), "calls.set_hdr_metadata = functions.setHdrMetadataEXT;"),
+          "vulkan: HDR metadata goes to AMD's swap chain by AMD's own call");
 }
 
 void metal() {

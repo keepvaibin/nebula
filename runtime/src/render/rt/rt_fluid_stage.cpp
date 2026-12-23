@@ -114,6 +114,16 @@ std::uint64_t rt_fluid_stage(std::string& name) {
     return s.changes;
 }
 
+bool rt_pak_read(std::string_view path, std::vector<std::byte>& out) {
+    RtPakRead read;
+    {
+        FluidStage& s = fluid_stage();
+        const std::lock_guard<std::mutex> hold(s.lock);
+        read = s.read;
+    }
+    return read && read(path, out);
+}
+
 std::vector<std::byte> rt_fluid_pak(std::string_view stage) {
     std::vector<std::byte> out;
     if (stage.empty()) {

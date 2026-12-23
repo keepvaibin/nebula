@@ -194,6 +194,9 @@ float fall_time(float s, float v0) {
 float fall_launch(FallPlace f) {
     return f.v0 * (g_stage.z - fall_time(f.at.z, f.v0));
 }
+// The ribs' bend eases as the water breaks up: whole, sharp ribs over a few coarse facets turned what is seen through
+// the sheet in hard angled folds all the way down.
+static const float kFallRibCalm = 0.55f;
 float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
     const FallPlace f = fall_place(at);
     const float faces = fall_faces_out(f, n), side = 1.0f - faces;
@@ -213,7 +216,8 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
     }
     const float grown = smoothstep(0.0f, kFallRibGrowth * kFallWholeShare * f.breakup, f.at.z);
     variance *= grown * grown;
-    return grown * slope * rsqrt(max(faces * faces + side * side, 0.5f));
+    const float calm = 1.0f - kFallRibCalm * (f.aeration_length > 0.0f ? 1.0f - exp(-max(f.at.z, 0.0f) / f.aeration_length) : 0.0f);
+    return grown * calm * slope * rsqrt(max(faces * faces + side * side, 0.5f));
 }
 
 // What a fall is at a point, three things apart (owner 12-17: one aeration had set the white, the roughness and the mirror
@@ -221,9 +225,10 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
 //   water   the share of the point the water covers. A sheet falls whole from its lip; past kFallWholeShare of its breakup
 //           length (water_pak.h rt_fall_breakup, Horeni's nappe) it tears into strands down the flow, and past the length
 //           the strands part and spread, the gaps between them open air (kFallCoverBroken, kFallCoverSpread of it water).
-//   white   the share of that water that is whitewater, scattering light (foam_light): air drawn into a strand as it falls,
-//           growing with its time in the air past the tear (kFallWhiteTime), most at a strand's thin edges and least in
-//           its thick glassy core none (kFallRibbonWhite in sharp ribbons); a whole sheet above the tear none.
+//   white   the share of that water that is whitewater, scattering light (foam_light): air drawn into the falling
+//           water from its lip on, more the farther it has fallen (1 - exp(-s / L_a), the fall's own aeration length:
+//           water_pak.h, Vlachos 2010), in ribbons of filaments that run down with it: glossy at the lip, white in the
+//           drop (laid only past the tear and near the foot, a fall read as clear as glass).
 //   broken  how far it is torn (0 a whole sheet, 1 strands): its face's roughness (fall_sheet_roughness), not its white.
 // Where it strikes the water below (the last kFallImpactShare of its drop, kFallImpactLeast to kFallImpactMost units) the
 // water churns whole: covered, its white the filaments at full churn (thickest threads, clear water between them), down
@@ -241,11 +246,16 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
 //           speeds up (continuity: thick x v0 / v), a strand's at least.
 struct FallWater {
     float water, white, broken, way;
+    float air;  // 0 to 1: how much air the sheet has taken up on its way down from the lip
 };
 static const float kFallCoverBroken = 0.65f, kFallCoverSpread = 0.45f;
 static const float kFallJetSpread = 0.04f, kFallStrand = 18.0f;
-static const float kFallWhiteTime = 0.35f, kFallRibbonWhite = 0.9f, kFallRibbonFrom = 0.42f, kFallRibbonRise = 0.30f,
-                    kFallRibbonWide = 70.0f, kFallRibbonRate = 0.25f;
+static const float kFallRibbonWhite = 0.9f, kFallRibbonFrom = 0.25f, kFallRibbonRise = 0.40f, kFallRibbonWide = 70.0f,
+                    kFallRibbonRate = 0.25f, kFallDeepWhite = 0.6f;  // the white between the filaments, the deepest aeration
+// Threads of white over the whole sheet, not in its ribbons alone, as far as the water has taken up air: clear and
+// polished at the lip, broken white and clear water lower down. And its mirror: the share of the sharp picture that the
+// broken face scatters into the sky's mean light (a fall that mirrored whole palm trees read as polished glass).
+static const float kFallSprayWhite = 0.75f, kFallMirrorBroken = 0.9f, kFallAirRough = 0.30f;
 static const int kFallRibbonPeriods = 4;  // 1 / kFallRibbonRate: kStrandCells / 4 closes on itself at the hour
 // White water's filaments (fall_filaments): kFilamentOctaves fields of thread, the first kFilamentWide units across,
 // each kFilamentNarrow of the one before and kFilamentFade of its weight, faster down the fall as they narrow (launch
@@ -362,7 +372,6 @@ FallWater fall_water_of(FallPlace f, float across) {
     const float lumped = n + kClumpCover * clump;
     FallWater w;
     w.water = smoothstep(edge - kStrandSoft, edge + kStrandSoft, lumped);
-    const float aged = 1.0f - exp(-max(time - fall_time(tear, f.v0), 0.0f) / kFallWhiteTime);
     // White water in ribbons of filaments: a ribbon (kFallRibbonWide units across, laid in launch time as the strands are,
     // swung by the clumps) is where the water churns, rising smoothly over kFallRibbonRise from kFallRibbonFrom, and
     // inside it the white is threads (fall_filaments), clear water between them. White water is water: it covers what is
@@ -373,11 +382,15 @@ FallWater fall_water_of(FallPlace f, float across) {
     // round clear holes in Honeyhive's white water), its period a quarter of the hour's cells, so it closes on itself
     // at the hour as the strands do (at kStrandCells it jumped from half its period back to 0 there, a seam each hour).
     const float ribbon = fall_strand_noise(float2(x / kFallRibbonWide + 41.7f, kFallRibbonRate * cells), kStrandCells / kFallRibbonPeriods);
-    const float churn = broken * aged * (ribbon + kClumpWhite * clump);
+    // Its air by its way down from the lip; with no fall bound, by how far it is torn.
+    const float air = f.aeration_length > 0.0f ? 1.0f - exp(-max(s, 0.0f) / f.aeration_length) : broken;
+    const float churn = air * (ribbon + kClumpWhite * clump);
     const float impact_height = clamp(kFallImpactShare * f.drop, kFallImpactLeast, kFallImpactMost);
     const float impact = smoothstep(f.drop - impact_height, f.drop, s);
     const float band = max(smoothstep(kFallRibbonFrom, kFallRibbonFrom + kFallRibbonRise, churn), impact);
-    w.white = kFallRibbonWhite * band * fall_filaments(x, cells, band);
+    w.white = kFallRibbonWhite * band * max(fall_filaments(x, cells, band), kFallDeepWhite * air * air);
+    w.white = max(w.white, kFallSprayWhite * air * air * fall_filaments(x, cells, air));
+    w.air = air;
     w.water = max(w.water, w.white);
     w.water = lerp(w.water, 1.0f, 0.85f * impact);
     w.broken = max(broken, impact);
@@ -392,12 +405,14 @@ FallWater fall_water_at(float3 p, float3 n) {
     w.water = 0.0f;
     w.white = 0.0f;
     w.broken = 0.0f;
+    w.air = 0.0f;
     w.way = kFallStrand;
     [branch] if (faces > 0.0f) {
         const FallWater a = fall_water_of(f, f.at.x);
         w.water += faces * a.water;
         w.white += faces * a.white;
         w.broken += faces * a.broken;
+        w.air += faces * a.air;
         w.way = a.way;
     }
     [branch] if (faces < 1.0f) {
@@ -405,6 +420,7 @@ FallWater fall_water_at(float3 p, float3 n) {
         w.water += (1.0f - faces) * b.water;
         w.white += (1.0f - faces) * b.white;
         w.broken += (1.0f - faces) * b.broken;
+        w.air += (1.0f - faces) * b.air;
         w.way = b.way;
     }
     return w;
@@ -415,7 +431,7 @@ FallWater fall_water_at(float3 p, float3 n) {
 // curved lip's few facets was a sharp mirror of its own).
 static const float kFallStrandRough = 0.05f, kTracedLipRough = 0.03f;  // glossy water, as the lagoon's (0.15 / 0.10 read matte)
 float fall_sheet_roughness(FallWater w) {
-    return lerp(kTracedLipRough, kFallStrandRough, w.broken);
+    return lerp(lerp(kTracedLipRough, kFallStrandRough, w.broken), kFallAirRough, w.air * w.air);
 }
 // The share of a point a crisp mirror lies over: its water that is not white (an air gap and white water mirror nothing).
 float fall_mirror_share(FallWater w) {

@@ -67,6 +67,22 @@ float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pi
     return rt_bulge_of(ways[0], ways[1]);
 }
 
+// How the pixel's surface turns over a pixel across and one down (its normal's change), from its neighbours two pixels off; none under what the stored
+// normals can say (kRtTurnLeast), and none beside an edge.
+void denoise_bends(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size, out float3 across, out float3 down) {
+    float3 ways[2] = {float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f)};
+    [unroll] for (int way = 0; way < 2; ++way) {
+        const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
+        const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, size - 1);
+        if (rt_same_surface_now(guide, guides.Load(int3(a, 0))) && rt_same_surface_now(guide, guides.Load(int3(b, 0)))) {
+            const float3 turn = rt_unoct(normals.Load(int3(b, 0)).rg) - rt_unoct(normals.Load(int3(a, 0)).rg);
+            ways[way] = dot(turn, turn) > kRtTurnLeast * kRtTurnLeast ? turn / float(max(b.x - a.x, b.y - a.y)) : ways[way];
+        }
+    }
+    across = ways[0];
+    down = ways[1];
+}
+
 // How far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last pixel
 // before its edge is flat). By the guide alone: with the bulge in one, held through a pass's taps, the pass took a tenth of a millisecond more.
 float denoise_turns(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
@@ -114,37 +130,27 @@ float denoise_lay(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size,
     return bent ? turn / max(abs(dot(way_there, up)), wide) : 0.0f;
 }
 
-// A signal's taps, summed as they come. Only the brightest of them can bring far more than all the others do.
+// A signal's taps, summed as they come, each whole: a tap held to what the others bring is light lost, for the ray that finds a
+// small bright thing is as much too bright as it is seldom.
 static const float kFar = 60000.0f;
 struct Sum {
-    float3 light, bright;       // `bright` the brightest tap's
-    float weight, near;         // `near` by nearness: how far off what brings the light stands
-    float bright_luma, bright_weight;
+    float3 light;
+    float weight, near;  // `near` by nearness: how far off what brings the light stands
 };
 void sum_add(inout Sum t, float3 light, float hit, float w) {
-    const float luma = rt_ycocg_luma(light);
     t.light += light * w;
     t.weight += w;
     t.near += w / max(hit, 1.0f);
-    if (luma >= t.bright_luma) {
-        t.bright = light;
-        t.bright_luma = luma;
-        t.bright_weight = w;
-    }
 }
-// The taps' mean, the brightest held to what the others bring (rt_lone_most); a how far off. a -1: no ray.
+// The taps' mean; a how far off. a -1: no ray.
 float4 sum_mean(Sum t) {
-    const float rest = t.weight - t.bright_weight;
-    const float others = rest > 0.0f ? max(rt_ycocg_luma(t.light) - t.bright_luma * t.bright_weight, 0.0f) / rest : t.bright_luma;
-    const float held = min(1.0f, rt_lone_most(others) / max(t.bright_luma, 1e-6f));
-    const float3 light = t.light - t.bright * (t.bright_weight * (1.0f - held));
-    return t.weight > 0.0f ? float4(light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
+    return t.weight > 0.0f ? float4(t.light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
 }
 
 // The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl), made ready as the built-in
-// one's first pass makes its own (rt_denoise_preblur.hlsl): a ray that brings far more than the others about it on its surface is held to them
-// (rt_lone_most), and a pixel the checkerboard left out (a under 0) takes the four beside it on its surface, each of which has a ray. By the
-// item alone a body's round back, its strap and the arm before it were one surface: the fill crossed them, and lone sparks stood on dark cloth.
+// one's first pass makes its own (rt_denoise_preblur.hlsl): a pixel's own ray as it is, and a pixel the checkerboard left out (a under 0)
+// takes the four beside it on its surface, each of which has a ray. By the item alone a body's round back, its strap and the arm before it
+// were one surface, and the fill crossed them.
 struct RawAbout {
     float w[9];   // how much each of the 3 x 3 counts, row by row; the middle's is 1
     int nearest;  // the likest of the four beside the pixel on its item, whatever it faces; 4: none is
@@ -202,15 +208,10 @@ bool denoise_raw(Texture2D<float4> raw, RawAbout about, int2 pixel, bool lobes, 
         }
     }
     bool found = own;
-    if (own) {
-        const float luma = rt_ycocg_luma(light.rgb);
-        if (all.weight > 0.0f) {
-            light.rgb *= min(1.0f, rt_lone_most(rt_ycocg_luma(all.light) / all.weight) / max(luma, 1e-6f));
-        }
-    } else if (all.weight > 0.0f) {
+    if (!own && all.weight > 0.0f) {
         light = sum_mean(all);
         found = true;
-    } else {
+    } else if (!own) {
         light = likest;
         found = likest.a >= 0.0f;
     }

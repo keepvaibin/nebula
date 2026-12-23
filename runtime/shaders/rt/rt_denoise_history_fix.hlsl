@@ -14,7 +14,7 @@ Texture2D<float4> g_noise : register(t13);    // x, y the noise left in the two,
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);   // rgb, a the noise left
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);
 
-static const float kYoung = 4.0f;  // frames
+static const float kYoung = kRtYoungFrames;
 static const uint kTaps = 8u;
 
 // A pixel: its young signals filled, the others handed on.

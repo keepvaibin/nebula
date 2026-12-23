@@ -50,6 +50,12 @@ inline constexpr float kRtSpotAngleStep = 90.0f / 255.0f;
 // 38 degrees).
 inline constexpr float kRtSpotInnerShare = 20.0f / 38.0f;
 
+// A tube: a link of a glowing part's chain, a line light (rt_tube.hlsli). Its shape bits 0-2 kRtShapeBeam, bits 4-31 its
+// line's way as a beam's; its kind word's low 16 bits kRtEmitterTube, bits 16-31 half its length in steps of
+// kRtTubeHalfStep units (to 4095 units, a 32nd of a unit off at most). Its radius is its thickness, its reach is from its
+// middle: half its length past what its light reaches from its line.
+inline constexpr std::uint32_t kRtEmitterTube = 5u;
+inline constexpr float kRtTubeHalfStep = 1.0f / 16.0f, kRtTubeMostHalf = 65535.0f * kRtTubeHalfStep;
 // One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
 struct RtEmitter {
     float centre[3]{}, radius = 0.0f;  // the eye's space; the source's own radius
@@ -79,7 +85,7 @@ struct RtLamp {
     float candela = 0.0f;
     std::uint32_t kind = 0u;            // RtEmitter::kind
     std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
-    float direction[3]{};               // a beam's way from its disc (unit length, the world's)
+    float direction[3]{};               // a beam's way from its disc, a tube's line's (unit length, the world's)
     float spread = 0.0f;                // a cone's widening: its radius grows by this a unit along it (tan of its half
                                         // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
@@ -87,6 +93,7 @@ struct RtLamp {
     bool owned = false;                 // an effect's whose light its owner's surface gives (rt_drop_owned)
     float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
     float outer_degrees = 0.0f;
+    float half_length = 0.0f;           // a glowing mesh's (kind 1) from 1 unit on: a tube (kRtEmitterTube)
 };
 // A lamp's caps: its candela, its body's radius, its reach (where it adds under a fiftieth of a lit surface). A
 // landmark's (RtLamp::macro) lights a whole plaza: the star core's light reached 4000 units, a quarter of the
@@ -119,13 +126,17 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
 // to 1.7 times its length (C6). A lone link keeps its diameter.
 [[nodiscard]] std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::size_t count);
 
-// A glowing part wider than one emitter (an electric rail's spark: long and thin, its bound a sphere about all of it) is a chain of them along
-// its vertices (`count` places of three floats `stride` bytes apart, taken to the world by `rows`, 3 rows of 4): a link at the mean of each
-// cell's, its radius the farthest of them from it. A cell is kRtGlowChainCell units a side, along the PART's own axes, and grows until there are
-// kRtGlowChainMost at most. By the world's axes a turning part's vertices changed cells: its links moved, came and went, and as each is named by its
-// number, took one another's history. Empty where a place is not a number.
+// A glowing part wider than one emitter (an electric rail's spark, a ring) is a chain of tubes along its vertices (`count`
+// places of three floats `stride` bytes apart, taken to the world by `rows`, 3 rows of 4). The vertices are gathered by
+// cubic cell along the PART's own axes, and each cell is a line: its way the cell's main axis, its ends the vertices'
+// farthest along it, each drawn out half way to the next cell's nearest vertex, so neighbours meet. A cell is a quarter of
+// the part's longest side (by the part's own measure, so a part that grows keeps its links and their numbers), no more than
+// twice kRtGlowChainCell units unless there would be more than kRtGlowChainMost links, and halved while a line-like
+// cell's middle stands off its ends by more than a 256th of the longest side (a ring, a rail about a corner: a tube is
+// straight, and a chord's few units off the ring showed on the floor under it). By the world's axes a turning part's vertices changed cells: its links moved, came and went, and as
+// each is named by its number, took one another's history. Empty where a place is not a number.
 inline constexpr float kRtGlowMostRadius = 400.0f, kRtGlowChainCell = 300.0f, kRtGlowChainNarrowest = 25.0f;
-inline constexpr std::size_t kRtGlowChainMost = 16u;
+inline constexpr std::size_t kRtGlowChainMost = 32u;
 // A round glow as a lamp: its true size (world units), the mean of its mesh's three half sides along the joint's axes (a
 // ball's own radius), and the candela a Lambert ball of that radius gives at a luminance (cd/m2): L pi r^2.
 [[nodiscard]] float rt_round_radius(const float lo[3], const float hi[3], const float (*rows)[4]) noexcept;
@@ -140,10 +151,23 @@ void rt_share_candela(std::span<RtLamp* const> lamps, std::span<const float> row
 std::size_t rt_drop_owned(std::vector<RtLamp>& lamps, std::span<const std::array<float, 4>> glowing) noexcept;
 
 struct RtGlowLink {
-    float at[3];
-    float radius;
+    float at[3];    // its middle
+    float radius;   // its thickness: its farthest vertex from its line
+    float way[3];   // its line's way (unit length, the world's)
+    float half;     // half its line's length; under 1 unit: a sphere of `radius`
 };
 [[nodiscard]] std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]);
+
+// Each link's share of its part's length, in units: by its line's (a sphere's: its thickness), the whole no less than
+// rt_chain_lengths' walk through the links (compact parts far apart, a room's fixtures, light by the walk between them).
+// The chain of a ribbon: strips whose pairs of vertices stand across a line at its posts (an electric rail's crossed planes, one wire over the
+// other), told by the triangles that join them. One link from post to post, the wires that run beside one another one line at their middle,
+// and spans in a row joined past kRtGlowChainMost links. Empty where the mesh is none (its pairs further across than apart): rt_glow_chain's.
+[[nodiscard]] std::vector<RtGlowLink> rt_ribbon_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride,
+                                                      const std::uint32_t* indices, std::uint32_t index_count, const float (*rows)[4]);
+[[nodiscard]] std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain);
+// Link `link` as `lamp`: its place, thickness, line.
+void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept;
 
 // The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
 // most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.
@@ -258,7 +282,7 @@ public:
     // emitter's number in the low 16 bits, how many it stands for in the high 16. At most kRtGridMostEntries entries:
     // past it the lamps and glows are kept strongest first (their light at their source's radius, times its area) to
     // seven eighths of it, and the particles one in two, then four... in what is left; a lamp left out lights only what
-    // the screen's tiles show.
+    // the screen's tiles show. A cell's entries are a heap by the light each lays there: its strongest is the first.
     void grid(const float up[3]);
 
     [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
@@ -307,6 +331,7 @@ private:
     std::vector<float> places_before_;
     float grid_axis_[3][4]{};
     std::vector<std::uint32_t> grid_words_;
+    std::vector<float> grid_light_;  // each entry's light at its cell's middle
     std::uint32_t grid_entries_ = 0u;
 };
 

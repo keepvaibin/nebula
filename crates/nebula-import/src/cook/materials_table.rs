@@ -212,6 +212,21 @@ impl ArtColour {
         ArtColour { gain: colour.map(|v| encoded(f64::from(v)) as f32), ..ArtColour::MAP }
     }
 
+    /// The art times `tint` (linear): in the art's own encoded values that is the factor's sRGB power, gain and base alike.
+    pub fn tinted(&self, tint: [f32; 3]) -> ArtColour {
+        let by = tint.map(|t| t.max(0.0).powf(1.0 / 2.4));
+        let times = |v: [f32; 3]| [0, 1, 2].map(|k| v[k] * by[k]);
+        ArtColour { gain: times(self.gain), base: times(self.base), ..*self }
+    }
+
+    /// The art over `under` (linear): what it adds to a dark grey of the picture (UNDER_ON). A record adds its base to
+    /// the map in the art's own encoded values, so the same step barely moves a bright colour (a yellow patch keeps its
+    /// hue) and turns a dark grey.
+    pub fn over(&self, under: [f32; 3]) -> ArtColour {
+        let base = [0, 1, 2].map(|k| self.base[k] + (encoded(UNDER_ON + f64::from(under[k])) - encoded(UNDER_ON)) as f32);
+        ArtColour { base, vertex_on_base: false, ..*self }
+    }
+
     /// The colour where its map and its mesh are white: the albedo a furnace takes.
     pub fn open(&self) -> [f32; 3] {
         self.at([1.0; 3], [1.0; 3]).map(|v| v as f32)
@@ -237,6 +252,9 @@ impl ArtColour {
         [0, 1, 2].map(|k| f64::from(self.gain[k]) * texel[k] * on(self.vertex_on_map, k) + f64::from(self.base[k]) * on(self.vertex_on_base, k))
     }
 }
+
+/// The dark grey (linear) a row's `under=` is measured on.
+pub const UNDER_ON: f64 = 0.06;
 
 /// sRGB's own curve, 0 to 1.
 pub fn encoded(v: f64) -> f64 {
@@ -287,6 +305,61 @@ pub struct Surface {
     /// Bindless slots (TextureSlot words): albedo, mask, normal, emission.
     pub texture: [u32; 4],
     pub height: Height,
+    /// A thick liquid, whose own picture is its relief (rt_thick.hlsli); with a height map of a pack's there it is none.
+    pub thick: Option<Thick>,
+}
+
+/// A thick liquid as the record names it, in the upper half of its height word where that names no height map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thick {
+    pub kind: ThickKind,
+    /// How light its colour map is in its hollows and on its ridges, 0 to 1 in 31 steps; either may be the lighter.
+    pub hollow: f32,
+    pub ridge: f32,
+}
+
+/// The kinds and their numbers are rt_thick.hlsli's (kThick*).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThickKind {
+    Slime = 1,
+    Mud = 2,
+    DarkMatter = 3,
+    Lava = 8,
+    LavaCrust = 9,
+}
+
+const THICK_KINDS: [(&str, ThickKind); 5] = [
+    ("slime", ThickKind::Slime),
+    ("mud", ThickKind::Mud),
+    ("dark-matter", ThickKind::DarkMatter),
+    ("lava", ThickKind::Lava),
+    ("lava-crust", ThickKind::LavaCrust),
+];
+
+impl Thick {
+    /// Lava, whose colour map is the cook's own picture of it (lava_picture.rs).
+    pub fn is_lava(&self) -> bool {
+        matches!(self.kind, ThickKind::Lava | ThickKind::LavaCrust)
+    }
+    /// `KIND:HOLLOW:RIDGE`, then the picture of the model that is its relief where that is no map of its own material (a
+    /// body whose lines lie on another layer over it).
+    fn parse(text: &str) -> Option<(Thick, Option<String>)> {
+        let mut parts = text.split(':');
+        let (name, hollow, ridge) = (parts.next()?, parts.next()?, parts.next()?);
+        let picture = parts.next().map(str::to_string);
+        let light = |t: &str| t.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
+        let of = Thick { kind: THICK_KINDS.iter().find(|k| k.0 == name)?.1, hollow: light(hollow)?, ridge: light(ridge)? };
+        // Two lights that fall on one step give no relief.
+        let whole = parts.next().is_none() && picture.as_ref().is_none_or(|p| !p.is_empty());
+        (whole && unorm(of.hollow, 5) != unorm(of.ridge, 5)).then_some((of, picture))
+    }
+    fn word(&self) -> u32 {
+        u32::from(NO_HEIGHT) | (self.kind as u32) << 16 | unorm(self.hollow, 5) << 20 | unorm(self.ridge, 5) << 25
+    }
+    fn of_word(word: u32) -> Option<Thick> {
+        let kind = THICK_KINDS.iter().find(|k| k.1 as u32 == word >> 16 & 15)?.1;
+        (word as u16 == NO_HEIGHT).then(|| Thick { kind, hollow: from_unorm(word >> 20, 5), ridge: from_unorm(word >> 25, 5) })
+    }
 }
 
 /// A pack's height map (`<name>_height`), none by default and free then.
@@ -359,6 +432,7 @@ impl Default for Surface {
             pulse: false,
             texture: [NO_TEXTURE; 4],
             height: Height { slot: NO_HEIGHT, scale: 0.0, mid: 0.5, mode: HeightMode::Auto },
+            thick: None,
         }
     }
 }
@@ -448,6 +522,9 @@ impl SurfaceRecord {
             | unorm((s.height.scale.max(0.0) / 64.0).sqrt(), 8) << 16
             | unorm(s.height.mid, 6) << 24
             | (s.height.mode as u32) << 30;
+        if let Some(thick) = s.thick.filter(|_| s.height.slot == NO_HEIGHT) {
+            w[15] = thick.word();
+        }
         SurfaceRecord { words: w }
     }
 
@@ -456,6 +533,7 @@ impl SurfaceRecord {
         let bit = |k: usize, at: u32| w[k] >> at & 1 != 0;
         let own_metal = w[3] >> 8 & 255 != 0 && !bit(1, 30);
         let opened = |w11: u32, w: u32| from_signed10(w).map(|v| v * (1u32 << (w11 >> 28 & 3)) as f32);
+        let thick = Thick::of_word(w[15]);
         Surface {
             art: ArtColour {
                 gain: opened(w[11], w[0]),
@@ -492,12 +570,15 @@ impl SurfaceRecord {
             scatter: from_shared_exponent(w[9]),
             emission: from_shared_exponent(w[10]),
             texture: [w[11] & SLOT_BITS, w[12], w[13] & SLOT_BITS, w[14]],
-            height: Height {
-                slot: w[15] as u16,
-                scale: from_unorm(w[15] >> 16, 8).powi(2) * 64.0,
-                mid: from_unorm(w[15] >> 24, 6),
-                mode: [HeightMode::Auto, HeightMode::Geometry, HeightMode::Parallax, HeightMode::Auto][(w[15] >> 30) as usize],
+            height: if thick.is_some() { Surface::default().height } else {
+                Height {
+                    slot: w[15] as u16,
+                    scale: from_unorm(w[15] >> 16, 8).powi(2) * 64.0,
+                    mid: from_unorm(w[15] >> 24, 6),
+                    mode: [HeightMode::Auto, HeightMode::Geometry, HeightMode::Parallax, HeightMode::Auto][(w[15] >> 30) as usize],
+                }
             },
+            thick,
         }
     }
 }
@@ -649,11 +730,26 @@ pub struct Overrides {
     pub emission: Option<f32>,
     /// A colour of its own, for an asset that has none (its only map was a painted reflection), linear.
     pub albedo: Option<[f32; 3]>,
+    /// A colour under the art's own (linear), for a grey picture whose colour the game gave by its coloured lights alone
+    /// (ArtColour::over).
+    pub under: Option<[f32; 3]>,
+    /// What the art's own colour is multiplied by (linear), before `under` (ArtColour::tinted).
+    pub tint: Option<[f32; 3]>,
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
     pub f0_from_art: bool,
+    /// The metal's own reflectance by the paint on its corners, for one whose only picture is its reflection
+    /// (`f0=paint`): taken as its art it was traced black.
+    pub f0_paint: bool,
+    /// The picture that pushes the painted reflection about is the surface's pattern (`art=warp`): Freezeflame's
+    /// slabs showed their tiles only by that push, and the reflection goes with the tracer.
+    pub art_warp: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
+    /// Its own picture is its relief, under a slow swell.
+    pub thick: Option<Thick>,
+    /// The model's picture that is the relief: in the record's place for the emission's map, whose light is 0.
+    pub thick_picture: Option<String>,
     /// A tube, a ring or a spot stands for the surface when its light is sampled.
     pub proxy: Option<Proxy>,
 }
@@ -692,9 +788,19 @@ impl Overrides {
                 "depth" => out.depth = number(0.0, 4095.0)?,
                 "emission" => out.emission = number(0.0, 65408.0)?,
                 "albedo" => out.albedo = colour()?,
+                "under" => out.under = colour()?,
+                "tint" => out.tint = colour()?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
+                "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
+                "art" if value == "warp" => out.art_warp = true,
                 "wet" if value == "mask" => out.wet = true,
+                "thick" => {
+                    let (thick, picture) = Thick::parse(value).ok_or_else(|| {
+                        format!("{word:?}: not a thick liquid's kind, then how light its picture is in its hollows and on its ridges, two lights that differ")
+                    })?;
+                    (out.thick, out.thick_picture) = (Some(thick), picture);
+                }
                 "proxy" => {
                     out.proxy = Some(match value {
                         "tube" => Proxy::Tube,
@@ -732,6 +838,14 @@ fn excuses(reason: &str) -> Vec<u8> {
     let rules: Option<Vec<u8>> =
         words.split(' ').map(|w| w.strip_prefix("C-").filter(|n| n.len() == 2).and_then(|n| n.parse().ok()).filter(|n| (1..=15).contains(n))).collect();
     if why.trim().is_empty() { Vec::new() } else { rules.unwrap_or_default() }
+}
+
+/// The material a numbered copy is a copy of: `Metal_v(2)` of `Metal_v`; None for a name with no number. A row for a name
+/// holds for its copies too, unless they have a row of their own.
+pub fn copy_of(name: &str) -> Option<&str> {
+    // C-13: the number a model file puts on a repeated material name, nothing about what the surface is.
+    let (base, number) = name.strip_suffix(')')?.rsplit_once('(')?;
+    (!base.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
 
 pub struct Materials {
@@ -795,10 +909,14 @@ impl Materials {
         Materials { rows, by_key }
     }
 
-    /// The row of a surface: its material's own, its model's, or its signature's.
+    /// The row of a surface: its material's own, its model's, or its signature's. A numbered copy with no row of its own
+    /// takes the row of the material it copies (`copy_of`).
     pub fn row(&self, signature: u64, model: &str, material: &str) -> Option<&Row> {
         let get = |only: String| self.by_key.get(&(signature, only)).map(|&k| &self.rows[k]);
-        get(format!("{model}/{material}")).or_else(|| get(model.to_string())).or_else(|| get(String::new()))
+        get(format!("{model}/{material}"))
+            .or_else(|| get(format!("{model}/{}", copy_of(material)?)))
+            .or_else(|| get(model.to_string()))
+            .or_else(|| get(String::new()))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Row> {
@@ -831,6 +949,7 @@ pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
     }
     s.f0_from_art = set.f0_from_art;
     s.wet_mask = set.wet;
+    s.thick = set.thick;
     // With none given, the middle of what the substance gives, by its steps and not its sum.
     let give = set.emission.unwrap_or((substance.emission[0] * substance.emission[1]).sqrt());
     s.emission = [give; 3];
@@ -1020,6 +1139,20 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_copy_takes_its_materials_row_unless_it_has_its_own() {
+        let s = two();
+        let m = Materials::parse(
+            "signature\tonly\tsubstance\tset\tstate\treason\tseen on\n00000000000000aa\t\trock\t\tverified\n00000000000000aa\tship/Hull\tgem\t\tproposed\tits hull is one\n00000000000000aa\tship/Hull(3)\trock\trough=0.1\tproposed\tthe third is not\n",
+            &s,
+        )
+        .unwrap();
+        assert_eq!(m.row(0xaa, "ship", "Hull(2)").unwrap().substance, "gem");
+        assert_eq!(m.row(0xaa, "ship", "Hull(3)").unwrap().set.roughness, Some(0.1));
+        assert_eq!(m.row(0xaa, "ship", "Deck(2)").unwrap().substance, "rock");
+        assert_eq!((copy_of("Hull(2)"), copy_of("Hull"), copy_of("Hull(x)"), copy_of("(2)")), (Some("Hull"), None, None, None));
+    }
+
+    #[test]
     fn a_particles_light_is_its_own_or_its_owners() {
         let p = |row: &str| Particles::parse(&format!("effect\tsubstance\tlight\temission\towner\tnote\n{row}\n"));
         assert_eq!(p("Torch\tfire\town\t500\tlamp post").unwrap().get("Torch").unwrap().owners, ["lamp", "post"]);
@@ -1102,6 +1235,30 @@ mod tests {
         assert!(back.f0.iter().zip(gold.f0).all(|(a, b)| (a - b).abs() < 0.002) && back.art == ArtColour::MAP);
     }
 
+    /// A thick liquid lies in the upper half of a height word that names no map, and nowhere else in the record; with a
+    /// pack's height map it gives way. rt_thick.hlsli reads the same bits (thick_kind, thick_level_of).
+    #[test]
+    fn a_thick_liquid_is_named_beside_no_height_map() {
+        let set = Overrides::parse("thick=slime:1:0.15").unwrap();
+        let of = set.thick.unwrap();
+        let (none, slime) = (Surface::default(), Surface { thick: Some(of), ..Surface::default() });
+        let (a, b) = (SurfaceRecord::pack(&none), SurfaceRecord::pack(&slime));
+        assert_eq!((a.words[15], b.words[15], &a.words[..15]), (0x2000_FFFF, 0x0BF1_FFFF, &b.words[..15]));
+        assert_eq!((a.unpack().thick, b.unpack().height), (None, none.height));
+        let back = b.unpack().thick.unwrap();
+        assert!(back.kind == ThickKind::Slime && back.hollow == 1.0 && (back.ridge - 0.15).abs() < 0.5 / 31.0 + 1e-6);
+        let mapped = Surface { height: Height { slot: 42, scale: 4.0, mid: 0.5, mode: HeightMode::Parallax }, ..slime };
+        assert_eq!(SurfaceRecord::pack(&mapped), SurfaceRecord::pack(&Surface { thick: None, ..mapped }));
+        for (name, kind) in THICK_KINDS {
+            let t = Thick { kind, hollow: 0.0, ridge: 1.0 };
+            assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some((t, None)), Some(t)));
+        }
+        assert_eq!(Overrides::parse("thick=dark-matter:1:0.47:B_Numa").unwrap().thick_picture.as_deref(), Some("B_Numa"));
+        for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:", "thick=slime:0:1:a:b", "thick=slime:NaN:1"] {
+            assert!(Overrides::parse(bad).is_err(), "{bad} is taken");
+        }
+    }
+
     /// Writes surface_record_golden.txt anew (`cargo test -- --ignored write_the_golden_records`) after the layout or a
     /// substance is changed on purpose; the C++ test reads the same file.
     #[test]
@@ -1114,5 +1271,41 @@ mod tests {
             text.push_str(&format!("{name}\t{words}\n"));
         }
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/src/render/pbr/surface_record_golden.txt"), text).unwrap();
+    }
+
+    /// A row's `under=` colours a grey picture and leaves its bright colours their hue (the penguin coach: a slate body,
+    /// a yellow face patch).
+    #[test]
+    fn a_colour_under_the_art_turns_grey_and_keeps_yellow() {
+        let art = ArtColour { gain: [0.969; 3], ..ArtColour::MAP }.over([0.0, 0.004, 0.075]);
+        let hue = |c: [f64; 3]| {
+            let (most, least) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let d = most - least;
+            let h = if most == c[0] { (c[1] - c[2]) / d } else if most == c[1] { 2.0 + (c[2] - c[0]) / d } else { 4.0 + (c[0] - c[1]) / d };
+            (60.0 * h.rem_euclid(6.0), d / most)
+        };
+        let shown = |texel: [f64; 3]| art.at(texel.map(|v| v / 255.0), [1.0; 3]).map(encoded);
+        let (h, s) = hue(shown([72.0; 3]));
+        assert!((220.0..=240.0).contains(&h) && (0.25..=0.4).contains(&s), "the grey body: hue {h:.0}, saturation {s:.2}");
+        let yellow = [200.0, 168.0, 8.0];
+        let (was, now) = (hue(yellow.map(|v| v / 255.0)).0, hue(shown(yellow)).0);
+        assert!((was - now).abs() <= 15.0, "the face patch: hue {was:.0} to {now:.0}");
+    }
+
+    /// The cake's swirl on Toy Time: dark chocolate, ground and marbling, in the light and in the shade its corners are painted with. Over a
+    /// lighter `under=` the painted shade kept that colour whole and turned the swirl grey and olive, and a cream's range made milk of it.
+    #[test]
+    fn the_cakes_swirl_is_dark_chocolate_in_light_and_shade() {
+        let shipped = shipped().unwrap();
+        let row = shipped.materials.row(0xa74e_d90e_1c07_57ca, "choconveyorplaneta", "cream06_v").expect("the swirl's row");
+        let of = shipped.substances.get(&row.substance).expect("its substance");
+        assert!(of.albedo[0] <= 0.03 && of.albedo[1] >= 0.2, "a dark thing's range: {:?}", of.albedo);
+        let art = ArtColour { vertex_on_map: true, ..ArtColour::MAP }.over(row.set.under.unwrap());
+        for texel in [[96.0, 0.0, 0.0], [144.0, 32.0, 0.0]] {
+            for corner in [1.0, 0.3] {
+                let shown = art.at(texel.map(|v: f64| v / 255.0), [corner; 3]).map(|v| encoded(v) * 255.0);
+                assert!(shown[0] > 1.25 * shown[1] && shown[1] >= shown[2] && shown[2] < 30.0, "{texel:?} at {corner}: {shown:?}");
+            }
+        }
     }
 }

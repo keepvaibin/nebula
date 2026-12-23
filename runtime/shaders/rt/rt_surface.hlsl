@@ -77,11 +77,6 @@ float3 surface_before(RtCorners c, float3 weight, uint first_row) {
 
 #if NEBULA_RT_SURFACE_CLEAR
 // ---- Water's shape. Its waves are its normal: the light, the mirror and the way through it come of them.
-static const float kShoreCalm = 60.0f;
-// A pool no deeper than that all over (Honeyhive's fountain, Queen Bee's) is no shore: past kPoolBed.x units of water its ripples
-// keep kPoolKept of their height, whole by kPoolBed.y, so it lives; a lagoon or a sea (kPoolWaves.y and up) laps as before.
-static const float kPoolKept = 0.75f;
-static const float2 kPoolBed = float2(4.0f, 14.0f), kPoolWaves = float2(0.36f, 0.44f);
 // Where the shore's probe starts over the surface (the water's own sheets are not in its mask): a bed just under the
 // surface, or sand standing out of it, is in front of it.
 static const float kShoreLift = 2.0f;
@@ -224,8 +219,7 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
         SeaMeta meta;
         gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance, meta);
         // The waves die down where the bed is near under the surface: the water laps onto a beach and does not break over it.
-        const float pool = kPoolKept * smoothstep(kPoolBed.x, kPoolBed.y, bed) * (1.0f - smoothstep(kPoolWaves.x, kPoolWaves.y, water.waves));
-        kept = over >= 0.0f ? 0.0f : none ? 1.0f : max(smoothstep(0.0f, kShoreCalm, bed), pool);
+        kept = over >= 0.0f ? 0.0f : none ? 1.0f : sea_kept(water.waves, bed);
         own = water_own(meta, kept, over >= 0.0f ? 0.0f : water_foam(meta, water_plane(at_world, n_world), pixel));
     }
     variance *= kept * kept;
@@ -359,7 +353,25 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             f.ns = raised.normal;
             relief_shade = raised.shade;
         }
-        const RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
+        // A thick liquid's relief is its own picture, under a slow swell (rt_thick.hlsli).
+        const bool thick = rt_is_thick(m);
+        ThickLook liquid;
+        [branch] if (thick) {
+            liquid = rt_thick_seen(at, m, f, uv, steps, place, view, away * abs(g_ray.x), true);
+            uv = liquid.uv;
+            f.ns = liquid.normal;
+            relief_shade = liquid.shade;
+        }
+        RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
+        [branch] if (thick) {
+            if (rt_is_lava(m)) {
+                rt_paint_lava(m, liquid, paint);
+            } else {
+                const ThickPaint own = thick_paint(m.height, liquid, paint.colour, paint.rough);
+                paint.colour = own.colour;
+                paint.rough = rt_rough_with(own.rough, liquid.slope_lost);
+            }
+        }
 
         // Where the point was: both layers, each by its own surfaces.
         const float away_before = before.z < -1.0f ? -before.z : 0.0f;
@@ -410,7 +422,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 
         // Every class but a light's takes light and mirrors at its own roughness; a surface the game drew with its light in
         // its art is a plain one, its art de-lit by the cook.
-        const float shines = max(paint.emission.r, max(paint.emission.g, paint.emission.b));
+        // Lava is a lit crust with its own light over it (rt_apply.hlsl own_light), however bright: never the game's picture.
+        const bool lava = thick && rt_is_lava(m);
+        class_ = lava ? kClassGloss : class_;
+        const float shines = lava ? 0.0f : max(paint.emission.r, max(paint.emission.g, paint.emission.b));
         const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
         const bool shows_itself = rt_shows_itself(class_, shines, w3.w, w0.y);
         const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;  // the dome takes no coat
@@ -426,7 +441,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 #endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the
         // share of it that is white water (rt_clear.hlsl rt_fall_cover).
-        const float sheet = falls ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha) : kRtLayerOwn;
+        // A water record with a body is a sheet of white over still water (rt_common.hlsli rt_froth_cover): its share by the
+        // alpha the game blends it by.
+        const float froth = second && class_ == kClassWater ? rt_optics(at).body : 0.0f;
+        const float sheet = falls || froth > 0.0f ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha * (falls ? 1.0f : froth)) : kRtLayerOwn;
         const float own_colour = second ? sheet : 1.0f;
         p.base = float4(rt_enc(glows ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
         rt_count_sum(51u, second ? 1u : 0u);

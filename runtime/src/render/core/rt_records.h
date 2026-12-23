@@ -67,6 +67,7 @@ struct RtStageLight {
     float body_rim = 1.0f;     // the cosine of its radius
     float held = 0.0f;         // the share of its saturation the sky's light has given up (rt_white_held)
     float taken = 0.0f;        // the share of the lighting sky a day's sun keeps from bodies (kRtSunToSky); mirrors see it all
+    bool day = false;          // a day's sun under a sky drawn brighter than the stage's least: its shade is never green or warm
 };
 // The share of its saturation the sun's and the sky's light each give up so that a white face stays near white. `sun`:
 // the sun's light on a face square to it (black: none), `sky`: the lighting sky's mean. The sky alone (open shade) has
@@ -80,9 +81,13 @@ struct RtWhiteHeld {
     float sun = 0.0f, sky = 0.0f;  // 0: all of its colour is kept; 1: grey
 };
 [[nodiscard]] RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept;
-// By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it, where that stays
-// over kRtOpenShare: the shade is never under the open stage's floor.
-inline constexpr float kRtSunToSky = 4.5f;
+// By day, the least the sun lays on level ground (half way up the sky) over what the sky gives beside it: bodies take
+// the light of the sky they are seen under, never more than the sun's, so its shadows are half as bright as the ground
+// about them at the most. At 4.5 a sky drawn at 0.55 of white gave 0.22: what faced away from the sun was near black
+// before bright clouds (Honeyhive's hill, Dusty Dune's sand balls).
+inline constexpr float kRtSunToSky = 1.0f;
+// RtStageLight::taken and day as the shaders have them (rt_frame.hlsli g_sun_light.w): 0 no such day, else 1 and the share.
+[[nodiscard]] constexpr float rt_day_word(const RtStageLight& light) noexcept { return light.day ? 1.0f + light.taken : 0.0f; }
 // A particle's colour in one channel where its map reads `map` (particle.hlsl's colour modes). A lamp's light takes the
 // hue at its bright core (the map whole), not the map's mean, where a coloured rim rules: the ghost candles' white
 // flames lit their halls saturated blue.
@@ -160,6 +165,19 @@ private:
 // traced truth it is judged by were two materials (the Observatory's silver ring: a mirror and matt paint). A clear class
 // keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
 std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
+
+// Item word 12 (RtLook::colour) of a clear gem (look class glass, index 1.7 up: `index` is item word 15) whose row gives
+// no colour of its own, only a plain grey way through, and whose record is all colour and no map: the hue the game gives
+// this draw, the record's gain, at its brightest channel whole. A Star Bit's colour is set at run time and stands in its
+// record alone; by the row's grey every Star Bit was grey, seen directly and through a crystal. Any other: `colour`.
+std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept;
+
+// A clear gem the game draws solid (glass of the gem substance's index 1.55 up, of a hue or painted by its art: a Star Bit,
+// floating or in a crystal, or a door's jewel; drawn solid, so nothing is traced through it) is a polished stone of its colour, shining
+// with a little of its own light; the caller then gives it the painted class under a clear coat. As solid glass it took
+// no colour from anything: every Star Bit was a grey pebble.
+// True where `record` was made so.
+bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept;
 
 // The records of a frame, each once.
 class RtRecordList {

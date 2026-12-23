@@ -9,7 +9,7 @@ contentType: reference
 
 The `draw.inst` service puts overrides on one actor's drawn model: a color over every material, one material's color, a hidden part, or a scale. Other actors of the same model draw as the game made them.
 
-An override applies only to the actor's own model, not to models attached to it ([content.model](content-model.md) has its own calls for those). It is applied each frame after the game animates the model and before the model is drawn. It lasts until you release it, your mod stops, the actor dies or its scene ends; then the model draws as the game made it.
+An override applies only to the actor's own model, not to models attached to it ([content.model](content-model.md) has its own calls for those). On Mario and Luigi it is on whichever model is drawn: a power-up that changes their model keeps the change, and so does going back. A material or a part the other model does not have is left as the game made it. Their hands and face are models of their own: the color and the scale go to them too, and hiding `HandL`, `HandR` or `Face0` (or a part that holds one) hides that hand or the face. Their materials take their color from the light they stand in, so the color is put on that light, and `set_material_param`'s `material0` and `ambient0` do not show on their body. It is applied each frame after the game animates the model and before the model is drawn. It lasts until you release it, your mod stops, the actor dies or its scene ends; then the model draws as the game made it.
 
 | Service | Version | Permission | C import | LumaScript |
 |---|---|---|---|---|

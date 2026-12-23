@@ -1555,14 +1555,30 @@ fn code_body(p: &Placement, tables: &StageTables, zone: &ZonePlacement, clarity_
 }
 
 /// One stage's bodies: its own tables and every zone its StageObjInfo places.
+/// An archive a stage asks for that the disc does not carry (a trimmed or damaged copy of it).
+#[derive(Debug)]
+pub struct NotOnDisc {
+    /// Its path in the file table: StageData/<name>.arc.
+    pub path: String,
+}
+
+impl std::fmt::Display for NotOnDisc {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} is not on the disc", self.path)
+    }
+}
+
+impl std::error::Error for NotOnDisc {}
+
 pub fn cook_stage(source: &mut dyn FluidSource, registry: &Registry, stage: &str) -> Result<StageFluids> {
     let clarity = stage_clarity(stage)?;
-    let own = source.stage(stage)?.with_context(|| format!("StageData/{stage}.arc is not on the disc"))?;
+    let missing = |name: &str| NotOnDisc { path: format!("StageData/{name}.arc") };
+    let own = source.stage(stage)?.ok_or_else(|| missing(stage))?;
     let zones = placed_zones(stage, &own);
     let mut placements = Vec::new();
     let mut zone_tables: Vec<Rc<StageTables>> = Vec::new();
     for (i, z) in zones.iter().enumerate() {
-        let tables = if z.is_stage { own.clone() } else { source.stage(&z.name)?.with_context(|| format!("{stage} places {}, which is not on the disc", z.name))? };
+        let tables = if z.is_stage { own.clone() } else { source.stage(&z.name)?.ok_or_else(|| missing(&z.name))? };
         placements.extend(placements_of(i, z, &tables));
         zone_tables.push(tables);
     }
@@ -2101,6 +2117,8 @@ pub struct Census {
     pub stages: Vec<StageFluids>,
     /// Registry rows (line, model) a role needs placed and no placed object's archive holds.
     pub unreached: Vec<(usize, String)>,
+    /// The archives the disc lacks that left a stage without its water (the stage is not in `stages`).
+    pub lacking: BTreeSet<String>,
 }
 
 impl Census {
@@ -2158,7 +2176,17 @@ pub fn cook_all_told(
         if !tell(done, stages.len()) {
             bail!("the import was cancelled");
         }
-        let f = cook_stage(source, registry, stage).with_context(|| format!("stage {stage}"))?;
+        let f = match cook_stage(source, registry, stage) {
+            Ok(f) => f,
+            // One stage of a disc that lacks one of its archives has no water; the rest of the game is made.
+            Err(why) => match why.downcast_ref::<NotOnDisc>() {
+                Some(gone) => {
+                    census.lacking.insert(gone.path.clone());
+                    continue;
+                }
+                None => return Err(why.context(format!("stage {stage}"))),
+            },
+        };
         verify_zones(source, &f)?;
         for (fields, cap) in [(&f.depth_desktop, DESKTOP_DEPTH_BYTES), (&f.depth_mobile, MOBILE_DEPTH_BYTES)] {
             let total: usize = fields.iter().map(DepthField::bytes).sum();
@@ -2253,6 +2281,36 @@ mod tests {
         .unwrap();
         assert!(census.stages.is_empty());
         assert_eq!(asked, vec![(0, 0)]);
+    }
+
+    /// A disc with no stage archives but the named stage's own, which places the zone it lacks.
+    struct Lacking;
+    impl FluidSource for Lacking {
+        fn stage(&mut self, name: &str) -> Result<Option<Rc<StageTables>>> {
+            Ok((name == "HoneyBeeKingdomGalaxy").then(|| {
+                let columns = vec![table::Column { hash: table::column_hash("name"), mask: u32::MAX, kind: Kind::Text, width: 32 }];
+                let table = TableIr { columns, rows: vec![vec![Cell::Text(b"GoneZone".to_vec())]] };
+                Rc::new(StageTables { tables: BTreeMap::from([("jmp/placement/common/stageobjinfo".to_string(), table)]) })
+            }))
+        }
+        fn object(&mut self, name: &str, _: &Registry) -> Result<Option<Rc<ObjectData>>> {
+            panic!("{name} was read for a stage that lacks a zone")
+        }
+    }
+
+    #[test]
+    fn a_stage_the_disc_lacks_files_of_has_no_water_and_is_named() {
+        let registry = Registry::shipped().unwrap();
+        let mut told = Vec::new();
+        let census = cook_all_told(&mut Lacking, &registry, &["HoneyBeeKingdomGalaxy", "HeavenlyBeachGalaxy"], &mut |done, total| {
+            told.push((done, total));
+            true
+        })
+        .unwrap();
+        assert!(census.stages.is_empty());
+        let lacking: Vec<&str> = census.lacking.iter().map(String::as_str).collect();
+        assert_eq!(lacking, ["StageData/GoneZone.arc", "StageData/HeavenlyBeachGalaxy.arc"]);
+        assert_eq!(told, [(0, 2), (1, 2), (2, 2)], "a tick before each stage and after the last");
     }
 
     #[test]

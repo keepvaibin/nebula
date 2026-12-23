@@ -1445,8 +1445,8 @@ MarioPunchRBlur00	motion streak	0	steady
 MarioPunchRBlur01	impact flash	120	flash
 MarioRipple00	water	0	steady
 MarioShellCatch00	motion streak	0	streak
-MarioSleepBubble00	mark, emote or screen	0	steady
-MarioSleepLieBubble00	mark, emote or screen	0	steady
+MarioSleepBubble00	water	0	steady	bubble
+MarioSleepLieBubble00	water	0	steady	bubble
 MarioSleepZ00	mark, emote or screen	0	steady
 MarioSleepZ01	mark, emote or screen	0	steady
 MarioSpaceCocoonStick00	water	0	steady

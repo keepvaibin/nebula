@@ -201,6 +201,10 @@ namespace {
          {"SettingsChoiceKeep", "SettingsChoiceUndo", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
          {KeyApply, KeyBack, 0}},
+        {NEBULA_SETTINGS_STATUS_KEEP_INPUT, "SettingsKeepInput", "SettingsKeepInputOne", 2,
+         {"SettingsChoiceKeep", "SettingsChoiceUndo", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}},
         {NEBULA_SETTINGS_STATUS_DLSS_ASK, "SettingsDlssAsk", "SettingsDlssAsk", 3,
          {"SettingsChoiceDownload", "SettingsChoiceLicense", "SettingsChoiceNotNow"},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_REVERT, NEBULA_SETTINGS_CLOSE},
@@ -437,7 +441,6 @@ namespace {
     struct JoyConHalf {
         Picture* mPicture;
         TextBox* mLetter;
-        Ui::TexMap* mMap;  // its picture's texture as set
         s32 mPresses;  // its button presses as last seen (-1: not yet)
         f32 mPop;      // a press's pop, 1 at the press and down to 0
     };
@@ -2543,7 +2546,6 @@ bool NebulaSettingsScreen::build() {
         }
         setTextStyle(mHalves[half].mLetter, cTextSize, ink().mText, ink().mText, 4);
         setText(mHalves[half].mLetter, half == 0 ? u"L" : u"R");
-        mHalves[half].mMap = nullptr;
         mHalves[half].mPresses = -1;
     }
     mJoyCon->SetVisible(false);
@@ -6384,10 +6386,10 @@ void NebulaSettingsScreen::placeJoyCon(f32 top) {
                 continue;
             }
             rHalf.mPicture->mBasePosition = 4;
-        } else if (pMap != rHalf.mMap) {
+        } else {
+            // Every frame: a set painted anew for another size sits where the old one did, its pictures elsewhere.
             rHalf.mPicture->GetMaterial()->SetTexture(0, *pMap);
         }
-        rHalf.mMap = pMap;
         rHalf.mPicture->SetVisible(true);
         // A pop swells it a touch and lifts it.
         const f32 pop = rHalf.mPop * rHalf.mPop;

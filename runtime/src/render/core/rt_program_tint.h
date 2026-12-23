@@ -81,6 +81,50 @@ inline bool rt_program_head(const std::uint32_t* words, const std::uint32_t* liv
     return changed;
 }
 
+// Whether a stage of the program mixes one plain colour into another by the map numbered `env` alone: a ramp that is the
+// surface's whole look (the cook's art_split.rs Keeps::Ramp).
+inline bool rt_program_ramp(const std::uint32_t* words, std::size_t count, std::uint32_t env) {
+    if (words == nullptr || count < kRtProgramHeadWords || env > 7u) {
+        return false;
+    }
+    const std::uint32_t stages = std::min<std::uint32_t>(words[0] & 255u, kRtProgramStagesMost);
+    if (count < kRtProgramHeadWords + std::size_t{stages} * kRtProgramStageWords) {
+        return false;
+    }
+    bool written[4] = {};  // by a stage before: no longer a plain colour
+    for (std::uint32_t i = 0; i < stages; ++i) {
+        const std::uint32_t* s = words + kRtProgramHeadWords + std::size_t{i} * kRtProgramStageWords;
+        const auto plain = [&](std::uint32_t sel) { return sel == 14u || (sel < 8u && sel > 1u && !written[sel >> 1u]); };
+        const std::uint32_t a = s[1] & 15u, b = s[1] >> 8u & 15u, c = s[1] >> 16u & 15u;
+        if ((s[0] & 255u) == env && (s[2] & 255u) <= 1u && c == 8u && a != b && plain(a) && plain(b)) {
+            return true;
+        }
+        written[s[2] >> 20u & 3u] = true;
+    }
+    return false;
+}
+
+// Whether a stage at or after the first that reads the map numbered `env` takes a half off the colour: the painted reflection gives it
+// back, and without it the paint is darker than it is (the cook's art_split.rs Split::sunk).
+inline bool rt_program_sunk(const std::uint32_t* words, std::size_t count, std::uint32_t env) {
+    if (words == nullptr || count < kRtProgramHeadWords || env > 7u) {
+        return false;
+    }
+    const std::uint32_t stages = std::min<std::uint32_t>(words[0] & 255u, kRtProgramStagesMost);
+    if (count < kRtProgramHeadWords + std::size_t{stages} * kRtProgramStageWords) {
+        return false;
+    }
+    bool read = false;
+    for (std::uint32_t i = 0; i < stages; ++i) {
+        const std::uint32_t* s = words + kRtProgramHeadWords + std::size_t{i} * kRtProgramStageWords;
+        read = read || (s[0] & 255u) == env;
+        if (read && (s[2] & 255u) <= 1u && (s[2] >> 8u & 15u) == 2u) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // The program at `words` (`count` words: its head and stages, rt_measure.rs program) evaluated as the cook does with
 // the map numbered `env` at `env_value` (white 1, black 0), every other map the grey `texel` (mid grey unless given) and
 // each colour channel as the rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs
@@ -241,6 +285,72 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
     }
     std::memcpy(out, reg[0], sizeof(float) * 4u);
     return std::isfinite(out[0] + out[1] + out[2] + out[3]);
+}
+
+// A glowing part's light at a draw whose game values change more than one of its program's colours: the cooked light `glow` (its colour,
+// largest channel 1, as the file's values show it over the map; its strength) with the draw's values. Followed by one colour alone
+// (rt_record.h rt_live_glow) such a part lights in a colour it never shows: an electric rail's file holds the red rail's two colours, the
+// game gives most the yellow-green one's, and they lit the ground red. The program is read at the brightest grey of the map where the
+// file's values show the cooked colour (its darkest greys show it too and give next to no light). False: one colour changed or none, no program, or no such grey (a coloured map).
+inline bool rt_program_glow(const std::uint32_t* words, std::size_t count, std::uint32_t env, const std::uint32_t* live, const float glow[4],
+                            float colour[3], float& strength) {
+    if (words == nullptr || live == nullptr || count < kRtProgramHeadWords || glow[3] == 0.0f) {
+        return false;
+    }
+    std::uint32_t head[kRtProgramHeadWords];
+    if (!rt_program_head(words, live, head)) {
+        return false;
+    }
+    std::uint32_t changed = 0u;
+    for (std::uint32_t r = 0; r < 3u; ++r) {
+        changed += head[5u + r * 2u] != words[5u + r * 2u] || ((head[6u + r * 2u] ^ words[6u + r * 2u]) & 0xFFFFu) != 0u ? 1u : 0u;
+    }
+    for (std::uint32_t n = 11u; n < 17u; ++n) {
+        changed += ((head[n] ^ words[n]) & 0xFFFFFFu) != 0u ? 1u : 0u;
+    }
+    if (changed < 2u) {
+        return false;
+    }
+    constexpr int kSteps = 32;
+    constexpr float kAlike = 0.1f;
+    float texel = -1.0f, was_top = 0.0f;
+    const auto top_of = [](float (&c)[4]) {
+        float top = 0.0f;
+        for (unsigned ch = 0; ch < 3u; ++ch) {
+            c[ch] = std::clamp(c[ch], 0.0f, 1.0f);
+            top = std::max(top, c[ch]);
+        }
+        return top;
+    };
+    for (int n = 1; n <= kSteps; ++n) {
+        const float at = static_cast<float>(n) / static_cast<float>(kSteps);
+        float was[4];
+        if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was, at)) {
+            return false;
+        }
+        const float top = top_of(was);
+        if (top < 0.02f) {
+            continue;
+        }
+        float off = 0.0f;
+        for (unsigned ch = 0; ch < 3u; ++ch) {
+            off = std::max(off, std::fabs(was[ch] / top - glow[ch]));
+        }
+        if (off < kAlike) {
+            texel = at;
+            was_top = top;
+        }
+    }
+    float is[4];
+    if (texel < 0.0f || !rt_program_evaluate(words, count, env, 0.0f, live, is, texel)) {
+        return false;
+    }
+    const float top = top_of(is);
+    strength = top > 1.0e-4f ? glow[3] * top / was_top : 0.0f;
+    for (unsigned ch = 0; ch < 3u; ++ch) {
+        colour[ch] = top > 1.0e-4f ? is[ch] / top : glow[ch];
+    }
+    return true;
 }
 
 // The painted reflection's colour the program adds at a draw (the cook's environment_tint: the output with the map

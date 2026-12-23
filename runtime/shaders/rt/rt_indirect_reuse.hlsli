@@ -38,11 +38,29 @@ struct GiOther {
     bool sure;  // its sample was found in sight from here lately: no ray asks again this frame
 };
 
-// Whether a pixel takes its own kept sample for one still in sight this frame: three frames in four (below Ultra). A quarter of the squares of
+// Whether a pixel takes its own kept sample for one still in sight this frame: three of its rays in four (below Ultra). A quarter of the squares of
 // eight ask in each, every one once in four: what comes to stand before a sample is found within as many. A whole square at once, for the
-// card walks its pixels together: one ray among them costs near what all of theirs do.
-bool gi_sure(uint x, uint y, uint frame) {
-    return (((x >> 3u) + (y >> 3u) * 2u + frame) & 3u) != 0u;
+// card walks its pixels together: one ray among them costs near what all of theirs do. `halved`: the checkerboard, where a pixel has its ray every other
+// frame; the squares' turn goes by pairs of frames there. By the frame alone a square's turn fell on the same half of its pixels every time, and the
+// other half never asked: light from behind what had come between stood on them for as long as the sample was kept.
+bool gi_sure(uint x, uint y, uint frame, bool halved) {
+    return (((x >> 3u) + (y >> 3u) * 2u + (halved ? frame >> 1u : frame)) & 3u) != 0u;
+}
+
+// Where a sample of the sky stands: along the ray that found it, as far as a gathered ray looks. The dome is drawn around the EYE and met by a ray of its own
+// from there (rt_gather); a place taken from it lies, seen from the receiver, another way than the one that was looked along: by the receiver's distance
+// from the eye over the dome's. Where the sky showed through a gap the next frames asked along that other way, met the gap's edge, and took the sky for
+// hidden: a reservoir of twenty samples said dark, and hard shapes with no light of the sky lay on the ground, more of them the longer the view stood.
+float3 gi_sky_at(float3 from, float3 dir, float reach) {
+    return from + dir * reach;
+}
+
+// A sample's place as it is kept: three whole floats, never held to a half float's range (rt_finite). A glowing body is looked for to kRtFarAway, three
+// times past 65504 units: each axis held there by itself, its sample moved to another way than the one its weight was drawn for. The sky's samples
+// all stood in the corners of that box while they were kept further out: half its light from before and behind was lost, and a thing on open ground
+// threw a dark patch to either side.
+float3 gi_place_kept(float3 at) {
+    return rt_is_finite(at) ? at : float3(0.0f, 0.0f, 0.0f);
 }
 
 // The target at a receiver: the sample's light by the receiver's facing to it.

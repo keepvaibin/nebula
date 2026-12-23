@@ -41,6 +41,10 @@ pub const RTMT_STAGE_OTHER_COORD: u32 = 1 << 19;
 /// first coordinate as it is (no matrix moves it).
 pub const RTMT_PROGRAM_OTHER_SHIFT: u32 = 20;
 pub const RTMT_PROGRAM_OTHER_OWN: u32 = 1 << 19;
+/// A program's head, word 0: its material's colour is not its stages' (a rule or a review gave it), so no hit runs it. It is there for
+/// the colours the game changes in play: what they do to the stages' colour is done to the material's record (rt_records.cpp
+/// rt_record_program). Without it a bomb never turned red before it burst, nor the spin lever orange.
+pub const RTMT_PROGRAM_RECORD_ONLY: u32 = 1 << 18;
 /// Program head word 19, bit 3 of a channel's four: its ambient is the vertex colour, not the ambient register (the
 /// engine's RtLook::ambient_vertex lights such a draw by the frame's neutral light, so no register tints its sky).
 pub const RTMT_CHANNEL_AMBIENT_VERTEX: u32 = 8;
@@ -218,23 +222,30 @@ fn pbr_means(ir: &ModelIr, m: &MaterialIr, p: &PbrMaterial) -> hit_record::PbrMe
     means
 }
 
-/// Whether a material is reviewed as a metal: the family of the substance its row of materials.tsv names (by its
-/// signature, as the surface record is made: pbr_pack.rs made_of). None: no row is its (a mod's model).
-fn reviewed_metal(ir: &ModelIr, stem: &str, material: usize) -> Option<bool> {
-    use super::materials_table::{shipped, Family, Shipped};
+/// What materials.tsv says of each material of `ir`, by its signature as the surface record is made (pbr_pack.rs
+/// made_of). None: no row is its (a mod's model, a glTF material).
+pub fn table_surfaces(ir: &ModelIr, stem: &str) -> Vec<Option<hit_record::OfTable>> {
+    use super::materials_table::{shipped, Shipped};
     static SHIPPED: std::sync::OnceLock<Option<Shipped>> = std::sync::OnceLock::new();
-    let tables = SHIPPED.get_or_init(|| shipped().ok()).as_ref()?;
-    let m = ir.materials.get(material)?;
-    let split = super::art_split::split(m).ok()?;
-    let signature = super::debake_map::Laid::new(ir).ok()?.signature(m, &split).0;
+    let none = || ir.materials.iter().map(|_| None).collect();
+    if !ir.pbr.is_empty() {
+        return none();
+    }
+    let (Some(tables), Ok(laid)) = (SHIPPED.get_or_init(|| shipped().ok()).as_ref(), super::debake_map::Laid::new(ir)) else { return none() };
     let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    let row = tables.materials.row(signature, &model, &m.name)?;
-    Some(tables.substances.get(&row.substance)?.family == Family::Metal)
+    ir.materials
+        .iter()
+        .map(|m| {
+            let split = super::art_split::split(m).ok()?;
+            let row = tables.materials.row(laid.signature(m, &split).0, &model, &m.name)?;
+            Some(hit_record::OfTable::new(row, tables.substances.get(&row.substance)?))
+        })
+        .collect()
 }
 
 /// A reading as the cook finishes it (hit_record::finish, then the art's numbers): the painted reflection's map gives
 /// its colour and, for metal and gloss, the roughness.
-pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32, vertex: [f32; 3], r: &mut Reading) {
+pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_record::OfTable>, thickness: f32, vertex: [f32; 3], r: &mut Reading) {
     use hit_record::{mean_colour, roughness_of_map};
     let Some(m) = ir.materials.get(material) else { return };
     // Its colour as its stages give it, before a metal's rules take another (hit_record::review_unmetal).
@@ -273,9 +284,15 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     hit_record::being_coat_rule(being, r);
     let ray = &m.ray;
     let was_metal = r.class == Class::Metal;
-    hit_record::finish_with(stem, &m.name, thickness, ray, r);
-    // A far twin looks as its near model does.
-    hit_record::follow_twin(stem, &m.name, r, &|| reviewed_metal(ir, stem, material));
+    hit_record::finish_with_table(table, stem, &m.name, thickness, ray, r);
+    // A far twin looks as its near model does: one with a row of materials.tsv keeps its own class and numbers, and
+    // takes the rest (its tint, its waves).
+    let own = table.map(|_| r.clone());
+    hit_record::follow_twin(stem, &m.name, r);
+    if let Some(own) = own {
+        (r.class, r.roughness, r.metal, r.ior, r.transmission) = (own.class, own.roughness, own.metal, own.ior, own.transmission);
+        (r.metal_kind, r.decided, r.rule) = (own.metal_kind, own.decided, own.rule);
+    }
     // A glTF material is read from its own numbers (pbr_reading): no painted sheen, face rule or metal kind by name;
     // a metal kind its `ray` names is applied as for the game's metals.
     if !ir.pbr.is_empty() {
@@ -287,16 +304,16 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // A character's face part (a skinned mesh's, rt_marks.tsv) is a plain surface and never a sheen body.
     let face = super::programs::mesh_skinned(ir, m) && hit_record::face_kind(&m.name) != 0;
     // A review row's class stands over the readings below (rt_census.rs, the universal families): the body under a
-    // painted sheen and an unlit tone are the cook's guesses from the program, the row the review's choice.
+    // painted sheen is the cook's guess from the program, the row the review's choice.
     let reviewed = r.rule == hit_record::REVIEW_RULE;
     // The body under a painted sheen mirrors for real (the sheen is not drawn while tracing).
     if let Some(hit_record::SheenRole::Body { kind, .. }) = hit_record::sheen_roles_kept(ir, stem).get(material).copied() {
-        if !face && !reviewed {
+        if !face && !reviewed && table.is_none() {
             hit_record::promote_sheen_body(kind, r);
         }
     }
     // A review row (an ice being's) is kept on its face too.
-    if face && r.rule != "the review (rt_materials.tsv)" {
+    if face && table.is_none() && r.rule != "the review (RtMaterials.tsv)" {
         hit_record::face_plain(r);
     }
     // Painted metal, never bare (rt_census.rs painted_not_bare): a metal whose paint, what the game shows of it, is
@@ -305,7 +322,8 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // row names stands; its colour stays its stages' (its program kept, keep_program).
     let paint = hit_record::paint_colour(m, &|n| means.get(usize::from(n)).copied().flatten(), vertex);
     let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    if super::rt_census::under_painted_metal_law(r.class, r.metal)
+    if table.is_none()
+        && super::rt_census::under_painted_metal_law(r.class, r.metal)
         && (super::rt_census::painted_not_bare(paint) || super::rt_marks::material(&m.name).has(super::rt_marks::PAINT))
         && !super::rt_census::painted_metal_exempt(&model, &m.name, r.metal_kind)
     {
@@ -325,8 +343,6 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     if let Some(map) = colour_map_mean(ir, m) {
         hit_record::metal_kind_over_paint(named_kind, [map[0], map[1], map[2]], r);
     }
-    // An unlit tone shows itself (hit_record::unlit_tone_rule), whatever a review row named it but a bare metal.
-    hit_record::unlit_tone_rule(m, r);
     hit_record::review_unmetal(reviewed && was_metal, art, r);
     hit_record::coat_in_its_sheen(reviewed, r);
     hit_record::coat_of_kind(reviewed, r);
@@ -347,7 +363,7 @@ pub(crate) fn metal_base_of_map(base: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
 }
 
 /// Each of a material's maps' level 0 mean (RGBA, 0 to 1), by its map number; None where the map cannot be read.
-fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
+pub(super) fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
     m.textures
         .iter()
         .map(|&t| {
@@ -399,7 +415,7 @@ const LEVEL_MAP_SPREAD: u8 = 4;
 ///   0 stage count (bits 0-7), the map the hit samples (8-15: the first stage's that reads a map's colour, as the
 ///     form's base_slot; where none does, the first stage's that reads a map's alpha (a glass shell whose look is its
 ///     painted reflection's alpha over a register's colour, rt_surface.hlsl); 255 none), colour channels (16-17),
-///     RTMT_PROGRAM_OTHER_OWN (19), the other coordinate (20-23, RTMT_PROGRAM_OTHER_SHIFT), RTMT_PROGRAM_MARK (24-31: a
+///     RTMT_PROGRAM_RECORD_ONLY (18), RTMT_PROGRAM_OTHER_OWN (19), the other coordinate (20-23, RTMT_PROGRAM_OTHER_SHIFT), RTMT_PROGRAM_MARK (24-31: a
 ///     reader of the older stage copies finds none)
 ///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
 ///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
@@ -649,12 +665,11 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
-/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it
-/// shows itself, as does a review's painted row of kind art (its art as the game draws it, unlit: an inside lit by its
-/// paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
+/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). A review's painted row of kind art is never painted and lit: it
+/// shows itself (its art as the game draws it: an inside lit by its paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
 /// (model_write::unpainted).
 pub fn flags2(m: &MaterialIr, r: &Reading, unpainted: bool) -> u8 {
-    let shows_art = r.rule == hit_record::UNLIT_TONE || painted_as_art(r);
+    let shows_art = painted_as_art(r);
     let painted_lit = r.class == Class::Painted && !shows_art && (super::debake::debakes(m) || unpainted);
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
@@ -666,7 +681,7 @@ pub fn flags2(m: &MaterialIr, r: &Reading, unpainted: bool) -> u8 {
         | (if r.hot_hue && r.class != Class::Emissive { HIT2_HOT_HUE } else { 0 })
 }
 
-/// A review's painted row of kind art (rt_materials.tsv): it shows its art as the game draws it, never lit by the tracer.
+/// A review's painted row of kind art (RtMaterials.tsv): it shows its art as the game draws it, never lit by the tracer.
 pub fn painted_as_art(r: &Reading) -> bool {
     r.class == Class::Painted && r.metal_kind == 255 && r.rule == hit_record::REVIEW_RULE
 }
@@ -697,8 +712,8 @@ pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
 /// 103 u8 through (share of the sun x 255)
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
-/// 118 u8 base_coord (the coordinate the colour map is read through where a matrix moves the mesh's first, from 1; 0 the
-///        mesh's own first)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
+/// 118 u8 base_coord (the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
+///        another)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
 ///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5; bit 6 RTMT_ENV_ADDED)
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
@@ -810,14 +825,16 @@ pub fn env_coordinate(m: &MaterialIr, env_map: u8) -> [u8; 2] {
 }
 
 /// The coordinate the colour map (the first stage that reads a map's colour, programs.rs describe's base_slot) is read
-/// through, from 1, where it is the mesh's first coordinate moved by a matrix (two rows: a scrolling fall's, a lava's
-/// flow, a stretched tile): the tracer reads the map through the same rows the draw gives it (rt_glue.cpp
-/// rt_coordinates, rt_common.hlsli rt_base_coordinate). 0 where the mesh's own first coordinate is what it reads.
+/// through, from 1, where it is the mesh's first coordinate (two rows: a scrolling fall's, a lava's flow, a stretched
+/// tile): the tracer reads the map through the same rows the draw gives it (rt_glue.cpp rt_coordinates, rt_common.hlsli
+/// rt_base_coordinate). One with no matrix in the file is among them: an animation gives it one as it plays (the toy
+/// key's picture is four squares of colour, and the game slides it to the red one), and until then its rows are the
+/// identity. 0 where it is no first coordinate of the mesh.
 pub fn base_coordinate(m: &MaterialIr) -> u8 {
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
     let Some(stage) = m.stages[..count].iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)) else { return 0 };
     let Some(c) = m.coords.get(usize::from(stage.coord)) else { return 0 };
-    if c.source != 4 || c.kind != 1 || c.matrix == NONE || stage.coord == 0xFF {
+    if c.source != 4 || c.kind != 1 || stage.coord == 0xFF {
         return 0;
     }
     stage.coord + 1
@@ -898,7 +915,7 @@ pub fn as_traced<'a>(ir: &ModelIr, stem: &str, material: usize, m: &'a MaterialI
 /// A material's whole reading (`m`: as_traced's), and the colour its stages give as read (a rule or a review that gives
 /// another keeps its own: no program). Both writers of a material's numbers take it, the tracer's record (rtmt) and the
 /// surface record (pbr_pack.rs): what is decided of a surface is read once, one way.
-pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, m: &MaterialIr, thickness: f32, vertex: [f32; 3]) -> (Reading, [f32; 3]) {
+pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_record::OfTable>, m: &MaterialIr, thickness: f32, vertex: [f32; 3]) -> (Reading, [f32; 3]) {
     // A glTF material says its numbers itself; the game's are read from their stages.
     let mut r = match ir.pbr.get(material) {
         Some(p) => hit_record::pbr_reading(p, &pbr_means(ir, m, p)),
@@ -909,7 +926,7 @@ pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, m: &MaterialIr, thi
     if m.surface.is_some() {
         hit_record::apply_ray_rows(&mut r, &m.ray);
     }
-    finish_reading(ir, stem, material, thickness, vertex, &mut r);
+    finish_reading(ir, stem, material, table, thickness, vertex, &mut r);
     (r, read_base)
 }
 
@@ -927,6 +944,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
     }
     let vertex_means = vertex_means(ir, meshes);
+    let tables = table_surfaces(ir, stem);
     let sheens = if ir.pbr.is_empty() { hit_record::sheen_roles_kept(ir, stem) } else { Vec::new() };
     let mut records = Vec::with_capacity(ir.materials.len() * RTMT_BYTES);
     let mut stages: Vec<u8> = Vec::new();
@@ -936,7 +954,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         let m: &MaterialIr = &m;
         let count = if ir.pbr.get(i).is_some() { 0 } else { (m.pixel_stage_count as usize).min(m.stages.len()) };
         let vertex = vertex_means[i];
-        let (mut r, read_base) = reading_of(ir, stem, i, m, measures[i].thickness(), vertex);
+        let (mut r, read_base) = reading_of(ir, stem, i, tables[i].as_ref(), m, measures[i].thickness(), vertex);
         // A gem is as thick as its own solid, or an open sheet's wall (rt_census::gem_thickness).
         if super::rt_census::is_gem(r.class == Class::Glass, r.ior) {
             r.thickness = super::rt_census::gem_thickness(measures[i].thickness(), measures[i].closed);
@@ -982,11 +1000,18 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if r.keep_program && r.review_colour.is_none() {
             r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
         }
-        let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
+        // Another colour's program goes along for what the game changes in play (RTMT_PROGRAM_RECORD_ONLY).
+        let held = if count == 0 && ir.pbr.get(i).is_none() { (m.pixel_stage_count as usize).min(m.stages.len()) } else { count };
+        let stages_at = if held == 0 { 0 } else { (after_records + stages.len()) as u32 };
         // Its warp (warp), after its stages: only with a program, which says where the block is.
         let warped = if count != 0 { warp(m, count) } else { None };
-        if count != 0 {
-            stages.extend_from_slice(&program(m, count, &map_means(ir, m), &level_maps(ir, m)));
+        if held != 0 {
+            let mut bytes = program(m, held, &map_means(ir, m), &level_maps(ir, m));
+            if count == 0 {
+                let head = u32::from_le_bytes(bytes[..4].try_into().unwrap()) | RTMT_PROGRAM_RECORD_ONLY;
+                bytes[..4].copy_from_slice(&head.to_le_bytes());
+            }
+            stages.extend_from_slice(&bytes);
         }
         if let Some((_, block)) = &warped {
             stages.extend(block.iter().flat_map(|v| v.to_le_bytes()));
@@ -1002,9 +1027,12 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
                 coords[1] |= high;
             }
         }
-        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::unpainted(ir, stem, i))];
+        // A painted surface that is solid and gives no light takes the stage's light like any other (a butterfly, an
+        // eye, a tree of sweets): it showed the game's flat picture, and no lamp or shadow reached it.
+        let solid = r.signals.blend == 0 && glow[3] == 0.0 && r.emission == [0.0; 3];
+        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && (solid || super::model_write::unpainted(ir, stem, i)))];
         census_row(stem, &m.name, &r, flags, glow, rule, &measures[i], paint);
-        records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
+        records.extend_from_slice(&record(&r, flags, held, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
     records.extend_from_slice(&stages);
     Some(records)
@@ -1360,13 +1388,13 @@ mod tests {
         r.env_map = 1;
         let env = env_coordinate(&m, 1);
         let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [env[0], env[1], base_coordinate(&m), 0]);
-        assert_eq!(bytes[116..120], [2, ENV_EYE, 0, 0], "the colour map read through the mesh's own coordinate");
+        assert_eq!(bytes[116..120], [2, ENV_EYE, 1, 0], "the colour map read through the mesh's first coordinate, the material's 0, from 1");
         assert_eq!(bytes[100], 1, "env_map");
     }
 
-    /// The colour map's coordinate is in its record (byte 118) where a matrix moves the mesh's first coordinate (a
-    /// scrolling fall): its number from 1; 0 for the mesh's own coordinate, a three-row one, one from the normal, a
-    /// second coordinate set, a material whose stages read no map's colour.
+    /// The colour map's coordinate is in its record (byte 118) where it is the mesh's first (a scrolling fall's, or one an
+    /// animation gives a matrix): its number from 1; 0 for a three-row one, one from the normal, a second coordinate
+    /// set, a material whose stages read no map's colour.
     #[test]
     fn a_moved_colour_maps_coordinate_is_in_its_record() {
         use crate::cook::model_ir::{CoordIr, CoordMatrixIr};
@@ -1379,7 +1407,7 @@ mod tests {
         m.coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 4, matrix: 1 }];
         assert_eq!(base_coordinate(&m), 2, "the first colour stage's coordinate 1, from 1");
         m.coords[1].matrix = NONE;
-        assert_eq!(base_coordinate(&m), 0, "no matrix: the mesh's own coordinate");
+        assert_eq!(base_coordinate(&m), 2, "no matrix in the file: an animation gives it one");
         m.coords[1] = CoordIr { kind: 0, source: 4, matrix: 1 };
         assert_eq!(base_coordinate(&m), 0, "three rows");
         m.coords[1] = CoordIr { kind: 1, source: 5, matrix: 1 };
@@ -1415,7 +1443,7 @@ mod tests {
         let fall = record_of("foresthomeplanetindirect", "FallBackFaceMat_v");
         assert_eq!((fall[0], fall[101] & HIT2_TWIN_BACKFACE), (Class::WaterFoam as u8, HIT2_TWIN_BACKFACE));
         // Any other material: no bit.
-        assert_eq!(record_of("testmodel", "Rock_v")[101], 0);
+        assert_eq!(record_of("testmodel", "Rock_v")[101] & HIT2_TWIN_BACKFACE, 0);
     }
 
     /// A black hole's core (rt_materials.tsv `traced` lens) is a lens and hidden; a stand-in the review hides (the cup's
@@ -1608,6 +1636,29 @@ mod tests {
             let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
             assert_eq!(glow(&record_of("coin", "CoinMat_v")), wanted);
         }
+    }
+
+    /// A record whose colour a rule gives has its stages along, marked as the record's own: no hit runs them, and what the game changes
+    /// in play still reaches the record. One whose colour is its stages' has them unmarked.
+    #[test]
+    fn a_colour_of_a_rule_keeps_its_stages_for_what_the_game_changes() {
+        let head = |r: &[u8]| {
+            let at = u32::from_le_bytes(r[48..52].try_into().unwrap()) as usize;
+            (r[1], (at != 0).then(|| u32::from_le_bytes(r[at..at + 4].try_into().unwrap()) & (RTMT_PROGRAM_RECORD_ONLY | 0xFF)))
+        };
+        let of = |name: &str, colour: Option<&str>| {
+            use super::super::pack_tables::{test_scope, Kind};
+            let row = colour.map(|c| format!("model\tmaterial\tclass\troughness\tmetal\tcolour\nonlymodel\t{name}\tgloss\t0.4\t0\t{c}\n"));
+            let _pack = row.as_ref().map(|r| test_scope(&[(Kind::Materials, r.as_str())]));
+            let mut m = white(name);
+            m.pixel_stage_count = 1;
+            m.registers[0] = [128, 64, 32, 255];
+            m.stages[0].color_in = [15, 15, 15, 2];
+            let ir = ModelIr { materials: vec![m], ..Default::default() };
+            head(&rtmt(&ir, "onlymodel", &[], 0).unwrap())
+        };
+        assert_eq!(of("Own_v", None), (1, Some(1)));
+        assert_eq!(of("Given_v", Some("0.9 0.1 0.1")), (1, Some(1 | RTMT_PROGRAM_RECORD_ONLY)));
     }
 
     /// A review of kind program takes its colour back to the read one (its record keeps the program) unless the review

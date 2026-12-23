@@ -17,7 +17,7 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 200 a metre (a neon sign's arc), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# rail 10 a metre (a faint glow on the ground beside it), the RingBeamer's ring 80 over its whole length, the other beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
 # orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
@@ -61,28 +61,28 @@ ticoshopgoodslifeup	1.0 0.45 0.45	60
 # of the form's seven drawn materials 1500 and the form 10500 cd. The form's light is split over its materials by their
 # share of the body (rt_census.rs FORM_LIGHTS: the shares sum to the form's light), its model row 0 for the rest.
 invinciblemario	own	0
-invinciblemario/body1_v	own	600
-invinciblemario/cap_v	own	250
-invinciblemario/face_v	own	250
-invinciblemario/hair_v	own	150
-invinciblemario/hand_v	own	125
-invinciblemario/hand_v(2)	own	125
+invinciblemario/body1_v	1.0 0.0 0.0	600
+invinciblemario/cap_v	1.0 0.0 0.0	250
+invinciblemario/face_v	1.0 0.0 0.0	250
+invinciblemario/hair_v	1.0 0.0 0.0	150
+invinciblemario/hand_v	1.0 0.0 0.0	125
+invinciblemario/hand_v(2)	1.0 0.0 0.0	125
 invinciblemario/eyelid_v	own	0
 invinciblemario/eyeballl_v	own	0
 invinciblemario/eyeballr_v	own	0
 invincibleluigi	own	0
-invincibleluigi/body1_v	own	600
-invincibleluigi/cap_v	own	250
-invincibleluigi/face_v	own	250
-invincibleluigi/hair_v	own	150
-invincibleluigi/hand_v	own	125
-invincibleluigi/hand_v(2)	own	125
+invincibleluigi/body1_v	1.0 0.0 0.0	600
+invincibleluigi/cap_v	1.0 0.0 0.0	250
+invincibleluigi/face_v	1.0 0.0 0.0	250
+invincibleluigi/hair_v	1.0 0.0 0.0	150
+invincibleluigi/hand_v	1.0 0.0 0.0	125
+invincibleluigi/hand_v(2)	1.0 0.0 0.0	125
 invincibleluigi/eyelid_v	own	0
 invincibleluigi/eyeballl_v	own	0
 invincibleluigi/eyeballr_v	own	0
 # The rainbow hands (a model drawn in place of Mario's hands, eight poses of one material each): 15 cd a draw.
-invinciblemariohandl	own	15
-invinciblemariohandr	own	15
+invinciblemariohandl	1.0 0.0 0.0	15
+invinciblemariohandr	1.0 0.0 0.0	15
 # astrodomecomet: no light (12-10, Agent 9's 09:27): a comet sprite in the Observatory dome's sky, far from anything it
 # could light; as a bloom-rule light of -150 it only lifted the dome
 astrodomecomet	own	0
@@ -126,9 +126,9 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.82 0.50	100
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	200
-electricrailmoving	own	200
-electricrailpoint	own	160
+electricrail	own	10
+electricrailmoving	own	10
+electricrailpoint	own	8
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.85 0.55	150
 phantomcandlestand	0.82 0.90 1.0	50
@@ -154,7 +154,7 @@ mariofireball	1.0 0.82 0.50	125
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	800
 jumpbeamerbody/ray_v	1.0 0.90 0.77	800
-icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
+icelavaislandlavamovablestepa/lava_v	1.0 0.40 0.10	-300
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
 # Mario over it and the water around it; 1200, as the water between takes much of it on its way.
@@ -162,6 +162,7 @@ submarinevolcanoinside/lavaundergorund_v	1.0 0.38 0.08	1500
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.
+dinopackunbattlelv2planet/lava_v	own	0
 oceanjshapeplanet/lava2_v	own	0
 oceanjshapeplanetlow/lava2_v	own	0
 # Ice enemies: a faint cold light of their own (lit ice, a pale blue pool as the fire twin's warm one).
@@ -169,28 +170,30 @@ icemeramera	0.75 0.92 1.0	200
 icemerameraking	0.75 0.92 1.0	400
 # Ice Mario and Ice Luigi: a cold light of their ice (D16). Fire Mario is the plain model in other colours (no row:
 # every Mario would glow); his light is his form's (GameLightSignal.cpp, NEBULA_RT_LIGHT_PLAYER), as the Red Star's
-# flying form's. Rainbow Mario is invinciblemario above.
+# flying form's. Rainbow Mario is invinciblemario above. Its colour is its register as cooked (C0, 160 0 0), which
+# the game walks through the rainbow: the light takes the hue it has now (rt_record.h rt_live_glow). By `own` it was what
+# its reflection could still add to that red, a cyan.
 # m17: split over the form's materials as the rainbow form's (rt_census.rs FORM_LIGHTS), 350 cd the form.
-icemario	0.75 0.92 1.0	0
-icemario/body1_v	0.75 0.92 1.0	140
-icemario/cap_v	0.75 0.92 1.0	60
-icemario/face_v	0.75 0.92 1.0	56
-icemario/hair_v	0.75 0.92 1.0	34
-icemario/hand_v	0.75 0.92 1.0	30
-icemario/hand_v(2)	0.75 0.92 1.0	30
-icemario/eyelid_v	0.75 0.92 1.0	0
-icemario/eyeballl_v	0.75 0.92 1.0	0
-icemario/eyeballr_v	0.75 0.92 1.0	0
-iceluigi	0.75 0.92 1.0	0
-iceluigi/body1_v	0.75 0.92 1.0	140
-iceluigi/cap_v	0.75 0.92 1.0	60
-iceluigi/face_v	0.75 0.92 1.0	56
-iceluigi/hair_v	0.75 0.92 1.0	34
-iceluigi/hand_v	0.75 0.92 1.0	30
-iceluigi/hand_v(2)	0.75 0.92 1.0	30
-iceluigi/eyelid_v	0.75 0.92 1.0	0
-iceluigi/eyeballl_v	0.75 0.92 1.0	0
-iceluigi/eyeballr_v	0.75 0.92 1.0	0
+icemario	0.59 0.82 0.92	0
+icemario/body1_v	0.59 0.82 0.92	140
+icemario/cap_v	0.59 0.82 0.92	60
+icemario/face_v	0.59 0.82 0.92	56
+icemario/hair_v	0.59 0.82 0.92	34
+icemario/hand_v	0.59 0.82 0.92	30
+icemario/hand_v(2)	0.59 0.82 0.92	30
+icemario/eyelid_v	0.59 0.82 0.92	0
+icemario/eyeballl_v	0.59 0.82 0.92	0
+icemario/eyeballr_v	0.59 0.82 0.92	0
+iceluigi	0.59 0.82 0.92	0
+iceluigi/body1_v	0.59 0.82 0.92	140
+iceluigi/cap_v	0.59 0.82 0.92	60
+iceluigi/face_v	0.59 0.82 0.92	56
+iceluigi/hair_v	0.59 0.82 0.92	34
+iceluigi/hand_v	0.59 0.82 0.92	30
+iceluigi/hand_v(2)	0.59 0.82 0.92	30
+iceluigi/eyelid_v	0.59 0.82 0.92	0
+iceluigi/eyeballl_v	0.59 0.82 0.92	0
+iceluigi/eyeballr_v	0.59 0.82 0.92	0
 # Boo Mario and Boo Luigi (m17): a faint ghost's light of 60 cd, cool white, the body's and the cap's.
 teresamario	0.85 0.90 1.0	0
 teresamario/body_m_v	0.85 0.90 1.0	50
@@ -202,16 +205,16 @@ teresaluigi/cap_v	0.85 0.90 1.0	10
 teresaluigi/eye_v	0.85 0.90 1.0	0
 # The ice form's material set (12-09, Agent 9): in m4 the ice form made no lamp ("6 glowing parts as lamps", none his),
 # so the game draws Mario's model with these materials, not the icemario model; the same cold light keyed to them.
-icemariomat	0.75 0.92 1.0	0
-icemariomat/body1_v	0.75 0.92 1.0	140
-icemariomat/cap_v	0.75 0.92 1.0	60
-icemariomat/face_v	0.75 0.92 1.0	56
-icemariomat/hair_v	0.75 0.92 1.0	34
-icemariomat/hand_v	0.75 0.92 1.0	30
-icemariomat/hand_v(2)	0.75 0.92 1.0	30
-icemariomat/eyelid_v	0.75 0.92 1.0	0
-icemariomat/eyeballl_v	0.75 0.92 1.0	0
-icemariomat/eyeballr_v	0.75 0.92 1.0	0
+icemariomat	0.83 0.83 1.0	0
+icemariomat/body1_v	0.83 0.83 1.0	140
+icemariomat/cap_v	0.83 0.83 1.0	60
+icemariomat/face_v	0.83 0.83 1.0	56
+icemariomat/hair_v	0.83 0.83 1.0	34
+icemariomat/hand_v	0.83 0.83 1.0	30
+icemariomat/hand_v(2)	0.83 0.83 1.0	30
+icemariomat/eyelid_v	0.83 0.83 1.0	0
+icemariomat/eyeballl_v	0.83 0.83 1.0	0
+icemariomat/eyeballr_v	0.83 0.83 1.0	0
 # The disc has no IceLuigiMat or InvincibleLuigiHand archive (m17, the pak's names read): Luigi's forms are the iceluigi
 # and invincibleluigi models above.
 # Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
@@ -232,7 +235,6 @@ lavahomevolcanoinnerflow/lavaedgemat_v	own	-300
 lavameteoplanetlow/graund_m_v	own	-300
 lavashelltower/facemat_v	own	-300
 lavashelltower/facemat_v(2)	own	-300
-lavabegomanplanet/electricraildroplight_v_x	own	-150
 smallmazeplanet/torchlightmat	own	-1000
 smallmazeplanet/torchlightmat(2)	own	-1000
 smallmazeplanet/torchlightmat(3)	own	-1000
@@ -259,10 +261,10 @@ class:crystal	own	40
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.82 0.50	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-# Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
+# Lava: its picture (cook/lava_picture.rs) is the colour the game draws, white at a third of the row's luminance: with 300 a lava
+# gives the light it is seen by, and no more (its row's whole light on the stone beside it outshone the sun).
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
-dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
 exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-300
 floaterotakingplanet/lava00_v	1.0 0.40 0.10	-300
@@ -275,7 +277,7 @@ hellballrotatepartse/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsf/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsg/lava_v	1.0 0.40 0.10	-300
 iceringfireplanet/lava_01_v	1.0 0.40 0.10	-300
-koopabattlemapplanet/lavamat_v	own	-27.2
+koopabattlemapplanet/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-300
 koopabattlesunplanet/sunmat	own	-27.2
@@ -304,7 +306,7 @@ lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
 koopafire/fire_v_x	1.0 0.82 0.50	903
-koopaplatedamage/lavamat_v	own	-9.8
+koopaplatedamage/lavamat_v	1.0 0.40 0.10	-300
 electricball/lightmat	0.60 0.80 1.0	399
 electricball/envmapmat	0.60 0.80 1.0	439
 bosskameckfireball/lambert1	1.0 0.82 0.55	115
@@ -318,13 +320,13 @@ fullmoonplanet	own	3000
 lavajambosunplanet	1.0 0.62 0.22	5000
 lavaprominenceenvironment	own	600
 lavaprominencetriple	own	600
-otakingmagma	1.0 0.45 0.10	1500
+otakingmagma	1.0 0.40 0.10	-300
 koopashockwave	own	1200
 teresamansionglaringlightb	own	400
 tripodbosscore/core_v	own	479
 tripodbosscore/eyelight_v_x	own	400
 whiteroom	own	1500
-jumpbeamerbeam/beam	own	800
+jumpbeamerbeam/beam	own	80
 eyebeamerbeam	own	600
 groundstar	1.0 0.90 0.40	200
 starduststar	1.0 0.90 0.40	200
@@ -379,7 +381,12 @@ astromapboard/screen_v	own	60
 heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
 heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0
 hellballguidepartsa/light_v	own	60
-assemblyblockpartstimera/crystal_v	own	40
+assemblyblockpartsa/corea_v	own	150
+assemblyblockpartsb/corea_v	own	150
+assemblyblockpartsc/corea_v	own	150
+assemblyblockpartsd/corea_v	own	150
+assemblyblockpartse/corea_v	own	150
+assemblyblockpartstimera/corea_v	own	150
 tripodbossbodya/arrow_v	own	60
 tripodbossfoot/arrow	own	60
 tripodbossleg2a/arrow	own	60
@@ -448,9 +455,29 @@ bosskameckbarrier/kekkai_v_x	own	600
 dorayakifortressplanet/birikage_v_x	own	600
 piefortress/birikage_v_x	own	600
 searchbeamer/lambert5_v	own	400
-ringbeamerrushplanet/z_beamering_v	own	500
 reversegravitytowerinside/downglight	1.0 0.85 0.65	450
 # The capsule's top star (lambert39, its emission orange 1.87 0.38 0.03) lights in its own orange: as a warm white
 # lamp it read white over its orange (RTAAA-033). Both lamps 450 (12-11): each is one mesh of many fixtures, lit as a
 # chain of lamps scaled by 2 x a fixture's radius in metres (about 0.5), and at 150 the tower stayed dark.
 reversegravitytowerinside/lambert39	own	450
+# Surfaces the tracer showed glowing that lit nothing (12-22): those whose art is a lamp, a lit sign or an energy
+# barrier. Flat sheets, highlights, halos, water and skies among them give no light and have no row.
+dorayakifortressplanet/barriermat_v	own	600
+piefortress/barriermat_v	own	600
+piefortresslow/barriermat_v	own	600
+teresamansionglaringlighta/lambert3_v_x	own	400
+sandriverglaringlighta/lambert3_v_x	own	400
+ghostshipcaveplanet/teresaroomglaringlight01:lightmat_v_x	own	400
+warppod/lightmat_v	own	150
+astrodomeobservatory/z_spotlight_v	own	150
+heavensdoorappearstepa/appearlightmat_v	own	80
+gravitylightroad/gravitylightmat_v_x	own	150
+gravitylightroad/agravitylightmat_v_x	own	150
+astrocountdownplate/starnumber01_v_x	own	60
+astrocountdownplate/starnumber01_v_x(2)	own	60
+astrostarplatebedroom/stoneflatmat_v_x	own	60
+astrostarplatekitchen/stoneflatmat_v_x	own	60
+astrostarplatemachine/stoneflatmat_v_x	own	60
+astrostarplateobservatory/stoneflatmat_v_x	own	60
+astrostarplatetower/stoneflatmat_v_x	own	60
+astrostarplatewell/stoneflatmat_v_x	own	60

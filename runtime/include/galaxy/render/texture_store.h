@@ -67,7 +67,8 @@ struct TextureHandle {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t mip_levels = 1;
-    // Levels below the first were made by the cook, not the game's: a draw keeps to the first (draw_walker).
+    // Levels below the first were made by the cook, not the game's: what a draw reads of them is the look's
+    // (core::take_made_levels).
     bool generated_mips = false;
     // A replacement: width/height stay the game texture's, the resource is larger by 2^(lod_shift / 16) and
     // samplers shift their LOD range by that much.
@@ -104,6 +105,13 @@ public:
     [[nodiscard]] std::uint32_t mean_colour(std::uint32_t id);
     static constexpr std::uint32_t kMeanTexels = 4096u;
     [[nodiscard]] std::uint32_t new_target();
+    // Render thread, each frame after begin_frame and once before the first picture: whether the look samples the levels
+    // the cook made (Enhanced and Ray Traced; Original reads the first alone: core::take_made_levels). A picture staged
+    // from then on has them or not by it, and one made the other way is made again while it draws as it is, at most
+    // kFollowPerFrame pictures or kFollowBytesPerFrame a frame, so a change of look holds no frame up.
+    void follow_made_levels(bool wanted);
+    static constexpr std::uint64_t kFollowBytesPerFrame = 8ull << 20u;
+    static constexpr std::uint32_t kFollowPerFrame = 32u;
     // What was queued since the last call: the render thread applies it when the list after it first walks.
     [[nodiscard]] std::shared_ptr<Ops> take_ops();
 
@@ -140,6 +148,8 @@ public:
         std::uint32_t resident = 0, reduced = 0;  // ids with a texture, ids whose top levels are left out now
         std::uint64_t resident_bytes = 0, reduced_bytes = 0;  // what the textures hold; what the reduced ones leave out
         std::uint64_t reductions = 0, freed_bytes = 0, restores = 0;  // since the start
+        // Ids whose record's lower levels the cook made, and of them those whose lower levels are on the GPU now.
+        std::uint32_t made = 0, made_held = 0;
     };
     [[nodiscard]] BudgetStats budget_stats() const;
     // The bytes of the staging chunks that exist now (in use, kept for frames in flight, or spare), any thread.
@@ -227,7 +237,8 @@ private:
         PackName name;
         bool generated = false;
         bool authored = false;  // the record's levels drawn by hand: its cook's bit, or detail::authored_levels
-        // `trimmed`: a record's first level alone, its generated levels left out (a draw reads the first level only).
+        // `trimmed`: a record's first level alone, its generated levels left out (the look reads the first level only:
+        // follow_made_levels).
         // `full_levels`: the levels the image has.
         bool trimmed = false;
         std::uint32_t full_levels = 1u;
@@ -299,6 +310,11 @@ private:
     void make_own(Entry& entry, const Op& op, bool once);
     void update_entry(Op& op);
     void resize_entry(Op& op);
+    // Whether `entry`'s own texture holds the cook's levels otherwise than follow_made_levels last said. A reduced one
+    // holds what is below its top and is judged again when it comes back whole.
+    [[nodiscard]] bool made_levels_differ(const Entry& entry) const noexcept;
+    // An applied texture that differs (staged before the look changed): a later follow_made_levels comes to it.
+    void follow_again(std::uint32_t id, const Entry& entry) noexcept;
     void free_entry(std::uint32_t id);
     void dump_base_level(const Staged& staged, const PackName& name);
     void keep(ChunkRef chunk);
@@ -319,7 +335,9 @@ private:
     std::unordered_map<std::uint32_t, std::uint32_t> means_;  // mean_colour's answers, by id
     // register_image's stages that the load workers write, by id, until applied, freed or updated.
     std::unordered_map<std::uint32_t, std::shared_ptr<Pending>> pending_;
-    std::vector<ResizeRequest> resize_requests_;  // the budget's: staged by the next take_ops
+    std::vector<ResizeRequest> resize_requests_;  // the budget's and follow_made_levels': staged by the next take_ops
+    // follow_made_levels' last word, for the calling threads' staging.
+    std::atomic<bool> made_levels_{false};
     DeviceGate* gate_ = nullptr;
     ChunkRef arena_chunk_;
     std::uint64_t arena_used_ = 0u;
@@ -339,6 +357,11 @@ private:
     std::uint64_t restore_room_ = 0u;
     std::uint64_t restore_demand_ = 0u;  // bytes walks wanted whole this frame with no room: the next enforce_budget makes room
     std::uint64_t reduce_after_frame_ = 0u;
+    // follow_made_levels: what it was last told, the next id it looks at (past the last: none left), and whether the
+    // memory in use stood over 90 % of the budget at the last enforce_budget (no level is added then). (Render thread.)
+    bool made_wanted_ = false;
+    std::uint32_t follow_at_ = ~0u;
+    bool near_budget_ = false;
     // Out of video memory (make_own made a texture smaller than asked): nothing is made whole again before this frame, and
     // the next enforce_budget reduces what nothing names. The refusals since the start.
     std::uint64_t refused_until_frame_ = 0u;

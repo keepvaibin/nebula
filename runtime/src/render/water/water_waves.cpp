@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 namespace galaxy::render::water {
@@ -89,10 +90,78 @@ float ring_bank(float across, float bank) noexcept {
 Vec3 ring_normal(Vec3 normal, float bank) noexcept { return normal * (1.0f + kRingBankShare * std::max(bank, 0.0f)); }
 
 float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
-                  float rate) noexcept {
+                  float rate, std::array<float, 2> turns) noexcept {
     // WaterPoint::calcHeight: mHeight * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
-    return rate * (height1 * std::sin(theta1 + 0.003f * across + 0.0003f * along) +
-                   height2 * std::sin(theta2 + 0.0025f * along));
+    return rate * (height1 * std::sin(theta1 + 0.003f * across + turns[0] * along) +
+                   height2 * std::sin(theta2 + turns[1] * along));
+}
+
+std::array<float, 2> ring_turns(float length, float game_length) noexcept {
+    std::array<float, 2> out = kRingTurns;
+    if (length > 0.0f) {
+        constexpr float kWhole = 2.0f * std::numbers::pi_v<float>;
+        for (float& turn : out) {
+            turn = std::round(turn * game_length / kWhole) * kWhole / length;
+        }
+    }
+    return out;
+}
+
+float ring_share(float bank, float level, float away) noexcept {
+    const auto ease = [](float from, float to, float x) {
+        const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float flat = std::clamp(level, 0.0f, 1.0f);
+    const float far_share = (kRingNarrowShare + (1.0f - kRingNarrowShare) * ease(kRingNarrow, kRingWide, bank)) * flat * flat;
+    return 1.0f + (far_share - 1.0f) * ease(kRingNear, kRingFar, away);
+}
+
+Vec3 rail_way(Vec3 before, Vec3 after) noexcept {
+    const float a = length(before), b = length(after);
+    if (a < 1e-3f || b < 1e-3f) {
+        return (a < 1e-3f ? after : before) * (1.0f / std::max(std::max(a, b), 1e-6f));
+    }
+    return normalize(before * (b / a) + after * (a / b));
+}
+
+Vec3 rail_curve(Vec3 from, Vec3 to, Vec3 way_from, Vec3 way_to, float share, Vec3& way) noexcept {
+    const float reach = length(to - from), s = share, r = 1.0f - share;
+    way = (to - from) * (6.0f * s * r) + (way_from * (r * (1.0f - 3.0f * s)) - way_to * (s * (2.0f - 3.0f * s))) * reach;
+    return from + (to - from) * (s * s * (3.0f - 2.0f * s)) + (way_from * r - way_to * s) * (reach * s * r);
+}
+
+RailSpot rail_spot(std::span<const Vec3> rows, std::span<const float> along, bool closed, Vec3 at, std::uint32_t first, bool every) noexcept {
+    RailSpot out;
+    if (rows.size() < 2u || along.size() != rows.size()) {
+        return out;
+    }
+    const auto stretches = static_cast<std::uint32_t>(rows.size() - 1u);
+    float nearest = std::numeric_limits<float>::max();
+    for (std::uint32_t k = std::min(first, stretches - 1u); k < stretches; ++k) {
+        const Vec3 chord = rows[k + 1u] - rows[k];
+        const float s = std::clamp(dot(at - rows[k], chord) / std::max(dot(chord, chord), 1e-6f), 0.0f, 1.0f);
+        const Vec3 off = at - rows[k] - chord * s;
+        const float far = dot(off, off);
+        if (far < nearest || (!every && far == nearest)) {
+            nearest = far;
+            out.stretch = k;
+            out.share = s;
+        } else if (!every) {
+            break;
+        }
+    }
+    const std::uint32_t k = out.stretch;
+    const Vec3 before = rows[k] - rows[k != 0u ? k - 1u : closed ? stretches - 1u : 0u];
+    const Vec3 after = rows[k + 2u <= stretches ? k + 2u : closed ? 1u : stretches] - rows[k + 1u];
+    const Vec3 chord = rows[k + 1u] - rows[k];
+    const Vec3 from = rail_way(before, chord), to = rail_way(chord, after);
+    out.place = rail_curve(rows[k], rows[k + 1u], from, to, out.share, out.way);
+    out.share = std::clamp(out.share + dot(at - out.place, out.way) / std::max(dot(out.way, out.way), 1e-6f), -0.25f, 1.25f);
+    out.place = rail_curve(rows[k], rows[k + 1u], from, to, out.share, out.way);
+    out.way = normalize(out.way);
+    out.along = along[k] + (along[k + 1u] - along[k]) * out.share;
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

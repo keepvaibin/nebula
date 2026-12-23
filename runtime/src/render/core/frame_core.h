@@ -11,11 +11,13 @@
 #include "galaxy/render/texture_sampler.h"
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/renderer_common.h"
+#include "render/core/rt_spine.h"
 #include "render/core/compose.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
 #include "render/core/rt_cone.h"
+#include "render/core/rt_pictures.h"
 #include "render/core/rt_record.h"
 #include "render/core/walk_plan.h"
 
@@ -134,6 +136,8 @@ inline bool glow_lights_by_surface(float strength, bool long_shape, bool blended
 struct GpuMesh {
     gpu::Address positions = 0u;
     gpu::Address attributes = 0u;
+    // The attribute stream the tracer reads where the game gives the mesh no normals (made_normals.h); 0: its own.
+    gpu::Address made_attributes = 0u;
     gpu::Address matrices = 0u;
     gpu::Address further = 0u;
     gpu::Address indices = 0u;
@@ -166,17 +170,19 @@ struct GpuMesh {
     // -1 where it is not known (a code-drawn mesh, whose vertices change: rt_glue.cpp rt_glow_thinness reads them).
     float area = -1.0f;
     // A long or thin model mesh's spine, or a glowing room's (mesh_wants_spine; registries.cpp mesh_spine_of): the means of its vertices by cell, three floats
-    // each in its own units, at most kMeshSpineMost; empty for any other. A glowing one (an electric rail) is a chain of
+    // each in its own units (rt_spine.h); empty for any other. A glowing one (an electric rail) is a chain of
     // emitters along it (rt_glue.cpp rt_glow_chain), as a code-drawn one is along its vertices.
-    std::vector<float> spine;
+    RtSpine spine;
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
     std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
     RtLook look{};
     RtRecordUse surface{};  // what a hit on it is (registries.cpp surface_of); none: the look's own words
+    RtMadeUse made{};       // the finished picture that record reads, if it reads one (rt_pictures.h)
     std::uint32_t wrap = 0u;  // its material's, above NEBULA_MATL_WRAP_SHIFT (gpu::DrawRoot::wrap)
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
     std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
+    bool opaque_material = false;  // that material is not translucent by its own data (NebulaModelMatl.flags bit 0 clear)
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;
@@ -408,6 +414,9 @@ private:
 class Registries {
 public:
     void initialize(gpu::Device* device, DeviceGate& gate);
+    // The store the finished pictures of surfaces are loaded into (rt_pictures.h); before the first model.
+    void set_textures(TextureStore& textures) noexcept { pictures_.set_textures(&textures); }
+    [[nodiscard]] const RtPictures& pictures() const noexcept { return pictures_; }
     void shutdown() noexcept;
     // A lost card: its memory goes, then everything live is queued again under its id, read from the game's files.
     void lose_device() noexcept;
@@ -622,7 +631,18 @@ private:
     const std::uint64_t serial_ = make_serial();
     std::atomic<std::uint64_t> tables_dropped_{0u};
     gpu::Device* device_ = nullptr;
+    // A material's finished picture, loaded: what its meshes' records read in place of the pak's plain answer.
+    struct MadeSurface {
+        std::uint32_t material = 0u;
+        RtRecordUse surface{};
+        RtMadeUse made{};
+    };
+    [[nodiscard]] std::vector<MadeSurface> acquire_pictures(const void* file);
+    static void give_pictures(const std::vector<MadeSurface>& made, std::vector<GpuMesh>& meshes);
+
     DeviceGate* gate_ = nullptr;
+    RtPictures pictures_;
+    std::unordered_map<std::uint32_t, std::vector<MadeSurface>> model_pictures_;  // by model id; under lock_
     std::mutex lock_;
     std::vector<Arena> arenas_;
     std::unordered_map<std::uint32_t, LiveModel> live_models_;

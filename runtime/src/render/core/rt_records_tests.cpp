@@ -166,6 +166,12 @@ void the_stage_light() {
     room.sky = {0.0f, 0.0f, 0.0f};
     const RtStageLight closed = rt_stage_light(&room, plain, nullptr);
     expect(luma(closed.sun) == 0.0f && near(luma(closed.sky), kRtRoomShare), "a room has no sun, its own light the middle of the display's scale");
+    // Row 352 (1637e13a28): one even share was every room's light whatever its record said. The share is only for a record
+    // that says nothing; one that says how much lights its room is taken at its word.
+    RtStageRecord lit_room = room;
+    lit_room.lighting = 40.0f;
+    const RtStageLight own = rt_stage_light(&lit_room, plain, nullptr);
+    expect(near(luma(own.sky), 40.0f / own.white), "a room's light is what its record gives, not one share for every room");
     expect(closed.white == 80.0f && rt_stage_light(nullptr, plain, nullptr).white == kRtWhiteDefault,
            "a room's white is the least its eye settles to; a stage with no record has the sky picture's unit");
     const RtStageLight mod = rt_stage_light(nullptr, plain, nullptr);
@@ -175,8 +181,9 @@ void the_stage_light() {
     expect(near(luma(rt_stage_light(nullptr, lifted, nullptr).sky), 0.5755f), "an ambient gain is on the display's encoding");
 }
 
-// By day the sun carries the light: on level ground about five to one, a white floor warm or neutral in the sun and never
-// green or warm in the shade, under any colour of painted sky. Space, a moon and lava keep their sky.
+// By day the shade has the light of the sky it is seen under, never more than the sun lays on level ground: a white floor
+// warm or neutral in the sun and never green or warm in the shade, under any colour of painted sky. Space, a moon and
+// lava keep their sky.
 void the_day_sun() {
     const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
     const RtStage plain;
@@ -194,20 +201,28 @@ void the_day_sun() {
             floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
         }
         const float ratio = kRtFullSun * luma(light.sun) / luma(light.sky);
-        expect(ratio > 2.5f && ratio < 5.5f && luma(light.sky) > kRtOpenShare - 0.002f,
-               "by day the sun gives several times the sky's light on level ground, the shade never under the open floor");
+        const float shown = std::max(luma(dome), kRtOpenShare);
+        expect(ratio > kRtSunToSky - 0.01f && std::fabs(luma(light.sky) - std::min(shown, kRtFullSun * luma(light.sun) / kRtSunToSky)) < 0.01f,
+               "by day the shade has the drawn sky's light, never more than the sun lays, never under the open floor");
+        expect(luma(light.sky) < 0.75f * luma(floor), "a day's shadow is at least a quarter darker than the ground about it");
+        expect(light.day == (luma(dome) > kRtOpenShare) && rt_day_word(light) == (light.day ? 1.0f + light.taken : 0.0f),
+               "the shaders are told of a day whether or not the sun keeps a share of its sky");
         expect(light.sky[2] >= light.sky[1] && light.sky[2] >= light.sky[0], "a day's shade is bluish or neutral, never green");
         expect(floor[0] >= floor[1] * 0.99f && floor[0] >= floor[2] && floor[0] <= floor[2] * (kRtWhiteTint + 0.005f),
                "a white floor in the day's sun is warm or neutral");
-        expect((light.taken > 0.0f || luma(light.sky) < kRtOpenShare + 0.01f) && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
+        expect(light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
     }
     const float black[3] = {0.0002f, 0.0013f, 0.0021f}, bright[3] = {0.09f, 0.61f, 0.93f};
-    // A glaring sun lays more than the floor is a fifth of: its shade is a kRtSunToSky-th of it.
+    // A glaring sun leaves the sky as it is drawn; a sky drawn brighter than the sun's light on the ground gives no more
+    // than that.
     RtStageRecord glare = noon;
     glare.key.illuminance = {860.0f, 800.0f, 690.0f};
     const RtStageLight hard = rt_stage_light(&glare, plain, bright);
-    expect(std::fabs(kRtFullSun * luma(hard.sun) / luma(hard.sky) - kRtSunToSky) < 0.3f && luma(hard.sky) > kRtOpenShare,
-           "a glaring day's shade is a fifth of what its sun lays");
+    expect(hard.day && hard.taken == 0.0f && std::fabs(luma(hard.sky) - luma(bright)) < 0.01f, "a glaring day's shade has its sky's whole light");
+    const float white_sky[3] = {0.95f, 0.95f, 1.0f};
+    const RtStageLight pale = rt_stage_light(&noon, plain, white_sky);
+    expect(pale.taken > 0.2f && std::fabs(kRtFullSun * luma(pale.sun) / luma(pale.sky) - kRtSunToSky) < 0.05f,
+           "a sky drawn brighter than the sun's light on the ground gives as much and no more");
     RtStageRecord snow = noon;
     snow.key.illuminance = {285.0f, 295.0f, 310.0f};
     const RtStageLight cold = rt_stage_light(&snow, plain, bright);
@@ -219,7 +234,7 @@ void the_day_sun() {
     for (const pbr::CelestialKind kind : {pbr::CelestialKind::Moon, pbr::CelestialKind::LavaSun, pbr::CelestialKind::PlanetShine}) {
         RtStageRecord other = noon;
         other.key.kind = kind;
-        expect(rt_stage_light(&other, plain, bright).taken == 0.0f, "a moon's, a lava sun's and a planet's stage keep their sky");
+        expect(rt_day_word(rt_stage_light(&other, plain, bright)) == 0.0f, "a moon's, a lava sun's and a planet's stage keep their sky");
     }
 }
 
@@ -467,6 +482,19 @@ void the_live_colour() {
     const float dim[3] = {0.25f, 0.25f, 0.0f};
     const pbr::SurfaceNumbers pulsed = pbr::unpack_surface(rt_record_live(pbr::pack_surface(s), was, dim));
     expect(std::fabs(pulsed.emission.x - 50.0f) < 0.5f, "a light that follows the colour is dimmed with it");
+    // A bomb: dark metal of its own colour over a program that shows next to nothing until the game turns its register red.
+    pbr::SurfaceNumbers bomb;
+    bomb.gain = {0.5f, 0.5f, 0.5f};
+    bomb.base = {0.0f, 0.0f, 0.0f};
+    bomb.metalness = 1.0f;
+    const float off[3] = {-0.35f, -0.35f, -0.35f}, hot[3] = {0.6f, 0.0f, -0.3f}, grey[3] = {0.6f, 0.6f, 0.6f};
+    const pbr::SurfaceNumbers burst = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
+    expect(near(burst.gain.x, 0.5f) && near(burst.gain.y, 0.0f) && near(burst.gain.z, 0.0f), "a dark metal the game turns red is red");
+    const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, grey));
+    expect(near(lit.gain.x, 0.5f) && near(lit.gain.y, 0.5f) && near(lit.gain.z, 0.5f), "one it turns grey stays the metal it is");
+    bomb.metalness = 0.0f;
+    const pbr::SurfaceNumbers paint = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
+    expect(near(paint.base.x, 0.6f) && near(paint.base.y, 0.0f) && near(paint.base.z, 0.0f), "a paint gains what is seen, not what lay under black");
 }
 
 // The Toads' cap (Kinopio.bdl Clothes_v): its first stage, clamp(2 (C0 + map^2)) over map 0, C0 by ColorChange.brk. The
@@ -703,6 +731,215 @@ void the_two_colour_blend() {
            "planted: words that are no program change nothing");
 }
 
+// Bowser's Star Reactor's tube: its corners' colour and register 0 toward register 1 by a painted reflection, then their colour again by a second,
+// and a half off. The cook reads the reflections at their level; a register the game moves is taken over from there, not from the near black
+// that is left without them.
+void a_half_taken_off_for_the_reflections() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    std::vector<std::uint32_t> tube(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    tube[0] = 2u | 1u << 16u;  // two stages, one colour channel
+    for (int t = 1; t <= 4; ++t) {
+        tube[t] = 0x03020100u;
+    }
+    tube[5] = halves(-60, 57);
+    tube[6] = halves(-60, 0);
+    tube[7] = halves(-24, 150);
+    tube[8] = halves(33, 0);
+    tube[19] = 2u;  // channel 0: the corners' colour, unlit
+    std::uint32_t* stage = tube.data() + kRtProgramHeadWords;
+    for (std::uint32_t n = 0; n < 2u; ++n, stage += kRtProgramStageWords) {
+        stage[0] = 0u | 4u << 8u;
+        stage[1] = n == 0u ? 2u | 4u << 8u | 8u << 16u | 10u << 24u : 15u | 10u << 8u | 8u << 16u | 0u << 24u;
+        stage[2] = (n == 0u ? 0u : 2u << 8u) | 1u << 16u;
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+    }
+    expect(rt_program_sunk(tube.data(), tube.size(), 0u) && !rt_program_sunk(tube.data(), tube.size(), 1u), "the tube takes a half off for its map");
+    std::vector<std::uint32_t> whole = tube;
+    whole[kRtProgramHeadWords + kRtProgramStageWords + 2u] = 1u << 16u;
+    expect(!rt_program_sunk(whole.data(), whole.size(), 0u) && !rt_program_sunk(tube.data(), kRtProgramHeadWords, 0u), "none taken off, and no program");
+    std::array<std::uint32_t, 15> moved{};
+    moved[0] = 1u;
+    moved[1] = halves(-60, 87);
+    moved[2] = halves(-60, 0);
+    float file[4], live[4], bare[4];
+    expect(rt_program_evaluate(tube.data(), tube.size(), 0u, 0.25f, nullptr, file) && rt_program_evaluate(tube.data(), tube.size(), 0u, 0.25f, moved.data(), live) &&
+               rt_program_evaluate(tube.data(), tube.size(), 0u, 0.0f, nullptr, bare) && bare[1] < 0.6f * file[1],
+           "the tube evaluates, far darker without its reflections");
+    pbr::SurfaceNumbers s;
+    s.gain = {file[0], file[1], file[2]};
+    s.roughness = 0.5f;
+    const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), tube.data(), tube.size(), 0u, moved.data()));
+    expect(std::fabs(turned.gain.y + turned.base.y - live[1]) < 0.02f,
+           "the tube's green goes where the game sets it: " + std::to_string(turned.gain.y + turned.base.y) + " for " + std::to_string(live[1]));
+}
+
+// A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
+// tracer has the colour at the reflection's own level, as the cook has the file's, and not the dark end's.
+void a_ramp_between_two_colours() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    const auto program_of = [&](const int (&c0)[3], const int (&c1)[3], std::uint32_t operands) {
+        std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+        program[0] = 1u;  // one stage, no colour channel
+        for (int t = 1; t <= 4; ++t) {
+            program[t] = 0x03020100u;
+        }
+        program[5] = halves(c0[0], c0[1]);
+        program[6] = halves(c0[2], 0);
+        program[7] = halves(c1[0], c1[1]);
+        program[8] = halves(c1[2], 0);
+        std::uint32_t* const stage = program.data() + kRtProgramHeadWords;
+        stage[1] = operands;
+        stage[2] = 1u << 12u | 1u << 16u;  // added, doubled, clamped
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+        return program;
+    };
+    constexpr std::uint32_t kRampOperands = 2u | 4u << 8u | 8u << 16u | 15u << 24u;  // C0, C1, the map, zero
+    constexpr int kFile[2][3] = {{30, 0, 5}, {104, 53, 0}};
+    const auto pipe = program_of(kFile[0], kFile[1], kRampOperands);
+    expect(rt_program_ramp(pipe.data(), pipe.size(), 0u) && !rt_program_ramp(pipe.data(), pipe.size(), 1u), "the pipe's stage is a ramp by its own map");
+    const auto added = program_of(kFile[0], kFile[1], 15u | 8u << 8u | 8u << 16u | 2u << 24u);
+    expect(!rt_program_ramp(added.data(), added.size(), 0u), "a map added to a colour is no ramp");
+    const auto held = program_of(kFile[0], kFile[1], 2u | 0u << 8u | 8u << 16u | 15u << 24u);
+    expect(rt_program_ramp(held.data(), held.size(), 0u) == false, "a mix with an earlier stage's colour is no ramp");
+
+    // The game's green pipe: both registers.
+    std::array<std::uint32_t, 15> green{};
+    green[0] = 3u;
+    green[1] = halves(0, 30);
+    green[2] = halves(5, 0);
+    green[3] = halves(20, 104);
+    green[4] = halves(30, 0);
+    float file[4], live[4], dark_file[4], dark_live[4];
+    expect(rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.5f, nullptr, file) && rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.5f, green.data(), live) &&
+               rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.0f, nullptr, dark_file) &&
+               rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.0f, green.data(), dark_live),
+           "the ramp evaluates");
+    pbr::SurfaceNumbers s;
+    s.gain = {file[0], file[1], file[2]};
+    s.roughness = 0.18f;
+    const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), pipe.data(), pipe.size(), 0u, green.data()));
+    const float shown[3] = {turned.gain.x + turned.base.x, turned.gain.y + turned.base.y, turned.gain.z + turned.base.z};
+    for (int c = 0; c < 3; ++c) {
+        expect(std::fabs(shown[c] - live[c]) < 0.02f, "the green pipe has the ramp's middle, channel " + std::to_string(c) + ": " + std::to_string(shown[c]) +
+                                                          " for " + std::to_string(live[c]) + ", its dark end " + std::to_string(dark_live[c]));
+    }
+    // A metal keeps the end its real reflection lies over, and so does a plate that only pales toward its edge.
+    pbr::SurfaceNumbers metal = s;
+    metal.metalness = 1.0f;
+    metal.f0_from_art = true;
+    const pbr::SurfaceRecord iron = pbr::pack_surface(metal);
+    expect(rt_record_program(iron, pipe.data(), pipe.size(), 0u, green.data()) == rt_record_live(iron, dark_file, dark_live), "a metal goes by the first colour");
+    constexpr int kPlate[2][3] = {{80, 32, 4}, {97, 68, 72}};
+    const auto plate = program_of(kPlate[0], kPlate[1], kRampOperands);
+    float plate_file[4], plate_live[4];
+    expect(rt_program_evaluate(plate.data(), plate.size(), 0u, 0.0f, nullptr, plate_file) &&
+               rt_program_evaluate(plate.data(), plate.size(), 0u, 0.0f, green.data(), plate_live),
+           "the plate evaluates");
+    const pbr::SurfaceRecord orange = pbr::pack_surface(s);
+    expect(rt_record_program(orange, plate.data(), plate.size(), 0u, green.data()) == rt_record_live(orange, plate_file, plate_live),
+           "a plate that pales goes by its first colour");
+}
+
+// Rainbow Mario (InvincibleMario Body1_v as cooked): C0 + C0 x his first map, + his second, both grey; the record his
+// register's red alone, no picture. InvincibleMario.brk turns C0 through the rainbow.
+void a_plain_colour_under_grey_maps() {
+    std::vector<std::uint32_t> program = {
+        0x50010002u, 0x03020100u, 0x03020100u, 0x03020100u, 0x03020100u, 0x000000A0u, 0x00FF0000u, 0u,          0x00FF0000u, 0u,
+        0x00FF0000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF6A6A6Au, 0xFF6A6A6Au, 0x32323232u, 0u,          0x102u,
+        0xFF000000u, 0xFF000000u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u,
+        0x0C000400u, 0x0202080Fu, 0x1C010000u, 0x07050407u, 0u,          0x0C000401u, 0x00080C0Fu, 0x1C010000u, 0x07050707u, 0x00010000u};
+    pbr::SurfaceNumbers s;
+    s.gain = {160.0f / 255.0f, 0.0f, 0.0f};
+    s.base = {0.0f, 0.0f, 0.0f};
+    s.pulse = true;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    constexpr int kHues[4][3] = {{0, 180, 0}, {150, 150, 0}, {10, 150, 150}, {20, 20, 200}};
+    for (const auto& hue : kHues) {
+        std::array<std::uint32_t, 15> live{};
+        live[0] = 1u;  // C0
+        live[1] = static_cast<std::uint32_t>(hue[0]) | static_cast<std::uint32_t>(hue[1]) << 16u;
+        live[2] = static_cast<std::uint32_t>(hue[2]) | 255u << 16u;
+        for (const std::uint32_t env : {0u, 1u, 255u}) {  // whichever of the two the cook named his reflection
+            const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(cooked, program.data(), program.size(), env, live.data()));
+            const float shown[3] = {turned.gain.x + turned.base.x, turned.gain.y + turned.base.y, turned.gain.z + turned.base.z};
+            for (int c = 0; c < 3; ++c) {
+                expect(std::fabs(shown[c] - static_cast<float>(hue[c]) / 255.0f) < 0.01f,
+                       "the record is his register as it is now, channel " + std::to_string(c) + ": " + std::to_string(shown[c]) + " for " +
+                           std::to_string(hue[c]) + " of 255, reflection " + std::to_string(env));
+            }
+        }
+    }
+    // A plain colour cooked at its map's mid grey is still measured there.
+    pbr::SurfaceNumbers mid = s;
+    float was[4], is[4];
+    std::array<std::uint32_t, 15> dim{};
+    dim[0] = 1u;
+    dim[1] = 80u;
+    dim[2] = 255u << 16u;
+    program[0] = 0x50010001u;  // the first stage alone: C0 + C0 x the map
+    expect(rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, nullptr, was) && rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, dim.data(), is),
+           "his first stage evaluates");
+    mid.gain = {was[0], was[1], was[2]};
+    const pbr::SurfaceRecord bright = pbr::pack_surface(mid);
+    expect(rt_record_program(bright, program.data(), program.size(), 255u, dim.data()) == rt_record_live(bright, was, is), "one share of the whole stays one");
+}
+
+// An electric rail's light (electricrail SparkMat as cooked, ElectricRail.brk): the file holds the red rail's two colours, and the game gives
+// a yellow one both of its own. Its light is what the rail then shows: yellow-green, no red and no blue.
+void a_glow_of_two_colours() {
+    std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    program[0] = 0x50010001u;
+    for (std::uint32_t n = 1; n < 5u; ++n) {
+        program[n] = 0x03020100u;
+    }
+    const auto colours = [&](std::uint32_t* at, const int (&c0)[3], const int (&c2)[3]) {
+        at[0] = halves(c0[0], c0[1]), at[1] = halves(c0[2], 255), at[4] = halves(c2[0], c2[1]), at[5] = halves(c2[2], 255);
+    };
+    colours(program.data() + 5u, {120, 64, 0}, {100, 100, 80});
+    program[7] = program[8] = halves(255, 255);
+    // Stage: 4 (C2 x the map + C0 - 1/2), its alpha the map's.
+    program[28] = 0x0C000400u;
+    program[29] = 0x0208060Fu;
+    program[30] = 0x1C012200u;
+    program[31] = 0x07070704u;
+    const auto shown = [&](const std::uint32_t* live, float at) {
+        float c[4]{};
+        expect(rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, live, c, at), "the rail's stage evaluates");
+        return std::array<float, 3>{std::clamp(c[0], 0.0f, 1.0f), std::clamp(c[1], 0.0f, 1.0f), std::clamp(c[2], 0.0f, 1.0f)};
+    };
+    const std::array<float, 3> red = shown(nullptr, 0.75f);
+    expect(std::fabs(red[0] - 1.0f) < 1e-3f && std::fabs(red[1] - 4.0f * (0.75f * 100.0f / 255.0f + 64.0f / 255.0f - 128.0f / 255.0f)) < 0.02f && red[2] == 0.0f,
+           "the file's colours: a red rail, " + std::to_string(red[0]) + " " + std::to_string(red[1]) + " " + std::to_string(red[2]));
+    const float glow[4] = {1.0f, 0.0f, 0.0f, 10.0f};  // as cooked: what it shows over its map's mean
+    std::array<std::uint32_t, 16> live{};
+    live[0] = 5u;  // C0 and C2 are the draw's
+    colours(live.data() + 1u, {45, 120, 20}, {140, 70, 20});
+    float colour[3], strength = 0.0f;
+    expect(rt_program_glow(program.data(), program.size(), 255u, live.data(), glow, colour, strength), "two colours changed: read by the program");
+    expect(colour[1] == 1.0f && colour[0] > 0.15f && colour[0] < 0.9f && colour[2] == 0.0f && strength > 0.3f * glow[3] && strength <= glow[3],
+           "a yellow-green light: " + std::to_string(colour[0]) + " " + std::to_string(colour[1]) + " " + std::to_string(colour[2]) + ", " + std::to_string(strength));
+    // By its first colour alone, as before: red still leads, and blue came in.
+    RtLook look;
+    std::copy_n(glow, 4u, look.glow);
+    look.glow_cooked_known = rt_row_colour(program.data() + kRtProgramValuesWord, 1u, look.glow_cooked);
+    float one[3], before[3];
+    expect(rt_row_colour(live.data() + 1u, 1u, one) && rt_live_glow(look, one, before) > 0.0f && before[0] == 1.0f && before[2] > 0.1f, "one colour alone lit it wrong");
+    // The red rail keeps the cooked light, and one colour changed alone is rt_live_glow's.
+    colours(live.data() + 1u, {120, 64, 0}, {100, 100, 80});
+    expect(!rt_program_glow(program.data(), program.size(), 255u, live.data(), glow, colour, strength), "the file's own colours: as cooked");
+    colours(live.data() + 1u, {45, 120, 20}, {100, 100, 80});
+    expect(!rt_program_glow(program.data(), program.size(), 255u, live.data(), glow, colour, strength), "one colour changed: as before");
+}
+
 // One surface, one roughness and metal, whichever word a pass reads.
 void the_look_of_a_record() {
     pbr::SurfaceNumbers s;
@@ -718,6 +955,60 @@ void the_look_of_a_record() {
         const std::uint32_t pane = clear | 8u << 16u | 178u << 24u;
         expect(rt_look_of_record(pane, ring) == pane, "a clear class keeps its silvering and its kind of water");
     }
+}
+
+// A Star Bit is a clear gem whose colour the game sets at run time: its row gives only a plain grey way through, and each
+// draw's record holds the colour as its art's gain. The item's colour word takes it, so the eye and a ray through a
+// crystal pass the Star Bit's own colour; grey, every Star Bit was a colourless pebble.
+void a_gem_wears_its_records_colour() {
+    pbr::SurfaceNumbers s;
+    s.gain = {0.188f, 0.503f, 0.0f};
+    const pbr::SurfaceRecord green = pbr::pack_surface(s);
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 78u << 12u | 153u, plain = 0x147F7F7Fu;
+    const std::uint32_t worn = rt_gem_colour(glass, plain, index, green);
+    expect((worn & 255u) >= 93u && (worn & 255u) <= 97u && (worn >> 8u & 255u) == 255u && (worn >> 16u & 255u) == 0u && worn >> 24u == 0x14u,
+           "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");
+    expect(rt_gem_colour(glass, 0x1433C8FFu, index, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
+    expect(rt_gem_colour(glass, 0x14FFFFFFu, index, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
+    expect(rt_gem_colour(glass, plain, 31u << 12u, green) == plain && rt_gem_colour(kRtmtWater | 13u << 16u, plain, index, green) == plain,
+           "ice, a pane and water are no gem");
+    const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
+    expect(rt_gem_colour(glass, plain, index, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
+    s.gain = {0.503f, 0.503f, 0.503f};
+    expect(rt_gem_colour(glass, plain, index, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
+}
+
+// A floating Star Bit is drawn solid: nothing is traced through it, so as glass of no depth it had no colour at all.
+void a_gem_drawn_solid_is_a_stone_of_its_colour() {
+    pbr::SurfaceNumbers s;
+    s.gain = {0.188f, 0.503f, 0.0f};
+    s.transport = pbr::Transport::Solid;
+    s.through = {0.5f, 0.5f, 0.5f};
+    s.ior = 1.55f;  // a Star Bit as cooked: the gem substance, a body 40 units deep
+    s.depth = 40.0f;
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 55u << 12u | 153u;
+    pbr::SurfaceRecord record = pbr::pack_surface(s);
+    const pbr::SurfaceRecord cooked = record;
+    expect(rt_gem_stone(glass, index, record), "a solid gem of a hue is made a stone");
+    const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
+    expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
+           "opaque and polished");
+    expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
+    expect(made.emission.x > 20.0f && made.emission.x < 90.0f, "with a glint of its own, under the old glow's");
+    s.gain = {0.5f, 0.5f, 0.5f};
+    pbr::SurfaceRecord grey = pbr::pack_surface(s);
+    expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");
+    s.gain = {1.0f, 0.0f, 1.0f};  // a door's jewel: its colour in a map and its vertices
+    s.vertex_on_map = true;
+    s.texture[0] = s.texture[3] = 0x4cdu;
+    pbr::SurfaceRecord jewel = pbr::pack_surface(s);
+    expect(rt_gem_stone(glass, index, jewel), "a gem painted by its art is a stone too");
+    const pbr::SurfaceNumbers worn = pbr::unpack_surface(jewel);
+    expect(worn.transport == pbr::Transport::Opaque && worn.vertex_on_map && worn.texture[0] == 0x4cdu && worn.texture[3] == 0x4cdu,
+           "with its art kept, and its light times it");
+    pbr::SurfaceRecord pane = cooked, water = cooked;
+    expect(!rt_gem_stone(glass, 50u << 12u, pane) && !rt_gem_stone(kRtmtWater | 13u << 16u, index, water) && pane == cooked && water == cooked,
+           "a window and water are no gem");
 }
 
 void the_list() {
@@ -876,8 +1167,8 @@ void the_sky_tilt(const std::string& golden) {
                    ("the drawn sun stands within a degree of the light's: " + stage).c_str());
         }
     }
-    // Heaven's Door's drawn sun stands under the ground of its start: its light is lifted over it (celestial.tsv sky-sun).
-    expect(stages == 12 && suns == 9, "the table's twelve such stages, nine lit from their drawn sun");
+    // Gateway's sun stood under the ground the player starts on; its row is a light on the drawn sun's bearing now (sky-sun).
+    expect(stages == 12 && suns == 9, "the table's twelve such stages, nine with a sun in numbers");
     // The game turns it so itself, or holds it upright as the table does: nothing is added.
     const float tabled[3] = {0.3536f, 0.8660f, 0.3536f}, upright[3] = {0.0f, 1.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f};
     for (const auto& [drawn, held] : {std::pair{tabled, tabled}, std::pair{upright, upright}, std::pair{side, upright}}) {
@@ -1001,7 +1292,13 @@ int main(int count, char** arguments) {
     no_unasked_light_change(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
+    a_half_taken_off_for_the_reflections();
+    a_ramp_between_two_colours();
+    a_plain_colour_under_grey_maps();
+    a_glow_of_two_colours();
     the_look_of_a_record();
+    a_gem_wears_its_records_colour();
+    a_gem_drawn_solid_is_a_stone_of_its_colour();
     the_observatory_pipes();
     a_lamp_takes_its_cores_hue();
     the_list();

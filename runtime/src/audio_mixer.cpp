@@ -867,13 +867,14 @@ void AudioMixer::apply_iir(VoiceState& state, const NebulaVoice& voice, float* s
     ++stats_.iir_renders;
     // One sample through `f`. A filter that ran away (a non-finite output) starts again from silence; a tail decayed
     // below any audible level is zero, so the feedback never runs on denormals.
-    const auto run = [](Biquad& f, float x) noexcept {
+    const auto run = [this](Biquad& f, float x) noexcept {
         float y = x;
         if (!f.through) {
             y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 + f.a1 * f.y1 + f.a2 * f.y2;
             if (!std::isfinite(y)) {
                 f.x1 = f.x2 = f.y1 = f.y2 = 0.0f;
                 y = 0.0f;
+                filter_restarts_.fetch_add(1u, std::memory_order_relaxed);
             } else if (std::fabs(y) < 1e-25f) {
                 y = 0.0f;
             }

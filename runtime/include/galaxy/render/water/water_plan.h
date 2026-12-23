@@ -122,13 +122,14 @@ inline constexpr float kFallFlowSpeed = 1800.0f;       // units/s down a fall's 
 // in clear ways. One table for the tracer (rt_frame.hlsli g_water_absorb, g_water_body) and the raster's twin, so no class
 // is a filter laid over a picture: the colour grows with the way through the water, shallows nearly colourless.
 //   sea     an open sea: pure water's red and green (Pope and Fry 1997) and a coastal sea's blue as much as its green
-//           (Jerlov's coastal types take blue first), deep water turquoise as the game's (OceanRing cWaterColor 0x76D7FF)
+//           (Jerlov's coastal types take blue first)
 //   lagoon  a tropical lagoon or reef (Beach Bowl, Sea Slide, the surfing slides, Bigmouth's reef) and its falls:
 //           the clearest water, its little dissolved matter taking blue at 0.024 a metre against green's 0.0565, so a
-//           white bed under metres of it reads luminous cyan-blue and the deep water a light, slightly bluer turquoise
+//           white bed under metres of it reads luminous cyan; more particles over its sand than the open sea's
 //   fresh   water that is incidental to its place (Honeyhive's streams and falls, a garden's pond, a fountain): pure
 //           water's red, its blue taken a little more than green as a clear lake's humic matter takes it, and deep
-//           water dark and near grey, so it reads as clear water over its bed with no sea's colour laid on it
+//           water with nothing behind it a light faint cyan, a touch greyer than the sea's: never dark (the owner;
+//           near black it made Good Egg's water planet a dull grey ball)
 //   cave    a sea in a cave: the sea's
 //   still   a ball of water the game draws with no absorption at all (Bonefin's arena): the sea's, with a grey loss
 // A fall of each kind (rt_transmit.hlsl fall_water_light): its sheet a thin slab of that water, aerated, its optical depth
@@ -148,12 +149,22 @@ struct WaterOptics {
     float fall_scatter = 0.02f;  // and by its bubbles' scattering, every colour alike
 };
 inline constexpr float kFallStrandWay = 18.0f;  // rt_waves.hlsli kFallStrand
+// What deep water sends back where nothing stands behind it: the light that wanders in it, cyan (green and blue alike,
+// never blue) and light: a ball of water in space is never black (the owner). Water's own backscatter would give a
+// twentieth of it, and TearDrop's sea read black; it is a chosen colour, no brighter than the turquoise it replaces.
+// A lagoon is no deep water: it lies shallow over white sand, and where the game draws no floor under it (Beach Bowl's
+// bay past its island) it is seen as water over sand kLagoonDepth down: kSandAlbedo x exp(-2 depth a), down and back.
+inline constexpr Vec3 kSeaAbsorb{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f};
+inline constexpr Vec3 kLagoonAbsorb{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f};
+inline constexpr Vec3 kClearDeep{0.06f, 0.30f, 0.30f};
+inline constexpr float kSandAlbedo = 0.4f, kLagoonDepth = 5.0f;  // metres
+inline constexpr Vec3 kLagoonDeep{0.01335f, 0.2273f, 0.2273f};
 inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
-    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.070f, 0.020f},
-    {{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f}, 1.0f, {0.0260f, 0.2900f, 0.4200f}, 8.0f, 0.090f, 0.020f},
-    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0400f, 0.0600f, 0.0550f}, 8.0f, 0.012f, 0.012f},
-    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.070f, 0.020f},
-    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 0.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.050f, 0.020f},
+    {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
+    {kLagoonAbsorb, 1.0f, kLagoonDeep, 8.0f, 0.090f, 0.020f},
+    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0600f, 0.2300f, 0.2250f}, 8.0f, 0.012f, 0.012f},
+    {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
+    {kSeaAbsorb, 0.0f, kClearDeep, 8.0f, 0.050f, 0.020f},
 }};
 [[nodiscard]] constexpr const WaterOptics& water_optics(WaterKind kind) noexcept {
     return kWaterOptics[static_cast<std::size_t>(kind) < kWaterOptics.size() ? static_cast<std::size_t>(kind) : 0u];

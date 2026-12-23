@@ -20,10 +20,10 @@ Table P, the PC's check is the pair against the kept base (package B13, part B; 
                                    limit: owed and one line in tool-faults.tsv; the base's side could not and the candidate's can: owed, the
                                    base moves to the candidate unjudged, the line saying which renderer's side ended how; a base side that
                                    refused for a store version: owed, a TOOL line, the base stays (never moved for a store difference)
-  pair_renderers                   d3d12 always; d3d11 and vulkan when the plan runs them
+  pair_renderers                   d3d12 and d3d12-rt always; d3d11 and vulkan when the plan runs them
   base_follows_the_move            judged: the base becomes the candidate and the old folder goes; owed: it stays; rebase: it moves; a plan
                                    without the check leaves it
-  anchor_part                      --also speed/anchor: all three renderers against the anchor; worse fails; not runnable: owed, replaced after
+  anchor_part                      --also speed/anchor: every run kind against the anchor; worse fails; not runnable: owed, replaced after
                                    the move with the last ratios in anchor-history.tsv; refused for a store version: owed, the anchor stays
 Where the checks sit (B14 part 3: the PC's last checks do not wait for the tablet):
   pc_measure_starts_beside_the_tablets_lane   tour/tablet-pc, then the pair, one at a time, start when the PC's own lanes and the Android build
@@ -561,14 +561,15 @@ class Pair(unittest.TestCase):
         class G:
             def __init__(self, selected):
                 self.selected = selected
-        every = ["d3d12", "d3d11", "vulkan"]
+        every = ["d3d12", "d3d12-rt", "d3d11", "vulkan"]
         self.assertEqual(gate.pair_renderers(G(None)), every, "a full run")
-        self.assertEqual(gate.pair_renderers(G(set())), ["d3d12"], "d3d12 always")
-        self.assertEqual(gate.pair_renderers(G({"tour/d3d11", "engine/d3d12"})), ["d3d12", "d3d11"])
-        self.assertEqual(gate.pair_renderers(G({"engine/vulkan"})), ["d3d12", "vulkan"])
-        self.assertEqual(gate.pair_renderers(G({"start/vulkan", "pictures/tour/d3d11"})), ["d3d12"], "a start or a picture is no play")
+        self.assertEqual(gate.pair_renderers(G(set())), ["d3d12", "d3d12-rt"], "d3d12 always, without and with ray tracing")
+        self.assertEqual(gate.pair_renderers(G({"tour/d3d11", "engine/d3d12"})), ["d3d12", "d3d12-rt", "d3d11"])
+        self.assertEqual(gate.pair_renderers(G({"engine/vulkan"})), ["d3d12", "d3d12-rt", "vulkan"])
+        self.assertEqual(gate.pair_renderers(G({"start/vulkan", "pictures/tour/d3d11"})), ["d3d12", "d3d12-rt"], "a start or a picture is no play")
         # engine1 and tour1 run d3d12 only; engine3 and the group pictures the three
-        for paths, want in ((NATIVE, "d3d12"), (ENGINE_ONLY, "d3d12,d3d11,vulkan"), (("tests/replays/x.tsv",), "d3d12,d3d11,vulkan")):
+        every_run = "d3d12,d3d12-rt,d3d11,vulkan"
+        for paths, want in ((NATIVE, "d3d12,d3d12-rt"), (ENGINE_ONLY, every_run), (("tests/replays/x.tsv",), every_run)):
             g, w = self.go(plan=paths)
             runs = [c for c in w.runs() if c["run"] == "pair"][0]["args"]
             self.assertEqual(runs[runs.index("--runs") + 1], want, paths)
@@ -644,7 +645,7 @@ class Pair(unittest.TestCase):
         mine = [a for a in calls if a[a.index("--name") + 1] == "speed/anchor"][0]
         anchor = speedbase.read("anchor", w.speed)
         self.assertEqual((mine[mine.index("--runs") + 1], mine[mine.index("--base") + 1], mine[mine.index("--base-commit") + 1]),
-                         ("d3d12,d3d11,vulkan", str(anchor.bins), "a" * 40))
+                         ("d3d12,d3d12-rt,d3d11,vulkan", str(anchor.bins), "a" * 40))
         self.assertEqual(mine[mine.index("--work") + 1], str(g.work / "speed-anchor"))
         order = [r["check"] for r in g.results]
         self.assertLess(order.index("speed/anchor"), order.index(PC), "before the landing's own pair")
@@ -676,7 +677,8 @@ class Pair(unittest.TestCase):
         why = "the base side ended with exit 1: measure-pair d3d12 harness-error the game x.pak is of store version 37; this tree's is 40"
         said = []
         with Gates(self) as w:
-            w.measure({"pair": {"states": {r: "tool" for r in ("d3d12", "d3d11", "vulkan")}, "reasons": {r: why for r in ("d3d12", "d3d11", "vulkan")}},
+            w.measure({"pair": {"states": {r: "tool" for r in ("d3d12", "d3d12-rt", "d3d11", "vulkan")},
+                                "reasons": {r: why for r in ("d3d12", "d3d12-rt", "d3d11", "vulkan")}},
                        "pair-probe": {"ok": True}})
             g, args = w.land(w.plan(*ENGINE_ONLY), ["speed/anchor"])
             row = w.row(g, "speed/anchor")
@@ -702,19 +704,21 @@ class Pair(unittest.TestCase):
         last = json.loads((w.speed / speedbase.ANCHOR_LAST).read_text(encoding="utf-8"))
         self.assertEqual((last["anchor"], last["judged at"]), ("a" * 40, "c" * 40))
         self.assertEqual(last["ratios"]["d3d12"], {"cpu_work_ms": 1.01, "render_ms": 1.01})
-        self.assertEqual(set(last["ratios"]), {"d3d12", "d3d11", "vulkan"})
+        self.assertEqual(set(last["ratios"]), {"d3d12", "d3d12-rt", "d3d11", "vulkan"})
         self.assertEqual(speedbase.read("anchor", w.speed).commit, "a" * 40)
         self.assertIn("speed anchor aaaaaaaaa: the ratios of ccccccccc are kept", said)
         # the anchor can no longer run the route: owed, replaced by the candidate after the move, the history keeping the last ratios
         with Gates(self) as w2:
             speedbase.note_anchor_ratios({"d3d12": {"cpu_work_ms": 1.05}}, "a" * 40, "9" * 40, w2.speed)
-            w2.measure({"pair": {"states": {"d3d12": "tool", "d3d11": "tool", "vulkan": "tool"},
-                                 "reasons": {r: "the base side ended with exit 1" for r in ("d3d12", "d3d11", "vulkan")}}, "pair-probe": {"ok": True}})
+            w2.measure({"pair": {"states": {"d3d12": "tool", "d3d12-rt": "tool", "d3d11": "tool", "vulkan": "tool"},
+                                 "reasons": {r: "the base side ended with exit 1" for r in ("d3d12", "d3d12-rt", "d3d11", "vulkan")}},
+                        "pair-probe": {"ok": True}})
             g2, args = w2.land(w2.plan(*ENGINE_ONLY), ["speed/anchor"])
             row = w2.row(g2, "speed/anchor")
             self.assertEqual((row["state"], g2.speed["speed/anchor"]), ("owed", "rebase"), row["detail"])
             self.assertEqual(row["detail"], "the anchor %s cannot run this route any more (d3d11: the base side ended with exit 1; d3d12: the base "
-                                            "side ended with exit 1; vulkan: the base side ended with exit 1): the anchor moves to %s unjudged" % (
+                                            "side ended with exit 1; d3d12-rt: the base side ended with exit 1; vulkan: the base side ended "
+                                            "with exit 1): the anchor moves to %s unjudged" % (
                                                 "a" * 9, g2.commit[:9]))
             g2.args.pak, g2.bin = str(w2.pak), str(w2.bins)
             with contextlib.redirect_stdout(io.StringIO()):
@@ -1064,7 +1068,7 @@ class Where(unittest.TestCase):
         by = {c["run"]: c["args"] for c in w.runs()}
         pc, tablet = by["pair"], by["tablet"]
         base = speedbase.read("base", w.speed)
-        for a, want in ((pc, [("--runs", "d3d12"), ("--pending", str(g.work / "measure-pc.tsv")), ("--work", str(g.work / "measure-pc")),
+        for a, want in ((pc, [("--runs", "d3d12,d3d12-rt"), ("--pending", str(g.work / "measure-pc.tsv")), ("--work", str(g.work / "measure-pc")),
                               ("--base", str(base.bins)), ("--cand", g.bin), ("--base-pak", str(base.pak)), ("--cand-pak", "X"),
                               ("--base-commit", "b" * 40), ("--cand-commit", g.commit), ("--name", PC)]),
                         (tablet, [("--runs", "tablet"), ("--device", "T"), ("--device-lock", str(w.t / "tablet.lock")),

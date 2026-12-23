@@ -5,7 +5,7 @@
 //   V-14     the white furnace over every substance: never more than all the light back, 98 hundredths of it where
 //            nothing absorbs, and in a black room nothing; a light painted on top is refused. The importer's census
 //            (C-15) sums the same shares (surface_furnace_golden.txt), and the lobes add up to them.
-//   V-09     a standard display and an HDR one show the same below mid grey, to 4 hundredths of a ten-bit code; a 2.2
+//   V-09     a standard display and an HDR one show the same up to the stage's white, to 4 hundredths of a ten-bit code; a 2.2
 //            power left in one chain is refused.
 // The section the importer cooks, a stage's one sun and its sky are pbr_pak_tests.cpp's, the exact hit and the relief
 // surface_hit_tests.cpp's.
@@ -146,7 +146,25 @@ void a_colour_past_white_keeps_its_hue() {
 }
 
 // Light that wanders inside: it takes no more than came, reddens the shade's edge, and makes none of its own.
-void flesh_is_warm_and_gives_no_light() {
+// A light straight over a face: its cosine is a hair over 1 in 32 bits, and what the surface sends back is a number, the same as
+// a hair to the side. (The sun square over Sweet Sweet's belt turned every level floor black for a frame, and lit the walls.)
+void a_light_straight_over_is_a_number(const std::map<std::string, SurfaceRecord>& golden) {
+    int seen = 0, broken = 0;
+    for (const auto& [name, record] : golden) {
+        const PbrSurface s = closure_surface(unpack_surface(record));
+        const PbrLook o = pbr_look(s, 0.6f, 0.0f, 1.0e9f);
+        const float3 v = {0.8f, 0.0f, 0.6f};
+        const float3 beside = pbr_light(s, o, v, {0.0f, 0.0f, 0.9999999f});
+        for (const float over : {1.0f, 1.0000001f, 1.0000005f}) {
+            const float3 sent = pbr_light(s, o, v, {0.0f, 0.0f, over});
+            ++seen;
+            broken += near(sent, beside, 1e-3f * (1.0f + beside.x + beside.y + beside.z)) ? 0 : 1;
+        }
+    }
+    expect(seen > 0 && broken == 0, "a light straight over a face gives a number: " + std::to_string(broken) + " of " + std::to_string(seen) + " do not");
+}
+
+void light_wanders_in_flesh_and_none_is_made() {
     const float3 skin(0.8f, 0.3f, 0.15f), snow(2.0f, 3.0f, 4.0f), none(0.0f, 0.0f, 0.0f);
     for (const float bend : {0.5f, 4.0f, 20.0f, 1.0e6f}) {
         const float3 wrap = pbr_wrap_of(skin, bend);
@@ -164,13 +182,6 @@ void flesh_is_warm_and_gives_no_light() {
     expect(near(pbr_scattered_shadow(none, skin), none, 0.0f) && near(pbr_scattered_shadow({1.0f, 1.0f, 1.0f}, skin), {1.0f, 1.0f, 1.0f}, 1e-6f), "a whole shadow stays whole");
     const float3 half = pbr_scattered_shadow({0.5f, 0.5f, 0.5f}, skin);
     expect(half.x > half.y && half.y > half.z && half.z > 0.5f, "a shadow's edge is warm on skin");
-    // The file select's blue and violet nebula on Mario's face, and on his cap, which is felt.
-    const float3 nebula(0.12f, 0.2f, 0.9f), face(0.8f, 0.36f, 0.2f);
-    const float3 seen = face * pbr_flesh_light(nebula, skin);
-    expect(seen.x > seen.y && seen.y > seen.z * 0.9f, "a face under a blue sky is no blue or grey");
-    expect(near(pbr_luminance(pbr_flesh_light(nebula, skin)), pbr_luminance(nebula), 1e-5f), "the light on it is as much as came");
-    expect(near(pbr_flesh_light(none, skin), none, 0.0f) && near(pbr_flesh_light(nebula, none), nebula, 0.0f) && near(pbr_flesh_light(nebula, snow), nebula, 1e-6f),
-           "no light gives none; felt and snow take the light as it is");
 }
 
 // The raster's enhanced look wraps its lights on skin by the same numbers as the tracer and the physical look.
@@ -352,7 +363,7 @@ Apart displays_apart(A standard, B bright) {
         for (const float light : {1.0f, 0.5f, 0.18f, 0.04f, 0.01f}) {
             for (const float3& a : art) {
                 const float3 scene = standard(a) * light;
-                if (pbr_pq_decode1(pbr_to_ictcp(scene).x) / kPbrReferenceNits > kPbrMidGrey || most_of(scene) > 1.0f) {
+                if (most_of(scene) > 1.0f) {
                     continue;
                 }
                 ++out.colours;
@@ -452,8 +463,8 @@ void the_displays_agree() {
     const auto srgb = [](float3 c) { return pbr_srgb_decode(c); };
     const auto power = [](float3 c) { return pow(c, float3(2.2f, 2.2f, 2.2f)); };
     const Apart same = displays_apart(srgb, srgb);
-    std::printf("V-09: %d colours to mid grey: at most %.4f of a ten-bit sRGB code and %.4f of a ten-bit PQ code apart\n", same.colours, same.srgb, same.pq);
-    expect(same.colours > 2000 && same.srgb < 0.04f && same.pq < 0.04f, "a standard and an HDR display show one shade below mid grey");
+    std::printf("V-09: %d colours to white: at most %.4f of a ten-bit sRGB code and %.4f of a ten-bit PQ code apart\n", same.colours, same.srgb, same.pq);
+    expect(same.colours > 2000 && same.srgb < 0.04f && same.pq < 0.04f, "a standard and an HDR display show one shade up to the stage's white");
     // ST 2084's own formula, in doubles, at every light a display has.
     double curve = 0.0;
     for (double nits = 0.0; nits <= 10000.0; nits = nits * 1.01 + 0.0001) {
@@ -465,24 +476,43 @@ void the_displays_agree() {
     std::printf("V-09 planted: a 2.2 power in one chain: %.2f sRGB codes, %.2f PQ codes\n", planted.srgb, planted.pq);
     expect(planted.srgb >= 1.0f && planted.pq >= 1.0f, "planted: art decoded by a 2.2 power on one side is refused");
 
-    // The shoulder: the identity to mid grey, slope 1 where it leaves, never falling, the peak at the scene's most.
-    for (const float peak : {1.0f, 2.5f, 4.9f, 13.3f}) {
-        expect(pbr_shoulder(kPbrMidGrey, peak) == kPbrMidGrey && pbr_shoulder(0.05f, peak) == 0.05f, "the identity to mid grey");
-        const float slope = (pbr_shoulder(kPbrMidGrey + 0.001f, peak) - kPbrMidGrey) / 0.001f;
-        expect(near(slope, 1.0f, 0.01f), "it leaves mid grey with slope 1");
-        expect(near(pbr_shoulder(kPbrSceneMost, peak), peak, 1e-3f * peak) && near(pbr_shoulder(1e6f, peak), peak, 1e-3f * peak), "the peak");
+    // The curve: colours as they are to its shoulder, white at 235 of 255, never falling, its own peak at last.
+    const float white = pbr_srgb_encode1(pbr_shoulder(1.0f, 1.0f)) * 255.0f;
+    expect(white > 233.0f && white < 237.0f, "the stage's white shows at 235: " + std::to_string(white));
+    float turned = 0.0f, cut = 0.0f;
+    for (const float peak : {1.0f, 2.0f, 2.5f, 4.9f, 8.0f, 13.3f}) {
+        expect(pbr_shoulder(kPbrShoulder, peak) == kPbrShoulder && pbr_shoulder(0.05f, peak) == 0.05f, "the identity to the shoulder");
+        expect(near((pbr_shoulder(kPbrShoulder + 0.001f, peak) - kPbrShoulder) / 0.001f, 1.0f, 0.01f), "it leaves the shoulder with slope 1");
+        expect(near((pbr_shoulder(1.004f, peak) - pbr_shoulder(1.0f, peak)) / 0.004f, 0.25f, 0.01f), "one slope at white for every peak");
+        expect(pbr_shoulder(kPbrSceneMost, peak) > 0.93f * peak, "six stops over white are near the peak");
         float last = 0.0f;
-        for (float x = 0.001f; x < 100.0f; x *= 1.07f) {
+        for (float x = 0.001f; x < 1000.0f; x *= 1.07f) {
             const float y = pbr_shoulder(x, peak);
-            expect(y >= last && y <= peak * 1.0001f, "it rises and stays under the peak");
+            expect(y >= last && y <= peak, "it rises and stays under the peak");
+            expect(x > 1.0f || y == pbr_shoulder(x, 1.0f), "up to white every display shows one light");
+            if (x < 0.9f * kPbrSceneMost) {
+                expect(near(pbr_shoulder_inverse(y, peak), x, 0.002f * x), "and the curve goes back");
+            }
             last = y;
         }
-        // No colour leaves the display's box, and lava keeps its order of channels until it is white.
-        for (float light = 0.1f; light < 200.0f; light *= 1.5f) {
-            const float3 lava = pbr_display(float3(1.0f, 0.28f, 0.03f) * light, peak);
-            expect(most_of(lava) <= peak * 1.0005f && least_of(lava) >= 0.0f && lava.x >= lava.y * 0.999f && lava.y >= lava.z * 0.999f, "lava stays a fire's colour");
+        // Fire, a blue crystal, a leaf: their hue stays whatever their light, and only past kPbrBlazing do they pale.
+        for (const float3& hue : {float3(1.0f, 0.28f, 0.03f), float3(0.1f, 0.3f, 1.0f), float3(0.2f, 1.0f, 0.1f)}) {
+            for (float light = 0.1f; light < 200.0f; light *= 1.5f) {
+                const float3 shown = pbr_display(hue * light, peak), back = pbr_display_inverse(shown, peak);
+                expect(most_of(shown) <= peak && least_of(shown) >= 0.0f, "a colour stays in the display's box");
+                if (light <= kPbrBlazing) {
+                    turned = std::max(turned, most_of(max(shown / most_of(shown) - hue, hue - shown / most_of(shown))));
+                    const float3 alone = min(hue * light, float3(peak, peak, peak));
+                    cut = std::max(cut, most_of(max(alone / most_of(alone) - hue, hue - alone / most_of(alone))));
+                }
+                if (light < 0.9f * kPbrSceneMost) {
+                    expect(near(back, hue * light, 0.01f * light), "a colour goes back to its light");
+                }
+            }
         }
     }
+    expect(turned < 1e-3f, "bright light keeps its hue: " + std::to_string(turned));
+    expect(cut > 0.5f, "planted: each channel cut alone at the peak turns fire yellow and is refused");
     for (int v = 0; v < 1024; ++v) {
         const float x = static_cast<float>(v) / 1023.0f;
         expect(near(pbr_srgb_encode1(pbr_srgb_decode1(x)), x, 2e-6f), "sRGB there and back");
@@ -542,43 +572,36 @@ void a_picture_goes_through_light_unchanged() {
                 count, worst, sum / count, over_two, seen, missed);
     expect(seen < 1.0f && sum / count < 0.2 && over_two * 500 < count, "a code the raster drew comes back as it was");
     expect(missed > 40.0f, "planted: the display's values taken for light are refused");
-    // A blue glow added over a blue sky passes white in the blue alone. The display's target stops at white; so does an
-    // effect's way to light (rt_light_boundary.hlsl). Planted: without that the glow's red more than doubles.
-    const float3 glow(66.0f / 255.0f, 213.0f / 255.0f, 1.1f), held(glow.x, glow.y, 1.0f);
-    const float3 clipped = shown(in_half(pbr_scene_2020(in_half(held), 1.0f))), past = shown(in_half(pbr_scene_2020(in_half(glow), 1.0f)));
-    expect(near(clipped, held, 1.5f / 255.0f), "a glow keeps its colour through light");
-    expect(past.x * 255.0f > 120.0f, "planted: a glow let past white turns pale");
-    // The tracer's light: in the box the target holds the display's own code; past it, the light comes back.
+    // A blue glow added over a blue sky passes white in the blue alone: the target's way to light ends it at white (rt_light_boundary.hlsl).
+    const float3 held(66.0f / 255.0f, 213.0f / 255.0f, 1.0f);
+    expect(near(shown(in_half(pbr_scene_2020(in_half(held), 1.0f))), held, 1.5f / 255.0f), "a glow keeps its colour through light");
+    // The tracer's light, by the curve into the target and back.
     worst = 0.0f;
     for (float r = 0.004f; r < 40.0f; r *= 1.9f) {
         for (float g = 0.004f; g < 40.0f; g *= 1.9f) {
             for (float b = 0.004f; b < 40.0f; b *= 1.9f) {
-                const float3 light(r, g, b), open = pbr_encode_open(light, 1.0f), plain = pbr_encode_sdr(pbr_display(light, 1.0f));
-                if (least_of(open) >= 0.0f && most_of(open) <= 1.0f) {
-                    expect(near(open, plain, 2e-5f), "in the display's box the two encodings are one");
-                }
-                const float3 back = shown(in_half(pbr_scene_2020(in_half(open), 1.0f)));
+                const float3 plain = pbr_encode_sdr(pbr_display(float3(r, g, b), 1.0f)), back = shown(in_half(pbr_scene_2020(in_half(pbr_encode_open(float3(r, g, b))), 1.0f)));
                 worst = std::max({worst, std::fabs(back.x - plain.x) * 255.0f, std::fabs(back.y - plain.y) * 255.0f, std::fabs(back.z - plain.z) * 255.0f});
             }
         }
     }
     std::printf("light boundary: traced light shows within %.2f codes of 255 of its own\n", worst);
     expect(worst < 5.0f, "a traced light shows through the denoiser as without it");
-    // One sample in four and one in twenty lit: the mean of the light is the light's, and brought into the box first it is not.
+    // One sample in four and one in twenty lit: the mean of the light is the light's, and cut at white first it is not.
     float boxed_worst = 0.0f;
     worst = 0.0f;
     for (const float3 light : {float3(1.0f, 1.0f, 1.0f), float3(0.2f, 0.6f, 0.1f), float3(1.5f, 0.1f, 0.08f), float3(0.1f, 0.3f, 2.5f)}) {
         for (const float part : {0.25f, 0.05f}) {
             const float3 lit = light * (1.0f / part), truth = pbr_encode_sdr(pbr_display(light, 1.0f));
             const auto mean = [&](float3 target) { return shown(pbr_scene_2020(target, 1.0f) * part); };
-            const float3 open = mean(in_half(pbr_encode_open(lit, 1.0f))), boxed = mean(pbr_encode_sdr(pbr_display(lit, 1.0f)));
+            const float3 open = mean(in_half(pbr_encode_open(lit))), boxed = shown(pbr_rec709_to_rec2020(min(lit, float3(1.0f, 1.0f, 1.0f))) * part);
             worst = std::max({worst, std::fabs(open.x - truth.x) * 255.0f, std::fabs(open.y - truth.y) * 255.0f, std::fabs(open.z - truth.z) * 255.0f});
             boxed_worst = std::max({boxed_worst, std::fabs(boxed.x - truth.x) * 255.0f, std::fabs(boxed.y - truth.y) * 255.0f, std::fabs(boxed.z - truth.z) * 255.0f});
         }
     }
-    std::printf("light boundary: noisy light's mean within %.2f codes of 255 of the light; in the box first %.0f\n", worst, boxed_worst);
+    std::printf("light boundary: noisy light's mean within %.2f codes of 255 of the light; cut at white first %.0f\n", worst, boxed_worst);
     expect(worst < 1.5f, "noisy light averages to its own colour");
-    expect(boxed_worst > 40.0f, "planted: light brought into the display's box before the denoiser is refused");
+    expect(boxed_worst > 40.0f, "planted: light cut at white before the denoiser is refused");
 }
 
 // ---- A print pressed into the ground (W4d, surface_decal_core.hlsli): a box in the eye's space about a place of a level
@@ -633,7 +656,7 @@ void the_decals() {
 void the_sites_reach_hdr(const std::string& folder) {
     std::ifstream in(folder + "/../materials/native_material.hlsli", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const std::size_t at = text.find("NativeOut native_ps(NativeVaryings i) {");
+    const std::size_t at = text.find("NativeOut native_ps(NativeVaryings i NATIVE_PS_VIS) {");
     const std::size_t end = at == std::string::npos ? std::string::npos : text.find("\n}", at);
     expect(at != std::string::npos && end != std::string::npos, "native_material.hlsli has its native_ps");
     if (at == std::string::npos || end == std::string::npos) {
@@ -711,7 +734,16 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
     std::ifstream in(folder + "/../materials/fur.hlsl", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string original = code_of(text, "void fur_light(float3 eye");
-    const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
+    std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
+    // A shell held over the traced picture has a colour of its own, and only it (view_flags bit 4): that part out, the
+    // pixel stage is the code it shipped with.
+    const std::string shown = "native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color),a);";
+    const std::string held = "float4shown=float4(" + shown + "[branch]if((view_flags&16u)!=0u){shown=fur_over_traced(i,t0,t1,a);}returnshown;";
+    const std::size_t at = pixel.find(held);
+    expect(at != std::string::npos, "the fur over the traced picture takes its own colour only where it is held over it");
+    if (at != std::string::npos) {
+        pixel.replace(at, held.size(), "returnfloat4(" + shown);
+    }
     // 731 and 0x9f164769a8a01f4c since the ambient's AMBIENT_TERM(x), (x) everywhere, left the text (P-368): the same sums.
     expect(original.size() == 731u && fnv1a(original) == 0x9f164769a8a01f4cull, "the original look's fur channels are the code it shipped with");
     expect(pixel.size() == 506u && fnv1a(pixel) == 0x17effc87b3ad065full && pixel.find("native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color)") != std::string::npos,
@@ -781,7 +813,7 @@ void the_fur(const std::string& folder) {
         expect(text.find("pbr_gather(made, shares, around, rear,") != std::string::npos && text.find("pbr_gather(made, shares, around, around,") == std::string::npos &&
                    text.find("#define NEBULA_RT_SHARC 1") != std::string::npos &&
                    shade.find("if (rt_sharc_find(at, -n, seed, found))") != std::string::npos &&
-                   shade.find("return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);") != std::string::npos &&
+                   shade.find("return pbr_gather(s, look, light, rear, seen, seen, rear, lights);") != std::string::npos &&
                    shade.find("return pbr_gather(s, look, light, light, seen, seen, o, lights);") == std::string::npos,
                "thin sheets: the far side's light (rt_rear_light) behind and straight through, on the screen and at a hit");
     }
@@ -931,7 +963,8 @@ int main(int argc, char** argv) {
         expect(false, "surface_record_golden.txt has its records");
     }
     a_colour_past_white_keeps_its_hue();
-    flesh_is_warm_and_gives_no_light();
+    a_light_straight_over_is_a_number(golden);
+    light_wanders_in_flesh_and_none_is_made();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
     brown_hair_stays_brown(golden);
@@ -941,6 +974,7 @@ int main(int argc, char** argv) {
     a_picture_goes_through_light_unchanged();
     the_cooked_section(folder);
     the_exact_hit();
+    lava();
     the_decals();
     a_turned_lobe_keeps_both_widths();
     the_sites_reach_hdr(folder);

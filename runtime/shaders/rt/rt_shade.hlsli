@@ -12,12 +12,15 @@
 #ifndef NEBULA_RT_SHADE_HLSLI
 #define NEBULA_RT_SHADE_HLSLI
 
+#include "rt_bubble.hlsli"
 #include "rt_common.hlsli"
 #include "shade_core.hlsli"
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
+#include "rt_grid_draw.hlsli"
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
+#include "rt_thick_lava.hlsli"
 
 // The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
 struct RtShadeFrame {
@@ -128,7 +131,7 @@ float3 rt_start(float3 at, float3 ng, float3 dir) {
 // is the depth's place for the opaque layer and the lift over the guide's for the clear one.
 float3 rt_ray_origin(RtSurface s, float3 dir) {
     const bool lifted = dot(dir, s.normal) >= 0.0f || rt_second_layer();
-    return rt_start(lifted ? s.at + s.normal * s.lift : s.at, s.normal, dir);
+    return rt_start(lifted ? s.at + s.normal * lift_toward(s.lift, dot(dir, s.normal), s.away) : s.at, s.normal, dir);
 }
 
 // The near field's reach (COMPLETENESS 1): 1 % of the eye distance, 20 to 60 units. rt_near.hlsl sees 0..r at
@@ -501,7 +504,9 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
         const float longer = sqrt(max(max(a2, b2), 1e-12f));
         const float shorter = abs(a.x * b.y - a.y * b.x) / longer;
         const float ratio = clamp(longer / max(shorter, 1e-6f), 1.0f, float(taps));
-        const float level = max(log2(longer / ratio) + bias, 0.0f);
+        // g_fall.z: under an upscaler the picture is shown larger than traced, so the level is the shown pixel's (its
+        // makers' guides; the raster's programs take the same step, draw_walker.cpp).
+        const float level = max(log2(longer / ratio) + bias + g_fall.z, 0.0f);
         const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
         // A footprint within a texel is one read, however long it is.
         const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;
@@ -552,8 +557,9 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float4 mask = rt_map(m.maps.y, uv, steps, 0.0f, one, taps);
     const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f), taps);
     const float4 glow = rt_map(m.maps.w, uv, steps, 0.0f, one, taps);
-    const float3 clean = max(m.art.vertex_on_map, m.art.vertex_on_base) > 0.0f ? face.clean : one.rgb;
-    const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * clean;
+    // The corners' gains stand only where the record holds the paint they take out (pbr_pack.rs held_stops): paint in a
+    // map comes out of a surface that reads no vertex colour too.
+    const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;
     const float wetness = m.wet ? mask.g : 0.0f;
     p.alpha = art.a;
     p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
@@ -587,6 +593,104 @@ RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
     const float4 own_steps = steps;
     const float2 uv = rt_moved(at, face.uv, steps);
     return rt_paint_at(at, m, face, uv, steps, own_steps, kRtHitTaps);
+}
+
+// ---- Thick liquids (rt_thick.hlsli): swamp, goo, mud, lava.
+// The record's colour map as their relief's field: its light by its own wraps.
+struct RtThickField {
+    uint map;
+    bool alpha;  // lava's: the height the cook gave its picture, not the picture's light
+    float of(float4 texel) {
+        return alpha ? texel.a : dot(texel.rgb, kLuminance);
+    }
+    float2 size(uint level) {
+        uint width, height, count;
+        g_textures[NonUniformResourceIndex(pbr_texture_index(map))].GetDimensions(level, width, height, count);
+        return float2(max(width, 1u), max(height, 1u));
+    }
+    uint levels() {
+        uint width, height, count;
+        g_textures[NonUniformResourceIndex(pbr_texture_index(map))].GetDimensions(0u, width, height, count);
+        return max(count, 1u);
+    }
+    int wrapped(int at, int count, uint wrap) {
+        const int turn = wrap == 2u ? 2 * count : count;
+        const int in_ = ((at % turn) + turn) % turn;
+        return wrap == 0u ? clamp(at, 0, count - 1) : in_ < count ? in_ : 2 * count - 1 - in_;
+    }
+    float texel(int x, int y, uint level) {
+        const int2 across = int2(size(level));
+        const uint2 wraps = pbr_texture_wraps(map);
+        const int3 at = int3(wrapped(x, across.x, wraps.x), wrapped(y, across.y, wraps.y), int(level));
+        return of(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].Load(at));
+    }
+    float light(float2 uv, float lod) {
+        const float2 held = clamp(uv, 0.002f, 0.998f);
+        const float2 mirrored = 1.0f - abs(frac(uv * 0.5f) * 2.0f - 1.0f);
+        const uint2 wraps = pbr_texture_wraps(map);
+        const float2 at = select(wraps == 0u, held, select(wraps == 2u, mirrored, uv));
+        return of(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].SampleLevel(g_wrap, at, lod));
+    }
+};
+// The whole of a thick liquid's look for the hit being read (thick_look), as the surface pass has it: rt_apply.hlsl own_light.
+static bool g_thick_whole = false;
+// Which map that is: the colour's, or the one in the emission's place where the lines lie on another layer of the model
+// (materials.tsv thick=KIND:HOLLOW:RIDGE:PICTURE).
+uint rt_thick_map(RtMaterial m) {
+    return pbr_texture_index(m.maps.x) != kPbrNoTexture ? m.maps.x : m.maps.w;
+}
+bool rt_is_thick(RtMaterial m) {
+    return thick_kind(m.height) != kThickNone && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
+}
+bool rt_is_lava(RtMaterial m) {
+    return rt_is_thick(m) && thick_is_lava(m.height);
+}
+// How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
+// (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
+// The normal comes back in the eye's space.
+ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 place, float3 view, float width, bool whole) {
+    // The coordinate's gradient over the face, dual to its two ways along it, then as the draw moves the coordinate.
+    const float g00 = dot(face.along_u, face.along_u), g01 = dot(face.along_u, face.along_v), g11 = dot(face.along_v, face.along_v);
+    const float gram = g00 * g11 - g01 * g01;
+    const float over = gram > 1e-24f * max(g00 * g11, 1e-30f) ? 1.0f / max(gram, 1e-38f) : 0.0f;
+    const float3 up_u = rt_world_dir((face.along_u * g11 - face.along_v * g01) * over);
+    const float3 up_v = rt_world_dir((face.along_v * g00 - face.along_u * g01) * over);
+    float4 xy = float4(up_u.x, up_v.x, up_u.y, up_v.y), z = float4(up_u.z, up_v.z, 0.0f, 0.0f);
+    rt_moved(at, face.uv, xy);
+    rt_moved(at, face.uv, z);
+    ThickPlace p;
+    p.word = m.height;
+    p.uv = uv;
+    p.steps = steps;
+    p.over_u = float3(xy.x, xy.z, z.x);
+    p.over_v = float3(xy.y, xy.w, z.y);
+    p.place = rt_wave_world(place);
+    p.facet = rt_world_dir(face.ng);
+    p.smooth_ = rt_world_dir(face.ns);
+    p.view = rt_world_dir(view);
+    p.sun = rt_world_dir(rt_sun_about(face.ns));
+    p.width = width;
+    p.seconds = g_stage.z;
+    RtThickField field;
+    field.map = rt_thick_map(m);
+    field.alpha = thick_is_lava(m.height);
+    ThickLook l = thick_seen(field, p, whole);
+    l.normal = rt_eye_dir(l.normal);
+    return l;
+}
+// Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
+void rt_paint_lava(RtMaterial m, ThickLook l, inout RtPaint p) {
+    const LavaLook s = lava_look(l, m.s.emission, p.emission);
+    p.colour = s.colour;
+    p.emission = s.emission;
+    p.rough = s.rough;
+    p.metal = 0.0f;
+    p.alpha = 1.0f;
+}
+// A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
+float rt_rough_with(float rough, float slope_lost) {
+    const float own = rough * rough;
+    return sqrt(sqrt(saturate(own * own + slope_lost)));
 }
 
 // ---- What a hit knows.
@@ -706,7 +810,26 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     } else if (w0.z < kMeshNone) {
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, m.grey, h);
         h.bend = any(m.s.scatter > 0.0f) ? h.bend : kRtFlat;
-        const RtPaint p = rt_paint(at, m, f, rt_footprint(f, direction, rt_cone_width(origin, far_, cone)));
+        float4 steps = rt_footprint(f, direction, rt_cone_width(origin, far_, cone));
+        RtPaint p;
+        [branch] if (rt_is_thick(m)) {
+            const float4 own_steps = steps;
+            const float2 uv = rt_moved(at, f.uv, steps);
+            const ThickLook thick = rt_thick_seen(at, m, f, uv, steps, h.at, h.view, rt_cone_width(origin, far_, cone), g_thick_whole);
+            RtFace raised = f;
+            raised.ns = thick.normal;
+            p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
+            if (rt_is_lava(m)) {
+                rt_paint_lava(m, thick, p);
+                h.glow_body = true;  // its crust takes light, its melt gives it
+            } else {
+                const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
+                p.colour = own.colour;
+                p.rough = rt_rough_with(own.rough, thick.slope_lost);
+            }
+        } else {
+            p = rt_paint(at, m, f, steps);
+        }
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
         h.base = rt_enc(p.colour);
@@ -771,9 +894,9 @@ float3 rt_sky_patch(float3 sky) {
 float3 rt_sky_lighting(float3 sky) {
     const float3 patch = rt_sky_patch(sky);
     float3 lit = lerp(patch, rt_lum(patch).xxx, saturate(g_sky_up.w));
-    if (g_sun_light.w > 0.0f) {  // a day's sun carries the light (core::kRtSunToSky): less sky, never green or warm
+    if (g_sun_light.w >= 1.0f) {  // by day (core::rt_day_word): never green or warm, no more than the sun lays
         lit.b = max(lit.b, max(lit.r, lit.g));
-        lit *= 1.0f - saturate(g_sun_light.w);
+        lit *= 1.0f - saturate(g_sun_light.w - 1.0f);
     }
     return lit;
 }
@@ -895,7 +1018,7 @@ float3 rt_off(float3 at, float3 ng) {
 void rt_hit_sun_way(RtHit h, out float3 from, out uint self) {
     const float3 sun = rt_sun_about(h.ns);
     const bool front = dot(h.ng, sun) >= 0.0f;
-    from = rt_start(front ? h.at + h.ng * h.lift : h.at, h.ng, sun);
+    from = rt_start(front ? h.at + h.ng * lift_toward(h.lift, dot(h.ng, sun), length(h.at)) : h.at, h.ng, sun);
     self = h.through > 0.0f ? h.slot : 0xFFFFFFFFu;
 }
 // What the blended things let through of a sun ray from `from` that the solid ones let through by `v`, at High as the
@@ -939,8 +1062,9 @@ float rt_hit_facing(RtHit h) {
 // ---- The world light grid: for hits off the screen, the lights whose reach touches the hit's cell.
 // kGridDrawn of the cell's lights by resampled importance sampling, by what each lays at the point (its light, its distance, the
 // face's turn: rt_emitter_light), one kept; one shadow ray to it when `shadowed`. Each of them from its own stretch of the cell's
-// list, so a cell of no more lights than that has every one looked at once: with two drawn anywhere in it, a lamp mirrored off
-// the screen was found on some frames and not on others. Lights outside the grid (over 60 m away) are not seen by bounce rays.
+// list (rt_grid_draw.hlsli: the strongest first), so a cell of no more lights than that has every one looked at once: with two drawn
+// anywhere in it, a lamp mirrored off the screen was found on some frames and not on others. Lights outside the grid (over 60 m away)
+// are not seen by bounce rays.
 static const uint kGridDrawn = 8u;
 // For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
 static const uint kGridDrawnBounce = 4u;
@@ -968,13 +1092,13 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint kept_slot = 0u;
     const uint drawn = min(run.y, most);
-    const float stretch = float(run.y) / float(drawn);  // of the list, each draw's
     [loop] for (uint k = 0u; k < drawn; ++k) {
-        const float along = run.y > drawn ? rt_random(seed) : 0.5f;
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint((float(k) + along) * stretch), run.y - 1u)) * 4u);
+        const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
+        const uint nth = stretch > 1u ? min(uint(rt_random(seed) * float(stretch)), stretch - 1u) : 0u;
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u);
         float4 place;
         uint slot;
-        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
+        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u) * stretch);
         light *= rt_lamp_water(place.xyz - at);
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
@@ -991,7 +1115,7 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     if (!(kept_target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float3 estimate = kept * (sum * stretch / kept_target);
+    float3 estimate = kept * (sum / kept_target);
     if (shadowed) {
         const float3 from = rt_off(at, n);
         float reach;
@@ -1390,25 +1514,36 @@ bool rt_has_rear(PbrLook look) {
 // No ray is traced for what it mirrors: the lamps, and the sky along its mirror's way as far as the hit is open to it. A
 // ray that lights something takes `o` there, the mean over its half of the world. Given: a ray went along its mirror's way and `o`
 // is what it brought, taken as it is: what it met stands in front of the sky, and the lamps it met are in it (kRtShadeMirrorGiven).
+// To a ray that lights something the sun in a hit's mirror is a light from every side too, as the lamps are there and as the radiance cache takes it
+// (rt_sharc.hlsl sharc_vertex). By its highlight a chrome pipe or a brass ring gave one ray in thousands a light a hundred times the wall's; the
+// reservoirs kept that ray and handed it on as if its light went every way alike (Ouyang et al. 2021 take what a ray meets for matt): a white or yellow
+// speck stood on the dark wall beside for as long as it was kept, under both denoisers. As much light in all, none of it in one place.
+// A ray of a wide lobe (brushed metal, lacquer: rt_reflect.hlsl) sees the highlight drawn out over what that lobe spans, `s_rt_lobe_wide` radians (path
+// space regularization: Kaplanyan and Dachsbacher 2013): one ray in hundreds met it whole, and a soft yellow dot stood on the metal.
+static float s_rt_lobe_wide = 0.0f;
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
     const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
-    const PbrSurface lit = pbr_lit_by(s, rt_sun_spread());
+    const PbrSurface lit = pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide);
     const PbrLook wide = pbr_look_lit(lit, look);
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
-    const float3 lights = pbr_light_body(lit, look, l) * pbr_flesh_light(square, s.scatter) +
-                          (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
+    float3 lights = pbr_light_body(lit, look, l) * square;
+    [branch] if (lighting && (options & kRtShadeLampsShown) == 0u) {
+        lights += pbr_mirrors(look) * square * (max(l.z, 0.0f) / kPbrPi);
+    } else {
+        lights += (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
+    }
     const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
-    const float3 light = pbr_flesh_light(d + o, s.scatter);
+    const float3 light = d + o;
     float3 rear = o;
     [branch] if (rt_has_rear(look)) {
         uint rear_seed = rt_hash(asuint(h.at.x) ^ rt_hash(asuint(h.at.y) ^ rt_hash(asuint(h.at.z))));
         rear = rt_rear_light(h.at, h.ns, o, rear_seed);
     }
-    return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);
+    return pbr_gather(s, look, light, rear, seen, seen, rear, lights);
 }
 
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
@@ -1906,23 +2041,6 @@ float3 rt_mirror_seen(float3 from, float3 dir, float cone, uint options, inout u
 // water (g_more.z bit 12) or where the body is air (an index under kRtAirMost: an air bubble, only ever met in water),
 // air's else. Under 1 (air in water) light from outside turns back whole past the critical angle (asin of it, 48.6
 // degrees for an air bubble): its rim a bright mirror, its middle clear.
-static const float kRtWaterIor = 1.333f, kRtAirMost = 1.05f;
 float rt_ior_seen(float ior) {
-    return (g_more.z & 4096u) != 0u || ior < kRtAirMost ? ior / kRtWaterIor : ior;
-}
-
-// Fresnel's share reflected at a face of relative index `eta` met at cosine `c` (Schlick's, at the wider of the two
-// angles): 1 past the critical angle where eta is under 1.
-float rt_fresnel_seen(float eta, float c) {
-    c = saturate(c);
-    if (eta < 1.0f) {
-        const float s2 = (1.0f - c * c) / (eta * eta);
-        if (s2 >= 1.0f) {
-            return 1.0f;
-        }
-        c = sqrt(1.0f - s2);
-    }
-    const float r = (eta - 1.0f) / (eta + 1.0f);
-    const float g = 1.0f - c;
-    return r * r + (1.0f - r * r) * g * g * g * g * g;
+    return (g_more.z & 4096u) != 0u || ior < kRtAirMost ? rt_ior_in_water(ior) : ior;
 }

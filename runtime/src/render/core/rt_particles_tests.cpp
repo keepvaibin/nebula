@@ -4,11 +4,19 @@
 // rt_mirror_sprites.hlsli reads it.
 #include "render/core/rt_particles.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 
 using namespace galaxy::render::core;
+
+// The bubble's optics, the shaders' own text (runtime/shaders/rt/rt_bubble.hlsli), run here.
+namespace shader_text {
+using std::sqrt;
+inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
+#include "../../../shaders/rt/rt_bubble.hlsli"
+}  // namespace shader_text
 
 namespace {
 
@@ -88,7 +96,40 @@ void its_light_packed() {
 
 }  // namespace
 
+// Row 710: the scene walk's rule for a draw of the frame's own vertices left out every instanced draw, the bubble
+// effects' with it, before the code that makes their particles spheres. Planted: the bubbles not let through.
+void an_effects_bubbles_reach_the_tracer() {
+    constexpr std::uint32_t kShapeRows = sizeof(NebulaParticleShape) / 16u;
+    const bool bubbles = rt_item_bubbles(NEBULA_ITEM_INSTANCES, kShapeRows, true);
+    expect(bubbles && !rt_item_unplaced(NEBULA_ITEM_INSTANCES, false, bubbles), "a bubble effect's particles are not left out");
+    expect(!rt_item_bubbles(NEBULA_ITEM_INSTANCES, kShapeRows, false) && rt_item_unplaced(NEBULA_ITEM_INSTANCES, false, false),
+           "another effect's particles stay the game's sprites");
+    expect(!rt_item_bubbles(NEBULA_ITEM_RING, kShapeRows, true) && !rt_item_bubbles(NEBULA_ITEM_INSTANCES, kShapeRows + 1u, true),
+           "instances of particle shapes alone are an effect's bubbles");
+    expect(rt_item_unplaced(NEBULA_ITEM_RING, false, false) && !rt_item_unplaced(NEBULA_ITEM_BAND, true, false) &&
+               !rt_item_unplaced(0u, false, false),
+           "the frame's own vertices stay out but a known band; a registered mesh goes in");
+    // A bubble behind a water surface is not seen through it: over a sea looked at from above the sprites stay.
+    expect(rt_bubbles_traced(true, true) && rt_bubbles_traced(true, false) && rt_bubbles_traced(false, false) && !rt_bubbles_traced(false, true),
+           "spheres with the camera in the water or on a stage with none, sprites above a sea");
+}
+
+// Under water a bubble is a ball of air in water. The eye's ray that meets it at `b` of its radius from its middle meets
+// its face with sin = b: past 1 / 1.333 = 0.750 (48.6 degrees) nothing gets through (Snell's law), and head-on it mirrors
+// ((n - 1) / (n + 1))^2 = 2 %. Planted: water's index under water (the faint bubbles), and air's taken as 1.01.
+void a_bubble_under_water_is_a_ball_of_air() {
+    const auto index_of = [](std::uint32_t word) { return 1.0f + static_cast<float>(word >> 12u & 255u) / 100.0f; };
+    expect(rt_bubble_index(false) == 33u << 12u, "met from air a bubble is a film of water's index");
+    const float eta = shader_text::rt_ior_in_water(index_of(rt_bubble_index(true)));
+    expect(near(eta, 1.0f / 1.333f, 1.0e-5f), "with the eye under water it is air in water: 1 / 1.333");
+    const auto mirrored = [&](float b) { return shader_text::rt_fresnel_seen(eta, std::sqrt(1.0f - b * b)); };
+    expect(mirrored(0.755f) == 1.0f && mirrored(0.99f) == 1.0f && mirrored(0.745f) < 1.0f, "a whole mirror from 0.750 of its radius out");
+    expect(near(mirrored(0.0f), 0.0204f), "its middle mirrors 2 %");
+}
+
 int main() {
+    an_effects_bubbles_reach_the_tracer();
+    a_bubble_under_water_is_a_ball_of_air();
     a_particle_between_its_game_frames();
     its_light_packed();
     if (failures == 0) {

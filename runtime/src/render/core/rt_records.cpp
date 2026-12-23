@@ -3,6 +3,7 @@
 #include "render/core/rt_records.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -263,11 +264,10 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         out.glow[c] = add * hue[c] * gain;
         out.sky[c] = drawn[c] * out.drawn + out.glow[c];
     }
-    // By day the sun carries most of the light on level ground (a clear day's sky gives a fifth of it). A painted sky lit as
-    // brightly as it is drawn gave nearly as much as the sun: shadows washed out, and a yellow sun with a cyan sky made
-    // cream sand mint. Where a sun (never a moon or a lava sun) stands over a sky that is drawn lit (never the black of
-    // space, whose shade keeps its least to stay readable), what a body takes of the lighting sky is a kRtSunToSky-th of
-    // what that sun lays on level ground, its shade never green or warm. Mirrors and the eye keep the picture as drawn.
+    // By day what lies in the shade has the light of the sky it is seen under, as brightly as that is drawn, and never more
+    // than the sun lays on level ground (kRtSunToSky), so shadows read. A yellow sun with a cyan sky made cream sand mint:
+    // where a sun (never a moon or a lava sun) stands over a sky that is drawn lit (never the black of space, whose shade
+    // keeps its least to stay readable), the shade is never green or warm. Mirrors and the eye keep the picture as drawn.
     if (record != nullptr && lit && !record->room &&
         (record->key.kind == pbr::CelestialKind::Sun || record->key.kind == pbr::CelestialKind::AuthoredSkySun)) {
         const auto ramp = [](float from, float to, float x) {
@@ -277,7 +277,8 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         const float face = kLuma[0] * out.sun[0] + kLuma[1] * out.sun[1] + kLuma[2] * out.sun[2];
         const float takes = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * out.sky[2];
         // Never under the open stage's own floor: a shaded hedge yard stays readable by day as by night.
-        const float most = std::max({kRtFullSun * face / kRtSunToSky, record->lighting / white, kRtOpenShare});
+        const float least_day = std::max(record->lighting / white, kRtOpenShare);
+        const float most = std::max(kRtFullSun * face / kRtSunToSky, least_day);
         const float day = ramp(0.65f, 0.85f, face) * ramp(0.04f, 0.065f, gives);  // above the clouds is 0.066, space 0.04
         // A day's sun is warm or neutral: a snow stage's bluish one comes to neutral, its blue left to the shade.
         if (out.sun[2] > out.sun[0]) {
@@ -285,8 +286,9 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
                 c += (face - c) * day;
             }
         }
-        if (day > 0.0f && takes > most) {
-            out.taken = (1.0f - most / takes) * day;
+        if (day > 0.0f && takes > least_day) {
+            out.day = true;
+            out.taken = std::max(1.0f - most / takes, 0.0f) * day;
             const float blue = out.sky[2] + (std::max({out.sky[0], out.sky[1], out.sky[2]}) - out.sky[2]) * day;
             const float raised = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * blue;
             out.sky[2] = blue;
@@ -355,7 +357,17 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
             *gain[c] = std::clamp(*gain[c] * times, -kMostTimes, kMostTimes);
             *base[c] = std::clamp(*base[c] * times, -kMostTimes, kMostTimes);
         } else if (!own_metal) {
-            *base[c] = std::clamp(*base[c] + live[c] - cooked[c], -kMostTimes, kMostTimes);
+            *base[c] = std::clamp(*base[c] + std::max(live[c], 0.0f) - std::max(cooked[c], 0.0f), -kMostTimes, kMostTimes);
+        }
+    }
+    // A metal of its own colour says nothing by a dark program: where the game lights that up in a hue (a bomb about to
+    // burst), the metal takes the hue; a grey leaves it as it is.
+    const float lit = std::max({live[0], live[1], live[2]});
+    if (own_metal && std::max({cooked[0], cooked[1], cooked[2]}) < kDark && lit >= kDark) {
+        for (int c = 0; c < 3; ++c) {
+            const float share = std::max(live[c], 0.0f) / lit;
+            *gain[c] *= share;
+            *base[c] *= share;
         }
     }
     // A light that follows the animated colour and is not already times the art's.
@@ -379,12 +391,63 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     if (words == nullptr || count < kRtProgramHeadWords || !rt_program_head(words, live, head)) {
         return cooked_record;  // the file's own values, as most draws give them
     }
+    const pbr::SurfaceNumbers cooked = pbr::unpack_surface(cooked_record);
     float was[4], is[4];  // at a mid grey of the map
-    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was) || !rt_program_evaluate(words, count, env, 0.0f, live, is)) {
+    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was)) {
         return cooked_record;
     }
-    const pbr::SurfaceNumbers cooked = pbr::unpack_surface(cooked_record);
+    // A paint whose painted reflection leads from its dark end to its colour (a warp pipe's near black to its green) was
+    // cooked at the reflection's own level, about a half, and not at the dark end (art_split.rs at_level).
+    // One whose stages take a half off for what its reflections add was cooked with them at their level, about a quarter.
+    float seen = 0.0f;
+    if (cooked.metalness <= 0.0f && rt_program_sunk(words, count, env)) {
+        seen = 0.25f;
+        if (!rt_program_evaluate(words, count, env, seen, nullptr, was)) {
+            return cooked_record;
+        }
+    } else if (cooked.metalness <= 0.0f && rt_program_ramp(words, count, env)) {
+        constexpr float kRampDark = 0.5f;
+        float half[4];
+        if (rt_program_evaluate(words, count, env, 0.5f, nullptr, half) &&
+            std::max(was[0], 0.0f) + std::max(was[1], 0.0f) + std::max(was[2], 0.0f) <
+                kRampDark * (std::max(half[0], 0.0f) + std::max(half[1], 0.0f) + std::max(half[2], 0.0f))) {
+            seen = 0.5f;
+            std::copy(half, half + 4, was);
+        }
+    }
+    if (!rt_program_evaluate(words, count, env, seen, live, is)) {
+        return cooked_record;
+    }
     const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
+    // A surface of one plain colour was cooked without what its maps add (Rainbow Mario: his red register, under two grey
+    // maps). At their mid grey the program shows another colour, and a hue the game turns it to was lost in the shares: his
+    // green body stayed the file's red at half. Where the record is the program with its maps black, it is measured there:
+    // also where the maps only make his red brighter, which a share cannot tell, and his new green came out half as bright again.
+    if (!textured && cooked.metalness <= 0.0f) {
+        const float held[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
+        const auto apart = [&held](const float (&colour)[4]) {  // the record's farthest channel from the best share of `colour`
+            float along = 0.0f, whole = 0.0f, most = 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                along += held[c] * colour[c];
+                whole += colour[c] * colour[c];
+            }
+            const float share = whole > 1e-6f ? std::max(along / whole, 0.0f) : 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                most = std::max(most, std::fabs(held[c] - share * colour[c]));
+            }
+            return most;
+        };
+        const auto is_held = [&held](const float (&colour)[4]) {  // the very colour, not a share of it
+            constexpr float kSame = 3.0f / 255.0f;
+            return std::fabs(held[0] - colour[0]) <= kSame && std::fabs(held[1] - colour[1]) <= kSame && std::fabs(held[2] - colour[2]) <= kSame;
+        };
+        float bare[4], bare_live[4];
+        if (!is_held(was) && rt_program_evaluate(words, count, env, 0.0f, nullptr, bare, 0.0f) &&
+            rt_program_evaluate(words, count, env, 0.0f, live, bare_live, 0.0f) &&
+            (is_held(bare) || (apart(was) > kBlend && apart(bare) <= kBlend))) {
+            return rt_record_live(cooked_record, bare, bare_live);
+        }
+    }
     const bool based = cooked.base.x != 0.0f || cooked.base.y != 0.0f || cooked.base.z != 0.0f;
     // The vertex colour on the gain alone or the base alone: the program, run with one grey for it, cannot say which part
     // of its colour that was. On both (the Toads' caps) it is one share of the whole, which the lift below holds.
@@ -392,8 +455,8 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
         return rt_record_live(cooked_record, was, is);
     }
     float was_white[4], is_white[4];
-    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was_white, 1.0f) ||
-        !rt_program_evaluate(words, count, env, 0.0f, live, is_white, 1.0f)) {
+    if (!rt_program_evaluate(words, count, env, seen, nullptr, was_white, 1.0f) ||
+        !rt_program_evaluate(words, count, env, seen, live, is_white, 1.0f)) {
         return cooked_record;
     }
     float from[3], to[3];  // each channel's file and live colour, at whichever of the two the file shows more of it
@@ -405,7 +468,7 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     // The program's colour with its map the grey of step `n`, as the screen holds it, in the art's encoding.
     const auto colour_at = [&](std::uint32_t n, const std::uint32_t* block, float out[3]) {
         float c[4] = {};
-        rt_program_evaluate(words, count, env, 0.0f, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
+        rt_program_evaluate(words, count, env, seen, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
         for (int k = 0; k < 3; ++k) {
             out[k] = std::clamp(c[k], 0.0f, 1.0f);
         }
@@ -504,6 +567,71 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
         return look;
     }
     return (look & 0xFFFFu) | (record.words[3] & 0xFFFFu) << 16u;  // roughness, then metal: the same order in both
+}
+
+namespace {
+
+// A gem (glass of index 1 + `least_index` / 100 up, item word 15) all of whose colour is its record's gain: that gain, where
+// it has a hue.
+std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t index, std::uint32_t least_index, const pbr::SurfaceNumbers& s,
+                                             const pbr::SurfaceRecord& record) {
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < least_index) {
+        return std::nullopt;
+    }
+    if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
+        return std::nullopt;  // its colour is in its map or its vertices: the pixel's own paint gives it
+    }
+    const std::array<float, 3> gain = {std::max(s.gain.x, 0.0f), std::max(s.gain.y, 0.0f), std::max(s.gain.z, 0.0f)};
+    const float high = std::max({gain[0], gain[1], gain[2]}), low = std::min({gain[0], gain[1], gain[2]});
+    if (high < 0.05f || high - low < 0.05f * high) {
+        return std::nullopt;  // no hue of its own: a clear or white gem
+    }
+    return gain;
+}
+
+}  // namespace
+
+bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept {
+    pbr::SurfaceNumbers s = pbr::unpack_surface(record);
+    // 1.55: the gem substance (substances.tsv), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 55u || s.transport == pbr::Transport::Opaque) {
+        return false;
+    }
+    // Its colour in its map or its vertices (the Observatory's door jewels): the stone shows that art. Else the gain's hue.
+    const bool in_art = (record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base;
+    if (!in_art && !gem_gain(look, index, 55u, s, record)) {
+        return false;
+    }
+    constexpr float kGlint = 40.0f;  // cd/m2, times the stone's colour: the game's Star Bits sparkle
+    s.transport = pbr::Transport::Opaque;
+    s.through = {0.0f, 0.0f, 0.0f};
+    s.depth = 0.0f;
+    s.roughness = 0.08f;
+    s.metalness = 0.0f;
+    s.emission = {kGlint, kGlint, kGlint};
+    record = pbr::pack_surface(s);
+    return true;
+}
+
+std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept {
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 70u) {
+        return colour;
+    }
+    const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
+    const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
+    if (most - least > 8u || most < 16u || least >= 0xF0u) {
+        return colour;  // a row with a colour of its own, or a black or white one (the clear layer takes the pixel's paint)
+    }
+    const std::optional<std::array<float, 3>> gain = gem_gain(look, index, 70u, pbr::unpack_surface(record), record);
+    if (!gain) {
+        return colour;
+    }
+    const float high = std::max({(*gain)[0], (*gain)[1], (*gain)[2]});
+    std::uint32_t worn = colour & 0xFF000000u;
+    for (std::uint32_t c = 0u; c < 3u; ++c) {
+        worn |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*gain)[c] / high, 1.0f))) << (8u * c);
+    }
+    return worn;
 }
 
 std::uint32_t RtRecordList::add(const pbr::SurfaceRecord& record) {

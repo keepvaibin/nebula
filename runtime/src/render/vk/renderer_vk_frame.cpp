@@ -1962,9 +1962,13 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
         return;
     }
     vk::Context& context = vk::Context::get();
-    if (!fg_hudless_display_ || fg_hudless_display_->width != dest.width || fg_hudless_display_->height != dest.height) {
+    // In the shown picture's format: with HDR output it is float, and a 10-bit copy would cut its light past white.
+    const bool wide = dest.texture->format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    const VkFormat format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat;
+    if (!fg_hudless_display_ || fg_hudless_display_->width != dest.width || fg_hudless_display_->height != dest.height ||
+        fg_hudless_display_->format != format) {
         retire(std::move(fg_hudless_display_));  // frames in flight may still read it
-        fg_hudless_display_ = context.create_texture(dest.width, dest.height, 1u, vk::kSceneColorFormat,
+        fg_hudless_display_ = context.create_texture(dest.width, dest.height, 1u, format,
                                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, true,
                                                      "frame generation display picture");
         if (!fg_hudless_display_) {
@@ -1974,7 +1978,7 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
     end_scene_pass();
     const VkCommandBuffer commands = commands_;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = color_pass_;
+    begin.renderPass = wide ? color_pass_wide_ : color_pass_;
     begin.framebuffer = framebuffer_for(*fg_hudless_display_);
     begin.renderArea = {{0, 0}, {dest.width, dest.height}};
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -1982,8 +1986,10 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
     const VkRect2D scissor{{0, 0}, {dest.width, dest.height}};
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
-    const bool display_filter = sampling.step_x == 1.0f && sampling.step_y == 1.0f && display_filter_pipeline_ != VK_NULL_HANDLE;
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, display_filter ? display_filter_pipeline_ : conversion_pipeline_);
+    const VkPipeline filter = wide ? display_filter_pipeline_wide_ : display_filter_pipeline_;
+    const bool display_filter = sampling.step_x == 1.0f && sampling.step_y == 1.0f && filter != VK_NULL_HANDLE;
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      display_filter ? filter : wide ? conversion_pipeline_wide_ : conversion_pipeline_);
     const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
     write_conversion_input(source, fg_hudless_scene_color_->view);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);
@@ -2038,9 +2044,13 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
         vk::streamline_vk::tag_hudless(commands, nullptr);
         return;
     }
+    // Behind the generator's reads of the picture before.
+    vkCmdPipelineBarrier(commands,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = hudless_pass_;
-    begin.framebuffer = framebuffer_for(*fg_hudless_target_);
+    begin.framebuffer = framebuffer_for(*fg_hudless_target_, hudless_pass_);
     begin.renderArea = {{0, 0}, {width, height}};
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
     VkClearValue clear{};
@@ -2057,6 +2067,13 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
     shown.ten_bit = swapchain_.ten_bit;
     post_.finish_present(commands, step, area, allocate, shown);
     vkCmdEndRenderPass(commands);
+    VkMemoryBarrier written{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    written.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    // From all commands: the pass's final layout change ends at its implicit dependency's BOTTOM_OF_PIPE.
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                         &written, 0, nullptr, 0, nullptr);
     fg_hudless_target_->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     reset_draw_bindings();
     vk::TemporalImage picture{fg_hudless_target_->image, fg_hudless_target_->view, VK_IMAGE_ASPECT_COLOR_BIT, swapchain_.format, width, height, kUsage};
@@ -3553,7 +3570,9 @@ VkDescriptorSet RendererVk::constants_set(const VkBuffer* buffers, gpu::Address 
     return set;
 }
 
-VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture) {
+// `pass`: the pass the texture is written in where its format does not say (frame generation's HUD-less target, whose 10-bit
+// format is also the scene's copies').
+VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture, VkRenderPass pass) {
     if (texture.framebuffer == VK_NULL_HANDLE) {
         VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         // A target in the swap chain's format other than RGBA8 (frame generation's HUD-less) takes the HUD-less pass.
@@ -3564,6 +3583,9 @@ VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture) {
                                     hudless_pass_ != VK_NULL_HANDLE
                               ? hudless_pass_
                               : rgba8_pass_;
+        if (pass != VK_NULL_HANDLE) {
+            info.renderPass = pass;
+        }
         info.attachmentCount = 1;
         info.pAttachments = &texture.target_view;
         info.width = texture.width;

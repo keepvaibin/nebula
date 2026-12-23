@@ -1127,6 +1127,7 @@ private:
     DisplayTexture fg_hudless_display_{};
     Microsoft::WRL::ComPtr<ID3D12Resource> fg_hudless_target_;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> fg_hudless_target_rtv_heap_;
+    bool fg_hudless_common_ = false;             // fg_hudless_target_ is in the common layout (handed to the SDKs)
     bool fg_hudless_scene_ = false;              // this frame's scene was taken
     bool fg_hudless_taken_ = false;              // a picture's HUD-less copy is waiting
     std::uint32_t fg_hudless_slot_ = 0u;         // the picture it went with
@@ -1364,6 +1365,7 @@ private:
 
 
     std::string next_backbuffer_capture_path_;
+    std::string generated_capture_path_;  // of the frame AMD makes at the coming present, where a test asked a picture
     // The pictures copied out (the presented picture and the display picture), each its own readback buffer; a display
     // picture's texture is held until its copy is done.
     struct CaptureReadback {

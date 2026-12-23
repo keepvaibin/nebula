@@ -64,6 +64,19 @@ void write_shaders(const std::filesystem::path& file, const std::vector<Program>
     std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
+// A shaders file of one program that is `text`, of the text's own length.
+void write_text_shader(const std::filesystem::path& file, std::uint64_t id, const std::string& text) {
+    write_shaders(file, {{id, 0u, true, 0u}});
+    std::fstream out(file, std::ios::binary | std::ios::in | std::ios::out);
+    const std::uint64_t length = text.size();
+    out.seekp(56 + 24);
+    out.write(reinterpret_cast<const char*>(&length), 8);
+    out.seekp(56 + 32);
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+    std::filesystem::resize_file(file, 56u + 32u + text.size());
+}
+
 std::uint32_t word_of(std::uint64_t id, bool pixel) {
     const galaxy::render::ProgramBytes bytes = galaxy::render::mod_program_bytes(id, 0u, pixel);
     if (bytes.data == nullptr || bytes.size < 4u) return 0u;
@@ -107,6 +120,19 @@ int main() {
     reader.join();
     expect(wrong.load() == 0, "a program already there keeps its bytes through every load, on the reading thread");
     expect(word_of(100u, true) == 0x30000000u && word_of(299u, true) == 0x30000000u + 199u, "every reload's programs stay");
+
+    // A program of any length in bytes: Metal's are source text, taken whole on Apple; SPIR-V and DXIL are words.
+    const std::string source = "fragment float4 main0() { return 1; }\n";  // 38 bytes, no multiple of four
+    write_text_shader(folder / "text.shaders", 900u, source);
+    const ModShadersResult text = load_mod_shaders(folder / "text.shaders");
+#if defined(__APPLE__)
+    expect(source.size() % 4u != 0u && text == ModShadersResult::Loaded, "a text program of any length loads");
+    const ProgramBytes held = mod_program_bytes(900u, 0u, true);
+    expect(held.size == source.size() && std::memcmp(held.data, source.data(), source.size()) == 0, "with every byte of it");
+#else
+    expect(source.size() % 4u != 0u && text == ModShadersResult::Unreadable, "a binary program that is not whole words is refused");
+    expect(mod_program_bytes(900u, 0u, true).data == nullptr, "and nothing of its file is used");
+#endif
 
     // The cook's flags: loaded alike, the first of a program staying.
     {

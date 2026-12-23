@@ -469,6 +469,12 @@ impl Art<'_> {
 
     /// `show`, and its colour before the last clamp.
     pub fn shown(&self, shape: usize, at: &At, neutral: bool) -> ([f64; 4], [f64; 3]) {
+        self.shown_with(shape, at, neutral, None)
+    }
+
+    /// `shown` with one texture's texels changed (a map with its painted light taken out): `swap` is its number in the
+    /// model and the texels in its place.
+    pub fn shown_with(&self, shape: usize, at: &At, neutral: bool, swap: Option<(u32, &Picture)>) -> ([f64; 4], [f64; 3]) {
         let mesh = &self.laid.meshes[shape];
         let mut vertex = [[0.0; 4]; 2];
         for (&v, s) in at.corner.iter().zip(at.share) {
@@ -481,22 +487,38 @@ impl Art<'_> {
         }
         let maps = |f: Fetch| -> [f64; 4] {
             match self.laid.picture(self.m, f.map) {
+                Some((p, _)) if super::art_split::is_light_by_the_place(self.m, f.map, f.coord) => [0.0, 0.0, 0.0, p.mean[3]],
                 Some((p, _)) if neutral => {
                     let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
                     [grey, grey, grey, p.mean[3]]
                 }
-                Some((p, wrap)) => p.at(self.coordinate(shape, f.coord, at), wrap),
+                Some((p, wrap)) => {
+                    let p = swap.filter(|s| self.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(p, |s| s.1);
+                    p.at(self.coordinate(shape, f.coord, at), wrap)
+                }
                 None => [1.0; 4],
             }
         };
+        self.sample(&maps, vertex)
+    }
+
+    /// The art with each map read as `maps` gives it and `vertex` for the two vertex colours: `shown`'s two colours.
+    pub fn sample(&self, maps: &dyn Fn(Fetch) -> [f64; 4], vertex: [[f64; 4]; 2]) -> ([f64; 4], [f64; 3]) {
         let ramp = |map: u8| -> [f64; 4] {
             self.laid.picture(self.m, map).map_or([1.0; 4], |(p, _)| {
                 let top = p.texels.iter().max_by_key(|t| u32::from(t[0]) + u32::from(t[1]) + u32::from(t[2])).copied().unwrap_or([255; 4]);
                 top.map(|v| f64::from(v) / 255.0)
             })
         };
-        let inputs = ArtAt { m: self.m, maps: &maps, ramp: &ramp, vertex };
-        (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)))
+        let inputs = ArtAt { m: self.m, maps, ramp: &ramp, vertex };
+        let taken = self.split.taken(&inputs);
+        let (mut held, mut open) = (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)));
+        for c in 0..3 {
+            if taken[c] != 0.0 {
+                (held[c], open[c]) = ((held[c] + taken[c]).max(0.0), (open[c] + taken[c]).max(0.0));
+            }
+        }
+        (held, open)
     }
 
     /// Points spread evenly over the material's area, `count` in all, the same on every run: (shape, point), and the
@@ -609,6 +631,19 @@ fn linear3(c: [f64; 3], over: f64) -> [f64; 3] {
     c.map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)))
 }
 
+/// What the last `clean_model` on this thread gave each material: its cleaned map's texels (by texture number), its
+/// level and how far past white it goes. The finished pictures (pbr_pack.rs Gathered::model) are made from them right
+/// after the surfaces are, without cleaning every map a second time.
+pub type Kept = Vec<(Option<(u32, Vec<[u8; 4]>)>, f64, f64)>;
+
+thread_local! {
+    static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn kept() -> Kept {
+    KEPT.with(|k| std::mem::take(&mut *k.borrow_mut()))
+}
+
 /// Every material of a model cleaned. `splits` by material; `range` gives the mean albedo its substance keeps, None for a
 /// material whose art is light or that is not drawn (kept as it is).
 pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) -> Option<[f64; 2]>) -> Vec<CleanMaterial> {
@@ -625,7 +660,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
     // Built when the first painted mesh asks for it.
     let occluders = std::cell::OnceCell::new();
     let occluders = || occluders.get_or_init(|| debake::Occluders::new(&solid));
-    laid.ir
+    let cleaned: Vec<CleanMaterial> = laid.ir
         .materials
         .iter()
         .enumerate()
@@ -750,7 +785,9 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             }
             out
         })
-        .collect()
+        .collect();
+    KEPT.with(|k| *k.borrow_mut() = cleaned.iter().map(|c| (c.map.clone(), c.level, c.over)).collect());
+    cleaned
 }
 
 #[cfg(test)]

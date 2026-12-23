@@ -618,9 +618,13 @@ void set_frame_generation_running(bool running) noexcept;
 // honoured there (get_render_config, the settings' VSYNC row and Unlimited).
 void set_present_waits_for_refresh(bool waits) noexcept;
 [[nodiscard]] bool present_waits_for_refresh() noexcept;
-// The game's report each frame (NEBULA_CONTEXT_FRAME_GENERATION): play is on screen, so generated frames may be
-// added. A report older than 100 ms (loading, other scenes, a game that never reports) counts as no.
-void note_frame_generation_allowed(bool allowed) noexcept;
+// The game's report on the frame it is making (NEBULA_CONTEXT_FRAME_GENERATION): play is on screen, so generated frames may
+// be added. It goes with that frame: taken as its list is handed over (a list with no report, another scene's or a load's,
+// allows none), and what it says holds from the list's picture to the next one's, however long either takes. Held by the clock
+// (100 ms), a picture shown later than that turned generation off for one present, and AMD's and DLSS's history with it.
+void note_frame_generation_allowed(bool allowed) noexcept;       // the game's thread
+[[nodiscard]] bool take_frame_generation_report() noexcept;      // the game's thread, once a list
+void set_frame_generation_allowed(bool allowed) noexcept;        // the render thread, as the list arrives; no for black
 [[nodiscard]] bool frame_generation_allowed() noexcept;
 // The rate the game presents at: 60 while frame generation adds frames (the generated ones reach the player's rate), else
 // max_fps. Generation chosen but not allowed (a menu, a load, another scene: no frames are generated) presents at max_fps:
@@ -788,6 +792,10 @@ void record_render_driver(std::string version) noexcept;
 // When config.ini changed on disk since this process last read or wrote it (Nebula Settings saved it while the game
 // runs), reads it over the live settings, as the in-game menu would apply them, and returns true.
 bool reload_render_config_if_changed();
+// A config.ini that could not be read when the game loaded it (held by another program, a drive's error) is written by
+// nobody until it has been read: read here, and once it can be, its settings are taken and saves work again
+// (save_render_config_to_file and the menu's Apply ask first). False: it still cannot be read.
+bool read_held_render_config();
 
 // Texture packs are mods (mods.h). TextureDumps beside config.ini takes dumps; empty when unknown.
 [[nodiscard]] std::filesystem::path texture_dump_directory();

@@ -1,0 +1,47 @@
+{
+  "harness": 1,
+  "name": "start-camera",
+  "about": "A start that names no camera opens behind its own one (the stage's file keeps it under ffff): Cosmic Cove looks along the console's direction. When that camera is not found the view is 37 degrees off.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2
+      ],
+      "HoneyBeeKingdomGalaxy": [
+        1
+      ]
+    }
+  },
+  "stage": {
+    "name": "CocoonExGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 181,
+      "read": "MarioActor.mCamDirZ",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "start.camera"
+    },
+    {
+      "at": 185,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "start.camera",
+      "near": [
+        0.315,
+        -0.389,
+        -0.866
+      ],
+      "within": 0.05
+    }
+  ]
+}
