@@ -363,10 +363,12 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
     for (int c = 0; c < 3; ++c) {
         if (cooked[c] >= kDark) {
             // The product is held to a record's range, not the share: a red Star Bit's blue, 11 of 255 as cooked, is 18
-            // times that on a blue one.
-            const float times = std::max(live[c] / cooked[c], 0.0f);
-            *gain[c] = std::clamp(*gain[c] * times, -kMostTimes, kMostTimes);
-            *base[c] = std::clamp(*base[c] * times, -kMostTimes, kMostTimes);
+            // times that on a blue one. Map and base by one share: a steep line (a gain of 7 over a base of -6) whose gain
+            // alone met the range's end sank below black at a colour hardly brighter than the file's.
+            const float most = std::max({std::fabs(*gain[c]), std::fabs(*base[c]), 1e-6f});
+            const float times = std::min(std::max(live[c] / cooked[c], 0.0f), std::max(kMostTimes / most, 1.0f));
+            *gain[c] *= times;
+            *base[c] *= times;
         } else if (!own_metal) {
             *base[c] = std::clamp(*base[c] + std::max(live[c], 0.0f) - std::max(cooked[c], 0.0f), -kMostTimes, kMostTimes);
         }
