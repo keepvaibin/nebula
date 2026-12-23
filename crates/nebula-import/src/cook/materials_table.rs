@@ -327,14 +327,16 @@ pub enum ThickKind {
     Slime = 1,
     Mud = 2,
     DarkMatter = 3,
+    Honey = 4,
     Lava = 8,
     LavaCrust = 9,
 }
 
-const THICK_KINDS: [(&str, ThickKind); 5] = [
+const THICK_KINDS: [(&str, ThickKind); 6] = [
     ("slime", ThickKind::Slime),
     ("mud", ThickKind::Mud),
     ("dark-matter", ThickKind::DarkMatter),
+    ("honey", ThickKind::Honey),
     ("lava", ThickKind::Lava),
     ("lava-crust", ThickKind::LavaCrust),
 ];
@@ -1269,6 +1271,8 @@ mod tests {
             assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some((t, None)), Some(t)));
         }
         assert_eq!(Overrides::parse("thick=dark-matter:1:0.47:B_Numa").unwrap().thick_picture.as_deref(), Some("B_Numa"));
+        let honey = Overrides::parse("thick=honey:0.58:0.77").unwrap().thick.unwrap();
+        assert_eq!((honey.kind, honey.word() >> 16 & 15, Thick::of_word(honey.word()).unwrap().kind), (ThickKind::Honey, 4, ThickKind::Honey));
         for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:", "thick=slime:0:1:a:b", "thick=slime:NaN:1"] {
             assert!(Overrides::parse(bad).is_err(), "{bad} is taken");
         }

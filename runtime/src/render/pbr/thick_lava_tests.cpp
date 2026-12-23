@@ -83,6 +83,7 @@ ThickPlace place_of(uint word, float x, float z, float3 view, float width, float
     p.width = width;
     p.steps = float4(width / kRepeat, 0.0f, 0.0f, width / kRepeat);
     p.seconds = seconds;
+    p.rim = 0.0f;
     return p;
 }
 

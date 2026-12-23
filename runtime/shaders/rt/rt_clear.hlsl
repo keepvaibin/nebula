@@ -581,7 +581,19 @@ void clear_pixel(uint3 id, bool lone) {
     // film (rt_transmit.hlsl). With the far film's share added over a view through that had lost none of it, a bubble
     // sent back up to 4/27 more light than it met, at the brightest bands of its colours.
     const float3 mirror_rgb = film ? 2.0f * film_r / (1.0f + film_r) : (mirror_f * (1.0f - matte_share)).xxx;
-    const float3 mirrored = mirror_rgb * r;
+    // A silvered pane of coloured glass mirrors in its colour: what the silver sends back passed the glass twice. By the
+    // colour of its art at the pixel, the brightest channel whole (as bright as silver, in the glass's hue); the face's own
+    // Fresnel share stays white. Uncoloured, the Beacon's ring mirrored the pale sky and read grey where the game's is
+    // green or gold (row 296), and the Observatory's mirror floor lost its teal.
+    float3 silver_hue = float3(1.0f, 1.0f, 1.0f);
+    if (silver > 0.0f && mode == kOpticGlass) {
+        const float3 art = rt_clear_body_art(at, g_layer_base.Load(here));
+        const float top = max(art.r, max(art.g, art.b));
+        if (top > 0.02f) {
+            silver_hue = (f + (silvered_f - f) * (art / top)) / max(silvered_f, 1e-3f);
+        }
+    }
+    const float3 mirrored = mirror_rgb * silver_hue * r;
     // What the mirror takes from the face: its Fresnel share (a film's, each colour). A fall's T has its clear water's
     // share taken already (rt_transmit.hlsl fall_water_light: (1 - F) of the light into the sheet), its air gaps and white
     // water none: by taking the share of the whole of T here too, the gaps and the froth were dimmed by a mirror they do
