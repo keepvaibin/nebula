@@ -549,7 +549,7 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { tint_keep: Some(0.10), ..HOLLOW_GLASS };
-pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 18] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
@@ -559,7 +559,6 @@ pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
     ("astrodomeentrancewell", "glass_v_x"),
     ("astrodomeentrancemachine", "glass_v"),
     ("astrodomewell", "zz_kasan_v_x"),
-    ("mariolauncherroomplanet", "gulass_v_x"),
     ("sandstreamhightowerplanet", "glass00_v"),
     ("shockwavegenerator", "glass_omote_v"),
     ("teresamansionplanet?", "glass_v"),
