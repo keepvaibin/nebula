@@ -1734,9 +1734,11 @@ fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
         }
     }
     // What no substance says of a pane stays the review row's: its silvering (a back-silvered floor, a ring) and, of a cut
-    // stone (index 1.7 and over), its index and skin.
+    // stone (index 1.7 and over) or of a ball of water in glass (rt_census.rs WATER_GLOBE), its index and skin: by a pane's index the
+    // tracer took such a ball for a lens of glass.
     let pane = reviewed && r.class == Class::Glass;
-    if !(pane && r.ior >= 1.7) {
+    let globe = r.thickness > 0.0 && (r.ior - super::rt_census::WATER_GLOBE_IOR).abs() < 0.015;
+    if !(pane && (r.ior >= 1.7 || globe)) {
         r.roughness = t.surface.roughness;
         r.ior = t.surface.ior;
     }
@@ -2693,7 +2695,8 @@ lake	Body	painted				0.24 0.51 0.68
     }
 
     /// No substance says how a pane is silvered, or that one is a cut stone: a review row's glass keeps its silvering (the
-    /// Observatory's mirror floor, the Beacon's ring) and, from index 1.7 up, its index and skin (an empty star shell).
+    /// Observatory's mirror floor, the Beacon's ring) and, from index 1.7 up or where it is a ball of water, its index and skin (an empty star
+    /// shell, Snow Cap's bubble).
     #[test]
     fn the_table_leaves_a_reviewed_pane_its_silvering_and_its_cut() {
         let tables = super::super::materials_table::shipped().unwrap();
@@ -2714,6 +2717,8 @@ lake	Body	painted				0.24 0.51 0.68
             let r = cooked(signature, model, material);
             assert!(r.class == Class::Glass && r.ior >= 1.7 && r.roughness <= 0.02, "{model}/{material}: a cut shell cooked index {}, roughness {}", r.ior, r.roughness);
         }
+        let ball = cooked(0xd4b568f3ae87454b, "lavatransparentplanetlow", "FaceMat");
+        assert!((ball.ior - super::super::rt_census::WATER_GLOBE_IOR).abs() < 0.015 && ball.thickness > 0.0, "a ball of water in glass cooked index {}", ball.ior);
     }
 
     /// Space Junk's domes over the maze planet are clear glass (rt_census.rs GLASS_DOMES). Taken as ice they cooked at
