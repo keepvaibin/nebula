@@ -17,6 +17,10 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/scene_camera_shape.h"
 #include "render/core/compose_plan.h"
+#if defined(NEBULA_RT_HOST)
+#include "render/core/rt_records.h"
+#include "render/core/rt_stages.h"
+#endif
 #include "render/core/fade_stencil.h"
 #include "render/core/walk_plan.h"
 #include "render/core/shape_walk.h"
@@ -615,7 +619,34 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
                              input_bytes);
             }
         } else {
-            core::write_compose_cameras(now, walk_cameras_, reinterpret_cast<float (*)[4]>(cameras.cpu));
+            const float* sky_tilt = nullptr;
+#if defined(NEBULA_RT_HOST)
+            // The ray traced look: the sky the game draws (and with it the picture the rays read of it) turned as the
+            // stage's record turns its sky and its sun, where the game does not turn it so itself. The model's up is its
+            // first joint's; Original and Enhanced draw it as the game does.
+            float tilt[9];
+            if (rt_ready_ && rt::rt_active()) {
+                for (std::uint32_t b = 0; b < list.block_count && sky_tilt == nullptr; ++b) {
+                    const NebulaFrameBlock& block = list.blocks[b];
+                    if ((block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u || block.joint_count == 0u || block.joints == nullptr) {
+                        continue;
+                    }
+                    if (const std::optional<core::RtStageRecord> record = core::rt_surfaces().stage(core::rt_stage_now())) {
+                        const float drawn_up[3] = {block.joints[0][1], block.joints[1][1], block.joints[2][1]};
+                        core::rt_sky_tilt(drawn_up, record->sky_up, tilt);
+                        sky_tilt = tilt;
+                        if (!sky_tilt_told_) {
+                            sky_tilt_told_ = true;
+                            std::fprintf(stderr, "[rt] the sky's up as drawn %.3f %.3f %.3f, as the table holds it %.3f %.3f %.3f\n",
+                                         static_cast<double>(drawn_up[0]), static_cast<double>(drawn_up[1]), static_cast<double>(drawn_up[2]),
+                                         static_cast<double>(record->sky_up[0]), static_cast<double>(record->sky_up[1]),
+                                         static_cast<double>(record->sky_up[2]));
+                        }
+                    }
+                }
+            }
+#endif
+            core::write_compose_cameras(now, walk_cameras_, reinterpret_cast<float (*)[4]>(cameras.cpu), sky_tilt);
             std::uint32_t inputs_at = now.compose_kept_row;
             if (!kept) {
                 std::memcpy(inputs.cpu, now.compose_inputs.data(), input_bytes);
@@ -2215,9 +2246,19 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 aux = pipeline != nullptr ? solid_aux : aux;
             }
             if (pipeline == nullptr) {
-                pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
-                           : fill        ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
-                                         : pipelines_.get(item.pipeline, entry, target_variant, aux);
+                // A fur shell held over the traced picture multiplies it (rt_fur_pipeline): its own blend would lay the
+                // game's light over the light the tracer gave the skin.
+                const RtFurForm fur = rt_overlay_walk_ && !rt_zero_walk_ && !fill
+                                          ? rt_fur_pipeline(item.pipeline, entry, target_variant, aux)
+                                          : RtFurForm{};
+                if (fur.shell && fur.pipeline == nullptr) {
+                    ++i;  // its form is not made yet: the lit skin shows alone
+                    continue;
+                }
+                pipeline = fur.shell      ? fur.pipeline
+                           : rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
+                           : fill          ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
+                                           : pipelines_.get(item.pipeline, entry, target_variant, aux);
             }
             if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !fill) {
                 // Its visibility form not made yet (ray tracing just turned on in play): its motion form, the word left as
@@ -3023,6 +3064,8 @@ void RenderCore::rt_draw_held_overlays() {
     const std::vector<std::uint32_t>& held = *taken;
     std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
     rt_overlay_walk_ = true;
+    view_flags_ |= 16u;  // fur.hlsl: a shell held over the traced picture
+    ++walk_view_stamp_;
     bool zeroed = false;
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& pass = list.passes[p];
@@ -3058,6 +3101,8 @@ void RenderCore::rt_draw_held_overlays() {
         walk_draw_items(pass, draws);
     }
     rt_overlay_walk_ = false;
+    view_flags_ &= ~16u;
+    ++walk_view_stamp_;
     if (!rt_zero_lacking_) {
         rt_stencil_parked_ = false;  // the held fill cleared its bit
     }

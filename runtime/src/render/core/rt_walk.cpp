@@ -2538,7 +2538,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             RtPassConstants pc{};
             pc.pass[0] = node.clear ? 1u : 0u;  // g_pass.x: the second layer (rt_frame.hlsli rt_second_layer)
             // g_pass.y: the step; primary-vis-clear's, 1 where the water's rings stand in the scene (rt_water_vis.hlsli).
-            pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ ? 1u : 0u) : step;
+            pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ || rt_items_ray_found(in.items) ? 1u : 0u) : step;
             pc.pass[2] = node.last;
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
             const bool scatter_ran = ran(RtRes::Scatter);

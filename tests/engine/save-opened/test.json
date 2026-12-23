@@ -1,0 +1,48 @@
+{
+  "harness": 1,
+  "name": "save-opened",
+  "about": "A Nebula.sav opened with Nebula at the start is read and offered for import: the settings menu held the game's start, and the save read the import waits for is made by the start, so the question stayed at READING THE SAVE for ever (SI1).",
+  "mods": [
+    {
+      "path": "in/Nebula.sav",
+      "install": "import",
+      "loads": false
+    }
+  ],
+  "limit_seconds": 90,
+  "steps": [
+    {
+      "wait": {
+        "screen": "save_ask",
+        "limit_ms": 10000
+      }
+    },
+    {
+      "wait": {
+        "button": "S.IMPORT",
+        "limit_ms": 10000
+      }
+    },
+    {
+      "press": "S.CANCEL"
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true,
+        "limit_ms": 10000
+      }
+    },
+    {
+      "at": 30,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "save import: read [0-9]+ bytes: status 0"
+    }
+  ]
+}

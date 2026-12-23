@@ -734,7 +734,16 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
     std::ifstream in(folder + "/../materials/fur.hlsl", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string original = code_of(text, "void fur_light(float3 eye");
-    const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
+    std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
+    // A shell held over the traced picture has a colour of its own, and only it (view_flags bit 4): that part out, the
+    // pixel stage is the code it shipped with.
+    const std::string shown = "native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color),a);";
+    const std::string held = "float4shown=float4(" + shown + "[branch]if((view_flags&16u)!=0u){shown=fur_over_traced(i,t0,t1,a);}returnshown;";
+    const std::size_t at = pixel.find(held);
+    expect(at != std::string::npos, "the fur over the traced picture takes its own colour only where it is held over it");
+    if (at != std::string::npos) {
+        pixel.replace(at, held.size(), "returnfloat4(" + shown);
+    }
     // 731 and 0x9f164769a8a01f4c since the ambient's AMBIENT_TERM(x), (x) everywhere, left the text (P-368): the same sums.
     expect(original.size() == 731u && fnv1a(original) == 0x9f164769a8a01f4cull, "the original look's fur channels are the code it shipped with");
     expect(pixel.size() == 506u && fnv1a(pixel) == 0x17effc87b3ad065full && pixel.find("native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color)") != std::string::npos,
@@ -965,6 +974,7 @@ int main(int argc, char** argv) {
     a_picture_goes_through_light_unchanged();
     the_cooked_section(folder);
     the_exact_hit();
+    lava();
     the_decals();
     a_turned_lobe_keeps_both_widths();
     the_sites_reach_hdr(folder);

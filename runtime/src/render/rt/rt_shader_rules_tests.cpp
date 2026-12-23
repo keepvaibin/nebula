@@ -31,6 +31,7 @@
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/pbr/display_transform.h"
 #include "galaxy/render/rt/rt_denoiser.h"
+#include "galaxy/render/rt/rt_offset.h"
 
 #include <bit>
 #include <map>
@@ -318,6 +319,38 @@ bool a_traced_glow_is_light() {
     const auto code = [](float light) { return galaxy::pbr::pbr_encode_sdr(galaxy::pbr::pbr_display(galaxy::pbr::float3(light, light, light), 1.0f)).x * 255.0f; };
     const float lamp = code(0.5f * bloom::kGlare * 3.0f), sun = code(0.5f * bloom::kGlare * 15.0f), was = 0.5f * bloom::kLevel1Taps * 42.0f / 255.0f * 255.0f;
     return ok & expect(lamp < 8.0f && sun > 3.0f * lamp && was > 10.0f * lamp, "a lamp glows a little, the sun a lot");
+}
+
+// Our air lies between the eye and a thing that shows itself as it does every surface: the game's picture of lava, a lamp
+// or a lit sign by what the air lets through, the air's own light added. Without it a far glow stood out of the haze at
+// full strength.
+bool the_air_lies_before_a_glow() {
+    const std::string apply = shader("rt_apply.hlsl");
+    const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
+    bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
+    const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "1.0f / 2.2f) * air_through;") &&
+                     holds(branch, "float4(freed * through, 1.0f), float4(laid * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
+                     holds(branch, "float4(freed * air_through, 1.0f), float4(laid * air_through + haze, 0.0f)"),
+                 "a glow's picture is dimmed by the air and takes the air's light");
+    return ok;
+}
+
+// What lights a wall is what a metal mirrors: a ray that meets no surface takes the lighting sky (the drawn sky and the
+// soft glow where that sky is too dim to light by), mirror rays too, so no metal mirrors black space.
+bool the_mirrors_meet_the_lit_sky() {
+    const std::string shade = shader("rt_shade.hlsli");
+    return expect(holds(shade, "float3 rt_sky_light(float3 dir) {") && holds(shade, "return rt_sky_lit(rt_sky_picture(dir), dir);") &&
+                      holds(shade, "return rt_sky_lit(rt_dome_drawn(h), "),
+                  "a mirror ray's sky is the lighting sky");
+}
+
+// A crystal in a cave takes the cave's light: what lights a gem from about is the light held about its face, not the
+// open sky it cannot see, which lit every facet alike and made the stone flat.
+bool a_gem_takes_the_light_about_it() {
+    const std::string walk = shader("rt_transmit.hlsl");
+    return expect(holds(walk, "const float3 about = max(rt_sharc_find_smooth(at, n, rt_sky_mean()), 0.0f);"),
+                  "a gem's light from about is the light held at its face");
 }
 
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
@@ -998,6 +1031,15 @@ bool a_beds_fill_is_by_its_linear_colour() {
                   "rt_transmit.hlsl bed_light: a bed's encoded colour is decoded before light is sent by it");
 }
 
+// Painted light taken out of a surface stands in its corners' gains, which the cook writes only where the record holds
+// the paint they take out (pbr_pack.rs held_stops). Applied only where the record read a vertex colour, the light painted
+// into a surface's picture stayed in it: urchin eyes, bees, larvae at half their colour and less.
+bool every_surfaces_corner_gains_are_applied() {
+    const std::string paint = body(shader("rt_shade.hlsli"), "RtPaint rt_paint_at(");
+    return expect(holds(paint, "pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;"),
+                  "rt_shade.hlsli rt_paint_at: the corners' gains are applied to every surface");
+}
+
 // A bed under water is shaded by a normal that leans toward the surface (bed_leaned): put in the hit only once the radiance cache and
 // the lamps' rays have gone by the bed's own. As it was, bed_light turned the hit's normal itself, before both.
 bool a_beds_rays_leave_by_its_own_normal() {
@@ -1052,6 +1094,24 @@ bool only_ground_water_hides_whole_is_left_unlit() {
         }
     }
     return ok && expect(planted, "with no margin, ground left unlit would show at the shore");
+}
+
+// A shadow ray's start over a round thing's flat facet (rt_offset.hlsli lift_toward): the shader's part of the lift is the host's
+// (rt_offset.h), which rt_geometry_tests holds to a leg that stands on its own plank, and the sun's, the lamps' and a hit's ray all take it.
+// With the whole lift for every ray, Mario threw no shadow on what he stood on.
+bool a_shadow_rays_start_is_the_hosts() {
+    const std::string offset = shader("rt_offset.hlsli"), common = shader("rt_common.hlsli"), lamps = shader("rt_lights.hlsl"), shade = shader("rt_shade.hlsli");
+    const std::string own = body(offset, "float lift_toward(float lift, float facing, float away)");
+    bool ok = expect(holds(offset, "kLiftNone = 0.25f, kLiftLeast = 2.0f, kLiftFar = 1.0f / 1024.0f;") && galaxy::render::rt::kLiftNone == 0.25f &&
+                         galaxy::render::rt::kLiftLeast == 2.0f && galaxy::render::rt::kLiftFar == 1.0f / 1024.0f,
+                     "rt_offset.hlsli, rt_offset.h: one set of numbers for the lift");
+    ok &= expect(holds(own, "const float least = min(lift, kLiftLeast + away * kLiftFar);") &&
+                     holds(own, "return lerp(lift, least, smoothstep(0.0f, kLiftNone, facing));") && own.find("return") == own.rfind("return"),
+                 "rt_offset.hlsli lift_toward: the host's rule, and no other way out");
+    ok &= expect(holds(common, "lift_toward(s.lift, dot(s.normal, way), s.away)") && holds(lamps, "lift_toward(g_lamp_facet.w, facing, length(facet))") &&
+                     holds(shade, "lift_toward(s.lift, dot(dir, s.normal), s.away)") && holds(shade, "lift_toward(h.lift, dot(h.ng, sun), length(h.at))"),
+                 "the sun's ray, a lamp's, a bounce's and a hit's take the part their way needs");
+    return ok;
 }
 
 // The sun past the edge of the shade on a body light wanders in (rt_sun.hlsl, rt_reference.hlsl; rt_offset.hlsli rt_wander_lift): the ray
@@ -1419,9 +1479,9 @@ bool a_reliefs_shadow_is_on_its_highlight() {
 // F takes from the liquid alone. Under even light every split of it sums to 1 with a white froth; a fall keeps its own rule.
 bool a_pools_froth_is_beside_its_mirror() {
     const std::string text = shader("rt_clear.hlsl");
-    bool ok = expect(holds(text, "const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;") &&
+    bool ok = expect(holds(text, "const float3 froth = (kPlungeAlbedo * plunge_waves * (1.0f - froth_sheet) + min(rt_lin(froth_layer.rgb), 0.9f) * froth_sheet) * (sun * v + sky);") &&
                          holds(text, "foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;") &&
-                         holds(text, "const float3 below = keep_rgb * under + froth;") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
+                         holds(text, "const float3 below = keep_rgb * under * film_dye + froth;") && holds(text, "film_dye = float3(1.0f, 1.0f, 1.0f);") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
                      "rt_clear.hlsl: white water's light is laid whole on its own share of the pixel");
     for (const double p : {0.0, 0.1, 0.5, 0.9, 1.0}) {
         for (const double f : {0.0, 0.02, 0.5, 1.0}) {
@@ -2008,6 +2068,9 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_air_is_the_one_fog();
     ok &= a_traced_glow_is_light();
+    ok &= the_air_lies_before_a_glow();
+    ok &= the_mirrors_meet_the_lit_sky();
+    ok &= a_gem_takes_the_light_about_it();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
@@ -2040,6 +2103,7 @@ int main(int argc, char** argv) {
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
+    ok &= every_surfaces_corner_gains_are_applied();
     ok &= a_beds_rays_leave_by_its_own_normal();
     ok &= the_waters_ray_ends_past_what_is_shown();
     ok &= only_ground_water_hides_whole_is_left_unlit();
@@ -2048,6 +2112,7 @@ int main(int argc, char** argv) {
     ok &= the_suns_rays_are_counted_as_taken();
     ok &= a_groups_rays_are_each_traced_once();
     ok &= whole_rows_are_read_wide();
+    ok &= a_shadow_rays_start_is_the_hosts();
     ok &= a_turned_faces_ray_goes_by_its_body();
     ok &= a_lobes_way_is_drawn_once_for_all();
     ok &= two_sun_rays_are_one_whichever_is_first();

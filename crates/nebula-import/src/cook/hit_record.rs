@@ -807,8 +807,8 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
             return NONE;
         }
         let c = if parts.len() == 3 { [parts[0], parts[1], parts[2]] } else { own() };
-        // A row of lava or a sun (its strength set by the energy audit) is still a hot body.
-        return ([c[0], c[1], c[2], strength], if lava_or_sun(&stem, &name) { GLOW_NAME } else { GLOW_ROW });
+        // A row of lava or a sun (its strength set by the energy audit) is still a hot body; a row of 0 says its name lies.
+        return ([c[0], c[1], c[2], strength], if lava_or_sun(&stem, &name) && strength != 0.0 { GLOW_NAME } else { GLOW_ROW });
     }
     // A far twin's material glows as its near model's of the same name.
     if let Some((near_stem, near_name, near)) = twin_of(&stem, material, true) {
@@ -1740,8 +1740,9 @@ fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
         let nearest = METAL_KINDS.iter().enumerate().min_by(|a, b| off(a.1 .1).total_cmp(&off(b.1 .1)));
         r.metal_kind = if t.surface.f0_from_art { 255 } else { nearest.map_or(255, |(k, _)| k as u8 + 1) };
     }
-    // What the shipped row decided of the numbers is the table's now; its colour stays decided.
-    r.decided = Decided { colour: r.decided.colour, ..Default::default() };
+    // What the shipped row decided of the numbers is the table's now; its colour stays decided, and so does the light it
+    // gives a surface whose substance has none (pbr_pack.rs by_review: a coin, a ? block, a Launch Star).
+    r.decided = Decided { colour: r.decided.colour, emission: r.decided.emission, ..Default::default() };
 }
 
 pub const TABLE_RULE: &str = "what it is made of (materials.tsv)";
@@ -2638,6 +2639,24 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!((r.class, r.metal, r.roughness), (Class::Metal, 1.0, 0.22), "a mod's row no longer lies on top");
     }
 
+    /// The light a shipped row gives a surface is still decided after the real table's last word: a coin is gold by the
+    /// table, and shines by its row. Lost, every coin, ? block and Launch Star was as dark as its room.
+    #[test]
+    fn the_real_table_keeps_the_light_a_shipped_row_gives() {
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let gold = tables.substances.get("gold").unwrap();
+        let of = OfTable { surface: gold.surface, family: gold.family };
+        for (model, material, light) in [("coin", "lambert3_v", [0.5; 3]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(r.decided.emission, "{model}/{material}: the light its row gives is lost");
+            assert_eq!(r.emission, light, "{model}/{material}");
+        }
+        let mut r = read(&painted());
+        finish_with_table(Some(&of), "no such model", "Mat_v", 0.0, &Default::default(), &mut r);
+        assert!(!r.decided.emission, "no row, no light");
+    }
+
     #[test]
     fn a_substance_does_not_undo_a_light_or_a_see_through_draw() {
         assert_eq!(table_class(Class::Emissive, true, 0, Family::Metal, Class::Metal), Class::Emissive);
@@ -3042,6 +3061,39 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(glow_with_rule("testmodel", "StarLightMat_v", &d).1, GLOW_NONE, "a live emissive with no row");
         let flat = read(&painted());
         assert_eq!(glow_with_rule("testmodel", "CableMat_v", &flat).1, GLOW_NONE);
+    }
+
+    #[test]
+    fn a_lamp_a_sign_and_a_barrier_that_glowed_now_light() {
+        let mut m = painted();
+        (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 1);
+        let r = read(&m);
+        let rows: [(&str, &str, f32); 19] = [
+            ("dorayakifortressplanet", "BarrierMat_v", 600.0),
+            ("piefortress", "BarrierMat_v", 600.0),
+            ("piefortresslow", "BarrierMat_v", 600.0),
+            ("teresamansionglaringlighta", "lambert3_v_x", 400.0),
+            ("sandriverglaringlighta", "lambert3_v_x", 400.0),
+            ("ghostshipcaveplanet", "TeresaRoomGlaringLight01:LightMat_v_x", 400.0),
+            ("warppod", "LightMat_v", 150.0),
+            ("astrodomeobservatory", "Z_SpotLight_v", 150.0),
+            ("heavensdoorappearstepa", "AppearLightMat_v", 80.0),
+            ("gravitylightroad", "GravityLightMat_v_x", 150.0),
+            ("gravitylightroad", "AGravityLightMat_v_x", 150.0),
+            ("astrocountdownplate", "StarNumber01_v_x", 60.0),
+            ("astrocountdownplate", "StarNumber01_v_x(2)", 60.0),
+            ("astrostarplatebedroom", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatekitchen", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatemachine", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplateobservatory", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatetower", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatewell", "StoneFlatMat_v_x", 60.0),
+        ];
+        for (model, material, candela) in rows {
+            assert_eq!(glow_with_rule(model, material, &r).0[3], candela, "{model}/{material} lights what is near it");
+        }
+        // A crystal's painted highlight is no light.
+        assert_eq!(glow_with_rule("crystalbox", "HiLightMat", &r).1, GLOW_NONE);
     }
 
     #[test]

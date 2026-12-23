@@ -90,6 +90,38 @@ SunAsk sun_ask(int2 pixel, float4 guide, RtSurface s) {
     return a;
 }
 
+// A sheet under other sheets (a petal in a bed of flowers, a leaf under leaves) takes what comes through them: each of
+// up to three passes its record's share, anything else on the way stops the ray. Stopped whole by the first petal over
+// it, two petals in three of a flower bed had no sun and yellow flowers read olive.
+static const uint kSheetLayers = 3u;
+float sheet_share(uint item) {
+    const uint named = g_items.Load(g_at.x + item * kItemBytes + 72u);
+    if ((named & kRtRecordFlag) == 0u) {
+        return 0.0f;
+    }
+    const uint record = (named & ~kRtRecordFlag) * 64u;
+    if (!rt_record_thin(g_items.Load(record))) {
+        return 0.0f;
+    }
+    const uint w = g_items.Load(record + 28u);  // the share through it (pbr_colour10's packing)
+    const float3 root = float3(w & 1023u, (w >> 10u) & 1023u, (w >> 20u) & 1023u) / 1023.0f;
+    return dot(root * root, float3(0.2126f, 0.7152f, 0.0722f));
+}
+float through_sheets(float3 from, float3 toward, float first, uint met, uint own) {
+    float share = sheet_share(met), past = first;
+    for (uint layer = 1u; layer < kSheetLayers && share > 0.0f; ++layer) {
+        past += kCardClear;
+        uint next;
+        const float more = occluder_at_but(from + toward * past, toward, 200000.0f, kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false, own, next);
+        if (more < 0.0f) {
+            break;
+        }
+        share *= sheet_share(next);
+        past += more;
+    }
+    return share;
+}
+
 // One ray of the pixel's to a point of the sun's disc: V's colour, and the way to the nearest thing on it (kNoOccluder: none). Ultra's
 // second goes to another point of the disc, its blended things' tint and its distance its own.
 float4 sun_ray(int2 pixel, bool second) {
@@ -120,7 +152,7 @@ float4 sun_ray(int2 pixel, bool second) {
     // From inside it, past every inner wall, the ray of a leg under an open shell went out through the shell and answered lit beside
     // places whose own rays meet that shell: a brown mottle the filter laid on them (the walking Koopa's).
     const float3 from_surface = (a.edge ? s.origin + rt_wander_lift(s.smooth_, a.way, -a.turned, a.wander)
-                                 : a.turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
+                                 : a.turned >= 0.0f ? rt_origin_toward(s, a.way) : s.at - s.normal * s.skin) + within_pixel;
     // A two-sided cutout's ray starts kCardClear out; distances stay counted from the surface.
     const uint card_item = a.thin ? a.item : 0u;
     const float clear = card_item != 0u && (g_items.Load(g_at.x + (card_item - 1u) * kItemBytes + 4u) & kItemAlphaTested) != 0u
@@ -140,9 +172,11 @@ float4 sun_ray(int2 pixel, bool second) {
     const float occluder = occluder_at_but(from, toward, 200000.0f,
                                            kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false,
                                            a.item != 0u ? (a.item - 1u) | (clump ? kOwnWhole : 0u) : 0xFFFFFFFFu, met);
+    const float share = occluder >= 0.0f && a.thin && a.item != 0u
+                            ? through_sheets(from, toward, occluder, met, (a.item - 1u) | (clump ? kOwnWhole : 0u)) : 0.0f;
     g_ray_own_slot = 0xFFFFFFFFu;
     if (occluder >= 0.0f) {
-        v = float4(0.0f, 0.0f, 0.0f, min(occluder + clear, kFarthestOccluder));
+        v = float4(share, share, share, min(occluder + clear, kFarthestOccluder));
         if (!second) {
             InterlockedAdd(g_counters[18], 1u);
             rt_count_occluder(a.on_water, met);

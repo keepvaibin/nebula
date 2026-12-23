@@ -11,6 +11,7 @@
 #include "galaxy/render/texture_sampler.h"
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/renderer_common.h"
+#include "render/core/rt_spine.h"
 #include "render/core/compose.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
@@ -135,6 +136,8 @@ inline bool glow_lights_by_surface(float strength, bool long_shape, bool blended
 struct GpuMesh {
     gpu::Address positions = 0u;
     gpu::Address attributes = 0u;
+    // The attribute stream the tracer reads where the game gives the mesh no normals (made_normals.h); 0: its own.
+    gpu::Address made_attributes = 0u;
     gpu::Address matrices = 0u;
     gpu::Address further = 0u;
     gpu::Address indices = 0u;
@@ -167,9 +170,9 @@ struct GpuMesh {
     // -1 where it is not known (a code-drawn mesh, whose vertices change: rt_glue.cpp rt_glow_thinness reads them).
     float area = -1.0f;
     // A long or thin model mesh's spine, or a glowing room's (mesh_wants_spine; registries.cpp mesh_spine_of): the means of its vertices by cell, three floats
-    // each in its own units, at most kMeshSpineMost; empty for any other. A glowing one (an electric rail) is a chain of
+    // each in its own units (rt_spine.h); empty for any other. A glowing one (an electric rail) is a chain of
     // emitters along it (rt_glue.cpp rt_glow_chain), as a code-drawn one is along its vertices.
-    std::vector<float> spine;
+    RtSpine spine;
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
     std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
     RtLook look{};
@@ -179,6 +182,7 @@ struct GpuMesh {
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
     std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
+    bool opaque_material = false;  // that material is not translucent by its own data (NebulaModelMatl.flags bit 0 clear)
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;

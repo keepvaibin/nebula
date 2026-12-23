@@ -55,6 +55,14 @@ float3 gi_sky_at(float3 from, float3 dir, float reach) {
     return from + dir * reach;
 }
 
+// A sample's place as it is kept: three whole floats, never held to a half float's range (rt_finite). A glowing body is looked for to kRtFarAway, three
+// times past 65504 units: each axis held there by itself, its sample moved to another way than the one its weight was drawn for. The sky's samples
+// all stood in the corners of that box while they were kept further out: half its light from before and behind was lost, and a thing on open ground
+// threw a dark patch to either side.
+float3 gi_place_kept(float3 at) {
+    return rt_is_finite(at) ? at : float3(0.0f, 0.0f, 0.0f);
+}
+
 // The target at a receiver: the sample's light by the receiver's facing to it.
 float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
     const float3 to = sample_at - x;

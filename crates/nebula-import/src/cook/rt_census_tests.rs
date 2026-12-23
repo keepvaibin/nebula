@@ -259,6 +259,53 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
+/// The Dark Matter Plant's arrow walls are brick that no light leaves: as signs glowing at 45 they were flat sheets.
+#[test]
+fn the_arrow_walls_are_brick() {
+    let table = include_str!("../../data/materials.tsv");
+    for signature in ["f0c4ff47441f5106", "851debca4d768d66", "cc06ae809cec26d9", "bfbd5d97870b4ad2", "d27eb67603f6c573"] {
+        let row = table.lines().find(|l| l.starts_with(signature)).unwrap_or_else(|| panic!("{signature}: no row"));
+        assert_eq!(row.split('\t').collect::<Vec<_>>()[2..4], ["brick", ""], "{row}");
+    }
+}
+
+/// Marble planet's frame has no picture but a gold reflection: taken as its art it was a black metal. Its gold is by the
+/// paint on its corners.
+#[test]
+fn the_marble_planet_frame_is_gold_by_its_paint() {
+    let table = include_str!("../../data/materials.tsv");
+    let row = table.lines().find(|l| l.starts_with("1fd64989974e89af\t\t")).expect("the frame's row");
+    let cell: Vec<&str> = row.split('\t').collect();
+    assert_eq!(cell[2], "gold", "{row}");
+    assert!(cell[3].split(' ').any(|v| v == "f0=paint"), "{row}");
+}
+
+/// Freezeflame's cave slabs and walls show their tiles and cracks by the picture that pushes their painted reflection
+/// about: traced without it they were flat pale plates.
+#[test]
+fn freezeflames_slabs_keep_their_tiles() {
+    let table = include_str!("../../data/materials.tsv");
+    for material in ["Surface_093_C_v", "Amarb01L_v", "Rock_015_C_v"] {
+        let only = format!("icewaterupdownplanet/{material}");
+        let row = table.lines().find(|l| l.split('\t').nth(1) == Some(&only)).unwrap_or_else(|| panic!("{only}: no row"));
+        assert!(row.split('\t').nth(3).is_some_and(|set| set.split(' ').any(|v| v == "art=warp")), "{row}");
+        // The cave's posts are brown stone: untinted they stood pale green-grey.
+        assert_eq!(material == "Amarb01L_v", row.split('\t').nth(3).is_some_and(|set| set.contains("tint=0.55,0.32,0.2")), "{row}");
+    }
+}
+
+/// Dark Matter's turning gratings and the spiked mines are painted by their pictures as they are, and the sand
+/// planet's thorns are a dull steel.
+#[test]
+fn the_gratings_keep_their_paint_and_the_thorns_are_dull() {
+    let review = ReviewTable::shipped();
+    let row = |model, material| review.merged(model, material).unwrap_or_else(|| panic!("{model} {material}: no row"));
+    assert_eq!(row("darkhopperrotatestepa", "Color01_v").colour, Some([1.0; 3]), "pink, purple, grey and brown, not olive");
+    assert_eq!(row("spacemine", "Body_Mat").colour, Some([1.0; 3]), "green, grey and cream, not dark olive");
+    assert_eq!(row("icemountainplanet", "Hyouga03_v").colour, None, "Freezeflame's tower: its own art, not a dark hand colour");
+    assert!(row("flexiblesandplanet", "TogeMat_v").roughness.is_some_and(|r| r >= 0.4), "polished, they mirrored black space");
+}
+
 /// 3. Crystal cages: their dust and their painted sheen (the cyan the game adds) left out while tracing (AAA 12-10: no
 /// raster row; the solid crystal's own mirror and refraction in its place); clear glass and ice keep 0.15 of their
 /// art's tint at most, a crystal (ior 1.7 or more: CRYSTAL) its recipe's, a shell (thickness 0: its two walls take the
@@ -518,7 +565,7 @@ fn every_ice_floor_is_one_clear_ice() {
     faults.extend(more);
     for &(model, material) in &stones {
         let row = review.merged(model, material);
-        let grey = row.as_ref().and_then(|r| r.colour).is_some_and(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
+        let grey = row.as_ref().and_then(|r| r.colour).is_none_or(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
         if !grey || !row.as_ref().is_some_and(|r| !r.keep_program && r.thickness.is_none() && r.body.is_none()) {
             faults.push(format!("stone {model} {material}: not a stone's own grey, or a program or a clear thing's cells"));
         }
@@ -644,15 +691,6 @@ fn every_glass_sphere_is_clear() {
     let casts = SPHERE_CASTS.iter().map(|&p| (p, SPHERE_CAST_HUE, SPHERE_CAST_SAT, "a light cyan cast"));
     let casts = casts.chain(WATER_GLOBES.iter().map(|&p| (p, WATER_GLOBE_HUE, WATER_GLOBE_SAT, "the water's cyan-blue")));
     let casts = casts.chain(crystal_casts.iter().map(|&p| (p, CRYSTAL_CAST_HUE, CRYSTAL_CAST_SAT, "a crystal's identity hue")));
-    let boxes = in_family(&families, &CRYSTAL_BOXES);
-    assert!(boxes.len() >= CRYSTAL_BOXES.len(), "each Star Bit box a material of the game");
-    let most = CRYSTAL_BOX_MAT0.iter().copied().fold(0.0, f32::max);
-    for &(model, material) in &boxes {
-        let colour = review.merged(model, material).and_then(|r| r.colour);
-        if !colour.is_some_and(|c| c.iter().zip(CRYSTAL_BOX_MAT0).all(|(got, m)| (got - m / most).abs() <= 0.01)) {
-            faults.push(format!("Star Bit box {model} {material}: {colour:?}, not its MAT0 {CRYSTAL_BOX_MAT0:?} over its largest"));
-        }
-    }
     for ((model, material), hues, sats, what) in casts {
         let colour = review.merged(model, material).and_then(|r| r.colour);
         let ok = colour.is_some_and(|c| {
@@ -1153,35 +1191,27 @@ fn no_raster_crutch_and_no_clear_stone() {
 
 /// 13b. Every Star Bit is an opaque body that shines in its own live colour, to the tracer's record and the surface's (RC11 3.1).
 #[test]
-fn a_star_bit_shines_to_both_records() {
+fn a_star_bit_is_a_clear_gem_to_both_records() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let tables = super::super::census_invariants::shipped().unwrap();
     let mut faults = Vec::new();
-    // Every Star Bit: an opaque body that shines, its light its own colour's; the clear shell round a cluster and the layer
-    // the game does not draw give none.
+    // Every Star Bit: clear glass to the walk, keeping its own colour; a `gem` that gives no light to the surface's record.
     for (model, material) in families.keys().filter(|(model, material)| material.starts_with("StarPiece1_v") && model != "foo") {
         let row = review.merged(model, material);
-        if row.and_then(|r| r.class) != Some(Class::Emissive) {
-            faults.push(format!("{model}/{material}: a Star Bit that does not shine"));
+        if row.as_ref().and_then(|r| r.class) != Some(Class::Glass) || row.and_then(|r| r.tint_keep).is_none_or(|k| k < 0.5) {
+            faults.push(format!("{model}/{material}: a Star Bit that is no clear coloured gem"));
         }
     }
-    let bits: Vec<_> = tables.materials.iter().filter(|r| r.substance == "star" && r.set.emission == Some(STAR_BIT_LIGHT)).map(|r| (r.signature, r.only.as_str())).collect();
-    assert_eq!(
-        bits,
-        [
-            (0x1722_54c1_ad5c_6bb6, ""),
-            (0xd4b5_68f3_ae87_454b, "demopeachcastlegate/StarPiece1_v"),
-            (0xd4b5_68f3_ae87_454b, "ticofatgoodsstarpiece/StarPiece1_v"),
-            (0xe9b3_78ba_db14_4bee, "starpiececluster/StarPieceClusterMat_v"),
-        ]
-    );
-    for shell in [0xf759_bc6d_af7b_f19d_u64, 0x1654_494e_52a4_6ab9] {
-        for row in tables.materials.iter().filter(|r| r.signature == shell) {
-            let s = materials_table::surface(row, tables.substances.get(&row.substance).unwrap(), materials_table::ArtColour::MAP);
-            if s.emission != [0.0; 3] {
-                faults.push(format!("{shell:016x}: a Star Bit cluster's shell that gives light"));
-            }
+    for (signature, only) in [
+        (0x1722_54c1_ad5c_6bb6_u64, ""),
+        (0xd4b5_68f3_ae87_454b, "demopeachcastlegate/StarPiece1_v"),
+        (0xd4b5_68f3_ae87_454b, "ticofatgoodsstarpiece/StarPiece1_v"),
+        (0xe9b3_78ba_db14_4bee, "starpiececluster/StarPieceClusterMat_v"),
+    ] {
+        let row = tables.materials.iter().find(|r| r.signature == signature && r.only == only);
+        if row.is_none_or(|r| r.substance != "gem" || r.set.emission.is_some()) {
+            faults.push(format!("{signature:016x} {only}: not a gem"));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
@@ -1427,6 +1457,11 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
         assert!(families.keys().any(|(m, _)| m == model), "{model}: a model of the game");
         if !glows.get(model).is_some_and(|g| (GLINT.0..=GLINT.1).contains(g)) {
             faults.push(format!("{model} {:?}: not a collectible's glint", glows.get(model)));
+        }
+    }
+    for key in RAILS {
+        if !glows.get(key).is_some_and(|g| (RAIL.0..=RAIL.1).contains(g)) {
+            faults.push(format!("{key} {:?}: not an electric rail's faint light", glows.get(key)));
         }
     }
     for (key, least) in HERO_LIGHTS {

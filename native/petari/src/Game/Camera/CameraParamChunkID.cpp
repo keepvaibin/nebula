@@ -61,10 +61,18 @@ char* CameraParamChunkID::getBuffer(u32 length) {
     return new char[length];
 }
 
+namespace {
+    // A start or an area that names no camera is id -1, and the stages' files hold its camera under the four digits the
+    // console wrote: s:ffff, c:ffff. As s:ffffffff it was found nowhere, and the start opened behind the default camera.
+    u32 idInFiles(u32 id) {
+        return id == static_cast< u32 >(-1) ? 0xFFFFu : id;
+    }
+}  // namespace
+
 void CameraParamChunkID::createCubeID(s32 zoneID, u32 id) {
     mZoneID = zoneID;
 
-    setName(MR::FormattedName("c:%04x", id));
+    setName(MR::FormattedName("c:%04x", idInFiles(id)));
 }
 
 void CameraParamChunkID::createGroupID(s32 zoneID, const char* pName, u32 index, u32 subIndex) {
@@ -88,7 +96,7 @@ void CameraParamChunkID::createEventID(s32 zoneID, const char* pName) {
 void CameraParamChunkID::createStartID(s32 zoneID, u32 id) {
     mZoneID = zoneID;
 
-    setName(MR::FormattedName("s:%04x", id));
+    setName(MR::FormattedName("s:%04x", idInFiles(id)));
 }
 
 void CameraParamChunkID::setName(const MR::FormattedName& rName) {

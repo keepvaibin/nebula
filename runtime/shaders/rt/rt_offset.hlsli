@@ -10,6 +10,9 @@
 //  - terminator_lift: Hanika 2021 (Ray Tracing Gems II ch. 4): a shadow ray's start lifted off the flat facet toward the
 //    round surface the vertex normals describe, outward only, for rays on the shading normal's front side; nothing where
 //    the vertex normals are the facet's (a crease or a flat face: no leak across it).
+//  - lift_toward: how much of that lift a ray of one direction takes. A convex body never meets a ray that leaves the front of one of its
+//    facets, so only a ray along the facet or behind it needs the round surface. Taken whole for every ray, the lift carried it past
+//    what stands on the facet: Mario's legs threw no shadow on a rounded plank (78 units on the mean, he is 160 tall).
 //  - chiang_factor: Chiang, Li and Burley 2019: the shading normal's light faded smoothly to nothing where the
 //    geometric surface turns away from the light.
 //  - rt_record_thin: the THIN flag from the cooked material record's transport (pbr surface word 0 bits 30-31), never
@@ -40,6 +43,14 @@ float3 terminator_lift(float3 p, float3 a[3], float3 n[3], float3 b) {
         lifted -= b[i] * under * n[i];
     }
     return lifted;
+}
+
+// The part of `lift` a ray takes that leaves at the cosine `facing` to the facet's normal, `away` from the eye: the whole at 0 and behind,
+// from kLiftNone on what the place itself is not known to (kLiftLeast and the distance's share), which hides nothing that stands there.
+static const float kLiftNone = 0.25f, kLiftLeast = 2.0f, kLiftFar = 1.0f / 1024.0f;
+float lift_toward(float lift, float facing, float away) {
+    const float least = min(lift, kLiftLeast + away * kLiftFar);
+    return lerp(lift, least, smoothstep(0.0f, kLiftNone, facing));
 }
 
 // A shadow ray's start toward `wi`: lifted (Hanika) where the light is on the shading normal's front side, then moved

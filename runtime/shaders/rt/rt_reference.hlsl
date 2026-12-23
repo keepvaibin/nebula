@@ -147,7 +147,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                                                                                                        : float3(0.0f, 0.0f, 0.0f);
                 }
                 const float3 from = (edge ? s.origin + rt_wander_lift(s.smooth_, rt_sun_about(s.smooth_), -turned, rt_record_wander(scatter))
-                                     : turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
+                                     : turned >= 0.0f ? rt_origin_toward(s, rt_sun_about(s.smooth_)) : s.at - s.normal * s.skin) + within_pixel;
                 // As rt_sun.hlsl's ray: the pixel's own model passed over where the ray leaves it (a clump's whole), and a
                 // character's own body within its skin (g_ray_own_slot). Without them a character's sleeve or cap edge
                 // shadowed itself in the reference where the real time's sun lights it (C7).

@@ -23,9 +23,11 @@ float water_vis_reach(float drawn_z) {
     return drawn_z > 0.0f ? min(drawn_z + 2.0f * max(kClearSlack * drawn_z, 1.0f), kWaterVisReach) : kWaterVisReach;
 }
 
-// The nearest ring along the eye's ray through `centre` (a pixel's centre): its item and its distance in units of the
-// ray (rt_eye_ray: the place is the ray times it), or false where the ray meets none within `reach` and `items` of the frame's table.
-bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out float t) {
+// The nearest ring, or bubble, along the eye's ray through `centre` (a pixel's centre): its item and its distance in
+// units of the ray (rt_eye_ray: the place is the ray times it), or false where the ray meets none within `reach` and
+// `items` of the frame's table. A glass item so marked is no water's but an effect's bubbles, which no raster draws as
+// spheres: `triangle_` names the one of its own the ray met; kItemNoTriangle for a ring.
+bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out uint triangle_, out float t) {
     RayDesc ray;
     ray.Origin = float3(0.0f, 0.0f, 0.0f);
     ray.Direction = rt_eye_ray(g_ray, centre);
@@ -34,6 +36,7 @@ bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     item = 0u;
+    triangle_ = kItemNoTriangle;
     t = reach;
     bool met = false;
     while (query.Proceed()) {
@@ -46,6 +49,8 @@ bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out
             t = at_t;
             item = candidate;
             met = true;
+            const bool bubble = (g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) == kClassGlass;
+            triangle_ = bubble ? rt_hit_triangle(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex()) : kItemNoTriangle;
             query.CommitNonOpaqueTriangleHit();  // the walk then offers nothing farther
         }
     }

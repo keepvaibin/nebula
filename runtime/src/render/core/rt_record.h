@@ -96,6 +96,7 @@ struct RtLook {
     std::uint32_t optics = 255u;           // item word 23: all passes, the class's own body and shine
     std::uint32_t env_tint = 0u;           // item word 24: none given (the reflection untinted)
     std::uint32_t program_at = 0u;        // its colour program's first byte in the model's file (RTMT, rt_measure.rs program); 0 none
+    bool record_only = false;             // that program is only for the colours the game changes in its record; no hit runs it
     bool known = false;
     bool drawn_shadow = false;  // a shadow drawn by hand (the record's HIT_DRAWN_SHADOW): never traced, never casts
     // A stand-in the tracer replaces (HIT2_HIDDEN: a screen-warp layer, the back-face twin of a fall's sheet): a blended

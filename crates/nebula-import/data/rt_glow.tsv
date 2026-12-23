@@ -17,7 +17,7 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 200 a metre (a neon sign's arc), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# rail 10 a metre (a faint glow on the ground beside it), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
 # orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
@@ -111,25 +111,28 @@ astrobasecentertop/whitemetalmat_v	own	0
 astrobasecenterb/pinkmetalmat_v	own	0
 astrobasecenterb/purplemetalmat_v	own	0
 astrobasecenterb/whitemetalmat_v	own	0
-fireball	1.0 0.50 0.15	500
-firebubble	1.0 0.50 0.15	400
-firebarball	1.0 0.50 0.15	120
-firebarcore	1.0 0.50 0.15	60
-firebullet	1.0 0.50 0.15	400
-koopafire	1.0 0.50 0.15	3000
-dinopackunfireball	1.0 0.50 0.15	800
-bosskameckfireball	1.0 0.45 0.20	800
+# A flame's or lamp's light takes the hue of its drawn bright core, a pale one, never its coloured rim's: a saturated
+# orange flooded white tiles salmon and a blue rim turned the ghost candles' halls blue (rows 342 and 335). A fire
+# ball is faint: near it a warm patch, and a white tile under it still reads white.
+fireball	1.0 0.82 0.50	125
+firebubble	1.0 0.82 0.50	100
+firebarball	1.0 0.82 0.50	30
+firebarcore	1.0 0.82 0.50	15
+firebullet	1.0 0.82 0.50	100
+koopafire	1.0 0.82 0.50	3000
+dinopackunfireball	1.0 0.82 0.50	200
+bosskameckfireball	1.0 0.82 0.55	200
 meteorstrike	1.0 0.50 0.15	4000
-elementblockfire	1.0 0.50 0.15	300
+elementblockfire	1.0 0.82 0.50	100
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	200
-electricrailmoving	own	200
-electricrailpoint	own	160
+electricrail	own	10
+electricrailmoving	own	10
+electricrailpoint	own	8
 jellyfishelectric	0.60 0.80 1.0	400
-candlestandicevolcano	1.0 0.60 0.25	150
-phantomcandlestand	0.55 0.75 1.0	50
-teresamansioncandlestand	1.0 0.60 0.25	150
+candlestandicevolcano	1.0 0.85 0.55	150
+phantomcandlestand	0.82 0.90 1.0	50
+teresamansioncandlestand	1.0 0.85 0.55	150
 gravitylighta	own	500
 spotmarklight	own	300
 torpedolight	1.0 0.90 0.70	600
@@ -147,11 +150,11 @@ dashring	own	100
 prizering	own	120
 # `model/material`: that material alone.
 meramera	1.0 0.55 0.20	400
-mariofireball	1.0 0.50 0.15	500
+mariofireball	1.0 0.82 0.50	125
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	800
 jumpbeamerbody/ray_v	1.0 0.90 0.77	800
-icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
+icelavaislandlavamovablestepa/lava_v	1.0 0.40 0.10	-300
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
 # Mario over it and the water around it; 1200, as the water between takes much of it on its way.
@@ -159,6 +162,7 @@ submarinevolcanoinside/lavaundergorund_v	1.0 0.38 0.08	1500
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.
+dinopackunbattlelv2planet/lava_v	own	0
 oceanjshapeplanet/lava2_v	own	0
 oceanjshapeplanetlow/lava2_v	own	0
 # Ice enemies: a faint cold light of their own (lit ice, a pale blue pool as the fire twin's warm one).
@@ -231,7 +235,6 @@ lavahomevolcanoinnerflow/lavaedgemat_v	own	-300
 lavameteoplanetlow/graund_m_v	own	-300
 lavashelltower/facemat_v	own	-300
 lavashelltower/facemat_v(2)	own	-300
-lavabegomanplanet/electricraildroplight_v_x	own	-150
 smallmazeplanet/torchlightmat	own	-1000
 smallmazeplanet/torchlightmat(2)	own	-1000
 smallmazeplanet/torchlightmat(3)	own	-1000
@@ -256,12 +259,12 @@ class:crystal	own	40
 # Lights that would flood what is near them, each set so a surface 3 m away takes rho x D 0.35 at its stage's low
 # exposure.
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
-koopafire/fire	1.0 0.50 0.15	539
+koopafire/fire	1.0 0.82 0.50	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-# Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
+# Lava: its picture (cook/lava_picture.rs) is the colour the game draws, white at a third of the row's luminance: with 300 a lava
+# gives the light it is seen by, and no more (its row's whole light on the stone beside it outshone the sun).
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
-dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
 exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-300
 floaterotakingplanet/lava00_v	1.0 0.40 0.10	-300
@@ -274,7 +277,7 @@ hellballrotatepartse/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsf/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsg/lava_v	1.0 0.40 0.10	-300
 iceringfireplanet/lava_01_v	1.0 0.40 0.10	-300
-koopabattlemapplanet/lavamat_v	own	-27.2
+koopabattlemapplanet/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-300
 koopabattlesunplanet/sunmat	own	-27.2
@@ -302,11 +305,11 @@ lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-300
 lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
-koopafire/fire_v_x	1.0 0.50 0.15	903
-koopaplatedamage/lavamat_v	own	-9.8
+koopafire/fire_v_x	1.0 0.82 0.50	903
+koopaplatedamage/lavamat_v	1.0 0.40 0.10	-300
 electricball/lightmat	0.60 0.80 1.0	399
 electricball/envmapmat	0.60 0.80 1.0	439
-bosskameckfireball/lambert1	1.0 0.45 0.20	463
+bosskameckfireball/lambert1	1.0 0.82 0.55	115
 # Rosalina's wand alone (its star and stick, one material): a soft light of its own. As whole models (250 cd) her
 # dress, skin and hair glowed and showed solid white in glass and mirrors; the reading pose holds no wand.
 rosetta/rosettastickmat_v	own	60
@@ -317,7 +320,7 @@ fullmoonplanet	own	3000
 lavajambosunplanet	1.0 0.62 0.22	5000
 lavaprominenceenvironment	own	600
 lavaprominencetriple	own	600
-otakingmagma	1.0 0.45 0.10	1500
+otakingmagma	1.0 0.40 0.10	-300
 koopashockwave	own	1200
 teresamansionglaringlightb	own	400
 tripodbosscore/core_v	own	479
@@ -361,7 +364,7 @@ astroroomlibrary/light_v_x	own	0
 # The pickups (m17 review): the Rainbow Star a star's light in its live rainbow colour, the Red Star its red glow.
 powerupinvincible	own	400
 powerupfoo/gcapture	1.0 0.30 0.25	300
-astrobaseb/bedroomflame_v	1.0 0.55 0.20	400
+astrobaseb/bedroomflame_v	1.0 0.85 0.55	400
 teresamansionlighta/omote_v	1.0 0.90 0.60	300
 teresamansionlightb/omote_v	1.0 0.90 0.60	300
 sandriverlighta/lightkasainside_v	1.0 0.95 0.50	300
@@ -378,7 +381,12 @@ astromapboard/screen_v	own	60
 heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
 heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0
 hellballguidepartsa/light_v	own	60
-assemblyblockpartstimera/crystal_v	own	40
+assemblyblockpartsa/corea_v	own	150
+assemblyblockpartsb/corea_v	own	150
+assemblyblockpartsc/corea_v	own	150
+assemblyblockpartsd/corea_v	own	150
+assemblyblockpartse/corea_v	own	150
+assemblyblockpartstimera/corea_v	own	150
 tripodbossbodya/arrow_v	own	60
 tripodbossfoot/arrow	own	60
 tripodbossleg2a/arrow	own	60
@@ -423,7 +431,7 @@ quarterrollgravityroomarrow/sankakulamp_v	own	60
 mirrormodelpeachcastle/madolight_v	own	150
 lavabegomanplanet/glowlightline	own	60
 lavabegomanplanetmiddle/glowlightline	own	60
-nearfire	1.0 0.50 0.15	400
+nearfire	1.0 0.82 0.50	400
 # The ? block (rt_census.rs TIER_C): a hero collectible, a mild light of its own colour as a coin's.
 itemblock	own	40
 # Good Egg capsule's Power Star (rt_census.rs TIER_C_PROGRAM): lit as every Power Star.
@@ -449,3 +457,24 @@ reversegravitytowerinside/downglight	1.0 0.85 0.65	450
 # lamp it read white over its orange (RTAAA-033). Both lamps 450 (12-11): each is one mesh of many fixtures, lit as a
 # chain of lamps scaled by 2 x a fixture's radius in metres (about 0.5), and at 150 the tower stayed dark.
 reversegravitytowerinside/lambert39	own	450
+# Surfaces the tracer showed glowing that lit nothing (12-22): those whose art is a lamp, a lit sign or an energy
+# barrier. Flat sheets, highlights, halos, water and skies among them give no light and have no row.
+dorayakifortressplanet/barriermat_v	own	600
+piefortress/barriermat_v	own	600
+piefortresslow/barriermat_v	own	600
+teresamansionglaringlighta/lambert3_v_x	own	400
+sandriverglaringlighta/lambert3_v_x	own	400
+ghostshipcaveplanet/teresaroomglaringlight01:lightmat_v_x	own	400
+warppod/lightmat_v	own	150
+astrodomeobservatory/z_spotlight_v	own	150
+heavensdoorappearstepa/appearlightmat_v	own	80
+gravitylightroad/gravitylightmat_v_x	own	150
+gravitylightroad/agravitylightmat_v_x	own	150
+astrocountdownplate/starnumber01_v_x	own	60
+astrocountdownplate/starnumber01_v_x(2)	own	60
+astrostarplatebedroom/stoneflatmat_v_x	own	60
+astrostarplatekitchen/stoneflatmat_v_x	own	60
+astrostarplatemachine/stoneflatmat_v_x	own	60
+astrostarplateobservatory/stoneflatmat_v_x	own	60
+astrostarplatetower/stoneflatmat_v_x	own	60
+astrostarplatewell/stoneflatmat_v_x	own	60

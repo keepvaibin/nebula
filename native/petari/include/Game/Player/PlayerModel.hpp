@@ -27,6 +27,16 @@ public:
     void swapDrawBuffer(u32 drawBuffer);
     void setDynamicList(const MarioModelTint* pTint);
     void setDrawView(u32 view);
+    // The poses the player's models keep, by what draws with each. The models share one list (copyExtraPoses), so a view
+    // two of them wrote would draw one with the other's matrices; each half of the list (swapDrawBuffer) holds them all.
+    enum PoseView : u32 {
+        View_Body = 0,
+        View_Silhouette = 1,         // laid flat behind what hides him
+        View_Shadow = 2,             // toward the light, for the shadow's texture
+        View_Mirror = 3,             // his reflection, or his shade on a wall
+        View_SilhouetteNormals = 4,  // his own shape, for the silhouette's rim
+        cPoseViews = 5
+    };
     // The view just calculated reads the normals of view `view`'s pose (a pose laid flat keeps none that face the eye).
     void takeNormalsFrom(u32 view);
     void directDraw();

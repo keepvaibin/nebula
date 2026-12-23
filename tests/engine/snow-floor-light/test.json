@@ -1,0 +1,95 @@
+{
+ "harness": 1,
+ "name": "snow-floor-light",
+ "about": "Snow Cap's snow floor in the enhanced look is white under the floor's own lights: its pixel shader once read the light set at row 0 and the snow was mint green",
+ "renderers": [
+  "d3d12"
+ ],
+ "save": {
+  "spin": true
+ },
+ "stage": {
+  "name": "SnowCapsuleGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1920,
+  1080
+ ],
+ "limit_seconds": 900,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_UPSCALER=off",
+  "GALAXY_FRAME_GENERATION=off"
+ ],
+ "steps": [
+  {
+   "at": 400,
+   "call": "MR::setPlayerPos",
+   "signature": "void(const Vec3f &)",
+   "args": [
+    [
+     3070.0,
+     6670.0,
+     6670.0
+    ]
+   ]
+  },
+  {
+   "at": 530,
+   "call": "MR::setPlayerPos",
+   "signature": "void(const Vec3f &)",
+   "args": [
+    [
+     20.0,
+     1010.0,
+     600.0
+    ]
+   ]
+  },
+  {
+   "at": 650,
+   "picture": "v1"
+  },
+  {
+   "at": 670,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "picture": "v1",
+   "box": [
+    160,
+    1000,
+    50,
+    50
+   ],
+   "mean_rgb": [
+    197,
+    216,
+    255
+   ],
+   "within": 35
+  },
+  {
+   "picture": "v1",
+   "box": [
+    190,
+    960,
+    40,
+    40
+   ],
+   "mean_rgb": [
+    195,
+    212,
+    252
+   ],
+   "within": 35
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}

@@ -2076,11 +2076,11 @@ void test_shader_guard() {
     {
         const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
         check(t.find("fall_plunge(") == std::string::npos &&
-                  clear_t.find("constfloat3froth=kPlungeAlbedo*(sun*v+sky)*plunge;") != std::string::npos &&
-                  clear_t.find("constfloat3below=keep_rgb*under+froth;") != std::string::npos &&
+                  clear_t.find("constfloat3froth=(kPlungeAlbedo*plunge_waves*(1.0f-froth_sheet)+min(rt_lin(froth_layer.rgb),0.9f)*froth_sheet)*(sun*v+sky);") != std::string::npos &&
+                  clear_t.find("constfloat3below=keep_rgb*under*film_dye+froth;") != std::string::npos &&
                   clear_t.find("under=lerp(under,kPlungeAlbedo") == std::string::npos &&
                   clear_t.find("constfloatstruck=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
-                  clear_t.find("constfloatplunge=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
+                  clear_t.find("constfloatplunge_waves=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
                   clear_t.find("constfloatmatte_share=foam?fall_matte:plunge;") != std::string::npos,
               "shader guard: a fall's plunge is white water on the water it strikes, mirrorless");
     }
@@ -2101,6 +2101,16 @@ void test_shader_guard() {
                   of.find("max(fall_filaments(x,cells,band),kFallDeepWhite*air*air);") != std::string::npos &&
                   waves.find("kFallDeepWhite=0.6f;") != std::string::npos,
               "water: a fall is white down its whole drop, more the farther it has fallen");
+        // And broken as it whitens: threads of white over the whole sheet, its face rougher and its sharp mirror gone to
+        // the sky's mean light, or it mirrors whole palm trees as polished glass (the owner, 12-22).
+        check(of.find("w.white=max(w.white,kFallSprayWhite*air*air*fall_filaments(x,cells,air));w.air=air;") != std::string::npos &&
+                  waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
+                  squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
+              "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
+        const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,kSeaFarCalm*far_sea)));") != std::string::npos &&
+                  seen_far.find("r=lerp(r,rt_environment_sky(g_wrap,dir,kSeaFarRough),far_sea);") != std::string::npos,
+              "water: far waves under a pixel leave the mirror's normal for the sky's blur, no white specks over the far sea");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
         // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
         check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
@@ -2128,16 +2138,45 @@ void test_shader_guard() {
     check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),item,n),1.0f/c_ior);") != std::string::npos &&
               walk.find("unbent") == std::string::npos && walk.find("kWaterWaveBend") == std::string::npos,
           "water: what lies under it is seen by Snell's law at its face, a ball of it a lens");
+    const std::string bend = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_bend_face("));
+    check(bend.find("constintwhole=max(kBendPixelsLeast,int(h_)/kBendLinesEach);") != std::string::npos,
+          "water: the face it bends by is as wide on the picture at every size, so fish under it are not torn");
     check(walk.find("if(own_met&&ring_on_rail(rt_item_ring(at))){") != std::string::npos && walk.find("rail_water(") == std::string::npos &&
               walk.find("kTubeBody") == std::string::npos && walk.find("kTubeBedLit") == std::string::npos &&
               walk.find("kTubeTint") == std::string::npos &&
               squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("kRailMirror") == std::string::npos,
           "water: a channel is its own ring's, clear as the stage's water, with no colour written for it");
-    check(squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow(")).find("sun*(mu*water_entry(mu))") != std::string::npos,
-          "water: its own light weighs the sun by its height");
+    // The light a water body scatters back weighs the sun by its height over the stage's water, and comes in from above
+    // all along the way, not through the face looked through: by that face's own normal a ring's side wall and far rim,
+    // seen along the water, had the sky's light alone and drew a nearly black band.
+    {
+        const std::string glow = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow("));
+        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*rt_sun_into_water();") !=
+                      std::string::npos &&
+                  glow.find("water_entry(mu)") == std::string::npos,
+              "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
+    }
+    // A sheet of white the game blends over still water (a water row with a body: Freezeflame's ice slide) lies on the
+    // water's pixel as froth by the alpha the game blends it by: drawn as a clear pane it took the pixel from the water
+    // and the slide read as dark deep water.
+    {
+        const std::string froth_clear = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        const std::string surface = squash(strip_comments(shader_source("rt/rt_surface.hlsl")));
+        check(surface.find("constfloatfroth=second&&class_==kClassWater?rt_optics(at).body:0.0f;") != std::string::npos &&
+                  froth_clear.find("constfloatplunge=saturate(plunge_waves+froth_sheet*(1.0f-plunge_waves));") != std::string::npos &&
+                  froth_clear.find("min(rt_lin(froth_layer.rgb),0.9f)*froth_sheet)*(sun*v+sky);") != std::string::npos,
+              "water: a white sheet blended over still water is froth on it, by its own alpha, never a pane in its place");
+    }
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
+    check(walk.find(":water_body&&!rt_eye_under()?kGlobeIor:") != std::string::npos,
+          "water: a globe is a hollow shell, so what it holds is seen upright and in its place");
+    check(squash(strip_comments(shader_source("rt/rt_transmit.hlsl"))).find("kGlobeIor=1.0f;") != std::string::npos, "water: a globe turns the look nowhere");
+    check(walk.find("if(!rt_eye_under()&&ring_on_rail(rt_item_ring(at))){t=channel_water(t,seen);}") != std::string::npos &&
+              squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=channel_water(r,rt_sky_mean());") != std::string::npos &&
+              squash(strip_comments(shader_source("water/water_meniscus.hlsli"))).find("kChannelTint=0.18f,kChannelLeast=0.75f;") != std::string::npos,
+          "water: a channel is a slight cyan and never darker than three quarters of what stands behind it");
     check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
           "water: froth takes no more light than a white thing there");
 
@@ -2277,7 +2316,7 @@ void test_water_kinds() {
     // water's own backscatter alone (TearDrop's black ball) and a bluer deep.
     const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
     const auto light_cyan = [&](Vec3 d) { return never_blue(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
-    for (const WaterKind k : {WaterKind::Sea, WaterKind::Cave, WaterKind::Still}) {
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Fresh, WaterKind::Cave, WaterKind::Still}) {
         check(light_cyan(water_optics(k).deep), "water kinds: deep water is light, cyan and never blue, never black");
     }
     check(!light_cyan({0.0048f, 0.029f, 0.029f}), "water kinds: planted: a black ball of water is refused");
@@ -2286,9 +2325,7 @@ void test_water_kinds() {
               std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
           "water kinds: a lagoon over no floor is water over its white sand");
     check(!never_blue({0.03f, 0.296f, 0.356f}), "water kinds: planted: a bluer deep is refused");
-    const Vec3 fresh_deep = water_optics(WaterKind::Fresh).deep;
-    check(std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}),
-          "water kinds: a fresh stream's deep water near grey");
+    check(!light_cyan({0.04f, 0.06f, 0.055f}), "water kinds: planted: a dark grey fresh water is refused");
     check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
 }
@@ -3831,7 +3868,7 @@ void test_water_light() {
           "crest light, white water: read for water alone");
     check(c.find("under+=rt_water_body()*kCrestHue*sun*v*(crest_sss*(toward*toward*toward+kCrestWrap*saturate(1.0f-c)));") != std::string::npos &&
               c.find("}elseif(water){constfloattoward=saturate(dot(look,rt_sun_about(n)));") != std::string::npos &&
-              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under+froth;"),
+              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under*film_dye+froth;"),
           "crest light: the sun that reaches it alone, in the stage's own water, under the mirror and beside the white water");
     const std::array<float, 3> hue = shader_constant(clear, "kCrestHue");
     check(hue[0] <= 1.0f && hue[1] >= 1.0f && hue[1] <= 1.4f && hue[2] >= 1.0f && hue[2] <= 1.4f, "crest light: a shade toward teal, no neon");
@@ -5017,6 +5054,9 @@ void test_ring_water() {
                 red_kept(depth_, 4000.0f), red_kept(depth_, 2200.0f), red_kept(700.0f, 4000.0f));
     check(red_kept(depth_, 4000.0f) < 0.8f && red_kept(depth_, 2200.0f) > 0.5f, "ring water: thin over the sky it still reads a slight cyan");
     // A swimmer the depth holds behind the surface is no bed: the aim at it would lay him straight over the bent view of him.
+    check(transmit.find("if(stage==0u&&water_body&&first&&segment==0u&&!k.moving){") != std::string::npos &&
+              transmit.find("}elseif(stage==4u){if(got.met&&got.moving){k=got;") != std::string::npos,
+          "water: a swimmer in a ball of water shows where the game draws him");
     check(transmit.find("}elseif(got.met&&!got.moving){") != std::string::npos &&
               transmit.find("k.moving=k.l.hit&&(g_items.Load(g_at.x+k.l.h.item*kItemBytes+4u)&kItemMoves)!=0u;") != std::string::npos,
           "water: the look is aimed at the drawn bed only where that is no swimmer");
@@ -5086,8 +5126,8 @@ void test_clear_bodies() {
     check(transmit.find("returnmax(lerp(cast,lin/max(max(lin.r,max(lin.g,lin.b)),0.002f),dyed),1e-4f);") != std::string::npos &&
               transmit.find("kGlassPale=0.35f,kGlassDyed=0.7f;") != std::string::npos,
           "glass: saturated art is a dye: it passes that hue whole, not a tenth of its colour (the door jewels)");
-    check(transmit.find("constboolblack=(colour&0xFFFFFFu)==0u;constfloat3art=configured&&!black?") != std::string::npos,
-          "glass: a black row is no cast on a stone: the pixel's paint colours it (the green warp star)");
+    check(transmit.find("constboolblank=clear_blank_row(colour);constfloat3art=configured&&!blank?") != std::string::npos,
+          "glass: a black or white row is no cast on a stone: the pixel's paint colours it (the green warp star, the door jewels)");
     check(clear.find("constfloatkIceFrost=0.2f,kIcePaintedFrost=0.7f;") != std::string::npos &&
               clear.find("constfloatpainted=lerp(kIceFrost,kIcePaintedFrost,smoothstep(kIceArtFrom,kIceArtWhite,luminance(art)));") != std::string::npos,
           "ice: its frost follows its art, so a white floor is seen to stand on");
@@ -5097,8 +5137,31 @@ void test_clear_bodies() {
               std::string::npos,
           "ice: a white row does not bleach a blue block: the art says the colour");
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
-    check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
-          "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
+    check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
+          "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
+    check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
+          "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
+    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
+              clear.find("own_body?max(art,float3(0.35f,0.35f,0.35f))*kIceHue:art;") != std::string::npos &&
+              clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
+              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
+          "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
+    // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
+    // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.
+    const std::size_t bounds_at = clear.find("staticconstfloatkGlassSkyEmpty=");
+    float empty_most = 1.0f, drawn_least = 1.0f;
+    if (bounds_at != std::string::npos) {
+        const std::string bounds = clear.substr(bounds_at, clear.find(';', bounds_at) - bounds_at);
+        empty_most = std::stof(bounds.substr(bounds.find('=') + 1));
+        drawn_least = std::stof(bounds.substr(bounds.find("kGlassSkyDrawn=") + 15));
+    }
+    check(empty_most > 0.001f && drawn_least < 0.033f && empty_most < drawn_least &&
+              clear.find("return1.0f-smoothstep(kGlassSkyEmpty,kGlassSkyDrawn,drawn);") != std::string::npos &&
+              clear.find("returnmax(g_sun_light.rgb,0.0f)*light*glass_empty_sky(dir);") != std::string::npos,
+          "glass: a flat pane under a dark blue sky mirrors that sky, not a white studio plate");
+    check(clear.find("constfloatfloor_=smoothstep(0.995f,0.999f,dot(n,up));") != std::string::npos &&
+              clear.find("(1.0f-floor_)*(kGlassFill*") != std::string::npos,
+          "glass: on a floor in black space the studio's fill and strip do not lie over the pane as one white plate");
 }
 
 void test_water_owner() {

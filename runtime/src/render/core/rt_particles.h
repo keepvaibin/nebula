@@ -69,6 +69,28 @@ inline NebulaParticleShape rt_particle_at(const NebulaParticleShape& s, float ti
     return out;
 }
 
+// An effect's bubbles as the frame lists them: instances of particle shapes (`mesh` their rows a shape) of an effect of
+// the bubble shape (rt_effects.tsv: `bubble_row`). The tracer makes each particle a sphere of the clear layer.
+inline bool rt_item_bubbles(std::uint32_t flags, std::uint32_t mesh, bool bubble_row) noexcept {
+    return (flags & NEBULA_ITEM_INSTANCES) != 0u && mesh == sizeof(NebulaParticleShape) / 16u && bubble_row;
+}
+
+// Whether the scene walk has no vertices to trace for a draw whose flags hold `not_placed` (the frame's own vertices:
+// the ring, instances, widened lines and points, bands, patterns): all but a band of the programs it takes (`band`) and
+// an effect's bubbles, which it makes spheres of. Left out with the other instanced draws, no bubble was ever traced.
+inline bool rt_item_unplaced(std::uint32_t not_placed, bool band, bool bubbles) noexcept {
+    return not_placed != 0u && !band && !bubbles;
+}
+
+// Whether this frame traces its effects' bubbles. A sphere behind a water surface is not seen through it (the water's
+// refracted ray meets the solid scene alone), so a bubble under a sea looked at from above would be gone: there they stay
+// the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres.
+inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn) noexcept { return camera_in_water || !water_drawn; }
+// A traced bubble's item word 15 (its index, (ior - 1) x 100 in bits 12-19). In air it is a soap film of water's index
+// (33). With the eye under water it is a ball of air (1, the records' index of air): read as water's index there, it was
+// water in water and all but gone.
+inline constexpr std::uint32_t rt_bubble_index(bool eye_under) noexcept { return (eye_under ? 1u : 33u) << 12u; }
+
 // The light a draw gives its particles, in four words: the light from all about and the key light with as much of it as
 // reaches the emitter (each ten bits a channel of its root over kRtSpriteLightMost), the way to the key light (each part
 // in ten bits), and the gain over white (sixteenths, 16 bits), Henyey and Greenstein's g (8 bits, 0 to 1) and the

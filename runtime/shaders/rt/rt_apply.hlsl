@@ -14,7 +14,9 @@
 // with no surface keep the scene's.
 // Under the player, the landing cue (the menu's PLATFORMING LANDING SHADOW): airborne by default, a gentle soft disc
 // along his drop only while he is in the air, so where he will land shows; none while he stands on the ground, where
-// his boots' traced shadow is his only one. Every other shadow is the traced sun's and the lamps' alone.
+// his boots' traced shadow is his only one. Where the traced sun does not reach the ground under him (below it, or no
+// sun at all) he keeps a soft shadow straight under him, standing or in the air, whatever the menu's cue. Every other
+// shadow is the traced sun's and the lamps' alone.
 // The surface's specular picture (rt_reflect_out.hlsl: the reflections, the lamps' highlights, the sun's highlight) adds over the diffuse, which takes the diffuse share its alpha holds.
 // Where water, glass or ice of the clear layer stands in front of the opaque surface, its colour (rt_clear.hlsl, in the
 // display's range already) goes in place of the scene's; the raster leaves those draws out.
@@ -66,6 +68,10 @@ static const float kLandingCueAirborne = 0.30f, kLandingCueClassic = 0.65f;
 // Airborne: his clearance over the ground below him (along his gravity) at which the cue starts and is whole. Under
 // kCueGrounded he stands on it (a step, a slope, a jump's first frames) and his boots' traced shadow is his only one.
 static const float kCueGrounded = 25.0f, kCueWhole = 80.0f;
+// The player's own shadow where no sun reaches his ground (g_pass_value[2].z at its middle: core::rt_player_shadow):
+// its radius in his body's across, and by how much it widens a unit of his height; its height at half strength; from
+// how far above his feet down it lies (the ground under one boot, not the boots).
+static const float kShadeWide = 1.2f, kShadeSpread = 0.3f, kShadeHalf = 250.0f, kShadeAbove = 16.0f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
@@ -223,20 +229,25 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     const float3 off = place - feet.xyz;
     const float along = dot(off, way.xyz);
     const uint mode = uint(g_pass_value[2].y + 0.5f);
-    if (mode == kCueOff || place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
+    const float shade = g_pass_value[2].z;
+    if ((mode == kCueOff && shade <= 0.0f) || place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
         return 1.0f;
     }
     // Airborne: none while he stands on this ground (his clearance over it, feet to face along his gravity).
-    const float rise = mode == kCueClassic ? 1.0f : smoothstep(kCueGrounded, kCueWhole, along);
-    if (rise <= 0.0f) {
-        return 1.0f;
-    }
+    const float rise = mode == kCueClassic ? 1.0f : mode == kCueAirborne ? smoothstep(kCueGrounded, kCueWhole, along) : 0.0f;
     const float height = along - start;
     const float aside = length(off - along * way.xyz);
     const float wide = max(height * g_stage.w, 1.0f);
     const float under = 1.0f - smoothstep(feet.w - wide, feet.w + wide, aside);
     const float fade = 1.0f - saturate(height / max(way.w - start, 1.0f));
-    if (under * fade <= 0.0f) {
+    const float strength = mode == kCueClassic ? kLandingCueClassic : kLandingCueAirborne * rise * saturate(2.0f * sun_v);
+    // His own shadow: a soft disc, wider and weaker the higher he is, so a jump can be judged by it.
+    const float clear_of = max(along, 0.0f);
+    const float size = feet.w * kShadeWide + kShadeSpread * clear_of;
+    const float own = shade * (1.0f - smoothstep(0.5f * size, 1.3f * size, aside)) * smoothstep(-kShadeAbove - 8.0f, -kShadeAbove, along) /
+                      (1.0f + clear_of / kShadeHalf);
+    const float take = max(strength * under, own) * fade;
+    if (take <= 0.0f) {
         return 1.0f;
     }
     // On the first ground below him alone, as the game's shadow lands: back up the drop from the face toward his feet
@@ -246,8 +257,7 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     if (up > 0.0f && rt_through_of(place + normal * kCueLift, -way.xyz, up, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).x < 0.5f) {
         return 1.0f;
     }
-    const float strength = mode == kCueClassic ? kLandingCueClassic : kLandingCueAirborne * rise * saturate(2.0f * sun_v);
-    return lerp(1.0f, 1.0f - under * fade, strength);
+    return 1.0f - take;
 }
 
 // The light a surface gives by itself at a pixel, over what it sends back: its record's emission in its art there, by the very
@@ -260,7 +270,7 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
-    const bool gives = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
@@ -268,7 +278,9 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
         const float2 none = float2(0.0f, 0.0f);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
         RtHit h;
+        g_thick_whole = true;  // lava's light from where the eye meets its relief, as the surface pass
         rt_hit_read(item - 1u, triangle_, hit.weight.yz, hit.t * length(ray), float3(0.0f, 0.0f, 0.0f), normalize(ray), abs(g_ray.x), h);
+        g_thick_whole = false;
         sent = h.emission;
     }
     return sent;

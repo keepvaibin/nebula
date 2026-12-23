@@ -212,6 +212,11 @@ namespace Frame {
         cMorePointLights = 8,
     };
     void usePointLights(const LightRecord* const* ppRecords, u32 count);
+    // Each light draws take now in a colour (r g b times pColor, 0-1), until untintLights puts back what this saved
+    // into pSaved and pStamps (room for cTintedLights each); returns how many it saved.
+    enum { cTintedLights = 32 };
+    u32 tintLights(const f32* pColor, NebulaFrameLight* pSaved, u32* pStamps);
+    void untintLights(const NebulaFrameLight* pSaved, const u32* pStamps, u32 count);
     // The lights' ambient colours now (0-1), channels 0 and 1 (FRAME-MODEL 2.14: a set is its lights and its ambient): a
     // material with its own sets them (MaterialDraw::send), an actor's light channel 0's after it; they stay for the draws
     // after them. A material record that reads the ambient names this pair (currentAmbient).

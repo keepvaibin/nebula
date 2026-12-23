@@ -13,6 +13,19 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The longest side of a made picture.
 pub const MOST: u32 = 1024;
 
+/// Vertex alphas no further apart than this are one number, which plan.draw takes at its mean.
+const ALPHA_ONE: f64 = 0.03;
+
+/// A layer whose period is within this share of a whole number of the picture's is laid at the whole number. A floor's
+/// checker at 1.96 tiles of its marble (Good Egg's round room) was no picture at all, and the checker was lost.
+const NEAR_WHOLE: f64 = 0.03;
+
+/// The whole number of steps `step` stands within NEAR_WHOLE of, a way of one (`by` 1) or of two (a mirrored texture).
+fn near_whole(step: f64, by: f64) -> Option<f64> {
+    let whole = (step / by).round();
+    ((step / by - whole).abs() <= NEAR_WHOLE * whole.abs().max(1e-3)).then_some(whole * by)
+}
+
 /// A record's map entry whose picture is in the game file's own surface section and not among the model's: the second
 /// hash of the entry, with the material's map numbers that went in as its low byte.
 pub const MADE_MARK: u64 = 0x4D41_4445_5049_4300;
@@ -134,11 +147,28 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
     if drawn.iter().any(|f| f.warped) {
         return Err(Why::Warped);
     }
-    let mut blends = false;
+    // A mix by a vertex's alpha is no one picture only where that alpha differs across the mesh: Good Egg's marble
+    // floor reads one that is 1 everywhere, and was left without its checker.
+    let mut blends = [false; 2];
     for &id in &split.art[..3] {
-        split.full.walk(id, &mut |n| blends |= matches!(n, Node::Vertex(_, 3)));
+        split.full.walk(id, &mut |n| {
+            if let Node::Vertex(c, 3) = *n {
+                blends[usize::from(c).min(1)] = true;
+            }
+        });
     }
-    if blends {
+    let art = Art { laid, m, split };
+    let varying = |n: usize| {
+        let (mut low, mut high) = (f64::MAX, f64::MIN);
+        for s in laid.shapes_of(material) {
+            for &v in &laid.posed[s].indices {
+                let a = art.colours(&laid.meshes[s], v as usize)[n][3];
+                (low, high) = (low.min(a), high.max(a));
+            }
+        }
+        high - low > ALPHA_ONE
+    };
+    if (0..2).any(|n| blends[n] && varying(n)) {
         return Err(Why::VertexBlend);
     }
     let base = match base_coord {
@@ -204,19 +234,28 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
     let mut wrap = [0u8; 2];
     let mut size = [4u32; 2];
     for a in 0..2 {
-        let repeats = layers.iter().all(|l| {
-            let Some((_, own)) = laid.picture(m, l.map) else { return false };
-            (0..2).all(|k| {
-                let step = l.to[k][a];
-                let whole = |by: f64| (step / by - (step / by).round()).abs() < 1e-4;
-                match own[k] {
-                    1 => whole(1.0),
-                    2 => whole(2.0),
-                    _ => step.abs() < 1e-9,
-                }
+        // The step each layer takes along this way of the picture where it repeats with it.
+        let steps: Option<Vec<[f64; 2]>> = layers
+            .iter()
+            .map(|l| {
+                let (_, own) = laid.picture(m, l.map)?;
+                let step = |k: usize| match own[k] {
+                    1 => near_whole(l.to[k][a], 1.0),
+                    2 => near_whole(l.to[k][a], 2.0),
+                    _ => (l.to[k][a].abs() < 1e-9).then_some(0.0),
+                };
+                Some([step(0)?, step(1)?])
             })
-        });
-        wrap[a] = if repeats {
+            .collect();
+        wrap[a] = if let Some(steps) = steps {
+            // Laid at the whole number about the mesh's middle, where the two ways of laying it differ least.
+            let middle = 0.5 * (low[a] + high[a]);
+            for (l, step) in layers.iter_mut().zip(steps) {
+                for k in 0..2 {
+                    l.to[k][2] += (l.to[k][a] - step[k]) * middle;
+                    l.to[k][a] = step[k];
+                }
+            }
             1
         } else if low[a] >= -1.0 / 64.0 && high[a] <= 1.0 + 1.0 / 64.0 {
             0
@@ -330,7 +369,7 @@ pub fn cleaned_apart(art: &Art, material: usize, swap: (u32, &Picture)) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::super::super::art_split;
-    use super::super::super::model_ir::{plain_texture, ArraysIr, CoordIr, CoordMatrixIr, Corner, GroupIr, ModelIr, ShapeIr, StageIr, ATTR_NORMAL};
+    use super::super::super::model_ir::{plain_texture, ArraysIr, CoordIr, CoordMatrixIr, Corner, GroupIr, ModelIr, ShapeIr, StageIr, ATTR_COLOR0, ATTR_NORMAL};
     use super::super::super::texture::{cook, Format, Image};
     use super::super::{colour_of, colour_over, held_stops, FinishedMap, Made};
     use super::*;
@@ -415,6 +454,7 @@ mod tests {
             plan(&laid, 0, &split, 0, moves).err()
         };
         assert_eq!(why(&square(3.0, 1.5), Moves::default()), Some(Why::Repeat), "one and a half tiles a tile, past the picture");
+        assert_eq!(why(&square(3.0, 1.97), Moves::default()), None, "near enough two tiles a tile: laid at two");
         assert_eq!(why(&square(1.0, 1.5), Moves::default()), None, "the same within one tile: the picture stops at its edges");
         assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 1, maps: 0 }), Some(Why::Moving), "one layer scrolls over the other");
         assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 0, maps: 2 }), Some(Why::Moving), "a layer's texture is swapped");
@@ -425,6 +465,15 @@ mod tests {
         let mut second = square(1.0, 2.0);
         second.materials[0].coords[1].source = 5;
         assert_eq!(why(&second, Moves::default()), Some(Why::OtherSet));
+        // Times the vertex's alpha: one number over the mesh is no hindrance, a painted blend is.
+        let mut mixed = square(1.0, 2.0);
+        mixed.shapes[0].groups[0].attributes |= ATTR_COLOR0;
+        let m = &mut mixed.materials[0];
+        (m.channel_count, m.channels[1].material_source, m.pixel_stage_count) = (1, 1, 3);
+        m.stages.push(StageIr { map: 0xFF, coord: 0xFF, channel: 4, color_in: [15, 0, 11, 15], alpha_in: [7, 7, 7, 7], color_clamp: 1, alpha_clamp: 1, ..Default::default() });
+        assert_eq!(why(&mixed, Moves::default()), None, "one alpha at every corner");
+        mixed.arrays.colors[0][0] = 0xFFFF_FF40;
+        assert_eq!(why(&mixed, Moves::default()), Some(Why::VertexBlend));
     }
 
     /// Paint in a map that the finished picture already lacks is not taken out again at the corners.
@@ -435,7 +484,7 @@ mod tests {
             let mut surface = super::super::super::materials_table::Surface::default();
             surface.texture[0] = texture;
             surface.art.vertex_on_map = vertex;
-            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], fit: super::super::Fit { off: 0.0, map: true, vertex } }]
+            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], fit: super::super::Fit { off: 0.0, map: true, vertex }, painted: false }]
         };
         let kept = |made: &[Made], done: &[u32]| {
             let mut stops = vec![vec![1.0; 4]];

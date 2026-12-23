@@ -2021,7 +2021,7 @@ pub fn prepare_written_files(
     tell: &mut dyn FnMut(f64) -> bool,
 ) -> Result<()> {
     enum Found {
-        Writes(clip::ClipIr),
+        Writes(String, clip::ClipIr),
         Moves(String, clip::ClipIr),
         Model(String, Box<super::model_ir::ModelIr>),
     }
@@ -2030,7 +2030,7 @@ pub fn prepare_written_files(
         walk_file(&format!("/{}", file.path), bytes, &mut |name, bytes| {
             let lower = name.to_ascii_lowercase();
             if lower.ends_with(".brk") {
-                found.push(Found::Writes(clip::read(&bytes).with_context(|| name.to_string())?));
+                found.push(Found::Writes(name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
             } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
                 found.push(Found::Moves(name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
             } else if super::native_data::is_model_file(&bytes) {
@@ -2046,7 +2046,7 @@ pub fn prepare_written_files(
     let mut take = |found: Vec<Found>| {
         for one in found {
             match one {
-                Found::Writes(clip) => written.add(&clip),
+                Found::Writes(name, clip) => written.add(&name, &clip),
                 Found::Moves(name, clip) => written.add_moves(&name, &clip),
                 Found::Model(name, ir) => super::hit_record::twins_put(&name, &ir),
             }
@@ -2296,15 +2296,40 @@ fn archive_of(file: &str) -> String {
     file[..end].to_string()
 }
 
+/// An archive's own name, which is its model's.
+fn archive_stem(file: &str) -> String {
+    let archive = archive_of(file);
+    let name = archive.rsplit('/').next().unwrap_or(&archive);
+    name.strip_suffix(".arc").unwrap_or(name).to_string()
+}
+
+/// A track's value at its first or its last key.
+fn track_end(c: &ClipIr, t: &Track, last: bool) -> f32 {
+    let (stride, value) = (usize::from(t.stride), usize::from(t.stride >= 3));
+    let key = if last { (t.count as usize).saturating_sub(1) } else { 0 };
+    match t.count {
+        0 => 0.0,
+        1 => c.values[t.at as usize],
+        _ => c.values[t.at as usize + key * if stride < 3 { 1 } else { stride } + value],
+    }
+}
+
 /// What register animations can write, by material name: every animation of the game, because an actor can play another
 /// archive's. Colour and alpha of registers 0 to 2.
 #[derive(Default, Clone)]
-pub struct Written(HashMap<Vec<u8>, [[Option<Range>; 2]; 3]>, bool, HashMap<(String, Vec<u8>), super::pbr_pack::finished::Moves>);
+pub struct Written(HashMap<Vec<u8>, [[Option<Range>; 2]; 3]>, bool, HashMap<(String, Vec<u8>), super::pbr_pack::finished::Moves>, HashMap<(String, Vec<u8>), TurnedOn>);
+
+/// What the clip that turns a part of the Observatory on (REVIVAL) gives one of its materials: registers C0 to C2 and
+/// constants K0 to K3 at its first frame and its last, in steps of 1/255; None where it leaves one alone.
+type TurnedOn = [Option<[[f32; 4]; 2]>; 7];
+
+/// The clip a part of the Observatory comes on with; the game holds it at its first frame until the player has the star.
+const REVIVAL: &str = "revival.brk";
 
 impl Written {
     /// For materials cooked apart from the game's whole set (a mod's): any animation may write any register.
     pub fn unknown() -> Written {
-        Written(HashMap::new(), true, HashMap::new())
+        Written(HashMap::new(), true, HashMap::new(), HashMap::new())
     }
     /// What the texture matrix and pattern clips of an archive move, by material: `file` any file of the archive.
     pub fn add_moves(&mut self, file: &str, c: &ClipIr) {
@@ -2321,9 +2346,19 @@ impl Written {
     pub fn moves(&self, file: &str, material: &str) -> super::pbr_pack::finished::Moves {
         self.2.get(&(archive_of(file), material.as_bytes().to_vec())).copied().unwrap_or_default()
     }
-    pub fn add(&mut self, c: &ClipIr) {
+    pub fn add(&mut self, file: &str, c: &ClipIr) {
         if c.kind != KIND_REGISTERS {
             return;
+        }
+        if file.to_ascii_lowercase().ends_with(REVIVAL) {
+            for (e, target) in c.targets.iter().enumerate() {
+                let slot = usize::from(target.slot) + if e < c.first_count as usize { 0 } else { 3 };
+                if (e < c.first_count as usize && target.slot >= 3) || slot >= 7 {
+                    continue;
+                }
+                let ends = [false, true].map(|last| [0, 1, 2, 3].map(|k| track_end(c, &c.tracks[e * 4 + k], last)));
+                self.3.entry((archive_stem(file), target.name.clone())).or_default()[slot] = Some(ends);
+            }
         }
         for e in 0..c.first_count as usize {
             let target = &c.targets[e];
@@ -2339,6 +2374,34 @@ impl Written {
                 *at = Some(at.map_or(r, |o| o.hull(r)));
             }
         }
+    }
+    /// The model as the player has it for the rest of the game: a paint its file holds turned off, every colour the clip
+    /// raises standing where the clip begins (the Observatory's centre at no star: constant 0), at the clip's end. What
+    /// the tracer reads of a surface is cooked from it, its colour and its program's own values alike, so that the game's
+    /// lit values change nothing and its dark ones darken. Cooked dark, the lit ones were eight times the colour: lime.
+    pub fn turned_on<'a>(&self, model: &str, ir: &'a ModelIr) -> std::borrow::Cow<'a, ModelIr> {
+        const NEAR: f32 = 8.0; // steps of 1/255 a value may stand off the clip's first frame
+        const RISE: f32 = 40.0; // and has to rise by, to be one the clip turns on
+        let most = |c: &[f32; 4]| c[0].max(c[1]).max(c[2]);
+        let mut out = std::borrow::Cow::Borrowed(ir);
+        for (i, m) in ir.materials.iter().enumerate() {
+            let Some(row) = self.3.get(&(model.to_ascii_lowercase(), m.name.as_bytes().to_vec())) else { continue };
+            let held = |n: usize| if n < 3 { m.registers[n].map(f32::from) } else { m.constants[n - 3].map(f32::from) };
+            let raised: Vec<(usize, [f32; 4], [f32; 4])> =
+                (0..7).filter_map(|n| row[n].map(|[first, last]| (n, first, last))).filter(|(_, first, last)| most(last) >= most(first) + RISE).collect();
+            let off = |(n, first, _): &(usize, [f32; 4], [f32; 4])| (0..3).all(|k| (held(*n)[k] - first[k]).abs() <= NEAR);
+            if raised.is_empty() || !raised.iter().all(off) {
+                continue; // nothing is raised, or its file has it on
+            }
+            let m = &mut out.to_mut().materials[i];
+            for (n, _, last) in raised {
+                for k in 0..4 {
+                    let v = last[k].round();
+                    if n < 3 { m.registers[n][k] = v.clamp(-1024.0, 1023.0) as i16 } else { m.constants[n - 3][k] = v.clamp(0.0, 255.0) as u8 }
+                }
+            }
+        }
+        out
     }
     pub fn registers(&self, m: &MaterialIr) -> Registers {
         let mut out = Registers::of(m);
@@ -2429,7 +2492,7 @@ pub fn write_set(input: &Path, output: &Path) -> Result<()> {
     let mut written = Written::default();
     walk_files(input, &mut |name, bytes| {
         if name.to_ascii_lowercase().ends_with(".brk") {
-            written.add(&clip::read(&bytes).with_context(|| name.to_string())?);
+            written.add(name, &clip::read(&bytes).with_context(|| name.to_string())?);
         }
         Ok(())
     })?;
@@ -2507,6 +2570,35 @@ mod fold_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Observatory's centre (astrobasecentera's pink and white): its file holds the colour turned off, its archive's
+    /// revival clip raises it. The tracer's record and program are cooked from the clip's end; a file that holds it lit, a
+    /// clip of another name or of another model's archive changes nothing.
+    #[test]
+    fn a_part_that_comes_on_is_cooked_lit() {
+        let clip = |constant: u8, last: f32| ClipIr {
+            kind: KIND_REGISTERS,
+            frames: 119,
+            second_count: 1,
+            tracks: (0..4u32).map(|k| Track { count: 2, stride: 3, integer_keys: false, at: k * 6 }).collect(),
+            targets: vec![clip::Target { name: b"pink".to_vec(), material: 0, slot: constant, center: [0.0; 3] }],
+            values: (0..4).flat_map(|k| if k < 3 { [0.0, 0.0, 0.0, 119.0, last, 0.0] } else { [0.0, 255.0, 0.0, 119.0, 255.0, 0.0] }).collect(),
+            ..ClipIr::default()
+        };
+        let model = |constant: u8| {
+            let pink = MaterialIr { name: "pink".into(), constants: [[constant, constant, constant, 255], [255; 4], [255; 4], [255; 4]], ..MaterialIr::default() };
+            ModelIr { materials: vec![pink, MaterialIr { name: "other".into(), ..MaterialIr::default() }], ..ModelIr::default() }
+        };
+        let mut written = Written::default();
+        written.add("/ObjectData/Center.arc/Revival.brk", &clip(0, 127.0));
+        written.add("/ObjectData/Lamp.arc/Active.brk", &clip(0, 200.0));
+        let shown = |name: &str, file: u8| written.turned_on(name, &model(file)).materials.iter().map(|m| m.constants[0]).collect::<Vec<_>>();
+        assert_eq!(shown("center", 0), [[127, 127, 127, 255], [0; 4]], "off in its file: as the clip leaves it");
+        assert_eq!(shown("center", 126)[0], [126, 126, 126, 255], "lit in its file: the file's own");
+        assert_eq!(shown("lamp", 0)[0], [0, 0, 0, 255], "a lamp that comes on now and then stays as its file has it");
+        assert_eq!(shown("centertop", 0)[0], [0, 0, 0, 255], "another model");
+        assert!(matches!(written.turned_on("center", &model(126)), std::borrow::Cow::Borrowed(_)), "no copy where nothing changes");
+    }
 
     #[test]
     fn files_worked_on_side_by_side_are_taken_in_the_discs_order() {

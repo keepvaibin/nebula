@@ -14,6 +14,7 @@
 #include "render/core/fade_stencil.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
+#include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
@@ -1150,6 +1151,10 @@ bool water_is_told_by_the_items() {
     bool ok = expect(!rt_items_hold_water(items) && rt_items_hold_glass(items), "glass is no water");
     items[2u * kRtItemWords + kRtItemClassWord] = kRtItemClassWater | 0x12340000u;
     ok &= expect(rt_items_hold_water(items) && !rt_items_hold_water({}), "an item of water is, whatever its other bytes");
+    // An item no raster draws (a bubble's sphere) is told too: the clear layer's visibility then sends the eye's ray.
+    ok &= expect(!rt_items_ray_found(items), "no item of these is found by the ray");
+    items[kRtItemWords + 1u] = kRtItemRinged;
+    ok &= expect(rt_items_ray_found(items) && !rt_items_ray_found({}), "a marked item is");
     return ok;
 }
 
@@ -1901,17 +1906,20 @@ bool silvered_glass_after_the_point_is_the_clear_layers() {
                      rt_clear_layer_draw(true, false, true, false, false, true),
                  "blended, water drawn opaque, and glass after the point that is the layer's, as before");
     // Freezeflame's lake: BackFaceMat, glass, metal 0.32 (82 of 255), drawn opaque after the point.
-    ok &= expect(rt_later_glass(true, false, false, true, 82u, false) == RtLaterGlass::Clear,
+    ok &= expect(rt_later_glass(true, false, false, true, 82u, false, false) == RtLaterGlass::Clear,
                  "a silvered lake after the point is traced as the clear layer's, its raster draw left out (RTAAA-022)");
     // Good Egg's capsule: IceMat_v, glass, metal 0, no frame copy.
-    ok &= expect(rt_later_glass(true, false, false, true, 0u, false) == RtLaterGlass::LeftOut,
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, false, false) == RtLaterGlass::LeftOut,
                  "bare glass after the point stays the game's art over the picture (RTQA-005: the capsule keeps its sun)");
-    ok &= expect(rt_later_glass(true, false, false, true, 0u, true) == RtLaterGlass::Clear,
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, true, false) == RtLaterGlass::Clear,
                  "glass over a copy of the frame after the point is the clear layer's");
-    ok &= expect(rt_later_glass(false, false, false, true, 82u, false) == RtLaterGlass::NotGlass &&
-                     rt_later_glass(true, true, false, true, 82u, false) == RtLaterGlass::NotGlass &&
-                     rt_later_glass(true, false, true, true, 82u, true) == RtLaterGlass::NotGlass &&
-                     rt_later_glass(true, false, false, false, 255u, true) == RtLaterGlass::NotGlass,
+    // Battlerock's bell (capsulecage CrystalBackFace): an opaque material, drawn after the point.
+    ok &= expect(rt_later_glass(true, false, false, true, 0u, false, true) == RtLaterGlass::Clear,
+                 "glass of an opaque material after the point is traced as glass, never left as an opaque slab");
+    ok &= expect(rt_later_glass(false, false, false, true, 82u, false, false) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, true, false, true, 82u, false, false) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, false, true, true, 82u, true, true) == RtLaterGlass::NotGlass &&
+                     rt_later_glass(true, false, false, false, 255u, true, true) == RtLaterGlass::NotGlass,
                  "before the point, blended, the dome and a draw not of glass are the walk's other rules");
     return ok;
 }
@@ -3483,10 +3491,64 @@ bool the_bubble_sphere_is_closed_and_outward() {
     ok &= expect(outward(corners, area, off) == 80u, "every face turned outward");
     ok &= expect(off < 1e-5f, "every corner on the unit sphere (its place its normal)");
     ok &= expect(area > 0.9 * 4.0 * 3.14159265 && area < 4.0 * 3.14159265, "its surface within a tenth under the sphere's");
+    // A frame of few bubbles draws them finer (a large one shows its facets), in the memory the most coarse ones take.
+    ok &= expect(rt_bubble_cuts(1u) == 2u && rt_bubble_cuts(kRtBubbleFineMost) == 2u && rt_bubble_cuts(kRtBubbleFineMost + 1u) == 1u,
+                 "few bubbles are cut twice, many once");
+    const std::vector<std::array<float, 3>> fine = rt_sphere_corners(rt_bubble_cuts(1u));
+    ok &= expect(fine.size() == 960u && fine.size() * kRtBubbleFineMost <= corners.size() * 128u, "the fine ones take no more memory");
+    ok &= expect(outward(fine, area, off) == 320u && off < 1e-5f && area > 0.97 * 4.0 * 3.14159265, "the finer sphere is closed, outward and rounder");
+    // The big bubble's own triangles (rt_round_piece), here the coarse sphere's: four for one, the new corners on the
+    // sphere where a straight edge's middle lies well inside it; the piece keeps its layout.
+    std::vector<std::uint32_t> words(7u, 0u);  // another draw's words before it
+    const auto n = static_cast<std::uint32_t>(corners.size());
+    words.resize(7u + std::size_t{n} * 10u, 0xFFFFFFFFu);
+    for (std::uint32_t c = 0; c < n; ++c) {
+        std::memcpy(&words[7u + std::size_t{c} * 3u], corners[c].data(), 12u);
+        std::memcpy(&words[7u + std::size_t{n} * 3u + std::size_t{c} * 6u], corners[c].data(), 12u);
+    }
+    const std::uint32_t made = rt_round_piece(words, 7u, n);
+    ok &= expect(made == 4u * n && words.size() == 7u + std::size_t{made} * 10u && words.back() == made - 1u, "four triangles for one, the list after");
+    std::vector<std::array<float, 3>> rounded(made);
+    std::memcpy(rounded.data(), &words[7u], std::size_t{made} * 12u);
+    ok &= expect(outward(rounded, area, off) == made / 3u && off < 5e-3f, "every new corner on the sphere within 0.5 % (a straight middle is 5 % inside), turned outward");
     // Planted: one face turned inward is found.
     std::vector<std::array<float, 3>> turned = corners;
     std::swap(turned[1], turned[2]);
     ok &= expect(outward(turned, area, off) == 79u, "a face turned inward is counted (planted)");
+    return ok;
+}
+
+// A pixel of the clear layer names its triangle by number: the drawn piece's (the raster's vis word), read in the traced
+// piece's structure. A piece made anew (cut, rounded) holds other triangles under those numbers, so the eye's ray must
+// find it (rt_items_ray_found) and no raster word name it: named, the rounded big bubble was drawn as coloured shards.
+bool a_renumbered_piece_is_never_named_by_the_raster() {
+    bool ok = true;
+    const std::vector<std::array<float, 3>> drawn = rt_sphere_corners(kRtBubbleCuts);
+    const auto n = static_cast<std::uint32_t>(drawn.size());
+    for (const bool round : {false, true}) {
+        std::vector<std::uint32_t> words(std::size_t{n} * 10u, 0u);  // places, attributes (the normal first), the list
+        for (std::uint32_t c = 0; c < n; ++c) {
+            std::memcpy(&words[std::size_t{c} * 3u], drawn[c].data(), 12u);
+            std::memcpy(&words[std::size_t{n} * 3u + std::size_t{c} * 6u], drawn[c].data(), 12u);
+            words[std::size_t{n} * 9u + c] = c;
+        }
+        std::uint32_t corners = n;
+        const bool renumbered = rt_make_piece(words, 0u, corners, round);
+        std::uint32_t differ = 0u;  // the drawn triangles whose number names another in the structure
+        for (std::uint32_t k = 0; k < n / 3u; ++k) {
+            bool same = true;
+            for (std::uint32_t j = 0; j < 3u; ++j) {
+                const std::uint32_t index = words[std::size_t{corners} * 9u + k * 3u + j];
+                same &= std::memcmp(&words[std::size_t{index} * 3u], drawn[std::size_t{k} * 3u + j].data(), 12u) == 0;
+            }
+            differ += same ? 0u : 1u;
+        }
+        std::vector<std::uint32_t> item(kRtItemWords, 0u);
+        item[1] = rt_piece_flags(renumbered);
+        ok &= expect(differ == 0u || rt_items_ray_found(item), "a piece whose numbers name other triangles is left to the eye's ray");
+        ok &= expect(round ? differ == n / 3u && corners == 4u * n : differ == 0u && corners == n && !rt_items_ray_found(item),
+                     "cut: every number names another triangle; whole: the drawn one, and the raster may name it");
+    }
     return ok;
 }
 
@@ -4415,7 +4477,7 @@ bool a_band_stands_where_the_raster_draws_it() {
     rt_band_corner(flake, view, at);
     ok &= expect(stands_at(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
     std::uint32_t colour = 0u;
-    for (const std::uint32_t corner : {0xFF646464u, 0xFF969696u, 0xFFFFFFFFu}) {
+    for (const std::uint32_t corner : {0xFF646464u, 0xFFFFFFFFu, 0xFF969696u}) {
         rt_band_colour(corner, colour);
     }
     ok &= expect(colour == 0xFFFFFFFFu, "a stalk's painted sides are one white");
@@ -4425,6 +4487,18 @@ bool a_band_stands_where_the_raster_draws_it() {
     ok &= expect(rt_site_band(NEBULA_SHADER_TEX_MODULATE) && rt_site_band(NEBULA_SHADER_WATER_PLANT) && rt_site_band(NEBULA_SHADER_SPIDER_THREAD) &&
                      !rt_site_band(NEBULA_SHADER_NONE) && !rt_site_band(NEBULA_SHADER_SNOW_SURFACE),
                  "the bands the tracer takes");
+    return ok;
+}
+
+// Loopdeeswoop's flags: one mesh holds the cloth, its corners grey by the wind's painted light, and the pole, one texel of
+// the cloth's map times green corners. The tracer took no corner colour of a code-drawn prop, and the poles were blue.
+bool a_code_drawn_props_painted_corners_stay_painted() {
+    bool ok = true;
+    ok &= expect(rt_prop_colour(0x0000C800u) == 0x00006400u, "a pole's green, halved against the tracer's mid grey");
+    ok &= expect(rt_prop_colour(0xFFFFFFFFu) == 0xFF808080u && rt_prop_colour(0xFF5A5A5Au) == 0xFF808080u,
+                 "a cloth's grey is the game's painted light: white to the traced one");
+    ok &= expect(rt_prop_colour(0xFFD7C8C8u) == 0xFF6C6464u, "a cocoon's colour stays");
+    ok &= expect(kRtLookVertexColour == 0x800u, "the look flag the material reads (rt_material.hlsli)");
     return ok;
 }
 
@@ -4445,6 +4519,15 @@ bool the_fur_shells_name_their_skin() {
     // The shells are drawn before the tracer's point: not held, the traced picture covers them. The skin itself and any other
     // blended draw before the point is as it was.
     ok &= expect(rt_held_over(NEBULA_SHADER_FUR, true, true, true, false), "fur: its shells are laid over the traced picture");
+    // Held, a shell multiplies the lit skin under it (materials/fur.hlsl writes half the factor): its own blend laid the
+    // game's light over the tracer's, and Bee Mario's collar glowed in the dark.
+    constexpr std::uint32_t kLaid = static_cast<std::uint32_t>(NEBULA_BLEND_ADD) | static_cast<std::uint32_t>(NEBULA_FACTOR_SRC_ALPHA) << 2u |
+                                    static_cast<std::uint32_t>(NEBULA_FACTOR_INV_SRC_ALPHA) << 6u | 1u << 10u | 3u << 11u |
+                                    static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE | NEBULA_STATE_ALPHA_WRITE);
+    constexpr std::uint32_t kOver = rt_fur_over_state(kLaid);
+    ok &= expect((kOver & 3u) == NEBULA_BLEND_ADD && (kOver >> 2u & 15u) == NEBULA_FACTOR_DST_COLOR && (kOver >> 6u & 15u) == NEBULA_FACTOR_SRC_COLOR,
+                 "fur: a held shell multiplies what is under it");
+    ok &= expect((kOver & ~0x3FFu) == (kLaid & ~(0x3FFu | static_cast<std::uint32_t>(NEBULA_STATE_ALPHA_WRITE))), "fur: its depth test and colour write stand");
     ok &= expect(!rt_held_over(NEBULA_SHADER_FUR, false, true, true, false) && !rt_held_over(NEBULA_SHADER_FUR, true, true, false, false) &&
                      !rt_held_over(NEBULA_SHADER_WATER_PLANT, true, true, true, false) && !rt_held_over(0u, true, true, true, false) &&
                      rt_held_over(0u, true, true, true, true),
@@ -4486,6 +4569,59 @@ bool a_normal_mapped_object_keeps_its_colour_and_relief() {
 
 // Every pass the walk times lands in a bucket of the benchmark's frame table (gpu_pass_times.h): its nodes, its builds,
 // and the water's async submission. A name with none would end a traced benchmark with a fault.
+// A mesh the game gives no normals: Drip Drop's round grass is a fan of wedges about its middle, and each wedge took its own
+// flat normal and stood out in its own brightness. The made normals are shared by the wedges that meet; a crate's edges
+// and a card with two sides keep the flat triangle's.
+bool a_mesh_without_normals_is_round_where_its_faces_are() {
+    using core::made_normals;
+    bool ok = true;
+    // The fan as the game stores it: every wedge with vertices of its own.
+    std::vector<float> places;
+    std::vector<std::uint16_t> corners;
+    const auto corner = [&](float x, float y, float z) {
+        corners.push_back(static_cast<std::uint16_t>(places.size() / 3u));
+        places.insert(places.end(), {x, y, z});
+    };
+    constexpr std::uint32_t kWedges = 12u;
+    const auto rim = [&](std::uint32_t k) {
+        const float turn = 6.2831853f * static_cast<float>(k % kWedges) / static_cast<float>(kWedges);
+        corner(1000.0f * std::cos(turn), 0.0f, 1000.0f * std::sin(turn));
+    };
+    for (std::uint32_t k = 0; k < kWedges; ++k) {
+        corner(0.0f, 200.0f, 0.0f);
+        rim(k + 1u);
+        rim(k);
+    }
+    const auto made = [&] {
+        return made_normals(reinterpret_cast<const std::byte*>(places.data()), static_cast<std::uint32_t>(places.size() / 3u),
+                            [&](std::uint32_t n) { return std::uint32_t{corners[n]}; }, static_cast<std::uint32_t>(corners.size()));
+    };
+    const auto fan = made();
+    const auto alike = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::abs(a[0] - b[0]) < 1e-4f && std::abs(a[1] - b[1]) < 1e-4f && std::abs(a[2] - b[2]) < 1e-4f;
+    };
+    for (std::uint32_t k = 0; k < kWedges; ++k) {
+        const std::uint32_t next = (k + 1u) % kWedges;
+        ok &= expect(alike(fan[3u * k], {0.0f, 1.0f, 0.0f}), "the middle of a round fan looks straight up from every wedge");
+        ok &= expect(alike(fan[3u * k + 1u], fan[3u * next + 2u]), "two wedges share the normal where they meet: no step between them");
+        ok &= expect(fan[3u * k + 1u][1] > 0.9f, "the rim's normal is unit and looks up");
+    }
+    // A crate's corner: three faces a right angle apart.
+    places.clear(), corners.clear();
+    const auto side = [&](std::array<float, 3> a, std::array<float, 3> b, std::array<float, 3> c) {
+        corner(a[0], a[1], a[2]), corner(b[0], b[1], b[2]), corner(c[0], c[1], c[2]);
+    };
+    side({0, 0, 0}, {1, 0, 0}, {0, 1, 0}), side({0, 0, 0}, {0, 1, 0}, {0, 0, 1}), side({0, 0, 0}, {0, 0, 1}, {1, 0, 0});
+    const auto crate = made();
+    ok &= expect(alike(crate[0], {0, 0, 0}) && alike(crate[3], {0, 0, 0}) && alike(crate[6], {0, 0, 0}), "a crate's corner stays sharp");
+    // A card with two sides: its faces cancel.
+    places.clear(), corners.clear();
+    side({0, 0, 0}, {1, 0, 0}, {0, 1, 0}), side({0, 0, 0}, {0, 1, 0}, {1, 0, 0});
+    const auto card = made();
+    ok &= expect(alike(card[0], {0, 0, 0}) && alike(card[5], {0, 0, 0}), "a card with two sides keeps its flat faces");
+    return ok;
+}
+
 bool every_timed_pass_has_a_bucket() {
     bool ok = true;
     for (const RtNode& node : kRtNodes) {
@@ -4508,6 +4644,7 @@ int main(int argc, char** argv) {
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();
+    ok &= a_renumbered_piece_is_never_named_by_the_raster();
     ok &= a_normal_less_clear_mesh_is_smooth_across_strips();
     ok &= a_glowing_room_takes_a_spine();
     ok &= the_quality_presets_set_each_part();
@@ -4562,8 +4699,10 @@ int main(int argc, char** argv) {
     ok &= the_game_passes_the_trace_stands_for_are_left_out();
     ok &= the_code_drawn_props_are_lit_and_traced();
     ok &= a_band_stands_where_the_raster_draws_it();
+    ok &= a_code_drawn_props_painted_corners_stay_painted();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
+    ok &= a_mesh_without_normals_is_round_where_its_faces_are();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

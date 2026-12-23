@@ -9,6 +9,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace galaxy::render::core {
@@ -17,6 +19,10 @@ namespace galaxy::render::core {
 // the sphere's; its outline is within 4 % of the radius (a facet's middle sits at 0.96 of it at one cut), under a pixel
 // for a bubble under 25 pixels across.
 inline constexpr unsigned kRtBubbleCuts = 1u;
+// Few bubbles are large in the picture, and a large one shows its facets: a frame of this many or fewer draws them with
+// one cut more (320 faces), in no more memory than the most coarse ones take (32 x 960 corners = 128 x 240).
+inline constexpr unsigned kRtBubbleFineMost = 32u;
+inline unsigned rt_bubble_cuts(std::size_t bubbles) noexcept { return bubbles <= kRtBubbleFineMost ? kRtBubbleCuts + 1u : kRtBubbleCuts; }
 
 // The icosahedron's faces by its corners below, each counter-clockwise seen from without.
 inline constexpr unsigned kRtIcosahedronFaces[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11},
@@ -51,6 +57,77 @@ inline std::vector<std::array<float, 3>> rt_sphere_corners(unsigned cuts) {
         corners = std::move(finer);
     }
     return corners;
+}
+
+// The middle of an edge of a smooth surface, bent out from the straight edge to the surface its ends' places and unit
+// normals describe (Phong tessellation at one half: a sphere's, to the second order). The same from either end, so two
+// triangles that share the edge stay closed.
+inline void rt_round_middle(const float a[3], const float na[3], const float b[3], const float nb[3], float out[3]) noexcept {
+    float middle[3], to_a = 0.0f, to_b = 0.0f;
+    for (unsigned k = 0; k < 3u; ++k) {
+        middle[k] = 0.5f * (a[k] + b[k]);
+        to_a += (middle[k] - a[k]) * na[k];
+        to_b += (middle[k] - b[k]) * nb[k];
+    }
+    for (unsigned k = 0; k < 3u; ++k) {
+        out[k] = middle[k] - 0.25f * (to_a * na[k] + to_b * nb[k]);
+    }
+}
+
+// A piece of the code-drawn arena from word `at` to its end (`corners` places of 3 words, as many attributes of 6 — the
+// unit normal first, then the colour and the coordinate — and a list of as many numbers), each triangle cut in four with
+// its edges' middles bent out (rt_round_middle): the big soap bubble, whose own 24 sides showed as corners on its
+// outline. Returns the piece's new corners, four times as many.
+inline std::uint32_t rt_round_piece(std::vector<std::uint32_t>& words, std::size_t at, std::uint32_t corners) {
+    struct Corner {
+        float place[3], normal[3];
+        std::uint32_t colour;
+        float coordinate[2];
+    };
+    std::vector<Corner> old(corners);
+    for (std::uint32_t c = 0; c < corners; ++c) {
+        std::memcpy(old[c].place, &words[at + std::size_t{c} * 3u], 12u);
+        std::memcpy(old[c].normal, &words[at + std::size_t{corners} * 3u + std::size_t{c} * 6u], 24u);
+    }
+    const auto middle = [](const Corner& a, const Corner& b) {
+        Corner m = a;
+        rt_round_middle(a.place, a.normal, b.place, b.normal, m.place);
+        const float n[3] = {a.normal[0] + b.normal[0], a.normal[1] + b.normal[1], a.normal[2] + b.normal[2]};
+        const float l = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        for (unsigned k = 0; k < 3u && l > 0.0f; ++k) {
+            m.normal[k] = n[k] / l;
+        }
+        for (unsigned k = 0; k < 2u; ++k) {
+            m.coordinate[k] = 0.5f * (a.coordinate[k] + b.coordinate[k]);
+        }
+        return m;
+    };
+    std::vector<Corner> finer;
+    finer.reserve(std::size_t{corners} * 4u);
+    for (std::uint32_t c = 0; c + 2u < corners; c += 3u) {
+        const Corner &a = old[c], &b = old[c + 1u], &d = old[c + 2u];
+        const Corner ab = middle(a, b), bd = middle(b, d), da = middle(d, a);
+        finer.insert(finer.end(), {a, ab, da, ab, b, bd, da, bd, d, ab, bd, da});
+    }
+    const auto made = static_cast<std::uint32_t>(finer.size());
+    words.resize(at + std::size_t{made} * 10u);
+    for (std::uint32_t c = 0; c < made; ++c) {
+        std::memcpy(&words[at + std::size_t{c} * 3u], finer[c].place, 12u);
+        std::memcpy(&words[at + std::size_t{made} * 3u + std::size_t{c} * 6u], finer[c].normal, 24u);
+        words[at + std::size_t{made} * 9u + c] = c;
+    }
+    return made;
+}
+
+// A piece as made: cut and rounded where `round` asks (rt_round_piece). The raster draws the piece's own triangles and a
+// vis word names one by its number, which the tracer reads in its structure; a cut piece holds other triangles under
+// those numbers. Returns whether it does, for the item's flags (rt_walk.h rt_piece_flags).
+inline bool rt_make_piece(std::vector<std::uint32_t>& words, std::size_t at, std::uint32_t& corners, bool round) {
+    if (!round) {
+        return false;
+    }
+    corners = rt_round_piece(words, at, corners);
+    return true;
 }
 
 }  // namespace galaxy::render::core

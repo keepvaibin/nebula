@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -69,14 +70,15 @@ public:
         if (!open_section()) {
             return found;
         }
-        const std::optional<std::uint32_t> record = pak_->record_of(model, material);
+        const std::optional<std::uint32_t> record = section_->pak->record_of(model, material);
         if (!record) {
             return found;
         }
-        const std::uint32_t map = pak_->records()[*record].words[11] & pbr::kNoTexture;
-        if (map < pak_->maps().size() && (pak_->maps()[map].palette & ~std::uint64_t{0xFF}) == kRtMadeMark) {
-            found.picture = pak_->maps()[map].image;
-            found.sources = static_cast<std::uint8_t>(pak_->maps()[map].palette & 0xFFu);
+        const pbr::PbrPak& pak = *section_->pak;
+        const std::uint32_t map = pak.records()[*record].words[11] & pbr::kNoTexture;
+        if (map < pak.maps().size() && (pak.maps()[map].palette & ~std::uint64_t{0xFF}) == kRtMadeMark) {
+            found.picture = pak.maps()[map].image;
+            found.sources = static_cast<std::uint8_t>(pak.maps()[map].palette & 0xFFu);
         }
 #else
         static_cast<void>(model);
@@ -149,25 +151,31 @@ private:
         std::uint32_t users = 0u;
     };
 
+    // Its own reading of the surfaces' section, made at the first model. Held by a pointer, so the class is of one size to
+    // every file that includes it: with these members in the host's build alone, a test beside the host's library had the
+    // lock at another place than the library did.
+    struct Section;
+    std::shared_ptr<Section> section_;
 #if defined(NEBULA_RT_HOST)
-    // Its own reading of the surfaces' section, made at the first model. Under lock_.
+    struct Section {
+        std::vector<pbr::SurfaceRecord> bytes;
+        std::optional<pbr::PbrPak> pak;
+    };
+    // Under lock_.
     bool open_section() {
-        if (!tried_) {
+        if (section_ == nullptr) {
             std::vector<std::byte> bytes;
             if (!rt::rt_pak_read(rt::kRtSurfacesPath, bytes)) {
                 return false;  // no reader yet, or a pak without the section
             }
-            tried_ = true;
-            section_.resize((bytes.size() + sizeof(pbr::SurfaceRecord) - 1u) / sizeof(pbr::SurfaceRecord));
-            std::memcpy(section_.data(), bytes.data(), bytes.size());
+            section_ = std::make_shared<Section>();
+            section_->bytes.resize((bytes.size() + sizeof(pbr::SurfaceRecord) - 1u) / sizeof(pbr::SurfaceRecord));
+            std::memcpy(section_->bytes.data(), bytes.data(), bytes.size());
             std::string why;
-            pak_ = pbr::PbrPak::open(std::as_bytes(std::span(section_)).first(bytes.size()), why);
+            section_->pak = pbr::PbrPak::open(std::as_bytes(std::span(section_->bytes)).first(bytes.size()), why);
         }
-        return pak_.has_value();
+        return section_->pak.has_value();
     }
-    std::vector<pbr::SurfaceRecord> section_;
-    std::optional<pbr::PbrPak> pak_;
-    bool tried_ = false;
 #endif
 
     TextureStore* textures_ = nullptr;

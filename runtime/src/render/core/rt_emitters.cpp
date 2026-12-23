@@ -4,6 +4,7 @@
 #include "render/core/rt_record.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -85,6 +86,15 @@ bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[
     }
     const float along = (sun[0] * sky[0] + sun[1] * sky[1] + sun[2] * sky[2]) / sky_size;
     return along >= kSeenCos;
+}
+
+float rt_player_shadow(float rise) noexcept {
+    constexpr float kWhole = 0.0349f, kNone = 0.2079f;  // sin 2, sin 12 degrees
+    if (!std::isfinite(rise)) {
+        return 0.0f;
+    }
+    const float t = std::clamp((rise - kWhole) / (kNone - kWhole), 0.0f, 1.0f);
+    return kRtPlayerShadow * (1.0f - t * t * (3.0f - 2.0f * t));
 }
 
 void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept {
@@ -302,6 +312,22 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.shape = kRtShapeBeam | octahedral_way(way);
         e.kind = kRtEmitterSpot | step(inner) << 16u | std::max(step(outer), 1u) << 24u;
     }
+    if (lamp.kind == 1u && lamp.half_length >= 1.0f) {
+        // A tube: its line's way in the eye's space, half its length in its kind word.
+        float way[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            way[r] = eye[r * 4u] * lamp.direction[0] + eye[r * 4u + 1u] * lamp.direction[1] + eye[r * 4u + 2u] * lamp.direction[2];
+        }
+        const float size = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        if (size > 1e-6f && std::isfinite(size)) {
+            for (float& w : way) {
+                w /= size;
+            }
+            e.shape = kRtShapeBeam | octahedral_way(way);
+            const float half = std::min(lamp.half_length, kRtTubeMostHalf);
+            e.kind = kRtEmitterTube | static_cast<std::uint32_t>(std::lround(half / kRtTubeHalfStep)) << 16u;
+        }
+    }
     macro_.push_back(lamp.macro);
     ids_.push_back(lamp.id);
     return true;
@@ -338,6 +364,10 @@ void RtEmitterList::finish(float white_nits) noexcept {
         // Where it adds under a fiftieth of a lit surface: I / d^2 = 0.02 E.
         e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela / (0.02f * white_lux)), e.radius * 2.0f,
                              macro ? kRtMacroMostReach : kRtLampMostReach);
+        // A tube lights so far from every point of its line: from its middle, half its length further.
+        if ((e.kind & 0xFFFFu) == kRtEmitterTube) {
+            e.reach += static_cast<float>(e.kind >> 16u) * kRtTubeHalfStep;
+        }
     }
 }
 
@@ -1285,7 +1315,8 @@ std::size_t rt_drop_owned(std::vector<RtLamp>& lamps, std::span<const std::array
 
 std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]) {
     struct Place {
-        float world[3], own[3];  // own: along the part's own axes, in the world's units
+        float world[3], own[3];       // own: along the part's own axes, in the world's units
+        float mid[3], mid_world[3];  // its clump's middle, the same two ways
     };
     std::vector<Place> places;
     places.reserve(count);
@@ -1311,23 +1342,68 @@ std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t c
     if (places.empty()) {
         return {};
     }
-    // A hair past a whole number of cells, so a side that ends on a cell's edge does not make and lose a cell by its last bit.
     const float longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    float cell = std::max(kRtGlowChainCell, longest / static_cast<float>(kRtGlowChainMost)) * 1.0005f;
+    // Vertices closer than a 25th of the part's longest side are one clump: a tube's ring of corners is one place on its
+    // line. A clump goes whole into one cell, and a cell's line and bend are its clumps', so how thick the part is turns no
+    // line across it (the RingBeamer's ring: lines up, down and across the ring where a cube cut a sliver of its tube). A
+    // part of more clumps than kClumps is no line: each vertex is its own.
+    {
+        constexpr std::size_t kClumps = 128u;
+        struct Clump {
+            float seed[3];
+            double own[3], world[3];
+            std::uint32_t count;
+        };
+        std::vector<Clump> clumps;
+        std::vector<std::size_t> of(places.size());
+        const float near2 = (longest / 25.0f) * (longest / 25.0f);
+        bool line = true;
+        for (std::size_t n = 0; n < places.size() && line; ++n) {
+            const Place& q = places[n];
+            std::size_t c = 0;
+            for (; c < clumps.size(); ++c) {
+                const float d[3] = {q.own[0] - clumps[c].seed[0], q.own[1] - clumps[c].seed[1], q.own[2] - clumps[c].seed[2]};
+                if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= near2) {
+                    break;
+                }
+            }
+            if (c == clumps.size()) {
+                line = c < kClumps;
+                clumps.push_back({{q.own[0], q.own[1], q.own[2]}, {}, {}, 0u});
+            }
+            of[n] = c;
+            for (unsigned r = 0; r < 3u; ++r) {
+                clumps[c].own[r] += q.own[r];
+                clumps[c].world[r] += q.world[r];
+            }
+            ++clumps[c].count;
+        }
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            Place& q = places[n];
+            for (unsigned r = 0; r < 3u; ++r) {
+                q.mid[r] = line ? static_cast<float>(clumps[of[n]].own[r] / clumps[of[n]].count) : q.own[r];
+                q.mid_world[r] = line ? static_cast<float>(clumps[of[n]].world[r] / clumps[of[n]].count) : q.world[r];
+            }
+        }
+    }
     struct Gathered {
         std::int32_t key[3];
-        double sum[3];
         std::uint32_t count;
+        double sum[3], own[3];
+        double axis[3];   // the line's way along the part's own axes
+        float reach[3];   // the farthest vertex from the mean, along the part's own axes: the way's first guess
+        float farthest;   // its distance squared
     };
     std::vector<Gathered> cells;
     std::vector<std::size_t> in(places.size());
-    for (bool fits = false; !fits; cell *= 2.0f) {
+    std::vector<bool> thin;  // by cell: its clumps lie on a line, not across a surface
+    // Gathers by cells of `cell` units; false where they are more than kRtGlowChainMost.
+    const auto gather = [&](float cell) {
         cells.clear();
-        fits = true;
         for (std::size_t n = 0; n < places.size(); ++n) {
             std::int32_t key[3];
             for (unsigned r = 0; r < 3u; ++r) {
-                key[r] = static_cast<std::int32_t>(std::floor((places[n].own[r] - lo[r]) / cell));
+                key[r] = static_cast<std::int32_t>(std::floor((places[n].mid[r] - lo[r]) / cell));
             }
             const auto found = std::find_if(cells.begin(), cells.end(), [&](const Gathered& g) {
                 return g.key[0] == key[0] && g.key[1] == key[1] && g.key[2] == key[2];
@@ -1335,30 +1411,389 @@ std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t c
             in[n] = static_cast<std::size_t>(found - cells.begin());
             if (found == cells.end()) {
                 if (cells.size() == kRtGlowChainMost) {
-                    fits = false;
+                    return false;
+                }
+                cells.push_back({{key[0], key[1], key[2]}, 0u, {}, {}, {}, {}, 0.0f});
+            }
+            Gathered& g = cells[in[n]];
+            for (unsigned r = 0; r < 3u; ++r) {
+                g.sum[r] += places[n].world[r];
+                g.own[r] += places[n].own[r];
+            }
+            ++g.count;
+        }
+        return true;
+    };
+    // Each cell's line: its main axis (the largest eigenvector of its vertices' covariance, by repeated multiplication from
+    // the way to its farthest vertex), along the part's own axes, so a turning part's lines turn with it. Returns the
+    // most a line-like cell bends.
+    const auto lines = [&] {
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            Gathered& g = cells[in[n]];
+            float d[3], far2 = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                d[r] = places[n].mid[r] - static_cast<float>(g.own[r] / g.count);
+                far2 += d[r] * d[r];
+            }
+            if (far2 > g.farthest * 1.001f) {  // (the first of equals, whatever the last bit)
+                g.farthest = far2;
+                std::copy_n(d, 3u, g.reach);
+            }
+        }
+        std::vector<std::array<double, 6>> spread(cells.size());  // xx yy zz xy xz yz
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            const Gathered& g = cells[in[n]];
+            const double x = places[n].mid[0] - g.own[0] / g.count, y = places[n].mid[1] - g.own[1] / g.count,
+                         z = places[n].mid[2] - g.own[2] / g.count;
+            std::array<double, 6>& s = spread[in[n]];
+            s = {s[0] + x * x, s[1] + y * y, s[2] + z * z, s[3] + x * y, s[4] + x * z, s[5] + y * z};
+        }
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            const std::array<double, 6>& s = spread[c];
+            double v[3] = {cells[c].reach[0], cells[c].reach[1], cells[c].reach[2]};
+            for (int step = 0; step < 16; ++step) {
+                const double w[3] = {s[0] * v[0] + s[3] * v[1] + s[4] * v[2], s[3] * v[0] + s[1] * v[1] + s[5] * v[2],
+                                     s[4] * v[0] + s[5] * v[1] + s[2] * v[2]};
+                const double size = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                if (!(size > 1e-9)) {
                     break;
                 }
-                cells.push_back({{key[0], key[1], key[2]}, {0.0, 0.0, 0.0}, 0u});
+                for (unsigned r = 0; r < 3u; ++r) {
+                    v[r] = w[r] / size;
+                }
             }
+            const double size = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
             for (unsigned r = 0; r < 3u; ++r) {
-                cells[in[n]].sum[r] += places[n].world[r];
+                cells[c].axis[r] = size > 1e-9 ? v[r] / size : 0.0;
             }
-            ++cells[in[n]].count;
         }
+        // Its bend: how far the middle half of its vertices stands off the two end quarters, across its line (a part as
+        // thick as it is long, a flame or a lamp's glass, is no line and has none).
+        struct Parts {
+            double lo = 0.0, hi = 0.0, sum[2][3]{};
+            std::uint32_t count[2]{};
+        };
+        std::vector<Parts> parts(cells.size());
+        const auto along_line = [&](std::size_t n, double d[3]) {
+            const Gathered& g = cells[in[n]];
+            double on = 0.0;
+            for (unsigned r = 0; r < 3u; ++r) {
+                d[r] = places[n].mid[r] - g.own[r] / g.count;
+                on += d[r] * g.axis[r];
+            }
+            return on;
+        };
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            double d[3];
+            const double on = along_line(n, d);
+            parts[in[n]].lo = std::min(parts[in[n]].lo, on);
+            parts[in[n]].hi = std::max(parts[in[n]].hi, on);
+        }
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            double d[3];
+            const double on = along_line(n, d);
+            Parts& t = parts[in[n]];
+            const unsigned end = std::fabs(on - 0.5 * (t.lo + t.hi)) > (t.hi - t.lo) / 4.0 ? 1u : 0u;
+            for (unsigned r = 0; r < 3u; ++r) {
+                t.sum[end][r] += d[r] - on * cells[in[n]].axis[r];
+            }
+            ++t.count[end];
+        }
+        double worst = 0.0;
+        thin.assign(cells.size(), false);
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            const std::array<double, 6>& q = spread[c];
+            const double* v = cells[c].axis;
+            const double main = q[0] * v[0] * v[0] + q[1] * v[1] * v[1] + q[2] * v[2] * v[2] +
+                                2.0 * (q[3] * v[0] * v[1] + q[4] * v[0] * v[2] + q[5] * v[1] * v[2]);
+            const Parts& t = parts[c];
+            thin[c] = (q[0] + q[1] + q[2]) - main <= 0.25 * main;
+            if (t.count[0] == 0u || t.count[1] == 0u || !thin[c]) {
+                continue;
+            }
+            double off2 = 0.0;
+            for (unsigned r = 0; r < 3u; ++r) {
+                const double off = t.sum[0][r] / t.count[0] - t.sum[1][r] / t.count[1];
+                off2 += off * off;
+            }
+            worst = std::max(worst, off2);
+        }
+        return static_cast<float>(std::sqrt(worst));
+    };
+    // A hair past a whole number of cells, so a side that ends on a cell's edge does not make and lose a cell by its last bit.
+    float cell = std::clamp(longest * 0.25f, kRtGlowChainNarrowest * 2.0f,
+                            std::max(kRtGlowChainCell * 2.0f, longest / static_cast<float>(kRtGlowChainMost))) *
+                 1.0005f;
+    while (!gather(cell)) {
+        cell *= 2.0f;
+    }
+    // Halved while a line bends (a ring's, a rail's about a corner), by the part's own measure: a growing part's links stay.
+    for (float bend = lines(); bend > longest / 256.0f && cell > longest / 32.0f; bend = lines()) {
+        if (!gather(cell * 0.5f)) {
+            gather(cell);
+            lines();
+            break;
+        }
+        cell *= 0.5f;
     }
     std::vector<RtGlowLink> links(cells.size());
     for (std::size_t c = 0; c < cells.size(); ++c) {
+        const Gathered& g = cells[c];
+        RtGlowLink& link = links[c];
         for (unsigned r = 0; r < 3u; ++r) {
-            links[c].at[r] = static_cast<float>(cells[c].sum[r] / cells[c].count);
+            link.at[r] = static_cast<float>(g.sum[r] / g.count);
+            // own = place x along: the way in the world is rows x (axis / along).
+            link.way[r] = 0.0f;
+            for (unsigned a = 0; a < 3u; ++a) {
+                link.way[r] += along[a] > 0.0f ? rows[r][a] * static_cast<float>(g.axis[a]) / along[a] : 0.0f;
+            }
         }
-        links[c].radius = kRtGlowChainNarrowest;
+        float size = std::sqrt(link.way[0] * link.way[0] + link.way[1] * link.way[1] + link.way[2] * link.way[2]);
+        if (!(size > 1e-6f)) {  // a lone clump: toward the nearest of another cell
+            float nearest = INFINITY;
+            for (std::size_t n = 0; n < places.size(); ++n) {
+                float d[3], far2 = 0.0f;
+                for (unsigned r = 0; r < 3u; ++r) {
+                    d[r] = places[n].mid_world[r] - link.at[r];
+                    far2 += d[r] * d[r];
+                }
+                if (in[n] != c && far2 > 0.0f && far2 < nearest) {
+                    nearest = far2;
+                    std::copy_n(d, 3u, link.way);
+                }
+            }
+            size = std::sqrt(link.way[0] * link.way[0] + link.way[1] * link.way[1] + link.way[2] * link.way[2]);
+        }
+        for (unsigned r = 0; r < 3u; ++r) {
+            link.way[r] = size > 1e-6f ? link.way[r] / size : (r == 0u ? 1.0f : 0.0f);
+        }
+        // Its ends: half way from its last clump's middle to the nearest of another cell that lies on past it, within a
+        // sixth of the part's longest side (the mesh's own spacing: further off is a break), so two links meet at one place;
+        // with none past it, its farthest vertex along the way.
+        float ends[2] = {0.0f, 0.0f}, clump[2] = {0.0f, 0.0f};
+        std::size_t end_at[2] = {places.size(), places.size()};
+        bool out_seen = false;
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            if (in[n] != c) {
+                continue;
+            }
+            float on = 0.0f, mid = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                on += (places[n].world[r] - link.at[r]) * link.way[r];
+                mid += (places[n].mid_world[r] - link.at[r]) * link.way[r];
+            }
+            for (unsigned e = 0; e < 2u; ++e) {
+                const float out = e == 0u ? -on : on, middle = e == 0u ? -mid : mid;
+                ends[e] = out_seen ? std::max(ends[e], out) : out;
+                if (end_at[e] == places.size() || middle > clump[e]) {
+                    clump[e] = middle;
+                    end_at[e] = n;
+                }
+            }
+            out_seen = true;
+        }
+        for (unsigned e = 0; e < 2u; ++e) {
+            float nearest = longest * longest / 36.0f, on_past = -1.0f;
+            for (std::size_t n = 0; n < places.size() && end_at[e] < places.size(); ++n) {
+                float far2 = 0.0f, on = 0.0f;
+                for (unsigned r = 0; r < 3u; ++r) {
+                    const float d = places[n].mid_world[r] - places[end_at[e]].mid_world[r];
+                    far2 += d * d;
+                    on += d * (e == 0u ? -link.way[r] : link.way[r]);
+                }
+                if (in[n] != c && on > 0.0f && far2 < nearest) {
+                    nearest = far2;
+                    on_past = on;
+                }
+            }
+            if (on_past >= 0.0f) {
+                ends[e] = clump[e] + 0.5f * on_past;
+            }
+        }
+        for (unsigned r = 0; r < 3u; ++r) {
+            link.at[r] += link.way[r] * 0.5f * (ends[1] - ends[0]);
+        }
+        link.half = std::min(std::max(0.5f * (ends[1] + ends[0]), 0.0f), kRtTubeMostHalf);
+        link.half = link.half >= 1.0f ? link.half : 0.0f;
+        link.radius = kRtGlowChainNarrowest;
     }
+    // Its thickness: its vertices off its line, a line's from their clump's middle (a bend's sag is no thickness, and
+    // softened by it each link of a ring lit by its own amount).
     for (std::size_t n = 0; n < places.size(); ++n) {
         RtGlowLink& link = links[in[n]];
-        const float dx = places[n].world[0] - link.at[0], dy = places[n].world[1] - link.at[1], dz = places[n].world[2] - link.at[2];
-        link.radius = std::min(std::max(link.radius, std::sqrt(dx * dx + dy * dy + dz * dz)), kRtGlowMostRadius);
+        float d[3], on = 0.0f, far2 = 0.0f;
+        for (unsigned r = 0; r < 3u; ++r) {
+            d[r] = places[n].world[r] - (thin[in[n]] && link.half > 0.0f ? places[n].mid_world[r] : link.at[r]);
+            on += d[r] * link.way[r];
+            far2 += d[r] * d[r];
+        }
+        const float off2 = link.half > 0.0f ? std::max(far2 - on * on, 0.0f) : far2;
+        link.radius = std::min(std::max(link.radius, std::sqrt(off2)), kRtGlowMostRadius);
     }
     return links;
+}
+
+std::vector<RtGlowLink> rt_ribbon_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const std::uint32_t* indices,
+                                        std::uint32_t index_count, const float (*rows)[4]) {
+    constexpr std::uint32_t kMostPairs = 4096u;
+    const std::uint32_t pairs = count / 2u;
+    if (indices == nullptr || index_count < 3u || count % 2u != 0u || pairs < 2u || pairs > kMostPairs) {
+        return {};
+    }
+    // Which pairs the triangles join: a strip's each to the next. Any other join is no ribbon's.
+    std::vector<bool> joined(pairs, false);
+    for (std::uint32_t t = 0; t + 2u < index_count; t += 3u) {
+        const std::uint32_t a = indices[t], b = indices[t + 1u], c = indices[t + 2u];
+        if (std::max({a, b, c}) >= count) {
+            return {};
+        }
+        const std::uint32_t first = std::min({a, b, c}) / 2u, last = std::max({a, b, c}) / 2u;
+        if (last > first + 1u) {
+            return {};
+        }
+        if (last > first) {
+            joined[first] = true;
+        }
+    }
+    using Point = std::array<double, 3>;
+    const auto apart = [](const Point& a, const Point& b) {
+        const double d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    };
+    const auto corner = [&](std::uint32_t v) {
+        float p[3];
+        std::memcpy(p, vertices + std::size_t{v} * stride, sizeof(p));
+        Point w;
+        for (unsigned r = 0; r < 3u; ++r) {
+            w[r] = double{rows[r][0]} * p[0] + double{rows[r][1]} * p[1] + double{rows[r][2]} * p[2] + rows[r][3];
+        }
+        return w;
+    };
+    struct Line {
+        std::vector<Point> at;      // its posts' middles
+        std::vector<double> width;  // the farthest corner from each
+    };
+    std::vector<Line> lines;
+    double across = 0.0, length = 0.0;
+    std::size_t spans = 0;
+    for (std::uint32_t n = 0; n < pairs; ++n) {
+        const Point a = corner(2u * n), b = corner(2u * n + 1u);
+        const Point mid = {0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])};
+        if (!std::isfinite(mid[0] + mid[1] + mid[2])) {
+            return {};
+        }
+        if (n == 0u || !joined[n - 1u]) {
+            lines.emplace_back();
+        } else {
+            length += apart(lines.back().at.back(), mid);
+            ++spans;
+        }
+        lines.back().at.push_back(mid);
+        lines.back().width.push_back(0.5 * apart(a, b));
+        across += apart(a, b);
+    }
+    std::erase_if(lines, [](const Line& l) { return l.at.size() < 2u; });
+    if (spans == 0u || lines.empty() || length / static_cast<double>(spans) < 0.75 * across / pairs) {
+        return {};
+    }
+    // Strips that run beside one another, post by post within two spans, are one line at their middle: a wire's crossed planes, and the wires.
+    const double beside = 2.0 * std::max(length / static_cast<double>(spans), across / pairs);
+    std::vector<Line> whole;
+    for (std::vector<bool> taken(lines.size(), false); std::find(taken.begin(), taken.end(), false) != taken.end();) {
+        std::vector<std::size_t> group = {static_cast<std::size_t>(std::find(taken.begin(), taken.end(), false) - taken.begin())};
+        taken[group[0]] = true;
+        for (std::size_t g = 0; g < group.size(); ++g) {
+            for (std::size_t o = 0; o < lines.size(); ++o) {
+                const Line &one = lines[group[g]], &other = lines[o];
+                bool near = !taken[o] && other.at.size() == one.at.size();
+                for (std::size_t n = 0; near && n < one.at.size(); ++n) {
+                    near = apart(one.at[n], other.at[n]) <= beside;
+                }
+                if (near) {
+                    taken[o] = true;
+                    group.push_back(o);
+                }
+            }
+        }
+        Line sum;
+        sum.at.assign(lines[group[0]].at.size(), Point{});
+        sum.width.assign(sum.at.size(), 0.0);
+        for (std::size_t n = 0; n < sum.at.size(); ++n) {
+            for (const std::size_t g : group) {
+                for (unsigned r = 0; r < 3u; ++r) {
+                    sum.at[n][r] += lines[g].at[n][r] / static_cast<double>(group.size());
+                }
+            }
+            for (const std::size_t g : group) {
+                sum.width[n] = std::max(sum.width[n], apart(sum.at[n], lines[g].at[n]) + lines[g].width[n]);
+            }
+        }
+        whole.push_back(std::move(sum));
+    }
+    std::size_t together = 1u;  // spans a link
+    const auto links_of = [&](std::size_t by) {
+        std::size_t links = 0;
+        for (const Line& l : whole) {
+            links += (l.at.size() - 1u + by - 1u) / by;
+        }
+        return links;
+    };
+    while (links_of(together) > kRtGlowChainMost) {
+        if (together > kMostPairs) {
+            return {};  // more lines than links
+        }
+        ++together;
+    }
+    std::vector<RtGlowLink> links;
+    for (const Line& l : whole) {
+        const std::size_t last = l.at.size() - 1u;
+        for (std::size_t from = 0; from < last; from += together) {
+            const std::size_t to = std::min(from + together, last);
+            double run = 0.0, mid[3]{}, thick = 0.0;
+            for (std::size_t n = from; n < to; ++n) {
+                const double span = apart(l.at[n], l.at[n + 1u]);
+                run += span;
+                for (unsigned r = 0; r < 3u; ++r) {
+                    mid[r] += span * 0.5 * (l.at[n][r] + l.at[n + 1u][r]);
+                }
+                thick = std::max({thick, l.width[n], l.width[n + 1u]});
+            }
+            const double chord = apart(l.at[from], l.at[to]);
+            if (!(run > 1.0) || !(chord > 1e-3 * run)) {
+                continue;  // posts in one place (a moving rail's past its end)
+            }
+            RtGlowLink link{};
+            for (unsigned r = 0; r < 3u; ++r) {
+                link.at[r] = static_cast<float>(mid[r] / run);
+                link.way[r] = static_cast<float>((l.at[to][r] - l.at[from][r]) / chord);
+            }
+            link.half = std::min(static_cast<float>(0.5 * run), kRtTubeMostHalf);
+            link.radius = std::clamp(static_cast<float>(thick), kRtGlowChainNarrowest, kRtGlowMostRadius);
+            links.push_back(link);
+        }
+    }
+    return links;
+}
+
+std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
+    std::vector<float> at(chain.size() * 3u), size(chain.size());
+    for (std::size_t c = 0; c < chain.size(); ++c) {
+        std::copy_n(chain[c].at, 3u, at.data() + c * 3u);
+        size[c] = chain[c].half > 0.0f ? chain[c].half : chain[c].radius;
+    }
+    std::vector<float> lengths = rt_chain_lengths(at.data(), size.data(), chain.size());
+    for (std::size_t c = 0; c < chain.size(); ++c) {
+        lengths[c] = std::max(lengths[c], 2.0f * size[c]);
+    }
+    return lengths;
+}
+
+void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept {
+    std::copy_n(link.at, 3u, lamp.position);
+    std::copy_n(link.way, 3u, lamp.direction);
+    lamp.radius = link.radius;
+    lamp.half_length = link.half;
+    lamp.kind = 1u;
 }
 
 bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept {
@@ -1411,7 +1846,7 @@ std::uint32_t rt_hold_unseen_lamps(const std::vector<RtLamp>& drawn, std::vector
     for (const RtHeldLamp& h : held) {
         const std::uint32_t age = now - h.seen;
         if (std::binary_search(ids.begin(), ids.end(), h.lamp.id) || age >= kRtUnseenLampSteps ||
-            rt_sphere_in_view(h.lamp.position, h.lamp.radius, eye_from_world, ray)) {
+            rt_sphere_in_view(h.lamp.position, h.lamp.radius + h.lamp.half_length, eye_from_world, ray)) {
             continue;  // drawn again (its new place is below), held its longest, or gone where the eye sees
         }
         RtLamp lamp = h.lamp;
