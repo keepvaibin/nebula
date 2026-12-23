@@ -1170,6 +1170,8 @@ fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast
     let &[coord, map, ..] = m.warp_orders.first()?;
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
+    // A colour its base alone holds (one plain metal, or `f0=paint`, a metal by the paint on its corners): the picture lies on that.
+    let flat = if flat.gain == [0.0; 3] { ArtColour { gain: flat.base, base: [0.0; 3], vertex_on_map: flat.vertex_on_base, ..flat } } else { flat };
     let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
@@ -1188,7 +1190,9 @@ fn grain_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contras
     let level = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * picture.mean[k] as f32);
     let gain = [0, 1, 2].map(|k| (level[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| level[k] * (1.0 - contrast));
-    Some((texture_slot(u32::from(stage.map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
+    // The level's paint is the paint of what held it: a flag left from a gain of none turned saucers with no paint black.
+    let painted = if flat.gain == [0.0; 3] { flat.vertex_on_base } else { flat.vertex_on_map };
+    Some((texture_slot(u32::from(stage.map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, vertex_on_map: painted, vertex_on_base: painted, detail: 1.0 }))
 }
 
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
@@ -2659,6 +2663,12 @@ pub(super) mod tests {
             let shown = |texel: f64| f64::from(over.gain[k]) * texel + f64::from(over.base[k]);
             assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.7).abs() < 1e-5, "{over:?} {mean:?}");
         }
+        // A metal by its corners' paint keeps the paint under the picture, at the picture's mean the paint's own colour.
+        let (_, painted) = warp_picture(&laid, &ir.materials[0], own_by_paint([0.2; 3]), 3.0).expect("a picture warps");
+        let corner = own_by_paint([0.2; 3]).at([1.0; 3], [0.5; 3]);
+        let at = |by: f64| painted.at([0, 1, 2].map(|k| by * mean[k]), [0.5; 3]);
+        let (level, darker) = (at(1.0), at(0.9));
+        assert!((0..3).all(|k| (level[k] - corner[k]).abs() < 1e-4 && darker[k] < 0.8 * corner[k]), "{painted:?} {level:?} {darker:?} {corner:?}");
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
         assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
@@ -2667,8 +2677,9 @@ pub(super) mod tests {
         own.pixel_stage_count = 1;
         (own.stages[0].map, own.stages[0].coord) = (0, 0);
         own.coords = vec![super::super::model_ir::CoordIr { kind: 1, source: 4, matrix: 30 }];
-        let level = ArtColour { gain: [0.0; 3], base: [0.4; 3], ..ArtColour::MAP };
+        let level = ArtColour { gain: [0.0; 3], base: [0.4; 3], vertex_on_map: true, ..ArtColour::MAP };
         let (_, grain) = grain_picture(&laid, &own, level, 2.0).expect("it reads a picture by the mesh");
+        assert!(!grain.vertex_on_map && !grain.vertex_on_base, "a mesh without paint is no black one: {grain:?}");
         for k in 0..3 {
             let shown = |texel: f64| f64::from(grain.gain[k]) * texel + f64::from(grain.base[k]);
             assert!((shown(mean[k]) - 0.4).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.32).abs() < 1e-5, "{grain:?} {mean:?}");

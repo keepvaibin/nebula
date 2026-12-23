@@ -42,7 +42,9 @@ float3 rt_sky_glow(float3 dir) {
     return max(g_sky_glow.rgb, 0.0f) * rt_sky_glow_shape(dot(dir, g_sky_up.xyz), dot(dir, g_sky_bright.xyz));
 }
 float3 rt_sky_lit(float3 drawn, float3 dir) {
-    const float3 sky = drawn * g_sky_glow.w + rt_sky_glow(dir);
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+    const float even = dot(max(g_sky_glow.rgb, 0.0f), luma), own = dot(max(g_sky_light.rgb, 0.0f), luma) - even;
+    const float3 sky = drawn * g_sky_glow.w + rt_sky_glow(dir) * rt_sky_glow_drawn(dot(drawn, luma) * g_sky_glow.w, own, even);
     const float toward = dot(dir, g_sky_body_way.xyz);
     return float3(rt_sky_body(sky.r, toward, g_sky_body_way.w, g_sky_body.r), rt_sky_body(sky.g, toward, g_sky_body_way.w, g_sky_body.g),
                   rt_sky_body(sky.b, toward, g_sky_body_way.w, g_sky_body.b));

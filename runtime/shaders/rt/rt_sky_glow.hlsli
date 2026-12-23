@@ -16,6 +16,15 @@ float rt_sky_glow_shape(float above, float toward) {
     return max(1.0f + kRtGlowAbove * above + kRtGlowToward * (bright * bright - 1.0f / 6.0f), kRtGlowLeast);
 }
 
+// The glow lies as the drawn sky's own light and dark do, so that metal under a night sky mirrors its nebula and no even grey:
+// what the glow is times where the drawn sky shows `shown` of light, its mean `own` and the glow's `even`. The mean stays 1. No
+// star counts for more than kRtGlowStar times the mean, and a sky kRtGlowOver times too dim to light by leaves its glow even.
+static const float kRtGlowStar = 4.0f, kRtGlowOver = 10.0f;
+float rt_sky_glow_drawn(float shown, float own, float even) {
+    const float mean = max(own, 1e-4f);
+    return 1.0f + (min(shown / mean, kRtGlowStar) - 1.0f) * saturate(kRtGlowOver * mean / max(even, 1e-4f));
+}
+
 // One channel of the sky along a way with the stage's second body in it: `toward` the cosine to the body's middle, `rim`
 // that of its radius, `body` the body's light there. Within it the sky is at least the body's light (what the picture
 // already shows of it counts), with a soft edge.
