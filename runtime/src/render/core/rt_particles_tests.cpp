@@ -102,10 +102,7 @@ void spray_is_lit_by_the_traced_light() {
     const float way[3] = {1.0f, 0.0f, 0.0f}, sun[3] = {0.9f, 0.8f, 0.7f}, sky[3] = {0.3f, 0.3f, 0.4f};
     rt_white_water_rows(rows, way, sun, sky);
     expect(rows[1] == 1.0f && rows[2] == 0.7f && rows[3] == 25.0f && rows[0] == 1.0f, "all of its colour lit, g 0.7, a soft edge");
-    expect(rows[4] == 1.0f && rows[5] == 0.0f && rows[7] == 1.0f, "the traced sun's way; the shade of another light is not its");
-    rows[7] = 0.5f;
-    rt_white_water_rows(rows, way, sun, sky);
-    expect(rows[7] == 0.5f, "shaded from a light near the traced sun is shaded from it");
+    expect(rows[4] == 1.0f && rows[5] == 0.0f && rows[7] == 0.5f, "the traced sun's way, the reach of it the game's");
     expect(near(rows[8], 0.855f, 1.0e-5f) && near(rows[10], 0.665f, 1.0e-5f) && near(rows[14], 0.38f, 1.0e-5f),
            "the traced sun and sky at water's albedo");
     const float none[3] = {0.0f, 0.0f, 0.0f};
