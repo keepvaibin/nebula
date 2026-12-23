@@ -120,8 +120,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (eye.hit && eye.h.item + 1u == item) {
         made = rt_hit_surface(eye.h, false);
     }
-    const PbrLook on_mirror = pbr_look(made, -dot(mirror_n, look_along), 0.0f, kRtFlat);
-    const PbrLook on_body = pbr_look(made, -dot(s.smooth_, look_along), 0.0f, kRtFlat);
+    const PbrLook on_mirror = rt_item_look(g_at.x + (max(item, 1u) - 1u) * kItemBytes, made, -dot(mirror_n, look_along), 0.0f, kRtFlat);
+    const PbrLook on_body = rt_item_look(g_at.x + (max(item, 1u) - 1u) * kItemBytes, made, -dot(s.smooth_, look_along), 0.0f, kRtFlat);
     const float3 mirror_albedo = max(pbr_mirrors(on_mirror), float3(1e-4f, 1e-4f, 1e-4f));
     const float behind = rt_lum(on_body.behind), front = rt_lum(on_body.diffuse + on_body.sheen);
     const float through = behind > 0.0f ? behind / (behind + front) : 0.0f;  // the share of I's paths that leave the far side

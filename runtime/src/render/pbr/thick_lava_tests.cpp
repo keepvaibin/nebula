@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "galaxy/render/pbr/shader_words.h"
+#include "galaxy/render/pbr/surface_closure.h"
 
 namespace galaxy::pbr {
 #include "../../../shaders/rt/rt_thick_lava.hlsli"
@@ -205,6 +206,23 @@ void the_swell_is_thick() {
     expect(jump_at_the_hour(lava, kThickHour * 0.987f) > 0.012f * calm_of(lava).fastest, "a clock that comes round between waves is refused");
 }
 
+void no_veil_lies_on_the_melt() {
+    // A smooth melt under a sky as bright as the stage's white, from straight down to 2 degrees over its face: what it mirrors
+    // is less than the light of the game's red (0.35 of white in red, 0.09 in luminance), so the red stays the picture's.
+    const auto veil = [](bool outshone) {
+        float most = 0.0f;
+        for (int i = 1; i < 90; ++i) {
+            PbrSurface s{};
+            s.albedo = kLavaMeltColour, s.roughness = kLavaMeltRough, s.ior = s.coat_ior = 1.5f, s.edge_tint = float3(1.0f, 1.0f, 1.0f);
+            const PbrLook whole = pbr_look(s, std::sin(float(i) * 0.0174533f), 0.0f, 1.0e6f);
+            most = std::fmax(most, light_of(pbr_mirrors(outshone ? lava_outshines(whole) : whole)));
+        }
+        return most;
+    };
+    expect(veil(true) < 0.09f, "the melt outshines the sky in it: " + std::to_string(veil(true)));
+    expect(!(veil(false) < 0.09f), "a mirror kept whole is refused: " + std::to_string(veil(false)));
+}
+
 void the_shore_is_warm() {
     bool falls = true;
     for (float d = 0.0f; d < 3000.0f; d += 5.0f) {
@@ -256,6 +274,7 @@ void other_surfaces_keep_theirs() {
 void lava() {
     the_relief_is_the_pictures();
     the_swell_is_thick();
+    no_veil_lies_on_the_melt();
     the_shore_is_warm();
     the_melt_gives_the_light();
     other_surfaces_keep_theirs();

@@ -166,7 +166,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         float rough = 1.0f;  // of the way's lobe
         if (!ends) {
             const PbrSurface s = rt_hit_surface(h, false);
-            const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+            const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
             sent = lighting && !h.listed ? rt_hit_emission(h, true) : s.emission * (h.listed ? shows : 1.0f);
             const float3 sun_way = rt_sun_about(h.ns);
             float3 v, to_sun;

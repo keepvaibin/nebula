@@ -1539,7 +1539,7 @@ static float s_rt_lobe_wide = 0.0f;
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide);

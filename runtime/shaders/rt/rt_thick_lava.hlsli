@@ -31,6 +31,18 @@ inline float lava_shore(float far_) {
     return 1.0f + kLavaShoreWarm * exp(-d / kLavaShoreWide) + kLavaRimHot * exp(-d / kLavaRimWide);
 }
 
+// What it mirrors, by the same rule: a melt's own light outshines the sky's on it, and here its light is taken down to the game's
+// red, so what lies on it is taken down too. Whole, the pale sky (a mirror rises to 1 at a flat look) was a milky veil over
+// every lava seen along its surface, and a grid of pale specks over one seen through a bubble.
+static const float kLavaMirror = 0.1f;
+template <typename Look>
+inline Look lava_outshines(Look o) {
+    o.mirror = o.mirror * kLavaMirror;
+    o.mirror_f0 = o.mirror_f0 * kLavaMirror;
+    o.mirror_f90 = o.mirror_f90 * kLavaMirror;
+    return o;
+}
+
 // Whether a record's height word names lava, whose colour map holds light and height.
 inline bool thick_is_lava(uint word) {
     return thick_kind(word) >= kThickLava;
