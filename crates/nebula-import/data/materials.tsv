@@ -715,7 +715,7 @@ signature	only	substance	set	state	reason	seen on
 33a9d317e781c6b2		brick		verified		mirrormodeltwinfalllake/mizunaka_renga_v +1
 33cf9383c4e403d3		brick		verified		waterroadcaverotateground/floor2_v +2
 33f53d20df0495da		ember	emission=720	verified		lavaprominence/fire
-33f5e150c1ac64a4		membrane		verified		beemariowing/WingMat
+33f5e150c1ac64a4		plastic		verified	row 41: the game's own blended draw stands (rt_census.rs INSECT_WING), its painted rim and veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	beemariowing/WingMat
 34039af55eef999c		leaf		verified		spacedustwoodb/leaf_v
 341dc9c0a565a69a		painted-metal		verified		reversegravityroomplanet/blue_metal_v +33
 342c001fec24a625		sky		verified		cometnearorbitsky/CometCoreMat_v_x
@@ -2618,7 +2618,7 @@ b6faf42855af0899		brick		verified		lavamazecubeplanetlow/StoneWallMat_v
 b6fb6c983255ee57		lamp	emission=210	verified		quarterrollgravityroomarrow/sankakulamp_v
 b7781760b5cb74ee		glass-pane		verified		ufokinoko/lambert4_v +1
 b7781760b5cb74ee	astrodecoratepartsa/CrystalFaceMat	not-drawn		verified	one plain colour on many models; on this one it is not drawn
-b799ffdd323f8ef6		membrane		verified		beemariowing/WingMat2 +1
+b799ffdd323f8ef6		plastic		verified	row 41: the game's own blended draw stands (rt_census.rs INSECT_WING), its painted rim and veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	beemariowing/WingMat2 +1
 b7ab0305f433e5af		iron		verified		bigbirikyu/Env_v
 b808e311c7650635		cream		verified		candylifta/Cream_00_v +1
 b813ad300b4491ad		ice-frosted		verified		smallmazeplanet/GroundMat_v(2)
