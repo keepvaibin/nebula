@@ -16,6 +16,7 @@
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
+#include "render/core/rt_paint.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_sphere.h"
@@ -1888,6 +1889,61 @@ bool a_left_out_pixel_is_no_light() {
         ++calls;
     }
     ok &= expect(calls == 2u && both.find("sky.Load(") == std::string::npos, "both forms of rt_screen_cache take their light by rt_screen_light alone");
+    return ok;
+}
+
+// Paint a surface wears (rt_paint_blend): the game's own draws of it, their states and colour programs as the disc's files hold them.
+bool a_marking_laid_over_a_surface_is_its_paint() {
+    bool ok = true;
+    // Dreadnought's flight deck: the white landing rings (z_beamering_v: over, its depth written, a dielectric) and the blue stripes
+    // (normalline_v: the deck times a colour, translucent). Freezeflame's cracks (BIceCrack01_v: added, painted).
+    constexpr std::uint32_t kRing = 0x000ADD51u, kStripe = 0x000A9C21u, kCrack = 0x000A5C51u;
+    ok &= expect(rt_paint_blend(kRing, 0u, true, false) == RtPaintBlend::Over, "a lit layer blended over a surface before the point is its paint");
+    ok &= expect(rt_paint_blend(kStripe, 8u, true, false) == RtPaintBlend::Times, "a stain over a surface is its paint, though its class is translucent");
+    ok &= expect(rt_paint_blend(kCrack, 7u, true, false) == RtPaintBlend::Plus, "a lit layer added to a surface is its paint");
+    for (const std::uint32_t lit : {0u, 1u, 2u, 7u}) {
+        ok &= expect(rt_paint_blend(kRing, lit, true, false) == RtPaintBlend::Over, "every class that takes light can be paint");
+    }
+    // Glass, a light, a cloud, water and foam are what they are: the clear layer's, or the game's own picture.
+    for (const std::uint32_t other : {3u, 6u, 8u, 9u, 10u}) {
+        ok &= expect(rt_paint_blend(kRing, other, true, false) == RtPaintBlend::None && rt_paint_blend(kCrack, other, true, false) == RtPaintBlend::None,
+                     "a layer that takes no light as a surface is no paint");
+    }
+    ok &= expect(rt_paint_blend(kStripe, 3u, true, false) == RtPaintBlend::None, "a pane that tints what is behind it is glass, no stain");
+    ok &= expect(rt_paint_blend(kRing, 0u, false, false) == RtPaintBlend::None, "drawn after the point it is over the traced picture already");
+    ok &= expect(rt_paint_blend(kRing, 0u, true, true) == RtPaintBlend::None, "a code-drawn sheet has rules of its own");
+    ok &= expect(rt_paint_blend(kRing & ~0x3FFu, 0u, true, false) == RtPaintBlend::None, "a solid is a surface, not its paint");
+    ok &= expect(rt_paint_blend(kRing & ~(1u << 10u), 0u, true, false) == RtPaintBlend::None &&
+                     rt_paint_blend(kRing & ~static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE), 0u, true, false) == RtPaintBlend::None,
+                 "drawn flat over the frame or without colour it is none");
+    ok &= expect(rt_paint_weighed(kRing) && rt_paint_weighed(kCrack) && !rt_paint_weighed(kStripe), "a stain is whole, the others weigh by their alpha");
+
+    // How much each covers, by its colour program: the ring by its picture's alpha times its corners', the crack by its material's
+    // alone, 169 of 255, whatever its picture's alpha is.
+    constexpr std::uint32_t kRingStages[33] = {
+        0x50010001u, 0x3020100u, 0x3020100u, 0x3020100u, 0x3020100u, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu,
+        0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xC3646464u, 0x0u, 0x122u, 0x11111111u, 0xFF808080u,
+        0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xC000400u, 0xF0F0F0Au, 0x1C010000u, 0x7050407u, 0x10000u};
+    std::uint32_t crack[33] = {
+        0x50010001u, 0x3020100u, 0x3020100u, 0x3020100u, 0x3020100u, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu,
+        0xFF351C05u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xA9518100u, 0xA9518100u, 0xC3646464u, 0x0u, 0x102u, 0x44444444u, 0xFF808080u,
+        0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xC000400u, 0xF0A080Eu, 0x1C010000u, 0x7070705u, 0x10000u};
+    ok &= expect(rt_paint_cover(kRingStages, 33u, 0xFFu, nullptr) == 0xFF000000u, "the ring covers where both its picture's and its corners' alpha do");
+    ok &= expect(rt_paint_cover(crack, 33u, 0xFFu, nullptr) == 0xA9A9A9A9u, "the crack covers by its material's alpha alone");
+    // The game fades it at a draw (rt_program_live's block: the first material colour, bit 7).
+    std::uint32_t live[16]{};
+    live[0] = 1u << 7u;
+    live[11] = 0x40518100u;
+    ok &= expect(rt_paint_cover(crack, 33u, 0xFFu, live) == 0x40404040u, "and by what the game makes of that at the draw");
+    ok &= expect(rt_paint_cover(nullptr, 0u, 0xFFu, nullptr) == 0xFF00FF00u, "with no program, by its picture's alpha");
+
+    // Its words, and the frame's flag: the shaders look for paint only where an item is some.
+    ok &= expect(rt_paint_word(RtPaintBlend::None, 5u, 1u, 1u) == 0u, "no paint, no word");
+    ok &= expect(rt_paint_word(RtPaintBlend::Plus, 0x1234u, 1u, 2u) == (3u | 1u << 2u | 2u << 4u | 0x1234u << 8u), "its blend, how its picture repeats, its picture");
+    std::vector<std::uint32_t> items(3u * kRtItemWords, 0u);
+    ok &= expect(!rt_items_hold_paint(items), "a frame with none has no paint to look for");
+    items[2u * kRtItemWords + kRtItemPaintWord] = rt_paint_word(RtPaintBlend::Over, 0xFFFFFFFFu, 0u, 0u);
+    ok &= expect(rt_items_hold_paint(items), "one item is enough");
     return ok;
 }
 
@@ -4725,6 +4781,7 @@ int main(int argc, char** argv) {
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
+    ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= raw_signals_skip_the_denoiser();

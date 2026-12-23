@@ -22,6 +22,7 @@
 #include "render/core/pipeline_workers.h"
 #include "render/core/present_gate.h"
 #include "render/core/rt_draw_maps.h"
+#include "render/core/rt_paint.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_mends.h"
@@ -912,6 +913,34 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
         return out;
     }
     return out;
+}
+
+// Item words 30 and 31 of a draw that is paint (core::rt_paint_blend): its cover by its colour program as the draw has it (`live`:
+// rt_program_live's block, or null), and the picture that program takes its alpha from, the one its head names (rt_measure.rs program:
+// the map of its colour, else of its alpha: a landing ring's).
+void rt_paint_words(core::Registries& registries, const NebulaFrameItem& item, const core::GpuMesh& material, const DrawMap& draw,
+                    const std::uint32_t* live, core::RtPaintBlend blend, bool weighed, std::uint32_t (&words)[core::kRtItemWords]) {
+    std::uint32_t cover = 0xFFFFFFFFu, map = pbr::kNoTexture, wrap_s = 0u, wrap_t = 0u;
+    const core::RtLook& look = material.look;
+    if (weighed && look.program_at != 0u && material.material != NEBULA_MODEL_NONE) {
+        const core::GpuModel& model = registries.model(material.model);
+        const std::size_t first = look.program_at >= model.programs_from ? (look.program_at - model.programs_from) / 4u : model.programs.size();
+        if (first < model.programs.size()) {
+            const std::uint32_t* const stages = model.programs.data() + first;
+            cover = core::rt_paint_cover(stages, model.programs.size() - first, look.environment, live);
+            const std::uint32_t slot = stages[0] >> 8u & 255u;
+            const std::uint32_t entry = draw.entries_known && slot < 8u ? draw.entries[slot] : 0xFFu;
+            const core::TextureTable& table = registries.table(item.textures);
+            const std::size_t at = std::size_t{entry} * 2u;
+            if (entry < table.count && entry < table.list.size() && at + 1u < table.list_pairs.size() && (table.list_pairs[at] & core::kTargetMap) == 0u) {
+                map = table.list_pairs[at];
+                wrap_s = table.list[entry].wrap_s;
+                wrap_t = table.list[entry].wrap_t;
+            }
+        }
+    }
+    words[core::kRtItemPaintCoverWord] = cover;
+    words[core::kRtItemPaintWord] = core::rt_paint_word(blend, map, wrap_s, wrap_t);
 }
 
 // Why draw_map_of found no painted reflection's map for a draw whose look names one (`environment`, the material's
@@ -5228,6 +5257,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                     words[18] = kRtRecordFlag | rt_->frame_records.add(shown);  // its place, set after the items
                     words[11] = core::rt_look_of_record(words[11], shown);
+                }
+                // Paint on the surface under it: how it lies there and how much of that it covers (item words 30 and 31).
+                const core::RtPaintBlend paint =
+                    second ? core::rt_paint_blend(state, look_class, !later, (program.vertex & NEBULA_PROGRAM_SITE) != 0u) : core::RtPaintBlend::None;
+                if (paint != core::RtPaintBlend::None) {
+                    rt_paint_words(registries_, item, material, cut, given, paint, core::rt_paint_weighed(state), words);
+                    tell_left(item, "paint: laid on the surface under it");
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
