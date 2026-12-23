@@ -79,9 +79,9 @@ PbrArt rt_plain_art(float3 gain, float vertex) {
 }
 
 // Gold with a glow of its own is a thing to collect (a coin, a ? coin, a Power Star): the game paints it shining, and
-// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white (0.5, held as
-// 50 cd/m2) in the gold's own colour, so it is as bright in the dark of space as on a beach, beside what it mirrors.
-static const float kRtGoldShareNits = 100.0f;  // the record's cd/m2 that stand for the whole of the stage's white
+// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white in the gold's own
+// colour (the row's 0.5, held as 50 cd/m2, is seven tenths), so it is as bright in the dark of space as on a beach.
+static const float kRtGoldShareNits = 70.0f;  // the record's cd/m2 that stand for the whole of the stage's white
 bool rt_gold(float3 f0) {
     return f0.r > 2.0f * f0.b;  // gold mirrors little blue; a coin plate's steel does not
 }
