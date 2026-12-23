@@ -11,10 +11,14 @@
 
 // The light a texel of 1 stands for, over the light the surface's row sets (lava_picture.rs LIGHT_MOST).
 static const float kLavaLightMost = 1.0f;
-// Fresh basalt, its glassy skin whole, and the melt where it lies open: a liquid's own even face. Albedos linear.
-static const float3 kLavaCrustColour = float3(0.040f, 0.036f, 0.034f);
-static const float3 kLavaMeltColour = float3(0.020f, 0.016f, 0.014f);
-static const float kLavaCrustRough = 0.62f, kLavaMeltRough = 0.34f;
+// Fresh basalt, its glassy skin whole, and the melt where it lies open: a liquid's own even face. Albedos linear; the melt's
+// is nearly none, or the sun lays a pale veil over the red with a hard edge where a shadow begins.
+static const float3 kLavaCrustColour = float3(0.028f, 0.021f, 0.018f);
+static const float3 kLavaMeltColour = float3(0.006f, 0.002f, 0.001f);
+static const float kLavaCrustRough = 0.70f, kLavaMeltRough = 0.26f;
+// The sun's share on it. Real melt outshines the sun's light on it; the game's lavas give 8 to 60 cd/m2, so that they are red
+// and light the stone beside them softly, and the sun is taken down with them.
+static const float kLavaSun = 0.3f;
 
 // Whether a record's height word names lava, whose colour map holds light and height.
 inline bool thick_is_lava(uint word) {
@@ -43,7 +47,7 @@ inline LavaLook lava_look(ThickLook l, float3 light, float3 given) {
     s.emission = given / kept * (kLavaLightMost * dot(light, float3(0.2126f, 0.7152f, 0.0722f)));
     const float open = lava_open(l.height);
     s.colour = lerp(kLavaCrustColour, kLavaMeltColour, open);
-    const float own = lerp(kLavaCrustRough, kLavaMeltRough, open);
+    const float own = lerp(kLavaCrustRough, kLavaMeltRough, saturate(2.0f * open));  // dull on the plates alone
     s.rough = sqrt(sqrt(saturate(own * own * own * own + l.slope_lost)));
     return s;
 }
