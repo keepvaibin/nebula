@@ -560,9 +560,8 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
 /// A paint's split `x` with its painted reflections at `level` (art_split::at_level). One whose stages take a half off is read there with
 /// its reflections in, or with them out: the reading as bright as what the stages show over the reflection's whole picture is the
 /// paint's. A bean planet's fur leads from its corners' colour to a dark one by a map near white; with that map out the half took
-/// nothing off, a flat green three times as bright. Where the reading with them out is more than REFLECTION_DARKENS times what the
-/// stages show, the reflection is what hides the paint, and that reading stays: Bonefin's coast and its fish's bones stand on
-/// their corners' colour, and were black but for a blue the half leaves.
+/// nothing off, a flat green three times as bright. However far apart the two lie, what the stages show decides: Bonefin's shell and
+/// its fish's bones are nearly black in the game, and a moss ball beside a light one is dark green.
 fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Split, level: f64) -> Split {
     if !x.sunk {
         return art_split::at_level(m, x, level);
@@ -579,14 +578,9 @@ fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Spli
     // The reflection's picture in equal shares, each at its middle.
     let steps = 0..REFLECTION_SHARES;
     let shown = steps.map(|n| art_split::split(m).map_or(0.0, |x| bright(&art_split::at_level(m, x, greys[greys.len() * (2 * n + 1) / (2 * REFLECTION_SHARES)])))).sum::<f64>();
-    let times = |split: &Split| bright(split) * REFLECTION_SHARES as f64 / shown.max(1e-6);
-    let off = |split: &Split| times(split).ln().abs();
-    if off(&plain) < off(&raised) || times(&plain) > REFLECTION_DARKENS { plain } else { raised }
+    let off = |split: &Split| (bright(split) * REFLECTION_SHARES as f64 / shown.max(1e-6)).ln().abs();
+    if off(&plain) < off(&raised) { plain } else { raised }
 }
-
-/// `read_at_level`: over the game's models the paints the stages show are up to 3.1 times darker than without their reflection, the
-/// hidden ones 4.9 times and more.
-const REFLECTION_DARKENS: f64 = 4.0;
 
 /// How many shares of a painted reflection's picture `read_at_level` runs the stages at.
 const REFLECTION_SHARES: usize = 8;
@@ -2736,7 +2730,7 @@ pub(super) mod tests {
 
     /// A bean planet's fur: map * corners, then + lerp(corners, a dark constant, a map by the normal) - 1/2, doubled. The map is near
     /// white, so the half bites: read with the map out it was over twice as bright, and flat. The same stages over corners all of one
-    /// grey show next to nothing of them, and there the corners' colour stays (Bonefin's bones).
+    /// grey show next to nothing of them, and that is their paint too (Bonefin's bones, nearly black in the game).
     #[test]
     fn a_fur_that_stands_on_a_half_taken_off_is_read_as_the_stages_show_it() {
         use super::super::census_invariants::tests::{asset, ball};
@@ -2770,7 +2764,7 @@ pub(super) mod tests {
         let [without, shown, bean] = read(|n| 0.2 + 0.8 * (0.5 + 0.5 * n[1]));
         assert!(without > 2.0 * shown && bean == shown, "the fur: {without} {shown} {bean}");
         let [without, shown, bones] = read(|_| 0.4);
-        assert!(without > 4.0 * shown && bones == without, "the bones: {without} {shown} {bones}");
+        assert!(without > 4.0 * shown && bones == shown, "the bones: {without} {shown} {bones}");
     }
 
     /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`, `.bmd`) as both writers take it, the
