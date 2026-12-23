@@ -6242,13 +6242,13 @@ void RenderCore::rt_set_fills(const NebulaFrameList& list, const Affine34& view_
 
 // The light a closed room's own air carries (rt_room.hlsli rt_room_light): what the game lights a thing by at every draw, the
 // ambient colour and the key light of the light area it stands in (LightDirector: an area's own row of the stage's light data,
-// else the zone's; light 0 of the draw's set), as the mean on a surface turned any way (rt_room_mean). The camera's own fill,
+// else the zone's; light 0 of the draw's set), as the eye sees a white ball by them (rt_room_seen). The camera's own fill,
 // light 1, is left out: a room does not turn with the eye. The mean of the draws', eased over half a second, so the way through
 // a door has no step. How much of it a place takes is the light cache's to say: outdoors, none.
 void RenderCore::rt_room(const NebulaFrameList& list, core::RtFrameInput& in) {
     struct Light {
         std::uint32_t pair, set;
-        float mean[3];
+        float seen[3];
     };
     std::array<Light, 32> known;  // a frame has a handful of areas; what does not fit is worked out again
     std::size_t known_count = 0u;
@@ -6270,11 +6270,11 @@ void RenderCore::rt_room(const NebulaFrameList& list, core::RtFrameInput& in) {
             at->pair = pair;
             at->set = set;
             for (int k = 0; k < 3; ++k) {
-                at->mean[k] = core::rt_room_mean(ambient[k], keyed ? list.lights[list.light_sets[set].first].color[k] / 255.0f : 0.0f);
+                at->seen[k] = core::rt_room_seen(ambient[k], keyed ? list.lights[list.light_sets[set].first].color[k] / 255.0f : 0.0f);
             }
         }
         for (int k = 0; k < 3; ++k) {
-            sum[k] += at->mean[k];
+            sum[k] += at->seen[k];
         }
         ++draws;
     }
