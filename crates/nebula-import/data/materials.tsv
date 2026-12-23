@@ -787,7 +787,7 @@ signature	only	substance	set	state	reason	seen on
 38315eb67cf04820		chitin		verified		tombspider/lambert35_v
 385124962065934b		painted-metal		verified		jumpguarderhead/JumpGuarderHead_m_v
 38a89334322e8c87		brick		verified		mshaperelayplanet/StoneWall_v +2
-38ad487899cb4411		wood	art=whole	verified	C-05 C-06: the ship's dark boards are dark by the paint on their corners: taken out as shade, they stood as light as the yellow ones	ghostshipbrokenhead/WoodDark_v
+38ad487899cb4411		wood	art=whole	verified	C-05: the ship's dark boards are dark by the paint on their corners: taken out as shade, they stood as light as the yellow ones	ghostshipbrokenhead/WoodDark_v
 38b07ddca0e7b258		grass	through=0,0,0	verified		pukupukugambolplanetlow/meisaigrass_v
 38cc60289e3af841		rock		verified		twilightair/GroundMat_v
 38cc920cc17f3a35		painted-metal		verified		minikoopajrshiplv1galaxy/KoopaShipB_0509:k_komono01_v +1
@@ -1954,8 +1954,8 @@ signature	only	substance	set	state	reason	seen on
 86907e80dfdd0c93		mud-wet	wet=mask thick=mud:0.19:0.35	verified	its painted gloss is where the mud is wet and the rest is dry soil	peanutmudplanet/MudMat_v
 869634ff0b8aa81e		eye		verified		metbo/EyeMat_v
 86a700bf60a8eebb		steel		verified		heavensdoorinsideplanet/metalwall_v +1
-86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	painted-metal	albedo=0.05,0.065,0.055	verified	row 627: a dark green glossy metal in the game; as steel it showed blurred mirrors of the whole room	heavensdoorinsideplanet/metalwall_v
-86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	painted-metal	albedo=0.34,0.43,0.07	verified	row 627: the room's bands are glossy yellow-green paint in the game; as steel they mirrored the dark room and were not seen	heavensdoorinsideplanet/wallfuti_v
+86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	painted-metal	albedo=0.094,0.116,0.063	verified	row 627: a dark green glossy metal in the game; as steel it showed blurred mirrors of the whole room	heavensdoorinsideplanet/metalwall_v
+86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	painted-metal	albedo=0.28,0.37,0.10	verified	row 627: the room's bands are glossy yellow-green paint in the game; as steel they mirrored the dark room and were not seen	heavensdoorinsideplanet/wallfuti_v
 86ab032925ca4838		snow		verified		snowman/SnowManBodyMat_v +1
 86c29b14777a6ee8		grass	through=0,0,0	verified		poihanamazeplanet/Turf_v
 86c7b3c4ea45cf33		wood		verified		oceanringplanet/TreeB_v
@@ -2999,7 +2999,7 @@ ce5ae24514e81053		petal		verified		packunflower/PackunFlower_Mat_v
 ce6eaaf93d8f6493		fruit-flesh		verified		planetdisk/lambert23 +7
 ceb0abeb6f6eac00		painted-metal		verified		koopajrnormalshipalow/k_komono01_v
 cebc171578618e82		wood		verified		phantomshipalow/wood_parts_mat_low_v +1
-ced88d7a478a5f6f		rock	art=whole	verified	C-05 C-06: the Observatory's stone is stone, not a polished mirror; the cream disc and the blue ring under Mario are its corners' paint, and lost over a third of it as painted light	astrobasea/StoneWallMat_v
+ced88d7a478a5f6f		rock	art=whole	verified	C-05: the Observatory's stone is stone, not a polished mirror; the cream disc and the blue ring under Mario are its corners' paint, and lost over a third of it as painted light	astrobasea/StoneWallMat_v
 cf0576856240c6b9		fur		verified		dodoryu/DodoryuBody_Mat_v
 cf1f41ccf5f21e51		painted-metal		verified		bossbegomanhead/BossBegomanHead_m1_v
 cf28a86fc4319652		earth		verified		reversekingdomplanet/ground01_v
