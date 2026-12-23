@@ -1269,15 +1269,15 @@ signature	only	substance	set	state	reason	seen on
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
 5a4c1e43da3262b8		paint-matte		verified		teresamansionplanetb/Wall00_v +1
 5a5777cb62b8024c		not-drawn		verified		deathpromenade2dplanet/lambert4_v +9
-5a5777cb62b8024c	icecannonplanet/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icecannonplanet/FaceMat
-5a5777cb62b8024c	icemountainplanet/CIceFace01_v	ice	thick=ice:0.13:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainplanet/CIceFace01_v
+5a5777cb62b8024c	icecannonplanet/FaceMat	ice	thick=ice:0.13:0.3:IceCrystal	verified	Toy Time's ice floor stands in a dark room: with a slab's light it was dark glass, the game's is pale	icecannonplanet/FaceMat
+5a5777cb62b8024c	icemountainplanet/CIceFace01_v	ice	thick=ice:0.13:0.6:IceCrystal	verified	the ice track holds more even light than a slab: the game lays its painted light over a white floor	icemountainplanet/CIceFace01_v
 5a5777cb62b8024c	icemountainseesawslipa/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipa/DIceFace01_v
 5a5777cb62b8024c	icemountainseesawslipb/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipb/DIceFace01_v
 5a5777cb62b8024c	icemountainseesawslipc/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipc/DIceFace01_v
 5a5777cb62b8024c	icemountainseesawslipd/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipd/DIceFace01_v
 5a5777cb62b8024c	iceringfireplanet/Ice_03_v	ice	thick=ice:0.5:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	iceringfireplanet/Ice_03_v
 5a5777cb62b8024c	iceringiceplanet/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	iceringiceplanet/FaceMat
-5a5777cb62b8024c	icesliproad/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icesliproad/FaceMat
+5a5777cb62b8024c	icesliproad/FaceMat	ice	thick=ice:0.13:0.3:IceCrystal	verified	Toy Time's ice road stands in a dark room: with a slab's light it was dark glass, the game's is pale	icesliproad/FaceMat
 5a6b4664cba76ef2		eye		verified		unizoshoalbreak/Unizo_Eye_Mat +1
 5a701a7c82d93a02		ice		verified		assemblyblockpartsiceb/IceFaceMat_v +3
 5a7853d3e97cd31e		painted-metal		verified		cannonfortressrotatebreakstepc/aocylinder_v
@@ -3165,7 +3165,7 @@ d9eceebecc264f0b		brick		verified		koopavs2partsreststepc/wall1_v +1
 d9edfd02a1801802		earth		verified		minihoneybeeexgalaxy/wall2_v
 d9fa46b40bbdf2b6		ice		verified		icemanice/IceManIceMat_v
 d9ff70b4d26b7fab		petal		verified		powerupice/FlowerMat_v
-da04a388860c0faf		snow		verified		icemountainplanet/RockSnow01_v
+da04a388860c0faf		rock	tint=1,0.777,0.8 under=0.1016,0.0473,0.0001	verified	the tower of the ice half is grey stone: the game lifts a dark blue register by its lamp into grey, and the register alone cooked the wall blue	icemountainplanet/RockSnow01_v
 da14ada27375aa49		lava-crust	emission=75	verified		koopavs3rotatestepd/side00_v
 da1c8959ace7a5b2		painted-metal		verified		waterleakpipe/EarthenPipeMat_v
 da25eaad830962d7		rock		verified		gravestoned/lambert3 +1
