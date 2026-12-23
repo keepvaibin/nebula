@@ -1542,6 +1542,27 @@ bool a_thin_fall_in_a_dim_room_is_seen() {
                   "rt_transmit.hlsl: a thin fall's white has a floor in a dim room");
 }
 
+// The water seen from under it is hidden behind what is drawn in front of it (Bonefin's far side past its core).
+bool water_from_under_is_hidden_behind_the_drawn() {
+    const std::string text = shader("rt_transmit.hlsl");
+    return expect(holds(text, "-u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f"),
+                  "rt_transmit.hlsl: the surface from below is hidden behind what is drawn");
+}
+
+// Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
+bool thin_water_keeps_a_slight_cyan() {
+    const std::string text = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 800.0f;") &&
+                         holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
+                         holds(text, "seen *= thin_water_tint(m, sheet);"),
+                     "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
+    // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than
+    // a quarter; green keeps over 9/10.
+    const double red = std::exp(-800.0 * 0.340 / 0.0565 / 28000.0), green = std::exp(-800.0 / 28000.0);
+    ok &= expect(red > 0.75 && red < 0.9 && green > 0.9, "a slight cyan, no more");
+    return ok;
+}
+
 // The composite (rt_apply.hlsl) comes after every filter: what it draws by chance is seen as it fell. Its one random pick is
 // a black hole's lens; a thin sheet's far side is the radiance cache's, read between its cells.
 bool the_composite_draws_no_light_by_chance() {
@@ -2171,6 +2192,8 @@ int main(int argc, char** argv) {
     ok &= a_pools_froth_is_beside_its_mirror();
     ok &= the_seas_light_counts_a_shallows_way();
     ok &= a_thin_fall_in_a_dim_room_is_seen();
+    ok &= water_from_under_is_hidden_behind_the_drawn();
+    ok &= thin_water_keeps_a_slight_cyan();
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
