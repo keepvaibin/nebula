@@ -861,7 +861,7 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     const std::size_t taken = glue.find("!program_written(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
-    ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
+    ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 67, "? core::rt_solid_state(core::rt_near_side(drawn_by.desc.state))\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
     return ok;
 }
@@ -941,6 +941,24 @@ bool a_solid_drawn_late_hides_the_glass_behind_it() {
     if (at != std::string::npos) glue.erase(at, 37u);
     return ok & expect(!kept(glue), "planted: left out of the first interface it is seen") &
            expect(!kept(wet), "planted: drawn there in a frame with water, the water's picture changes");
+}
+
+// A goo's body is drawn by its near side, its flat lines before it left out: by its far wall, as the game has it, what stands in the goo
+// was seen bare. Raster, rays and the walk's own state all ask rt_near_side. Planted: the raster's form keeps the far wall.
+bool a_goo_is_drawn_by_its_near_side() {
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string glue = text.str();
+    const auto kept = [](const std::string& code) {
+        std::size_t asked = 0u;
+        for (std::size_t at = code.find("rt_solid_site(i) ? core::rt_near_side(program.state)"); at != std::string::npos; at = code.find("rt_solid_site(i) ? core::rt_near_side(program.state)", at + 1u)) ++asked;
+        return asked == 2u && holds(code, "desc.state = core::rt_solid_state(core::rt_near_side(desc.state));") && holds(code, "goo_hull(list.items[i])");
+    };
+    const bool ok = expect(kept(glue), "rt_glue.cpp: a goo's body is its near side to the raster and to every ray");
+    const std::size_t at = glue.find("core::rt_near_side(desc.state)");
+    if (at != std::string::npos) glue.replace(at, 30u, "desc.state");
+    return ok & expect(!kept(glue), "planted: drawn by its far wall it is seen");
 }
 
 // Under a clear coat a mirror's picture fainter than the paint's own light takes the paint's colour: a green wall in the shade wore the
@@ -2810,6 +2828,7 @@ int main(int argc, char** argv) {
     ok &= a_gravity_lights_volume_is_no_lamps_beam();
     ok &= a_faint_mirror_over_paint_takes_its_colour();
     ok &= a_solid_drawn_late_hides_the_glass_behind_it();
+    ok &= a_goo_is_drawn_by_its_near_side();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();

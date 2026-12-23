@@ -2802,6 +2802,9 @@ static_assert(rt_zero_depth_func(1u << 17u) == 1u << 17u);
 // A blended prop's solid form: no blend, marked the renderer's, every other bit kept; a solid's the same but the mark.
 static_assert(rt_solid_state(0x00035051u) == (0x00035000u | kStateTracedSolid));
 static_assert(rt_solid_state(0x00035000u) == (0x00035000u | kStateTracedSolid));
+// A goo's hull drawn by its far wall is its near side; a blended one, one drawn by both sides and one by its near side stay.
+static_assert(rt_near_side(0x00035000u) == 0x0002D000u && rt_near_side(0x00035051u) == 0x00035051u);
+static_assert(rt_near_side(0x0002D000u) == 0x0002D000u && rt_near_side(0x00025000u) == 0x00025000u);
 static_assert((kStateTracedSolid & ~kStateRendererBits) == 0u && stencil_state(rt_solid_state(0x00035051u)).enabled == stencil_state(0x00035000u).enabled);
 
 bool the_frame_before_is_found_from_this_frames_eye() {

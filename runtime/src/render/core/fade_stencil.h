@@ -59,6 +59,11 @@ inline constexpr std::uint32_t kStateTracedSolid = 1u << kStatePatternShift;
 [[nodiscard]] constexpr std::uint32_t rt_solid_state(std::uint32_t state) noexcept {
     return (state & ~(kStateRendererBits | 0x3FFu)) | kStateTracedSolid;
 }
+// A goo's body is a hull the game draws by its far wall alone: its near side is flat layers of lines, which are left out while tracing.
+// Its solid is that near side (culling the back in place of the front); any blended draw, and any other culling, as it was.
+[[nodiscard]] constexpr std::uint32_t rt_near_side(std::uint32_t state) noexcept {
+    return (state & 0x3FFu) == 0u && (state >> 15u & 3u) == 2u ? state ^ 3u << 15u : state;
+}
 
 inline constexpr std::uint32_t kGameStencilMask = 0x0Fu;
 inline constexpr std::uint32_t kFadeStencilMask = 0xF0u;
