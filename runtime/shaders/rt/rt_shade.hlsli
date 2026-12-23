@@ -1845,7 +1845,9 @@ static const uint kLookShellsMost = 4u;
 // names, or glass of air's index (rt_walk.h rt_items_hold_bubbles); a frame with none (kRtHasBubbles) sends no ray.
 bool rt_item_is_bubble(uint at) {
     const uint over_one = g_items.Load(at + 60u) >> 12u & 255u;
-    return (g_items.Load(at + 44u) & 255u) == kClassGlass && ((g_items.Load(at + 4u) & kItemRinged) != 0u || (over_one >= 1u && over_one <= 5u));
+    const uint look = g_items.Load(at + 44u);
+    const bool film = over_one == 33u && (look >> 16u & 255u) < 8u;  // a soap film's (itembubble): smoother than a fall (rt_clear_fall)
+    return (look & 255u) == kClassGlass && ((g_items.Load(at + 4u) & kItemRinged) != 0u || (over_one >= 1u && over_one <= 5u) || film);
 }
 bool rt_nearest_bubble(float3 origin, float3 dir, float from_t, float to_t, out uint item, out uint triangle_, out float2 where_, out float t) {
     item = 0u;

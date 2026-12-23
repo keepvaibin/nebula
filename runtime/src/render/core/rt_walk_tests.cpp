@@ -1162,7 +1162,10 @@ bool water_is_told_by_the_items() {
     items[kRtItemWords + 1u] = 0u;
     ok &= expect(!rt_items_hold_bubbles(items), "glass the raster draws is none");
     items[kRtItemWords + 15u] = 33u << 12u;
-    ok &= expect(!rt_items_hold_bubbles(items), "nor glass of water's index");
+    items[kRtItemWords + kRtItemClassWord] = kRtItemClassGlass | 8u << 16u;
+    ok &= expect(!rt_items_hold_bubbles(items), "nor a fall of water's index");
+    items[kRtItemWords + kRtItemClassWord] = kRtItemClassGlass | 3u << 16u;
+    ok &= expect(rt_items_hold_bubbles(items), "a soap film of water's index is");
     items[kRtItemWords + 15u] = 1u << 12u;
     ok &= expect(rt_items_hold_bubbles(items), "a body of air is");
     items[kRtItemWords + 15u] = 0u;

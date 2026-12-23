@@ -3974,6 +3974,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
     rt_->frame_water_drawn = false;
+    rt_->frame_falls.clear();
     rt_->frame_hidden_traced.clear();
     rt_->frame_fur_shapes.clear();
     rt_->frame_furred = 0u;
@@ -4384,11 +4385,15 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     std::vector<std::uint32_t>& water_words = rt_->frame_water_words;
                     std::uint32_t spheres = 0u, corners = 0u;
                     float across = 0.0f;  // the drops' diameters, summed
+                    float middle[3] = {0.0f, 0.0f, 0.0f};
                     for (std::uint32_t k = 0; k < item.ring_count * each; ++k) {
                         float at[3], r = 0.0f, way = 0.0f;
                         if (sphere_of(item, k, at, r, way)) {
                             ++spheres;
                             across += 2.0f * r;
+                            for (unsigned a = 0; a < 3u; ++a) {
+                                middle[a] += at[a];
+                            }
                             corners += static_cast<std::uint32_t>(rt_->bubble_spheres[core::rt_bubble_cuts(r / way)].size());
                         }
                     }
@@ -4400,11 +4405,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         std::uint32_t* const attributes = places + std::size_t{corners} * 3u;
                         std::uint32_t* const order = attributes + std::size_t{corners} * 6u;
                         std::uint32_t c = 0u;
+                        float reach = 0.0f;  // how far the drops stand from their middle
+                        for (unsigned a = 0; a < 3u; ++a) {
+                            middle[a] /= static_cast<float>(spheres);
+                        }
                         for (std::uint32_t k = 0; k < item.ring_count * each; ++k) {
                             float at[3], r = 0.0f, way = 0.0f;
                             if (!sphere_of(item, k, at, r, way)) {
                                 continue;
                             }
+                            reach = std::max(reach, std::hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2]));
                             for (const std::array<float, 3>& unit : rt_->bubble_spheres[core::rt_bubble_cuts(r / way)]) {
                                 const float place[3] = {at[0] + r * unit[0], at[1] + r * unit[1], at[2] + r * unit[2]};
                                 std::memcpy(places + std::size_t{c} * 3u, place, sizeof(place));
@@ -4414,6 +4424,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 order[c] = c;
                                 ++c;
                             }
+                        }
+                        // Water in air falls somewhere: its rings run below its middle (rt_sea.hlsli sea_falls).
+                        if (drops != 0u && effect->film && spheres >= 8u) {
+                            rt_->frame_falls.push_back({middle[0], middle[1], middle[2], std::clamp(reach, 60.0f, 600.0f), way_of(middle)});
                         }
                         const std::uint32_t add = item.matrix * core::kRowsPerMatrix;
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
@@ -6155,6 +6169,13 @@ void RenderCore::rt_room(const NebulaFrameList& list, core::RtFrameInput& in) {
         std::fill_n(rt_->room, 3u, 0.0f);
     }
     std::copy_n(rt_->room, 3u, in.room);
+    // The nearest eight places water falls in, and their rings' phase (a wave every 0.45 s).
+    std::sort(rt_->frame_falls.begin(), rt_->frame_falls.end(), [](const auto& a, const auto& b) { return a[4] < b[4]; });
+    for (std::size_t k = 0; k < 8u && k < rt_->frame_falls.size(); ++k) {
+        std::copy_n(rt_->frame_falls[k].begin(), 4u, in.water_falls[k]);
+    }
+    rt_->falls_phase = std::fmod(rt_->falls_phase + std::clamp(rt_->frame_interval, 0.0f, 0.1f) * 14.0f, 6.2831853f);
+    in.water_falls_phase = rt_->falls_phase;
     const float level = 0.2126f * rt_->room[0] + 0.7152f * rt_->room[1] + 0.0722f * rt_->room[2];
     if (std::fabs(level - rt_->room_told) > 0.02f) {
         rt_->room_told = level;

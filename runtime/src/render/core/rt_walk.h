@@ -607,7 +607,9 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 [[nodiscard]] inline bool rt_items_hold_bubbles(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
         const std::uint32_t over_one = items[at + 15u] >> 12u & 255u;
-        if ((items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass && ((items[at + 1u] & kRtItemRinged) != 0u || (over_one >= 1u && over_one <= 5u))) {
+        const bool film = over_one == 33u && (items[at + kRtItemClassWord] >> 16u & 255u) < 8u;  // a soap film's (itembubble)
+        if ((items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass &&
+            ((items[at + 1u] & kRtItemRinged) != 0u || (over_one >= 1u && over_one <= 5u) || film)) {
             return true;
         }
     }
@@ -678,6 +680,7 @@ struct RtFrameConstants {
     float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
     float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
     float room[4];  // g_room: the light a closed room's own air carries
+    float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -693,7 +696,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 43u * 16u);
+static_assert(sizeof(RtFrameConstants) == 51u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -1216,6 +1219,8 @@ struct RtFrameInput {
     float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
     float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
     float room[4]{};  // a closed room's own light (rt_room.hlsli rt_room_light), light units
+    float water_falls[8][4]{};  // where water falls in, the nearest first: the centre (the world) and the reach (0: none)
+    float water_falls_phase = 0.0f;  // their rings' phase, radians
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
@@ -1590,6 +1595,8 @@ public:
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
+    std::vector<std::array<float, 5>> frame_falls;  // falling water drawn as drops: centre, reach, way from the eye
+    float falls_phase = 0.0f;
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;

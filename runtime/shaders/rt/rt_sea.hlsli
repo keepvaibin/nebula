@@ -399,7 +399,7 @@ float2 sea_level_rise(SeaHead f, SeaBody b, SeaLevel l, float3 heights, float4 r
 // mesh there was raised by, with the waves too short for it. `look` the eye's way over the surface (0: none), `width` and
 // `stretch` the footprint; `variance` the slope the footprint hides; `meta` the rest of what was read. Without the stage's waves
 // (none made yet): still water.
-float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float stretch, out float variance, out SeaMeta meta) {
+float3 sea_rise_waves(SeaWater w, float3 at, float3 n, float3 look, float width, float stretch, out float variance, out SeaMeta meta) {
     variance = 0.0f;
     meta = sea_meta(0.0f, 1.0f, w.depth, w.waves, 0.0f);
     const uint words = sea_words();
@@ -433,6 +433,30 @@ float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float
         return rise;
     }
     return sea_rise_round(f, w, at, n, look, width, stretch, 0.0f, variance, meta);
+}
+// Rings where water falls in (rt_glue's fall places, g_water_falls: a fountain's or a splash's drops): waves 90 units long run out from
+// below each place and die within four times its reach; g_fall.w their phase. A footprint wider than half a wave shows none.
+float3 sea_falls(float3 at, float3 n, float width) {
+    float3 rise = float3(0.0f, 0.0f, 0.0f);
+    const float shown = saturate(2.0f - width / 30.0f);
+    if (!(shown > 0.0f) || !(g_water_falls[0].w > 0.0f)) {
+        return rise;
+    }
+    [loop] for (uint k = 0u; k < 8u && g_water_falls[k].w > 0.0f; ++k) {
+        float3 d = at - g_water_falls[k].xyz;
+        const float h = dot(d, n);
+        d -= n * h;
+        const float r = length(d), reach = g_water_falls[k].w;
+        if (h < 40.0f && h > -(2.0f * reach + 200.0f) && r > 1.0f && r < 4.0f * reach) {
+            const float left = 1.0f - r / (4.0f * reach);
+            rise += d / r * (0.14f * shown * left * left * saturate(r / 40.0f) * cos(r * (6.2831853f / 90.0f) - g_fall.w));
+        }
+    }
+    return rise;
+}
+float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float stretch, out float variance, out SeaMeta meta) {
+    const float3 rise = sea_rise_waves(w, at, n, look, width, stretch, variance, meta);
+    return rise + sea_falls(at, n, width);
 }
 // sea_rise where the water is known not to lie on its body's own plane (a ring, a ball, water no ring takes): no copy of the level read.
 float3 sea_rise_off_plane(uint words, SeaWater w, float3 at, float3 n, float width) {
