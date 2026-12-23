@@ -973,18 +973,29 @@ bool every_traced_draw_has_its_maps() {
     const std::string sprites = body(glue, "void RenderCore::rt_mirror_sprites(");
     const std::size_t items_at = glue.find(" RenderCore::rt_scene_items(");
     bool ok = expect(!sprites.empty() && items_at != std::string::npos, "rt_mirror_sprites and rt_scene_items are read");
-    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);");
+    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, walk_table);");
     ok &= expect(sprite_walk != std::string::npos && sprite_walk < sprites.find("core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap)") &&
                      sprites.find("list_pairs") == std::string::npos,
                  "a mirrored particle's table is walked before its maps are read");
     if (items_at != std::string::npos) {
-        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer,", items_at);
+        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, [this]", items_at);
         const std::size_t map = glue.find("draw_map_of(registries_, item, drawn_material)", items_at);
         const std::size_t site = glue.find("site_maps.list_pairs", items_at);
         const std::size_t record = glue.find("rt_record_of(registries_, item, material", items_at);
         ok &= expect(walk != std::string::npos && map != std::string::npos && site != std::string::npos && record != std::string::npos && walk < map &&
                          walk < site && walk < record,
                      "a traced draw's table is walked before its map, a code-drawn part's or its surface record is read");
+        // On every device: the walk stands as a statement of its own, under no condition (Metal's solids kept no maps out of sight).
+        const std::size_t statement = walk == std::string::npos ? walk : glue.rfind('\n', walk);
+        std::string before = statement == std::string::npos ? std::string{} : glue.substr(0, statement);
+        while (!before.empty()) {
+            const std::size_t line = before.rfind('\n') + 1u;
+            if (before.find("//", line) != before.find_first_not_of(' ', line)) {
+                break;
+            }
+            before.resize(line == 0u ? 0u : line - 1u);
+        }
+        ok &= expect(!before.empty() && before.back() == ';', "a traced draw's table is walked whatever the device and the draw's class");
     }
     return ok;
 }
