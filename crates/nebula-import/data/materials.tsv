@@ -1327,7 +1327,7 @@ signature	only	substance	set	state	reason	seen on
 5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	biribiribegomanspikeplanet/MetalMat_v	steel	f0=art rough=0.15 tint=0.14,0.145,0.16	verified	Battlerock's domed table: a dark brushed floor in the art; as plain steel it mirrored the sky near white	biribiribegomanspikepistona/MetalMat_v +15
+5e2bcd89fdac1b94	biribiribegomanspikeplanet/MetalMat_v	steel	f0=art rough=0.25 tint=0.07,0.072,0.08	verified	Battlerock's domed table: a dark brushed floor in the art; as plain steel it mirrored the sky near white	biribiribegomanspikepistona/MetalMat_v +15
 5e323eb5af0e3810		gold	f0=art rough=0.35	verified	the Gateway planets' shell is striped ochre with orange rings, painted by its vertex colours; gold's own reflectance drew it one smooth metal	heavensdoormiddleplanet/sintyu_v +1
 5e3646654e67c88b		leaf		verified		minicosmosgardengalaxy/LeefMat_v
 5e55ebd1394bad0b		paper		verified		astroroomlibrary/Photo03_v
