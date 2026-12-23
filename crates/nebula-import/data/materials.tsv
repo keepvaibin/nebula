@@ -3399,7 +3399,7 @@ e9b378badb144bee		gold		verified		koopaball/GoldPowderMat +1
 e9b378badb144bee	koopaball/Eye	eye		verified	one plain colour on many models; on this one it is eye
 e9b378badb144bee	miniaturegalaxyunknown/RockMat_v	rock	albedo=0.1,0.08,0.09	verified	its only map was a painted reflection; one plain colour on many models; on this one it is rock
 e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	gem		verified	a Star Bit: a clear coloured gem
-e9c6da14e261eccc		lacquer		verified		ballopener/lambert8_v +1
+e9c6da14e261eccc		lacquer	coat=0 rough=0.7	verified	the goal hole's yellow ring: under a polished coat its far tiles mirrored the bright sky pale peach	ballopener/lambert8_v +1
 ea0b1a26268b5d16		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/wall05_v
 ea1811407240d9f1		silver		verified	Rosalina's crown is silver: its art is pale grey, not gold	rosetta/RosettaCrownMat_v +2
 ea1e7cd1ab8f3e3f		painted-metal		verified		breakabletrash/frame_v +1
