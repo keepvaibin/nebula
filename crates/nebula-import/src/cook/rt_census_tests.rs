@@ -340,8 +340,12 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     // The water balls and the ice blocks are held exactly by those recipes too (m17).
     let water_globes: BTreeSet<_> = in_family(&families, &WATER_GLOBES).union(&in_family(&families, &WATER_BALLS)).copied().collect();
     let ice: BTreeSet<_> = ice.union(&in_family(&families, &ICE_BLOCKS)).copied().collect();
-    // The Star Bits and the Beacon's green ring keep their own colour, held exactly by STAR_BIT and BEACON_RINGS.
-    let tinted: BTreeSet<_> = in_family(&families, &STAR_BITS).union(&in_family(&families, &BEACON_RINGS)).copied().chain(in_family(&families, &DEEP_STONES)).collect();
+    // The Star Bits, the Beacon's green ring and the crystals of BOX_CRYSTAL and WHOLE_CRYSTAL keep their own colour, held exactly by those.
+    let own: [BTreeSet<(&str, &str)>; 5] = [
+        in_family(&families, &STAR_BITS), in_family(&families, &BEACON_RINGS), in_family(&families, &DEEP_STONES),
+        in_family(&families, &BOX_CRYSTALS), in_family(&families, &WHOLE_CRYSTALS),
+    ];
+    let tinted: BTreeSet<_> = own.iter().flatten().copied().collect();
     for (model, material) in families.keys() {
         if tinted.contains(&(model.as_str(), material.as_str())) {
             continue;

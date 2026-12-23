@@ -856,7 +856,8 @@ static const float kGemHeld = 1.0f;
 // A clear stone's hue is its own over any ground: kGemOwnHue of what comes through takes the stone's hue at the brightness it has (by the
 // filter alone gold behind a blue stone came through yellow-green, a white sky behind a green one blue-grey), and where it is dark behind,
 // the light in the stone stands in its facets, kGemLeast of it (over a dark planet they were black).
-static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemLeast = 0.4f;
+// A clear crystal (rt_gem_tinted under 1) takes less there, not more (kGemOwnClear): over lava a cyan one was a solid blue block.
+static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.2f, kGemLeast = 0.4f;
 static const float kSilverPasses = 0.3f;  // what a silver stone lets through of the light behind it
 static const float kGemDeep = 0.35f;
 // A deep stone's small faces, by the light each turns back inside: from its dark ones to its bright ones.
@@ -2171,7 +2172,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 // More of it where what is behind is of the hue the stone takes out (gold behind a blue one).
                 const float3 taken = 1.0f - cast;
                 const float against = smoothstep(1.0f, 1.4f, dot(passed, taken) / max(dot(taken, float3(1.0f, 1.0f, 1.0f)) * rt_lum(passed), 1e-4f));
-                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), lerp(kGemOwnHue, kGemOwnMost, against) * held * tint_share);
+                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), lerp(kGemOwnHue, tinted.x < 1.0f ? kGemOwnClear : kGemOwnMost, against) * held * tint_share);
                 passed += tint_share * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
             if (colours == 3u) {

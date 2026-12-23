@@ -2317,9 +2317,9 @@ bool a_highlight_is_no_speck() {
 // Battlerock's crystal and the bars round Gateway's Grand Star deep blue. Planted: the whole hue for every row.
 bool a_pale_stone_is_tinted_palely() {
     const auto one_rule = [](const std::string& transmit) {
-        return holds(transmit, "tint_share = crystal && gem_body < kGemClearMost ? tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;") &&
+        return holds(transmit, "tint_share = clear_cut && !silver && !deep_stone ? tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;") &&
                holds(transmit, "lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share)") &&
-               holds(transmit, "lerp(kGemOwnHue, kGemOwnMost, against) * held * tint_share);") &&
+               holds(transmit, "lerp(kGemOwnHue, tinted.x < 1.0f ? kGemOwnClear : kGemOwnMost, against) * held * tint_share);") &&
                holds(transmit, "passed += tint_share * kGemLeast * held * own");
     };
     const std::string text = shader("rt_transmit.hlsl");
