@@ -1785,6 +1785,37 @@ void test_beam_lists_all_it_lights() {
     std::printf("cones: %u lit points, %u in no list; %u past the reach from the middle\n", lit, unlisted, past_reach);
 }
 
+// An eye beamer's beam: the game's volume (a beam) with its glowing model along it is one light, the model's; a beam that only
+// crosses it, one beside it, a short spark in it and a round lamp in it are lights of their own.
+void test_a_beam_is_its_body() {
+    RtLamp beam = lamp_at(1u, 100.0f, 50.0f, -2000.0f, 10.0f, 150.0f, galaxy::render::core::kRtEmitterBeam);
+    beam.reach = 4800.0f;  // twice its length
+    beam.direction[0] = 0.6f;
+    beam.direction[1] = 0.0f;
+    beam.direction[2] = 0.8f;
+    const auto line = [&](float along, float aside, float half, float wx, float wz) {
+        RtLamp lamp;
+        galaxy::render::core::RtGlowLink link{};
+        link.at[0] = beam.position[0] + beam.direction[0] * along;
+        link.at[1] = beam.position[1] + aside;
+        link.at[2] = beam.position[2] + beam.direction[2] * along;
+        link.way[0] = wx;
+        link.way[2] = wz;
+        link.half = half;
+        link.radius = 60.0f;
+        (void)galaxy::render::core::rt_lay_strand(lamp, {link});
+        return lamp;
+    };
+    using galaxy::render::core::rt_beam_has_body;
+    expect(rt_beam_has_body(beam, line(1200.0f, 0.0f, 1150.0f, 0.6f, 0.8f)) && rt_beam_has_body(beam, line(1300.0f, 40.0f, 1000.0f, -0.6f, -0.8f)),
+           "a glowing model along the beam is its body, whichever way it is drawn");
+    expect(!rt_beam_has_body(beam, line(1200.0f, 0.0f, 1150.0f, 0.8f, -0.6f)), "a line across the beam is not");
+    expect(!rt_beam_has_body(beam, line(1200.0f, 200.0f, 1150.0f, 0.6f, 0.8f)), "a line beside the beam is not");
+    expect(!rt_beam_has_body(beam, line(1200.0f, 0.0f, 300.0f, 0.6f, 0.8f)), "a short glow in the beam is not");
+    expect(!rt_beam_has_body(beam, line(1200.0f, 0.0f, 0.0f, 0.6f, 0.8f)), "a round lamp in the beam is not");
+    expect(!rt_beam_has_body(line(1200.0f, 0.0f, 1150.0f, 0.6f, 0.8f), line(1200.0f, 0.0f, 1150.0f, 0.6f, 0.8f)), "two glowing lines are two lights");
+}
+
 // One scale of light: the stage's white W (cd/m2) is 1 in the scene, so a lamp of I candela d metres from a white wall
 // turned to it shows I / (pi W d^2), whatever the lamp's colour, in the lamp list and in the shader that reads it (the
 // same emitter_light lights a pixel, a ray's hit and a mirror's).
@@ -2141,6 +2172,7 @@ int main() {
     test_a_faded_glow();
     test_light_is_in_the_stages_white();
     test_beam_lists_all_it_lights();
+    test_a_beam_is_its_body();
     test_chain_turns_with_its_part();
     test_ring_lights_evenly();
     test_ring_mesh_lights_evenly();
