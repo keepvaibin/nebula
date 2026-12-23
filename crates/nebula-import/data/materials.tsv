@@ -1042,7 +1042,7 @@ signature	only	substance	set	state	reason	seen on
 4b2202ff7e99db4a		rock		verified		normalmapobj/lambert1
 4b3a2fc3d41f9527		wood		verified		wormeatenplanetd/lambert2_v(3)
 4b3ee0c8a9d62bcb		fruit-skin		verified		watermelon/WaterMelonMat_v
-4b4b338d897be3ff		energy	proxy=tube emission=3000	verified		electricrailpoint/BiribiriMat_v
+4b4b338d897be3ff		energy	proxy=tube emission=100	verified	the fence post: a golden ball, not a lamp (at 3000 the deck mirrored it as a yellow blob)	electricrailpoint/BiribiriMat_v
 4b68e3c31e5a10ec		fur		verified		metbo/BodyMat_v
 4b7706d3b1abe5b0		lamp	emission=250	verified		teresamansionlighta/omote_v +1
 4b7a99ebcae236d0		energy	emission=64	verified		jellyfishelectric/JellyFishElectric4_v

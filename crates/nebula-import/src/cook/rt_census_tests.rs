@@ -1461,6 +1461,9 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("{key} {:?}: not an electric rail's faint light", glows.get(key)));
         }
     }
+    if glows.contains_key("electricrailpoint") {
+        faults.push("electricrailpoint: the fence's post is a golden ball, not a lamp".to_string());
+    }
     for (key, least) in HERO_LIGHTS {
         if !glows.get(key).is_some_and(|g| *g >= least) {
             faults.push(format!("{key} {:?}: under its {least} cd", glows.get(key)));
