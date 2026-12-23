@@ -110,7 +110,13 @@ fn grain_and_faint_lines_are_left_alone() {
     let snow = picture(|x, y| [0, 1, 2].map(|k| 215.0 + ((chance(x, y, 5) * 3.0).floor() - 1.0) * STEP[k]));
     // Wood: lines of one step, each its own width.
     let wood = picture(|x, _| [0, 1, 2].map(|k| 120.0 + (chance(x, 0, 6) * 1.99).floor() * STEP[k]));
-    for (name, was) in [("snow", snow), ("wood", wood)] {
+    // Stone: a faint grain under a step, with a speck of three and a half steps in one texel of five. The grain alone could be
+    // rounding; about the specks the picture is a drawn one, and all of it stays.
+    let stone = picture(|x, y| {
+        let speck = if chance(x, y, 8) < 0.2 { if chance(x, y, 9) < 0.5 { -3.5 } else { 3.5 } } else { 0.0 };
+        [0, 1, 2].map(|k| 130.0 + ((chance(x, y, 7) - 0.5) * 0.7 + speck) * STEP[k])
+    });
+    for (name, was) in [("snow", snow), ("wood", wood), ("stone", stone)] {
         let now = cleaned(&was, [true; 2]);
         let moved = was.iter().zip(&now).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) >= MOVED)).count();
         assert!((moved as f64) < 0.03 * was.len() as f64, "{name}: {moved} texels moved");
