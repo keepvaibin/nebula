@@ -185,6 +185,7 @@ struct GpuMesh {
     std::uint32_t model = 0u;
     std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
     bool opaque_material = false;  // that material is not translucent by its own data (NebulaModelMatl.flags bit 0 clear)
+    std::uint8_t fades = 0u;       // the value that fades it, of a material blended for that alone (NEBULA_MATL_FADES_SHIFT)
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;

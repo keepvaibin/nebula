@@ -1904,6 +1904,42 @@ bool a_left_out_pixel_is_no_light() {
     return ok;
 }
 
+// A surface blended only so that the game can fade it (rt_fade_drawn, rt_fade_whole): the walls of the Observatory's dome rooms as the
+// disc's files hold them. Their state is the landing ring's, word for word: what tells them apart is that they are opaque in every texel
+// and corner, which the cook marks (GpuMesh::fades).
+bool a_surface_blended_for_its_fade_alone_is_a_solid() {
+    bool ok = true;
+    constexpr std::uint32_t kWall = 0x000ADD51u, kC0 = 1u, kKonst1 = 5u, kSecondColour = 9u;  // astrodomewell/Kabe_02_v: register C0's alpha
+    ok &= expect(rt_fade_drawn(kWall, kC0, true), "a wall blended for its fade alone is drawn as a solid may be");
+    ok &= expect(!rt_fade_drawn(kWall, 0u, true), "a layer with the same state that shows what is under it is not");
+    ok &= expect(!rt_fade_drawn(kWall, kC0, false), "nor one drawn after the point: it is over the traced picture already");
+    ok &= expect(!rt_fade_drawn(kWall & ~(1u << 14u), kC0, true) && !rt_fade_drawn(kWall & ~(1u << 10u), kC0, true) &&
+                     !rt_fade_drawn(kWall & ~static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE), kC0, true),
+                 "nor one that leaves no depth, tests none or draws no colour");
+    ok &= expect(!rt_fade_drawn(0x000A5C51u, kC0, true) && !rt_fade_drawn(kWall & ~0x3FFu, kC0, true), "nor one that is added, nor a solid, which is one already");
+    // As a solid it keeps its depth, its culling and its colour, and blends no more.
+    ok &= expect((rt_solid_state(kWall) & 0x3FFu) == 0u && ((rt_solid_state(kWall) ^ kWall) & 0x000FFC00u) == 0u, "a solid's state is the draw's own without its blend");
+    // The draw's block (rt_program_live): word 0 which values it gives, C0's blue and alpha in word 2, constant 1 in 8, the second colour in 12.
+    std::uint32_t live[16]{};
+    ok &= expect(rt_fade_whole(kC0, nullptr) && rt_fade_whole(kC0, live), "a draw that gives no value of its own is as the file has it: whole");
+    const auto c0 = [&live](std::uint32_t alpha) {
+        live[0] = 1u;
+        live[2] = 255u | alpha << 16u;
+        return rt_fade_whole(1u, live);
+    };
+    ok &= expect(c0(250u) && c0(255u) && c0(230u), "whole while the register that fades it is");
+    ok &= expect(!c0(229u) && !c0(128u) && !c0(0u) && !c0(0xFFFFu), "blended as the game draws it from the fade's first step on");
+    live[0] = 1u << 4u | 1u << 8u;
+    live[8] = 40u << 24u;
+    live[12] = 255u << 24u;
+    ok &= expect(!rt_fade_whole(kKonst1, live) && rt_fade_whole(kSecondColour, live) && rt_fade_whole(kC0, live), "each value by its own alpha, one the draw does not give by the file's");
+    ok &= expect(rt_fade_whole(NEBULA_MATL_FADES_NONE, live), "one that nothing fades is always whole");
+    ok &= expect((NEBULA_MATL_FADES_MASK & (NEBULA_MATL_TRANSLUCENT | NEBULA_MATL_NORMAL_SCALE | NEBULA_MATL_ON_BILLBOARD)) == 0 &&
+                     NEBULA_MATL_FADES_MASK >> NEBULA_MATL_WRAP_SHIFT == 0,
+                 "the mark shares no bit with the material's other flags");
+    return ok;
+}
+
 // Paint a surface wears (rt_paint_blend): the game's own draws of it, their states and colour programs as the disc's files hold them.
 bool a_marking_laid_over_a_surface_is_its_paint() {
     bool ok = true;
@@ -4794,6 +4830,7 @@ int main(int argc, char** argv) {
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
+    ok &= a_surface_blended_for_its_fade_alone_is_a_solid();
     ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
