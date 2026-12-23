@@ -2164,7 +2164,7 @@ void test_shader_guard() {
     // seen along the water, had the sky's light alone and drew a nearly black band.
     {
         const std::string glow = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow("));
-        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*rt_sun_into_water();") !=
+        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*(sunlit*rt_sun_into_water());") !=
                       std::string::npos &&
                   glow.find("water_entry(mu)") == std::string::npos,
               "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
@@ -2190,7 +2190,7 @@ void test_shader_guard() {
               squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=channel_water(r,rt_sky_mean());") != std::string::npos &&
               squash(strip_comments(shader_source("water/water_meniscus.hlsli"))).find("kChannelTint=0.18f,kChannelLeast=0.75f;") != std::string::npos,
           "water: a channel is a slight cyan and never darker than three quarters of what stands behind it");
-    check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
+    check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+max(max(front,back),0.0f)+lamps;") != std::string::npos,
           "water: froth takes no more light than a white thing there");
 
     // What each pass must carry.
@@ -4781,7 +4781,7 @@ void test_bed_leans_cyan() {
     check(luminance(bay) > 0.9f * luminance(before) && cap.x > 8.0f * cap.y && most <= 0.6f, "bed: as bright as it was, and a swimmer at the surface keeps his colour");
     const std::string walk = squash(text);
     check(walk.find("constfloat3leaned=rt_eye_under()?seen:water_leaned(seen,way,still,straight);") != std::string::npos &&
-              walk.find("float3own=water_glow(medium,dir,n,way,sunlit);if(still){own=max(own,kPoolOwn*endless)*lerp(1.0f,net_whole,kPoolNet);}float3through=leaned*water_through(medium,way)*thin+own;") != std::string::npos,
+              walk.find("float3own=water_glow(medium,dir,n,way,sun_v,sunlit);if(still){own=max(own,kPoolOwn*endless)*lerp(1.0f,net_whole,kPoolNet);}float3through=leaned*water_through(medium,way)*thin+own;") != std::string::npos,
           "bed: laid on what is seen from the air, before the water's own light");
 }
 
@@ -5332,9 +5332,9 @@ void test_ring_water() {
     const std::string sunlit = squash(function_body(transmit_text, "float wave_sunlit("));
     const float turn = colour("kWaveSunlit")[0];
     check(turn >= 0.8f && turn <= 1.6f && sunlit.find("still=ring!=0u?rt_ring_normal(ring,place):shape,") != std::string::npos &&
-              sunlit.find("returnclamp(1.0f+kWaveSunlit*dot(n-still,sun),0.5f,1.6f);") != std::string::npos &&
+              sunlit.find("returnclamp(1.0f+dot(n-still,kWaveSunlit*sun+(up-still*level)*(kWaveSide/max(level,kWaveSideLeast))),0.5f,1.6f);") != std::string::npos &&
               count_of(transmit, "sunlit);") == 2u,
-          "sea light: a wave's face to the sun is brighter, one away from it darker");
+          "sea light: a wave's face to the sun is brighter, one away from it darker; on the side of a ball or a ring of water one turned up is too");
     const std::string surface_text = strip_comments(shader_source("rt/rt_surface.hlsl"));
     const float whitens = shader_constant(surface_text, "kRailWhite")[0];
     check(whitens > 0.3f && whitens < 0.8f && squash(surface_text).find("if(sea_on_rail(ring)){meta.jacobian=lerp(1.0f,meta.jacobian,kRailWhite);}own=water_own(") != std::string::npos &&

@@ -124,6 +124,12 @@ bool still_pool(uint triangle_) {
     const SeaWater w = sea_water(triangle_, 0u, 0.0f);
     return triangle_ == 0u || (w.body != 0u && sea_still_kind(g_items.Load<SeaBody>(w.body).kind));
 }
+// A ball of water about a core (a sphere, an area's, a globe).
+bool water_ball(uint triangle_) {
+    const uint body = sea_water(triangle_, 0u, 0.0f).body;
+    const uint kind = body != 0u ? g_items.Load<SeaBody>(body).kind : kSeaRing;
+    return kind == 2u || kind == 5u || kind == 10u;
+}
 // Where its sheet lies a unit or a few over a level floor it is no shore's last edge either: its surface stays whole there, its waves as over
 // kPoolFloor units. Told from a shore by how level the floor lies (`level`: the floor's own face against the still water's). 0 to 1.
 static const float kPoolFloor = 150.0f;        // the depth its waves and their net have at least
