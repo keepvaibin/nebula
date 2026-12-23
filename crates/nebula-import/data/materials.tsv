@@ -55,7 +55,7 @@ signature	only	substance	set	state	reason	seen on
 026bbe5711f0b4e4		leaf		verified		billboarder/DummyMat +28
 026eec78b6078ff0		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplaneta/Orange02_v +3
 02794856809f8426		earth		verified		waterroadcaveplanet/tekkoututi_v
-027c747d0152e68b		lava-crust	emission=75 thick=lava-crust:0:1	verified		otakingbath/ColdLavaMat_v
+027c747d0152e68b		lava-crust	emission=300 thick=lava-crust:0:1	verified		otakingbath/ColdLavaMat_v
 02cc438c9a306faa		eye		verified		luiginpcmiddle/EyeballL_v +1
 02d7e73cadb3caeb		brick		verified		diskflowerplanetlow/HouseTopMat_v
 02e2d581db20d77e		sky		verified		vrorbit/CityLight_Mat_v
@@ -1340,7 +1340,7 @@ signature	only	substance	set	state	reason	seen on
 5f0423f8e2997440	cannonfortressmovewall/metalamip_v	painted-metal		proposed	the wire grating is brown in its art: paint	cannonfortressmovewall/metalamip_v
 5f0423f8e2997440	jumpbeamerroomplanet/metalami_v	painted-metal		proposed	the wire grating is brown in its art: paint	jumpbeamerroomplanet/metalami_v
 5f07cbc34980fb3e		rock		verified		floaterotakingplanet/start3_v
-5f07cbc34980fb3e	koopavs3rotatestepd/lava00_v	lava	emission=950 thick=lava:0:1	verified	the stages of a rock of another model; on this one it is the lava about the step (fluid.tsv)	koopavs3rotatestepd/lava00_v
+5f07cbc34980fb3e	koopavs3rotatestepd/lava00_v	lava	emission=950	verified	the stages of a rock of another model; on this one it is the lava about the step (fluid.tsv)	koopavs3rotatestepd/lava00_v
 5f14fa85c72771c8		wood		verified		deathpromenade2dplanet/lambert14_v
 5f15ccfef14a0798		eye		verified		honeyqueen/Eye_v +2
 5f325113f768bfd3		rock		verified		miniskullsharkgalaxy/CutStoneB_v
@@ -1958,7 +1958,7 @@ signature	only	substance	set	state	reason	seen on
 896552e2dc9539f0		painted-metal		verified		minibattleshipgalaxy/partsB_v
 8989bc4dc89768a4		steel		verified		poweruplife/Metal
 898bd1a2fbeb594d		grass	through=0,0,0	verified		heavensdoorblackholeplanet/lawn00_v +6
-899252fb7a7ece83		lava	emission=950 thick=lava-crust:0:1	verified		lavafloatingstepa/MeltMat_v +4
+899252fb7a7ece83		lava	emission=300 thick=lava-crust:0:1	verified		lavafloatingstepa/MeltMat_v +4
 899d391fe6f3588d		mark		verified		dpdoutpointer/DPDOutPoint_Mat_v
 89a66de0d9f4d7df		bone		verified		minikoopagalaxy/Shell_v
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
@@ -3169,7 +3169,7 @@ dccc93897afaeae7		steel		verified		reversegravitytowerplanetlow/RefIron_v
 dd31722c57690c88		cotton		verified		mariotornado/lambert10_v
 dd46d09d9afb2fad		eye		verified		pukupuku/PukupukuEye_m_v
 dd4f5dcb35a81c04		leaf	through=0,0,0	verified		relayplanetilow/mamekawa_lod_v
-dd4f8a2f04006970		lava-crust	emission=75 thick=lava-crust:0:1	verified		otakingbathplanet/ColdLavaMat_v
+dd4f8a2f04006970		lava-crust	emission=300 thick=lava-crust:0:1	verified		otakingbathplanet/ColdLavaMat_v
 dd666934199f428b		fur		verified		beeluigi/FurCollar_v +1
 dd811ccbcb47f04f		leaf-waxy		verified		needleplant/NeedlePlantMat_v +2
 dd8691219f6072ab		energy	emission=810	verified		beamgoroundbeam/SparkMat

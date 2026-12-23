@@ -259,8 +259,8 @@ class:crystal	own	40
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-# Lava: its own picture (cook/lava_picture.rs) gives a fifth of the row's luminance in the mean, 60 cd/m2 for 300, its lines many
-# times that and its skin little: with more, a lava sea lit the stone beside it brighter than the sun did.
+# Lava: its picture (cook/lava_picture.rs) is the colour the game draws, white at a third of the row's luminance: with 300 a lava
+# gives the light it is seen by, and no more (its row's whole light on the stone beside it outshone the sun).
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300

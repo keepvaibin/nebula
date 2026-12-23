@@ -5,40 +5,37 @@
 //!
 //! The game draws lava as a bright red picture with yellow lines, all of it within one screen's brightness, and its smaller
 //! levels are painted flat orange (LavaSun: means 207 26 4 at the first, 255 137 0 at the last), so a pool a little way
-//! off was a flat yellow plate. Real lava is dark where it has a skin and gives nearly all its light from the cracks between
-//! (glow goes with a high power of the temperature). So the picture's brightness is taken for the temperature: a place's
-//! light is its colour times a power of its brightness, the power chosen so that the lines give VEINS times the light of the
-//! middle of the picture. The smaller levels are the true means of that light (texture.rs glow_record), so a pool gives the
-//! same light near and far, and the light it casts is the light it shows.
+//! off was a flat yellow plate. Here the picture keeps the colour the game draws in the mean, its lines are lifted over it and
+//! its dark places lowered (melt in the hollows, a cooler skin between), and the smaller levels are the true means of that
+//! light (texture.rs glow_record), so a pool looks the same near and far, and the light it casts is the light it shows.
 //!
 //! rgb: the light over the light its row sets, in LIGHT_MOST-ths. Alpha: the height, 255 the plates, low the melt in the cracks.
 
 use super::art_split::Split;
+use super::debake::V3;
 use super::debake_map::{Art, Laid, Picture};
 
-/// How many times the light of the picture's middle its lines give. A choice for the eye: a melt at 1150 C shows about 90 times
-/// the light of a skin at 850 C, and with so much between them the game's red is lost.
-pub const VEINS: f64 = 40.0;
-/// The most a dull picture's differences are raised by: its texels are 5 and 6 bits a channel, and more shows their steps.
-const POWER_MOST: f64 = 4.0;
-/// The mean light of the picture over the light its row sets (rt_glow.tsv, 300 cd/m2 for lava), so 60 cd/m2. The painted
-/// small levels gave a ray 0.56 of the row's: 168 cd/m2, with which a sea of lava beside a wall put more light on it than the
-/// sun does (Freezeflame, white there 110 cd/m2), and the stone went a flat pink. With 60 a wall that sees nothing but lava
-/// in its lower half takes about a quarter of what the sun gives, warm near the shore and its own grey a few metres off.
-pub const MEAN_LIGHT: f64 = 0.20;
+/// A place's light is its colour times this power of its brightness, less one: how much further apart its lines and its
+/// skins stand than the game draws them. A choice for the eye; the mean stays the game's.
+const POWER: f64 = 1.6;
+/// The light of what the game draws as white, over the light a lava's row sets (rt_glow.tsv: 300 cd/m2): the stage's own
+/// white is about 100 cd/m2, so a lava gives the colour it is drawn in, and no more.
+pub const WHITE: f64 = 1.0 / 3.0;
 /// The light a channel at 255 is, over its row's (rt_thick_lava.hlsli kLavaLightMost).
-pub const LIGHT_MOST: f64 = 4.0;
+pub const LIGHT_MOST: f64 = 1.0;
 /// Texels across the picture for one of the game's: its height bends light, and a height of straight ramps shows facets.
 const FINER: usize = 2;
 const MOST: usize = 512;
 /// A map of fewer texels a way is a far model's stand-in for the picture (8 by 8 flat orange), not a picture.
 const LEAST: usize = 64;
-/// The colour of LavaSun's light taken together (linear, its red 1): what a far model's lava gives, so that it does not
-/// turn from flat orange to red where the near one takes its place.
-const FAR: [f64; 3] = [1.0, 0.21, 0.04];
-/// A tint of the game's own over its picture is taken where it leaves a channel less than this of what it leaves the
-/// strongest: gold laid on a green picture. A smaller one is only how the game's layers mix.
-const TINTED: f64 = 0.5;
+/// What a far model's plain lava is drawn as (linear): the near models' mean, so that no pool turns from flat yellow to red
+/// where the near one takes its place.
+const FAR: V3 = [0.30, 0.017, 0.001];
+/// How much further than the picture as a whole one channel may be raised to the game's mean: past it the channel is a layer
+/// of the game's own over the picture, and is added.
+const RAISED: f64 = 1.5;
+/// The most green a place has to its red: a hot melt is yellow at the most, and a green raised over it reads as slime.
+const YELLOW: f64 = 0.8;
 
 /// A picture for a lava.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,8 +89,9 @@ fn byte(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// Light and height from a lava's colours (linear, `size` of them, repeated). None: one colour throughout.
-pub fn of_colours(size: [usize; 2], light: &[[f64; 3]]) -> Option<Vec<[u8; 4]>> {
+/// Light and height from a lava's picture (linear, `size` of it, repeated) and the mean the game draws it in. None: one
+/// colour throughout.
+pub fn of_colours(size: [usize; 2], light: &[V3], drawn: V3) -> Option<Vec<[u8; 4]>> {
     let bright: Vec<f64> = light.iter().map(|&c| luma(c)).collect();
     let mut order = bright.clone();
     order.sort_by(f64::total_cmp);
@@ -102,23 +100,34 @@ pub fn of_colours(size: [usize; 2], light: &[[f64; 3]]) -> Option<Vec<[u8; 4]>> 
     if line < middle * 1.05 {
         return None;
     }
-    // light = colour x brightness^(power - 1), so line over middle is (line/middle)^power.
-    let power = (VEINS.ln() / (line / middle).ln()).clamp(1.0, POWER_MOST);
-    let given: Vec<[f64; 3]> = light.iter().zip(&bright).map(|(c, b)| c.map(|v| v * (b / line).min(1.0).powf(power - 1.0))).collect();
-    let mean = given.iter().map(|&c| luma(c)).sum::<f64>() / given.len() as f64;
-    let over = MEAN_LIGHT / mean / LIGHT_MOST;
+    let given: Vec<V3> = light.iter().zip(&bright).map(|(c, b)| c.map(|v| v * (b / line).min(1.0).powf(POWER - 1.0))).collect();
+    let mean = |of: &[V3], c: usize| of.iter().map(|v| v[c]).sum::<f64>() / of.len() as f64;
+    let most = luma(drawn) / luma(std::array::from_fn(|c| mean(&given, c))) * RAISED;
+    let gain: V3 = std::array::from_fn(|c| (drawn[c] / mean(&given, c).max(1e-6)).min(most));
+    // What is left of a channel follows the picture's brightness, as a layer over all of it.
+    let grey = given.iter().map(|&v| luma(v)).sum::<f64>() / given.len() as f64;
+    let over: V3 = std::array::from_fn(|c| (drawn[c] - gain[c] * mean(&given, c)).max(0.0) / grey);
     // The height: plates where it is dark, their edges falling to the melt. By the encoded brightness, whose steps are the
     // eye's own, and smoothed over a texel of the game's: a shore, not a stair.
     let (low, high) = (encoded(share(0.10)), encoded(line));
     let raw: Vec<f64> = bright.iter().map(|&b| 1.0 - ((encoded(b) - low) / (high - low)).clamp(0.0, 1.0)).collect();
     let soft = blurred(&raw, size);
-    Some(given.iter().zip(&soft).map(|(c, h)| [byte(encoded(c[0] * over)), byte(encoded(c[1] * over)), byte(encoded(c[2] * over)), byte(*h)]).collect())
+    let shown = |v: f64| byte(encoded(v * WHITE / LIGHT_MOST));
+    Some(
+        given
+            .iter()
+            .zip(&soft)
+            .map(|(v, h)| {
+                let [red, green, blue]: V3 = std::array::from_fn(|c| v[c] * gain[c] + luma(*v) * over[c]);
+                [shown(red), shown(green.min(red * YELLOW)), shown(blue), byte(*h)]
+            })
+            .collect(),
+    )
 }
 
-/// A far model's: the light of a lava taken together, level.
-fn far() -> LavaPicture {
-    let over = MEAN_LIGHT / luma(FAR) / LIGHT_MOST;
-    let c = FAR.map(|v| byte(encoded(v * over)));
+/// One colour, level.
+fn plain(drawn: V3) -> LavaPicture {
+    let c = drawn.map(|v| byte(encoded(v * WHITE / LIGHT_MOST)));
     LavaPicture { size: [4, 4], texels: vec![[c[0], c[1], c[2], 176]; 16] }
 }
 
@@ -136,39 +145,31 @@ fn blurred(v: &[f64], [w, h]: [usize; 2]) -> Vec<f64> {
     pass(&pass(v, 1, 0), 0, 1)
 }
 
-/// What the game's art leaves of each channel of the picture over it as a whole, the one it draws strongest 1.
-fn tint(art: &Art, own: &Picture) -> [f64; 3] {
-    const POINTS: usize = 32;
-    let (mut drawn, mut plain) = ([0.0; 3], [0.0; 3]);
-    for n in 0..POINTS * POINTS {
-        let q = [(n % POINTS) as f64 + 0.5, (n / POINTS) as f64 + 0.5].map(|v| v / POINTS as f64);
-        let (held, _) = art.sample(&|f| art.laid.picture(art.m, f.map).map_or([1.0; 4], |(p, wrap)| p.at(q, wrap)), [[1.0; 4]; 2]);
-        let texel = own.at(q, [1, 1]);
-        for c in 0..3 {
-            drawn[c] += linear(held[c].clamp(0.0, 1.0));
-            plain[c] += linear(texel[c]);
-        }
+/// The colour the game draws a lava in, linear, the mean over its area.
+fn drawn_mean(art: &Art, material: usize) -> V3 {
+    let (points, _) = art.points(material, 4096);
+    let mut sum = [0.0; 3];
+    for (shape, at) in &points {
+        let shown = art.show(*shape, at, false);
+        (0..3).for_each(|c| sum[c] += linear(shown[c].clamp(0.0, 1.0)) / points.len() as f64);
     }
-    let left: [f64; 3] = std::array::from_fn(|c| drawn[c] / plain[c].max(1e-6));
-    // Against the channel the game draws strongest: a layer added to a weak channel (orange over a red picture) is no tint.
-    let first = (0..3).max_by(|&a, &b| drawn[a].total_cmp(&drawn[b])).unwrap_or(0);
-    std::array::from_fn(|c| if left[c] < TINTED * left[first] { left[c] / left[first] } else { 1.0 })
+    sum
 }
 
 /// The picture of a lava whose colour map is the material's map `base` (a map that is no picture, or none: a far model's).
 pub fn of(laid: &Laid, material: usize, split: &Split, base: Option<u8>) -> LavaPicture {
     let m = &laid.ir.materials[material];
-    let Some((own, wrap)) = base.and_then(|b| laid.picture(m, b)).filter(|(p, _)| p.varies() && p.width >= LEAST && p.height >= LEAST) else { return far() };
-    let tint = tint(&Art { laid, m, split }, own);
+    let Some((own, wrap)) = base.and_then(|b| laid.picture(m, b)).filter(|(p, _)| p.varies() && p.width >= LEAST && p.height >= LEAST) else { return plain(FAR) };
+    let drawn = drawn_mean(&Art { laid, m, split }, material);
     let size = [own.width, own.height].map(|n| (n * FINER).min(MOST).next_multiple_of(4));
     let mut light = Vec::with_capacity(size[0] * size[1]);
     for y in 0..size[1] {
         for x in 0..size[0] {
             let at = smooth(own, [(x as f64 + 0.5) / size[0] as f64, (y as f64 + 0.5) / size[1] as f64], wrap);
-            light.push(std::array::from_fn(|c| linear(at[c]) * tint[c]));
+            light.push([linear(at[0]), linear(at[1]), linear(at[2])]);
         }
     }
-    of_colours(size, &light).map_or_else(far, |texels| LavaPicture { size: size.map(|v| v as u32), texels })
+    of_colours(size, &light, drawn).map_or_else(|| plain(drawn), |texels| LavaPicture { size: size.map(|v| v as u32), texels })
 }
 
 #[cfg(test)]
@@ -187,27 +188,30 @@ mod tests {
         ([64, 64], (0..64 * 64).map(|n| colour(n).map(linear)).collect())
     }
 
+    const DRAWN: V3 = [0.5, 0.09, 0.01];
+    /// Of what the game draws, 1 all of it.
     fn mean_light(texels: &[[u8; 4]]) -> f64 {
-        texels.iter().map(|t| luma([t[0], t[1], t[2]].map(|v| linear(f64::from(v) / 255.0)))).sum::<f64>() / texels.len() as f64 * LIGHT_MOST
+        texels.iter().map(|t| luma([t[0], t[1], t[2]].map(|v| linear(f64::from(v) / 255.0)))).sum::<f64>() / texels.len() as f64 * LIGHT_MOST / WHITE / luma(DRAWN)
     }
 
-    /// The light is the art's, its lines VEINS times its middle, and every smaller level gives the same light: a pool far off is
+    /// The light is the art's in the mean, its lines further over its middle, and every smaller level gives the same: a pool far off is
     /// as bright as one near. Levels weighted by the height (made_record), and the game's painted ones, are refused.
     #[test]
     fn a_pool_gives_one_light_near_and_far() {
         let (size, colours) = painted();
-        let texels = of_colours(size, &colours).unwrap();
+        let texels = of_colours(size, &colours, DRAWN).unwrap();
         let light = |x: usize| luma([0, 1, 2].map(|c| linear(f64::from(texels[x][c]) / 255.0)));
         let ratio = light(0) / light(2);
-        assert!((ratio / VEINS - 1.0).abs() < 0.15, "the lines give {ratio:.1} times the middle's light");
+        let game = luma(colours[0]) / luma(colours[2]);
+        assert!(ratio > 1.8 * game && ratio < 6.0 * game, "the lines give {ratio:.1} times the middle's light, the game's {game:.1}");
         let worst = |record: Vec<u8>| {
-            texture::record_levels(&record).unwrap().iter().map(|(_, _, t)| (mean_light(t) / MEAN_LIGHT - 1.0).abs()).fold(0.0, f64::max)
+            texture::record_levels(&record).unwrap().iter().map(|(_, _, t)| (mean_light(t) - 1.0).abs()).fold(0.0, f64::max)
         };
         let held = worst(texture::glow_record(64, 64, texels.clone()).unwrap());
         assert!(held < 0.10, "a level is off the light by {held:.3}");
         let weighted = worst(texture::made_record(64, 64, texels.clone()).unwrap());
         assert!(weighted > 0.2, "levels weighted by the height pass: {weighted:.3}");
-        let flat = mean_light(&[[255, 137, 0, 255]]) / MEAN_LIGHT;
+        let flat = mean_light(&[[255, 137, 0, 255]]);
         assert!((flat - 1.0).abs() > 0.2, "the game's painted last level passes: {flat:.3}");
     }
 
@@ -216,18 +220,27 @@ mod tests {
     #[test]
     fn the_height_follows_the_lines_of_the_picture() {
         let (size, colours) = painted();
-        let texels = of_colours(size, &colours).unwrap();
+        let texels = of_colours(size, &colours, DRAWN).unwrap();
         let right = |h: &dyn Fn(usize) -> i32| (64 * 9 + 8..64 * 9 + 12).all(|n| h(n + 1) >= h(n)) && h(64 * 9 + 12) - h(64 * 9 + 8) > 100;
         assert!(right(&|n| i32::from(texels[n][3])));
         assert!(!right(&|n| 255 - i32::from(texels[n][3])), "a height upside down passes");
     }
 
-    /// One colour is no picture, and the far model's stand-in gives the near one's light.
+    /// The mean colour is the game's, channel by channel, also where the game lays a layer over a picture that has none of its
+    /// colour; and one colour is no picture.
     #[test]
-    fn a_far_lava_gives_the_near_ones_light() {
-        assert!(of_colours([4, 4], &[[1.0, 0.5, 0.0]; 16]).is_none());
-        let light = mean_light(&far().texels) / MEAN_LIGHT;
-        assert!((light - 1.0).abs() < 0.03, "the far lava gives {light:.3} of it");
+    fn the_mean_colour_is_the_games() {
+        let (size, colours) = painted();
+        let mean = |t: &[[u8; 4]]| -> V3 { std::array::from_fn(|c| t.iter().map(|t| linear(f64::from(t[c]) / 255.0)).sum::<f64>() / t.len() as f64 * LIGHT_MOST / WHITE) };
+        let right = |t: &[[u8; 4]], drawn: V3| (0..3).all(|c| (mean(t)[c] - drawn[c]).abs() < 0.2 * drawn[c].max(0.05));
+        for drawn in [DRAWN, [0.5, 0.25, 0.02], [0.3, 0.1, 0.1]] {
+            let texels = of_colours(size, &colours, drawn).unwrap();
+            assert!(right(&texels, drawn), "{drawn:?}: {:?}", mean(&texels));
+            assert!(texels.iter().all(|t| t[1] <= t[0]), "no green lava");
+        }
+        assert!(!right(&of_colours(size, &colours, DRAWN.map(|v| v * 0.7)).unwrap(), DRAWN), "a lava a third darker passes");
+        assert!(right(&plain(DRAWN).texels, DRAWN));
+        assert!(of_colours([4, 4], &[[1.0, 0.5, 0.0]; 16], DRAWN).is_none());
     }
 
     /// The tracer opens the picture by the same light (rt_thick_lava.hlsli).
@@ -238,8 +251,9 @@ mod tests {
         assert!(!shader.contains(&format!("kLavaLightMost = {:.1}f;", LIGHT_MOST * 2.0)));
     }
 
-    /// Every lava's picture from the game's own models, beside the drawn art, for the eye: MODEL-MATERIAL.ppm (light at its gain
-    /// over 4, and height), and a line each on what they hold.
+    /// Every lava's picture from the game's own models, beside the drawn art, for the eye: MODEL-MATERIAL.ppm (its light, white at
+    /// one and a half times the screen's, and its height), and a line each: the mean the game draws and the picture's, their
+    /// ratio, and the picture's tenth, middle and brightest hundredth.
     #[test]
     #[ignore = "NEBULA_MODELS names the models' folder and NEBULA_LAVA the folder it writes"]
     fn every_lava_is_drawn() {
@@ -261,11 +275,18 @@ mod tests {
                 let base = super::super::rt_measure::base_coordinate(m);
                 let map = m.stages.iter().find(|s| s.map != 0xFF && s.coord + 1 == base).map_or(0, |s| s.map);
                 let p = of(&laid, i, &split, Some(map));
-                let art = Art { laid: &laid, m, split: &split };
-                println!("{model}/{} map {map} coordinate {base} {}x{} tint {:.2?}", m.name, p.size[0], p.size[1], laid.picture(m, map).map(|(own, _)| tint(&art, own)));
+                let drawn = drawn_mean(&Art { laid: &laid, m, split: &split }, i);
+                let at = |c: usize| {
+                    let mut all: Vec<f64> = p.texels.iter().map(|t| linear(f64::from(t[c]) / 255.0) * LIGHT_MOST / WHITE).collect();
+                    all.sort_by(f64::total_cmp);
+                    [all.iter().sum::<f64>() / all.len() as f64, all[all.len() / 10], all[all.len() / 2], all[all.len() * 99 / 100]]
+                };
+                let (red, green, blue) = (at(0), at(1), at(2));
+                let of = |n: usize| [red[n], green[n], blue[n]];
+                println!("LAVA\t{model}/{}\t{:.3?}\t{:.3?}\t{:.2}\t{:.3?}\t{:.3?}\t{:.3?}\t{}", m.name, drawn, of(0), luma(of(0)) / luma(drawn).max(1e-6), of(1), of(2), of(3), p.size[0]);
                 let mut ppm = format!("P6 {} {} 255\n", p.size[0] * 2, p.size[1]).into_bytes();
                 for row in p.texels.chunks(p.size[0] as usize) {
-                    let shown = |v: u8| (encoded((linear(f64::from(v) / 255.0) * LIGHT_MOST / 4.0).min(1.0)) * 255.0) as u8;
+                    let shown = |v: u8| (encoded((linear(f64::from(v) / 255.0) * LIGHT_MOST / WHITE / 1.5).min(1.0)) * 255.0) as u8;
                     row.iter().for_each(|t| ppm.extend([shown(t[0]), shown(t[1]), shown(t[2])]));
                     row.iter().for_each(|t| ppm.extend([t[3]; 3]));
                 }

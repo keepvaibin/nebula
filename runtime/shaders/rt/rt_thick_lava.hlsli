@@ -10,7 +10,7 @@
 #include "rt_thick.hlsli"
 
 // The light a texel of 1 stands for, over the light the surface's row sets (lava_picture.rs LIGHT_MOST).
-static const float kLavaLightMost = 4.0f;
+static const float kLavaLightMost = 1.0f;
 // Fresh basalt, its glassy skin whole, and the melt where it lies open: a liquid's own even face. Albedos linear.
 static const float3 kLavaCrustColour = float3(0.040f, 0.036f, 0.034f);
 static const float3 kLavaMeltColour = float3(0.020f, 0.016f, 0.014f);
@@ -21,9 +21,10 @@ inline bool thick_is_lava(uint word) {
     return thick_kind(word) >= kThickLava;
 }
 
-// How far the melt lies open where the crust stands `height` high: its shore is a slope, not an edge.
+// How far the melt lies open where the crust stands `height` high: closed on the darkest plates alone, and its shore is a
+// slope, not an edge.
 inline float lava_open(float height) {
-    const float t = saturate((0.75f - height) / 0.5f);
+    const float t = saturate((0.95f - height) / 0.4f);
     return t * t * (3.0f - 2.0f * t);
 }
 
