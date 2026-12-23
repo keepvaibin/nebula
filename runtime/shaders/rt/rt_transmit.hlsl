@@ -2081,10 +2081,10 @@ void transmit_pixel(uint3 id, bool lone) {
             // A clear stone's own light stands at its rims, where the look runs longest in it: even over a whole face it was a veil
             // (Gateway's bell, whose star and tubes stand beside the glass).
             const float rim = crystal && gem_body < kGemClearMost ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
-            const float2 tinted = crystal && gem_body < kGemClearMost ? rt_gem_tinted(at) : float2(1.0f, float(g_items.Load(at + 60u) & 255u) / 255.0f);
-            const float tint_share = crystal && gem_body < kGemClearMost ? tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;
+            const float shown = crystal && gem_body < kGemClearMost ? rt_gem_shown(at) : 1.0f;
+            const float tint_share = crystal && gem_body < kGemClearMost ? shown * gem_tint_share(cast_high, cast_low) : 1.0f;
             const float scatter_w = ice_own || hueless ? 0.0f : tint_share * rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
-            const float keep = tinted.y;
+            const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f / max(shown, 1e-3f);  // (what is shown is in the cast)
             // A dyed stone (a Star Bit) has its own colour as it is: made pure, its blue was violet.
             float3 cast = crystal && gem_body < kGemClearMost ? lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share) : crystal ? placed_cast : colour;
             if (crystal && !hueless && gem_body < kGemClearMost) {

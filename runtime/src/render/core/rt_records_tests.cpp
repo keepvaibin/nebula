@@ -1223,11 +1223,21 @@ void a_clear_gem_is_clear_with_a_tint() {
         const pbr::SurfaceRecord before = record;
         rt_gem(false, colour, index, optics, record);
         expect(record == before, "a clear gem's record is its own");
-        expect((index >> 12u & 255u) == kRtGemIndex && (index & 255u) == std::uint32_t(std::lround(kRtGemClear.tint * 255.0f)), "the one tint");
+        expect((index >> 12u & 255u) == kRtGemIndex && (index & 255u) == std::uint32_t(std::lround(kRtGemClear.tint * kRtGemShown * 255.0f)), "the one tint");
         expect((optics >> 8u & 255u) == std::uint32_t(std::lround(kRtGemClear.body * 254.0f)) + 1u && (optics & 255u) == 255u && optics >> 16u == 17u,
                "the one body, its way through and its shine kept");
         return colour;
     };
+    // By its row's tint keep: a cage's, a capsule's and a stone of no keep the same share of the one tint, a crystal box's more, Space Junk's whole.
+    // Planted: the law's tint for every row, by which no row's keep was seen.
+    const auto kept = [&](float keep) {
+        std::uint32_t colour = 0x147F7F7Fu, index = 78u << 12u | static_cast<std::uint32_t>(std::lround(keep * 255.0f)), optics = 17u << 16u | 255u;
+        pbr::SurfaceRecord record = green;
+        rt_gem(false, colour, index, optics, record);
+        return static_cast<float>(index & 255u) / 255.0f / kRtGemClear.tint;
+    };
+    expect(std::abs(kept(0.10f) - 0.7f) < 0.02f && kept(0.06f) == kept(0.0f) && std::abs(kept(0.0f) - 0.7f) < 0.01f, "a holding crystal shows 0.7 of its tint");
+    expect(std::abs(kept(0.12f) - 0.85f) < 0.02f && std::abs(kept(0.145f) - 1.0f) < 0.01f && kept(0.5f) > 1.4f, "a box shows more, Space Junk's all, a dyed stone its own");
     const std::uint32_t plain = 0x147F7F7Fu, hue = worn(plain, green);
     expect((hue & 255u) >= 93u && (hue & 255u) <= 97u && (hue >> 8u & 255u) == 255u && (hue >> 16u & 255u) == 0u && hue >> 24u == 0x14u,
            "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");

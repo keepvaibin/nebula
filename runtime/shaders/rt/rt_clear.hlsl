@@ -444,7 +444,7 @@ void clear_pixel(uint3 id, bool lone) {
     }
     if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
         const float3 art = sqrt(rt_clear_art(at));  // in the stone's pale hue, by as much as the stone shows it
-        r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * lerp(max(art.r, max(art.g, art.b)).xxx, art, rt_gem_tinted(at).x));
+        r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * lerp(max(art.r, max(art.g, art.b)).xxx, art, rt_gem_shown(at)));
     } else if (mode == kOpticGlass && !under_look) {
         r = max(r, glass_rim(c, turn, sun + sky));
     }

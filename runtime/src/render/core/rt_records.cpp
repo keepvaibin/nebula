@@ -766,7 +766,9 @@ void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::
     }
     const auto byte_of = [](float share, float most_of) { return static_cast<std::uint32_t>(std::lround(share * most_of)); };
     const RtGemLaw& law = drawn_solid || (index & 255u) >= 128u ? kRtGemDyed : kRtGemClear;
-    index = (index & ~(255u << 12u | 255u)) | kRtGemIndex << 12u | (drawn_solid ? 255u : byte_of(law.tint, 255.0f));
+    const float kept = static_cast<float>(index & 255u) / 255.0f;
+    const float shown = &law == &kRtGemClear ? std::clamp(kept * kRtGemShown / kRtGemKeep, kRtGemShown, 1.0f) : 1.0f;
+    index = (index & ~(255u << 12u | 255u)) | kRtGemIndex << 12u | (drawn_solid ? 255u : byte_of(law.tint * shown, 255.0f));
     if ((optics & 0xFF00u) != kRtGemHollow) {
         optics = (optics & ~(255u << 8u)) | (byte_of(law.body, 254.0f) + 1u) << 8u;
     }
