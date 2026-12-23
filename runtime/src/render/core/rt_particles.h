@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace galaxy::render::core {
 
@@ -85,10 +87,18 @@ inline bool rt_item_unplaced(std::uint32_t not_placed, bool band, bool bubbles) 
 // Whether this frame traces an effect's bubbles. A sphere behind a water surface is not seen through it (the water's
 // refracted ray meets the solid scene alone), so a bubble under a sea looked at from above would be gone: there they stay
 // the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres; a soap bubble
-// (`in_air`: rt_effects.tsv shape film) is never under the sea, so it is one everywhere.
+// (rt_effects.tsv shape film) is never under the sea, and the game marks the bubbles clear of the water
+// (NEBULA_PARTICLE_IN_AIR): `in_air`, a sphere everywhere.
 inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn, bool in_air = false) noexcept {
     return in_air || camera_in_water || !water_drawn;
 }
+// Whether a run of particle shapes is of bubbles clear of the water (its first row's word; a run is all one or the other).
+inline bool rt_run_in_air(const float* first_row) noexcept {
+    NebulaParticleShape shape;
+    std::memcpy(&shape.kind, first_row + offsetof(NebulaParticleShape, kind) / sizeof(float), sizeof(shape.kind));
+    return (shape.kind & NEBULA_PARTICLE_IN_AIR) != 0u;
+}
+
 // A traced bubble is whole or not there (no half-clear sphere), and its sprite fades in and out by its alpha: below
 // kRtBubbleWholeAlpha the sphere shrinks with it, so that a bubble grows in and shrinks away instead of popping. Above
 // it the size is the sprite's (a bubble painted part clear keeps its size).

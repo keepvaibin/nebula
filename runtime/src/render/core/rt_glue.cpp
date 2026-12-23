@@ -3272,6 +3272,12 @@ bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
 constexpr std::uint32_t kRtSpriteWords = 12u, kRtSpriteAdds = 1u << 8u, kRtSpriteAlphaPrm = 1u << 9u, kRtSpriteHasMask = 1u << 10u;
 constexpr std::uint32_t kRtParticleParamsRow = 21u, kRtParticleSubstanceRow = 23u;
 static_assert(sizeof(core::RtWalk::MirrorSprite) == kRtSpriteWords * 4u);
+// Whether a particle draw's run is of bubbles clear of the water (rt_particles.h rt_run_in_air), its first row in range.
+static bool rt_item_in_air(const NebulaFrameList& list, const NebulaFrameItem& item) noexcept {
+    return list.instance_rows != nullptr && item.ring_count != 0u &&
+           std::uint64_t{item.ring_at} + core::kParticleShapeRows <= list.instance_row_count && core::rt_run_in_air(list.instance_rows[item.ring_at]);
+}
+
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     rt_->frame_sprites.clear();
     if (list.instance_rows == nullptr || pass.scene_camera >= walk_cameras_.size()) {
@@ -3300,7 +3306,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
-            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced))) {
+            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced || rt_item_in_air(list, item)))) {
                 continue;  // no colour, or bubbles: traced as spheres (rt_scene_items), which every ray meets
             }
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
@@ -4191,7 +4197,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                               core::rt_site_band(rt_site_shader(registries_.pipeline(item.pipeline).desc.vertex));
             const core::RtEffect* const effect = (item.flags & NEBULA_ITEM_INSTANCES) != 0u ? core::rt_effect_row(item.source_hash) : nullptr;
             const bool of_bubbles = core::rt_item_bubbles(item.flags, item.mesh, effect != nullptr && effect->bubble);
-            const bool bubbles = of_bubbles && (effect->film || rt_->frame_bubbles_traced);
+            const bool bubbles = of_bubbles && (effect->film || rt_->frame_bubbles_traced || rt_item_in_air(list, item));
             rt_->frame_bubbles_left += of_bubbles && !bubbles ? item.ring_count : 0u;
             if (core::rt_item_unplaced(item.flags & kRtItemNotPlaced, band, bubbles) || item.block >= list.block_count) {
                 tell_left(item, "not placed");
@@ -4317,7 +4323,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                     continue;
                                 }
                                 const core::RtEffect* const row = core::rt_effect_row(other.source_hash);
-                                if (row == nullptr || !row->bubble) {
+                                if (row == nullptr || !row->bubble || !(row->film || rt_->frame_bubbles_traced || rt_item_in_air(list, other))) {
                                     continue;
                                 }
                                 for (std::uint32_t k = 0; k < other.ring_count; ++k) {

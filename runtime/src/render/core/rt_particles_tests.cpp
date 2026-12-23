@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 using namespace galaxy::render::core;
@@ -113,6 +114,14 @@ void an_effects_bubbles_reach_the_tracer() {
     expect(rt_bubbles_traced(true, true) && rt_bubbles_traced(true, false) && rt_bubbles_traced(false, false) && !rt_bubbles_traced(false, true),
            "spheres with the camera in the water or on a stage with none, sprites above a sea");
     expect(rt_bubbles_traced(false, true, true), "a soap bubble is a sphere above a sea too");
+    NebulaParticleShape shape{};
+    float rows[sizeof(NebulaParticleShape) / sizeof(float)];
+    shape.kind = NEBULA_PARTICLE_BILLBOARD | NEBULA_PARTICLE_IN_AIR;
+    std::memcpy(rows, &shape, sizeof(shape));
+    const bool air = rt_run_in_air(rows);
+    shape.kind = NEBULA_PARTICLE_BILLBOARD | NEBULA_PARTICLE_COORD_PROJECTION;
+    std::memcpy(rows, &shape, sizeof(shape));
+    expect(air && !rt_run_in_air(rows), "a run of bubbles in the air is read from its first shape's word");
     expect(rt_bubble_size(0xFFu) == 1.0f && rt_bubble_size(0x80u) == 1.0f && rt_bubble_size(0x00u) == 0.0f,
            "a solid and a part-clear bubble keep their size, a faded one is gone");
     expect(rt_bubble_size(0x2Du) > 0.45f && rt_bubble_size(0x2Du) < 0.55f && rt_bubble_size(0xFFFFFF10u) < rt_bubble_size(0x20u),
