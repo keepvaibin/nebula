@@ -1134,13 +1134,15 @@ fn own_by_paint(f0: [f32; 3]) -> ArtColour {
 }
 
 /// `art=warp`: the map that warps the material's reflections, as the record's picture about the surface's own colour
-/// `flat`: its slot, and the art with its gain over the picture's mean. None where no picture warps.
-fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour) -> Option<(u32, ArtColour)> {
+/// `flat`: its slot, and the art with its gain over the picture's mean, its light and dark `contrast` times as strong
+/// about that mean (the colour there stays `flat`). None where no picture warps.
+fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast: f32) -> Option<(u32, ArtColour)> {
     let &[coord, map, ..] = m.warp_orders.first()?;
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
-    let gain = [0, 1, 2].map(|k| flat.gain[k] / picture.mean[k].max(0.05) as f32);
-    Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, detail: 1.0, ..flat }))
+    let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).min(ART_MOST));
+    let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
+    Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
 }
 
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
@@ -1211,7 +1213,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if row.set.f0_paint {
             s.art = own_by_paint(s.f0);
         }
-        let warped = if row.set.art_warp { warp_picture(laid, m, s.art) } else { None };
+        let warped = if row.set.art_warp { warp_picture(laid, m, s.art, row.set.warp_contrast.unwrap_or(1.0)) } else { None };
         if let Some((_, art)) = warped {
             s.art = art;
         }
@@ -1221,7 +1223,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if let Some(under) = row.set.under {
             s.art = s.art.over(under);
         }
-        s.texture[0] = if flat { NO_TEXTURE } else { warped.map_or(colour.slot, |w| w.0) };
+        s.texture[0] = warped.map_or(if flat { NO_TEXTURE } else { colour.slot }, |w| w.0);
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
@@ -2168,13 +2170,19 @@ mod tests {
         ir.materials[0].warp_orders = vec![[0, 0, 0, 0]];
         let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
         let flat = ArtColour { gain: [0.5; 3], ..ArtColour::MAP };
-        let (slot, art) = warp_picture(&laid, &ir.materials[0], flat).expect("a picture warps");
+        let (slot, art) = warp_picture(&laid, &ir.materials[0], flat, 1.0).expect("a picture warps");
         assert_eq!(slot & NO_TEXTURE, 0, "the warp's map");
         let mean = laid.picture(&ir.materials[0], 0).expect("its picture").0.mean;
         assert!((0..3).all(|k| (f64::from(art.gain[k]) * mean[k] - 0.5).abs() < 1e-5), "{art:?} {mean:?}");
+        // At four times the contrast the mean still shows the colour, and a tenth under it shows four tenths less.
+        let (_, four) = warp_picture(&laid, &ir.materials[0], flat, 4.0).expect("a picture warps");
+        for k in 0..3 {
+            let shown = |texel: f64| f64::from(four.gain[k]) * texel + f64::from(four.base[k]);
+            assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.3).abs() < 1e-5, "{four:?} {mean:?}");
+        }
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
-        assert!(warp_picture(&laid, &none, flat).is_none());
+        assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains
