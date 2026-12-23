@@ -7,13 +7,18 @@
 // Light goes through in Rec.2020 (display_transform.hlsli), as the albedo guides do (rt_rr_guides.hlsl). A denoiser that asks
 // for Rec.709 (rt_denoiser.h GuideForm) gets both so; light outside it gives up saturation (rt_light_wide.hlsli).
 // g_pass.x: 0 the target to light (u0), 1 the light to the output target (u7). g_pass.y: bit 0 the targets hold the wide
-// encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10); bit 2 the light is in Rec.709.
+// encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10); bit 2 the light is in Rec.709;
+// bit 3 the guides' diffuse albedo is bound (u1).
 // g_pass.zw: the part drawn, in pixels from the corner.
 // What the raster's effects add ends at the display's white, as in the display's own target: a blue glow over a blue sky, 1.1
 // in the blue, took a red of 137 of 255 for its 66 on the way through light. The tracer's own light keeps what it has past
 // white (t9 what it put in the picture, t10 the clear layer's over it): its noise averages to its own colour only so
 // (display_transform.hlsli). The wide target has no white to end at: what is added stays, as without the denoiser
 // (rt_light_wide.hlsli).
+// The sky, and a surface that shows itself, is a finished picture with no noise in it: stars, bolts, haze. Given as white, the
+// denoiser took its fine detail for noise and smoothed it over whole regions of a sky. So its albedo is the picture itself, brought
+// under 1, as NVIDIA's own sample does for its sky (nvpro-samples/vk_denoise_dlssrr, "Sky"): made here, where all that is drawn over
+// it is in. The guides pass marks those pixels (rt_rr_guides.hlsl, an alpha of 0).
 // Dispatched around the upscaler (core/rt_walk.h RtWalk::light_to_denoiser, light_to_scene).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
@@ -24,6 +29,7 @@ Texture2D<float4> g_from : register(t5);
 Texture2D<float4> g_added : register(t9);   // to light: the traced picture (rt_apply.hlsl), 0 where the scene's colour stayed
 Texture2D<float4> g_clear : register(t10);  // to light: the clear layer's, laid over it by its alpha; g_pass.y bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_albedo : register(u1);  // to light: the guides' diffuse albedo, a 0 where the picture is its own; g_pass.y bit 3
 RT_FORMAT(unknown) RWTexture2D<float4> g_shown : register(u7);  // the scene's output target, ten bits or half floats
 
 [numthreads(8, 8, 1)]
@@ -44,7 +50,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             c = min(c, max(traced, 1.0f));
         }
         const float3 light = wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f);
-        g_light[id.xy] = rt_finite(float4(rec709 ? rt_light_to_709(light) : light, 1.0f));
+        const float4 given = rt_finite(float4(rec709 ? rt_light_to_709(light) : light, 1.0f));
+        g_light[id.xy] = given;
+        [branch] if ((g_pass.y & 8u) != 0u) {
+            if (g_albedo[id.xy].a == 0.0f) {
+                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);
+            }
+        }
         return;
     }
     const float3 light = rec709 ? pbr_rec709_to_rec2020(max(c, 0.0f)) : max(c, 0.0f);

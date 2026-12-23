@@ -3640,12 +3640,15 @@ void svc_mesh_free(void*, uint32_t mesh) {
 }
 uint32_t svc_texture_register(void*, const NebulaTextureImage* image) {
     const RegisterSpan span;
-    return galaxy::render::textures().register_image(*image);
+    const uint32_t texture = galaxy::render::textures().register_image(*image);
+    galaxy::render::registries().note_picture(texture, *image);
+    return texture;
 }
 void svc_texture_update(void*, uint32_t texture, const void* bytes, uint32_t size) {
     galaxy::render::textures().update_image(texture, bytes, size);
 }
 void svc_texture_free(void*, uint32_t texture) {
+    galaxy::render::registries().forget_picture(texture);
     galaxy::render::textures().free_image(texture);
 }
 uint32_t svc_texture_target(void*) {
