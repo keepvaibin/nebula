@@ -813,6 +813,21 @@ void a_colour_added_to_a_picture() {
         expect(pbr::unpack_surface(rt_record_live(cooked, was, is)).gain.x > 1.3f, "planted: a share of the colours burns out instead");
     }
     s.vertex_on_map = false;
+    auto shown = program_of(1u, 0u);
+    shown[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | 12u << 16u | 2u << 24u;  // the map + C0
+    const std::array<std::uint32_t, 2> kept = {red[1], red[2]};
+    // Dimmed until its white alone is off black: black, with no line through that one texel.
+    red[1] = red[2] = halves(-250, -250);
+    const pbr::SurfaceNumbers dark = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), shown.data(), shown.size(), 255u, red.data()));
+    expect(dark.gain.x == 0.0f && dark.base.x == 0.0f && dark.gain.z == 0.0f && dark.base.z == 0.0f,
+           "a picture the game turns black is black: gain " + std::to_string(dark.gain.x) + ", base " + std::to_string(dark.base.x));
+    // White from a fifth of the map on (an eye), and still so: the record stays, no flat line in its place.
+    shown[5] = shown[6] = halves(200, 200);
+    red[1] = red[2] = halves(230, 230);
+    const pbr::SurfaceNumbers eye = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), shown.data(), shown.size(), 255u, red.data()));
+    expect(std::fabs(eye.gain.x - 1.0f) < 0.01f && std::fabs(eye.base.x) < 0.01f, "a white eye keeps its picture: gain " + std::to_string(eye.gain.x) + ", base " + std::to_string(eye.base.x));
+    red[1] = kept[0];
+    red[2] = kept[1];
     auto number = program_of(2u, 0u);
     number[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | 12u << 16u | 15u << 24u;                       // the map
     number[kRtProgramHeadWords + kRtProgramStageWords + 1u] = 15u | 2u << 8u | 8u << 16u | 0u << 24u;  // + C0 x the painted reflection
