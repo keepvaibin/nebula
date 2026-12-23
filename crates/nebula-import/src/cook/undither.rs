@@ -455,9 +455,15 @@ pub struct Clean {
 /// A cooked record's picture without its dither, each of its levels for itself; None where it has none worth a picture
 /// (WORTH). `wrap`: as the texture is drawn (0 clamp, 1 repeat, 2 mirror).
 fn clean(record: &[u8], wrap: [u8; 2]) -> Option<Clean> {
-    let (step, bound) = step_of(Format::from_code(u32::from(*record.get(texture::FORMAT_AT)?))?)?;
+    let format = Format::from_code(u32::from(*record.get(texture::FORMAT_AT)?))?;
+    let (step, bound) = step_of(format)?;
     let again = wrap.map(|w| w == 1);
     let mut levels = texture::record_levels(record)?;
+    // A picture of brightness alone is its own alpha. The cook's filter (texture.rs remove_texel_checker) cleans the colour alone: the
+    // checker left in the alpha came back into the colour, which a BC7 block holds on one line with it.
+    if matches!(format, Format::I4 | Format::I8) {
+        levels.iter_mut().flat_map(|l| &mut l.2).for_each(|t| t[3] = t[0]);
+    }
     let first = levels.first()?;
     let own = level(&first.2, [first.0 as usize, first.1 as usize], again, step, bound)?;
     let seen = first.2.iter().filter(|t| t[3] > 0).count();
