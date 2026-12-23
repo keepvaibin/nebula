@@ -167,9 +167,9 @@ void look_rows() {
     check(value_of(host, config, "RAY TRACING PRESET") == "HIGH", "High by default");
     for (const char* part : kParts) check(value_of(host, config, part) == "HIGH", std::string(part) + " shows High's level");
     step(host, config, "RAY TRACING PRESET", 1);
-    check(config.chosen.rt_preset == RtPreset::Ultra && config.ray_tracing_quality == 3u && config.ray_tracing_levels[2] == 4u &&
+    check(config.chosen.rt_preset == RtPreset::Ultra && config.ray_tracing_quality == 3u && config.ray_tracing_levels[2] == 3u &&
               value_of(host, config, "  VOLUMETRICS") == "ULTRA",
-          "Ultra sets every part to Ultra");
+          "Ultra: the sun, reflections and air at Ultra, bounce light at High's level");
     // Up past Ultra is Custom: the levels kept, High's to start with; up past Custom stays.
     step(host, config, "RAY TRACING PRESET", 1);
     check(config.chosen.rt_preset == RtPreset::Custom && value_of(host, config, "RAY TRACING PRESET") == "CUSTOM" &&
