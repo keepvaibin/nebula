@@ -379,7 +379,7 @@ inline bool rt_program_env_tint(const std::uint32_t* words, std::size_t count, s
 // surface whose art has a base is a blend of two colours by its map (every Toad's cap: clamp(2 (C0 + map^2)), C0 its
 // brother's own), and no share of the old colours makes the new: its gain and base are fitted anew to the program over
 // its map's texels, at the brightness the cook lifted the record to. Every other record goes by rt_record_live, and so
-// does one whose change is one share of each channel (a fade), or whose vertex colour is on the gain or the base alone.
+// does one whose change is one share of each channel (a fade).
 // What the game's values turn wholly black, painted reflections and all, loses its shine and its metal too: the
 // Observatory's locked parts, black until the game gives them their light, mirrored their sky as a dark grey, and their gold
 // trim, which the game dims by a constant of its program, stayed gold.

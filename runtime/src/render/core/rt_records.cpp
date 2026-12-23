@@ -461,9 +461,7 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         }
     }
     const bool based = cooked.base.x != 0.0f || cooked.base.y != 0.0f || cooked.base.z != 0.0f;
-    // The vertex colour on the gain alone or the base alone: the program, run with one grey for it, cannot say which part
-    // of its colour that was. On both (the Toads' caps) it is one share of the whole, which the lift below holds.
-    if (!textured || cooked.metalness > 0.0f || !based || cooked.vertex_on_map != cooked.vertex_on_base) {
+    if (!textured || cooked.metalness > 0.0f || !based) {
         // A hue the record holds nothing of (the spin lever's red on a teal record) is one no share can give it: a channel times
         // nothing stays nothing, and the lever turned dark olive where the game turns it orange. There the record's colour is the
         // program's own at these values, from its map black to white, at the lift the cook gave the file's.
@@ -509,10 +507,14 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         from[c] = at_white ? was_white[c] : was[c];
         to[c] = at_white ? is_white[c] : is[c];
     }
+    // The vertex colour on the gain alone or the base alone (a tree stump's top: 2 (C0 + map times vertex)): white, where the
+    // line over the map is the record's own gain and base. On both (the Toads' caps) it is one share of the whole, which the
+    // lift below holds.
+    const float vertex = cooked.vertex_on_map != cooked.vertex_on_base ? 1.0f : 0.5f;
     // The program's colour with its map the grey of step `n`, as the screen holds it, in the art's encoding.
     const auto colour_at = [&](std::uint32_t n, const std::uint32_t* block, float out[3]) {
         float c[4] = {};
-        rt_program_evaluate(words, count, env, seen, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
+        rt_program_evaluate(words, count, env, seen, block, c, static_cast<float>(n) / static_cast<float>(kSteps), vertex);
         for (int k = 0; k < 3; ++k) {
             out[k] = std::clamp(c[k], 0.0f, 1.0f);
         }
@@ -543,17 +545,31 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     if (unseen) {
         return cooked_record;
     }
-    // The cook's lift: the record's white texel over the program's, by the least of the channels the program has at its
-    // brightest there (a fitted line runs a little past the others).
-    const float white[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
+    // The cook's lift: the record's colour over the program's, by the channel the program has at its brightest at white and over
+    // the whole map (by the least of several: a fitted line runs a little past the others). A channel the art never takes near
+    // white has a line that ends far under it (the blue of a stump's tan top). It is read at the brightest grey the screen
+    // does not cut the program at: past it the record's line runs on (a stump's bark, a dark map, to 2.3 at white).
+    const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
+    const float cook_gain[3] = {cooked.gain.x, cooked.gain.y, cooked.gain.z}, cook_base[3] = {cooked.base.x, cooked.base.y, cooked.base.z};
     const float top = std::max({file[kSteps][0], file[kSteps][1], file[kSteps][2]});
     if (top < kDark) {
         return rt_record_live(cooked_record, from, to);
     }
+    float whole[3] = {}, most = 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        for (const auto& step : file) {
+            whole[c] += file[kSteps][c] >= top - kAlike ? step[c] : 0.0f;
+        }
+        most = std::max(most, whole[c]);
+    }
     float lift = kMostTimes;
     for (int c = 0; c < 3; ++c) {
-        if (file[kSteps][c] >= top - kAlike) {
-            lift = std::min(lift, white[c] / top);
+        if (whole[c] >= most - kAlike) {
+            std::uint32_t at = kSteps;
+            while (at > 0u && file[at][c] >= 1.0f - kAlike && file[at - 1u][c] >= kDark) {
+                --at;
+            }
+            lift = std::min(lift, (cook_gain[c] * shown(at) + cook_base[c]) / file[at][c]);
         }
     }
     lift = std::clamp(lift, 0.25f, 4.0f);
@@ -561,7 +577,6 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, from, to));
     // Least squares, a channel at a time, over what the record shows of each texel (pbr_art_texel), the trapezoid's way:
     // each end counts half, standing for half a step. Counted whole, the top one flattens the line and dims a cap.
-    const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
     const auto weight = [&](std::uint32_t n) { return n == lo || n == hi ? 0.5f : 1.0f; };
     const float points = static_cast<float>(hi - lo);  // their weights' sum
     float mean = 0.0f;
@@ -586,7 +601,6 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     // own the record is the cook's, a fade is one share of the whole of it), evenly less as they part from that, none once a texel
     // is kBlend from it. With a fade told from a blend by a bar instead (two parts in 255 between the shares at a mid grey and at
     // white), a colour the game walked past it by one part in 255 changed what is shown by up to 62 more than its own.
-    const float cook_gain[3] = {cooked.gain.x, cooked.gain.y, cooked.gain.z}, cook_base[3] = {cooked.base.x, cooked.base.y, cooked.base.z};
     float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
     float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
     for (int c = 0; c < 3; ++c) {
