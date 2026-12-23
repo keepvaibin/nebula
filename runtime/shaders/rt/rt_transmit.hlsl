@@ -481,7 +481,7 @@ struct WaterMedium {
 };
 WaterMedium water_medium() {
     const float4 a = g_pass_value[1], b = g_pass_value[2];
-    const bool given = a.y > 0.0f && b.w >= 1.0f && all(isfinite(a)) && all(isfinite(b));
+    const bool given = a.y > 0.0f && b.w >= 1.0f && rt_is_finite(a) && rt_is_finite(b);
     const ClearMedium c = clear_medium(a.xyz, b.xyz, rt_water_clear(), given, rt_water_ratio(), rt_water_particle_ways());
     WaterMedium m;
     m.sigma_a = c.sigma_a;

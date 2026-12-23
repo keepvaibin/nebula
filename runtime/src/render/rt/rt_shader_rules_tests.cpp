@@ -2146,6 +2146,30 @@ bool every_history_forgets_by_one_rule() {
     return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
 }
 
+// Whether a value is a number is asked of its bits (rt_safe.hlsli rt_is_finite): dxc's fast math may take isfinite, isnan and isinf for
+// answered and leave them out, and what a pass keeps for the next frame then keeps a NaN for good, a spot that never goes.
+bool a_number_is_told_by_its_bits() {
+    bool ok = true;
+    std::size_t read = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(g_root + "/runtime/shaders")) {
+        const std::string kind = entry.path().extension().string();
+        if (!entry.is_regular_file() || (kind != ".hlsl" && kind != ".hlsli")) {
+            continue;
+        }
+        ++read;
+        std::ifstream in(entry.path(), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            const std::string code = line.substr(0, line.find("//"));
+            for (const std::string ask : {"isfinite(", "isnan(", "isinf("}) {
+                const std::size_t at = code.find(ask);
+                ok &= expect(at == std::string::npos || (at > 0 && (code[at - 1] == '_' || std::isalnum(static_cast<unsigned char>(code[at - 1])))),
+                             (entry.path().filename().string() + ": " + ask + ") may be compiled away, rt_is_finite reads the bits").c_str());
+            }
+        }
+    }
+    return ok & expect(read > 60, "the shaders are read");
+}
+
 // What the clear layer averages is light (rt_clear.hlsl, rt_clear_time.hlsl): the tone is laid on the average, once.
 bool the_clear_layer_averages_light() {
     const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 id"), put = body(time, "void put(");
@@ -2904,6 +2928,7 @@ int main(int argc, char** argv) {
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
+    ok &= a_number_is_told_by_its_bits();
     ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
     ok &= a_dull_mirror_takes_the_skys_light();

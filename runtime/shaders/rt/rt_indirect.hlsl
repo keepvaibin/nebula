@@ -69,7 +69,7 @@ GiReservoir gi_load(int2 at, float3x4 now_from_before) {
     r.m = min(float(bits.w >> 24u), gi_most());
     r.light = weights.rgb;
     r.w = weights.a;
-    if (!all(isfinite(r.at)) || !all(isfinite(r.light)) || !isfinite(r.w)) {
+    if (!rt_is_finite(r.at) || !rt_is_finite(r.light) || !rt_is_finite(r.w)) {
         r.m = 0.0f;
     }
     return r;
