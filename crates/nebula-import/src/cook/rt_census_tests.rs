@@ -259,6 +259,17 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
+/// Marble planet's frame has no picture but a gold reflection: taken as its art it was a black metal. Its gold is by the
+/// paint on its corners.
+#[test]
+fn the_marble_planet_frame_is_gold_by_its_paint() {
+    let table = include_str!("../../data/materials.tsv");
+    let row = table.lines().find(|l| l.starts_with("1fd64989974e89af\t\t")).expect("the frame's row");
+    let cell: Vec<&str> = row.split('\t').collect();
+    assert_eq!(cell[2], "gold", "{row}");
+    assert!(cell[3].split(' ').any(|v| v == "f0=paint"), "{row}");
+}
+
 /// Dark Matter's turning gratings and the spiked mines are painted by their pictures as they are, and the sand
 /// planet's thorns are a dull steel.
 #[test]
