@@ -118,18 +118,4 @@ float3 mirror_in_paint(PbrSurface s, PbrLook o, float3 mirrored, float3 light) {
     const float faint = o.coat > 0.0f ? saturate(4.0f * own / max(own + seen, 1e-6f)) * (1.0f - s.metalness) : 0.0f;
     return mirrored * lerp(float3(1.0f, 1.0f, 1.0f), pbr_hue(s.albedo), faint);
 }
-// A ray's way in the lobe mirror_choose chose, by one draw (`u`: the samples' own pair whole in it, never drawn again); its light is
-// times `weight` as well. Over the draws a mean of the light by the lobe, as rt_ggx_way's is. A way under the geometric face is the
-// caller's to lay along it (rt_reflect.hlsl kReflectLift). `rough` under 0.03: the mirror's own.
-float3 mirror_way(float3 n, float3 v, float rough, float2 u, RT_OUT(float) weight) {
-    weight = 1.0f;
-    if (rough < 0.03f) {
-        return reflect(-v, n);
-    }
-    const float3 l = rt_ggx_way_weighed(n, v, rough * rough, u, weight);
-    const float2 whole = pbr_dfg(max(dot(n, v), 0.0f), rough);
-    weight /= max(whole.x + whole.y, 1e-4f);
-    return l;
-}
-
 #endif

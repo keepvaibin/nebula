@@ -554,7 +554,7 @@ void cases(float fault) {
             in_cap += 2.0 * t < cap ? w : 0.0;
         }
         holds("the share of a rough lobe in a cap", float3(1.0f, 1.0f, 1.0f) * static_cast<float>(in_cap / all), [&](uint& seed) {
-            const float3 dir = rt_ggx_reflect(kUp, kUp, rough * rough * fault, rt_random2(seed));
+            const float3 dir = rt_ggx_reflect_in(kUp, kUp, rough * rough * fault, 1.0f, rt_random2(seed));
             return dir.z > std::cos(cap) ? float3(1.0f, 1.0f, 1.0f) : float3(0.0f, 0.0f, 0.0f);
         });
     }
@@ -586,14 +586,14 @@ void cases(float fault) {
         const bool before = g_expect_off;
         g_expect_off = true;
         holds("  planted: every draw over the horizon kept", truth, [&](uint& seed) {
-            float3 l = rt_ggx_reflect(kUp, v, alpha, rt_random2(seed));
+            float3 l = rt_ggx_reflect_in(kUp, v, alpha, 1.0f, rt_random2(seed));
             for (int draw = 0; draw < 16 && l.z <= 0.0f; ++draw) {
-                l = rt_ggx_reflect(kUp, v, alpha, rt_random2(seed));
+                l = rt_ggx_reflect_in(kUp, v, alpha, 1.0f, rt_random2(seed));
             }
             return seen(l);
         }, 1 << 18, 0.1);
         holds("  planted: the draws under it folded up", truth, [&](uint& seed) {
-            const float3 l = rt_ggx_reflect(kUp, v, alpha, rt_random2(seed));
+            const float3 l = rt_ggx_reflect_in(kUp, v, alpha, 1.0f, rt_random2(seed));
             return seen(float3(l.x, l.y, std::fabs(l.z)));
         }, 1 << 18, 0.1);
         g_expect_off = before;

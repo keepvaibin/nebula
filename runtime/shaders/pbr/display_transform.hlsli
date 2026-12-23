@@ -24,7 +24,6 @@
 #ifndef NEBULA_PBR_DISPLAY_TRANSFORM_HLSLI
 #define NEBULA_PBR_DISPLAY_TRANSFORM_HLSLI
 
-static const float kPbrMidGrey = 0.18f;
 static const float kPbrSceneMost = 64.0f;     // six stops over white: the most light a shown colour is taken back to
 static const float kPbrShoulder = 0.66f;      // up to here a colour shows as it is; white at 1 - (1 - this) / 2 = 0.83: 235 of 255
 static const float kPbrBlazing = 12.0f;       // the light past which a colour goes toward white
@@ -73,31 +72,6 @@ inline float3 pbr_rec2020_to_rec709(float3 c) {
     return float3(dot(c, float3(1.6604910021f, -0.5876411388f, -0.0728498633f)),
                   dot(c, float3(-0.1245504745f, 1.1328998971f, -0.0083494226f)),
                   dot(c, float3(-0.0181507634f, -0.1005788980f, 1.1187296614f)));
-}
-
-// Linear Rec.2020, 1 = reference white, to ICtCp and back; then Rec.709 the same way.
-inline float3 pbr_ictcp_of_2020(float3 wide) {
-    const float3 w = wide * kPbrReferenceNits;
-    const float l = pbr_pq_encode1(dot(w, float3(1688.0f / 4096.0f, 2146.0f / 4096.0f, 262.0f / 4096.0f)));
-    const float m = pbr_pq_encode1(dot(w, float3(683.0f / 4096.0f, 2951.0f / 4096.0f, 462.0f / 4096.0f)));
-    const float s = pbr_pq_encode1(dot(w, float3(99.0f / 4096.0f, 309.0f / 4096.0f, 3688.0f / 4096.0f)));
-    return float3(0.5f * l + 0.5f * m, (6610.0f * l - 13613.0f * m + 7003.0f * s) / 4096.0f,
-                  (17933.0f * l - 17390.0f * m - 543.0f * s) / 4096.0f);
-}
-inline float3 pbr_2020_of_ictcp(float3 i) {
-    const float l = pbr_pq_decode1(i.x + 0.00860904f * i.y + 0.11102963f * i.z);
-    const float m = pbr_pq_decode1(i.x - 0.00860904f * i.y - 0.11102963f * i.z);
-    const float s = pbr_pq_decode1(i.x + 0.56003134f * i.y - 0.32062717f * i.z);
-    const float3 lms = float3(l, m, s);
-    const float3 w = float3(dot(lms, float3(3.43660669f, -2.50645212f, 0.06984542f)), dot(lms, float3(-0.79132956f, 1.98360045f, -0.19227090f)),
-                            dot(lms, float3(-0.02594990f, -0.09891371f, 1.12486361f)));
-    return w / kPbrReferenceNits;
-}
-inline float3 pbr_to_ictcp(float3 c) {
-    return pbr_ictcp_of_2020(pbr_rec709_to_rec2020(c));
-}
-inline float3 pbr_from_ictcp(float3 i) {
-    return pbr_rec2020_to_rec709(pbr_2020_of_ictcp(i));
 }
 
 // ---- The operator ----

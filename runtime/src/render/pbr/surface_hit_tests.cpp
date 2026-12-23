@@ -221,7 +221,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     for (const uint word : {0x2000FFFFu, 0xFFFFu, 0x2005002Au, 0x7FF10003u}) {
         ThickPlace p = floor_at(700.0f, 300.0f, 12.0f, 2.0f);
         p.word = word, p.smooth_ = {0.1f, 0.99f, 0.05f};
-        for (const ThickLook& l : {thick_look(field, p), thick_hit(field, p)}) {
+        for (const ThickLook& l : {thick_seen(field, p, true), thick_seen(field, p, false)}) {
             expect(reads == 0 && l.uv.x == p.uv.x && l.uv.y == p.uv.y && l.normal.x == p.smooth_.x && l.normal.y == p.smooth_.y && l.normal.z == p.smooth_.z &&
                        l.shade == 1.0f && l.open_ == 1.0f && l.slope_lost == 0.0f,
                    "a surface that is no thick liquid is as it was");
@@ -242,7 +242,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
         };
         const float sx = (up(2.0f, 0.0f) - up(-2.0f, 0.0f)) / 4.0f, sz = (up(0.0f, 2.0f) - up(0.0f, -2.0f)) / 4.0f;
         const float3 want = thick_faced(normalize(float3(-sx, 1.0f, -sz)), {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f});  // these rings are steeper than any picture's
-        const ThickLook l = thick_look(field, floor_at(x, z, t, 1.0f));
+        const ThickLook l = thick_seen(field, floor_at(x, z, t, 1.0f), true);
         // The swell's shift stretches the picture by up to a tenth where it runs, and its slopes with it: not told in the normal.
         const float off = 0.02f + 0.1f * (std::fabs(sx) + std::fabs(sz));
         wrong += near(l.normal, want, off) ? 0 : 1;
@@ -299,7 +299,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     // A wave that does not come round whole in the hour jumps (planted: a clock that wraps elsewhere).
     expect(!near(still(slime, 3591.0f).height, still(slime, 0.0f).height, 0.05f), "planted: a wrap in the middle of a wave is seen");
     // From afar the surface is even, and what it no longer shows is in its roughness: no sparkle.
-    const ThickLook afar = thick_look(field, floor_at(100.0f, 200.0f, 5.0f, 4000.0f)), close = thick_look(field, floor_at(100.0f, 200.0f, 5.0f, 1.0f));
+    const ThickLook afar = thick_seen(field, floor_at(100.0f, 200.0f, 5.0f, 4000.0f), true), close = thick_seen(field, floor_at(100.0f, 200.0f, 5.0f, 1.0f), true);
     expect(near(afar.normal, {0.0f, 1.0f, 0.0f}, 2e-3f) && afar.slope_lost > 50.0f * close.slope_lost && close.slope_lost < 1e-4f,
            "a footprint wider than the waves sees none: " + std::to_string(afar.slope_lost) + " lost, near by " + std::to_string(close.slope_lost));
     // The far side of a ridge under a low eye: the normal still faces the eye and its mirror leaves the surface; one that did is as it was.
@@ -336,7 +336,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             const ThickSwell s = thick_swell(slime, p.place, p.smooth_, foot.across, foot.along, p.seconds);
             const float2 rest = p.uv - float2(dot(s.shift, p.over_u), dot(s.shift, p.over_v));
             const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * (1.0f / std::sqrt(up * up + kThickSlant * kThickSlant));
-            const float2 found = thick_look(bumps, p).uv;
+            const float2 found = thick_seen(bumps, p, true).uv;
             const float2 step = rest + way * ((thick_level_of(p.word, bumps.light(found, 0.0f)) - 0.5f) * slime.relief + s.height) - found;
             const float far_ = std::sqrt(dot(step, step)) * 2011.0f;
             worst = std::fmax(worst, far_), off += far_ > 1.0f ? 1 : 0;
@@ -359,7 +359,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             p.word = thick_word(kThickHoney, 5u, 31u);
             ThickPlace leaning = p, dark = p, side = p;
             leaning.smooth_ = normalize(float3(0.5f, 0.86f, 0.0f)), dark.rim = 1.0f, side.view = normalize(float3(0.7f, 0.7f, 0.0f));
-            ThickLook a = thick_look(field, p), b = thick_look(field, leaning), c = thick_look(field, dark), d = thick_look(field, side);
+            ThickLook a = thick_seen(field, p, true), b = thick_seen(field, leaning, true), c = thick_seen(field, dark, true), d = thick_seen(field, side, true);
             expect(a.deep >= 0.0f && a.deep <= 1.0f && b.deep < 0.05f && c.deep == 0.0f, "honey is thin at a cell's rim: " + std::to_string(b.deep));
             slid += std::fabs(d.deep - a.deep) > 0.02f ? 1 : 0;
             // Its bright lines lie where the honey itself leans: none near a cell's middle (4 degrees), where the waves in full drew small pale rings.
@@ -371,14 +371,14 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             const ThickSwell ripple = thick_swell(waves, level.place, level.smooth_, float3(level.width, 0.0f, 0.0f), float3(0.0f, 0.0f, level.width), level.seconds);
             planted += thick_flow(normalize(level.smooth_ - ripple.rise), level.view) > 0.1f ? 1 : 0;
             cell_side.smooth_ = normalize(float3(0.2f, 0.97f, -0.15f));
-            ringed += thick_look(field, level).flow > 0.1f ? 1 : 0;
-            lined += thick_look(field, cell_side).flow > 0.1f ? 1 : 0;
+            ringed += thick_seen(field, level, true).flow > 0.1f ? 1 : 0;
+            lined += thick_seen(field, cell_side, true).flow > 0.1f ? 1 : 0;
             a.sheen = b.sheen = 0.0f;
             const float3 in = thick_paint(p.word, a, map, 0.1f).colour, out = thick_paint(p.word, b, map, 0.1f).colour;
             deep += a.deep, thin += b.deep, red_deep += in.x / in.y, red_thin += out.x / out.y, light_deep += in.y, light_thin += out.y;
             expect(in.x <= 1.0f && in.y <= 1.0f && in.z <= 1.0f && out.x <= 1.0f && out.y <= 1.0f && out.z <= 1.0f, "and sends no more light back than it takes");
             p.word = thick_word(kThickSlime, 5u, 31u);
-            expect(thick_look(field, p).deep == 0.0f, "no other liquid is told how deep it is");
+            expect(thick_seen(field, p, true).deep == 0.0f, "no other liquid is told how deep it is");
         }
         expect(deep > thin + 600.0 && red_deep > 1.08 * red_thin && light_deep < 0.92 * light_thin, "honey is darker and redder the deeper it is");
         expect(slid > 200, "its clouds lie under its skin: " + std::to_string(slid));
@@ -392,9 +392,9 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     for (int n = 0; n < 2000; ++n) {
         ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
         const float a = 6.2831853f * one(random), up = 0.02f + 0.98f * one(random), flat = std::sqrt(1.0f - up * up);
-        const float2 straight = thick_look(field, p).uv;
+        const float2 straight = thick_seen(field, p, true).uv;
         p.view = {flat * std::cos(a), up, flat * std::sin(a)};
-        const ThickLook l = thick_look(field, p);
+        const ThickLook l = thick_seen(field, p, true);
         const float2 moved = l.uv - straight;
         expect(std::sqrt(dot(moved, moved)) * 2011.0f < (0.5f * slime.relief + 30.0f) / kThickSlant && l.shade >= 0.0f && l.shade <= 1.0f && std::isfinite(l.normal.x),
                "a grazing look stays near its place");
