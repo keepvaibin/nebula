@@ -181,7 +181,7 @@ demopeachcastlegate	StarPiece1_v	glass	0.015		1.78		0.6	0.12			a star bit: a cle
 kinopiogoodsstarpiece	StarPiece1_v	glass	0.015		1.78		0.6	0.12			a star bit: a clear coloured gem, its own colour kept
 surfingracesubgate	Colorset_v	gloss									the surfing race's rainbow gate: bright plastic, lit like any other thing
 surfingracetutorialparts	Colorset_v	gloss									the surfing course's rainbow arches: bright plastic, lit like any other thing
-punchingkinoko	konoko	dielectric									the bonk mushroom's lime ball: rubber, lit like any other thing
+punchingkinoko	konoko	emissive									the bonk mushroom's lime ball, the green balloons of Bubble Breeze: drawn unlit at full colour and shown as it is; lit, it went dark olive and opaque (RTQA-011)
 kirairachain	KirairaChain_Mat_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: the iron chain, roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.20).		art
 koopabattlemapplanet	MetalRingMat_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: the arena tower's metal rings, roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.18).		art
 koopafire	fire	emissive								1.000 1.000 1.000	fire: was painted; named fire or flame: shown as is and a light; emission = its base colour
@@ -1009,6 +1009,7 @@ heavensdoorinsiderotatepartsc	ElectricPartsMat_v	metal	0.14	1							a bare metal
 heavensdoormiddlerotatepartsa	ElectricPartsMat_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: the electric fittings, roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.22).		art
 icewaterupdownplanet	Amarb01L_v	gloss	0.32	0							Tier B painted or weathered metal (rt_census.rs TIER_B): a satin coat over its art (gloss, metal 0, roughness 0.32, its painted reflection's hue), a real traced sheen that never goes black over dark space
 icewaterupdownplanet	Surface_093_C_v	gloss	0.32	0							Tier B painted or weathered metal (rt_census.rs TIER_B): a satin coat over its art (gloss, metal 0, roughness 0.32, its painted reflection's hue), a real traced sheen that never goes black over dark space
+icemountainplanet	White_v_x	water						1			the white the game blends over the water of Freezeflame's ice slide: froth over the water by the sheet's own alpha (body 1, rt_clear.hlsl), in its drawn colour; as a clear pane it read as dark deep water				0.020 0.251 0.369
 icemountainplanet	marb02L_v	gloss	0.32	0							Tier B painted or weathered metal (rt_census.rs TIER_B): a satin coat over its art (gloss, metal 0, roughness 0.32, its painted reflection's hue), a real traced sheen that never goes black over dark space
 warppod	LensMat	glass	0.015	0	1.5	0	0.10	0			the warp pod's lens window: crystal-clear glass as every window (GLAZED; Agent 9: as a satin gloss a dark mirror, 0.25x, its inside hidden)
 coin	lambert3_v	gloss	0.14	0.95						0.5 0.5 0.5	a hero collectible in gleaming gold (AAA 12-10): gloss, metal 0.95 (the shader's F0 its art's gold), roughness 0.14, its art kept, a mild glow of its own Kind gold (AAA 12-10, RTAAA-035): gold's measured F0 1.0 0.766 0.336, its painted reflection's hue a tint (hit_record::coat_of_kind); as its sheen's hue at the art's brightness it read dark olive-bronze in RT and the path tracer alike		gold
@@ -1194,3 +1195,4 @@ ringbeamerrushplanet	z_beamering_v	dielectric									the white circle painted o
 forestbossplanet	soil09_v_x	dielectric									a soft edge of soil: drawn as the game blends it, a lit class, so it casts no shadow					
 reversekingdomplanet	gras02_v_x	dielectric									a soft edge of grass: drawn as the game blends it, a lit class, so it casts no shadow					
 darkhopperrotatestepa	Color01_v										the turning gratings: their paint is the picture's own pink, purple, grey and brown; fitted as one gain over its registers' mix they read olive and salmon-brown					1 1 1
+spacemine	Body_Mat										a spiked mine: green panels, khaki, grey caps and cream edges, its picture's own; fitted over its registers and its light's ×2 it was dark olive against space					1 1 1

@@ -420,7 +420,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 #endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the
         // share of it that is white water (rt_clear.hlsl rt_fall_cover).
-        const float sheet = falls ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha) : kRtLayerOwn;
+        // A water record with a body is a sheet of white over still water (rt_common.hlsli rt_froth_cover): its share by the
+        // alpha the game blends it by.
+        const float froth = second && class_ == kClassWater ? rt_optics(at).body : 0.0f;
+        const float sheet = falls || froth > 0.0f ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha * (falls ? 1.0f : froth)) : kRtLayerOwn;
         const float own_colour = second ? sheet : 1.0f;
         p.base = float4(rt_enc(glows ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
         rt_count_sum(51u, second ? 1u : 0u);

@@ -92,7 +92,7 @@ pub mod texture;
 pub mod thp;
 
 use anyhow::{bail, Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -116,6 +116,8 @@ pub struct Stats {
     pub gathered: pbr_pack::Gathered,
     /// Why the store has no surfaces' section (place_surfaces); None: it has one, or nothing asked for it.
     pub surfaces: Option<String>,
+    /// Stage files the disc does not carry (a trimmed or damaged copy): their places have no water or sky.
+    pub lacking: BTreeSet<String>,
 }
 
 impl Stats {
@@ -138,6 +140,7 @@ impl Stats {
         self.octree_leaves += other.octree_leaves;
         self.gathered.merge(other.gathered);
         self.surfaces = self.surfaces.take().or(other.surfaces);
+        self.lacking.extend(other.lacking);
     }
 
     pub fn summary(&self) -> String {
@@ -549,15 +552,11 @@ fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> boo
     let mut gathered = std::mem::take(&mut stats.gathered);
     let item = |bytes: Vec<u8>| vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }];
     let start = *at;
-    let mut skies = 0usize;
-    let count = pbr_pack::sky_count(&tables).max(1);
-    let mut drop_sky = |_: pbr_pack::SkyStream| -> Result<()> {
-        skies += 1;
-        if tell(skies as f64 / count as f64) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
-    };
+    // Told through the skies' preparation and each sky's steps: the minutes they take move the bar.
+    let mut told = |share: f64| -> Result<()> { if tell(share) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) } };
     // The finished colour pictures the section's records name (pbr_pack.rs Gathered::finish): placed with it or not at all.
     let pictures = gathered.take_pictures();
-    match gathered.cook(&tables, SKY_SIDE, &mut drop_sky) {
+    match gathered.cook_told(&tables, SKY_SIDE, &mut |_| Ok(()), &mut told) {
         Ok((pack, _)) => {
             let mut placed = place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats)?;
             for (hash, record) in pictures {
@@ -636,8 +635,8 @@ pub fn write_cooked_pak(
 ) -> Result<u64> {
     let _cook = COOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let files = pak_files(system.fst())?;
-    // A disc without some of the stages' files is said so now, not after the minutes the files take.
-    fluid_pack::embed::stages_to_cook(&files, &fluid_bodies::stage_names())?;
+    // A disc without some of the stages' files is made all the same, without those stages' water and sky (row 588).
+    let lacked = fluid_pack::embed::lacked_stages(&files, &fluid_bodies::stage_names());
     let bar = Bar::of(&files);
     let total = bar.total;
     if !progress(0, total) {
@@ -658,6 +657,8 @@ pub fn write_cooked_pak(
     let _collecting = Collecting;
     *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(census_invariants::shipped()?));
     stats.gathered = pbr_pack::Gathered::default();
+    stats.gathered.lack(lacked.iter().map(|(stage, _)| stage.to_string()));
+    stats.lacking = lacked.into_iter().map(|(_, file)| file).collect();
     *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
     let mut pak = store::create(output).with_context(|| format!("{} cannot be created", output.display()))?;
     pak.write_all(&[0u8; store::HEADER as usize])?;

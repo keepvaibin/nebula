@@ -51,17 +51,30 @@ namespace {
 }  // namespace
 
 namespace NebulaSaveImport {
-    void update() {
-        if (__atomic_load_n(&sRequest, __ATOMIC_ACQUIRE) != Request_Ready) {
-            return;
-        }
-        // The save's own reads and writes use the handler's buffers: after the start's read, between requests.
+    // The save's own reads and writes use the handler's buffers, so a read is taken after the start's read, between
+    // requests: its handler then, else null.
+    static SaveDataHandler* handlerFree() {
         GameSystem* const pSystem = SingletonHolder< GameSystem >::get();
         SaveDataHandleSequence* const pSequence =
             pSystem != nullptr && pSystem->mSequenceDirector != nullptr ? pSystem->mSequenceDirector->mSaveDataHandleSequence
                                                                         : nullptr;
         SaveDataHandler* const pHandler = pSequence != nullptr ? pSequence->mSaveDataHandler : nullptr;
         if (pHandler == nullptr || pSequence->getPreLoadState() == 0 || !pHandler->isDone()) {
+            return nullptr;
+        }
+        return pHandler;
+    }
+
+    bool waitsForSaveRead() {
+        return __atomic_load_n(&sRequest, __ATOMIC_ACQUIRE) == Request_Ready && handlerFree() == nullptr;
+    }
+
+    void update() {
+        if (__atomic_load_n(&sRequest, __ATOMIC_ACQUIRE) != Request_Ready) {
+            return;
+        }
+        SaveDataHandler* const pHandler = handlerFree();
+        if (pHandler == nullptr) {
             return;
         }
 
