@@ -202,6 +202,29 @@ void it_is_quiet_from_far() {
     }
     expect(worst < 0.03f, "ice far off does not flicker (" + std::to_string(worst) + ")");
 }
+// What stands in ice that is looked through: a share of the look, never more light than came, nothing in no ice, calm from far.
+void what_is_in_it_is_seen_through_it() {
+    std::mt19937 dice(21);
+    std::uniform_real_distribution<float> any(-9000.0f, 9000.0f);
+    const IceKind k = ice_kind_of(kIceClear);
+    float most = 0.0f, least = 1.0f, mean = 0.0f, none = 0.0f, worst = 0.0f;
+    for (int i = 0; i < 2000; ++i) {
+        IcePlace p = place_at(float3(any(dice), any(dice), any(dice)), 2.0f, dice);
+        const IceWithin w = ice_within(k, p, 250.0f);
+        expect(w.cover >= 0.0f && w.cover <= 1.0f && w.colour.x < 0.97f && w.colour.z >= w.colour.x - 1e-4f, "a share of the look, white or blue");
+        most = std::fmax(most, w.cover);
+        least = std::fmin(least, w.cover);
+        mean += w.cover / 2000.0f;
+        none = std::fmax(none, ice_within(k, p, 0.0f).cover);
+        p.width = 900.0f;
+        const float a = ice_within(k, p, 250.0f).cover;
+        p.place = p.place + any_way(dice) * 450.0f;
+        worst = std::fmax(worst, std::fabs(a - ice_within(k, p, 250.0f).cover));
+    }
+    expect(none < 1e-4f, "no ice, no cracks");
+    expect(mean > 0.10f && mean < 0.55f && least < 0.08f && most > 0.6f, "clear here and white there (" + std::to_string(least) + " " + std::to_string(mean) + " " + std::to_string(most) + ")");
+    expect(worst < 0.03f, "calm from far (" + std::to_string(worst) + ")");
+}
 void only_ice_is_ice() {
     expect(ice_kind(0xFFFFu | kIceClear << 16u) == kIceClear && ice_kind(0xFFFFu | kIceWhite << 16u | 31u << 25u) == kIceWhite, "ice's words name ice");
     for (uint kind = 0u; kind < 16u; ++kind) {
@@ -221,6 +244,7 @@ void ice() {
     the_noise_has_its_own_slope();
     it_is_bright_and_never_more_than_white();
     it_is_quiet_from_far();
+    what_is_in_it_is_seen_through_it();
     only_ice_is_ice();
 }
 

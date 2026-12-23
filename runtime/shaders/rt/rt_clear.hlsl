@@ -441,7 +441,8 @@ void clear_pixel(uint3 id, bool lone) {
     const float froth_sheet = rt_froth_cover(froth_layer.a);
     const float plunge_waves = saturate(struck + wave_foam * (1.0f - struck));
     // Ice's rime (rt_surface.hlsl: its skin's, rt_ice.hlsli): small crystals in air over the clear face, white and lit as white water is.
-    const float rime = mode == kOpticIce ? kIceRimeHides * g_material.Load(here).g : 0.0f;
+    const bool ice = mode == kOpticIce && klass == kClassGlass;
+    const float rime = ice ? kIceRimeHides * g_material.Load(here).g : 0.0f;
     const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves) + rime);
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
@@ -516,6 +517,11 @@ void clear_pixel(uint3 id, bool lone) {
         // The frame's share under it is its foot's fade alone (rt_transmit.hlsl fall_foot), mirror and all.
         fall_matte = 1.0f - fall_mirror_share(fall_w);
         frame_share = saturate(2.0f * (1.0f - through.a));
+    } else if (ice) {
+        // The cracks and the clouds of bubbles under the skin (rt_surface.hlsl: rt_ice.hlsli ice_within), lit from all about them: the
+        // sun that comes into ice wanders, so a shadow on it is soft and never black.
+        const float3 lit = sun * lerp(kIceShade, 1.0f, v) * (0.5f + 0.5f * saturate(dot(n, rt_sun_about(n)))) + sky;
+        under = lerp(t, min(rt_lin(g_layer_base.Load(here).rgb), 0.95f) * lit, g_material.Load(here).a);
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
         // way through (rt_transmit.hlsl, the Beer-Lambert walk and its in-scatter), never a flat paint laid on the

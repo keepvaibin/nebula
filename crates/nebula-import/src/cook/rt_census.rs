@@ -263,13 +263,15 @@ pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_
 /// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
 /// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
 pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
-/// The cracks the game draws in its ice, painted between the skin and the far wall.
-pub const ICE_CRACKS: [(&str, &str); 5] = [
+/// The cracks the game draws in its ice, straight white sheets between the skin and the far wall: left out while tracing, for ice has
+/// its own (rt_ice.hlsli ice_within).
+pub const ICE_CRACKS: [(&str, &str); 6] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
     ("icecannonplanet", "CrackMat_v"),
     ("icemountainplanet", "BIceCrack01_v"),
     ("icemountainseesawslip?", "CIceCrack01_v"),
+    ("iceringfireplanet", "Ice_02_v"),
 ];
 
 /// Clear hollow glass shell (the owner's m15 order 12-11, zero patchwork): every hollow glass of the game, a thin

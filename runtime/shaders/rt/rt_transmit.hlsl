@@ -1094,7 +1094,6 @@ void transmit_pixel(uint3 id, bool lone) {
     const bool air_bubble = kMeetsGlass && klass == kClassGlass && ior < kRtAirMost && rt_eye_under();
     // Ice: its own absorption by the units of its way, its bubbles' light over it (rt_ice.hlsli).
     const bool ice = kMeetsGlass && klass == kClassGlass && ice_by_index(ior);
-    g_thick_whole = ice;  // the ice that stands in it shows its own cracks
     // A gem (crystal, or glass with a body in its row; not water's index, not ice's, not air) and an open one: a sheet,
     // its row's thickness under kThinGlass (rt_census.rs OPEN_GEM: a single-walled mesh, Space Junk's octagonal tube,
     // no closed solid to walk). Each wall it crosses is one traverse of the stone (wall_way), so its colour and its own
@@ -1661,7 +1660,13 @@ void transmit_pixel(uint3 id, bool lone) {
                 seen = last.l.added + last.l.tint * last.l.shown;
             }
 #else
+            // A thing that stands in ice (its far wall, a frozen flame) is lit through the ice: the sun wanders in it, so the shade on its
+            // skin comes down soft and never black. By a ray of its own the uneven wall cut every shadow's edge ragged.
+            if (ice && phase != kStepLast) {
+                s_rt_sun_seen = float4(lerp(kIceShade.xxx, float3(1.0f, 1.0f, 1.0f), sun_v), 1.0f);
+            }
             seen = transmit_shade(last, float3(0.0f, 0.0f, 0.0f), false, seed);
+            s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 0.0f);
 #endif
         }
         if (way_kind == kWayWater) {

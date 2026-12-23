@@ -872,7 +872,7 @@ void rt_paint_ice(RtMaterial m, RtFace face, float2 uv, float4 steps, float3 vie
 bool rt_is_ice_skin(uint at) {
     return ice_by_index(rt_clear_ior(at));
 }
-float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, inout RtPaint p) {
+float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, float thick, inout RtPaint p, out float within) {
     IcePlace i;
     i.place = face.own;
     i.normal = rt_own_way(face, face.ns);
@@ -886,6 +886,12 @@ float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, inout
     const IceSkin s = ice_skin(k, i);
     p.ns = thick_faced(rt_way_of_own(face, s.normal), view, face.ns);
     p.rough = rt_rough_with(s.rough, s.lost);
+    within = 0.0f;
+    if (!clean) {
+        const IceWithin w = ice_within(k, i, thick);
+        p.colour = w.colour;
+        within = w.cover;
+    }
     return s.frost;
 }
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).

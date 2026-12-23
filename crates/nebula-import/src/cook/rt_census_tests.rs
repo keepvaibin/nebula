@@ -533,7 +533,7 @@ fn every_crystal_is_one_gemstone() {
 }
 
 /// 10. Ice is one body (ICE_BODIES by materials.tsv, ICE_SKINS and ICE_BLOCKS looked through): no row makes a solid one clear or
-/// hides it, each slab's face is clear, and its cracks are painted in it.
+/// hides it, each slab's face is clear, and the cracks the game draws in it are left out.
 #[test]
 fn every_ice_is_one_body() {
     let (families, _) = census();
@@ -586,12 +586,9 @@ fn every_ice_is_one_body() {
             faults.push(format!("stone {model} {material}: not a stone's own grey, or a program or a clear thing's cells"));
         }
     }
-    for (model, material) in in_family(&families, &ICE_CRACKS) {
-        let row = review.merged(model, material);
-        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.traced_hidden != Some(true) && !r.traced_raster) {
-            faults.push(format!("ice crack {model} {material}: not painted over the ice"));
-        }
-    }
+    let cracks = in_family(&families, &ICE_CRACKS);
+    assert_eq!(cracks.len(), 9, "each sheet of drawn cracks a material of the game");
+    faults.extend(hidden(review, &cracks, "ice's drawn cracks"));
     for (model, names) in census().1.iter().filter(|(m, _)| m.starts_with("iceringiceplanet")) {
         for name in names {
             if review.merged(model, name).is_some_and(|r| r.traced_raster) {
