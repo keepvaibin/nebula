@@ -85,6 +85,10 @@ pub const CLEAR_BODY: f32 = 0.10;
 /// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
 /// through it. Its body stays in CLEAR_BODY_RANGE.
 pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
+/// The cages among them, what they hold plainly seen: a light cyan. At 0.6 of their hue Freezeflame's stood on the lake dark
+/// as bottles (12-22), where the game draws them clear.
+pub const SEEN_CAGE: Recipe = Recipe { tint_keep: Some(0.22), ..TINTED_CAGE };
+pub const SEEN_CAGES: [(&str, &str); 1] = [("crystalcage*", "IndTex*")];
 /// So is the crystal box an item stands in: bright green in the game, a faint grey-blue diamond at CLEAR_CRYSTAL.
 /// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
 pub const TINTED_CAGES: [(&str, &str); 6] = [("crystalcage*", "IndTex*"), ("crystalbox*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
