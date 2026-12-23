@@ -609,7 +609,7 @@ signature	only	substance	set	state	reason	seen on
 2c2c9219ae5dcac0		cotton		verified		astrodomebedroom/BedStarMat_v
 2c2c9219ae5dcac0	astrodomebedroom/BedStarMat_v	cotton		verified	C-05: one side is painted darker than the four stops a gain may lift
 2c37187867f1e091		rock		verified		spidermapblock/RockMat_v
-2c3d00f9d90b7ec5		rock		verified		kooparock/Rock_v +28
+2c3d00f9d90b7ec5		rock	tint=0.19,0.23,0.3	verified	the boulders are dark charcoal in the game: its doubled paint stands against its own dim lamp, which the traced light is not	kooparock/Rock_v +28
 2c45971d66c12cee		brick		verified		minihellprominencegalaxy/brck_m_v
 2c4db6660d5e390d		brick		verified		teresamansionplanetb/Slope_v
 2c5488bef236101a		brick		verified	its art is rough stone or brick, not glazed tile	lavahomeplanet/StoneTiles_v +2
@@ -3490,7 +3490,7 @@ ec7cfb84370b273c	mariofreezeice/Break_IndTex(7)	ice	through=0.6,0.85,0.95	verifi
 ec7cfb84370b273c	mariofreezeice/Break_IndTex(8)	ice	through=0.6,0.85,0.95	verified	the ice about the player: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
 ec7cfb84370b273c	mariofreezeice/IndTex	ice	through=0.6,0.85,0.95	verified	the ice about the player: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
 ec7cfb84370b273c	reversekingdomplanetindirect/FallBackFaceMat_v	water		verified	one plain colour on many models; on this one it is water
-ec7cfb84370b273c	rock/IndTex_v	lacquer	albedo=0.16,0.02,0.02	verified	the rolling rock's red weak spot, drawn opaque: the copy of the frame it tinted red is out, a red gloss stands for it
+ec7cfb84370b273c	rock/IndTex_v	gem	through=0.9,0.03,0.03 albedo=0.7,0.02,0.02 emission=70	verified	the rolling rock's ruby: clear red glass with a light of its own, bright red in its hole as the game draws it; the copy of the frame it tinted is out
 ec7cfb84370b273c	shimmerboard/ShimmerMat_v	not-drawn		verified	one plain colour on many models; on this one it is not drawn
 ec7cfb84370b273c	stardustrollingstepa/Juhi_v	wood	albedo=0.12,0.07,0.04	verified	bark seen through a bent copy of the frame; one plain colour on many models; on this one it is wood
 ec7cfb84370b273c	starduststartplanet/CryB_v	paint-matte	albedo=0.03,0.03,0.035	verified	the dark bed under a crystal floor; the dark bed under a crystal floor; one plain colour on many models; on this one it is paint matte
