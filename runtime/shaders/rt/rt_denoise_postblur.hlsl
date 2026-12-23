@@ -8,6 +8,7 @@
 // composite takes (rt_apply.hlsl, rt_reflect_out.hlsl); the next frame's rays read DiffuseOut where they meet what the screen showed.
 // Pass constants: g_pass.w bit 0 the frame before's two are there.
 #include "rt_denoise_common.hlsli"
+#include "rt_denoise_tile.hlsli"
 
 Texture2D<float4> g_diffuse : register(t9);    // rgb, a the frames
 Texture2D<float4> g_specular : register(t10);
@@ -87,19 +88,20 @@ float3 settled(float3 own, float3 near[9], float3 shown, float keep) {
 }
 
 // A pixel of a surface.
-void settle_pixel(uint2 id, int2 size) {
+void settle_pixel(uint2 id, int middle, int2 size) {
     const int2 pixel = int2(id);
     const int3 here = int3(pixel, 0);
-    const float4 guide = g_guide.Load(here), diffuse = g_diffuse.Load(here), specular = g_specular.Load(here);
+    const float4 guide = g_guide.Load(here), diffuse = rt_whole4(s_diffuse[middle]), specular = rt_whole4(s_specular[middle]);
+    const float3 normal = rt_unpack_normal(guide.a);
     const float hit = g_specular_hit.Load(here).a;
     float3 near_d[9], near_s[9], others_d = float3(0.0f, 0.0f, 0.0f), others_s = others_d;
     bool there[9];
     float others = 0.0f;
     [unroll] for (int k = 0; k < 9; ++k) {
-        const int2 at = pixel + int2(k % 3 - 1, k / 3 - 1);
-        const bool own = k == 4 || any(at < 0) || any(at >= size) || !rt_same_surface_now(guide, g_guide.Load(int3(at, 0)));
-        near_d[k] = own ? diffuse.rgb : g_diffuse.Load(int3(at, 0)).rgb;
-        near_s[k] = own ? specular.rgb : g_specular.Load(int3(at, 0)).rgb;
+        const int at = middle + (k / 3 - 1) * kTileSide + k % 3 - 1;
+        const bool own = k == 4 || !tile_same(middle, normal, at);
+        near_d[k] = own ? diffuse.rgb : rt_whole4(s_diffuse[at]).rgb;
+        near_s[k] = own ? specular.rgb : rt_whole4(s_specular[at]).rgb;
         there[k] = !own;
         if (!own) {
             others_d += near_d[k];
@@ -123,7 +125,7 @@ void settle_pixel(uint2 id, int2 size) {
         const float4 motion = g_motion.Load(here), move = g_move.Load(here);
         if (motion.z > 0.0f) {
             const float2 stood = float2(pixel) + 0.5f + motion.xy, seen = float2(pixel) + 0.5f + move.xy;
-            const float3 carried = rt_normal_before(rt_unpack_normal(guide.a));
+            const float3 carried = rt_normal_before(normal);
             const bool moves = rt_surface_moves(pixel, guide.r, motion);
             const float most = 1.0f - 1.0f / rt_lasts(kSteadyFrames, rt_history_scale());
             float3 then;
@@ -144,12 +146,15 @@ void settle_pixel(uint2 id, int2 size) {
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_diffuse_out.GetDimensions(width, height);
+    tile_read(group.xy, flat, int2(width, height), g_guide, g_diffuse, g_specular);
+    GroupMemoryBarrierWithGroupSync();
     if (id.x < width && id.y < height) {
-        if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
-            settle_pixel(id.xy, int2(width, height));
+        const int middle = tile_at(local.xy);
+        if (s_facing[middle] != 0u) {
+            settle_pixel(id.xy, middle, int2(width, height));
         } else {
             g_diffuse_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             g_specular_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);

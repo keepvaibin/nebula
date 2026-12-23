@@ -156,7 +156,8 @@ void gather_pixel(uint2 id, int2 size) {
     float2 move = motion.xy;
     const float rate = rt_history_scale();
     float most = rt_lasts(kRtSlowFrames, rate);
-    if (motion.z > 0.0f) {
+    // (A lobe that is not traced shows bounce light: that is the surface's own and goes with it.)
+    [branch] if (motion.z > 0.0f && (traced || !mirrors)) {
         const float share = rr_mirror_share(smooth_as);
         const float3 look = normalize(place);
         const float3 smooth_ = rt_unoct(g_normals.Load(here).rg);
@@ -192,7 +193,7 @@ void gather_pixel(uint2 id, int2 size) {
         const float hides = rt_lobe_hides(smooth_as, guide.r, rt_image_distance(hit, bulge), abs(g_ray.x));
         most = rt_frames_drifting(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(move, whole), hides, rt_lasts(4.0f, rate));
         most = lerp(most, min(most, kRtFreshFrames), other);
-    } else {
+    } else if (motion.z <= 0.0f) {
         most = 0.0f;
     }
     g_move[id] = rt_finite(float4(clamp(move, -30000.0f, 30000.0f), rough, most));
