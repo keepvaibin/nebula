@@ -5597,11 +5597,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye), std::max(strength, 0.0f)});
                 } else if (lamp_strength < 0.0f && !second && pane_rows != nullptr) {
-                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most. The
-                    // whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
+                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most
+                    // with the others' light on them (rt_keep_panes). The whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
                     // its light a second time, nor a far window's that has no lamp now.
                     words[14] |= 1u << 24u;
-                    std::vector<core::RtWalk::GlowCandidate> panes;
+                    std::vector<core::RtLamp> panes;
                     panes.reserve(mesh.panes.size());
                     for (std::size_t n = 0; n < mesh.panes.size(); ++n) {
                         core::RtLamp lamp;
@@ -5609,11 +5609,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(n));
                             std::copy_n(colour, 3u, lamp.colour);
                             lamp.slot = item.block;
-                            panes.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
+                            panes.push_back(lamp);
                         }
                     }
-                    core::rt_keep_strongest(panes, core::kRtPaneLampsMost, [](const core::RtWalk::GlowCandidate& c) { return c.score; });
-                    rt_->frame_glow_candidates.insert(rt_->frame_glow_candidates.end(), panes.begin(), panes.end());
+                    core::rt_keep_panes(panes, core::kRtPaneLampsMost, in.world_from_eye);
+                    for (const core::RtLamp& pane : panes) {
+                        rt_->frame_glow_candidates.push_back({pane, kRtGlowNoItem, core::rt_lamp_score(pane, in.world_from_eye)});
+                    }
                     ++rt_->frame_glow_chains;
                 } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
                     // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)
