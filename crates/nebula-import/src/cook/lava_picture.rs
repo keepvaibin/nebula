@@ -145,6 +145,12 @@ fn blurred(v: &[f64], [w, h]: [usize; 2]) -> Vec<f64> {
     pass(&pass(v, 1, 0), 0, 1)
 }
 
+/// A melt that is washed out: King Kaliente's sea is drawn pale under a second model that lays its orange over it, and that
+/// one is not traced. It keeps its red and takes the orange its glow row names (rt_glow.tsv otakingmagma).
+fn melt(drawn: V3) -> V3 {
+    if drawn[1].min(drawn[2]) > 0.5 * drawn[0] { [drawn[0], drawn[0] * 0.4, drawn[0] * 0.1] } else { drawn }
+}
+
 /// The colour the game draws a lava in, linear, the mean over its area.
 fn drawn_mean(art: &Art, material: usize) -> V3 {
     let (points, _) = art.points(material, 4096);
@@ -160,7 +166,7 @@ fn drawn_mean(art: &Art, material: usize) -> V3 {
 pub fn of(laid: &Laid, material: usize, split: &Split, base: Option<u8>) -> LavaPicture {
     let m = &laid.ir.materials[material];
     let Some((own, wrap)) = base.and_then(|b| laid.picture(m, b)).filter(|(p, _)| p.varies() && p.width >= LEAST && p.height >= LEAST) else { return plain(FAR) };
-    let drawn = drawn_mean(&Art { laid, m, split }, material);
+    let drawn = melt(drawn_mean(&Art { laid, m, split }, material));
     let size = [own.width, own.height].map(|n| (n * FINER).min(MOST).next_multiple_of(4));
     let mut light = Vec::with_capacity(size[0] * size[1]);
     for y in 0..size[1] {
@@ -240,6 +246,11 @@ mod tests {
         }
         assert!(!right(&of_colours(size, &colours, DRAWN.map(|v| v * 0.7)).unwrap(), DRAWN), "a lava a third darker passes");
         assert!(right(&plain(DRAWN).texels, DRAWN));
+        // The game's own colours: King Kaliente's sea turns orange; Bowser's lava, the sun's purple half and a red pool stay.
+        assert_eq!(melt([0.869, 0.722, 0.625]), [0.869, 0.869 * 0.4, 0.869 * 0.1]);
+        for own in [[0.673, 0.427, 0.070], [0.307, 0.094, 0.189], DRAWN] {
+            assert_eq!(melt(own), own);
+        }
         assert!(of_colours([4, 4], &[[1.0, 0.5, 0.0]; 16], DRAWN).is_none());
     }
 
