@@ -5175,6 +5175,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     words[18] = kRtRecordFlag | rt_->frame_records.add(*record);  // its place, set after the items
                     words[11] = core::rt_look_of_record(words[11], *record);
+                    words[12] = core::rt_gem_colour(words[11], words[12], words[15], *record);
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
