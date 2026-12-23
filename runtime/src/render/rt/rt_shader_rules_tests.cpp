@@ -691,6 +691,9 @@ bool transmit_tells_its_pixels_apart_first() {
     ok &= expect(holds(pixel, "#if RT_TRANSMIT_PIXELS == 3\n    const uint klass = kClassGlass;"),
                  "the glass build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
     ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
+    ok &= expect(text.find("fall_place(rt_wave_world") == text.rfind("fall_place(rt_wave_world") &&
+                     holds(pixel, "[branch] if (foam) {") && holds(pixel, "sea's\n            fp = fall_place(rt_wave_world(s.at));"),
+                 "the stage's falls are gone through for a fall's pixels alone");
     const std::string main_ = body(text, "void main(uint3 thread : SV_DispatchThreadID)");
     const std::size_t told = main_.find("const bool mine = transmit_take(id, width, height);");
     const std::size_t loop = main_.find("[loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {");
