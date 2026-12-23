@@ -154,6 +154,17 @@ void the_stage_light() {
     RtStageRecord space = moon;
     space.lighting = 0.0f;
     expect(near(luma(rt_stage_light(&space, plain, black).sky), kRtOpenShare), "a black sky in the open is raised to the one least share");
+    // The far side of a planet, which the game lights as it does the near one: no darker than that, and never as bright as a day. A
+    // place the game keeps dim keeps the least; a sky that lights by itself, and a room, take nothing of it.
+    const float lit[3] = {0.27f, 0.30f, 0.36f}, dim_place[3] = {0.05f, 0.05f, 0.06f}, glaring[3] = {0.9f, 0.9f, 0.9f}, bright_sky[3] = {0.3f, 0.35f, 0.5f};
+    const auto sky_at = [&](const float* dome, const float* place) { return luma(rt_stage_light(&space, plain, dome, place).sky); };
+    expect(near(sky_at(black, lit), luma(lit)) && sky_at(black, lit) > 1.3f * kRtOpenShare, "a place the game lights is lit under a black sky");
+    expect(near(sky_at(black, dim_place), kRtOpenShare) && std::fabs(sky_at(black, glaring) - kRtPlaceMost) < 0.003f, "between the least and the most");
+    expect(sky_at(bright_sky, glaring) == sky_at(bright_sky, nullptr), "a sky that lights by itself stays as drawn");
+    RtStageRecord indoors = space;
+    indoors.room = true;
+    indoors.lighting = 10.0f;
+    expect(luma(rt_stage_light(&indoors, plain, black, lit).sky) == luma(rt_stage_light(&indoors, plain, black).sky), "a room has its own air");
     const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);
     expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
     const RtStageLight less = rt_stage_light(&moon, [] { RtStage r; r.sky_gain = 0.55f; return r; }(), black);

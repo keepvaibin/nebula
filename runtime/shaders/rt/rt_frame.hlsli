@@ -6,6 +6,7 @@
 #define NEBULA_RT_FRAME_HLSLI
 
 #include "rt_safe.hlsli"
+#include "rt_body_light.hlsli"
 
 cbuffer FrameConstants : register(b0) {
     float4 g_ray;       // rt_eye_ray
@@ -100,12 +101,16 @@ float3 rt_lin(float3 c) {
 
 // The way toward the sun that lights a surface turned to `n`. One sun: its way, for every surface. A stage between two
 // suns that stand across from each other (bit 23: Melty Molten's lava, over it and under it, each wide enough to fill its
-// half of the sky; pbr::StageLight::Sun::both_ways): the one of the two on the surface's own side, the other being behind
-// it. Both ways are the stage's, fixed in the world; a face turning past their horizon takes none of either, so the
-// light has no edge there. The air and the rays with no surface take g_sun.xyz itself.
+// half of the sky; pbr::StageLight::Sun::both_ways): by both, each by the part of it over the surface's own horizon. A body
+// that wide lights a surface from the way whose cosine is the share it gives it (rt_body_light.hlsli rt_body_way), so a wall
+// between the two takes light of either. Both ways are the stage's, fixed in the world. The air takes g_sun.xyz itself.
 static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
 float3 rt_sun_about(float3 n) {
-    return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
+    return rt_body_way(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n);
+}
+// Its shadow ray's way there where its body is wide (rt_body_wide(g_sun.w)): to the parts of it that light the surface.
+float3 rt_sun_ray_about(float3 n, float2 u) {
+    return rt_body_ray(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n, u);
 }
 
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting

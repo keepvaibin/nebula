@@ -1235,7 +1235,8 @@ float3 rt_hit_sun_by(RtHit h, bool disc, float2 u, bool solid) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
-    const float3 toward = disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
+    // A wide body's ray always goes to one of its parts: by its middle a wall under it is lit or dark whole.
+    const float3 toward = rt_body_wide(g_sun.w) ? rt_sun_ray_about(h.ns, u) : disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
     float3 from;
     uint self;
     rt_hit_sun_way(h, from, self);
@@ -1758,6 +1759,19 @@ float4 rt_sun_on_screen(Texture2D<float4> guide, Texture2D<float4> sun_v, RtHit 
     return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+#if defined(NEBULA_RT_SHARC)
+// Whether a hit takes the sun and the lamps from its cell of the light cache (rt_sharc_direct): a still surface that lets no light through. A thing that
+// moves carries its own shade along, and a leaf's far side is lit by a sun its cell knows nothing of. True: `d` is all of it, and no ray is cast for it.
+bool rt_hit_direct_known(RtHit h, out float3 d) {
+    d = float3(0.0f, 0.0f, 0.0f);
+    if (h.through > 0.0f || (h.item_flags & kItemDynamic) != 0u || h.glows || !rt_sharc_direct(d)) {
+        return false;
+    }
+    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);  // (it is within `d`)
+    return true;
+}
+#endif
+
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
     const bool lighting = (options & kRtShadeLighting) != 0u;
@@ -1774,7 +1788,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = s_rt_sun_seen.rgb;
             [branch] if (!(s_rt_sun_seen.a > 0.0f)) {
-                v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+                v = rt_hit_sun_by(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
             }
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
