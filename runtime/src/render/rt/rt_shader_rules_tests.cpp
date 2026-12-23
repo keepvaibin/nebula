@@ -324,13 +324,9 @@ bool a_traced_glow_is_light() {
         const std::string host = shader((std::string("../../src/render/") + file).c_str());
         ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "bloom::light_glow(in.traced, normal, ") && holds(host, "* bloom::glow_share(in.traced, normal)"),
                      "each renderer hands the glow its way");
-        ok &= expect(holds(host, "c.sigma[1] = bloom::halo_light(light, normal);"), "and the game's own halo objects theirs");
         // The scene the glow is added to is a picture of its own: left in keep_, the next frame's trade freed it while the card read it.
         ok &= expect(holds(host, ", in, lit_, ") && holds(host, "additive ? lit_"), "the lit scene is no picture the trade frees");
     }
-    ok &= expect(bloom::halo_light(0.0f, true) == 0.0f && bloom::halo_light(1.0f, false) == 0.0f && std::abs(bloom::halo_light(1.0f, true) * bloom::kGlare - bloom::kHalo) < 1e-6f &&
-                     holds(text, "c_sigma.y != 0.0f ? c_sigma.y / max(most, 1.0f)"),
-                 "a halo the game draws from an object of its own shows in a traced frame, never past the stage's white");
     // Beside a lamp of four whites, at its very edge (half of its glow), black stays under 8 of 255; beside the sun it is a veil one sees.
     // The game's sum, a clamped copy laid on the picture at its own weights, stands at more than ten times that.
     const auto code = [](float light) { return galaxy::pbr::pbr_encode_sdr(galaxy::pbr::pbr_display(galaxy::pbr::float3(light, light, light), 1.0f)).x * 255.0f; };

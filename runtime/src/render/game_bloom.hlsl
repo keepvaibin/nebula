@@ -10,8 +10,6 @@
 // colour goes back through the display's curve to the light it shows, and gives what it has past the stage's white, its
 // hue kept, whatever the game's threshold; the composite adds a share of that light to the kept scene's light and shows
 // the sum by the curve. So a lamp glows a little and the sun a lot, and a dark thing beside either stays dark.
-// With c_sigma.y over 0 (bloom::halo_light) the source is the game's own halo objects alone: each gives its light, never past
-// the stage's white, times c_sigma.y.
 // BoxCS: a box of c_params.x texels along axis c_size.w (the game's 4 x 4 pixel workspace texel at the internal
 // resolution); with c_params.y >= 0 the selection after it: the colour where its intensity or channel
 // c_params.z (red, green or blue) reaches the boundary c_params.y (bloom::selection_boundary), else black.
@@ -82,7 +80,7 @@ float3 texel_of(float3 c) {
     [branch] if (c_sigma.x != 0.0f) {
         const float3 light = bloom_light(c, c_sigma.x == 2.0f);
         const float most = max(light.r, max(light.g, light.b));
-        taken = light * (c_sigma.y != 0.0f ? c_sigma.y / max(most, 1.0f) : max(most - 1.0f, 0.0f) / max(most, 1e-6f));
+        taken = light * (max(most - 1.0f, 0.0f) / max(most, 1e-6f));
     } else {
         taken = c_params.x != 0.0f ? clamp(c, 0.0f, c_params.x) : saturate(c);
     }

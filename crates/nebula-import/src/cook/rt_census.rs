@@ -122,7 +122,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
     ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
@@ -135,7 +135,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("starduststartplanet", "CryA_v"),
     ("assemblyblockplanet", "CryA_v"),
     ("assemblyblockparts?", "crystal_v"),
-    ("assemblyblockpartstimera", "crystal_v"),
     ("tshapeplanet", "crystal_v"),
     ("crystalswitch", "lambert2"),
     ("crystalswitch", "lambert3"),
@@ -312,16 +311,14 @@ pub const HOLLOW_GLASS_THICKNESS: f32 = 0.0;
 /// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's balls a sapphire-cyan edge 0.30 (the owner, m12
 /// audit 12-10: at 0.18 they read as nothing against dark space), Good Egg's capsule crystal clear 0.10, the rest 0.15.
 pub const SPHERE: Recipe = HOLLOW_GLASS;
-pub const SPHERE_TINTS: [(&str, &str, f32); 6] = [
-    ("tamakoro", "Empty", 0.15),
+pub const SPHERE_TINTS: [(&str, &str, f32); 5] = [
     ("bluestarcupsuleplanet", "FaceMat_v", 0.30),
     ("ufobluestarcupsule", "FaceMat", 0.30),
     ("reversegravitytowerplanet", "IceMat_v", 0.10),
     ("reversegravitytowerplanetlow", "IceMat_v", 0.10),
     ("astrodomeentrancemachine", "mekadome1_v", 0.15),
 ];
-pub const SPHERES: [(&str, &str); 6] = [
-    ("tamakoro", "Empty"),
+pub const SPHERES: [(&str, &str); 5] = [
     ("bluestarcupsuleplanet", "FaceMat_v"),
     ("ufobluestarcupsule", "FaceMat"),
     ("reversegravitytowerplanet", "IceMat_v"),
@@ -974,7 +971,8 @@ pub const SOFT_BEINGS: [(&str, &str); 10] = [
 ];
 /// The census's character family's pairs that are metal (patterns as the families'), and why (the census names a family
 /// by its model's look: a planet's spikes or an airship's iron can fall in it).
-pub const CHARACTER_METALS: [(&str, &str, &str); 8] = [
+pub const CHARACTER_METALS: [(&str, &str, &str); 9] = [
+    ("tamakoro", "FaceMat_v", "the star ball's glass has a gold coat"),
     ("teresamansionplaneta", "Toge_v", "Boo's Boneyard planet's spikes: bare metal (RTQA-023, Tier A), not a character"),
     ("begomanspike*", "BegomanSpike*", "the spiked Topman's metal top, rim and spikes (AAA 12-10)"),
     ("wanwanrolling*", "WanwanRollingBody*", "the Chain Chomp's iron ball (AAA 12-10)"),

@@ -32,13 +32,6 @@ inline constexpr float kHalo = 0.6f;
 [[nodiscard]] constexpr float glow_share(bool traced, bool normal) noexcept {
     return !traced ? 1.0f : normal ? kHalo : kGlare;
 }
-// The bloom the game draws from objects of its own (its BloomModels: the cyan about the last fight's glass blocks), each a lamp's halo in
-// its own colour and never past the stage's white: by kGlare no traced picture had one. kHalo of its light, a fraction of the game's
-// (which sums six and twelve times its blurs), over what kGlare takes again.
-inline constexpr float kHalo = 1.2f;
-[[nodiscard]] constexpr float halo_light(float light, bool objects) noexcept {
-    return light != 0.0f && objects ? kHalo / kGlare : 0.0f;
-}
 
 // BloomEffect's rings (sL1RadAndOfs, sL2RadAndOfs: radii in frame heights, taps per ring) and BloomEffectSimple's one
 // (ImageEffectLocalUtil::blurTexture: 8 taps, radius 0.009).

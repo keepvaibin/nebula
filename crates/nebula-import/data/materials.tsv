@@ -64,7 +64,7 @@ signature	only	substance	set	state	reason	seen on
 03082689cd2f07ce		sky		verified		summersky/SkyMat_v
 0308e509dc170d96		sky		verified		cometnearorbitsky/ACometHalo_v
 030aeb7b8d4018cc		panel	emission=45	verified		questionboxmovestepa/tv00_v
-030e2a7862d3c3e1		steel		verified		heavensdoorinsideplanet/neji_v
+030e2a7862d3c3e1		steel	rough=0.3 f0=0.11,0.115,0.09	verified	row 627: the room's bolts are dark iron in the game; as bright steel they mirrored the red lamp	heavensdoorinsideplanet/neji_v
 030e7b0a95c5f1bd		tile		verified		bathtubplanet/CheckMat_v +2
 031e7f641dd60863		leaf		verified		minioceanphantomcavegalaxy/YashiLeaf_v +1
 031e7f641dd60863	minioceanphantomcavegalaxy/YashiLeaf_v	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -85,7 +85,7 @@ signature	only	substance	set	state	reason	seen on
 03e7765da88b01f9		painted-metal		verified		doughnutplanetlow/whitepla_lod_v
 03eba9c8d1f67f8f		wood		verified		cocoonstepa/TeresaMansionGatePlanet0412:lambert20_v +1
 03f43f09151b6ca2		painted-metal		verified		koopabattlemapplanetvs2/MetalSideMat_v
-03f8c98d75576300		rock	albedo=0.022,0.033,0.005 rough=0.28 art=warp:1.5 relief=warp:10	verified	C-11: Melty Molten's rock is polished by the heat in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief, under a smooth skin that mirrors the lava and the sky	lavadomedplanet/Floor2Mat_v +4
+03f8c98d75576300		rock	albedo=0.022,0.033,0.005 rough=0.28 wet=mask coat=0.22 coat_rough=0.12 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavadomedplanet/Floor2Mat_v +4
 040051cd3824aeab		wood		verified		darknessroomdoora/lambert4_v +21
 0423615f2df4d314		skin		verified		beemario/EyeLid_v
 04261f49d18a0072		glass-pane		verified		phantomshipa/shipwindow_v +2
@@ -454,7 +454,7 @@ signature	only	substance	set	state	reason	seen on
 2049f4812d4c9629		paper	through=0,0,0	verified		astroroomlibrary/Book_v
 2060c0ef15269b9e		lacquer		verified	drawn opaque over what it covers: a clear coat, no glass	penguingoodsswimcap/lambert13_v
 20618da4e560f4a0		brick		verified		twinfalllakeplanetlow/lambert2_v
-2067551c108c78b9		gem	through=0.15,0.9,1	verified		crystalcagem/IndTex(2)
+2067551c108c78b9		gem	through=0.15,0.95,0.9	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex(2)
 207c659842f8aee6		not-drawn		verified		breakablefixation/gaeasu_v
 209fc8dc0216adf1		grass	through=0,0,0	verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	dinopackunbattlelv2planetlow/FurGreen_v +1
 20c950426d1ad907		wood		verified		phantomshipa/wood_komono_parts_mat_v +2
@@ -500,7 +500,7 @@ signature	only	substance	set	state	reason	seen on
 23efa92e24ec0c3d		painted-metal		verified		minicannonfleetgalaxy/FrameMat_v
 23fd068990c35592		paint-matte		verified		rockentranceplanet/___e___A__5_
 240b7263068d21fa		sand		verified		underseatunnelplanet/MSand1_v +1
-2413bb1a8e4aa6a6		gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
+2413bb1a8e4aa6a6		gem	through=0.15,0.95,0.9	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
 24237434e44736ff		ember	emission=620	verified		firebullet/FireBullet_Mat
 24285ff46f1f4c40		painted-metal	coat=0	verified	a flat unlit plate: its yellow, its orange rim and its brown lines are the paint on its corners	koopavs2partssquaremoveclipa/iron_v +4
 242c7ad2d75be4ab		felt		verified		teresamansionplanetb/Carpet_v
@@ -846,7 +846,7 @@ signature	only	substance	set	state	reason	seen on
 3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.000,0.178,0.527	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
 3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.000,0.262,0.000	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
 3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.028,0.002,0.198	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
-3ca2e43f53291311		sand	albedo=0.67,0.31,0.022 art=warp:0.5	verified	the star-shaped planet of sand: orange grains, each its own light and dark from the map that bends its sparkle (CutStoneB), in the orange the game draws; the sparkle itself is a reflection and is not copied as gloss	stareggroadplanet/blinn1_v
+3ca2e43f53291311		sand	albedo=0.85,0.285,0.002 art=warp:0.5	verified	the star-shaped planet of sand: orange grains, each its own light and dark from the map that bends its sparkle (CutStoneB), in the orange the game draws; the sparkle itself is a reflection and is not copied as gloss; at 0.67,0.31,0.022 it stood dull mustard beside the game's glowing orange	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
 3ccc09120e126f1c		rock		verified		phantomdecoratepartshole/lambert3_v
@@ -893,6 +893,8 @@ signature	only	substance	set	state	reason	seen on
 3fd931efb45dc0e2		rock		verified		lavahomeplanet/InRock01_v
 3fdc118161d29e3a		paint-matte		verified		springwaterturtle/___e___A__4_
 3feb259b5f577483		steel		verified		choconveyorplanetblow/iron_v +2
+3feb259b5f577483	sweetsdecoratepartsforklow/Tetu_v	steel	f0=0.16,0.16,0.165	verified	the giant fork and spoon on Toy Time's plate are dark steel in the game: as bright steel they mirrored the white plate and were white	sweetsdecoratepartsforklow/Tetu_v
+3feb259b5f577483	sweetsdecoratepartsspoonlow/Tetu_v	steel	f0=0.16,0.16,0.165	verified	the giant fork and spoon on Toy Time's plate are dark steel in the game: as bright steel they mirrored the white plate and were white	sweetsdecoratepartsspoonlow/Tetu_v
 4003828fb6ff4f62		sky		verified		aurorasky/auroraBMat_v
 40044ee5b1a05347		felt		verified		astrodomebedroom/Carpet04Mat_v
 402a8954b9940418		brick		verified		minioceanfloaterlandgalaxy/rotateA_v
@@ -913,7 +915,7 @@ signature	only	substance	set	state	reason	seen on
 4151f53d4f6cd4aa		painted-metal		verified		minicannonfleetgalaxy/RocketExteriorMat_v
 415367b4ebbf9847		skin-smooth		verified		shellfish/ShellFishTongue_m_v
 41545a07503f51f3		chitin		verified		unizoland/FurUnizo_Mat
-418d438566a91b8e		painted-metal		verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours	astrobasecenterb/PinkMetalMat_v +2
+418d438566a91b8e		painted-metal	coat=0 rough=0.6	verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours; the great ceiling is a quiet mauve in the game: under a clear coat it mirrored the lit pool as hard blue-white squares	astrobasecenterb/PinkMetalMat_v +2
 418d438566a91b8e	astrodomeentrancemachine/mekadome1_v	steel		verified	the engine room's dome is pale steel, not glass
 41c98e80a34d9e14		gem		verified		astrodomeentrancebedroom/jewelry1_v +5
 41e4f2fee3d4e3b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/TeppanLow_v
@@ -1072,6 +1074,7 @@ signature	only	substance	set	state	reason	seen on
 4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icemountainplanet/marb02L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	rock	tint=0.55,0.32,0.2 art=warp	verified	the cave's three brown stone posts, cracked: brown where their painted highlight is dark, facing the viewer, as the game shows them; without it pale green-grey
+4bb5e2601da1965c	icewaterupdownplanet/Hyouga03_v	rock	tint=0.42,0.35,0.44 art=warp	verified	the cave's two dark violet-grey stone posts beside the brown ones, the stone of the gate house: as frosted ice they were bright lilac	icewaterupdownplanet/Hyouga03_v
 4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock	tint=0.6,0.46,0.36 art=warp	verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice; the cave in Freezeflame is grey stone in the game, its corner colours alone cooked it blue
 4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 tint=0.8,0.87,1 art=warp	verified	the game shows blue-grey mottled stone with joints; a polished pale wall, drawn opaque: marble under a satin coat, no clear ice; turned about its mean (warp:-2) it went past white and lost its joints
 4bb5e2601da1965c	yoshiheadplanet/Rock_v	rock	art=warp	verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -1127,7 +1130,7 @@ signature	only	substance	set	state	reason	seen on
 4fc8efb298269026		painted-metal		verified		cannonfortressrotatebreakstepb/akacylinder_v
 4fca7e9d234226ba		wood		verified		sandupdowntowerbreakablewallbreak/WhiteWoodMat_v +38
 4fd121123fd13dcc		painted-metal		verified		spaceshipstep/step_orange_v +1
-4fd7cea11b130d45		lava-crust	albedo=0.029,0.02,0.003 emission=75 rough=0.32 art=warp:3 relief=warp:8	verified	C-11: Melty Molten's rock is polished by the heat in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief, under a smooth skin that mirrors the lava and the sky	lavastepa/MeltMat +2
+4fd7cea11b130d45		lava-crust	albedo=0.029,0.02,0.003 emission=75 rough=0.32 wet=mask coat=0.22 coat_rough=0.12 art=warp:3 relief=warp:8	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavastepa/MeltMat +2
 50107a5b7b0e5213		fruit-flesh		verified		kabokuri/KabokuriHeadInner_v
 501be6e0d61b675b		skin		verified		beemario/Face_v +3
 501ea563b80ddfee		painted-metal		verified		breakabletrash/pipe1_v +6
@@ -1639,6 +1642,7 @@ signature	only	substance	set	state	reason	seen on
 7060f9fdafd41e3f		glass-pane		verified		electricbazooka/WaterBazooka0_v +1
 7069815de3733e82		painted-metal		verified		waterroadcaveplanetlow/WaterRoadCaveStepA:PhantomCaveStepA_00_v +1
 7085e4f2359d01b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecagel/tethu_v
+7085e4f2359d01b8	breakablecagel/tethu_v	paint-matte	tint=0.3,0.3,0.3	verified	row 312: the large cage's iron is dark brown in the game, as its small twin's row has it; its rust picture alone read copper	breakablecagel/tethu_v
 70be31dd68f2ee34		sand		verified		homeplanetlow/lambert15_v
 70c26ce3f4b6dec1		felt		verified		mysterygravityroombridgea/carpet00_v
 70e225d81c411b48		sky		verified		cloudsky/Cloud03Mat_v
@@ -1869,8 +1873,8 @@ signature	only	substance	set	state	reason	seen on
 826881de111ea8d3		bone		verified		miniphantomgalaxy/SpaceStickMat_v
 827b9aca01bc87ea		cream		verified		minifactorygalaxy/cream01Low_v
 8286e3a72d23b56a		ice	thick=ice	verified		assemblyblockpartsiceb/IceBackFaceMat_v +3
-8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem	
-8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem	
+8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.95,0.9	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem	
+8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.95,0.9	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem	
 8286e3a72d23b56a	koopavs2partsclipareadisplaya/ClipedMat	paint-matte		verified	one plain colour on many models; on this one it is paint matte
 8286e3a72d23b56a	koopavs2partsjoinedmovestep/lambert1_v	paint-matte		verified	one plain colour on many models; on this one it is paint matte
 8286e3a72d23b56a	koopavs2partsreststepcinside/stone_v	paint-matte		verified	one plain colour on many models; on this one it is paint matte
@@ -1904,7 +1908,8 @@ signature	only	substance	set	state	reason	seen on
 83e9f6589c88eb66		wood		verified		heavenlybeachplanet/WoodYellow01_v +1
 83f84dfad79596ae		painted-metal		verified		bosscrab/LegGridRun_Mark +7
 8419a4ea1dfad51e		glass-pane		verified		capsulecage/CrystalBackFace +1
-8419a4ea1dfad51e	heavensdoorinsidecage/CrystalBackFace	glass-pane	through=1,0.62,0.08	verified	the bell about the Grand Star: the amber of the light the game adds over it
+8419a4ea1dfad51e	capsulecage/CrystalBackFace	glass-pane	through=0.1,0.5,1	verified	the crystal round the caged Luma: the clear blue the game lays over it	capsulecage/CrystalBackFace
+8419a4ea1dfad51e	heavensdoorinsidecage/CrystalBackFace	glass-pane	through=1,0.75,0.2	verified	the bell about the Grand Star: the amber of the light the game adds over it	
 841a08fc5062bdfd		rock		verified		lavahomeplanetlow/Wall04_v
 8427a90b6df5ecd8		sand		verified		trialbubbleaplanet/tsuchi1_v
 844e316d9dbb7710		brick		verified		starmanfort/Brck18S2_v +23
@@ -1947,8 +1952,8 @@ signature	only	substance	set	state	reason	seen on
 86907e80dfdd0c93		mud-wet	wet=mask thick=mud:0.19:0.35	verified	its painted gloss is where the mud is wet and the rest is dry soil	peanutmudplanet/MudMat_v
 869634ff0b8aa81e		eye		verified		metbo/EyeMat_v
 86a700bf60a8eebb		steel		verified		heavensdoorinsideplanet/metalwall_v +1
-86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	steel	rough=0.25 f0=0.36,0.42,0.40	verified	row 627: a green metal in the game; as plain steel the room was grey	heavensdoorinsideplanet/metalwall_v
-86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	steel	rough=0.25 f0=0.36,0.42,0.40	verified	row 627: a green metal in the game; as plain steel the room was grey	heavensdoorinsideplanet/wallfuti_v
+86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	steel	rough=0.12 f0=0.36,0.42,0.40	verified	row 627: a green metal in the game; as plain steel the room was grey; its mirror was blurred, the game shows it glossy	heavensdoorinsideplanet/metalwall_v
+86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	painted-metal	albedo=0.40,0.51,0.06	verified	row 627: the room's bands are glossy yellow-green paint in the game; as steel they mirrored the dark room and were not seen	heavensdoorinsideplanet/wallfuti_v
 86ab032925ca4838		snow		verified		snowman/SnowManBodyMat_v +1
 86c29b14777a6ee8		grass	through=0,0,0	verified		poihanamazeplanet/Turf_v
 86c7b3c4ea45cf33		wood		verified		oceanringplanet/TreeB_v
@@ -1958,9 +1963,9 @@ signature	only	substance	set	state	reason	seen on
 87094c767f0506c7		steel		verified		astrodecoratepartsa/MetalEnvMapMat +8
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
-87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=1,0.63,0.15	verified	the rings by the Grand Star: the amber of the light the game adds over them
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=1,0.63,0.15	verified	the rings by the Grand Star: the amber of the light the game adds over them
+87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem	through=0.1,0.5,1	verified	one plain colour on many models; on this one it is gem	
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
 87094c767f0506c7	heavensdoormiddlerotatepartsb/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87601498c021a6db		painted-metal		verified		questionboxmovestepa/Yellow_v +2
 876d28b0de5842d1		rock		verified		astrodomekitchen/Stone_00_v
@@ -2280,6 +2285,7 @@ signature	only	substance	set	state	reason	seen on
 9b5330bfde228292		steel		verified		koopa/Ring_v
 9b53984aff4de772		painted-metal		verified	its art is painted in colours no bare metal has	icemountainplanet/FireBarCore_Mat_v
 9b5bc694cc144ed9		gem		verified		assemblyblockpartsa/crystal_v +5
+9b5bc694cc144ed9	assemblyblockpartstimera/crystal_v	glass-pane	through=0.6,0.97,0.88	verified	the clear blue-green box round the lit bars: by a cut stone's index they stood as flat patches in it	assemblyblockpartstimera/crystal_v
 9b5eeebedbdfa8e7		earth		verified		gravestoneb/lambert20_v +3
 9b6510ba461f68a4		petal		verified		trialballplanet/yellowflower_v
 9b65170a2d90e107		paint-matte		verified		oceanonimasuplanetlow/lambert7 +3
@@ -2458,7 +2464,7 @@ a834f199b678dc13		brick		verified		astroparking/concrete_v
 a8451587797cda5a		earth	tint=0.189,0.189,0.189 under=0.413,0.248,0.171	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone	flowerroadplanet/ground01_v +1
 a8451587797cda5a	honeyqueenplanet/RockA_v	rock	tint=0.189,0.189,0.189 under=0.428,0.211,0.16	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone
 a86c0f4967e3a4e9		painted-metal		verified		teresamansionlighta/LightCover_v +1
-a86dfaa407355ba5		rock	albedo=0.029,0.026,0.004 rough=0.28 art=warp:1.5 relief=warp:10	verified	C-11: Melty Molten's rock is polished by the heat in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief, under a smooth skin that mirrors the lava and the sky	lavameteoplanet/ground_m_v +2
+a86dfaa407355ba5		rock	albedo=0.029,0.026,0.004 rough=0.28 wet=mask coat=0.22 coat_rough=0.12 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavameteoplanet/ground_m_v +2
 a8709094a2529edd		skin		verified		rosettalow/RosettaSkinMat_v
 a890dd6beb81b0ca		dark-matter	albedo=0.03,0.02,0.04 thick=dark-matter:1:0.47:B_Numa	verified	dark matter is black; its purple was a painted glint	koopavs2partsdarkmattera/DMMatB +6
 a8bf23d218a3c1d0		eye		verified		rushairfish/EnvEye_mat
@@ -2679,7 +2685,7 @@ b95768fc6a63dd2b		brick		verified		candlestandicevolcano/lambert21_v +1
 b9576d3768dfbbe3		wood		verified		phantomshipboxfloatera/lambert3_v +2
 b96308dae3f14e41		eye		verified		honeybee/Eye_v +1
 b96a536b5e19643e		glass-pane		verified		koopaball/FaceMat_v +1
-b96a536b5e19643e	tamakoro/FaceMat_v	glass-pane	through=1,0.75,0.2	verified	a star ball is golden glass: its register's own colour
+b96a536b5e19643e	tamakoro/FaceMat_v	glass-pane	through=1,0.94,0.62	verified	a star ball is nearly clear glass with a slight gold in it; its gold is its coat, a mirror (rt_materials.tsv)	
 b97b40186e8d03da		wood		verified		astrodomekitchen/wood07_v
 b98901472d5ab5a3		painted-metal	coat=0 rough=0.75	verified	the crate towers' sides are matt in the game: a clear coat mirrored the sky over their zigzag	questionboxmovestepb/InsideMat_v +5
 b98dc4e78847c279		painted-metal		verified		hipdroptimerswitch/button2
@@ -2789,6 +2795,8 @@ c094e439d1bd0d20		wood		verified		diskflowerplanetlow/TreeTrunkMat_v +1
 c0a74e3ba5687265		painted-metal		verified		caretakergarbage/BodyMat_v
 c0bd7258d96e54ce		painted-metal		verified		hugebattleshipplanet/partsR_v
 c0dd7127cab9d386		steel		verified		battleshipelevator/silvermetal_v +12
+c0dd7127cab9d386	sweetsdecoratepartsfork/Tetu_v	steel	f0=0.16,0.16,0.165	verified	the giant fork and spoon on Toy Time's plate are dark steel in the game: as bright steel they mirrored the white plate and were white	sweetsdecoratepartsfork/Tetu_v
+c0dd7127cab9d386	sweetsdecoratepartsspoon/Tetu_v	steel	f0=0.16,0.16,0.165	verified	the giant fork and spoon on Toy Time's plate are dark steel in the game: as bright steel they mirrored the white plate and were white	sweetsdecoratepartsspoon/Tetu_v
 c0e15130d26a4ed2		lacquer		verified		miniflippanelexgalaxy/Flip00_v
 c0faaa237f9f7430		wood		verified		koopashipe/wood_komono_parts_mat_v +1
 c10ec7d0a5b9c4c3		rock		verified		asteroidb/Asteroid_v +3
@@ -2813,6 +2821,7 @@ c1d6b92f9d4cf78f	foostar/lambert2_v	star	albedo=0.75,0.06,0.05 emission=400	veri
 c1d6b92f9d4cf78f	foostar/lambert2_v(2)	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	powerupfoo/GCapture	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	straytico/FooMat	luma	albedo=0.6,0.6,0.65 emission=40	verified	a silver star: its colour was in its painted reflection; one plain colour on many models; on this one it is luma
+c1d6b92f9d4cf78f	tamakoro/FooMat	gold	f0=1,0.88,0.3	verified	the star in a star ball is polished gold: its colour was in its painted reflection	tamakoro/FooMat
 c1f4ddc6491517c7		star	emission=280	verified		invincibleluigi/EyeLid_v +33
 c1f6ca54be66caeb		chitin		verified		miniskullsharkgalaxy/lambert14_v +4
 c201eccda8ca763f		rock		verified		submarinevolcanosmallcolumn/NormalAirTower_v
@@ -3116,7 +3125,7 @@ d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	gem		verified	a Star Bit: a cl
 d4b568f3ae87454b	gcapturetarget/GCapture	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	gcapturetarget/GCapture(2)	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	heavenlybeachplanetwater/GxCupMat	water		verified	one plain colour on many models; on this one it is water
-d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem	through=1,0.63,0.15	verified	the rings by the Grand Star: the amber of the light the game adds over them
+d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
 d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	gem		verified	a Star Bit: a clear coloured gem
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3490,13 +3499,13 @@ ec5f698e37186a98		brick		verified		gravestoneb/lambert21_v +3
 ec645c716fadc16d		chitin		verified		shellfish/ShellFishBody_m_v +2
 ec746bdf89f01305		rock		verified		iceringfireplanet/Stone_v +2
 ec763f1c3406bbc0		sand		verified		foresthomeplanet/sand_v
-ec7cfb84370b273c		gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
+ec7cfb84370b273c		gem	through=0.15,0.95,0.9	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
 ec7cfb84370b273c	assemblyblockplanet/CryB_v	paint-matte	albedo=0.03,0.03,0.035	verified	the dark bed under a crystal floor; the dark bed under a crystal floor; one plain colour on many models; on this one it is paint matte
-ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(2)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(3)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(4)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.2,0.65,0.35	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.2,0.65,0.35	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalboxbreak/IndTex(2)	gem	through=0.2,0.65,0.35	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalboxbreak/IndTex(3)	gem	through=0.2,0.65,0.35	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalboxbreak/IndTex(4)	gem	through=0.2,0.65,0.35	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own	
 ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
@@ -3569,7 +3578,7 @@ ee7dc43de4e8a9a7		rock		verified		ghostshipcaveplanet/meisai_v
 ee8b517faeeeeae4		painted-metal		verified	its art is painted in colours no bare metal has	kinopiogoodspickel/lambert23_v +1
 ee8dfbd75b36ff4a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossguardwall/Wire +1
 eea359f887c8518b		brick		verified		diskflowerplanetlow/RengaMat_v(3)
-eed2f4f480c02337		rock	albedo=0.022,0.033,0.005 rough=0.28 art=warp:1.5 relief=warp:10	verified	C-11: Melty Molten's rock is polished by the heat in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief, under a smooth skin that mirrors the lava and the sky	lavarotateplanetmiddle/FloorMat_v
+eed2f4f480c02337		rock	albedo=0.022,0.033,0.005 rough=0.28 wet=mask coat=0.22 coat_rough=0.12 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavarotateplanetmiddle/FloorMat_v
 eedb556a0ef10a9e		sky		verified		cometnearorbitsky/Sun_Mat_v +1
 eee6f9abfb647c0f		rock		verified		icemountainplanet/PICT1354_v
 eee8873d14b721c8		painted-metal		verified		electricbazookabreak/WaterBazooka1_v +25
@@ -3610,7 +3619,8 @@ f1859ee96ecdc536		lacquer		verified	a window with nothing modelled behind it, dr
 f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v
 f1e40469a27c25a1		chitin		verified		submarinevolcanoplanet/lambert14_v
 f1e8cdf4c1aad761		painted-metal		verified		cannonfortressplanet/black_v +1
-f1f0a5161bc38d8f		painted-metal		verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours	astrobasecenterb/WhiteMetalMat_v +3
+f1f0a5161bc38d8f		painted-metal	coat=0 rough=0.6	verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours; the great ceiling is a quiet mauve in the game: under a clear coat it mirrored the lit pool as hard blue-white squares	astrobasecenterb/WhiteMetalMat_v +3
+f1f0a5161bc38d8f	astrobasecenterb/PurpleMetalMat_v	painted-metal	coat=0 rough=0.6 tint=1.56,1.42,1.4	verified	C-08: its paint is black on the disc; what it shows comes from its reflection pictures and corner colours; the mauve ceiling over the map as light as in the game	
 f20da544a746a820		brick		verified		starduststepa/lambert2_v +4
 f2468ad25f937813		steel		verified		iceupdownshutterdoora/Orange02_v
 f266d21a38fa5f24		painted-metal		verified		cannonfortressbreakstepa/yellowfloorfuti_v +1
@@ -3750,6 +3760,7 @@ fbe938db7e68b094		painted-metal		verified		mechakoopapartsmovestepa/NutMat_v
 fbf606f35844d577		wood		verified		bumpappearplanet/lambert3_v
 fc281c6f8aea80a6		brick		verified		lavamazecubeplanet/StoneWallMat_v
 fc29278bfe24f543		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecagel/sabi_v
+fc29278bfe24f543	breakablecagel/sabi_v	paint-matte	tint=0.35,0.35,0.35	verified	row 312: the large cage's iron is dark brown in the game, as its small twin's row has it; its rust picture alone read copper	breakablecagel/sabi_v
 fc297819d7ea493e		lamp	emission=200	verified		astroroomlibrary/Light_v
 fc2ef926b1d10a48		cake		verified		holebeltconveyerplanet/Biscuit_v
 fc3f84473b021276		brick		verified		astrochildroom/HouseWallMat_v
