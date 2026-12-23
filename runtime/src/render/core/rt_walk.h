@@ -743,15 +743,18 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
 //           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
-//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): a second
-//           reflection ray where the average over time is short of frames (kRtPartsTwoRays: rt_reflect.hlsl
-//           second_ray_wanted), two rays to the sun's disc, 16 lamp candidates (8 where the pixel's own are held), four segments
-//           inside a crystal, two sun rays in the air.
+//   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
+//           disc), the reflections (a second ray where the average over time is short of frames: kRtPartsTwoRays,
+//           rt_reflect.hlsl second_ray_wanted) and the air (two sun rays). The lamps, the sky and bounce light and the clear
+//           layer run High's forms: at native 4K their Ultra forms cost 8 to 13 ms for nothing the eye finds (the audit's S1,
+//           12-23). Custom still offers each of those three at ultra.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
 inline constexpr std::uint32_t kRtPartsAllUltra = 0x3Fu << kRtPartUltraShift;
-inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsAllUltra;
+// The parts the Ultra preset takes at their ultra level: the sun (0), the reflections (3), the air (5), as render_config.h's table.
+inline constexpr std::uint32_t kRtPartsOfUltra = 0x29u << kRtPartUltraShift;
+inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsOfUltra;
 inline constexpr unsigned kRtPartCount = 6u;
 // The four presets are the only qualities (v2: no fifth, path-traced one). A quality past Ultra is no preset: it traces
 // no part (none is chosen for it in silence, Ultra or another), and the walk's request says it was refused.
@@ -802,14 +805,14 @@ struct RtPartsRequest {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
 }
-// The radiance cache's update stride (kRtSharcStride above) by the sky and bounce light's level (part 2): Ultra 4, High
-// and Medium 6, Low (and off: the cache then serves the reflections and the clear layer alone) 8.
+// The radiance cache's update stride (kRtSharcStride above) by the sky and bounce light's level (part 2): ultra 4, High
+// (the Ultra preset's too) and Medium 6, Low (and off: the cache then serves the reflections and the clear layer alone) 8.
 [[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
     return level >= 4u ? kRtSharcStride : level >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
-// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below Ultra, where its rays
+// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below its ultra level, where its rays
 // cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part) noexcept {
     const unsigned level = rt_part_level(parts, part);
@@ -821,7 +824,7 @@ struct RtPartsRequest {
 // pixels, on a grid half the picture's width, alternating frame by frame, and its filter over time (clear-time) fills
 // the rest. At High so is a picture whose half is still a whole 2560 x 1440 or more (4K: its half 4.1 million pixels a
 // frame, 1440p's whole 3.7): the same rays a frame as 1440p's at every pixel, the cost of the layer's light at 4K
-// halved (Beach Bowl: 6.7 ms). 0: every pixel (High at 1440p and up to twice it, Ultra, the path-traced reference, or a
+// halved (Beach Bowl: 6.7 ms). 0: every pixel (High at 1440p and up to twice it, the part at ultra, the path-traced reference, or a
 // frame whose before did not run that filter, so a first frame, or one after the filter failed, is whole); else 1 or 2,
 // the phase, by the frame's parity.
 inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
