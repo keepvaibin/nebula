@@ -678,7 +678,7 @@ signature	only	substance	set	state	reason	seen on
 30f43c1fb2788269		painted-metal		verified		waterroadcaveplanet/tekkotu02_v +3
 31146b3d34994ceb		cotton		verified		luigitornado/lambert10_v
 31207a46292988f4		paper		verified		kinokooneuppicture/lambert26_v
-314cc24dc0315aad		fruit-skin		verified		wormeatenplanetd/blinn2_v(2) +1
+314cc24dc0315aad		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	wormeatenplanetd/blinn2_v(2) +1
 314cc24dc0315aad	wormeatenplanetd/blinn2_v(2)	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
 314cc24dc0315aad	wormeatenplanetd/blinn2_v(3)	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
 3166b8ae9885fb76		rock		verified		poltagroundrock/GroundRock_v
@@ -749,7 +749,7 @@ signature	only	substance	set	state	reason	seen on
 3635b3218b0387a4		painted-metal		verified		relayplaneth/pipe1_v
 36362895b08cfce8		brick		verified		poltabattleplanet/lambert4_v
 3640537340f337a9		grass	through=0,0,0	verified		oceanringplanetlowinwater/LawnA_v
-36487f24df54663a		leaf		verified		wormeatenplanet/LeafMat_v +2
+36487f24df54663a		grass		verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	wormeatenplanet/LeafMat_v +2
 368ba72b38135699		sand	tint=0.189,0.189,0.189 under=0.122,0.086,0.016	verified	a pond bed: under our clear water the doubled gravel read as blocks; half its contrast, its own colour	forestbossplanet/ground03_v +3
 3698caae946c2246		wood		verified		forestappearstepa/mokume_v
 36a196826d5f15a6		leaf		verified		palmisland/SolidPalmMat_v
@@ -1154,6 +1154,8 @@ signature	only	substance	set	state	reason	seen on
 51ba61d21edd6d59		skin-smooth		verified		penguincoach/mat_penguinCo_v
 51e70169ae91862d		lava	emission=300 thick=lava:0:1	verified		lavajshapeplanetlow/Lava2_v
 51e9328fcfc8f1dc		panel	emission=45	verified		koopabattlemapplanet/B_GrassBackMat_v_x +1
+51e9328fcfc8f1dc	koopabattlemapplanet/B_GrassBackMat_v_x	panel	emission=45 rough=0.9 coat=0	verified	one glowing panel on many models; on this one it lies over the grass: rough with no clear coat, so the grass never mirrors	koopabattlemapplanet/B_GrassBackMat_v_x +1
+51e9328fcfc8f1dc	koopabattlemapplanetvs3lv3/B_GrassBackMat_v_x	panel	emission=45 rough=0.9 coat=0	verified	one glowing panel on many models; on this one it lies over the grass: rough with no clear coat, so the grass never mirrors	koopabattlemapplanet/B_GrassBackMat_v_x +1
 51e9328fcfc8f1dc	raincloudcylinder/RainCylinderMat_v_x	water		verified	one plain colour on many models; on this one it is water
 51eac377c1fca5f3		painted-metal		verified		minicannonfleetgalaxy/SFrame01_v +1
 51f7c5b0055f0e0e		rock		verified		icemountainplanet/Wall_01_v
@@ -1199,7 +1201,7 @@ signature	only	substance	set	state	reason	seen on
 54fbbdc0370a42cf		sky		verified		astrodomeskyc/UniverseMat_v
 5503d0bc34715e40		plastic		verified		challengeballgeara/lambert2_v +6
 5518925a734c3757		plastic		verified		mechakoopapartsbody/Core_v
-5538ff7e6d8f5a53		leaf		verified		wormeatenplanetd/lambert3_v +2
+5538ff7e6d8f5a53		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	wormeatenplanetd/lambert3_v +2
 5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
 5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v(2)	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
 5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v(3)	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -1805,7 +1807,7 @@ signature	only	substance	set	state	reason	seen on
 7e5318870f5e3d62		skin-smooth		verified		nokonokoland/body_v +1
 7e55ffdc1d3e08ad		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	quarterrollgravityroomplanet/metalami_v +3
 7e5ed7bc9ad1a24d		rock		verified		minibattleshipgalaxy/ground_v
-7e60eb640c51decd		leaf	through=0,0,0	verified		honeyqueenplanetlow/LawnA_v
+7e60eb640c51decd		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	honeyqueenplanetlow/LawnA_v
 7e773f9344e6164e		painted-metal		verified		cannonstormgcaptureplanet/taiho1_v +2
 7e88cf0263cf3b90		brick		verified		lavabreakbridge/floor_m_v +8
 7e9515b6e770fa38		wood		verified		picketswitch/PicketSwitchN_Mat_v +1
@@ -2127,7 +2129,7 @@ signature	only	substance	set	state	reason	seen on
 94190106e6be4552		plastic		verified		hopperbeltconveyerplanetlow/Low_v +1
 9421e31c01975d71		rock		verified		hipdroprockbreak/HipDropRock_v +13
 943426c1ff086ef7		fruit-skin		verified		powerupbee/PowerUpBeeCap_Mat_v
-9435f4df8a42a72c		leaf	through=0,0,0	verified		cocotwina/lambert20_v +1
+9435f4df8a42a72c		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	cocotwina/lambert20_v +1
 9445125e32a5e4da		lacquer		verified		sweetsdecoratepartsfork/parts00_v +1
 944a94f14292d326		ember	emission=290	verified		koopafire/fire_v_x
 944c291d1a5aa59f		wood		verified		onimasuplanet/WoodGrass_00_v +1
@@ -2196,7 +2198,7 @@ signature	only	substance	set	state	reason	seen on
 97b85e82ceaed3c2		painted-metal		verified		ballbeamer/Body1_v +1
 97bf205c298451cf		painted-metal	coat=0 rough=0.7 under=0.08,0,0	verified	the question box planet's red posts are bright red: a clear coat mirrored the white sky over them and they read dark maroon	questionboxmovestepb/Red00_v +11
 97c88f84893f147d		wood		verified		mshaperelayplanetlow/Poihana01_v +3
-97de32e89cb28765		painted-metal		verified		reversegravitytowerplanetlow/lambert6_v
+97de32e89cb28765		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	reversegravitytowerplanetlow/lambert6_v
 97e03e44f762be9e		chocolate		verified		holebeltconveyerplanet/Choco_02_v
 97e48b1974a21c2f		not-drawn		verified		lensflare/LensFleareMat
 97e9928756528e02		rock		verified		ghostshipcaveplanetlow/Rock64_v
@@ -2323,7 +2325,7 @@ a02ae6e35eae68e7		paint-matte		verified	its art is rust: oxide over the metal, m
 a0387af47097423d		rock		verified		lavaspacesticka/SpaseStickBody_v +1
 a03ab4220b50faf2		painted-metal		verified		hugebattleshipplanet/partsD_v +1
 a06e2a469bb4a5cc		earth		verified		koopabattlemapplanetvs3lv1/SoilMat_v
-a074079eb5e05277		painted-metal		verified		reversegravitytowerinside/lambert6_v
+a074079eb5e05277		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	reversegravitytowerinside/lambert6_v
 a07cf06e7d285f87		lacquer		verified		itemappearstonespindriver/SpinDriver_00_v +1
 a084382bf4f11069		wood		verified		flowerroadplanet/Wood05_v
 a0a7a6a2b622fa30		rock		verified		lavahomeplanet/InRock02_v
@@ -2849,7 +2851,7 @@ c675b37c74233a48		felt		verified		teresamario/Cap_v
 c683f77c48213e2d		painted-metal		verified		cannonfortressplanet/wall03_v +1
 c689c5afc7725e44		glass-pane		verified		capsulecage/IndMat +1
 c68fcd07b1b7073c		wood		verified		minikoopajrshiplv1galaxy/KoopaJrShip0201:k_ki00_v +2
-c69a609058f418ee		fruit-skin		verified		fruitpeelplanet/aoringo_v
+c69a609058f418ee		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	fruitpeelplanet/aoringo_v
 c6a08dd6e93baf19		lava-crust	emission=75	verified		lavastrangerock/RockMat_v +2
 c6ac96f52b339c87		wood		verified		treasurebox/TreasureBox_Mat_v +1
 c6af36778db96f99		rock		verified		oceanringplanetlowinwater/CoralA1_v
@@ -3069,7 +3071,7 @@ d41a0819253d22b6	bosscrab/BodyBall_v(2)	chitin		verified	one plain colour on man
 d41b6cdb0e8b23ad		earth		verified		relayplaneti/MapColor00008_v
 d42dd1a3014df590		rock		verified		gravestonea/Akaiwa_v +1
 d472d77aef1e5500		sky		verified		openingceremonysky/lambert1_v
-d475d24a43a90841		leaf	through=0,0,0	verified		miniicevolcanogalaxy/Green_v
+d475d24a43a90841		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	miniicevolcanogalaxy/Green_v
 d48afe25801be9fe		skin-smooth		verified		donketu/mat_donketu
 d4a26a1b2467a5d7		brick		verified		darkhopperplaneta/StoneWall01_v +8
 d4a427dce31381e5		rock		verified		moonplanetlow/moon_low_v
@@ -3687,7 +3689,7 @@ fa9806c7bddf304b		grass	through=0,0,0	verified		dorayakifortressplanet/GrassMask
 faa2f493cb4417d0		brick		verified		mysterygravityroomplanet/isiguro_v
 faab743447c912f1		rock		verified		underseatunnelplanet/MRock4_v +1
 fab6073ab459fea3		sand		verified		waterroadcaveplanet/stream_v_x
-fac44cc3de344129		leaf	through=0,0,0	verified		honeyqueenplanet/LawnA_v
+fac44cc3de344129		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	honeyqueenplanet/LawnA_v
 faca05ffd149e196		water		verified		astrobasea/SpringMat_v_x
 faf56d681ba843cf		painted-metal		verified		koopavs1partsspiralroad/iron_v +3
 faf73fce0ae9e281		lacquer		verified		phantomcavestepa/PhantomCaveStepA_00_v
