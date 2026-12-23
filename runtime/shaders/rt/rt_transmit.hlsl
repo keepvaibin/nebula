@@ -487,9 +487,9 @@ float3 thin_water_tint(WaterMedium m, float way) {
 // at all: a grey veil.
 //
 // A fall's water is the water below it (owner 12-17: a frosted body read as jelly, not as the lagoon's or the stream's
-// clear glossy water): a thin slab of that water, aerated, seen through, and white water in ribbons of filaments.
+// clear glossy water): a thin slab of that water, aerated, seen through, and white water in streaks.
 //   white  aerated water (fall_aerated, kFallWhiteGreen: a dense froth, all but white, a trace of the water's colour,
-//          never the light's), only where fall_water_of lays its filaments and the plunge.
+//          never the light's), only where fall_water_of lays its streaks and the plunge.
 static const float kFallWhiteGreen = 0.004f;
 float3 fall_aerated(WaterMedium m, float green) {
     const float3 k = green * m.sigma_a / max(m.sigma_a.g, 1e-12f);
@@ -565,15 +565,6 @@ float wave_sunlit(uint at, float3 place, float3 n) {
     const float3 still = rt_ring_normal(ring, place), sun = rt_sun_about(still);
     return clamp(1.0f + kWaveSunlit * dot(n - still, sun), 0.5f, 1.6f);
 }
-// A thin fall in a dim room is all but clear against what lies behind it: the air falling water draws in is what the eye
-// finds it by, so its white water has a floor there (the Observatory's fountain). None in daylight (`froth`, the light on
-// white water, past kFallDimTo) and none on a thick fall (`sheet` past kFallThinTo units).
-static const float kFallDimWhite = 0.4f, kFallDimFrom = 0.2f, kFallDimTo = 0.6f, kFallThinTo = 90.0f;
-float fall_dim_white(float3 froth, float sheet) {
-    const float dim = saturate((kFallDimTo - dot(froth, float3(0.2126f, 0.7152f, 0.0722f))) / (kFallDimTo - kFallDimFrom));
-    const float thin = saturate((kFallThinTo - sheet) / (kFallThinTo - kFallStrand));
-    return kFallDimWhite * dim * thin;
-}
 // What a fall's water sends toward the eye at a point, its share `white` white water (lit as froth), the rest clear
 // water: its surface's Fresnel share `mirror` goes to the mirror rt_clear.hlsl lays over it (that share's light is the
 // mirror's, never also the sheet's), the rest passes into the sheet (fall_sheet). With the air between its strands
@@ -581,7 +572,6 @@ float fall_dim_white(float3 froth, float sheet) {
 // + L_scatter)]: rt_clear.hlsl adds W (1 - Q) F L_mirror and takes nothing more from T (by taking its Fresnel share of
 // the whole of T it dimmed the air gaps and the white water twice, the clear water twice over: TO-PEER Batch A).
 float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror) {
-    white = max(white, fall_dim_white(froth, sheet));
     seen *= thin_water_tint(m, sheet);
     const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
@@ -1086,7 +1076,8 @@ void transmit_pixel(uint3 id, bool lone) {
         // the drawn depth's neighbours): a bank or a wall behind the sheet, however near, is no foot. By the depth's gap
         // alone Honeyhive's sheet was cut along a diagonal where its lower half stands before the grassy bank (fk-i7).
         FallPlace fp = (FallPlace)0;
-        [branch] if (foam) {  // the stage's falls gone through one by one: for a fall's own pixels, not for every sea's
+        const bool flecks = foam && (g_items.Load(at + 4u) & kItemAlphaTested) != 0u;  // a splash's (fall_flecks): it has no foot
+        [branch] if (foam && !flecks) {  // the stage's falls gone through one by one: for a fall's own pixels, not for every sea's
             fp = fall_place(rt_wave_world(s.at));
             const float taper = kFallFootTaper * clamp(kFallImpactShare * fp.drop, kFallImpactLeast, kFallImpactMost);
             fall_foot = 1.0f - smoothstep(fp.drop - taper, fp.drop, fp.at.z);
@@ -1095,7 +1086,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 return;
             }
         }
-        if (foam && dot(drawn, drawn) > 0.0f) {
+        if (foam && !flecks && dot(drawn, drawn) > 0.0f) {
             const float near_foot = smoothstep((1.0f - kFallFootShare) * fp.drop, fp.drop, fp.at.z);
             const float fade = max(kFallFootFade * fp.thick, kShoreEdge * slack);
             const float3 right = place_at(int2(id.xy) + int2(1, 0)), below = place_at(int2(id.xy) + int2(0, 1));
@@ -1204,7 +1195,11 @@ void transmit_pixel(uint3 id, bool lone) {
     // by their bend alone), made once, outside the looks' loop, where its strand noise is not laid out again per look.
     FallWater fall_w = (FallWater)0;
     [branch] if (fall) {
-        fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
+        [branch] if (foam && (g_items.Load(at + 4u) & kItemAlphaTested) != 0u) {
+            fall_w = fall_flecks();
+        } else {
+            fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye), -s.at.z * abs(g_ray.x), saturate(-dot(shape_eye, look)));
+        }
     }
     const uint colours = crystal ? 3u : 1u;
     // A fall's sheet: kFallLooks looks, by its normal a quarter pixel to either side across the screen (the neighbour's

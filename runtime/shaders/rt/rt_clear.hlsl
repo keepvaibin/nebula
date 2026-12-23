@@ -444,7 +444,11 @@ void clear_pixel(uint3 id, bool lone) {
     const bool ice = mode == kOpticIce && klass == kClassGlass;
     const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves));
     if (foam) {
-        fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
+        [branch] if ((g_items.Load(at + 4u) & kItemAlphaTested) != 0u) {
+            fall_w = fall_flecks();
+        } else {
+            fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye), -s.at.z * abs(g_ray.x), saturate(-dot(shape_eye, look)));
+        }
         r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
     }
     const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
