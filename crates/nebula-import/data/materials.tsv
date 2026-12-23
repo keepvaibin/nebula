@@ -2173,7 +2173,7 @@ signature	only	substance	set	state	reason	seen on
 977f1fadffa70f37		painted-metal		verified		kiraira/Kiraira_Mat
 978e2a06668fe444		rock		verified		phantomdecoratepartsa/TeresaMansionGatePlanet0621e:Rock_v +3
 97b85e82ceaed3c2		painted-metal		verified		ballbeamer/Body1_v +1
-97bf205c298451cf		painted-metal		verified		questionboxmovestepb/Red00_v +11
+97bf205c298451cf		painted-metal	coat=0 rough=0.7 under=0.08,0,0	verified	the question box planet's red posts are bright red: a clear coat mirrored the white sky over them and they read dark maroon	questionboxmovestepb/Red00_v +11
 97c88f84893f147d		wood		verified		mshaperelayplanetlow/Poihana01_v +3
 97de32e89cb28765		painted-metal		verified		reversegravitytowerplanetlow/lambert6_v
 97e03e44f762be9e		chocolate		verified		holebeltconveyerplanet/Choco_02_v
