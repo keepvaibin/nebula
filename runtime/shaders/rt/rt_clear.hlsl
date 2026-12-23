@@ -520,8 +520,7 @@ void clear_pixel(uint3 id, bool lone) {
     } else if (ice) {
         // The cracks and the clouds of bubbles under the skin (rt_surface.hlsl: rt_ice.hlsli ice_within), lit from all about them: the
         // sun that comes into ice wanders, so a shadow on it is soft and never black.
-        const float3 lit = sun * lerp(kIceShade, 1.0f, v) * (0.5f + 0.5f * saturate(dot(n, rt_sun_about(n)))) + sky;
-        under = lerp(t, min(rt_lin(g_layer_base.Load(here).rgb), 0.95f) * lit, g_material.Load(here).a);
+        under = lerp(t, min(rt_lin(g_layer_base.Load(here).rgb), 0.95f) * ice_light(v, sun, sky, dot(n, rt_sun_about(n))), g_material.Load(here).a);
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
         // way through (rt_transmit.hlsl, the Beer-Lambert walk and its in-scatter), never a flat paint laid on the

@@ -280,6 +280,7 @@ inline IcePlanes ice_cracks(float3 from, float3 way, float width, float sight, f
     return p;
 }
 
+static const float kIceDeepest = 600.0f;  // units: past it no light comes back that is not from bubbles nearer: never navy
 static const float3 kIceRime = float3(0.80f, 0.85f, 0.90f);  // rime: small crystals in air, white with their own shade's blue
 static const float kIceRimeRough = 0.55f, kIceSkinRough = 0.07f;
 static const float kIceRimeHides = 0.75f;  // of what lies under it, where it is whole
@@ -331,13 +332,15 @@ inline IceWay ice_way(float3 view, float3 normal) {
     w.dir = normalize(slant * -over - normal * w.down);
     return w;
 }
-// Clouds of bubbles along it, about 0: each veil is soft where it is wide and torn into wisps where it is seen near.
+// Clouds of bubbles along it, about 0: soft where they are wide, and torn into wisps by the slow turn of the wide ones.
 inline float ice_clouds(float3 place, IceWay w, float width, float reach) {
-    const float depths[5] = {8.0f, 14.0f, 45.0f, 60.0f, 130.0f}, share[5] = {0.26f, 0.16f, 0.24f, 0.14f, 0.20f}, cells[5] = {58.0f, 17.0f, 120.0f, 41.0f, 260.0f};
+    const float depths[3] = {10.0f, 45.0f, 120.0f}, share[3] = {0.42f, 0.34f, 0.24f}, cells[3] = {64.0f, 120.0f, 250.0f};
     float cloud = 0.0f;
-    for (uint i = 0u; i < 5u; ++i) {
+    for (uint i = 0u; i < 3u; ++i) {
         const float3 at = place + w.dir * min(depths[i] / max(w.down, 0.3f), reach);
-        cloud += share[i] * (ice_noise(at / cells[i]).value - 0.5f) * ice_kept(width, cells[i]);
+        const IceNoise wide = ice_noise(at / cells[i]);
+        const float wisps = cells[i] * 0.23f;
+        cloud += share[i] * ((wide.value - 0.5f) * ice_kept(width, cells[i]) + 0.5f * (ice_noise(at / wisps + wide.slope * 1.1f).value - 0.5f) * ice_kept(width, 0.6f * wisps));
     }
     return cloud;
 }
@@ -346,6 +349,15 @@ inline float ice_clouds(float3 place, IceWay w, float width, float reach) {
 static const float kIceShade = 0.45f;      // of the sun, in the ice under a shadow: it comes in from beside it
 static const float kIceVeil = 0.20f;       // the share of a look the clouds take, about
 static const float kIceVeilSwing = 4.2f;   // how far that goes up and down, in powers of e
+// The heart of it, past what is seen in it: the colour deep ice has by its own bubbles.
+static const float kIceSeenDeep = 150.0f;  // units of the look over which it covers what stands in it, about
+inline float3 ice_seen_deep() {
+    return ice_out(ice_body(4.0f)) * ice_through(560.0f);
+}
+// The light in ice under its skin: the sun by what reaches it there, softly about the face, and the sky.
+inline float3 ice_light(float3 seen, float3 sun, float3 sky, float toward) {
+    return sun * (float3(kIceShade, kIceShade, kIceShade) + seen * (1.0f - kIceShade)) * (0.5f + 0.5f * saturate(toward)) + sky;
+}
 struct IceWithin {
     float3 colour;
     float cover;
@@ -384,7 +396,8 @@ inline IceLook ice_look(uint kind, IcePlace p, bool whole) {
         planes = ice_cracks(p.place, w.dir, width, k.sight, 1e6f);
     }
     const float thick_ = k.clouds * 2.0f * cloud;
-    const float deep = k.deep * exp(-1.2f * thick_ + 1.3f * (planes.grain - 0.5f));
+    const float clear_ = k.deep * exp(-1.2f * thick_ + 1.3f * (planes.grain - 0.5f));
+    const float deep = clear_ / (1.0f + clear_ / kIceDeepest);
     float3 body = ice_out(ice_body(k.back * exp(thick_))) * ice_through(deep * (1.0f + 1.0f / max(w.down, 0.3f)));
     body = lerp(body, body * planes.left + planes.lit, k.cracks);
     // Rime hides the ice under it by its share.
