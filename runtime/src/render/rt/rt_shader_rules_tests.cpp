@@ -2175,6 +2175,26 @@ bool a_paths_first_surface_is_the_pixels() {
     return expect(std::abs(far_ - size) < 1e-9 && std::abs(v - want[0]) < 1e-9 && std::abs(w - want[1]) < 1e-9 && std::abs(w - want[0]) > 0.1, "the pixel's place on its triangle");
 }
 
+// The reference's sun on a thin sheet is the sun pass's (rt_reference.hlsl, rt_sun.hlsl): one text says what the sheets over it let by,
+// what is thin is the record's word in both, and a leaf card's ray starts as far out. By a full shade behind the first petal, by the
+// draw's word alone and from the card itself, the truth every preset is held against had a flower bed darker than its petals make it.
+bool the_reference_has_the_suns_sheets() {
+    const std::string sun = shader("rt_sun.hlsl"), reference = shader("rt_reference.hlsl"), sheets = shader("rt_sheets.hlsli");
+    bool ok = expect(holds(body(sheets, "float through_sheets("), "share *= sheet_share(next);") && !holds(sun, "float through_sheets(") &&
+                         !holds(reference, "float through_sheets("),
+                     "rt_sheets.hlsli: the sheets' share is written once");
+    ok &= expect(holds(sun, "through_sheets(from, toward, occluder, met,") && holds(reference, "thin ? through_sheets(start, toward, occluder, met, own) : 0.0f"),
+                 "the sun pass and the reference take it");
+    ok &= expect(holds(reference, "rt_sun_mask(lit), !thin, own, met)"), "the reference's ray for a sheet meets the nearest first: the sheets are walked from there");
+    ok &= expect(holds(reference, "const bool thin = rt_item_thin(at, item_flags);") && holds(shader("rt_surface.hlsl"), "(rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u)") &&
+                     holds(sun, "a.thin = (flags & kSurfaceTwoSided) != 0u;"),
+                 "what is thin is the record's word in both");
+    ok &= expect(holds(reference, "const float clear = thin && (item_flags & kItemAlphaTested) != 0u ? kCardClear : 0.0f;") &&
+                     holds(sun, "const bool clump = a.through > 0.0f || clear > 0.0f;"),
+                 "a leaf card's ray starts as far out in both");
+    return ok;
+}
+
 // A being's own glow stands at its body's middle (RtLamp::own_body) and lights none of its parts: a pixel the eye sees, a hit of any
 // ray, the world cache and the reference all name the body's slot in the one form emitter_light knows it by. By none at a hit, a
 // Luma's arm in a mirror, and what light it sent on, was lit from inside: 700 candela at half a metre, seven times white.
@@ -2237,6 +2257,7 @@ int main(int argc, char** argv) {
     ok &= the_hot_passes_ask_for_less();
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
+    ok &= the_reference_has_the_suns_sheets();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
