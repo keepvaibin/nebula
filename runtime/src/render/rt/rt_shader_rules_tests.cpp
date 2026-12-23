@@ -1414,7 +1414,8 @@ bool a_history_is_as_long_at_any_rate() {
 
 // What stands beside a pixel is no light of its own. A glowing pixel has no bounce sample (written as a white one it was mixed into the lit pixels beside
 // it, a pale halo along every glowing edge); and at an edge the last pass fills the neighbours of another surface with the mean of those of the pixel's
-// own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). Planted: both as they were.
+// own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). A pixel none of whose taps faces as it does is one
+// among its item's taps (a finger a pixel wide had one ray's light, and none where the checkerboard left it out). Planted: all three as they were.
 bool no_neighbour_stands_in_for_the_pixel() {
     const std::string indirect = shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
     const auto none = [](const std::string& text) { return holds(text, "kSurfaceEmissive) != 0u) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);"); };
@@ -1425,6 +1426,10 @@ bool no_neighbour_stands_in_for_the_pixel() {
     std::string white = indirect, copies = last;
     const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("near_d[fill] = others_d / others;");
     bool ok = expect(at != std::string::npos && none(indirect) && !none(white.replace(at, 25u, "write_nothing(id, kNoOccluder);")), "rt_indirect.hlsl: a glowing pixel hands no light to those beside it");
+    const auto shares = [](const std::string& text) { return holds(text, "w = max(w, kStandIn);") && holds(text, "const float own = alone ? kStandIn : 1.0f;"); };
+    std::string whole = shader("rt_denoise_preblur.hlsl");
+    const std::size_t own = whole.find("alone ? kStandIn : 1.0f");
+    ok &= expect(own != std::string::npos && shares(whole) && !shares(whole.replace(own, 23u, "1.0f")), "rt_denoise_preblur.hlsl: a pixel with no neighbour that faces its way shares its item's rays");
     return ok & expect(from != std::string::npos && fills(last) && !fills(copies.erase(from, 33u)), "rt_denoise_postblur.hlsl: at an edge a speck is measured against its own surface");
 }
 
@@ -1499,7 +1504,7 @@ bool a_reflections_history_goes_with_its_image() {
     std::string planted = time;
     const std::size_t at = planted.find("g_specular_fast_before, seen, image,");
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
-    ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before) -") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
+    ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by what the lobe hides");
     return ok & expect(holds(mirror, "rt_mirrored(") && holds(mirror, "kItemDynamic") && holds(mirror, "rr_mirror_share("), "rt_reflect.hlsl: a moving body's image by its own move");
 }

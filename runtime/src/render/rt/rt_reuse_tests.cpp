@@ -2045,7 +2045,7 @@ static void bent_mirrors() {
         const auto step = [&](float3 w) { return (w - look * (dot(w, n) / dot(look, n))) * pixel; };
         const auto turn = [&](float3 w) { return (w - (c.ring ? float3{0.0f, 0.0f, w.z} : float3{0.0f, 0.0f, 0.0f})) * (side / c.radius); };
         const float3 a = step(u), b = step(v), none = {0.0f, 0.0f, 0.0f};
-        const float2 bent = rt_image_steps(on - c.was, n, a, b, turn(a), turn(b), seen - c.was), flat = rt_image_steps(on - c.was, n, a, b, none, none, seen - c.was);
+        const float2 flat = rt_image_steps(on - c.was, n, a, b, none, none, seen - c.was, {0.0f, 0.0f}, 0.0f), bent = rt_image_steps(on - c.was, n, a, b, turn(a), turn(b), seen - c.was, flat, 0.0f);
         // Where the ray that is mirrored at a place of the surface passes the thing, seen from where the eye was: Newton's steps along the surface.
         float3 truth = on;
         const auto miss = [&](float3 p) {
@@ -2070,6 +2070,29 @@ static void bent_mirrors() {
     g_ok = g_ok && ok;
 }
 
+// About a hollow's focus the steps' solve has no answer: how far apart the pixels look for one image, of things from three quarters to five quarters of the
+// focus's way (hundreds of pixels: grains of a lamp strewn over a ring). A third of that way off it the lobe's say must not be felt.
+static void a_hollow_at_its_focus() {
+    const float3 eye = {0.0f, 0.0f, 600.0f}, was = {5.0f, 0.0f, 600.0f}, n = {0.0f, 0.0f, 1.0f}, a = {0.36f, 0.0f, 0.0f}, b = {0.0f, 0.36f, 0.0f}, none = {0.0f, 0.0f, 0.0f};
+    const float radius = 300.0f;  // its focus 200 off for an eye 600 away: 1 / 600 + 1 / i = 2 / 300
+    const auto steps = [&](float way, float rough) {
+        const float3 seen = reflect(normalize(eye * -1.0f), n) * way;
+        const float2 flat = rt_image_steps(was * -1.0f, n, a, b, none, none, seen - was, {0.0f, 0.0f}, 0.0f);
+        return rt_image_steps(was * -1.0f, n, a, b, a * (-1.0f / radius), b * (-1.0f / radius), seen - was, flat, g_blind ? 0.0f : rt_lobe_tells(rough, way, kRtSlowFrames)).x - flat.x;
+    };
+    float least = 1e9f, most = -1e9f;
+    for (int k = 0; k <= 20; ++k) {
+        const float x = steps(150.0f + 5.0f * static_cast<float>(k), 0.25f);
+        least = min(least, x);
+        most = max(most, x);
+    }
+    const float off = std::abs(steps(130.0f, 0.25f) - steps(130.0f, 0.0f));
+    const bool good = g_blind ? most - least > 300.0f : most - least < 70.0f && off < 0.2f;
+    g_ok = g_ok && good;
+    std::printf("a hollow about its focus: neighbours look %.1f pixels apart for one image, and %.2f off away from it: %s\n", static_cast<double>(most - least), static_cast<double>(off),
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
@@ -2083,6 +2106,7 @@ int main() {
         spikes();
         mirrors();
         bent_mirrors();
+        a_hollow_at_its_focus();
         blur_over_space();
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();

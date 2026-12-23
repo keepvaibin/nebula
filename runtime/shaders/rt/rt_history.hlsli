@@ -438,14 +438,23 @@ float3 rt_mirror_step(float3 look, float away, float3 n, float3 step_, float3 tu
 // space: `on` the point's place then, `n` its normal, `turn_across` and `turn_down` how that turns over a step. One distance for the image
 // (rt_image_distance) holds for a plane and for a ball: in a hollow it stands before the surface or past its focus, and read as a plane's the gold rings'
 // inner walls were smeared round as the eye went by.
-float2 rt_image_steps(float3 on, float3 n, float3 across, float3 down, float3 turn_across, float3 turn_down, float3 seen) {
+// Near a hollow's focus every step's ray meets the same place, and the answer ran off by hundreds of pixels, each pixel's elsewhere: grains of a lamp's
+// image strewn over the rings. So the steps leave `flat` (a flat mirror's) only as far as the lobe can tell (`blurs`, rt_lobe_tells): kRtImageSteps of
+// such a leave count for as much, a least square with a prior.
+static const float kRtImageSteps = 8.0f;
+// How far a lobe's place at `way` may slide a frame, unseen after the `frames` of a whole memory.
+float rt_lobe_tells(float rough, float way, float frames) {
+    return kRtLobePart / frames * 2.0f * rough * rough * way;
+}
+float2 rt_image_steps(float3 on, float3 n, float3 across, float3 down, float3 turn_across, float3 turn_down, float3 seen, float2 flat, float blurs) {
     const float away = max(length(on), 1e-3f), far_ = length(seen - on);
     const float3 look = on / away, way = look - n * (2.0f * dot(look, n));
     const float3 a = rt_mirror_step(look, away, n, across, turn_across, way, far_), b = rt_mirror_step(look, away, n, down, turn_down, way, far_);
-    const float3 miss = seen - on - way * far_;
-    const float aa = dot(a, a), ab = dot(a, b), bb = dot(b, b), am = dot(a, miss), bm = dot(b, miss);
+    const float3 miss = seen - on - way * far_ - a * flat.x - b * flat.y;
+    const float sure = (blurs / kRtImageSteps) * (blurs / kRtImageSteps);
+    const float aa = dot(a, a) + sure, ab = dot(a, b), bb = dot(b, b) + sure, am = dot(a, miss), bm = dot(b, miss);
     const float det = max(aa * bb - ab * ab, 1e-6f * aa * bb + 1e-20f);
-    return float2(am * bb - bm * ab, bm * aa - am * ab) * (1.0f / det);
+    return flat + float2(am * bb - bm * ab, bm * aa - am * ab) * (1.0f / det);
 }
 // The mirror image of the point `seen` in a surface through `on` facing `normal` with a bulge of `curve`: the plane's image, drawn
 // toward the surface as it is nearer there (rt_image_distance).
