@@ -663,8 +663,12 @@ bool a_surface_wears_its_paint() {
                  "item words 30 and 31 are its cover and its blend");
     ok &= expect(holds(shade, "kPaintOver = 1u, kPaintTimes = 2u, kPaintPlus = 3u;") && holds(paint, "{ None, Over, Times, Plus };"),
                  "the blends are numbered alike");
-    ok &= expect(holds(surface, "if ((g_more.z & kRtHasPaint) != 0u && !second && !shows_itself) {") && holds(surface, "rt_painted_on(rt_paint_layers("),
-                 "the surface pass lays it, where a frame holds some, on a surface that takes light");
+    ok &= expect(holds(surface, "if ((g_more.z & kRtHasPaint) != 0u && !second && !shows_itself) {"),
+                 "the surface pass lays it where a frame holds some, on a surface that takes light");
+    const std::size_t laid = surface.find("\n            rt_painted_on(rt_paint_layers("), taken = surface.find("\n            colour = rt_lin(painted);");
+    ok &= expect(laid != std::string::npos && taken != std::string::npos && laid < taken && taken < surface.find("p.material = float4(rough, paint.metal,") &&
+                     taken < surface.find(" : colour), own_colour);"),
+                 "and what it makes of the colour and the shine is what the pass writes");
     ok &= expect(holds(body(common, "float3 let_through_from("), "class_ == kClassTranslucent && g_items.Load(at + kItemPaint) == 0u"),
                  "a stain keeps no sun from its surface");
     const std::string lay = body(shade, "void rt_painted_lay(");
