@@ -432,7 +432,7 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     }
     // A colour the game gives to the painted highlight over a paint and to nothing else (a dome's star number, red while it is
     // new) is laid over that paint at a highlight's own level, about a quarter: the record holds the paint alone. One that is
-    // the whole look (a Launch Star, gold to violet and back) is measured with it before and after.
+    // the whole look (a Sling Star, gold to violet and back) is measured with it before and after.
     float seen_live = seen;
     if (seen == 0.0f && cooked.metalness <= 0.0f && cooked.transport == pbr::Transport::Opaque) {
         const auto alike = [&](float env_value, float texel) {
@@ -571,8 +571,16 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     const float cook_gain[3] = {cooked.gain.x * on_gain, cooked.gain.y * on_gain, cooked.gain.z * on_gain};
     const float cook_base[3] = {cooked.base.x * on_base, cooked.base.y * on_base, cooked.base.z * on_base};
     const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
-    if (std::max({file[kSteps][0], file[kSteps][1], file[kSteps][2]}) < kDark) {
+    // Dark throughout, or at its brightest from under the mid grey on (white eyes): the rest of its texels say nothing of a blend.
+    if (std::max({file[kSteps][0], file[kSteps][1], file[kSteps][2]}) < kDark || hi < kSteps / 2u) {
         return rt_record_live(cooked_record, from, to);
+    }
+    // All but black as the game has it now: black it is, where a line through its lightest texel would grey it.
+    constexpr std::uint32_t kLight = kSteps * 3u / 4u;
+    if (std::max({now[std::clamp(kLight, lo, hi)][0], now[std::clamp(kLight, lo, hi)][1], now[std::clamp(kLight, lo, hi)][2]}) < 0.5f * kDark) {
+        pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, was, is));
+        s.gain = s.base = {0.0f, 0.0f, 0.0f};
+        return pbr::pack_surface(s);
     }
     float held = 0.0f, whole = 0.0f;
     for (std::uint32_t n = lo; n <= hi; ++n) {
