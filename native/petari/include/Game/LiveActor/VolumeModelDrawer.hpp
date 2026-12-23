@@ -21,6 +21,8 @@ public:
     // pictures light in place of its stencil volumes.
     ScreenLens::BeamShape mBeam;
     bool mBeamKnown;
+    // It marks how far its owner's pull reaches, through walls: every picture shows the marks, none makes it a lamp's beam.
+    bool mReach;
 };
 
 class VolumeModelDrawInit : public NameObj {

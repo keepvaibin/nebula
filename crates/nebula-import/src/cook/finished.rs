@@ -548,7 +548,7 @@ mod tests {
         let picture = Picture::new(16, 16, texels);
         let plain = colour_of(&art, 0, 0.0, 1.0, true, true, true);
         let source = FinishedMap { plan: &plan, picture: &picture, swap: None };
-        let made = colour_over(&art, 0, 0.0, 1.0, true, true, true, Some(&source));
+        let made = colour_over(&art, &[], 0, 0.0, 1.0, true, true, true, Some(&source));
         assert!(plain.fit.off > 0.2 && made.fit.off < 0.25 * plain.fit.off && made.fit.map, "one map of the two is off {:.3}, the picture {:.3}", plain.fit.off, made.fit.off);
     }
 
@@ -615,7 +615,7 @@ mod tests {
         let picture = Picture::new(64, 64, near.draw(&drawn, 0, 1.0, true, None, None));
         let off = |plan: &Plan| {
             let made = FinishedMap { plan, picture: &picture, swap: None };
-            colour_over(&drawn, 0, 0.0, 1.0, true, true, true, Some(&made)).fit.off
+            colour_over(&drawn, &[], 0, 0.0, 1.0, true, true, true, Some(&made)).fit.off
         };
         let still = off(&near);
         near.still = false;
@@ -631,7 +631,7 @@ mod tests {
             let mut surface = super::super::super::materials_table::Surface::default();
             surface.texture[0] = texture;
             surface.art.vertex_on_map = vertex;
-            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], fit: super::super::Fit { off: 0.0, map: true, vertex }, painted: false, shines: false }]
+            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], height: None, fit: super::super::Fit { off: 0.0, map: true, vertex }, painted: false, shines: false }]
         };
         let kept = |made: &[Made], done: &[u32]| {
             let mut stops = vec![vec![1.0; 4]];

@@ -28,6 +28,7 @@ public:
     bool isEndRevival() const;
     void setStateDoorOpenOrClose();
     void startDemo();
+    static f32 calcDark(const LiveActor* pActor);
 
     const Table* mNamePlateTable;
     GalaxyNamePlate* mNamePlate;

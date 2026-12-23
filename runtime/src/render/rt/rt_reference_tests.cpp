@@ -153,6 +153,7 @@ bool shut(float3 from, float3 dir, float reach) {
 float3 rt_off(float3 at, float3 ng) { return at + ng * 1e-2f; }
 float3 rt_ray_origin(const RtSurface& s, float3) { return s.origin; }
 float3 rt_sky_lighting(float3 dome) { return dome; }
+float3 rt_sky_mirrored(float3 sky, float, float) { return sky; }
 float3 rt_sky_mean() { return g_scene.sky; }
 float3 rt_water_way(float3, float3, float) { return {1.0f, 1.0f, 1.0f}; }
 bool rt_sun_traced() { return true; }
@@ -601,19 +602,20 @@ void cases(float fault) {
 
 }  // namespace
 
-// The room's light by the game's ambient colour and key light (rt_room.h) against a ball of surfaces turned every way, each lit as
-// the game lights it. By the ambient colour alone, as it was, the room keeps a third.
+// The room's light by the game's ambient colour and key light (rt_room.h) against the picture of a white ball lit from the eye, as the
+// game lights it, a point of its disc at a time. By the mean of all its sides, as it was, the room keeps under half.
 static void room_by_the_game() {
     const auto light = [](double v) { v = std::min(v, 1.0); return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
     for (const auto& [ambient, key] : {std::pair{0.4, 0.8}, {0.2, 1.0}, {0.6, 0.0}, {0.0, 0.5}}) {
-        double sum = 0.0;
+        double sum = 0.0, sides = 0.0;
         constexpr int kWays = 20000;
         for (int i = 0; i < kWays; ++i) {
-            sum += light(ambient + key * std::max(2.0 * (i + 0.5) / kWays - 1.0, 0.0));
+            sum += light(ambient + key * std::sqrt(1.0 - (i + 0.5) / kWays));  // rings of the disc, of one area each
+            sides += 0.5 * (light(ambient) + light(ambient + key * (i + 0.5) / kWays));
         }
-        const double want = sum / kWays, got = galaxy::render::core::rt_room_mean(float(ambient), float(key)), alone = light(ambient);
-        const bool good = std::fabs(got - want) < 0.02 * want + 0.001 && (key == 0.0 || alone < 0.7 * want);
-        std::printf("a room of ambient %.1f and key %.1f: %.3f, by every way %.3f, by the ambient alone %.3f: %s\n", ambient, key, got, want, alone,
+        const double want = sum / kWays, got = galaxy::render::core::rt_room_seen(float(ambient), float(key)), mean = sides / kWays;
+        const bool good = std::fabs(got - want) < 0.02 * want + 0.001 && (key == 0.0 || mean < 0.5 * want);
+        std::printf("a room of ambient %.1f and key %.1f: %.3f, its ball's picture %.3f, by all its sides %.3f: %s\n", ambient, key, got, want, mean,
                     good ? "ok" : "FAIL");
         g_ok = g_ok && good;
     }

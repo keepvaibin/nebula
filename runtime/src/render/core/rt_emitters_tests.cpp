@@ -1846,9 +1846,27 @@ bool core_keeps_its_light(bool forgets) {
     return ok && !galaxy::render::core::rt_landmark_light(elsewhere, {}, last) && !last.known;
 }
 
+// The star core's light leaves the things about it their own colours: a mauve dome, a brown wood and a cream floor under it send back every channel by
+// their own share to within a sixth, whatever hue the core is drawn in. The fault: its pure hue (the cooked red, the live cyan), which takes one away.
+bool core_spares_colours(bool pure) {
+    bool ok = true;
+    for (const auto& seen : {std::array<float, 3>{0.589f, 0.041f, 0.027f}, std::array<float, 3>{0.08f, 0.7f, 0.7f}, std::array<float, 3>{0.0f, 0.0f, 0.0f}}) {
+        float light[3];
+        galaxy::render::core::rt_landmark_hue(seen.data(), light);
+        for (int c = 0; c < 3; ++c) {
+            const float given = pure ? seen[static_cast<std::size_t>(c)] / 0.7f : light[c];
+            ok = ok && given > 0.84f && given <= 1.0f;
+        }
+        const bool red = seen[0] > seen[1], cyan = seen[1] > seen[0];
+        ok = ok && (pure || (red ? light[0] > light[1] : cyan ? light[1] > light[0] : light[0] == light[1]));  // a little of its hue stays
+    }
+    return ok;
+}
+
 void test_core_keeps_its_light() {
     expect(core_keeps_its_light(false) && !core_keeps_its_light(true),
            "the star core out of the view: its last light stands, and goes with its stage; the white stand-in each frame (planted) refused");
+    expect(core_spares_colours(false) && !core_spares_colours(true), "the star core's light took the colours of the things about it");
 }
 
 // A cone of light at the edge of the screen: every point it lights (emitter_light's own rule: inside its width, its disc's nearest

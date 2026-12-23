@@ -92,7 +92,7 @@ float2 fall_rest_slope(float2 q, float pixel, out float variance) {
 // sheet (Vlachos 2010; audit 03 §6.3). core/rt_walk.cpp binds them at t8 of the surface pass and the clear layer's passes
 // (RtFrameInput falls, galaxy/render/water/water_pak.h rt_fall_texels): four texels a row, one row a fall: (lip0, drop),
 // (lip1, aeration length), (down, bow: how far the sheet stands out from its lip's plane), (v0, breakup length). With none
-// bound (a null view: its height 0) the stage has one frame, and a fall is taken as broken one breakup length down.
+// bound the view is null, its height 0.
 Texture2D<float4> g_falls : register(t8);
 float3 rt_world_dir(float3 d);        // rt_common.hlsli
 static const uint kFallsMost = 32u;   // water_pak.h kRtFallsMost
@@ -109,32 +109,25 @@ struct FallPlace {
     float breakup;           // how far it falls whole (water_pak.h rt_fall_breakup), units
     float drop;              // lip to foot, units
     float thick;             // its sheet at its lip (water_pak.h rt_fall_thickness), units
-    float half_width;        // half its lip's width, units (0 with no fall bound)
+    float half_width;        // half its lip's width, units (0 for a jet)
+    float launched;          // when the water here left the lip, or the jet's mouth, seconds of the clock
+    bool jet;                // a fountain's column, not a fall
 };
-// With no fall bound: a fall leaving its lip at kFallFreeSpeed, broken at kFallFreeBreakup, kFallFreeDrop high.
-static const float kFallFreeSpeed = 600.0f, kFallFreeBreakup = 600.0f, kFallFreeDrop = 2000.0f, kFallFreeThick = 18.0f;
+// A fall's sheet is thicker than kFallThinnest. Falling water on no fall of the stage's (kFallOffMost units off every one: they all
+// have their lip and foot, fluid.tsv) is a fountain's column: a tube of water full of air that rises at kJetSpeed, whole, its rim torn foam.
+static const float kFallThinnest = 18.0f, kFallOffMost = 400.0f, kJetSpeed = 900.0f, kJetGrain = 9.0f;
 static const float kFallOffSpan = 4.0f;
+// How long ago the water `s` units below a lip left it at `v0`, seconds: it gathers speed as a body falls.
+float fall_time(float s, float v0) {
+    return (sqrt(v0 * v0 + 2.0f * kWaterGravity * max(s, 0.0f)) - v0) / kWaterGravity;
+}
 FallPlace fall_place(float3 p) {
-    FallPlace f;
+    FallPlace f = (FallPlace)0;
     uint width, count;
     g_falls.GetDimensions(width, count);
-    if (count == 0u || width < 4u) {
-        // None bound: one frame for the stage, its aeration one length down (1 - 1/e).
-        const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(rt_world_dir(g_up.xyz)) : float3(0.0f, 1.0f, 0.0f);
-        f.down = -up;
-        f.across = normalize(abs(up.y) < 0.9f ? cross(up, float3(0.0f, 1.0f, 0.0f)) : cross(up, float3(1.0f, 0.0f, 0.0f)));
-        f.out_ = cross(f.across, f.down);
-        f.at = float3(dot(p, f.across), dot(p, f.out_), dot(p, f.down));
-        f.aeration_length = 0.0f;
-        f.half_width = 0.0f;
-        f.v0 = kFallFreeSpeed;
-        f.breakup = kFallFreeBreakup;
-        f.drop = kFallFreeDrop;
-        f.thick = kFallFreeThick;
-        return f;
-    }
-    float best = 3.0e38f;
-    [loop] for (uint i = 0u; i < min(count, kFallsMost); ++i) {
+    f.jet = false;
+    float best = kFallOffMost;
+    [loop] for (uint i = 0u; i < (width < 4u ? 0u : min(count, kFallsMost)); ++i) {
         const float4 a = g_falls.Load(int3(0, int(i), 0));
         const float4 b = g_falls.Load(int3(1, int(i), 0));
         const float4 c = g_falls.Load(int3(2, int(i), 0));
@@ -170,8 +163,24 @@ FallPlace fall_place(float3 p) {
             f.v0 = max(d.x, 1.0f);
             f.breakup = max(d.y, 1.0f);
             f.drop = max(drop, 1.0f);
-            f.thick = max(d.z, kFallFreeThick);
+            f.thick = max(d.z, kFallThinnest);
         }
+    }
+    f.launched = g_stage.z - fall_time(f.at.z, f.v0);
+    if (best >= kFallOffMost) {
+        const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(rt_world_dir(g_up.xyz)) : float3(0.0f, 1.0f, 0.0f);
+        f.down = -up;
+        f.across = normalize(abs(up.y) < 0.9f ? cross(up, float3(0.0f, 1.0f, 0.0f)) : cross(up, float3(1.0f, 0.0f, 0.0f)));
+        f.out_ = cross(f.across, f.down);
+        f.at = float3(dot(p, f.across), dot(p, f.out_), 0.0f);
+        f.aeration_length = 0.0f;
+        f.half_width = 0.0f;
+        f.v0 = kJetSpeed;
+        f.breakup = kFallOffMost;
+        f.drop = kFallOffMost;
+        f.thick = kFallThinnest;
+        f.launched = g_stage.z - dot(p, up) / kJetSpeed;
+        f.jet = true;
     }
     return f;
 }
@@ -188,11 +197,8 @@ float fall_faces_out(FallPlace f, float3 n) {
 // down at the water's own speed, faster the lower it is, stretched as it falls (a rib, a strand, a gap), and never
 // starts again: two copies pulled at one speed for a second and blended (kFallFlowPeriod) slid every part of a fall at
 // 1800 units/s, its lip as fast as its foot, and pulsed once a second as the copies traded places (owner 12-17).
-float fall_time(float s, float v0) {
-    return (sqrt(v0 * v0 + 2.0f * kWaterGravity * max(s, 0.0f)) - v0) / kWaterGravity;
-}
 float fall_launch(FallPlace f) {
-    return f.v0 * (g_stage.z - fall_time(f.at.z, f.v0));
+    return f.v0 * f.launched;
 }
 // The ribs' bend eases as the water breaks up: whole, sharp ribs over a few coarse facets turned what is seen through
 // the sheet in hard angled folds all the way down.
@@ -214,65 +220,48 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
         slope += side * (s.x * f.out_ + s.y * f.down);
         variance += side * lost;
     }
-    const float grown = smoothstep(0.0f, kFallRibGrowth * kFallWholeShare * f.breakup, f.at.z);
+    const float grown = f.jet ? 1.0f : smoothstep(0.0f, kFallRibGrowth * kFallWholeShare * f.breakup, f.at.z);
     variance *= grown * grown;
     const float calm = 1.0f - kFallRibCalm * (f.aeration_length > 0.0f ? 1.0f - exp(-max(f.at.z, 0.0f) / f.aeration_length) : 0.0f);
     return grown * calm * slope * rsqrt(max(faces * faces + side * side, 0.5f));
 }
 
-// What a fall is at a point, three things apart (owner 12-17: one aeration had set the white, the roughness and the mirror
-// together, and its gaps were a third white water):
+// What a fall is at a point:
 //   water   the share of the point the water covers. A sheet falls whole from its lip; past kFallWholeShare of its breakup
-//           length (water_pak.h rt_fall_breakup, Horeni's nappe) it tears into strands down the flow, and past the length
-//           the strands part and spread, the gaps between them open air (kFallCoverBroken, kFallCoverSpread of it water).
-//   white   the share of that water that is whitewater, scattering light (foam_light): air drawn into the falling
-//           water from its lip on, more the farther it has fallen (1 - exp(-s / L_a), the fall's own aeration length:
-//           water_pak.h, Vlachos 2010), in ribbons of filaments that run down with it: glossy at the lip, white in the
-//           drop (laid only past the tear and near the foot, a fall read as clear as glass).
-//   broken  how far it is torn (0 a whole sheet, 1 strands): its face's roughness (fall_sheet_roughness), not its white.
-// Where it strikes the water below (the last kFallImpactShare of its drop, kFallImpactLeast to kFallImpactMost units) the
-// water churns whole: covered, its white the filaments at full churn (thickest threads, clear water between them), down
-// to the water's surface where the sheet ends (rt_transmit.hlsl kFallFootTaper). A solid white over the impact read as
-// a grey curtain 600 units high above Honeyhive's pool in its cave's light (owner 12-18). Strands are long narrow noise across the flow (kStrandWide units at the
-// lip, wider by the foot) and along it in launch time (kStrandTime seconds a cell), so they stretch as they fall, and the
-// field closes on itself over the clock's hour (kStrandCells): nothing in it ever restarts.
-// A torn curtain is no one layer of strands: it is as deep as its sheet was, and deeper as it spreads (a broken jet
-// grows kFallJetSpread a side for each unit it falls, Ervine and Falvey 1987), its strands kFallStrand thick. A look
-// through it crosses its depth over a strand of layers, each covering kFallCoverBroken to kFallCoverSpread of the way,
-// so it meets water on 1 - (1 - cover)^layers of it. One layer for every fall tore Honeyhive's 842-unit fall and Beach
-// Bowl's 1990-unit curtain into the few strands of a trickle, open air between (owner 12-17: large falls substantial,
-// narrow streams apart); the Astro Dome's well, a strand thick, keeps its gaps.
+//           length (water_pak.h rt_fall_breakup, Horeni's nappe) it tears, first at its sides, and what lies between its
+//           streaks is open air, all but kFallFilm of it.
+//   white   the share of that water that is whitewater, scattering light: streaks (fall_streaks), long torn shapes that run
+//           down with the water, stretched as it gathers speed. Air drawn in makes them, more the farther the water has
+//           fallen (1 - exp(-s / L_a), the fall's own aeration length: water_pak.h, Vlachos 2010). A streak is thin froth
+//           (kStreakHeart white) with a bright edge (kStreakEdge), where its water gathers in a rim.
+//   broken  how far it is torn (0 a whole sheet, 1 apart): its face's roughness (fall_sheet_roughness), not its white.
 //   way     the water a straight look crosses where it meets the sheet, units: the sheet at its lip thinned as it
 //           speeds up (continuity: thick x v0 / v), a strand's at least.
+// Where it strikes the water below (the last kFallImpactShare of its drop, kFallImpactLeast to kFallImpactMost units) the
+// streaks close up into foam with a ragged upper edge, down to the water's surface where the sheet ends (rt_transmit.hlsl
+// kFallFootTaper).
 struct FallWater {
     float water, white, broken, way;
     float air;  // 0 to 1: how much air the sheet has taken up on its way down from the lip
 };
-static const float kFallCoverBroken = 0.65f, kFallCoverSpread = 0.45f;
-static const float kFallJetSpread = 0.04f, kFallStrand = 18.0f;
-static const float kFallRibbonWhite = 0.9f, kFallRibbonFrom = 0.25f, kFallRibbonRise = 0.40f, kFallRibbonWide = 70.0f,
-                    kFallRibbonRate = 0.25f, kFallDeepWhite = 0.6f;  // the white between the filaments, the deepest aeration
-// Threads of white over the whole sheet, not in its ribbons alone, as far as the water has taken up air: clear and
-// polished at the lip, broken white and clear water lower down. And its mirror: the share of the sharp picture that the
-// broken face scatters into the sky's mean light (a fall that mirrored whole palm trees read as polished glass).
-static const float kFallSprayWhite = 0.75f, kFallMirrorBroken = 0.9f, kFallAirRough = 0.30f;
-static const int kFallRibbonPeriods = 4;  // 1 / kFallRibbonRate: kStrandCells / 4 closes on itself at the hour
-// White water's filaments (fall_filaments): kFilamentOctaves fields of thread, the first kFilamentWide units across,
-// each kFilamentNarrow of the one before and kFilamentFade of its weight, faster down the fall as they narrow (launch
-// time at 1, 2, 4 times the strands' rate: the finer threads tear and run on faster); a thread is a field's ridge
-// (1 - |2n - 1|) to kFilamentSharp, so it is thin with soft sides, never a cut edge.
-static const uint kFilamentOctaves = 3u;
-static const float kFilamentWide = 22.0f, kFilamentNarrow = 0.42f, kFilamentFade = 0.62f, kFilamentSharp = 2.5f,
-                   kFilamentSharpHeart = 1.0f;
-static const float kFallImpactShare = 0.2f, kFallImpactLeast = 150.0f, kFallImpactMost = 600.0f;
-static const float kStrandWide = 30.0f, kStrandTime = 0.4f, kStrandFine = 0.37f, kStrandSoft = 0.1f;
-static const int kStrandCells = 9000;  // 3600 s (g_stage.z's hour) / kStrandTime
-// Clumps: a torn strand is no even rope but lumps of water and air that ride down it, laid in launch time (kClumpTime
-// seconds a cell, kClumpWide units across) so they run down at the water's speed and stretch as they fall. They swing a
-// strand's cover by kClumpCover and its white by kClumpWhite: without them the strands were fixed vertical bars (owner
-// 12-17: "vertically streaked").
-static const float kClumpTime = 0.08f, kClumpWide = 90.0f, kClumpCover = 0.12f, kClumpWhite = 0.5f;
-static const int kClumpCells = 45000;  // 3600 s / kClumpTime
+static const float kFallJetSpread = 0.04f, kFallStrand = 18.0f;  // a broken jet's growth a side a unit (Ervine and Falvey 1987)
+static const float kFallMirrorBroken = 0.9f, kFallAirRough = 0.30f;  // the share of a broken face's sharp mirror lost to the sky's mean
+static const float kFallFilm = 0.25f, kFallImpactShare = 0.14f, kFallImpactLeast = 40.0f, kFallImpactMost = 260.0f;
+// The streaks' field: three octaves, each kStreakWide grains across (a grain: a part of the lip's width, kStreakGrain) and
+// kStreakTime seconds of launch long, of kStreakShare. The finest is the fibre of the froth too. A point is in a streak where the
+// field passes kStreakLip at the lip, kStreakAir in water full of air; a second, fainter layer of them hangs behind the first.
+static const uint kStreakOctaves = 3u;
+static const float kStreakWide[kStreakOctaves] = {1.1f, 0.45f, 0.16f}, kStreakTime[kStreakOctaves] = {0.24f, 0.18f, 0.24f},
+                   kStreakShare[kStreakOctaves] = {0.40f, 0.32f, 0.28f};
+static const int kStreakCells[kStreakOctaves] = {15000, 20000, 15000};  // 3600 s (g_stage.z's hour) / kStreakTime
+static const float kStreakGrain = 0.2f, kStreakGrainLeast = 5.0f, kStreakGrainMost = 40.0f;  // of half the lip's width; units
+static const float kStreakLip = 0.57f, kStreakAir = 0.50f, kStreakFoot = 0.24f, kStreakSide = 0.14f, kStreakSoft = 0.03f;
+static const float kStreakHeart = 0.62f, kStreakEdge = 0.95f, kStreakBehind = 0.38f, kStreakSpread = 0.12f;
+static const float kStreakRaised = 1.8f;
+static const float kFallSideWide = 40.0f;  // how far in from its sides a torn sheet frays, units
+static const float kStreakTall = 0.12f;  // of a fall's drop, at most, in place of half its width: a low fall's slow water lays blots, not streaks
+static const float kJetRimFrom = 0.4f, kJetRimTo = 0.8f;  // a jet's foamed rim, by its face's cosine to the eye
+static const float kJetFrayFrom = 0.15f, kJetFrayTo = 0.6f;  // and where that rim frays, as a fall's sides do
 // sea_noise with its second axis closing on itself every `period` cells.
 float fall_strand_noise(float2 p, int period) {
     const float2 cell = floor(p);
@@ -290,29 +279,20 @@ float fall_strand_noise(float2 p, int period) {
     }
     return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
 }
-// The strands' field at `across` units over the sheet, its cells `cells` of launch time from the clock's start: 0 to 1.
-float fall_strands(float across, float cells, float wide) {
-    const float x = across / wide;
-    return 0.64f * fall_strand_noise(float2(x + 5.3f, cells), kStrandCells) +
-           0.36f * fall_strand_noise(float2(x / kStrandFine + 71.9f, 2.0f * cells + 3.0f), 2 * kStrandCells);
-}
-// The white water's threads at `x` units across the sheet, `cells` of launch time: 0 to 1. `band`, the ribbon's churn
-// (0 to 1), thickens them, its ridges' power from kFilamentSharp to kFilamentSharpHeart: wider threads at a ribbon's
-// heart, a few fine ones at its edge, clear water between them everywhere. The brightest octave's thread at a point
-// (each octave a fainter, finer one), not their mean: a mean of the octaves blurred the threads into a grey, and threads
-// thickened by a gain merged into solid white masses with clear holes between, dark blotches on Honeyhive's fall (12-17).
-float fall_filaments(float x, float cells, float band) {
-    const float sharp = lerp(kFilamentSharp, kFilamentSharpHeart, band);
-    float threads = 0.0f, wide = kFilamentWide, amp = 1.0f, rate = 1.0f;
-    [unroll] for (uint o = 0u; o < kFilamentOctaves; ++o) {
-        const int period = kStrandCells * int(rate);  // closes on itself each hour at every rate
-        const float n = fall_strand_noise(float2(x / wide + 13.3f * float(o + 1u), rate * cells + 7.1f * float(o)), period);
-        threads = max(threads, amp * pow(saturate(1.0f - abs(2.0f * n - 1.0f)), sharp));
-        wide *= kFilamentNarrow;
-        amp *= kFilamentFade;
-        rate *= 2.0f;
+// The streaks' field at `x` grains across the sheet, water that left its lip at `launched` seconds: x its value, 0 to 1 with 0.5 its
+// middle, y its fibre. An octave under two pixels wide (`pixel` grains each) goes to its middle: a far fall neither crawls nor sparkles. Those left
+// are raised by as much (kStreakRaised at most): with the fine ones alone gone the Observatory's fall was one flat grey band.
+float2 fall_streaks(float x, float launched, float pixel) {
+    float sum = 0.0f, n = 0.0f, whole = 0.0f, kept = 0.0f;
+    [unroll] for (uint o = 0u; o < kStreakOctaves; ++o) {
+        n = fall_strand_noise(float2(x / kStreakWide[o] + 17.3f * float(o + 1u), launched / kStreakTime[o]), kStreakCells[o]);
+        const float gone = saturate(2.0f * pixel / kStreakWide[o] - 0.5f), share = kStreakShare[o] * (1.0f - gone);
+        n = lerp(n, 0.5f, gone);
+        sum += kStreakShare[o] * (n - 0.5f);
+        whole += kStreakShare[o] * kStreakShare[o];
+        kept += share * share;
     }
-    return threads;
+    return float2(0.5f + sum * min(sqrt(whole / max(kept, 1e-6f)), kStreakRaised), n);
 }
 // Where a fall strikes the water it falls into (its plunge): the share of a point of that water (`p`, rt_wave_world)
 // its white water covers, 0 to 1. A plunging jet carries air under and the air rises about where it strikes (Ervine and
@@ -352,53 +332,31 @@ float fall_plunge(float3 p) {
     return dense > 0.0f ? saturate((field - (1.0f - dense)) / kFallPlungeEdge) : 0.0f;
 }
 
-FallWater fall_water_of(FallPlace f, float across) {
-    const float s = f.at.z;
+FallWater fall_water_of(FallPlace f, float across, float pixel, float facing) {
+    const float s = max(f.at.z, 0.0f);
     const float tear = kFallWholeShare * f.breakup;
-    const float broken = saturate((s - tear) / max(f.breakup - tear, 1.0f));
-    const float spread = saturate((s - f.breakup) / (2.0f * f.breakup));
-    const float layer = 1.0f - (1.0f - kFallCoverBroken) * broken - (kFallCoverBroken - kFallCoverSpread) * spread;
-    const float layers = max((f.thick + 2.0f * kFallJetSpread * max(s - tear, 0.0f)) / kFallStrand, 1.0f);
-    const float cover = 1.0f - pow(max(1.0f - layer, 0.0f), layers);
-    // The field's value above which a point is in a strand, so `cover` of the sheet is (the field's spread about its
-    // middle some 0.2): a whole sheet 0.08 (all of it), spread strands 0.54.
-    const float edge = 0.5f - 0.84f * (cover - 0.5f);
-    const float time = fall_time(s, f.v0);
-    const float cells = (g_stage.z - time) / kStrandTime;
-    const float x = fall_braided(float2(across, f.v0 * (g_stage.z - time)));
-    const float n = fall_strands(x, cells, kStrandWide * (1.0f + s / f.drop));
-    // The clumps grow as the sheet tears: none on a whole sheet.
-    const float clump = (fall_strand_noise(float2(x / kClumpWide + 17.1f, (g_stage.z - time) / kClumpTime), kClumpCells) - 0.5f) * broken;
-    const float lumped = n + kClumpCover * clump;
+    const float grain = f.jet ? kJetGrain : clamp(kStreakGrain * min(f.half_width, kStreakTall * f.drop), kStreakGrainLeast, kStreakGrainMost);
+    const float x = fall_braided(float2(across, fall_launch(f))) / (grain * (1.0f + kStreakSpread * s / f.drop));
+    const float2 n = fall_streaks(x, f.launched, pixel / grain), behind = fall_streaks(1.3f * x + 41.7f, f.launched, pixel / grain);
     FallWater w;
-    w.water = smoothstep(edge - kStrandSoft, edge + kStrandSoft, lumped);
-    // White water in ribbons of filaments: a ribbon (kFallRibbonWide units across, laid in launch time as the strands are,
-    // swung by the clumps) is where the water churns, rising smoothly over kFallRibbonRise from kFallRibbonFrom, and
-    // inside it the white is threads (fall_filaments), clear water between them. White water is water: it covers what is
-    // behind (on a strand's thin edge alone it was half what is behind, grey slivers). Replaced (TO-PEER Batch A): one
-    // band field over a hard threshold, streaked by a second, cut flat-edged ribbons and round grey blobs; and before
-    // that a white haze over every strand read as grey soup (owner 12-17).
-    // Laid at a quarter of the strands' launch time, so a ribbon runs long down the fall (at a half it was nearly round:
-    // round clear holes in Honeyhive's white water), its period a quarter of the hour's cells, so it closes on itself
-    // at the hour as the strands do (at kStrandCells it jumped from half its period back to 0 there, a seam each hour).
-    const float ribbon = fall_strand_noise(float2(x / kFallRibbonWide + 41.7f, kFallRibbonRate * cells), kStrandCells / kFallRibbonPeriods);
-    // Its air by its way down from the lip; with no fall bound, by how far it is torn.
-    const float air = f.aeration_length > 0.0f ? 1.0f - exp(-max(s, 0.0f) / f.aeration_length) : broken;
-    const float churn = air * (ribbon + kClumpWhite * clump);
-    const float impact_height = clamp(kFallImpactShare * f.drop, kFallImpactLeast, kFallImpactMost);
-    const float impact = smoothstep(f.drop - impact_height, f.drop, s);
-    const float band = max(smoothstep(kFallRibbonFrom, kFallRibbonFrom + kFallRibbonRise, churn), impact);
-    w.white = kFallRibbonWhite * band * max(fall_filaments(x, cells, band), kFallDeepWhite * air * air);
-    w.white = max(w.white, kFallSprayWhite * air * air * fall_filaments(x, cells, air));
-    w.air = air;
-    w.water = max(w.water, w.white);
-    w.water = lerp(w.water, 1.0f, 0.85f * impact);
-    w.broken = max(broken, impact);
-    w.way = max(f.thick * f.v0 / sqrt(f.v0 * f.v0 + 2.0f * kWaterGravity * max(s, 0.0f)), kFallStrand);
+    w.broken = saturate((s - tear) / max(f.breakup - tear, 1.0f));
+    w.air = f.jet ? 1.0f : 1.0f - exp(-s / max(f.aeration_length, 1.0f));
+    const float high = 2.0f * n.x * clamp(kFallImpactShare * f.drop, kFallImpactLeast, kFallImpactMost);
+    const float impact = f.jet ? smoothstep(kJetRimTo, kJetRimFrom, facing) : smoothstep(f.drop - high, f.drop, s);
+    const float side = f.jet ? smoothstep(kJetFrayTo, kJetFrayFrom, facing) : saturate(1.0f - (f.half_width - abs(f.at.x)) / min(kFallSideWide, 0.4f * max(f.half_width, 1.0f)));
+    const float edge = lerp(kStreakLip, kStreakAir, w.air) - kStreakFoot * impact + kStreakSide * side * side * w.air;
+    const float soft = kStreakSoft + 0.25f * pixel / grain, over = n.x - edge;
+    const float streak = smoothstep(-soft, soft, over);
+    const float bright = smoothstep(0.35f, 0.75f, n.y) * (1.0f - 0.4f * smoothstep(0.05f, 0.2f, over));
+    w.white = streak * max(lerp(kStreakHeart, kStreakEdge, bright), kStreakEdge * impact);
+    w.white = max(w.white, kStreakBehind * smoothstep(-soft, 2.0f * soft, behind.x - edge) * (0.5f + behind.y));
+    w.water = max(w.white, lerp(1.0f, kFallFilm * (1.0f - side), max(w.broken, side * w.air)));
+    w.broken = max(w.broken, impact);
+    w.way = max(f.thick * f.v0 / sqrt(f.v0 * f.v0 + 2.0f * kWaterGravity * s), kFallStrand);
     return w;
 }
-// At `p`, its face `n`, both the world's: a curtain's face across its lip, its side along it, blended.
-FallWater fall_water_at(float3 p, float3 n) {
+// `pixel`: the pixel there, units; `facing`: its face's cosine to the eye. At `p`, its face `n`, both the world's: a curtain's face across its lip, its side along it, blended.
+FallWater fall_water_at(float3 p, float3 n, float pixel, float facing) {
     const FallPlace f = fall_place(p);
     const float faces = fall_faces_out(f, n);
     FallWater w;
@@ -408,7 +366,7 @@ FallWater fall_water_at(float3 p, float3 n) {
     w.air = 0.0f;
     w.way = kFallStrand;
     [branch] if (faces > 0.0f) {
-        const FallWater a = fall_water_of(f, f.at.x);
+        const FallWater a = fall_water_of(f, f.at.x, pixel, facing);
         w.water += faces * a.water;
         w.white += faces * a.white;
         w.broken += faces * a.broken;
@@ -416,13 +374,24 @@ FallWater fall_water_at(float3 p, float3 n) {
         w.way = a.way;
     }
     [branch] if (faces < 1.0f) {
-        const FallWater b = fall_water_of(f, f.at.y + kFallPhaseSeed.y);
+        const FallWater b = fall_water_of(f, f.at.y + kFallPhaseSeed.y, pixel, facing);
         w.water += (1.0f - faces) * b.water;
         w.white += (1.0f - faces) * b.white;
         w.broken += (1.0f - faces) * b.broken;
         w.air += (1.0f - faces) * b.air;
         w.way = b.way;
     }
+    return w;
+}
+// A splash's sheet (a mesh of falling water the game cuts by an alpha test: the crown a body throws up as it goes in). What the
+// test left of it is flecks of white water.
+FallWater fall_flecks() {
+    FallWater w;
+    w.white = kStreakEdge;
+    w.water = 1.0f;
+    w.broken = 1.0f;
+    w.air = 1.0f;
+    w.way = kFallStrand;
     return w;
 }
 // Its face's roughness: a whole sheet's polished water, a torn one's strands rougher, never its white water's (that

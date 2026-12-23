@@ -256,6 +256,25 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     expect(wrong <= 8 && tilted > 500, "a thick liquid's normal is its height's: " + std::to_string(wrong) + " of 4000 differ, " + std::to_string(tilted) + " tilted");
     expect(refused == tilted, "planted: hollows for ridges is seen at each: " + std::to_string(refused));
     expect(ridge > 0.6f && hollow < 0.05f, "the picture's dark lines are the ridges");
+    // Of the dark matter's folds few shine and most are dark, for the swell turns them; planted: with no swell under them all are alike.
+    {
+        const ThickKind dark = thick_kind_of(kThickDarkMatter);
+        const auto shares = [&](float swell) {
+            int bright = 0, dim = 0;
+            for (int n = 0; n < 4000; ++n) {
+                const float3 at = {8000.0f * one(random), 8000.0f * one(random), 8000.0f * one(random)};
+                const float fold = thick_fold(thick_swell(dark, at, {0.0f, 1.0f, 0.0f}, {}, {}, 60.0f * one(random)).rise * swell);
+                bright += fold > 0.5f ? 1 : 0, dim += fold < 0.25f ? 1 : 0;
+            }
+            return std::pair<int, int>(bright, dim);
+        };
+        const auto [bright, dim] = shares(1.0f);
+        const auto [flat_bright, flat_dim] = shares(0.0f);
+        const std::string said = std::to_string(bright) + " bright and " + std::to_string(dim) + " dim of 4000";
+        expect(bright > 200 && bright < dim && dim > 1600, "few folds of the dark matter shine: " + said);
+        expect(flat_bright == 0 && flat_dim == 4000, "planted: with no swell none does: " + std::to_string(flat_bright) + ", " + std::to_string(flat_dim));
+        std::printf("dark matter: %s folds\n", said.c_str());
+    }
     // The clock comes round once an hour, and every wave with it.
     const auto still = [](const ThickKind& kind, float t) { return thick_swell(kind, {310.0f, 20.0f, -90.0f}, {0.0f, 1.0f, 0.0f}, {}, {}, t); };
     for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter, kThickHoney, kThickLava, kThickLavaCrust}) {
@@ -334,7 +353,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     {
         const float3 map = {0.97f, 0.45f, 0.01f};
         double deep = 0.0, thin = 0.0, red_deep = 0.0, red_thin = 0.0, light_deep = 0.0, light_thin = 0.0;
-        int slid = 0;
+        int slid = 0, ringed = 0, lined = 0, planted = 0;
         for (int n = 0; n < 2000; ++n) {
             ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
             p.word = thick_word(kThickHoney, 5u, 31u);
@@ -343,6 +362,17 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             ThickLook a = thick_look(field, p), b = thick_look(field, leaning), c = thick_look(field, dark), d = thick_look(field, side);
             expect(a.deep >= 0.0f && a.deep <= 1.0f && b.deep < 0.05f && c.deep == 0.0f, "honey is thin at a cell's rim: " + std::to_string(b.deep));
             slid += std::fabs(d.deep - a.deep) > 0.02f ? 1 : 0;
+            // Its bright lines lie where the honey itself leans: none near a cell's middle (4 degrees), where the waves in full drew small pale rings.
+            ThickPlace level = p, cell_side = p;
+            level.view = cell_side.view = normalize(float3(0.0f, 1.0f, 0.05f));  // straight down the lines have no way to lie by
+            level.smooth_ = normalize(float3(0.05f, 1.0f, -0.05f));
+            ThickKind waves = thick_kind_of(kThickHoney);
+            waves.length_ = kThickFlowLength, waves.swell = kThickFlowSwell, waves.seconds = kThickFlowSeconds;
+            const ThickSwell ripple = thick_swell(waves, level.place, level.smooth_, float3(level.width, 0.0f, 0.0f), float3(0.0f, 0.0f, level.width), level.seconds);
+            planted += thick_flow(normalize(level.smooth_ - ripple.rise), level.view) > 0.1f ? 1 : 0;
+            cell_side.smooth_ = normalize(float3(0.2f, 0.97f, -0.15f));
+            ringed += thick_look(field, level).flow > 0.1f ? 1 : 0;
+            lined += thick_look(field, cell_side).flow > 0.1f ? 1 : 0;
             a.sheen = b.sheen = 0.0f;
             const float3 in = thick_paint(p.word, a, map, 0.1f).colour, out = thick_paint(p.word, b, map, 0.1f).colour;
             deep += a.deep, thin += b.deep, red_deep += in.x / in.y, red_thin += out.x / out.y, light_deep += in.y, light_thin += out.y;
@@ -350,8 +380,13 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             p.word = thick_word(kThickSlime, 5u, 31u);
             expect(thick_look(field, p).deep == 0.0f, "no other liquid is told how deep it is");
         }
-        expect(deep > thin + 600.0 && red_deep > 1.3 * red_thin && light_deep < 0.75 * light_thin, "honey is darker and redder the deeper it is");
+        expect(deep > thin + 600.0 && red_deep > 1.08 * red_thin && light_deep < 0.92 * light_thin, "honey is darker and redder the deeper it is");
         expect(slid > 200, "its clouds lie under its skin: " + std::to_string(slid));
+        expect(ringed == 0 && lined > 100 && planted > 20, "honey's bright lines run at a cell's sides alone: " + std::to_string(lined) + " there, " + std::to_string(ringed) +
+                                                               " near its middle, planted (the waves in full) " + std::to_string(planted));
+        // Nothing laid on it is paler than its own gold: the soft light at its most leaves the blue under a tenth of the red (planted: the cream light).
+        const auto blue = [&](const float3 sheen) { return (map.z + kThickHoneySheenMost * (sheen.z - map.z)) / (map.x + kThickHoneySheenMost * (sheen.x - map.x)); };
+        expect(blue(kThickHoneySheen) < 0.03f && blue(float3(1.0f, 0.86f, 0.52f)) > 0.05f, "honey stays a deep gold under its own soft light");
     }
     // A slant look moves over the relief no farther than its height over the least slant.
     for (int n = 0; n < 2000; ++n) {

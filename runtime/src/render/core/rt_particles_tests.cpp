@@ -100,13 +100,15 @@ void its_light_packed() {
 void spray_is_lit_by_the_traced_light() {
     float rows[16] = {1.0f, 0.7f, 0.85f, 8.0f, 0.0f, 1.0f, 0.0f, 0.5f, 9.0f, 9.0f, 9.0f, 0.0f, 9.0f, 9.0f, 9.0f, 1.0f};
     const float way[3] = {1.0f, 0.0f, 0.0f}, sun[3] = {0.9f, 0.8f, 0.7f}, sky[3] = {0.3f, 0.3f, 0.4f};
-    rt_white_water_rows(rows, way, sun, sky);
+    rt_white_water_rows(rows, way, sun, sky, kRtMistSpray);
     expect(rows[1] == 1.0f && rows[2] == 0.7f && rows[3] == 25.0f && rows[0] == 1.0f, "all of its colour lit, g 0.7, a soft edge");
     expect(rows[4] == 1.0f && rows[5] == 0.0f && rows[7] == 0.5f, "the traced sun's way, the reach of it the game's");
     expect(near(rows[8], 0.855f, 1.0e-5f) && near(rows[10], 0.665f, 1.0e-5f) && near(rows[14], 0.38f, 1.0e-5f),
            "the traced sun and sky at water's albedo");
     const float none[3] = {0.0f, 0.0f, 0.0f};
-    rt_white_water_rows(rows, none, sun, sky);
+    expect(rows[15] == 1.0f + kRtWhiteMist, "a spray is mist, its soft fade the game's");
+    rt_white_water_rows(rows, none, sun, sky, kRtMistVeil);
+    expect(rows[15] == 1.0f + kRtWhiteMist, "the mark is set once");
     expect(rows[8] == 0.0f && near(rows[12], 0.285f, 1.0e-5f), "no sun traced: the sky alone");
 }
 

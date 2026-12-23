@@ -57,6 +57,7 @@ static const uint kSeaAnchors = 368u;   // then open_cap
 
 static const uint kSeaBedsAcross = 4096u;
 static const uint kSeaBowl = 0u, kSeaRing = 1u;   // water_types.h FluidBodyKind
+bool sea_still_kind(uint kind) { return kind == 4u || kind == 6u || kind == 7u; }  // an area's box or cylinder, a pool: it lies level, no swell
 // Whether a body's mesh there is laid on its own plane (water_displace_clipmap.hlsl displace_rings: a bowl, an area's box or
 // cylinder, a pool). A ring's or a ball's stands on the world's three planes (displace_surface), level or not: read by its own
 // plane wherever the rail ran level, Sea Slide's water was lit by other waves than it was raised by, with a seam where it tipped.
@@ -113,6 +114,31 @@ SeaWater sea_water(uint triangle_, uint word15, float depth) {
         w.body = at != 0u ? table + at : 0u;
     }
     return w;
+}
+// A still pool: water of the game's own sheets, or a body that lies level (an area's box or cylinder, a pool), never a sea or a ball of water
+// with a swell. The game gives it its depth by paint: Freezeflame's cold pool and the Star Festival's paved moat are a few metres of clear
+// water over a floor in the shade of night, and by the water's own way and a dark sky's mirror alone they were a dry floor. A still pool
+// has its water's own light as over kThinWaterWay (rt_transmit.hlsl), and the net its waves gather lies on its floor and in its water
+// whatever light it stands in.
+bool still_pool(uint triangle_) {
+    const SeaWater w = sea_water(triangle_, 0u, 0.0f);
+    return triangle_ == 0u || (w.body != 0u && sea_still_kind(g_items.Load<SeaBody>(w.body).kind));
+}
+// A ball of water about a core (a sphere, an area's, a globe).
+bool water_ball(uint triangle_) {
+    const uint body = sea_water(triangle_, 0u, 0.0f).body;
+    const uint kind = body != 0u ? g_items.Load<SeaBody>(body).kind : kSeaRing;
+    return kind == 2u || kind == 5u || kind == 10u;
+}
+// Where its sheet lies a unit or a few over a level floor it is no shore's last edge either: its surface stays whole there, its waves as over
+// kPoolFloor units. Told from a shore by how level the floor lies (`level`: the floor's own face against the still water's). 0 to 1.
+static const float kPoolFloor = 150.0f;        // the depth its waves and their net have at least
+static const float kPoolLevelFrom = 0.978f;    // the floor within 12 degrees of the still water
+static const float kPoolLevelWhole = 0.9976f;  // whole by 4
+static const float kPoolFilm = 8.0f;           // units of water over it: whole to this
+static const float kPoolFilmNone = 60.0f;      // none past this, where a shore's waves stand whole (kShoreCalm)
+float painted_pool(uint triangle_, float level, float depth) {
+    return still_pool(triangle_) ? smoothstep(kPoolLevelFrom, kPoolLevelWhole, level) * (1.0f - smoothstep(kPoolFilm, kPoolFilmNone, depth)) : 0.0f;
 }
 
 float sea_bed_texel(SeaBody b, int2 at, uint2 size) {
@@ -227,6 +253,37 @@ float sea_held(SeaHead f, float3 up, float3 at, float4 shift, float ripple, floa
     return abs(whole) > 1e-6f ? capped_detail(shift.xyz, ripple, cap, slope_bound).y / whole : 1.0f;
 }
 
+// Whether a body's ring is a slide's track (Loopdeeloop's, Loopdeeswoop's): its rail falls and turns over, its rows' normals a sixth of a turn from the
+// first's or more. A ring that lies level (Sea Slide's) is none.
+bool ring_is_slide(uint ring) {
+    if (ring == 0u) {
+        return false;
+    }
+    const uint table = g_at.x + asuint(g_sky_faces.z);
+    const uint2 body = g_items.Load2(table + 16u + (ring & ~kRingHit) * 16u);
+    if (body.y < 9u) {
+        return false;
+    }
+    const float3 first = normalize(asfloat(g_items.Load3(table + body.x + 16u)));
+    float least = 1.0f;
+    [loop] for (uint k = 1u; k < 8u; ++k) {
+        least = min(least, dot(first, normalize(asfloat(g_items.Load3(table + body.x + (body.y * k / 8u) * 32u + 16u)))));
+    }
+    return least < 0.5f;
+}
+// The still surface of the pixel's ring as the eye meets it. A slide's rows are too few for its bends: at the head of Loopdeeswoop's drop their normal
+// faced away from the eye on a stretch the eye sees from above, and what is seen through the water and mirrored in it jumped there along an edge. The
+// eye never meets the track flatter than kSlideFacing, from whichever side.
+static const float kSlideFacing = 0.35f;
+float3 ring_still(uint ring, float3 at) {
+    const float3 still = rt_ring_normal(ring, at);
+    if (!ring_is_slide(ring)) {
+        return still;
+    }
+    const float3 view = -normalize(at);
+    const float facing = dot(still, view);
+    return normalize(still + view * ((facing < 0.0f ? -1.0f : 1.0f) * max(kSlideFacing - abs(facing), 0.0f)));
+}
 // Whether a hit's ring is a channel's, laid along a rail (a row a stretch of it).
 bool sea_on_rail(uint triangle_) {
     return g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (triangle_ & ~kRingHit) * 16u) > 1u;
@@ -640,6 +697,21 @@ float3 water_tilted(float3 smooth_, float3 gradient) {
     const float3 tilt = eye - smooth_ * dot(eye, smooth_);
     const float slope = length(tilt);
     return normalize(smooth_ - tilt * (slope > kSlopeMost ? kSlopeMost / max(slope, 1e-6f) : 1.0f));
+}
+
+// The sun seen up through the waves, over a face's own light: the share of the slopes about `n` that bend `look` to it (Walter et al. 2007, the
+// transmitted lobe), spread by the slopes the face hides (`hidden`, their variance) and by the sun's own disc. A wave turns a look by `ior` - 1 of
+// its slope, so the disc is that much wider among slopes.
+float under_sun_seen(float3 look, float3 n, float ior, float hidden) {
+    const float3 h = normalize(g_sun.xyz - ior * look);
+    const float nh = dot(n, h), up_h = -dot(g_sun.xyz, h), eye_h = -dot(look, h);
+    if (!(nh > 0.0f && up_h > 0.0f && eye_h > 0.0f)) {
+        return 0.0f;
+    }
+    const float disc = g_sun.w / (ior - 1.0f);
+    const float spread = max(hidden, 0.0f) + 0.5f * disc * disc, slope = (1.0f - nh * nh) / (nh * nh);
+    const float lobe = exp(-slope / spread) / (spread * nh * nh * nh * nh), across = ior * eye_h - up_h;
+    return lobe * (1.0f - fresnel_dielectric(eye_h, ior, 1.0f)) * eye_h * up_h * ior * ior / (max(-dot(look, n), 0.05f) * across * across);
 }
 
 #endif

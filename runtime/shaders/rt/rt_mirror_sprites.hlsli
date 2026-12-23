@@ -17,7 +17,7 @@
 // alone, not the map's by it), kSpriteHasMask (a second map, TEX(3), masks it: particle.hlsl flags bit 2, c and a by
 // its colour and alpha) and that map's index in bits 12-31. Rosalina's aura is an opaque rainbow square in its first
 // map shaped into soft sparkles by the second: by the first alone a mirror drew it as hard rainbow squares.
-static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHasMask = 1u << 10u;
+static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHasMask = 1u << 10u, kSpriteMist = 1u << 11u;
 static const uint kSpriteBytes = 48u, kSpriteFaces = 8u, kSpriteHead = 48u;  // rt_walk.h kSpriteHeadWords
 static const float kSpriteReach = 2.4494898f;     // rt_pose_pass.h kParticleReach
 static const float kSpriteLightMost = 4.0f;      // rt_particles.h kRtSpriteLightMost
@@ -99,7 +99,9 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
             uint w, h;
             g_textures[NonUniformResourceIndex(texture)].GetDimensions(w, h);
             const float level = max(log2(max(cone * t / (2.0f * place.w) * float(max(w, h)), 1e-6f)), 0.0f);
-            map = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, float2(0.5f + 0.5f * q.x, 0.5f - 0.5f * q.y), level);
+            const bool mist = (look.z & kSpriteMist) != 0u;  // particle.hlsl particle_mist, its drops too fine for a mirror
+            map = g_textures[NonUniformResourceIndex(texture)].SampleLevel(g_wrap, float2(0.5f + 0.5f * q.x, 0.5f - 0.5f * q.y), mist ? max(level, 3.0f) : level);
+            map.a *= mist ? 1.0f - smoothstep(0.5f, 1.0f, length(q)) : 1.0f;
         }
         const float4 prm = sprite_rgba(look.x);
         const float3 env = sprite_rgba(look.y).rgb;

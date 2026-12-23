@@ -135,7 +135,10 @@ inline constexpr float kRtOpenShare = 0.22f;
 // Where the drawn sky itself gives little (space), the least is what the game lays on things at that place in the mean, up to
 // this much: the far side of a planet the game lights is no night. Good Egg's reference has its shade at 0.32 of the sunlit grass,
 // and the game's own light there is 0.30 of white; at the bare least it was 0.2, and a marble floor's warm squares went grey.
-inline constexpr float kRtPlaceMost = 0.35f;
+inline constexpr float kRtPlaceMost = 0.45f;
+// Under a low sun the eye settles to the sky: level ground has at least this much of white from sun and sky together, the sky's part
+// kRtPlaceMost at the most. Buoy Base's sun stands 12 degrees up: without this, what faces away from it has a tenth of white.
+inline constexpr float kRtLevelShare = 0.62f;
 
 class RtSurfaces {
 public:
@@ -171,18 +174,53 @@ private:
 // keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
 std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
 
-// Item word 12 (RtLook::colour) of a clear gem (look class glass, index 1.7 up: `index` is item word 15) whose row gives
-// no colour of its own, only a plain grey way through, and whose record is all colour and no map: the hue the game gives
-// this draw, the record's gain, at its brightest channel whole. A Star Bit's colour is set at run time and stands in its
-// record alone; by the row's grey every Star Bit was grey, seen directly and through a crystal. Any other: `colour`.
-std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept;
+// The one rule for every crystal and jewel of the game (glass of the gem substance's index, kRtGemLeast hundredths over 1, up): cut
+// stone of index 1 + kRtGemIndex / 100, `tint` of the hue in what passes through it once (rt_transmit.hlsl) and `body` of the light
+// scattered inside it in that hue. A gem the game draws over what is behind it is clear: a tint that is seen and no more, what it holds
+// in its own colours. One the game draws solid (a Star Bit, a door's jewel), or whose row keeps half its hue or more (a Star Bit that
+// fades), is dyed through, and a little is seen through it. A solid one's tint is 255 of 255, the mark the shaders know it by.
+struct RtGemLaw {
+    float tint, body;
+};
+inline constexpr RtGemLaw kRtGemClear{0.65f, 0.05f}, kRtGemDyed{0.95f, 0.55f};
+// How much of the clear law's tint a stone shows by the tint keep of its row: kRtGemShown at kRtGemKeep and under, whole from
+// kRtGemKeep / kRtGemShown up (Space Junk's; a crystal box's between).
+inline constexpr float kRtGemShown = 0.7f, kRtGemKeep = 0.10f;
+// The body's byte of a stone that is a hollow shell (rt_inner_wall): no body. Its thin wall holds no light of its own and mirrors no studio, or
+// both stood as a haze before what is in it (Gateway's bell).
+inline constexpr std::uint32_t kRtGemHollow = 1u << 8u;
+// A deep stone (the rolling rock's ruby): dyed through as a dyed one, but its colour is in what passes and is thrown back, not in light
+// scattered in it, which stood over its facets as one even red. Its row says so by a body under kRtGemDeepRow of 254, with its hue kept whole.
+inline constexpr RtGemLaw kRtGemDeep{0.95f, 0.28f};
+inline constexpr std::uint32_t kRtGemDeepRow = 20u;
+inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
-// A clear gem the game draws solid (glass of the gem substance's index 1.55 up, of a hue or painted by its art: a Star Bit,
-// floating or in a crystal, or a door's jewel; drawn solid, so nothing is traced through it) is a polished stone of its colour, shining
-// with a little of its own light; the caller then gives it the painted class under a clear coat. As solid glass it took
-// no colour from anything: every Star Bit was a grey pebble.
-// True where `record` was made so.
-bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept;
+// Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.
+[[nodiscard]] bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept;
+// A mesh as a hull: its box, its corners, and the volume its triangles enclose, under 0 where they are wound the other way round.
+struct RtHull {
+    float min[3], max[3];
+    std::uint32_t corners;
+    double volume;
+};
+// `sheen` holds the near walls of the crystal whose `walls` are the far ones. The game draws a coin's cage and an item's box in two hulls
+// of one shape: the glass turned inside out, so its far walls alone show, over a copy of the frame, and a sheen on its near walls, which
+// the tracer leaves out. The eye met the far walls first: no near facet mirrored or bent anything, and what the crystal holds stood
+// before it.
+[[nodiscard]] bool rt_near_hull(const RtHull& walls, const RtHull& sheen) noexcept;
+// `inner` is the inner wall of the crystal whose far walls are `walls`: a hull the tracer leaves out, wound as they are, a little inside
+// them. The crystal is then hollow, a bell of glass with air in it (Gateway's, about the Grand Star), and is no solid stone to be entered
+// by its near walls: what stands in its air would be met by no look.
+[[nodiscard]] bool rt_inner_wall(const RtHull& walls, const RtHull& inner) noexcept;
+
+// A gem's item words 12 (its colour: the row's, or the hue the game gives this draw, in what its record lets through or in
+// its gain: a Star Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its
+// colour with a little of its own light, and `record` is made so; the eye sees it through the clear layer.
+void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept;
+
+// Glass that is no gem, no ice and no water (item word 11 `look`), whose record lets a hue through: it lets that through, whole (a star
+// ball's gold). Item words 12 and 15; a window's record has no hue, and keeps its row's.
+void rt_glass_hue(std::uint32_t look, std::uint32_t& colour, std::uint32_t& index, const pbr::SurfaceRecord& record) noexcept;
 
 // The records of a frame, each once.
 class RtRecordList {

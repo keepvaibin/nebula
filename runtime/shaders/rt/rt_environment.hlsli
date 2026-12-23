@@ -10,7 +10,7 @@
 float3 rt_environment_sky(SamplerState linear_, float3 dir, float roughness) {
     const float3 mean = rt_sky_mean();
     const float wide = saturate(roughness * roughness * 1.25f);
-    return rt_sky_drawn() ? lerp(rt_sky_lit(rt_sky_picture_by(linear_, dir), dir), mean, wide) : mean;
+    return rt_sky_drawn() ? lerp(rt_sky_mirrored(rt_sky_lit(rt_sky_picture_by(linear_, dir), dir), roughness, 1.0f), mean, wide) : mean;
 }
 
 #endif

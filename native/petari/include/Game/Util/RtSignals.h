@@ -40,7 +40,7 @@
 extern "C" {
 #endif
 
-#define NEBULA_RT_SIGNALS_VERSION 1u
+#define NEBULA_RT_SIGNALS_VERSION 2u
 #define NEBULA_RT_SIGNALS_EXPORT "nebula_rt_signals"
 #define NEBULA_RT_SET_TRACING_EXPORT "nebula_rt_set_tracing"
 #define NEBULA_PICTURE_TAKES_EXPORT "nebula_picture_takes"
@@ -50,9 +50,10 @@ extern "C" {
    light always does): the player's wall shade, which stands in for it, is left out. */
 #define NEBULA_PICTURE_TAKES_OCCLUSION 4u
 
-/* Capacities. A frame with more lights or drop shadows keeps the first ones and counts the rest in *_overflow. */
+/* Capacities. A frame with more lights, drop shadows or dark parts keeps the first ones and counts the rest in *_overflow. */
 #define NEBULA_RT_MAX_LIGHTS 512u
 #define NEBULA_RT_MAX_DROP_SHADOWS 128u
+#define NEBULA_RT_MAX_DARK_PARTS 64u
 
 /* What a light is. */
 enum {
@@ -98,6 +99,15 @@ typedef struct NebulaRtDropShadow {
     uint32_t reserved[3];
 } NebulaRtDropShadow;
 
+/* A part of the world the game holds switched off: the Comet Observatory's, until the clip that gives it its light back
+   has played. `slot` the draw slot of its model (the frame list items' `slot`); `dark` how much of it is still off, 1 the
+   whole of it, falling to 0 as that clip plays. The tracer takes that share off everything the part shows: its colour, its
+   shine and its own light. */
+typedef struct NebulaRtDarkPart {
+    uint32_t slot;
+    float dark;
+} NebulaRtDarkPart;
+
 /* The landing cue's input: where the player's feet are and which way gravity pulls on them. `valid` 0: no player now. */
 typedef struct NebulaRtLanding {
     uint32_t valid;
@@ -120,23 +130,26 @@ typedef struct NebulaRtSignals {
     uint32_t drop_shadow_count;    /* drop_shadows[0 .. drop_shadow_count) */
     uint32_t drop_shadow_overflow; /* drop shadows this frame that did not fit */
     uint32_t tracing;              /* 1: nebula_rt_set_tracing(1) was in force when this frame opened; 0 otherwise (a word that was reserved, 0, so the layout and version 1 stand) */
+    uint32_t dark_part_count;    /* dark_parts[0 .. dark_part_count) */
+    uint32_t dark_part_overflow; /* dark parts this frame that did not fit */
     NebulaRtLanding landing;
     NebulaRtLight lights[NEBULA_RT_MAX_LIGHTS];
     NebulaRtDropShadow drop_shadows[NEBULA_RT_MAX_DROP_SHADOWS];
+    NebulaRtDarkPart dark_parts[NEBULA_RT_MAX_DARK_PARTS];
 } NebulaRtSignals;
 
 #ifdef __cplusplus
 static_assert(sizeof(NebulaRtLight) == 64, "NebulaRtLight layout");
 static_assert(sizeof(NebulaRtDropShadow) == 48, "NebulaRtDropShadow layout");
 static_assert(sizeof(NebulaRtLanding) == 32, "NebulaRtLanding layout");
-static_assert(sizeof(NebulaRtSignals) == 48 + 32 + 64 * NEBULA_RT_MAX_LIGHTS + 48 * NEBULA_RT_MAX_DROP_SHADOWS,
+static_assert(sizeof(NebulaRtSignals) == 56 + 32 + 64 * NEBULA_RT_MAX_LIGHTS + 48 * NEBULA_RT_MAX_DROP_SHADOWS + 8 * NEBULA_RT_MAX_DARK_PARTS,
               "NebulaRtSignals layout");
 static_assert(sizeof(NebulaRtLight) % 8 == 0 && sizeof(NebulaRtSignals) % 8 == 0, "NebulaRtSignals alignment");
 #else
 _Static_assert(sizeof(NebulaRtLight) == 64, "NebulaRtLight layout");
 _Static_assert(sizeof(NebulaRtDropShadow) == 48, "NebulaRtDropShadow layout");
 _Static_assert(sizeof(NebulaRtLanding) == 32, "NebulaRtLanding layout");
-_Static_assert(sizeof(NebulaRtSignals) == 48 + 32 + 64 * NEBULA_RT_MAX_LIGHTS + 48 * NEBULA_RT_MAX_DROP_SHADOWS,
+_Static_assert(sizeof(NebulaRtSignals) == 56 + 32 + 64 * NEBULA_RT_MAX_LIGHTS + 48 * NEBULA_RT_MAX_DROP_SHADOWS + 8 * NEBULA_RT_MAX_DARK_PARTS,
                "NebulaRtSignals layout");
 #endif
 

@@ -88,6 +88,8 @@ namespace RtRecord {
         rWork.light_overflow = 0;
         rWork.drop_shadow_count = 0;
         rWork.drop_shadow_overflow = 0;
+        rWork.dark_part_count = 0;
+        rWork.dark_part_overflow = 0;
     }
 
     // One light; false (and counted) when the record is full.
@@ -109,6 +111,15 @@ namespace RtRecord {
         return true;
     }
 
+    inline bool addDarkPart(NebulaRtSignals& rWork, const NebulaRtDarkPart& rPart) {
+        if (rWork.dark_part_count >= NEBULA_RT_MAX_DARK_PARTS) {
+            rWork.dark_part_overflow++;
+            return false;
+        }
+        rWork.dark_parts[rWork.dark_part_count++] = rPart;
+        return true;
+    }
+
     // The working record becomes the published one: its header from `frame` on (not the sequence, version and size), and
     // the used part of each array, between an odd sequence and the next even one, so a reader that sees the same even
     // number before and after its copy has a whole record. One writer.
@@ -121,6 +132,7 @@ namespace RtRecord {
         storeWord(&rOut.frame, frame);
         storeWords(rOut.lights, rWork.lights, sizeof(NebulaRtLight) * rWork.light_count);
         storeWords(rOut.drop_shadows, rWork.drop_shadows, sizeof(NebulaRtDropShadow) * rWork.drop_shadow_count);
+        storeWords(rOut.dark_parts, rWork.dark_parts, sizeof(NebulaRtDarkPart) * rWork.dark_part_count);
         storeSequence(rOut, sequence + 2u, true);
     }
 };  // namespace RtRecord
