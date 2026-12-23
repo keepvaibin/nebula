@@ -35,8 +35,8 @@ RT_FORMAT(r16f) RWTexture2D<float> g_specular_changed : register(u5);  // 1 wher
 
 struct About {
     float3 mean;          // the light of the 3 x 3 of the pixel's surface
-    float3 middle, room;  // perceived: their mean, their spread
-    float3 grain;         // the spread about a slope laid through them (rt_grain)
+    float3 middle;        // perceived: their mean
+    float3 grain;         // their spread about a slope laid through them (rt_grain)
     float count;
     float lone;           // how surely one of them alone is far brighter than all the rest, 0 to 1
 };
@@ -61,8 +61,7 @@ About sums_about(Sums s) {
     a.mean = s.light / n;
     a.middle = s.first / n;
     const float3 variance = max(s.square / n - a.middle * a.middle, 0.0f);
-    a.room = sqrt(variance);
-    a.grain = a.room;
+    a.grain = sqrt(variance);
     a.lone = rt_lone(s.top, s.first.x, s.square.x, s.count);
     if (s.count > 8.5f) {
         const float3 across = s.across / 6.0f, down = s.down / 6.0f;
@@ -142,6 +141,61 @@ void memory_shown(Texture2D<float4> shown, float2 centre, uint taken, inout RtMe
     }
 }
 
+// How much each signal's light about a pixel has changed (rt_wide_change): by kWideTaps pixels of its surface over a disc of kWideReach, each this frame's
+// light against the fast average at the place it had (`stood`, the mirror's `seen`), and that average against the slow one there. `open` the share of the
+// disc a glossy surface's may have: a mirror's image is no even light.
+static const uint kWideTaps = 16u;
+static const float kWideReach = 24.0f;
+struct Wide {
+    float3 now, fast, slow, off_now, off_kept;
+    float count;
+};
+void wide_add(inout Wide w, float4 light, float3 fast, float3 slow) {
+    if (light.a >= 0.0f) {
+        const float3 a = light.rgb - fast, b = fast - slow;
+        w.now += light.rgb;
+        w.fast += fast;
+        w.slow += slow;
+        w.off_now += a * a;
+        w.off_kept += b * b;
+        w.count += 1.0f;
+    }
+}
+RtMemory wide_followed(Wide w, RtMemory m, float3 about) {
+    const float own = rt_unperceived(m.spread, rt_ycocg_luma(m.slow));
+    return rt_widely_followed(m, rt_wide_change(w.now, w.fast, w.off_now, w.count, own, kRtWideSureNow), rt_wide_change(w.fast, w.slow, w.off_kept, w.count, 0.0f, kRtWideSureKept), about);
+}
+void wide_change(int2 pixel, float2 stood, float2 seen, bool diffuse, bool specular, float open, int2 size, float4 guide, float3 normal, float3 about_d, float3 about_s, inout RtMemory d,
+                 inout RtMemory s) {
+    Wide wide_d = (Wide)0, wide_s = (Wide)0;
+    const float3 place = denoise_place(pixel, guide.r);
+    const int2 there = int2(floor(stood)), image = int2(floor(seen));
+    const float room = 0.004f * guide.r + 1.0f, turn = denoise_turn(uint2(pixel), g_more.y);
+    [loop] for (uint k = 0u; k < kWideTaps; ++k) {
+        const float2 tap = denoise_tap(k, kWideTaps, turn) * kWideReach;
+        const int2 by = int2(floor(tap + 0.5f)), at = pixel + by;
+        if (any(at < 0) || any(at >= size)) {
+            continue;
+        }
+        const float4 theirs = g_guide.Load(int3(at, 0));
+        if (!denoise_same_item(guide, theirs) || dot(rt_unpack_normal(theirs.a), normal) < 0.9f || denoise_plane(denoise_place(at, theirs.r), place, normal, room) <= 0.0f) {
+            continue;
+        }
+        const int3 from = int3(there + by, 0);
+        if (diffuse && all(from.xy >= 0) && all(from.xy < size) && denoise_same_item(guide, g_guide_before.Load(from))) {
+            wide_add(wide_d, g_diffuse.Load(int3(at, 0)), g_diffuse_fast_before.Load(from).rgb, g_diffuse_slow_before.Load(from).rgb);
+        }
+        const int2 near = int2(floor(tap * open + 0.5f));
+        const int3 beside = int3(image + near, 0), own = int3(pixel + near, 0);
+        if (specular && all(own.xy >= 0) && all(own.xy < size) && all(beside.xy >= 0) && all(beside.xy < size) && denoise_same_item(guide, g_guide.Load(own)) &&
+            denoise_same_item(guide, g_guide_before.Load(beside))) {
+            wide_add(wide_s, g_specular.Load(own), g_specular_fast_before.Load(beside).rgb, g_specular_slow_before.Load(beside).rgb);
+        }
+    }
+    d = wide_followed(wide_d, d, about_d);
+    s = wide_followed(wide_s, s, about_s);
+}
+
 // A pixel of a surface: both signals averaged.
 void remember_pixel(uint2 id, int2 size) {
     const int2 pixel = int2(id);
@@ -200,16 +254,20 @@ void remember_pixel(uint2 id, int2 size) {
             }
             was_s.frames = found ? rt_revalidated(was_s.frames) : 0.0f;
             memory_shown(g_specular_shown_before, by_image ? seen : stood, by_image ? image : taken, was_s);
+            const bool diffuse = was_d.frames >= 0.5f && about_d.count > 0.0f, specular = was_s.frames >= 0.5f && about_s.count > 0.0f && move.z > 0.05f;
+            [branch] if (diffuse || specular) {
+                wide_change(pixel, stood, by_image ? seen : stood, diffuse, specular, smoothstep(0.05f, 0.3f, move.z), size, guide, normal, about_d.mean, about_s.mean, was_d, was_s);
+            }
         }
     }
     const float rate = rt_history_scale();
     float changed_d = 0.0f, changed_s = 0.0f;
     RtMemory d = was_d, s = was_s;
     if (about_d.count > 0.0f) {
-        d = rt_remember(was_d, own_d.a >= 0.0f ? lerp(own_d.rgb, about_d.mean, about_d.lone) : about_d.mean, about_d.mean, about_d.middle, about_d.room, rt_lasts(kRtSlowFrames, rate), rate, changed_d);
+        d = rt_remember(was_d, own_d.a >= 0.0f ? lerp(own_d.rgb, about_d.mean, about_d.lone) : about_d.mean, about_d.mean, about_d.middle, about_d.grain, rt_lasts(kRtSlowFrames, rate), rate, changed_d);
     }
     if (about_s.count > 0.0f) {
-        s = rt_remember(was_s, own_s.a >= 0.0f ? lerp(own_s.rgb, about_s.mean, about_s.lone * smoothstep(0.03f, 0.2f, move.z)) : about_s.mean, about_s.mean, about_s.middle, about_s.room, max(move.w, 1.0f), rate, changed_s);
+        s = rt_remember(was_s, own_s.a >= 0.0f ? lerp(own_s.rgb, about_s.mean, about_s.lone * smoothstep(0.03f, 0.2f, move.z)) : about_s.mean, about_s.mean, about_s.middle, about_s.grain, max(move.w, 1.0f), rate, changed_s);
     }
     g_diffuse_slow[id] = rt_finite(float4(d.slow, d.frames));
     g_diffuse_fast[id] = rt_finite(float4(d.fast, d.spread));

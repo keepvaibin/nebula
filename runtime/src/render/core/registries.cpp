@@ -895,6 +895,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         gpu_mesh.refined_index_count = mesh.refined_index_count;
         gpu_mesh.refined_bow = std::isfinite(mesh.refined_bow) && mesh.refined_bow > 0.0f ? mesh.refined_bow : 0.0f;
         gpu_mesh.further_stride = mesh.further_stride;
+        gpu_mesh.later = rt_later_coordinates(mesh);
         gpu_mesh.single_matrix = mesh.single_matrix;
         gpu_mesh.index_bytes = mesh.index_bytes;
         std::copy_n(mesh.min, 3u, gpu_mesh.min);
@@ -932,6 +933,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             const std::uint32_t flags = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, mesh.material).flags;
             gpu_mesh.wrap = flags >> NEBULA_MATL_WRAP_SHIFT;
             gpu_mesh.opaque_material = (flags & 1u) == 0u;
+            gpu_mesh.fades = static_cast<std::uint8_t>((flags & NEBULA_MATL_FADES_MASK) >> NEBULA_MATL_FADES_SHIFT);
         }
     }
 }
@@ -1570,7 +1572,7 @@ void Registries::forget_textures(std::span<const std::uint32_t> freed, std::vect
             if (tables_[id]->list_place.valid()) {
                 released_lists_.push_back(tables_[id]->list_place);
             }
-            if (!tables_[id]->has_target && tables_[id]->textures.ptr != 0u) {
+            if (!tables_[id]->bound.has_target && tables_[id]->textures.ptr != 0u) {
                 retired.push_back(tables_[id]->textures);
             }
             tables_[id].reset();
@@ -1585,11 +1587,12 @@ void Registries::retire_idle_tables(std::uint64_t frame, std::vector<gpu::Table>
             continue;
         }
         // A table holding a target lives for one frame (texture_table_for): its set is the renderer's to recycle.
-        if (!table->has_target && table->textures.ptr != 0u) {
+        if (!table->bound.has_target && table->textures.ptr != 0u) {
             retired.push_back(table->textures);
         }
         table->textures = {};
         table->samplers = {};
+        table->bound = {};
         if (table->list_place.valid()) {
             released_lists_.push_back(table->list_place);
         }

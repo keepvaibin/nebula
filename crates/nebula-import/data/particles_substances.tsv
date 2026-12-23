@@ -1029,12 +1029,12 @@ KinipioSleepZ00	mark
 KinokoLifeUpGlow00	glow	own	100
 KinokoLifeUpGlow01	sparkle	own	50
 KinokoOneUpAppear00	dust
-KinokoOneUpAppear01	sparkle	own	100
-KinokoOneUpGet00	glow	own	100
-KinokoOneUpGet01	sparkle	own	100
-KinokoOneUpGlow00	glow	own	100
-KinokoOneUpGlow01	sparkle	own	50
-KinokoOneUpLight00	sparkle	own	150
+KinokoOneUpAppear01	sparkle	own	100	kinokooneup	the 1-Up glows itself (row 647): on it the sparkle is seen and lights nothing
+KinokoOneUpGet00	glow	own	100	kinokooneup	the 1-Up glows itself (row 647): on it the sparkle is seen and lights nothing
+KinokoOneUpGet01	sparkle	own	100	kinokooneup	the 1-Up glows itself (row 647): on it the sparkle is seen and lights nothing
+KinokoOneUpGlow00	glow	own	100	kinokooneup	the 1-Up glows itself (row 647): on it the sparkle is seen and lights nothing
+KinokoOneUpGlow01	sparkle	own	50	kinokooneup	the 1-Up glows itself (row 647): on it the sparkle is seen and lights nothing
+KinokoOneUpLight00	sparkle	own	150	kinokooneup	the 1-Up glows itself (row 647): on it the sparkle is seen and lights nothing
 KinopioClistal00	glow	own	40
 KinopioClistal01	sparkle	own	40
 KinopioClistal02	sparkle	own	40

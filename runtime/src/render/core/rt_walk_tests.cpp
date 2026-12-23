@@ -16,6 +16,7 @@
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
+#include "render/core/rt_map_places.h"
 #include "render/core/rt_paint.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
@@ -1161,6 +1162,14 @@ bool water_is_told_by_the_items() {
     ok &= expect(rt_items_hold_bubbles(items) && !rt_items_hold_bubbles({}), "a marked item of glass is a bubble");
     items[kRtItemWords + 1u] = 0u;
     ok &= expect(!rt_items_hold_bubbles(items), "glass the raster draws is none");
+    items[kRtItemWords + 15u] = 33u << 12u;
+    items[kRtItemWords + kRtItemClassWord] = kRtItemClassGlass | 8u << 16u;
+    ok &= expect(!rt_items_hold_bubbles(items), "nor a fall of water's index");
+    items[kRtItemWords + kRtItemClassWord] = kRtItemClassGlass | 3u << 16u;
+    ok &= expect(rt_items_hold_bubbles(items), "a soap film of water's index is");
+    items[kRtItemWords + 15u] = 1u << 12u;
+    ok &= expect(rt_items_hold_bubbles(items), "a body of air is");
+    items[kRtItemWords + 15u] = 0u;
     items[2u * kRtItemWords + 1u] = kRtItemRinged;
     ok &= expect(!rt_items_hold_bubbles(items), "nor is marked water");
     return ok;
@@ -1899,6 +1908,49 @@ bool a_left_out_pixel_is_no_light() {
     return ok;
 }
 
+// A surface blended only so that the game can fade it (rt_fade_drawn, rt_fade_whole): the walls of the Observatory's dome rooms as the
+// disc's files hold them. Their state is the landing ring's, word for word: what tells them apart is that they are opaque in every texel
+// and corner, which the cook marks (GpuMesh::fades).
+bool a_surface_blended_for_its_fade_alone_is_a_solid() {
+    bool ok = true;
+    // The walls' own programs, as the disc's files hold them: hashes, two of the three with the written shaders' bit in them.
+    for (const std::uint64_t program : {0x98AED290959E64EEull, 0xE11DA355575BDA0Full, 0x3CC1931C6A5382DBull}) {
+        ok &= expect(!program_written(program), "a model's program is no written shader, whatever its hash's top bit");
+    }
+    ok &= expect(program_written(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_FUR} << 1u) &&
+                     program_written(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_SNOW_SURFACE} << 1u | 1u),
+                 "the game's own shaders are, their widened lines too");
+    constexpr std::uint32_t kWall = 0x000ADD51u, kC0 = 1u, kKonst1 = 5u, kSecondColour = 9u;  // astrodomewell/Kabe_02_v: register C0's alpha
+    ok &= expect(rt_fade_drawn(kWall, kC0, true), "a wall blended for its fade alone is drawn as a solid may be");
+    ok &= expect(!rt_fade_drawn(kWall, 0u, true), "a layer with the same state that shows what is under it is not");
+    ok &= expect(!rt_fade_drawn(kWall, kC0, false), "nor one drawn after the point: it is over the traced picture already");
+    ok &= expect(!rt_fade_drawn(kWall & ~(1u << 14u), kC0, true) && !rt_fade_drawn(kWall & ~(1u << 10u), kC0, true) &&
+                     !rt_fade_drawn(kWall & ~static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE), kC0, true),
+                 "nor one that leaves no depth, tests none or draws no colour");
+    ok &= expect(!rt_fade_drawn(0x000A5C51u, kC0, true) && !rt_fade_drawn(kWall & ~0x3FFu, kC0, true), "nor one that is added, nor a solid, which is one already");
+    // As a solid it keeps its depth, its culling and its colour, and blends no more.
+    ok &= expect((rt_solid_state(kWall) & 0x3FFu) == 0u && ((rt_solid_state(kWall) ^ kWall) & 0x000FFC00u) == 0u, "a solid's state is the draw's own without its blend");
+    // The draw's block (rt_program_live): word 0 which values it gives, C0's blue and alpha in word 2, constant 1 in 8, the second colour in 12.
+    std::uint32_t live[16]{};
+    ok &= expect(rt_fade_whole(kC0, nullptr) && rt_fade_whole(kC0, live), "a draw that gives no value of its own is as the file has it: whole");
+    const auto c0 = [&live](std::uint32_t alpha) {
+        live[0] = 1u;
+        live[2] = 255u | alpha << 16u;
+        return rt_fade_whole(1u, live);
+    };
+    ok &= expect(c0(250u) && c0(255u) && c0(230u), "whole while the register that fades it is");
+    ok &= expect(!c0(229u) && !c0(128u) && !c0(0u) && !c0(0xFFFFu), "blended as the game draws it from the fade's first step on");
+    live[0] = 1u << 4u | 1u << 8u;
+    live[8] = 40u << 24u;
+    live[12] = 255u << 24u;
+    ok &= expect(!rt_fade_whole(kKonst1, live) && rt_fade_whole(kSecondColour, live) && rt_fade_whole(kC0, live), "each value by its own alpha, one the draw does not give by the file's");
+    ok &= expect(rt_fade_whole(NEBULA_MATL_FADES_NONE, live), "one that nothing fades is always whole");
+    ok &= expect((NEBULA_MATL_FADES_MASK & (NEBULA_MATL_TRANSLUCENT | NEBULA_MATL_NORMAL_SCALE | NEBULA_MATL_ON_BILLBOARD)) == 0 &&
+                     NEBULA_MATL_FADES_MASK >> NEBULA_MATL_WRAP_SHIFT == 0,
+                 "the mark shares no bit with the material's other flags");
+    return ok;
+}
+
 // Paint a surface wears (rt_paint_blend): the game's own draws of it, their states and colour programs as the disc's files hold them.
 bool a_marking_laid_over_a_surface_is_its_paint() {
     bool ok = true;
@@ -2309,6 +2361,97 @@ bool a_painted_reflection_takes_the_draws_registers() {
     return ok;
 }
 
+// A record's pictures are read by the coordinate it says (rt_map_places.h, rt_shade.hlsli rt_corners): the mesh's first, in the vertex the
+// tracer reads, or a later one in the mesh's further stream. The pie fortresses' grass lies by their second and stood by their first.
+bool a_records_pictures_lie_where_it_says() {
+    bool ok = true;
+    const auto slot = [](std::uint32_t picture, std::uint32_t set, std::uint32_t wrap) { return picture | set << 20u | wrap << 23u | wrap << 25u; };
+    galaxy::pbr::SurfaceRecord record{};
+    record.words[11] = slot(3u, 1u, 1u) | 5u << 27u;  // its art's own bits past the slot's
+    record.words[14] = slot(3u, 1u, 1u);
+    ok &= expect(rt_record_coordinate(record) == 1u && !rt_record_lit_by_place(record), "the art's coordinate; its light is the art's");
+    for (const std::uint32_t wraps : {3u << 23u | 1u << 25u, 1u << 23u | 3u << 25u, 3u << 23u | 3u << 25u}) {
+        record.words[11] = 3u | 5u << 20u | wraps;
+        ok &= expect(rt_record_coordinate(record) == 0u, "a made picture's tiles, either way, stand in those bits: it lies by the first");
+    }
+    record.words[11] = galaxy::pbr::kNoTexture | 2u << 20u;
+    ok &= expect(rt_record_coordinate(record) == 0u, "no picture, no coordinate");
+    record.words[11] = slot(3u, kRtMapByPlace, 1u), record.words[14] = record.words[11];
+    ok &= expect(rt_record_coordinate(record) == 0u && !rt_record_lit_by_place(record), "only a light of its own lies by the place");
+    record.words[11] = slot(3u, 0u, 1u), record.words[14] = slot(4u, kRtMapByPlace, 0u);
+    ok &= expect(rt_record_coordinate(record) == 0u && rt_record_lit_by_place(record), "a ramp of light by the place beside a picture by the mesh");
+    record.words[11] = galaxy::pbr::kNoTexture, record.words[14] = slot(4u, kRtMapByPlace, 1u);
+    ok &= expect(rt_record_lit_by_place(record), "and beside no picture");
+    record.words[14] = slot(4u, kRtMapByPlace, 3u);
+    ok &= expect(!rt_record_lit_by_place(record), "a made picture of eight tiles is none");
+    // The material's coordinate its colour's picture is read through, beside the mask's slot, whatever maps the draw binds.
+    record.words[12] = galaxy::pbr::kNoTexture;
+    ok &= expect(rt_record_read_by(record) == 0u, "its stages' first colour's coordinate");
+    record.words[12] = galaxy::pbr::kNoTexture | 3u << 27u;
+    const std::uint32_t bound[5] = {70u, 71u, 72u, 73u, galaxy::pbr::kNoHeight};
+    ok &= expect(rt_record_read_by(record) == 3u && rt_record_read_by(galaxy::pbr::with_maps(record, bound)) == 3u &&
+                     rt_record_read_by(galaxy::pbr::pack_surface(galaxy::pbr::unpack_surface(record))) == 3u,
+                 "its third, kept as the draw's maps and its colour now are set");
+    ok &= expect(rt_colour_read_by(record, 1u, false, false) == 3u && rt_colour_read_by(record, 1u, true, false) == 1u &&
+                     rt_colour_read_by(record, 1u, false, true) == 1u,
+                 "a solid thing's by its own; a cover's and a cutout's by their program's");
+    record.words[12] = galaxy::pbr::kNoTexture;
+    ok &= expect(rt_colour_read_by(record, 2u, false, false) == 2u, "one that says none: its stages' first colour's");
+
+    // A mesh of three coordinates: the second and the third in its further stream, colour 1 after them.
+    struct {
+        NebulaModelMesh mesh{};
+        NebulaModelMeshCoord coords[4]{{1u, 0u, 16u}, {3u, 0u, 0u}, {3u, 0u, 8u}, {NEBULA_MESH_NO_COORD, 0u, 0u}};
+    } model;
+    model.mesh.coord_count = 4u, model.mesh.coords_at = sizeof(NebulaModelMesh);
+    const RtLaterCoordinates later = rt_later_coordinates(model.mesh);
+    ok &= expect(later.at[0] == RtLaterCoordinates::kNone && later.at[1] == 0u && later.at[2] == 8u && later.at[3] == RtLaterCoordinates::kNone &&
+                     later.at[7] == RtLaterCoordinates::kNone,
+                 "where the further stream has each");
+    // The arena's bytes, and what the shader reads of them by the word: coordinate n of vertex v is n * 100 + v, its other half -v.
+    constexpr std::uint32_t kStride = 20u, kFurther = 64u, kVertices = 5u;
+    std::vector<std::uint8_t> arena(kFurther + kStride * kVertices, 0u);
+    for (std::uint32_t v = 0; v < kVertices; ++v) {
+        for (std::uint32_t n = 1u; n <= 2u; ++n) {
+            const float uv[2] = {static_cast<float>(n * 100u + v), -static_cast<float>(v)};
+            std::memcpy(&arena[kFurther + v * kStride + (n - 1u) * 8u], uv, sizeof(uv));
+        }
+    }
+    const auto read = [&](std::uint32_t word, std::uint32_t v) {  // rt_shade.hlsli rt_corners `uv_at`
+        std::array<float, 2> uv{};
+        std::memcpy(uv.data(), &arena[(word & 0x0FFFFFFFu) * 4u + v * ((word >> 28u) * 4u)], sizeof(uv));
+        return uv;
+    };
+    constexpr gpu::Address kArena = 0x7000'0000u;
+    const auto word_of = [&](std::uint32_t n) { return rt_later_word(later, n, kArena + kFurther, kStride, kArena); };
+    for (std::uint32_t n = 1u; n <= 2u; ++n) {
+        const std::uint32_t word = word_of(n);
+        ok &= expect(word != 0u, "a later coordinate the mesh has is named");
+        for (std::uint32_t v = 0; v < kVertices; ++v) {
+            ok &= expect(read(word, v) == std::array<float, 2>{static_cast<float>(n * 100u + v), -static_cast<float>(v)}, "each vertex's own");
+        }
+    }
+    ok &= expect(word_of(0u) == 0u && word_of(3u) == 0u && word_of(8u) == 0u, "the first, one the mesh has not, one past all: the first's");
+    ok &= expect(rt_later_word(later, 1u, 0u, kStride, kArena) == 0u && rt_later_word(later, 1u, kArena + kFurther, 0u, kArena) == 0u, "no stream");
+    ok &= expect(rt_later_word(later, 1u, kArena + kFurther + 2u, kStride, kArena) == 0u && rt_later_word(later, 1u, kArena + kFurther, 64u, kArena) == 0u &&
+                     rt_later_word(later, 1u, kArena + (gpu::Address{1} << 30u), kStride, kArena) == 0u,
+                 "where the word's bits do not reach: the first");
+
+    // The rows of a ramp by the place: over the third, which has to be the same everywhere.
+    const float rows[3][4] = {{0.0f, 2.0f, 0.0f, 8.0f}, {0.0f, -0.5f, 0.0f, 3.0f}, {0.0f, 0.0f, 0.0f, 2.0f}};
+    float out[2][4]{};
+    ok &= expect(rt_place_rows(rows, out) && out[0][1] == 1.0f && out[0][3] == 4.0f && out[1][1] == -0.25f && out[1][3] == 1.5f, "over their third");
+    for (unsigned k = 0; k < 3u; ++k) {
+        float thrown[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+        thrown[2][k] = 0.5f;
+        ok &= expect(!rt_place_rows(thrown, out), "thrown from a point, along any way of the world: no light");
+    }
+    const float none[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
+    const float lost[3][4] = {{1.0f, 0.0f, 0.0f, std::numeric_limits<float>::quiet_NaN()}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    ok &= expect(!rt_place_rows(none, out) && !rt_place_rows(lost, out), "no third, no number: no light");
+    return ok;
+}
+
 bool the_record_round_trips() {
     bool ok = true;
     std::uint8_t r[kRtmtBytes]{};
@@ -2329,7 +2472,7 @@ bool the_record_round_trips() {
     r[kRtmtWaveScaleAt] = 77u;                           // a water row's alone: not glass's
     r[kRtmtThroughAt] = 255u;
     put(kRtmtTintKeepAt, 0.5f);
-    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u, r[kRtmtBaseCoordAt] = 4u;
+    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u, r[kRtmtBaseCoordAt] = 4u | 6u << 4u;
     RtLook look;
     rt_look_of_record(r, look);
     const float emission[3] = {1.0f, 0.0f, 4.0f};
@@ -2339,8 +2482,8 @@ bool the_record_round_trips() {
     ok &= expect(look.index == (50u << 12u | rt_tint_keep_byte(0.5f)), "the index of refraction and the tint keep (no waves on glass)");
     ok &= expect(look.thickness == 12.5f && look.known && look.drawn_shadow && look.lens && !look.twin && !look.hidden,
                  "thickness and the flags");
-    ok &= expect(look.environment == 3u && look.env_coord == 2u && look.env_space == 1u && look.base_coord == 4u,
-                 "the painted reflection's map and coordinate, the colour map's coordinate");
+    ok &= expect(look.environment == 3u && look.env_coord == 2u && look.env_space == 1u && look.base_coord == 4u && look.place_coord == 6u,
+                 "the painted reflection's map and coordinate, the colour map's coordinate, a light's by the place");
     ok &= expect(look.spot_outer == 0.0f && look.spot_inner == 0.0f, "no spot bits: not a spot");
     // Captain Toad's headlamp as cooked (Agent 8 23d68362fa): byte 116 128, byte 117 104: 39 degrees, 8/15 of it inside.
     r[kRtmtEnvCoordAt] = 2u | 8u << 4u, r[kRtmtEnvCoordAt + 1u] = 1u | 13u << 3u;
@@ -2472,6 +2615,60 @@ bool the_strongest_lamps_are_kept() {
     broken.position[1] = std::numeric_limits<float>::quiet_NaN();
     ok &= expect(score(broken) == 0.0f, "a lamp that is not a number scores nothing");
     return ok;
+}
+
+// The way the sky's mean is counted about (rt_sky_axis_step): the player runs round a small planet under a sky that is bright on one side, his up
+// turning once round the world. The mean counted (cosine-weighted, as rt_count_dome_directions) and with it the even light that is added to the drawn
+// sky's (rt_stage_light: what is wanting to the open stage's least) are the same all the way; about his up as it stands, the fault, they are not.
+bool the_sky_is_counted_about_one_axis(bool blind) {
+    constexpr std::uint32_t kStage = 0x2822383Eu, kSteps = 600u;
+    RtSkyAxis axis;
+    float least = 1e9f, most = 0.0f;
+    for (std::uint32_t step = 0u; step < kSteps; ++step) {
+        const float turn = 6.2831853f * static_cast<float>(step > kRtSkyAxisSteps ? step - kRtSkyAxisSteps : 0u) / static_cast<float>(kSteps - kRtSkyAxisSteps);
+        const float up[3] = {std::sin(turn), std::cos(turn), 0.0f};
+        rt_sky_axis_step(axis, kStage, step, up);
+        const float* about = blind ? up : axis.way;
+        // A sky of 0.2 over the level and black under it: what a face turned to `about` takes of it is that by (1 + its height) / 2.
+        const float glow = std::max(kRtOpenShare - 0.2f * (0.5f + 0.5f * about[1]), 0.0f);
+        least = std::min(least, glow);
+        most = std::max(most, glow);
+    }
+    std::printf("the sky's even light as he runs round a planet%s: %.3f to %.3f\n", blind ? " (the fault)" : "", static_cast<double>(least), static_cast<double>(most));
+    return most - least < 1e-5f;
+}
+// When it is taken: thirty steps into a stage, by the world's steps; from a new stage's own start though the list still named the last one's steps; one no
+// up is named on waits for it.
+bool the_skys_axis_is_the_stages_start() {
+    bool ok = true;
+    const float over[3] = {0.0f, 2.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f}, none[3] = {0.0f, 0.0f, 0.0f};
+    RtSkyAxis a;
+    rt_sky_axis_step(a, 7u, 0u, none);
+    ok &= expect(a.way[1] == 0.0f && !a.held, "no up is named: no axis, nothing is counted");
+    rt_sky_axis_step(a, 7u, 40u, none);
+    rt_sky_axis_step(a, 7u, 41u, over);
+    ok &= expect(a.held && a.way[1] == 1.0f, "the first up named after thirty steps is taken, to one's length");
+    rt_sky_axis_step(a, 7u, 900u, side);
+    ok &= expect(a.way[0] == 0.0f && a.way[1] == 1.0f, "and kept");
+    rt_sky_axis_step(a, 7u, 3u, side);
+    ok &= expect(a.way[1] == 1.0f, "a life lost on the stage: its sky is the same");
+    rt_sky_axis_step(a, 8u, 5000u, over);  // the last stage's steps and up
+    rt_sky_axis_step(a, 8u, 1u, side);
+    ok &= expect(!a.held && a.way[0] == 1.0f, "a new stage: its own, from its own first step");
+    for (std::uint32_t s = 2u; s <= 31u; ++s) {
+        rt_sky_axis_step(a, 8u, s, s < 20u ? over : side);
+    }
+    ok &= expect(a.held && a.way[0] == 1.0f, "held where he stands after thirty steps");
+    RtSkyAxis fast, slow;
+    for (std::uint32_t frame = 0u; frame < 400u; ++frame) {  // his up turns from the first step; 240 and 30 pictures a second
+        const auto at = [](std::uint32_t s, float (&way)[3]) { way[0] = std::sin(0.01f * static_cast<float>(s)); way[1] = std::cos(0.01f * static_cast<float>(s)); way[2] = 0.0f; };
+        float way[3];
+        at(frame / 4u, way);
+        rt_sky_axis_step(fast, 9u, frame / 4u, way);
+        at(frame * 2u, way);
+        rt_sky_axis_step(slow, 9u, frame * 2u, way);
+    }
+    return ok && expect(fast.held && slow.held && std::fabs(fast.way[0] - slow.way[0]) < 1e-6f, "the same at 30 and at 240 pictures a second");
 }
 
 // The traced water's time: it went nowhere, set by nothing, until a live run's judge told it (W5b).
@@ -2873,6 +3070,48 @@ bool the_guides_are_made_when_asked() {
     return ok;
 }
 
+// The open sky's albedo for an outside denoiser is what stands in the finished picture there (rt_light_boundary.hlsl): the way to light
+// writes into the frame's own guide, which is handed over again as it was. A frame without guides binds none.
+bool the_open_sky_is_its_own_albedo() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    for (const bool asked : {true, false, true}) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = asked;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && report.guides == asked, "the frame is traced");
+        std::vector<RtUpload> uploads;
+        RtLightInput light;
+        light.commands = in.commands;
+        light.descriptors = in.descriptors;
+        light.frame_slot = in.frame_slot;
+        light.frame_index = in.frame_index;
+        light.scene.picture.texture = &world.depth;
+        light.scene.width = light.scene.image_width = light.scene.output_width = in.width;
+        light.scene.height = light.scene.image_height = light.scene.output_height = in.height;
+        light.allocate = [&uploads, inner = in.allocate](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        rt::DenoiseGuides guides;
+        guides.diffuse_albedo = report.guide_textures[0];
+        ok &= expect(walk.light_to_denoiser(light, guides) && guides.light != nullptr && uploads.size() == 1u, "the picture goes to light");
+        RtPassConstants pc{};
+        std::memcpy(&pc, uploads.front().cpu, sizeof(pc));
+        ok &= expect(((pc.pass[1] & 8u) != 0u) == asked, "the albedo is bound where this frame made one");
+        ok &= expect(guides.diffuse_albedo == report.guide_textures[0], "and is handed over as it was");
+    }
+    walk.stop();
+    return ok;
+}
+
 // Raw signals hold no picture of the filters they go without: a pass that would read the frame before's finds an empty slot (its flag
 // says not to read it), and is recorded all the same. The pairs come back with the filters.
 bool raw_signals_hold_no_filters_history() {
@@ -3269,7 +3508,7 @@ bool the_particles_are_placed_under_their_own_bit() {
 }
 
 // Bubbles are in every mirror one way or the other: a draw taken as spheres is met by the rays themselves, and one left as the game's
-// sprites (past the frame's nearest kRtBubblesMost, or no room for its corners) keeps its sprites in the mirrors' list. Those were
+// sprites (no room for its corners) keeps its sprites in the mirrors' list. Those were
 // left out of it with the spheres' own, so past 128 bubbles some stood in the picture and in no mirror.
 bool bubbles_left_as_sprites_are_mirrored() {
     using Sprite = RtWalk::MirrorSprite;
@@ -3582,7 +3821,7 @@ bool the_effect_rows_are_read() {
 // face turned outward (a ray from without meets its front), its surface the sphere's within the facets' share.
 bool the_bubble_sphere_is_closed_and_outward() {
     bool ok = true;
-    const std::vector<std::array<float, 3>> corners = rt_sphere_corners(kRtBubbleCuts);
+    const std::vector<std::array<float, 3>> corners = rt_sphere_corners(1u);
     ok &= expect(corners.size() == 240u && rt_sphere_corners(0u).size() == 60u, "one cut: 80 faces, 240 corners; none: the icosahedron's 20");
     const auto outward = [](const std::vector<std::array<float, 3>>& all, double& area, float& farthest_off) {
         std::size_t out = 0u;
@@ -3605,11 +3844,12 @@ bool the_bubble_sphere_is_closed_and_outward() {
     ok &= expect(outward(corners, area, off) == 80u, "every face turned outward");
     ok &= expect(off < 1e-5f, "every corner on the unit sphere (its place its normal)");
     ok &= expect(area > 0.9 * 4.0 * 3.14159265 && area < 4.0 * 3.14159265, "its surface within a tenth under the sphere's");
-    // A frame of few bubbles draws them finer (a large one shows its facets), in the memory the most coarse ones take.
-    ok &= expect(rt_bubble_cuts(1u) == 2u && rt_bubble_cuts(kRtBubbleFineMost) == 2u && rt_bubble_cuts(kRtBubbleFineMost + 1u) == 1u,
-                 "few bubbles are cut twice, many once");
-    const std::vector<std::array<float, 3>> fine = rt_sphere_corners(rt_bubble_cuts(1u));
-    ok &= expect(fine.size() == 960u && fine.size() * kRtBubbleFineMost <= corners.size() * 128u, "the fine ones take no more memory");
+    // A bubble is cut by its size on the screen: a far one the icosahedron, a near one twice over; each closed, outward, on the
+    // sphere. Planted: the cuts the wrong way about.
+    ok &= expect(rt_bubble_cuts(0.001f) == 0u && rt_bubble_cuts(0.01f) == 1u && rt_bubble_cuts(0.2f) == 2u, "cut by size");
+    const std::vector<std::array<float, 3>> least = rt_sphere_corners(0u);
+    ok &= expect(outward(least, area, off) == 20u && off < 1e-5f && area > 0.7 * 4.0 * 3.14159265, "the far one's sphere is closed and outward");
+    const std::vector<std::array<float, 3>> fine = rt_sphere_corners(2u);
     ok &= expect(outward(fine, area, off) == 320u && off < 1e-5f && area > 0.97 * 4.0 * 3.14159265, "the finer sphere is closed, outward and rounder");
     // The big bubble's own triangles (rt_round_piece), here the coarse sphere's: four for one, the new corners on the
     // sphere where a straight edge's middle lies well inside it; the piece keeps its layout.
@@ -3637,7 +3877,7 @@ bool the_bubble_sphere_is_closed_and_outward() {
 // find it (rt_items_ray_found) and no raster word name it: named, the rounded big bubble was drawn as coloured shards.
 bool a_renumbered_piece_is_never_named_by_the_raster() {
     bool ok = true;
-    const std::vector<std::array<float, 3>> drawn = rt_sphere_corners(kRtBubbleCuts);
+    const std::vector<std::array<float, 3>> drawn = rt_sphere_corners(1u);
     const auto n = static_cast<std::uint32_t>(drawn.size());
     for (const bool round : {false, true}) {
         std::vector<std::uint32_t> words(std::size_t{n} * 10u, 0u);  // places, attributes (the normal first), the list
@@ -4784,21 +5024,27 @@ int main(int argc, char** argv) {
     ok &= a_still_view_is_held_anywhere();
     ok &= the_frame_before_is_found_from_this_frames_eye();
     ok &= the_water_goes_by_the_stages_time();
+    ok &= expect(the_sky_is_counted_about_one_axis(false), "what the sky gives is the sky's, wherever he stands");
+    ok &= expect(!the_sky_is_counted_about_one_axis(true), "counted about his up as it stands: refused");
+    ok &= the_skys_axis_is_the_stages_start();
     ok &= the_histories_hold_their_seconds_at_any_rate();
     ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
+    ok &= a_surface_blended_for_its_fade_alone_is_a_solid();
     ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
+    ok &= the_open_sky_is_its_own_albedo();
     ok &= raw_signals_hold_no_filters_history();
     ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
+    ok &= a_records_pictures_lie_where_it_says();
     ok &= the_record_round_trips();
     ok &= a_painted_reflection_takes_the_draws_registers();
     ok &= the_material_names_undo();

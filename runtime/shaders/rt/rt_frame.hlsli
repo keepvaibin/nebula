@@ -6,6 +6,7 @@
 #define NEBULA_RT_FRAME_HLSLI
 
 #include "rt_safe.hlsli"
+#include "rt_body_light.hlsli"
 
 cbuffer FrameConstants : register(b0) {
     float4 g_ray;       // rt_eye_ray
@@ -21,7 +22,7 @@ cbuffer FrameConstants : register(b0) {
                         // lamp, the drops, the second layer: g_pass.x; the motion and sky views of the old light pass's
                         // compose, NEBULA_RT_VIEW now). w: ray tracing's parts as the
                         // player set them (rt_part), bit 12 the reference preset.
-    uint4 g_grid;       // tiles across, tiles down, pixels a tile
+    uint4 g_grid;       // tiles across, tiles down, pixels a tile, how many of the emitters are strands (the first ones, in no tile)
     float4 g_sun;       // xyz: the direction to the shadow sun; w: the tangent of its half angle
     float4 g_stage;     // x y: the surfaces' decals (a uint's bits each: their first byte in the items' buffer, sixteen
                         // words each, and how many; rt_surface.hlsl, pbr/surface_decal_core.hlsli); z: the game's time at the frame in seconds, wrapped at an hour (the caustics'
@@ -83,6 +84,9 @@ cbuffer FrameConstants : register(b0) {
     float4 g_sky_body;      // rgb: the light of the stage's second body where it lies (rt_sky.hlsli), black: none
     float4 g_sky_body_way;  // xyz: the way to it, in the eye's space; w the cosine of its radius
     float4 g_room;          // rgb: the light a closed room's own air carries (rt_room.hlsli rt_room_light), light units; black: none
+    float4 g_water_falls[8];      // where water falls in (rt_sea.hlsli sea_falls): the falling water's centre (the world), w its reach (0: none)
+    float4 g_sky_axis;      // xyz: the way the sky's mean is counted about (rt_count_dome_directions), in the world, one for a whole
+                            // stage (rt_walk.h RtSkyAxis); 0: none known yet
 };
 
 // The stage's white, cd/m2 (rt_records.h RtStageLight::white): a luminance L is L / rt_white() in the scene's units.
@@ -99,12 +103,16 @@ float3 rt_lin(float3 c) {
 
 // The way toward the sun that lights a surface turned to `n`. One sun: its way, for every surface. A stage between two
 // suns that stand across from each other (bit 23: Melty Molten's lava, over it and under it, each wide enough to fill its
-// half of the sky; pbr::StageLight::Sun::both_ways): the one of the two on the surface's own side, the other being behind
-// it. Both ways are the stage's, fixed in the world; a face turning past their horizon takes none of either, so the
-// light has no edge there. The air and the rays with no surface take g_sun.xyz itself.
+// half of the sky; pbr::StageLight::Sun::both_ways): by both, each by the part of it over the surface's own horizon. A body
+// that wide lights a surface from the way whose cosine is the share it gives it (rt_body_light.hlsli rt_body_way), so a wall
+// between the two takes light of either. Both ways are the stage's, fixed in the world. The air takes g_sun.xyz itself.
 static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
 float3 rt_sun_about(float3 n) {
-    return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
+    return rt_body_way(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n);
+}
+// Its shadow ray's way there where its body is wide (rt_body_wide(g_sun.w)): to the parts of it that light the surface.
+float3 rt_sun_ray_about(float3 n, float2 u) {
+    return rt_body_ray(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n, u);
 }
 
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting

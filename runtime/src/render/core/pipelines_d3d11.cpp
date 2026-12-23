@@ -80,7 +80,7 @@ DXGI_FORMAT input_format(std::uint32_t format) noexcept {
 
 void fill_inputs(const PipelineEntry& entry, InputList& list) {
     const NebulaPipelineDesc& desc = entry.desc;
-    const bool site = (desc.vertex & NEBULA_PROGRAM_SITE) != 0u;
+    const bool site = program_written(desc.vertex);
     const bool wide = site && (desc.vertex & 1u) != 0u;
     list.add("POSITION", 0u, DXGI_FORMAT_R32G32B32_FLOAT, gpu::kStreamPosition, 0u);
     if (desc.position_stride == 0u) {

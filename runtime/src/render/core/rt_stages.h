@@ -84,6 +84,8 @@ struct RtEffect {
     float luminance = 0.0f;
     bool bubble = false;
     bool film = false;  // a bubble of the air (shape "film")
+    std::uint8_t drops = 0;  // spheres a sprite: shape "fizz" (air bubbles) kRtSprayDrops
+    bool white = false;      // shapes "drop" and "spray": water in air, its sprite lit as white water (rt_white_water_rows)
     bool owned = false;
     bool flame = false;  // its class is fire or lava
 };

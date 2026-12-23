@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/rt_stages.h"
 
+#include "render/core/rt_sphere.h"
+
 #include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/render/rt/rt_shaders.h"
 
@@ -237,9 +239,11 @@ std::size_t RtEffectTable::read(std::string_view text) {
         }
         float v = 0.0f;
         const bool lit = number(luminance, v) && v > 0.0f;
+        const std::uint8_t drops = shape == "fizz" ? std::uint8_t{kRtSprayDrops} : 0u;
         const bool film = shape == "film";
-        const bool bubble = shape == "bubble" || film;
-        if (name.empty() || (!lit && !bubble)) {
+        const bool white = shape == "drop" || shape == "spray";
+        const bool bubble = shape == "bubble" || shape == "fizz" || film;
+        if (name.empty() || (!lit && !bubble && !white)) {
             rows_.erase(rt_effect_hash(name));  // a later row of none takes an earlier one's light away
             continue;
         }
@@ -247,6 +251,8 @@ std::size_t RtEffectTable::read(std::string_view text) {
         row.luminance = lit ? std::min(v, 100000.0f) : 0.0f;
         row.bubble = bubble;
         row.film = film;
+        row.drops = drops;
+        row.white = white;
         row.owned = !owner.empty();
         row.flame = kind == "fire or lava";
     }

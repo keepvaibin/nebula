@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -54,19 +55,27 @@ inline constexpr float kRtSpotAngleStep = 90.0f / 255.0f;
 // 38 degrees).
 inline constexpr float kRtSpotInnerShare = 20.0f / 38.0f;
 
-// A tube: a link of a glowing part's chain, a line light (rt_tube.hlsli). Its shape bits 0-2 kRtShapeBeam, bits 4-31 its
-// line's way as a beam's; its kind word's low 16 bits kRtEmitterTube, bits 16-31 half its length in steps of
-// kRtTubeHalfStep units (to 4095 units, a 32nd of a unit off at most). Its radius is its thickness, its reach is from its
-// middle: half its length past what its light reaches from its line.
-inline constexpr std::uint32_t kRtEmitterTube = 5u;
-inline constexpr float kRtTubeHalfStep = 1.0f / 16.0f, kRtTubeMostHalf = 65535.0f * kRtTubeHalfStep;
+// A strand: a glowing line (a ring, a rail, a fence's wires) as ONE light, a run of straight segments in the list's segments()
+// (rt_strand.hlsli). Its kind word's low 16 bits kRtEmitterStrand, bits 16-30 how many segments, bit 31 kRtStrandBare; its shape word's low 16 bits the first
+// of them, bits 16-31 its bound (the farthest end from its centre) in steps of kRtStrandBoundStep. Its radius is its thickness, its
+// reach is from its centre: its bound past what its light reaches from its line. A list has its strands first (strands()): the lights
+// pass adds every one of them whole (rt_lights.hlsl), so no tile lists them.
+inline constexpr std::uint32_t kRtEmitterStrand = 5u;
+inline constexpr std::uint32_t kRtStrandBare = 1u << 31u;  // of its kind's word (RtLamp::bare)
+inline constexpr float kRtStrandBoundStep = 0.5f, kRtSegmentMostHalf = 4096.0f;  // (a segment's longest half, units)
+// One segment, 32 bytes: in the world (RtLamp::strand), in the list in the eye's space, as rt_common.hlsli rt_segment reads it.
+struct RtSegment {
+    float middle[3]{}, half = 0.0f;
+    float way[3]{}, share = 0.0f;  // its line's way (unit length); its share of the strand's light (a strand's add up to 1)
+};
+static_assert(sizeof(RtSegment) == 32u);
 // One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
 struct RtEmitter {
     float centre[3]{}, radius = 0.0f;  // the eye's space; the source's own radius
     float colour[3]{}, reach = 0.0f;   // collected: linear colour x candela; finished: the share of a surface's colour
                                        // at the source's radius; where its light ends
     std::uint32_t slot = 0xFFFFFFFFu;  // the draw slot of the body it belongs to (none: a lamp of no body)
-    std::uint32_t kind = 0u;           // 0 a lamp the game asked, 1 a glowing mesh, 2 a particle effect's draw, 3 a beam
+    std::uint32_t kind = 0u;           // 0 a lamp the game asked, 1 a glowing mesh, 2 a particle effect's draw, 3 a beam, 4 a spot, 5 a strand
     std::uint32_t shape = 0u;          // a glowing mesh's shape (bits 0-2: 5 a disc) or a beam's; 0 a sphere
     std::uint32_t id = 0u;             // what it is from one frame to the next
 };
@@ -89,7 +98,7 @@ struct RtLamp {
     float candela = 0.0f;
     std::uint32_t kind = 0u;            // RtEmitter::kind
     std::uint32_t slot = 0xFFFFFFFFu;   // the body it is (a glowing mesh's object): it never lights that body
-    float direction[3]{};               // a beam's way from its disc, a tube's line's (unit length, the world's)
+    float direction[3]{};               // a beam's way from its disc (unit length, the world's)
     float spread = 0.0f;                // a cone's widening: its radius grows by this a unit along it (tan of its half
                                         // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
@@ -101,7 +110,9 @@ struct RtLamp {
     bool owned = false;                 // an effect's whose light its owner's surface gives (rt_drop_owned)
     float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
     float outer_degrees = 0.0f;
-    float half_length = 0.0f;           // a glowing mesh's (kind 1) from 1 unit on: a tube (kRtEmitterTube)
+    std::shared_ptr<const std::vector<RtSegment>> strand;  // a glowing line's (kRtEmitterStrand) segments, `position` their middle (rt_lay_strand)
+    float bound = 0.0f;                 // a strand's: the farthest of its ends from `position`
+    bool bare = false;                  // a strand's: no ray meets its body (the game draws it itself), so its highlight is all a mirror shows of it
 };
 // A lamp's caps: its candela, its body's radius, its reach (where it adds under a fiftieth of a lit surface). A
 // landmark's (RtLamp::macro) lights a whole plaza: the star core's light reached 4000 units, a quarter of the
@@ -120,7 +131,8 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
     }
     const double bright = std::max({lamp.colour[0], lamp.colour[1], lamp.colour[2], 0.0f}) *
                           (lamp.candela > 0.0f ? double{lamp.candela} : double{lamp.reach} * lamp.reach);
-    const double score = bright / (d2 + double{lamp.radius} * lamp.radius + 1.0);
+    const double away = std::max(std::sqrt(d2) - double{lamp.bound}, 0.0);  // a strand's from its bound: it may pass right by the eye
+    const double score = bright / (away * away + double{lamp.radius} * lamp.radius + 1.0);
     return std::isfinite(score) ? static_cast<float>(std::min(score, 3.0e38)) : 0.0f;
 }
 
@@ -134,17 +146,18 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
 // to 1.7 times its length (C6). A lone link keeps its diameter.
 [[nodiscard]] std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::size_t count);
 
-// A glowing part wider than one emitter (an electric rail's spark, a ring) is a chain of tubes along its vertices (`count`
+// A glowing part wider than one emitter (an electric rail's spark, a ring) is a chain of links along its vertices, one light of them all (rt_lay_strand) (`count`
 // places of three floats `stride` bytes apart, taken to the world by `rows`, 3 rows of 4). The vertices are gathered by
 // cubic cell along the PART's own axes, and each cell is a line: its way the cell's main axis, its ends the vertices'
 // farthest along it, each drawn out half way to the next cell's nearest vertex, so neighbours meet. A cell is a quarter of
 // the part's longest side (by the part's own measure, so a part that grows keeps its links and their numbers), no more than
 // twice kRtGlowChainCell units unless there would be more than kRtGlowChainMost links, and halved while a line-like
-// cell's middle stands off its ends by more than a 256th of the longest side (a ring, a rail about a corner: a tube is
-// straight, and a chord's few units off the ring showed on the floor under it). By the world's axes a turning part's vertices changed cells: its links moved, came and went, and as
+// cell's middle stands off its ends by more than a 512th of the longest side (a ring, a rail about a corner: a link is
+// straight, and a chord's few units off the ring showed on the floor under it); a line that bends gently all along is then laid anew along its
+// smooth curve, in kRtGlowChainMost pieces of one length. By the world's axes a turning part's vertices changed cells: its links moved, came and went, and as
 // each is named by its number, took one another's history. Empty where a place is not a number.
 inline constexpr float kRtGlowMostRadius = 400.0f, kRtGlowChainCell = 300.0f, kRtGlowChainNarrowest = 25.0f;
-inline constexpr std::size_t kRtGlowChainMost = 32u;
+inline constexpr std::size_t kRtGlowChainMost = 64u;
 // A round glow as a lamp: its true size (world units), the mean of its mesh's three half sides along the joint's axes (a
 // ball's own radius), and the candela a Lambert ball of that radius gives at a luminance (cd/m2): L pi r^2.
 [[nodiscard]] float rt_round_radius(const float lo[3], const float hi[3], const float (*rows)[4]) noexcept;
@@ -174,8 +187,9 @@ struct RtGlowLink {
 [[nodiscard]] std::vector<RtGlowLink> rt_ribbon_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride,
                                                       const std::uint32_t* indices, std::uint32_t index_count, const float (*rows)[4]);
 [[nodiscard]] std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain);
-// Link `link` as `lamp`: its place, thickness, line.
-void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept;
+// A chain as ONE light: `lamp` its strand (its middle, bound, thickness: its links' by their lengths, segments), or a plain glowing body where it
+// is one round link. Returns its length in units, which a row's candela a metre counts (rt_glow_chain_lengths, summed); 0: no chain.
+float rt_lay_strand(RtLamp& lamp, const std::vector<RtGlowLink>& chain);
 // Pane `pane` of a wide glowing mesh (rt_panes.h) as `lamp`, under its joint's rows (3 rows of 4): a disc where it stands, as
 // wide as its faces lie, giving `luminance` (cd/m2) times its true surface on its axis. False where the rows or the light are no light.
 inline constexpr std::size_t kRtPaneLampsMost = 16u;
@@ -271,7 +285,7 @@ public:
     bool add_lamp(const RtLamp& lamp, const float eye[12]) noexcept;
     // Each emitter's colour becomes the share of a surface's colour it adds at its radius, at the stage's white
     // (cd/m2, rt_records.h RtStageLight::white): a lamp of I candela at d metres adds I / (pi white d^2). Its reach is
-    // where it would add under a fiftieth.
+    // where it would add under a fiftieth. The strands go to the front of the list.
     void finish(float white_nits) noexcept;
     // The screen's tiles for a picture `width` x `height` (`ray`: rt_eye_ray's terms, pixel to eye-space slope). Each
     // emitter enters every tile of the box its reach projects to (about the eye: every tile; behind it, off the screen,
@@ -302,6 +316,9 @@ public:
     void grid(const float up[3]);
 
     [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
+    // The strands' segments, in the eye's space; and how many of the emitters are strands: the first so many of the list.
+    [[nodiscard]] std::span<const RtSegment> segments() const noexcept { return segments_; }
+    [[nodiscard]] std::uint32_t strands() const noexcept { return strands_; }
     // The grid's axes: cell k along axis i is floor(dot(at, axis[i].xyz) + axis[i].w).
     [[nodiscard]] const float (&grid_axis() const noexcept)[3][4] { return grid_axis_; }
     [[nodiscard]] std::span<const std::uint32_t> grid_words() const noexcept { return grid_words_; }
@@ -324,6 +341,8 @@ public:
 
 private:
     std::vector<RtEmitter> emitters_;
+    std::vector<RtSegment> segments_;
+    std::uint32_t strands_ = 0u;
     std::vector<bool> macro_;  // per emitter: a landmark's (its caps kRtMacroMost*)
     std::vector<float> whole_; // per emitter: how many times its own light the one it is part of is (RtLamp::whole; 0: none)
     std::vector<RtEmitter> before_;  // the frame before's, finished, in its eye space

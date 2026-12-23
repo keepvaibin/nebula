@@ -8,7 +8,17 @@
 #include <cstdint>
 #include <vector>
 
+#include <nebula_frame_list.h>
+#include <nebula_game_api.h>
+
 namespace galaxy::render {
+
+// Whether a pipeline's program is a written shader: NEBULA_PROGRAM_SITE and the shader's number. The one place that asks: a model's
+// program is the hash of its text, and 7,696 of the disc's 18,925 have that bit too. By the bit alone the walls of the Observatory's
+// dome rooms (98aed290959e64ee) were taken for draws of the game's own code, and left out of the traced picture as such.
+[[nodiscard]] constexpr bool program_written(std::uint64_t id) noexcept {
+    return (id & NEBULA_PROGRAM_SITE) != 0u && (id & ~NEBULA_PROGRAM_SITE) >> 1u < std::uint64_t{NEBULA_SHADER_COUNT};
+}
 
 struct ProgramBytes {
     const void* data = nullptr;

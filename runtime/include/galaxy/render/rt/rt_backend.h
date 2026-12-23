@@ -161,9 +161,10 @@ inline constexpr unsigned kCounterWords = kCounters + 2u * kOccluderBins;
 // (buffer_for puts a buffer in the use the next passes have for it).
 inline constexpr unsigned kSharcHashReadRegister = 30u, kSharcDataReadRegister = 31u;
 inline constexpr unsigned kSharcHashWriteRegister = 10u, kSharcDataWriteRegister = 11u;
-// The cache's size: 2^20 cells, a hash slot a uint2 key (8 MB), a cell a uint4 of summed radiance and count (16 MB).
-inline constexpr std::uint32_t kSharcCells = 1u << 20;
-inline constexpr std::uint64_t kSharcHashBytes = std::uint64_t{kSharcCells} * 8u, kSharcDataBytes = std::uint64_t{kSharcCells} * 16u;
+// The cache's size: 2^19 cells, a hash slot a uint2 key (4 MB), a cell a uint4 of summed radiance and count and, kSharcCells on, one of
+// the direct light beside it (16 MB in all). At most 230 000 are held (the Observatory at 1440p).
+inline constexpr std::uint32_t kSharcCells = 1u << 19;
+inline constexpr std::uint64_t kSharcHashBytes = std::uint64_t{kSharcCells} * 8u, kSharcDataBytes = std::uint64_t{kSharcCells} * 32u;
 
 // Bytes in a buffer of the renderer's (an upload ring's).
 struct BufferView {
