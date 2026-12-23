@@ -364,7 +364,7 @@ void* rt_submit_so_far(R& renderer) {
 }
 
 bool rt_site_water(std::uint64_t vertex_program) noexcept {
-    if (!core::rt_written_shader(vertex_program)) {
+    if (!program_written(vertex_program)) {
         return false;
     }
     const std::uint32_t shader = rt_site_shader(vertex_program);
@@ -2650,7 +2650,7 @@ void RenderCore::rt_review_hidden() {
             }
             for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
                 const std::uint64_t vertex = registries_.pipeline(list.items[i].pipeline).desc.vertex;
-                if (!core::rt_written_shader(vertex)) {
+                if (!program_written(vertex)) {
                     if (draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
                         (registries_.pipeline(list.items[i].pipeline).desc.state & kRtBlendBits) != 0u && fading_solid(list.items[i], p < tracer_at)) {
                         rt_->frame_solid_site.push_back(i);
@@ -2701,7 +2701,7 @@ void RenderCore::rt_review_hidden() {
                     d.phase = draws.phase;
                     d.category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
                     d.mirror_camera = camera < list.camera_count && list.cameras[camera].role == NEBULA_CAMERA_MIRROR;
-                    d.site_shader = core::rt_written_shader(pipeline.desc.vertex) ? rt_site_shader(pipeline.desc.vertex) : 0u;
+                    d.site_shader = program_written(pipeline.desc.vertex) ? rt_site_shader(pipeline.desc.vertex) : 0u;
                     d.state = pipeline.desc.state;
                     d.clear_traced = clear_traced;
                     switch (core::rt_stands_for(d)) {
@@ -2819,7 +2819,7 @@ void RenderCore::rt_review_hidden() {
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
-            const std::uint32_t site = core::rt_written_shader(vertex) ? rt_site_shader(vertex) : 0u;
+            const std::uint32_t site = program_written(vertex) ? rt_site_shader(vertex) : 0u;
             // The rim of light round the player where a surface hides him (PlayerModel's behind pass in the enhanced and
             // traced looks): drawn before the opaque end, the traced picture covered it and nothing showed him. It goes
             // as the fill does: at its place it parks the bit where he is behind, his visible draws clear it (it is not
@@ -2984,7 +2984,7 @@ gpu::Pipeline* RenderCore::rt_fill_pipeline(std::uint32_t id, const core::Pipeli
 
 RenderCore::RtFurForm RenderCore::rt_fur_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux) {
-    if (!core::rt_written_shader(entry.desc.vertex) || rt_site_shader(entry.desc.vertex) != NEBULA_SHADER_FUR) {
+    if (!program_written(entry.desc.vertex) || rt_site_shader(entry.desc.vertex) != NEBULA_SHADER_FUR) {
         return {};
     }
     auto [it, added] = rt_fur_ids_.try_emplace(id, NEBULA_NONE32);
@@ -4254,7 +4254,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             const NebulaFrameItem& item = list.items[i];
             const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
             std::uint32_t shape = 0u;
-            if (item.slot != 0u && core::rt_written_shader(vertex) && rt_site_shader(vertex) == NEBULA_SHADER_FUR &&
+            if (item.slot != 0u && program_written(vertex) && rt_site_shader(vertex) == NEBULA_SHADER_FUR &&
                 core::rt_fur_shape(item.part, shape)) {
                 rt_->frame_fur_shapes.push_back(core::rt_fur_key(item.slot, shape));
             }
@@ -4290,7 +4290,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             }
             // A surface blended only for a fade the game is not making now is a solid here as it is in the raster (rt_review_hidden).
             const core::PipelineEntry& drawn_by = registries_.pipeline(item.pipeline);
-            const std::uint32_t drawn_state = !core::rt_written_shader(drawn_by.desc.vertex) && rt_solid_site(i)
+            const std::uint32_t drawn_state = !program_written(drawn_by.desc.vertex) && rt_solid_site(i)
                                                   ? core::rt_solid_state(drawn_by.desc.state)
                                                   : drawn_by.desc.state;
             const bool blended = (drawn_state & kRtBlendBits) != 0u || (drawn_state & kRtDepthWrite) == 0u;
@@ -4582,7 +4582,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // its draw's first map. A blended one that is not water (a beam, a glow sheet) stays the raster's.
             const std::uint64_t site_vertex = registries_.pipeline(item.pipeline).desc.vertex;
             const std::uint32_t site_shader =
-                mesh.site_stride != 0u && core::rt_written_shader(site_vertex) ? rt_site_shader(site_vertex) : NEBULA_SHADER_NONE;
+                mesh.site_stride != 0u && program_written(site_vertex) ? rt_site_shader(site_vertex) : NEBULA_SHADER_NONE;
             // A water sphere's inside seen from without (OceanSphere's environment shell, drawn opaque with its front faces
             // culled): no solid of the world. Met as one, every water sphere held a textured rock wall inside it (Bonefin's
             // speckled wall under water, Snow Cap's globe); the traced sphere (OCEAN_SPHERE) gives both its sides. Its
@@ -5295,7 +5295,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 // Paint on the surface under it: how it lies there and how much of that it covers (item words 30 and 31).
                 const core::RtPaintBlend paint =
-                    second ? core::rt_paint_blend(state, look_class, !later, core::rt_written_shader(program.vertex)) : core::RtPaintBlend::None;
+                    second ? core::rt_paint_blend(state, look_class, !later, program_written(program.vertex)) : core::RtPaintBlend::None;
                 if (paint != core::RtPaintBlend::None) {
                     rt_paint_words(registries_, item, material, cut, given, paint, core::rt_paint_weighed(state), words);
                     tell_left(item, "paint: laid on the surface under it");
@@ -5899,7 +5899,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             const bool mirror_view =
                 (item_camera < list.camera_count && list.cameras[item_camera].role == NEBULA_CAMERA_MIRROR) ||
                 item_category == NEBULA_CATEGORY_MIRROR_MAP_OBJ ||
-                core::rt_floor_copy_draw(item_category, core::rt_written_shader(registries_.pipeline(item.pipeline).desc.vertex) ? 1u : 0u,
+                core::rt_floor_copy_draw(item_category, program_written(registries_.pipeline(item.pipeline).desc.vertex) ? 1u : 0u,
                                          registries_.pipeline(item.pipeline).desc.state);
             // A skinned copy of the mirror's camera is met by no ray: left out before it takes a number, or the real body's key
             // moved by one with the copy's coming and going, and its structure and its poses were the other's.

@@ -1915,10 +1915,10 @@ bool a_surface_blended_for_its_fade_alone_is_a_solid() {
     bool ok = true;
     // The walls' own programs, as the disc's files hold them: hashes, two of the three with the written shaders' bit in them.
     for (const std::uint64_t program : {0x98AED290959E64EEull, 0xE11DA355575BDA0Full, 0x3CC1931C6A5382DBull}) {
-        ok &= expect(!core::rt_written_shader(program), "a model's program is no written shader, whatever its hash's top bit");
+        ok &= expect(!program_written(program), "a model's program is no written shader, whatever its hash's top bit");
     }
-    ok &= expect(core::rt_written_shader(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_FUR} << 1u) &&
-                     core::rt_written_shader(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_SNOW_SURFACE} << 1u | 1u),
+    ok &= expect(program_written(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_FUR} << 1u) &&
+                     program_written(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_SNOW_SURFACE} << 1u | 1u),
                  "the game's own shaders are, their widened lines too");
     constexpr std::uint32_t kWall = 0x000ADD51u, kC0 = 1u, kKonst1 = 5u, kSecondColour = 9u;  // astrodomewell/Kabe_02_v: register C0's alpha
     ok &= expect(rt_fade_drawn(kWall, kC0, true), "a wall blended for its fade alone is drawn as a solid may be");
