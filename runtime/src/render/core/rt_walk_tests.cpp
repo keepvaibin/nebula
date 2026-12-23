@@ -15,6 +15,7 @@
 #include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
+#include "render/core/material_block.h"
 #include "render/core/picture_eye.h"
 #include "render/core/rt_map_places.h"
 #include "render/core/rt_paint.h"
@@ -5055,6 +5056,31 @@ bool a_mesh_without_normals_is_round_where_its_faces_are() {
     return ok;
 }
 
+// The game's level bias under 0 stays in every look for a sky's hand-drawn levels alone (material_block.h game_lod_bias): a
+// draw of any other category, water's among them, has none, whichever maps it reads and whatever else reads them.
+bool only_a_sky_keeps_the_games_bias() {
+    bool ok = true;
+    const auto item_of = [](std::uint32_t category) {
+        NebulaFrameItem item{};
+        item.flags = NEBULA_ITEM_ONE_MATRIX | NEBULA_ITEM_INDEXED | category << NEBULA_ITEM_CATEGORY_SHIFT;
+        return item;
+    };
+    const auto bias_of = [](const TextureTable& table) { return game_lod_bias(-1.0f, true, table.sky_only()); };
+    for (std::uint32_t category = 0u; category <= NEBULA_ITEM_CATEGORY_MASK >> NEBULA_ITEM_CATEGORY_SHIFT; ++category) {
+        TextureTable table;
+        ok &= bias_of(table) == 0.0f;  // named by nobody yet
+        table.name(item_of(category));
+        const bool sky = category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_AIR;
+        ok &= bias_of(table) == (sky ? -1.0f : 0.0f);
+        TextureTable shared;  // a sky's table that such a draw names too, before or after
+        shared.name(item_of(NEBULA_CATEGORY_SKY));
+        shared.name(item_of(category));
+        shared.name(item_of(NEBULA_CATEGORY_SKY));
+        ok &= bias_of(shared) == (sky ? -1.0f : 0.0f);
+    }
+    return expect(ok, "the game's level bias stays for a sky's own tables alone, never for water's or any other draw's");
+}
+
 bool every_timed_pass_has_a_bucket() {
     bool ok = true;
     for (const RtNode& node : kRtNodes) {
@@ -5071,6 +5097,7 @@ int main(int argc, char** argv) {
     }
     bool ok = true;
     ok &= every_timed_pass_has_a_bucket();
+    ok &= only_a_sky_keeps_the_games_bias();
     ok &= the_raster_names_list_items();
     ok &= the_particles_are_placed_under_their_own_bit();
     ok &= the_particles_box_holds_every_square();

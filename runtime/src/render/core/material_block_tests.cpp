@@ -572,9 +572,10 @@ void made_levels_follow_the_look() {
 // take none below 0, so no map is read finer than the pixel's footprint and shimmers as the camera moves. Every sampler
 // the walker builds, and the tracer's own reads (rt_glue.cpp rt_map_bias), take the game's bias through game_lod_bias.
 void the_consoles_sharpening_is_the_originals_alone() {
-    check(game_lod_bias(-1.5f, false) == -1.5f && game_lod_bias(0.75f, false) == 0.75f, "Original keeps the game's bias");
-    check(game_lod_bias(-1.5f, true) == 0.0f && game_lod_bias(-0.01f, true) == 0.0f, "Enhanced and Ray Traced take none below 0");
-    check(game_lod_bias(0.75f, true) == 0.75f && game_lod_bias(0.0f, true) == 0.0f, "a bias of 0 or more is the game's in every look");
+    check(game_lod_bias(-1.5f, false, false) == -1.5f && game_lod_bias(0.75f, false, false) == 0.75f, "Original keeps the game's bias");
+    check(game_lod_bias(-1.5f, true, false) == 0.0f && game_lod_bias(-0.01f, true, false) == 0.0f, "Enhanced and Ray Traced take none below 0");
+    check(game_lod_bias(0.75f, true, false) == 0.75f && game_lod_bias(0.0f, true, false) == 0.0f, "a bias of 0 or more is the game's in every look");
+    check(game_lod_bias(-1.3f, true, true) == -1.3f && game_lod_bias(-1.3f, false, true) == -1.3f, "a sky's levels drawn by hand keep the game's bias in every look");
 #ifdef GALAXY_DRAW_WALKER_CPP
     std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
@@ -587,9 +588,12 @@ void the_consoles_sharpening_is_the_originals_alone() {
         return n;
     };
     const std::size_t builders = count_of("TextureSampler mode;");
-    check(builders >= 2u && count_of("mode.lod_bias = game_lod_bias(t.lod_bias, native_look);") == builders &&
+    check(builders >= 2u && count_of("mode.lod_bias = game_lod_bias(t.lod_bias, native_look, sky_only && (handle.lod_arbitrary || handle.authored_levels));") == builders &&
               count_of("mode.lod_bias =") == builders,
           "each of the walker's sampler builders takes the game's bias through game_lod_bias, none as it is");
+    // Which draw asks is told before the samplers are (TextureTable::name), at both of the walk's binds.
+    const char* const named = "registries_.table(item.textures).name(item);\n                walk_";
+    check(count_of(named) == 2u && count_of("tables(item.textures,") == 2u, "each draw names itself to its table before it is walked");
 #endif
 }
 

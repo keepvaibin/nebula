@@ -57,6 +57,13 @@ constexpr bool item_draws_sky_picture(const NebulaFrameItem& item) noexcept {
     return category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_AIR || category == NEBULA_CATEGORY_ASTRO_DOME_SKY;
 }
 
+// Whether a draw is the game's sky or its air: the draws whose hand-drawn levels keep the game's level bias in every look
+// (material_block.h game_lod_bias). Not the Observatory domes' skies: they hold a water (astrodomeskya WaterMat).
+constexpr bool item_is_painted_sky(const NebulaFrameItem& item) noexcept {
+    const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+    return category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_AIR;
+}
+
 // A light set in the rows: one header row (x the light count, as a float; program.hlsli light_count), then four rows a light.
 // The rows before the sets hold an empty set, the one a draw without lights reads.
 inline constexpr std::uint32_t kLightSetHeaderRows = 1u;
@@ -256,6 +263,11 @@ struct TextureTable {
     // pictures a game frame is shown in vary with the rate (without bound at Unlimited).
     std::uint64_t last_frame = 0u;
     bool retired = false;
+    // Which draws have named it, ever: bit 0 a painted sky's (item_is_painted_sky), bit 1 any other. Told before its samplers
+    // are asked for; one draw that is no sky and the table is no sky's for good.
+    std::uint8_t named_by = 0u;
+    void name(const NebulaFrameItem& item) noexcept { named_by |= item_is_painted_sky(item) ? 1u : 2u; }
+    [[nodiscard]] bool sky_only() const noexcept { return named_by == 1u; }
 };
 
 struct StaticSlot {
