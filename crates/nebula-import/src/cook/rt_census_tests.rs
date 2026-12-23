@@ -278,6 +278,7 @@ fn the_gratings_keep_their_paint_and_the_thorns_are_dull() {
     let row = |model, material| review.merged(model, material).unwrap_or_else(|| panic!("{model} {material}: no row"));
     assert_eq!(row("darkhopperrotatestepa", "Color01_v").colour, Some([1.0; 3]), "pink, purple, grey and brown, not olive");
     assert_eq!(row("spacemine", "Body_Mat").colour, Some([1.0; 3]), "green, grey and cream, not dark olive");
+    assert_eq!(row("icemountainplanet", "Hyouga03_v").colour, None, "Freezeflame's tower: its own art, not a dark hand colour");
     assert!(row("flexiblesandplanet", "TogeMat_v").roughness.is_some_and(|r| r >= 0.4), "polished, they mirrored black space");
 }
 
@@ -540,7 +541,7 @@ fn every_ice_floor_is_one_clear_ice() {
     faults.extend(more);
     for &(model, material) in &stones {
         let row = review.merged(model, material);
-        let grey = row.as_ref().and_then(|r| r.colour).is_some_and(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
+        let grey = row.as_ref().and_then(|r| r.colour).is_none_or(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
         if !grey || !row.as_ref().is_some_and(|r| !r.keep_program && r.thickness.is_none() && r.body.is_none()) {
             faults.push(format!("stone {model} {material}: not a stone's own grey, or a program or a clear thing's cells"));
         }
