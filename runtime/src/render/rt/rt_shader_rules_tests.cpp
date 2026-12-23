@@ -968,8 +968,15 @@ bool every_surface_takes_the_sun_it_faces() {
         }
     }
     ok &= expect(holds(body(frame, "float3 rt_sun_about(float3 n)"),
-                       "return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;"),
-                 "the one on the surface's side; with one sun, that one");
+                       "return rt_body_way(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n);"),
+                 "both suns, each by its part over the surface's horizon (rt_reference_tests.cpp: the sum itself); with one sun, that one");
+    // A body that fills a part of the sky: every shadow ray goes to the part of it that lights the surface, never over its flat disc.
+    for (const auto& [file, asked] : {std::pair{"rt_sun.hlsl", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(a.face, u) : within(a.way, g_sun.w, u);"},
+                                      {"rt_shade.hlsli", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(h.ns, u) :"},
+                                      {"rt_reference.hlsl", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(s.smooth_, on_disc) :"},
+                                      {"rt_volume.hlsl", "rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) :"}}) {
+        ok &= expect(holds(shader(file), asked), (std::string(file) + ": a wide body's shadow ray goes to the part of it that lights the place").c_str());
+    }
     for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_clear.hlsl", "rt_reflect_out.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
                              "rt_shade.hlsli", "rt_surface.hlsl", "rt_transmit.hlsl"}) {
         const std::string text = shader(file);
@@ -1643,7 +1650,7 @@ bool a_lobes_way_is_drawn_once_for_all() {
 // What a solid lets by is `share`: none, or a flower bed's petals' (through_sheets), which rests on the caster and keeps its distance.
 bool two_sun_rays_are_one_whichever_is_first() {
     const std::string text = shader("rt_sun.hlsl");
-    bool ok = expect(holds(text, "float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);\n    const float3 toward") &&
+    bool ok = expect(holds(text, "float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);\n    const float2 u") &&
                          holds(text, "v = float4(share, share, share, min(occluder + clear, kFarthestOccluder));") &&
                          holds(text, "v = float4(tint, min(first + clear, kFarthestOccluder));") &&
                          holds(text, "v = float4(0.5f * (v.rgb + other.rgb), min(v.w, other.w));"),

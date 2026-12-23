@@ -221,6 +221,7 @@ PbrLook rt_item_look(uint, const PbrSurface& s, float nv, float thickness, float
 
 static float4 g_up{0.0f, 0.0f, 1.0f, 0.0f}, g_room{0.0f, 0.0f, 0.0f, 0.0f};
 #include "../../../shaders/rt/rt_room.hlsli"
+#include "../../../shaders/rt/rt_body_light.hlsli"
 #include "../../../shaders/rt/rt_reference_paths.hlsli"
 #if defined(_MSC_VER)
 #pragma warning(pop)
@@ -618,8 +619,67 @@ static void room_by_the_game() {
     }
 }
 
+// A body that fills a part of the sky (rt_body_light.hlsli) on faces turned every way from it, against its light summed over the body:
+// what the face takes of it, and where its shadow rays go, as often to each part as that part lights the face. By the body's middle
+// alone, as it was, a wall beside it takes nothing, and a ray spread over its flat disc goes out along the ground.
+static void body_that_fills_the_sky() {
+    const float3 axis(0.0f, 0.0f, 1.0f);
+    for (const float degrees : {30.0f, 72.5f, 89.0f}) {
+        const float spread = std::tan(degrees * kPbrPi / 180.0f), least = std::cos(degrees * kPbrPi / 180.0f);
+        for (const bool both : {false, true}) {
+            for (const float turn : {0.0f, 40.0f, 75.0f, 90.0f, 110.0f, 180.0f}) {
+                const float a = turn * kPbrPi / 180.0f;
+                const float3 n(std::sin(a), 0.0f, std::cos(a));
+                double takes = 0.0, square = 0.0, low = 0.0;  // of the light, what comes from under 20 degrees over the face's horizon
+                constexpr int kRings = 1200, kTurns = 600;
+                for (int i = 0; i < kRings; ++i) {
+                    const double z = 1.0 - 2.0 * (i + 0.5) / kRings, across = std::sqrt(1.0 - z * z);
+                    const double body = z >= least || (both && z <= -least) ? 1.0 : 0.0;
+                    square += z >= least ? z * kTurns : 0.0;
+                    for (int j = 0; j < kTurns && body > 0.0; ++j) {
+                        const double to = across * std::cos(2.0 * kPbrPi * (j + 0.5) / kTurns) * n.x + z * n.z;
+                        takes += std::max(to, 0.0);
+                        low += to > 0.0 && to < 0.342 ? to : 0.0;
+                    }
+                }
+                const double want = takes / square, want_low = takes > 0.0 ? low / takes : 0.0;
+                const float3 way = rt_body_way(axis, spread, both, n);
+                const double got = std::max(dot(way, n), 0.0f), middle = std::max(both ? std::fabs(n.z) : n.z, 0.0f);
+                bool good = std::fabs(got - want) < 0.01 && std::fabs(length(way) - 1.0f) < 1e-3f;
+                double seen = 0.0, off = 0.0;
+                constexpr int kRays = 1 << 16;
+                if (want > 0.02) {
+                    for (int i = 0; i < kRays; ++i) {
+                        uint seed = rt_hash(static_cast<uint>(i) * 26699u + 17u);
+                        const float3 ray = rt_body_ray(axis, spread, both, n, rt_random2(seed));
+                        const double to = dot(ray, n), on = both ? std::fabs(ray.z) : ray.z;
+                        off += to < -1e-4 || on < least - 1e-3 ? 1.0 : 0.0;
+                        seen += to < 0.342 ? 1.0 : 0.0;
+                    }
+                    good = good && off == 0.0 && std::fabs(seen / kRays - want_low) < 0.03;
+                }
+                if (degrees > 70.0f && turn == 90.0f) {  // the fault as it was: by the middle, a wall beside the body is black
+                    good = good && middle < 0.01 && want > 0.3;
+                }
+                if (degrees == 72.5f && turn == 0.0f) {  // and its rays, spread over the flat disc, crowd at the rim
+                    int rim = 0;
+                    for (int i = 0; i < kRays; ++i) {
+                        uint seed = rt_hash(static_cast<uint>(i) * 26699u + 17u);
+                        rim += rt_within(axis, spread, rt_random2(seed)).z < 0.342f ? 1 : 0;
+                    }
+                    good = good && rim > 2 * want_low * kRays;
+                }
+                std::printf("a body of %.0f degrees%s, a face %.0f from it: takes %.3f, summed %.3f, by its middle %.3f; low rays %.3f, summed %.3f: %s\n", degrees,
+                            both ? " and its like across" : "", turn, got, want, middle, seen / kRays, want_low, good ? "ok" : "FAIL");
+                g_ok = g_ok && good;
+            }
+        }
+    }
+}
+
 int main() {
     room_by_the_game();
+    body_that_fills_the_sky();
     cases(1.0f);
     std::printf("planted: a tenth too much\n");
     g_expect_off = true;
