@@ -1862,7 +1862,10 @@ void transmit_pixel(uint3 id, bool lone) {
             const float scatter_w = ice_own ? 0.0f : (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
             const float3 placed_cast = colour * saturate(placement);
-            const float3 cast = crystal ? gem_hue(placed_cast) : colour;
+            // A gem whose row and record give it no hue takes the game's paint at the pixel (a Star Bit that fades).
+            const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
+            const float3 dye = cast_high - cast_low < 0.05f * cast_high ? rt_clear_body_art(at, g_layer_base.Load(here)) : placed_cast;
+            const float3 cast = crystal ? gem_hue(dye) : colour;
             const float3 sigma = ice_own ? kIceTakes / kIceMetre : -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times

@@ -179,7 +179,7 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 struct RtGemLaw {
     float tint, body;
 };
-inline constexpr RtGemLaw kRtGemClear{0.45f, 0.15f}, kRtGemDyed{0.95f, 0.55f};
+inline constexpr RtGemLaw kRtGemClear{0.45f, 0.25f}, kRtGemDyed{0.95f, 0.55f};
 inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
 // Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.

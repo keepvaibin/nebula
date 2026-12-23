@@ -423,7 +423,7 @@ void clear_pixel(uint3 id, bool lone) {
         r = max(r, max(rt_sky_picture_by(g_wrap, dir), studio));
     }
     if ((crystal || mode == kOpticGlass) && !under_look) {
-        r = max(r, glass_rim(c, turn, sun + sky));
+        r = max(r, glass_rim(c, turn, sun + sky) * (crystal ? sqrt(rt_clear_art(at)) : float3(1.0f, 1.0f, 1.0f)));  // a crystal's in its pale hue
     }
     if (water && !rt_eye_under() && ring_on_rail(ring)) {
         r = channel_water(r, rt_sky_mean());
