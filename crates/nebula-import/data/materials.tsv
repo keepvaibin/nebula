@@ -387,7 +387,7 @@ signature	only	substance	set	state	reason	seen on
 19ee6a6c642eb8da		brick		verified		teresamansionplanetc/naka_00_v
 19ef8e7c90668ccc		wood		verified		astrodomeentranceobservatory/insidewood_v
 19ef8e7c90668ccc	astrodomeentranceobservatory/insidewood_v	wood		verified	C-05: one side is painted darker than the four stops a gain may lift
-19efc42784fbd092		painted-metal		verified		lavaobservationufoplanet/LO_UFOp_m +1
+19efc42784fbd092		steel	f0=art rough=0.1 tint=0.5,0.47,0.45	verified	the observation saucer's domes and dish: bare polished metal that mirrors, its painted colour its mirror's	lavaobservationufoplanet/LO_UFOp_m +1
 1a01988f34680d43		cotton		verified		beeluigi/Hand_v +9
 1a2944c8952201b3		brick		verified		teresamansionplanetalow/lambert22_v
 1a5d05705dccf4f7		fruit-skin		verified		poisonplant/PoizonSeedMat_v
@@ -1269,7 +1269,7 @@ signature	only	substance	set	state	reason	seen on
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
 5a4c1e43da3262b8		paint-matte		verified		teresamansionplanetb/Wall00_v +1
 5a5777cb62b8024c		not-drawn		verified		deathpromenade2dplanet/lambert4_v +9
-5a5777cb62b8024c	icecannonplanet/FaceMat	ice	thick=ice:0.13:0.3:IceCrystal	verified	Toy Time's ice floor stands in a dark room: with a slab's light it was dark glass, the game's is pale	icecannonplanet/FaceMat
+5a5777cb62b8024c	icecannonplanet/FaceMat	ice	thick=ice:0.13:0.5:IceCrystal	verified	Toy Time's ice floor stands in a dark room: with a slab's light it was dark glass, the game's is pale	icecannonplanet/FaceMat
 5a5777cb62b8024c	icemountainplanet/CIceFace01_v	ice	thick=ice:0.13:0.6:IceCrystal	verified	the ice track holds more even light than a slab: the game lays its painted light over a white floor	icemountainplanet/CIceFace01_v
 5a5777cb62b8024c	icemountainseesawslipa/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipa/DIceFace01_v
 5a5777cb62b8024c	icemountainseesawslipb/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipb/DIceFace01_v
@@ -1277,7 +1277,7 @@ signature	only	substance	set	state	reason	seen on
 5a5777cb62b8024c	icemountainseesawslipd/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipd/DIceFace01_v
 5a5777cb62b8024c	iceringfireplanet/Ice_03_v	ice	thick=ice:0.5:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	iceringfireplanet/Ice_03_v
 5a5777cb62b8024c	iceringiceplanet/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	iceringiceplanet/FaceMat
-5a5777cb62b8024c	icesliproad/FaceMat	ice	thick=ice:0.13:0.3:IceCrystal	verified	Toy Time's ice road stands in a dark room: with a slab's light it was dark glass, the game's is pale	icesliproad/FaceMat
+5a5777cb62b8024c	icesliproad/FaceMat	ice	thick=ice:0.13:0.5:IceCrystal	verified	Toy Time's ice road stands in a dark room: with a slab's light it was dark glass, the game's is pale	icesliproad/FaceMat
 5a6b4664cba76ef2		eye		verified		unizoshoalbreak/Unizo_Eye_Mat +1
 5a701a7c82d93a02		ice		verified		assemblyblockpartsiceb/IceFaceMat_v +3
 5a7853d3e97cd31e		painted-metal		verified		cannonfortressrotatebreakstepc/aocylinder_v
@@ -1484,7 +1484,7 @@ signature	only	substance	set	state	reason	seen on
 671a22d08086dd75		glow-card	emission=45	verified		zonehalo/HaloMat_v_x
 673e9f09b2670a66		sky		verified		rockplanetorbitsky/GreenPlanetMat_v
 67429eb4d5990ff4		fur		verified		dodoryu/FurDodoryuBody_Mat_v
-6746ff7a13dc0bbb		glass-pane	through=0.5,0.8,0.65	verified	a lens: its only maps were painted reflections	warppod/LensMat
+6746ff7a13dc0bbb		glass-pane	through=1.0,0.66,0.12	verified	a lens: the game lays orange-gold over it	warppod/LensMat
 67840b9862748be1		fruit-skin		verified		minicosmosgardengalaxy/Apple2Mat_v
 679e322e8dc09d71		skin		verified		kinopiomiddle/lambert18_v
 67a23bc8401adc35		brick		verified		quarterrollgravityroomplanet/concli_v
@@ -1753,7 +1753,7 @@ signature	only	substance	set	state	reason	seen on
 79e0f1a8f4933e5d		skin-smooth		verified		greencaterpillarbigbody/GreenCaterpillarBigBody2_v +1
 79e5664d78e62b8a		skin-smooth		verified		hanachanhead/HanachanHead1_v
 79e894488c48f863		cotton		verified		peachcastlegardenplanet/Flag00_v
-79f222a5de8ae574		painted-metal		verified		breakdownfixstepa/NutMat_v
+79f222a5de8ae574		painted-metal	coat=0 rough=0.7	verified	the start board's green frame: its clear coat burnt the sun white along it	breakdownfixstepa/NutMat_v
 7a0f8ab23241ea0e		grass	through=0,0,0	verified		minieggstargalaxy/DinoPBPc_v
 7a0f8ab23241ea0e	minieggstargalaxy/DinoPBPc_v	grass	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
 7a1371e391e112de		lamp	emission=210	verified		sandriverlighta/lightkasainside_v
@@ -1988,8 +1988,9 @@ signature	only	substance	set	state	reason	seen on
 89a66de0d9f4d7df		bone		verified		minikoopagalaxy/Shell_v
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
 89ab5c8493eb63b6		eye		verified		unizobreak/Unizo_Eye_Mat +1
-89b38604706d85d1		panel	emission=350	verified	a light of its own behind its glass: the game draws it unlit; at 100 the block was dark green glass (row 319)	assemblyblockpartstimera/coreA_v +1
+89b38604706d85d1		panel	emission=300	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
+89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.1,0.7,0.95	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
 89b63547e0128697		chitin		verified		unizoshoalbreak/Unizo_Body_Mat +5
 89b6b4f32b8f94f8		skin		verified		peachmiddle/PeachSkinMat_v
@@ -2124,7 +2125,7 @@ signature	only	substance	set	state	reason	seen on
 93e1967beac8e983		not-drawn		verified		planetdisk/PlanetCastle11_lambert4
 93e4c173b7e4cf3e		rock		verified		icewaterupdownplanet/Surface_043_C_v +1
 93ee862d3e53dcfa		star	emission=80	verified		koopavs3dryiceplanet/SunMat_v
-940673f08a3d175f		painted-metal		verified		lavaobservationufoplanet/LO_UFOp_s_m +1
+940673f08a3d175f		steel	f0=art rough=0.1 tint=0.5,0.47,0.45	verified	the observation saucer's domes and dish: bare polished metal that mirrors, its painted colour its mirror's	lavaobservationufoplanet/LO_UFOp_s_m +1
 9406838fe6408aa4		grass	through=0,0,0	verified		minihoneybeekingdomgalaxy/gras_v
 9409e9a0c2ea36b9		tile		verified		astrodomeentrancewell/bluetile_v
 9412bda9f9d1560e		painted-metal		verified		desertlandupswitch/button_v +1
@@ -3405,7 +3406,7 @@ e894847fb6fdf760		leaf	through=0,0,0	verified		diskgardenplanetlow/Low_a_v
 e89ef45c86500c30		eye		verified		koopajrmiddle/Eye_Mat_v
 e8a90523d39b68dc		wood		verified		beewallclimbplanetalow/woodwhite_v +2
 e8b8465298e829e2		brick		verified		peachcastlegardenplanet/Block00_v +2
-e8c27974380cb2d5		lacquer		verified	the Launch Star: its own orange, lit by the place; a light of its own bleached it to pale yellow (row 324)	superspindriver/SpinDriverMat
+e8c27974380cb2d5		lacquer		verified	the Launch Star in its own orange, lit by the place: a light of its own bleached it to pale yellow	superspindriver/SpinDriverMat
 e8e215829bc614ac		paint-matte		verified		teresaroomplanet/TeresaRoomWall01_v
 e8e6426a162257b8		grass	through=0,0,0	verified		holeplanetlow/lambert137_v +2
 e8e6426a162257b8	tripodplanetlow/lambert23_v	grass	through=0,0,0	verified	C-03: the coarse model numbers its parts anew: this one is its grass, not the fine one's rust

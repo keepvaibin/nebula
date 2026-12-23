@@ -38,7 +38,7 @@ assemblyblockpartsiced	IceFaceMat_v	crystal, glass or shell
 assemblyblockpartsicee	IceBackFaceMat_v	ice
 assemblyblockpartsicee	IceFaceMat_v	crystal, glass or shell
 assemblyblockpartstimera	coreA_v	other surface
-assemblyblockpartstimera	coreE_v	metal
+assemblyblockpartstimera	coreE_v	other surface
 assemblyblockpartstimera	crystal_v	crystal, glass or shell
 assemblyblockpartstimera	nutMat_v	other surface
 assemblyblockpartstimerabloom	crystal_v	bloom twin
