@@ -398,20 +398,6 @@ def same_bindings():
     return None
 
 
-# The path traced reference (our own judge, no player sees it) inlines so much that dxc runs out of SPIR-V ids while it
-# legalizes ("ID overflow"). Its limit alone is raised; dxc compacts the ids at the end, and what a driver gets must stay
-# within ID_BOUND, the largest every driver takes (checked in main).
-ID_BOUND = 0x3FFFFF
-
-
-def spirv_ids(file):
-    return ["-fspv-max-id", "FFFFFF"] if file == "rt_reference.hlsl" else []
-
-
-def over_bound(spirv):
-    return int.from_bytes(spirv[12:16], "little") > ID_BOUND
-
-
 def units_of(backend, rows, work, nonce):
     """The compiles of one backend, as shader_cache.compile_all takes them, and the sources they read."""
     units = []
@@ -424,7 +410,7 @@ def units_of(backend, rows, work, nonce):
             # Every module's entry point is `main` in SPIR-V, whatever its HLSL name (rt_vk_backend.cpp makes each pipeline
             # with pName "main"; the SHaRC passes' entries are named sharc_clear, sharc_update, sharc_resolve).
             options += ["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
-                        "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"] + spirv_ids(file)
+                        "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
         units.append(("%s %s (%s)" % (file, entry, backend), os.path.join(SOURCES, file), options,
                       os.path.join(work, name + (".dxil" if backend == "dxil" else ".spv"))))
     folders = [SOURCES, os.path.join(SOURCES, "..", "water"), os.path.join(SOURCES, "..", "pbr")]
@@ -485,9 +471,6 @@ def main():
     store = shader_cache.Store(os.path.join(work, "kept"))
     made, counts = shader_cache.compile_all(units, dxc, store, sources, ROOT)
     failed = [fault for _, fault in made if fault]
-    if backend == "spirv":
-        failed += ["%s: its ids pass 0x%X, more than every driver takes" % (row[1], ID_BOUND)
-                   for (data, fault), row in zip(made, rows) if not fault and over_bound(data)]
     if failed:
         sys.stderr.write("".join(fault + "\n" for fault in failed))
         sys.stderr.write("%d of %d shaders failed (%s)\n" % (len(failed), len(rows), backend))
