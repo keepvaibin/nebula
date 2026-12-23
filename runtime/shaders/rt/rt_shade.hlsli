@@ -813,6 +813,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     p.sun = rt_world_dir(rt_sun_about(face.ns));
     p.width = width;
     p.seconds = g_stage.z;
+    p.rim = thick_kind(m.height) == kThickHoney ? 1.0f - saturate((dot(face.vertex, kLuminance) / max(m.grey, 0.01f) - 0.4f) * 2.0f) : 0.0f;
     RtThickField field;
     field.map = rt_thick_map(m);
     field.alpha = thick_is_lava(m.height);
