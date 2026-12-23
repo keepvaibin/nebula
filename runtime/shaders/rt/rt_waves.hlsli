@@ -257,6 +257,7 @@ static const int kStreakCells[kStreakOctaves] = {15000, 20000, 15000};  // 3600 
 static const float kStreakGrain = 0.2f, kStreakGrainLeast = 5.0f, kStreakGrainMost = 40.0f;  // of half the lip's width; units
 static const float kStreakLip = 0.57f, kStreakAir = 0.50f, kStreakFoot = 0.24f, kStreakSide = 0.14f, kStreakSoft = 0.03f;
 static const float kStreakHeart = 0.62f, kStreakEdge = 0.95f, kStreakBehind = 0.38f, kStreakSpread = 0.12f;
+static const float kStreakRaised = 1.8f;
 static const float kFallSideWide = 40.0f;  // how far in from its sides a torn sheet frays, units
 static const float kStreakTall = 0.12f;  // of a fall's drop, at most, in place of half its width: a low fall's slow water lays blots, not streaks
 static const float kJetRimFrom = 0.4f, kJetRimTo = 0.8f;  // a jet's foamed rim, by its face's cosine to the eye
@@ -279,15 +280,19 @@ float fall_strand_noise(float2 p, int period) {
     return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
 }
 // The streaks' field at `x` grains across the sheet, water that left its lip at `launched` seconds: x its value, 0 to 1 with 0.5 its
-// middle, y its fibre. An octave under two pixels wide (`pixel` grains each) goes to its middle: a far fall neither crawls nor sparkles.
+// middle, y its fibre. An octave under two pixels wide (`pixel` grains each) goes to its middle: a far fall neither crawls nor sparkles. Those left
+// are raised by as much (kStreakRaised at most): with the fine ones alone gone the Observatory's fall was one flat grey band.
 float2 fall_streaks(float x, float launched, float pixel) {
-    float sum = 0.0f, n = 0.0f;
+    float sum = 0.0f, n = 0.0f, whole = 0.0f, kept = 0.0f;
     [unroll] for (uint o = 0u; o < kStreakOctaves; ++o) {
         n = fall_strand_noise(float2(x / kStreakWide[o] + 17.3f * float(o + 1u), launched / kStreakTime[o]), kStreakCells[o]);
-        n = lerp(n, 0.5f, saturate(2.0f * pixel / kStreakWide[o] - 0.5f));
-        sum += kStreakShare[o] * n;
+        const float gone = saturate(2.0f * pixel / kStreakWide[o] - 0.5f), share = kStreakShare[o] * (1.0f - gone);
+        n = lerp(n, 0.5f, gone);
+        sum += kStreakShare[o] * (n - 0.5f);
+        whole += kStreakShare[o] * kStreakShare[o];
+        kept += share * share;
     }
-    return float2(sum, n);
+    return float2(0.5f + sum * min(sqrt(whole / max(kept, 1e-6f)), kStreakRaised), n);
 }
 // Where a fall strikes the water it falls into (its plunge): the share of a point of that water (`p`, rt_wave_world)
 // its white water covers, 0 to 1. A plunging jet carries air under and the air rises about where it strikes (Ervine and

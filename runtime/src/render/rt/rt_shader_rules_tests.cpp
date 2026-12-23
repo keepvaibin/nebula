@@ -1946,7 +1946,7 @@ bool a_pools_froth_is_beside_its_mirror() {
 bool the_seas_light_counts_a_shallows_way() {
     const std::string text = shader("rt_common.hlsli");
     bool ok = expect(holds(text, "static const float kWaterLongestWay = 1500.0f;") &&
-                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay));") &&
+                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));") &&
                          holds(text, "static const float kWaterLongestLook = 20000.0f;") &&
                          holds(text, "const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;") &&
                          holds(text, "const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));"),

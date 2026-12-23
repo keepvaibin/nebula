@@ -137,6 +137,8 @@ static const float kUnderLow = 0.3f;
 // The window out may fold what it shows, as a rippled surface does: its waves go down to this share of those that would keep it whole. By the whole
 // ones alone the surface from below was a flat pane; by every wave it was a grain of scraps.
 static const float kWindowBend = 0.25f;
+static const float kUnderGlow = 0.12f, kUnderGlowWide = 0.05f;
+static const float kUnderSunTurn = 0.004f;  // the sun's lights in the surface: by all but the waves a pixel or two wide
 // The ray cone's refracted spread (ray cones' curvature term, below) at most this many pixels' angles: where the
 // normal turns sharply between neighbours (a crest's edge, a fall's rib, two triangles of a coarse sheet) the cone
 // otherwise took the whole turn, and the bed's texture switched between its finest level and a blur from one pixel to
@@ -541,9 +543,24 @@ float3 fall_sigma_a() {
 // sheet thins to nothing it passes all and scatters none. Replaced (TO-PEER Batch A): a fixed 0.6 of green's 1/e for
 // any sheet and kFallGlow 0.4 of the light in the deep water's colour over it, weighted by how much bluer than green that
 // colour was: a thin lip took the colour of a thick plunge, and the liquid's own scatter (water_glow) came in twice.
-float3 fall_sheet(float3 seen, float sheet, float3 light) {
-    const float3 sigma_a = fall_sigma_a();
-    const float sigma_s = max(g_fall.y, 0.0f);
+//
+// `own`: the colour the game paints the sheet in, and how much of one it is (fall_own). Beach Bowl's falls are a deep blue body of water with
+// white strands before it: that body scatters its own colour, kFallOwn deep over a strand's way. By the lagoon's medium alone they were a grey
+// veil over the rock. A spring's fall is painted white: it has none and stays clear.
+// Such a body does not tear: it covers the gaps between its strands (the caller's lerp).
+static const float kFallOwn = 2.0f;
+static const float kFallOwnBright = 0.9f;
+static const float kFallOwnDeep = 1.5f;
+float4 fall_own(float4 layer) {
+    const float3 paint = rt_lin(saturate(layer.rgb));
+    const float most = max(paint.r, max(paint.g, paint.b));
+    const float3 hue = pow(paint / max(most, 1e-3f), kFallOwnDeep);
+    return float4(kFallOwnBright * hue, layer.a > 0.5f * kRtLayerOwn ? smoothstep(0.25f, 0.7f, 1.0f - hue.r) : 0.0f);
+}
+float3 fall_sheet(float3 seen, float sheet, float3 light, float4 own) {
+    const float body_ = own.w * kFallOwn / kFallStrand;
+    const float3 sigma_a = fall_sigma_a() + body_ * (1.0f - own.rgb);
+    const float3 sigma_s = max(g_fall.y, 0.0f) + body_ * own.rgb;
     const float3 sigma_t = sigma_a + sigma_s;
     const float3 pass_ = exp(-sigma_t * max(sheet, 0.0f));
     const float3 albedo = sigma_s / max(sigma_t, 1e-9f);  // sigma_s is a part of sigma_t: at most 1
@@ -590,13 +607,10 @@ float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) 
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
 }
-// How much more of the sun a wave's face takes in than its body's still water (kWaveSunlit). 1 for water no ring takes.
-float wave_sunlit(uint at, float3 place, float3 n) {
+// How much more of the sun a wave's face takes in than its body's still water (kWaveSunlit), whose shape is `shape` where no ring takes it.
+float wave_sunlit(uint at, float3 place, float3 n, float3 shape) {
     const uint ring = rt_item_ring(at);
-    if (ring == 0u) {
-        return 1.0f;
-    }
-    const float3 still = rt_ring_normal(ring, place), sun = rt_sun_about(still);
+    const float3 still = ring != 0u ? rt_ring_normal(ring, place) : shape, sun = rt_sun_about(still);
     return clamp(1.0f + kWaveSunlit * dot(n - still, sun), 0.5f, 1.6f);
 }
 // What a fall's water sends toward the eye at a point, its share `white` white water (lit as froth), the rest clear
@@ -605,9 +619,10 @@ float wave_sunlit(uint at, float3 place, float3 n) {
 // (the caller's lerp by fall_w.water) that is L = (1 - W) L_gap + W Q L_foam + W (1 - Q)[F L_mirror + (1 - F)(T L_behind
 // + L_scatter)]: rt_clear.hlsl adds W (1 - Q) F L_mirror and takes nothing more from T (by taking its Fresnel share of
 // the whole of T it dimmed the air gaps and the white water twice, the clear water twice over: TO-PEER Batch A).
-float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror) {
+float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror, float4 own) {
     seen *= thin_water_tint(m, sheet);
-    const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
+    const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light, own);
+    white *= lerp(1.0f, smoothstep(0.2f, 0.6f, white), own.w);  // the faint second layer of streaks lay on a coloured body as a wash
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }
 
@@ -1086,9 +1101,16 @@ void transmit_pixel(uint3 id, bool lone) {
             const float share = out_ ? 1.0f - mirror_share : mirror_share;
             const float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
             // What the underside mirrors is seen through its own way of water (rt_eye_medium), the deep past a swimmer's sight.
-            under += share * (out_ ? met : lerp(rt_under_far(under_sun.xxx, mirror_dir), met, rt_under_sight(k.met ? k.far_ : 1e30f)));
+            const float sight = rt_under_sight(k.met ? k.far_ : 1e30f);
+            under += share * (out_ ? met : met * sight + rt_under_far(under_sun.xxx, mirror_dir) * rt_under_sent(sight, mirror_dir));
         }
-        under += under_sun_seen(eye_dir, un, water_ior, hidden) * (g_sun_light.rgb * under_sun);
+        // The sun by every wave that is drawn, not by the window's calm face: many small lights that run with the waves, where the window's face
+        // drew one soft patch.
+        float sun_hidden;
+        const float3 sun_face = water_under_face(int2(id.xy), at, u.at, eye_dir, kUnderSunTurn, sun_hidden);
+        // About the sun the water and the sky glow (kUnderGlowWide: how far a wave's slope still finds it): by it every wave is seen from below.
+        under += (under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden) + kUnderGlow * under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden + kUnderGlowWide)) *
+                 (g_sun_light.rgb * under_sun);
         rt_count(24u);
         if ((g_more.z & 65536u) != 0u) {
             // rt_dev transmit_why under water: green the window (out into the air), red total internal reflection.
@@ -1860,7 +1882,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // colour this way traces, and laid at a share over the traced way it took the game's tint twice and wrote a
             // repeating ripple grid over Beach Bowl's shallows (100007).
             const WaterMedium medium = water_medium();
-            const float3 sunlit = sun_v * wave_sunlit(at, s.at, n);
+            const float3 sunlit = sun_v * wave_sunlit(at, s.at, n, shape_eye);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
             const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
             const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, way, still, straight);
@@ -1894,7 +1916,8 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true), froth);
             // Its surface's Fresnel share, as rt_clear.hlsl's for the same face (n_eye, the item's index): the mirror's.
             const float mirror = meniscus_fresnel(saturate(-dot(n_eye, look)), ior, 1.0e4f);
-            t = lerp(seen, fall_water_light(medium, seen, sheet, light, froth, fall_w.white, mirror), fall_w.water);
+            const float4 painted = fall_own(g_layer_base.Load(here));
+            t = lerp(seen, fall_water_light(medium, seen, sheet, light, froth, fall_w.white, mirror, painted), lerp(fall_w.water, 1.0f, painted.w));
             foam_passed = 1.0f - fall_foot;
             fall_sum += t;
         } else if (way_kind == kWayWalls) {
@@ -1909,7 +1932,8 @@ void transmit_pixel(uint3 id, bool lone) {
                 float3 froth;
                 const float3 light = fall_light(s.at, n, sun_lit, float3(0.0f, 0.0f, 0.0f), froth);
                 // A wall's veil: rt_clear.hlsl shades it as glass, whose own mirror takes its share of the whole.
-                t = lerp(t, fall_water_light(medium, t, sheet, light, froth, fall_w.white, 0.0f), fall_w.water);
+                const float4 painted = fall_own(g_layer_base.Load(here));
+                t = lerp(t, fall_water_light(medium, t, sheet, light, froth, fall_w.white, 0.0f, painted), lerp(fall_w.water, 1.0f, painted.w));
             }
         } else if (water_body) {
             // Water held in glass (a water globe: Snow Cap's, Space Junk's water planets; a row of water's index and a
