@@ -580,17 +580,19 @@ fn three_luma(c: [f64; 4]) -> f64 {
     luma([c[0], c[1], c[2]].map(|v| srgb_to_linear(v.clamp(0.0, 1.0))))
 }
 
-/// Whether a coordinate is one of the mesh's own. The game makes others from the place, the normal or a colour; a record reads its map
-/// by the mesh's own alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp laid it
-/// round them by the mesh's coordinates: half yellow, half black.
-fn lies_on_the_mesh(m: &model_ir::MaterialIr, coord: u8) -> bool {
+/// Whether a map lies on the mesh by a coordinate the mesh holds: one of its own, or a picture laid by the place, which the
+/// cook writes there (place_light.rs laid). The game makes others from the place, the normal or a colour; a record reads its
+/// map by the mesh's alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp
+/// laid it round them by the mesh's coordinates: half yellow, half black. So no ramp laid by the place is such a picture.
+fn lies_on_the_mesh(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
     m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source))
+        || place_light::laid(m).is_some_and(|l| l.0 == coord) && laid.picture(m, map).is_some_and(|(p, _)| !p.ramp)
 }
 
 /// Whether a map of an art is a picture on the surface: its texels differ (Picture::varies), and the mesh says where they lie. One
 /// read by the normal or the look is a reflection: a record reads its map by the mesh's own coordinates alone.
 fn pictures(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
-    lies_on_the_mesh(m, coord) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
+    lies_on_the_mesh(laid, m, map, coord) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
 }
 
 /// Water shows what lies under and over it by its own optics; its art is the console's foam and shine, read where it has a
@@ -754,7 +756,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     tests::FORMS.with(|f| f.borrow_mut().push((String::new(), None, 0.0, 0.0, ArtColour::MAP)));
     for map in std::iter::once(None).chain(maps.iter().copied().map(Some)) {
         let texels = map.map(texels_of);
-        let held = made.is_some() || map.is_none_or(|(_, coord)| lies_on_the_mesh(art.m, coord));
+        let held = made.is_some() || map.is_none_or(|(map, coord)| lies_on_the_mesh(art.laid, art.m, map, coord));
         each_form(texels.as_deref(), 1.0, &mut |off, own, base| {
             let vertex = own.vertex_on_map || own.vertex_on_base;
             let plain = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
@@ -991,7 +993,9 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
 
 /// What a record says of the coordinate `coord` its colour's map is read through (Surface::read_by).
 fn read_by(m: &model_ir::MaterialIr, coord: u8) -> u8 {
-    if coord < 8 && coord + 1 != rt_measure::base_coordinate(m) { coord + 1 } else { 0 }
+    // One laid by the place is the mesh's first coordinate, which no row of the draw moves.
+    let still = place_light::laid(m).is_some_and(|l| l.0 == coord);
+    if coord < 8 && !still && coord + 1 != rt_measure::base_coordinate(m) { coord + 1 } else { 0 }
 }
 
 /// A record's word for a map a material's art fetches by one of its mesh's coordinates.
@@ -1008,7 +1012,7 @@ fn tint_choices(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, one: &Made
     split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut fetched));
     let maps: BTreeSet<(u8, u8)> = fetched
         .into_iter()
-        .filter(|f| m.coords.get(usize::from(f.coord)).is_some_and(|c| (4..=11).contains(&c.source)))
+        .filter(|f| lies_on_the_mesh(laid, m, f.map, f.coord))
         .map(|f| (f.map, f.coord))
         .collect();
     let now = one.surface.texture[0];
