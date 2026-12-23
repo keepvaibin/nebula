@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE.parent))
 import rt_places  # noqa: E402
 
 SUITE = HERE.parents[2] / "tests" / "rt-places"
-LINE = "[   12.000] [rt] frame 600: coverage {0:.1f}% ({1} of 1000000 drawn scene pixels named; the sky's 0; left out {2}, other surface 0), de-baked 0\n"
+LINE = "[   12.000] [rt] frame 600: coverage {0:.1f}% ({1} of 1000000 drawn scene pixels named; the sky's 0; left out {2}), de-baked 0\n"
 
 
 LIGHT = "[   12.000] [rt] frame 600: light: sun {0:.3f} {0:.3f} {0:.3f}, sky 0.120 0.126 0.160 (dome mean 0.000)\n"
