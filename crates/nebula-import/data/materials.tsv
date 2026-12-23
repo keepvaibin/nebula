@@ -531,6 +531,8 @@ signature	only	substance	set	state	reason	seen on
 25e5eadcfef3993b		painted-metal		verified		reversegravitytowerinside/lambert2_v
 2643830a5a1ebcde		grass	through=0,0,0	verified		flowerplanet/gras_v +11
 26497e127e3129c4		painted-metal		verified		bossbazookatower/Block_00_v +2
+26497e127e3129c4	hopperbeltconveyermovepartsa/Block_v	rubber	rough=0.75	verified	a conveyor's belt is dull black rubber with cross bars: as varnished plate it took the colour of every toy beside it	hopperbeltconveyermovepartsa/Block_v
+26497e127e3129c4	hopperbeltconveyerrotatepartsa/Block_v	rubber	rough=0.75	verified	a conveyor's belt is dull black rubber with cross bars: as varnished plate it took the colour of every toy beside it	hopperbeltconveyermovepartsa/Block_v
 26a73d304885cb7e		cotton	albedo=0.25,0.1,0.5	verified	C-08: the bedroom door's stand-in is a purple curtain; the split reads it black through the door's vanishing mask	astrodomeentrancebedroom/DoorDummyMat_v
 26aab1be9adb57f4		bone		verified		karon/KaronMat_v
 26b6613a30e9f8fa		cotton		verified		kameckship/Rope_mat_v +1
@@ -850,7 +852,7 @@ signature	only	substance	set	state	reason	seen on
 3ccc09120e126f1c		rock		verified		phantomdecoratepartshole/lambert3_v
 3cd6321344ee5f20		lacquer		verified		surfboard/GridMat
 3cd9ccc141f9e1da		gold		verified		questioncoin/lambert10_v +1
-3cd9ccc141f9e1da	questioncoin/lambert10_v	gold	f0=0.40,0.24,0.02	verified	row 1037: dark face, bright gold rim and mark	questioncoin/lambert10_v
+3cd9ccc141f9e1da	questioncoin/lambert10_v	gold	f0=0.95,0.66,0.03	verified	the ? coin is gold all over, its face a little under its rim and its mark: it was a dull olive plate in a gold ring	questioncoin/lambert10_v
 3cd9ccc141f9e1da	questioncoin/lambert6_v	gold	f0=1.0,0.72,0.03	verified	row 1037: dark face, bright gold rim and mark	questioncoin/lambert6_v
 3cf26b32ba267203		painted-metal		verified		waterbazooka/WaterBazooka2_v
 3cf68a7d8ba4c6b9		painted-metal		verified		cannonstormspaceshipplanet/duct03_v
@@ -1646,7 +1648,7 @@ signature	only	substance	set	state	reason	seen on
 71390503c9f98d77		painted-metal		verified		teardropplanet/lambert7_v +6
 713a545848b214b2		rock		verified		minioceanphantomcavegalaxy/Rock07_v +6
 713a75be2aabbe68		brick		verified		phantomtowermovestepa/TeresaMansionGatePlanet0330d:lambert13_v +1
-713ad9ed2d5916ce		lava	emission=300 thick=lava:0:1	verified		asteroidblockplanet/Lava_v
+713ad9ed2d5916ce		plastic	tint=4,0.25,0.35	verified	the red signs of Toy Time's shooting ground: plain bright red blocks. Only their picture is a lava's; they are no melt and give no light	asteroidblockplanet/Lava_v
 7155c916f239cc8e		earth		verified		minieggstargalaxy/StarYellow_v
 7161cdc6739d3914		wood		verified		teresamansionplanetb/ki_01_v +1
 718f997d7166ed2a		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	miniphantomgalaxy/soto_013_mado1_v
@@ -3595,7 +3597,7 @@ f1029c816c76db00		glass-pane		verified		astrodomekitchen/Window01_v
 f1029c816c76db00	astrodomekitchen/Window01_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 f102a755c0244967		paint-matte		verified		neostarmanfort/Yellow_v
 f12c6075a49bbce5		brick		verified		diskgardenplanet/StoneWall2Mat_v
-f132526a097ae05b		steel	f0=art rough=0.22 tint=0.12,0.125,0.14	verified	the Goombeetle's helmet: dark steel with true reflections, its painted plates and rivets its mirror's colour	metbo/MetMat_v
+f132526a097ae05b		steel	f0=art rough=0.08 tint=0.19,0.19,0.205	verified	the Goombeetle's helmet: dark polished steel with true reflections, its painted plates and rivets its mirror's colour, its pink panel pink	metbo/MetMat_v
 f1722ea979ecbc2f		steel		verified		astrodomemachine/BoltMat_v +1
 f1859ee96ecdc536		lacquer		verified	a window with nothing modelled behind it, drawn opaque: a clear coat, no glass	lavabegomanplanetlow/WindowMat +1
 f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v

@@ -28,7 +28,8 @@ pub const KEPT_SHELLS: [(&str, &str, &str); 6] = [
 /// Pairs the fire family names that are no fire, and why: a fire bar's or a flame thrower's body, a flame painted on a
 /// machine's side, the Observatory's miniatures of a galaxy (lit by the room, as every miniature), a lava sea a planet
 /// holds under water.
-pub const NOT_FIRE: [(&str, &str, &str); 14] = [
+pub const NOT_FIRE: [(&str, &str, &str); 15] = [
+    ("asteroidblockplanet", "Lava_v", "Toy Time's plain red signs, painted with a lava's picture"),
     ("coinblock", "FireBarCore_Mat_v", "a fire bar's pivot block"),
     ("firebarcore", "FireBarCore_Mat_v", "a fire bar's pivot block (a light by its rt_glow row)"),
     ("minihatenagalaxy", "FireBarCore_Mat_v", "a fire bar's pivot block on an Observatory miniature"),
