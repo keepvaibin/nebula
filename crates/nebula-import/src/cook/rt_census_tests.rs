@@ -532,7 +532,7 @@ fn every_crystal_is_one_gemstone() {
 }
 
 /// 10. Ice is one body (ICE_BODIES by materials.tsv, ICE_SKINS and ICE_BLOCKS looked through): no row makes a solid one clear or
-/// hides it, each slab's face is clear, and the cracks the game draws in it are left out.
+/// hides it, each slab's face is clear, its facets are the game's picture of them, and the cracks the game draws in it are drawn.
 #[test]
 fn every_ice_is_one_body() {
     let (families, _) = census();
@@ -571,9 +571,23 @@ fn every_ice_is_one_body() {
     let block_sheens = in_family(&families, &ICE_BLOCK_SHEENS);
     assert_eq!(block_sheens.len(), ICE_BLOCK_SHEENS.len(), "each ice block's sheen a material of the game");
     faults.extend(hidden(review, &block_sheens, "ice block's sheen"));
-    let lids = in_family(&families, &ICE_LIDS);
-    assert_eq!(lids.len(), ICE_LIDS.len(), "each lid a material of the game");
-    faults.extend(hidden(review, &lids, "ice lid"));
+    // The row that rules a pair is its own, or its signature's, which names the pair as its example.
+    let faceted = in_family(&families, &ICE_FACETED);
+    assert_eq!(faceted.len(), 20, "each faceted ice a material of the game");
+    let facets: Vec<_> = tables.materials.iter().filter(|r| r.set.thick_picture.as_deref() == Some(ICE_FACETS)).collect();
+    for &(model, material) in &faceted {
+        let own = format!("{model}/{material}");
+        let ruled = tables.materials.iter().find(|r| r.only == own);
+        let given = ruled.map_or_else(|| facets.iter().any(|r| r.only.is_empty()), |r| r.set.thick_picture.as_deref() == Some(ICE_FACETS));
+        if !given {
+            faults.push(format!("ice {own}: not the game's facets"));
+        }
+    }
+    for row in facets {
+        if !row.set.thick.is_some_and(|t| t.is_ice() && t.hollow < t.ridge) {
+            faults.push(format!("ice facets, line {}: not ice, or its levels turned about", row.line));
+        }
+    }
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");
@@ -586,8 +600,13 @@ fn every_ice_is_one_body() {
         }
     }
     let cracks = in_family(&families, &ICE_CRACKS);
-    assert_eq!(cracks.len(), 9, "each sheet of drawn cracks a material of the game");
-    faults.extend(hidden(review, &cracks, "ice's drawn cracks"));
+    assert_eq!(cracks.len(), 10, "each sheet of drawn cracks a material of the game");
+    for &(model, material) in &cracks {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.thickness == Some(0.0) && r.traced_hidden != Some(true)) {
+            faults.push(format!("ice's cracks {model} {material}: not the game's added sheet"));
+        }
+    }
     for (model, names) in census().1.iter().filter(|(m, _)| m.starts_with("iceringiceplanet")) {
         for name in names {
             if review.merged(model, name).is_some_and(|r| r.traced_raster) {
