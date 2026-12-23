@@ -5351,7 +5351,7 @@ void test_clear_bodies() {
           "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
     check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
               clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
-              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
+              clear.find("r=max(r,max(rt_sky_picture_by(g_wrap,dir),studio));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
     // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
     // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.
