@@ -212,6 +212,11 @@ std::uint64_t cache_hash(const PipelineEntry& entry, unsigned program, unsigned 
     for (const unsigned value : {program, variant, aux}) {
         hash = (hash ^ value) * 1099511628211ull;
     }
+    // A model's program with the written shaders' bit in its hash was laid out as one of theirs: inputs it never read. A library from
+    // before holds it so, refuses the shorter layout under that name and keeps the name; it would be compiled at every start.
+    if (desc.vertex >> 63u != 0u && !program_written(desc.vertex)) {
+        hash = (hash ^ 1u) * 1099511628211ull;
+    }
     for (const ProgramBytes* bytes : {&vs, &ps}) {
         hash = (hash ^ blob_hash(bytes->data, bytes->size)) * 1099511628211ull;
     }
@@ -278,7 +283,7 @@ DXGI_FORMAT input_format(std::uint32_t format) noexcept {
 
 void fill_inputs(const PipelineEntry& entry, bool motion, InputList& list) {
     const NebulaPipelineDesc& desc = entry.desc;
-    const bool site = (desc.vertex & NEBULA_PROGRAM_SITE) != 0u;
+    const bool site = program_written(desc.vertex);
     const bool wide = site && (desc.vertex & 1u) != 0u;
     list.add("POSITION", 0u, DXGI_FORMAT_R32G32B32_FLOAT, gpu::kStreamPosition, 0u);
     if (desc.position_stride == 0u) {

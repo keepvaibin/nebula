@@ -21,6 +21,7 @@
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"
+#include "rt_ice.hlsli"
 
 // The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
 struct RtShadeFrame {
@@ -396,6 +397,9 @@ struct RtFace {
     float3 clean;       // what takes the light painted into that colour out again, 1 for none
     float vertex_alpha;
     float3 along_u, along_v;  // the surface's way a unit of the coordinate's
+    // The point in the mesh's own space, in the world's units, and one frame of the triangle in both spaces (rt_own_way): what
+    // lies in a thing moves with it.
+    float3 own, own_side, own_up, side;
 };
 // `back`: toward where the surface is seen from. `grey`: what a vertex colour's white is (kVertexGrey for a colour that was
 // read against a mid grey, else 1).
@@ -429,6 +433,12 @@ RtFace rt_face(RtCorners c, float3 weight, float3 back, float grey) {
     const float over = abs(det) > 1e-12f ? 1.0f / det : 0.0f;
     f.along_u = (e0 * m2.y - e1 * m1.y) * over;
     f.along_v = (e1 * m1.x - e0 * m2.x) * over;
+    const float3 o0 = c.own[1] - c.own[0], o1 = c.own[2] - c.own[0], up = cross(o0, o1);
+    const float grown = sqrt(dot(e0, e0) / max(dot(o0, o0), 1e-12f));
+    f.own = (c.own[0] * weight.x + c.own[1] * weight.y + c.own[2] * weight.z) * grown;
+    f.side = rt_safe_normalize(e0, float3(1.0f, 0.0f, 0.0f));
+    f.own_side = rt_safe_normalize(o0, float3(1.0f, 0.0f, 0.0f));
+    f.own_up = rt_safe_normalize(up, float3(0.0f, 1.0f, 0.0f)) * (dot(n, back) < 0.0f ? -1.0f : 1.0f);
     return f;
 }
 
@@ -815,7 +825,7 @@ uint rt_thick_map(RtMaterial m) {
     return pbr_texture_index(m.maps.x) != kPbrNoTexture ? m.maps.x : m.maps.w;
 }
 bool rt_is_thick(RtMaterial m) {
-    return thick_kind(m.height) != kThickNone && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
+    return thick_kind(m.height) != kThickNone && ice_kind(m.height) == 0u && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
 }
 bool rt_is_lava(RtMaterial m) {
     return rt_is_thick(m) && thick_is_lava(m.height);
@@ -858,6 +868,72 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     l.normal = rt_eye_dir(l.normal);
     return l;
 }
+// A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
+float rt_rough_with(float rough, float slope_lost) {
+    const float own = rough * rough;
+    return sqrt(sqrt(saturate(own * own + slope_lost)));
+}
+// A way of the eye's space in the mesh's own space, by the triangle's frame in both; and back.
+float3 rt_own_way(RtFace f, float3 way) {
+    return f.own_side * dot(way, f.side) + cross(f.own_up, f.own_side) * dot(way, cross(f.ng, f.side)) + f.own_up * dot(way, f.ng);
+}
+float3 rt_way_of_own(RtFace f, float3 own) {
+    return f.side * dot(own, f.own_side) + cross(f.ng, f.side) * dot(own, cross(f.own_up, f.own_side)) + f.ng * dot(own, f.own_up);
+}
+// ---- Ice (rt_ice.hlsli). Its picture (the one the game bends its painted sky by: frost, scratches, facets) says where it is
+// frosted; its colour is the ice's own.
+bool rt_is_ice(RtMaterial m) {
+    return ice_kind(m.height) != 0u;
+}
+void rt_paint_ice(RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, float width, uint taps, bool whole, inout RtPaint p) {
+    IcePlace i;
+    i.place = face.own;
+    i.normal = rt_own_way(face, face.ns);
+    i.view = rt_own_way(face, view);
+    i.width = width;
+    i.light = -1.0f;
+    i.kept = 1.0f;
+    const uint map = rt_thick_map(m);
+    // Two lights alike: the row names no picture for its frost.
+    [branch] if (pbr_texture_index(map) != kPbrNoTexture && (m.height >> 20u & 31u) != (m.height >> 25u & 31u)) {
+        i.light = thick_level_of(m.height, dot(rt_map(map, uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps).rgb, kLuminance));
+    }
+    const IceLook l = ice_look(ice_kind(m.height), i, whole);
+    p.ns = thick_faced(rt_way_of_own(face, l.normal), view, face.ns);
+    p.colour = l.colour;
+    p.rough = rt_rough_with(l.rough, l.lost);
+    p.metal = 0.0f;
+    p.alpha = 1.0f;
+}
+// Whether a clear layer's item is ice (its index), and its skin: the normal and the roughness as laid on it, the share of rime
+// returned.
+bool rt_is_ice_skin(uint at) {
+    return ice_by_index(rt_clear_ior(at));
+}
+float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, float thick, inout RtPaint p, out float within) {
+    IcePlace i;
+    i.place = face.own;
+    i.normal = rt_own_way(face, face.ns);
+    i.view = rt_own_way(face, view);
+    i.width = width;
+    i.normal = ice_level(i.normal);
+    i.light = clean ? 0.0f : -1.0f;
+    i.kept = 1.0f;
+    IceKind k = ice_kind_of(kIceClear);
+    k.relief *= kIceSeenRelief;
+    const IceSkin s = ice_skin(k, i);
+    p.ns = thick_faced(rt_way_of_own(face, s.normal), view, face.ns);
+    p.rough = rt_rough_with(s.rough, s.lost);
+    within = 0.0f;
+    if (!clean) {
+        const IceWithin w = ice_within(k, i, thick);
+        p.colour = w.colour;
+        within = w.cover;
+        p.rough = lerp(p.rough, kIceRimeRough, saturate(w.edge - s.frost));
+        return max(s.frost, w.edge);
+    }
+    return s.frost;
+}
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
 void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
     if (rt_lava_twice(m)) {
@@ -870,11 +946,6 @@ void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtP
     p.rough = s.rough;
     p.metal = 0.0f;
     p.alpha = 1.0f;
-}
-// A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
-float rt_rough_with(float rough, float slope_lost) {
-    const float own = rough * rough;
-    return sqrt(sqrt(saturate(own * own + slope_lost)));
 }
 
 // ---- What a hit knows.
@@ -1013,6 +1084,11 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             }
         } else {
             p = rt_paint(at, m, f, steps);
+            [branch] if (rt_is_ice(m)) {
+                float4 moved = steps;
+                const float2 there = rt_moved(at, f.uv, moved);
+                rt_paint_ice(m, f, there, moved, h.view, rt_cone_width(origin, far_, cone), kRtHitTaps, g_thick_whole, p);
+            }
         }
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
