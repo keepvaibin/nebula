@@ -17,6 +17,7 @@
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
 #include "render/core/rt_cone.h"
+#include "render/core/rt_panes.h"
 #include "render/core/rt_pictures.h"
 #include "render/core/rt_record.h"
 #include "render/core/walk_plan.h"
@@ -173,6 +174,7 @@ struct GpuMesh {
     // each in its own units (rt_spine.h); empty for any other. A glowing one (an electric rail) is a chain of
     // emitters along it (rt_glue.cpp rt_glow_chain), as a code-drawn one is along its vertices.
     RtSpine spine;
+    std::vector<RtGlowPane> panes;  // a wide scatter of glowing faces (a town's lit windows): its lamps (rt_panes.h); empty for any other
     std::uint32_t object_slots_first = 0u, object_slots_count = 0u;
     std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
     RtLook look{};

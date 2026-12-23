@@ -5437,6 +5437,17 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                                     block.joints + 3u * joint);
                     }
                 }
+                // Its panes' joint, where it is a scatter of lit faces under one joint.
+                const float(*pane_rows)[4] = nullptr;
+                if (!mesh.panes.empty() && block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
+                    (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && block.joints != nullptr) {
+                    const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
+                    std::uint32_t joint = model == nullptr ? item.matrix : NEBULA_NONE32;
+                    if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
+                        joint = model->draw_matrices[item.matrix].index;
+                    }
+                    pane_rows = joint < block.joint_count ? block.joints + 3u * joint : nullptr;
+                }
                 if (census && lamp_strength != 0.0f && glow_shapes_told < 24u) {
                     ++glow_shapes_told;
                     const core::GpuModel* const shape_model = mesh.material != NEBULA_MODEL_NONE ? &registries_.model(mesh.model) : nullptr;
@@ -5445,10 +5456,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                                        : "(no name)";
                     const float share = mesh.area >= 0.0f && sides[2] > 0.0f ? mesh.area / (sides[2] * sides[2]) : -1.0f;
                     std::fprintf(stderr, "[rt] glowing draw %s: sides %.0f %.0f %.0f, surface share %.3f, %s, %s, stride %u, "
-                                 "chain %zu, %s%s\n",
+                                 "chain %zu, panes %zu, %s%s\n",
                                  shape_name, static_cast<double>(sides[0]), static_cast<double>(sides[1]), static_cast<double>(sides[2]),
                                  static_cast<double>(share), lamp_fits ? "fits a lamp" : "past a lamp", long_shape ? "long" : "not long",
-                                 unsigned{mesh.site_stride}, chain.size(), coned ? "a cone" : rowed_spot ? (spot_flipped ? "its row's spot, out along -axis" : "its row's spot, out along +axis") : "no cone",
+                                 unsigned{mesh.site_stride}, chain.size(), mesh.panes.size(), coned ? "a cone" : rowed_spot ? (spot_flipped ? "its row's spot, out along -axis" : "its row's spot, out along +axis") : "no cone",
                                  hot_rock ? ", hot rock" : "");
                 }
                 // Each link's share of the part's length (rt_chain_lengths): a per-metre strength over the part once.
@@ -5520,6 +5531,25 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // listed bits, or kRtItemArea, set on this item then.
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye), std::max(strength, 0.0f)});
+                } else if (lamp_strength < 0.0f && !second && pane_rows != nullptr) {
+                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most. The
+                    // whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
+                    // its light a second time, nor a far window's that has no lamp now.
+                    words[14] |= 1u << 24u;
+                    std::vector<core::RtWalk::GlowCandidate> panes;
+                    panes.reserve(mesh.panes.size());
+                    for (std::size_t n = 0; n < mesh.panes.size(); ++n) {
+                        core::RtLamp lamp;
+                        if (core::rt_place_pane(lamp, mesh.panes[n], pane_rows, -strength)) {
+                            lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(n));
+                            std::copy_n(colour, 3u, lamp.colour);
+                            lamp.slot = item.block;
+                            panes.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
+                        }
+                    }
+                    core::rt_keep_strongest(panes, core::kRtPaneLampsMost, [](const core::RtWalk::GlowCandidate& c) { return c.score; });
+                    rt_->frame_glow_candidates.insert(rt_->frame_glow_candidates.end(), panes.begin(), panes.end());
+                    ++rt_->frame_glow_chains;
                 } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
                     // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)
                     words[1] |= kRtItemArea;

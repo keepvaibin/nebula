@@ -904,6 +904,14 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         gpu_mesh.spine = mesh_spine_of(mesh, at<std::byte>(file, mesh.positions_at),
                                        mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, gpu_mesh.area,
                                        mesh.material < looks.size() && looks[mesh.material].glow[3] != 0.0f);
+        // A town's lit windows, one mesh in one joint's space: its panes, each a lamp (rt_panes.h).
+        if (mesh.positions_at != 0u && mesh.single_matrix != NEBULA_MODEL_NONE && mesh.material < looks.size() &&
+            looks[mesh.material].glow[3] < 0.0f && core::glow_scattered(mesh.min, mesh.max, gpu_mesh.area)) {
+            gpu_mesh.panes = core::rt_glow_panes(at<std::byte>(file, mesh.positions_at),
+                                                 mesh.attributes_at != 0u ? at<std::byte>(file, mesh.attributes_at) : nullptr, 24u,
+                                                 mesh.vertex_count, mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr,
+                                                 mesh.index_count, mesh.index_bytes);
+        }
         // Its shape as a cone of light (a spotlight's flat cone: Kingfin's eyes, Megaleg's beam), from the file's
         // positions (three floats a vertex, as mesh_area_of reads them); the tracer places it by its draw's matrix.
         if (mesh.positions_at != 0u) {
