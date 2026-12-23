@@ -633,10 +633,10 @@ bool a_painted_light_shows_itself() {
     ok &= expect(holds(pixel, "const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));"),
                  "the surface pass asks it of item word 15 and the item's flags (word 1), of all but lava, whose light is its own picture");
     ok &= expect(holds(pixel, "const bool sky = (w0.y & kItemSky) != 0u;") &&
-                     holds(pixel, "const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&
+                     holds(pixel, "const uint shine = sky || (w0.y & kRtItemHot) != 0u ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&
                      holds(pixel, "class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);") &&
                      holds(pixel, "(shows_itself ? kSurfaceEmissive : 0u)"),
-                 "its class and its emissive flag follow it; the dome takes no coat");
+                 "its class and its emissive flag follow it; the dome takes no coat, nor does a sun (the last fight's was salmon under a mirrored sky)");
     ok &= expect(holds(pixel, "const bool star = !sky && !second && rt_star(at);") && holds(pixel, "rough = star ? kRtStarCoat : rough;"),
                  "a star's body shows itself in every stage's light, under a clear coat (the Grand Star was brown at Gateway)");
     ok &= expect(holds(reference, "const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;"),
