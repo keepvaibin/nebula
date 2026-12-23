@@ -633,10 +633,10 @@ bool a_painted_light_shows_itself() {
     ok &= expect(holds(pixel, "const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));"),
                  "the surface pass asks it of item word 15 and the item's flags (word 1), of all but lava, whose light is its own picture");
     ok &= expect(holds(pixel, "const bool sky = (w0.y & kItemSky) != 0u;") &&
-                     holds(pixel, "const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&
+                     holds(pixel, "const uint shine = sky || (w0.y & kRtItemHot) != 0u ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&
                      holds(pixel, "class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);") &&
                      holds(pixel, "(shows_itself ? kSurfaceEmissive : 0u)"),
-                 "its class and its emissive flag follow it; the dome takes no coat");
+                 "its class and its emissive flag follow it; the dome takes no coat, nor does a sun (the last fight's was salmon under a mirrored sky)");
     ok &= expect(holds(pixel, "const bool star = !sky && !second && rt_star(at);") && holds(pixel, "rough = star ? kRtStarCoat : rough;"),
                  "a star's body shows itself in every stage's light, under a clear coat (the Grand Star was brown at Gateway)");
     ok &= expect(holds(reference, "const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;"),
@@ -890,6 +890,29 @@ bool a_whole_surface_after_the_point_is_drawn_before_it_once() {
                      walk.find("key.flags |= rt_early_drawn_ ? 512u : 0u;") != none,
                  "and a recorded pass is walked again when the list changes");
     return ok;
+}
+
+// A gravity light's volume marks where the pull holds, through walls: a lamp's beam in its place is shadowed by the wall it
+// comes to from behind, and the last fight's pale discs were gone. The game names the volume, the renderer makes no beam of it.
+bool a_gravity_lights_volume_is_no_lamps_beam() {
+    const auto read = [](const char* file) {
+        std::ifstream in(g_root + file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const auto kept = [](const std::string& glue, const std::string& light, const std::string& drawer) {
+        const std::size_t from = glue.find("RenderCore::rt_light_volumes("), end = glue.find("\n}\n", from), at = glue.find("(block.flags & NEBULA_BLOCK_REACH) != 0u ||", from);
+        return from != std::string::npos && at < end && light.find("mLightVolume->mReach = true;") != std::string::npos &&
+               drawer.find("site.setReach();") != std::string::npos;
+    };
+    const std::string glue = read("/runtime/src/render/core/rt_glue.cpp"), light = read("/native/petari/src/Game/MapObj/GravityLight.cpp"),
+                      drawer = read("/native/petari/src/Game/LiveActor/VolumeModelDrawer.cpp");
+    std::string beamed = glue;
+    const std::size_t at = beamed.find("(block.flags & NEBULA_BLOCK_REACH) != 0u ||");
+    if (at != std::string::npos) beamed.erase(at, 43u);
+    return expect(kept(glue, light, drawer), "a gravity light's volume keeps the game's own draws") &
+           expect(!kept(beamed, light, drawer), "planted: made a lamp's beam it is seen");
 }
 
 // A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes
@@ -2221,16 +2244,22 @@ bool a_highlight_is_no_speck() {
 // shows the picture (rt_sky.hlsli rt_sky_mirrored). Planted: the picture for every lobe.
 bool a_dull_mirror_takes_the_skys_light() {
     const auto one_rule = [](const std::string& mirror) {
-        return holds(mirror, "float3 end = rt_sky_mirrored(look_.shown, roughness, klass == kRtGlass || klass == kRtWater ? 1.0f : mirrors);") &&
+        return holds(mirror, "max(look_.shown - rt_sky_glow(dir) * (clear_ ? 0.0f : 1.0f - made.metalness), 0.0f);") &&
+               holds(mirror, "float3 end = rt_sky_mirrored(there, roughness, clear_ ? 1.0f : mirrors);") &&
                holds(shader("rt_environment.hlsli"), "rt_sky_mirrored(rt_sky_lit(rt_sky_picture_by(linear_, dir), dir), roughness, 1.0f)") &&
                holds(shader("rt_reference_paths.hlsli"), "sent = lighting ? rt_sky_lighting(l.shown) : rt_sky_mirrored(l.shown, roughness, 1.0f);") &&
                holds(body(shader("rt_sky.hlsli"), "float3 rt_sky_mirrored("), "max(smoothstep(0.2f, 0.5f, roughness), 1.0f - smoothstep(0.1f, 0.3f, share))");
     };
     std::string plain = shader("rt_reflect.hlsl");
-    const std::string call = "rt_sky_mirrored(look_.shown, roughness, ";
+    const std::string call = "rt_sky_mirrored(there, roughness, ";
     const std::size_t at = plain.find(call);
-    plain = at == std::string::npos ? plain : plain.replace(at, call.size(), "(look_.shown, ");
-    return expect(one_rule(shader("rt_reflect.hlsl")) && !one_rule(plain), "rt_sky.hlsli: brown wood in the shade is not navy with the painted sky's blue");
+    plain = at == std::string::npos ? plain : plain.replace(at, call.size(), "(there, ");
+    // The glow a dim stage is lit by lies on no paint as a mirrored veil. Planted: it does.
+    std::string veiled = shader("rt_reflect.hlsl");
+    const std::string bare = " - rt_sky_glow(dir) * (clear_ ? 0.0f : 1.0f - made.metalness)";
+    const std::size_t glow = veiled.find(bare);
+    veiled = glow == std::string::npos ? veiled : veiled.erase(glow, bare.size());
+    return expect(one_rule(shader("rt_reflect.hlsl")) && !one_rule(plain) && !one_rule(veiled), "rt_sky.hlsli: brown wood in the shade is not navy with the painted sky's blue");
 }
 
 // A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it
@@ -2715,6 +2744,7 @@ int main(int argc, char** argv) {
     ok &= the_cooks_cutout_states_answer_first();
     ok &= a_surface_that_fades_is_one_solid_for_both();
     ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
+    ok &= a_gravity_lights_volume_is_no_lamps_beam();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();

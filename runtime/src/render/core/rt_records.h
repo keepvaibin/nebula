@@ -135,10 +135,10 @@ inline constexpr float kRtOpenShare = 0.22f;
 // Where the drawn sky itself gives little (space), the least is what the game lays on things at that place in the mean, up to
 // this much: the far side of a planet the game lights is no night. Good Egg's reference has its shade at 0.32 of the sunlit grass,
 // and the game's own light there is 0.30 of white; at the bare least it was 0.2, and a marble floor's warm squares went grey.
-inline constexpr float kRtPlaceMost = 0.35f;
+inline constexpr float kRtPlaceMost = 0.45f;
 // Under a low sun the eye settles to the sky: level ground has at least this much of white from sun and sky together, the sky's part
 // kRtPlaceMost at the most. Buoy Base's sun stands 12 degrees up: without this, what faces away from it has a tenth of white.
-inline constexpr float kRtLevelShare = 0.5f;
+inline constexpr float kRtLevelShare = 0.62f;
 
 class RtSurfaces {
 public:

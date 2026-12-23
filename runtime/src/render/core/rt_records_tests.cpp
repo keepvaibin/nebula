@@ -168,12 +168,12 @@ void the_stage_light() {
     expect(near(room_at(nullptr), 10.0f / rt_stage_light(&indoors, plain, black).white) && near(room_at(lit), luma(lit)) && room_at(dim_place) == room_at(nullptr) &&
                near(room_at(glaring), kRtPlaceMost),
            "a room's shade is no darker than the game keeps it, never as bright as its light from above");
-    // Under a low sun the sky gives level ground its half of white; under a high one it stays as it is.
+    // Under a low sun the sky gives level ground its share of white; under a high one it stays as it is.
     RtStageRecord low = beach;
     const float faint[3] = {0.07f, 0.18f, 0.40f};
     low.key.toward = {0.0f, 0.208f, 0.978f};
     const RtStageLight evening = rt_stage_light(&low, plain, faint);
-    expect(near(luma(evening.sky) + 0.208f * luma(evening.sun), kRtLevelShare), "a low sun's level ground has half of white");
+    expect(near(luma(evening.sky) + 0.208f * luma(evening.sun), kRtLevelShare), "a low sun's level ground has its share of white");
     low.key.toward = {0.0f, 0.643f, 0.766f};
     expect(near(luma(rt_stage_light(&low, plain, faint).sky), kRtOpenShare), "a high sun's sky keeps its share");
     const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);

@@ -3057,18 +3057,17 @@ bool RenderCore::rt_hides_light(std::uint32_t slot) const noexcept {
            std::binary_search(rt_->frame_hidden_lights.begin(), rt_->frame_hidden_lights.end(), slot);
 }
 
-// The game's lamp beams (VolumeModelDrawer, a LightCylinder's: GravityLight's spotlights, the mansion's and the sand
-// river's lamps, an eye beamer's sweep): a closed model inside which the game brightens every surface by its colour at its
-// alpha squared, added (its last draw: stencil set, colour added at the source's alpha, NEBULA_STATE 00f20051). While
-// tracing, its draws are left out (rt_hides, rt_hides_light), whichever way it points, and the beam is a light of the
-// frame's list (kRtEmitterBeam): a disc as wide as the model at its end nearest the model's origin (the lamp's), its light
-// along the model's long axis, soft at its edge and shadowed as any lamp's, its share kRtBeamShare times the game's alpha
-// (the Galaxy Reactor's (170, 170, 255) at 140: linear 0.40, 0.40, 1.0 at the share 5.5, 0.56 of it where the beam ends,
-// about 1.3 on its wall: what the game's added 0.37 makes of the de-baked stone, 0.1 to 0.2; at 4 times its alpha the spot
-// was a faint blue ring on dark stone). A beam with a glowing body of its own along it (an eye beamer's, the beam that goes
-// round a planet: rt_glow.tsv names their models) is that body's light and no second one: rt_beam_has_body. Its painted draws
-// stood beside both, and the beam lay on Cannon Fleet's disc as a flat yellow cut-out (row 413). With the tracer off the
-// game's draws stand.
+// The game's lamp beams (VolumeModelDrawer, a LightCylinder's: the mansion's and the sand river's lamps, an eye beamer's
+// sweep): a closed model inside which the game brightens every surface by its colour at its alpha squared, added (its last
+// draw: stencil set, colour added at the source's alpha, NEBULA_STATE 00f20051). While tracing, its draws are left out
+// (rt_hides, rt_hides_light), whichever way it points, and the beam is a light of the frame's list (kRtEmitterBeam): a disc
+// as wide as the model at its end nearest the model's origin (the lamp's), its light along the model's long axis, soft at
+// its edge and shadowed as any lamp's, its share kRtBeamShare times the game's alpha. A gravity light's volume
+// (NEBULA_BLOCK_REACH) is no lamp's: it marks where the pull holds, on walls it comes to from behind too, where no light
+// can fall; its draws stand, the game's pale discs. A beam with a glowing body of its own along it (an eye beamer's, the
+// beam that goes round a planet: rt_glow.tsv names their models) is that body's light and no second one: rt_beam_has_body.
+// Its painted draws stood beside both, and the beam lay on Cannon Fleet's disc as a flat yellow cut-out (row 413). With the
+// tracer off the game's draws stand.
 void RenderCore::rt_light_volumes() {
     constexpr float kRtBeamShare = 10.0f;
     constexpr std::uint32_t kAddedWhereMarked = NEBULA_STATE_BLEND(1, NEBULA_FACTOR_SRC_ALPHA, NEBULA_FACTOR_ONE) | NEBULA_STATE_COLOR_WRITE |
@@ -3098,7 +3097,7 @@ void RenderCore::rt_light_volumes() {
             const NebulaFrameBlock& block = list.blocks[item.block];
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
             const std::uint32_t joint = mesh.single_matrix != NEBULA_MODEL_NONE ? mesh.single_matrix : item.matrix;
-            if (block.calc_mode != 0u || block.joints == nullptr || joint >= block.joint_count) {
+            if ((block.flags & NEBULA_BLOCK_REACH) != 0u || block.calc_mode != 0u || block.joints == nullptr || joint >= block.joint_count) {
                 continue;
             }
             const float (*m)[4] = block.joints + 3u * joint;

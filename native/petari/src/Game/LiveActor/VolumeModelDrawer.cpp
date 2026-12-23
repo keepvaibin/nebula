@@ -25,6 +25,7 @@ VolumeModelDrawer::VolumeModelDrawer(const char* pName, const char* pFileName, M
     mMtx = mtx;
     mModelData = (ModelData*)MR::createAndAddResourceHolder(pFileName)->mModelResTable->getRes(pFileName);
     mBeamKnown = false;
+    mReach = false;
     f32 least[3] = {1e30f, 1e30f, 1e30f}, most[3] = {-1e30f, -1e30f, -1e30f};
     for (u32 i = 0; i < mModelData->getMeshCount(); i++) {
         const NebulaModelMesh* pMesh = mModelData->getMeshAt(i)->mFile;
@@ -51,7 +52,7 @@ void VolumeModelDrawer::draw() const {
     // giving way to it (rt_glue.cpp rt_light_volumes): those it draws as the console did, for the tracer to find; one that
     // runs across the ground goes to the lens too. A picture that takes no lens gets the console's volumes (beamStencil).
     const u32 look = NebulaHost::option(NEBULA_OPTION_LOOK);
-    if (look != 0u && mBeamKnown) {
+    if (look != 0u && mBeamKnown && !mReach) {
         const Vec3f* pGravity = MR::getPlayerGravity();
         const f32 up[3] = {pGravity != nullptr ? -pGravity->x : 0.0f, pGravity != nullptr ? -pGravity->y : 0.0f, pGravity != nullptr ? -pGravity->z : 0.0f};
         const bool across = ScreenLens::beamAcross(mBeam, mMtx, up);
@@ -75,6 +76,9 @@ void VolumeModelDrawer::draw() const {
     material.setDepth(false, NEBULA_COMPARE_ALWAYS, false);
     material.setStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
     TypedDraw site(material, mMtx, TypedDraw::cGameCamera);
+    if (mReach) {
+        site.setReach();
+    }
     site.drawModelFile(mModelData);
 
     material.setDepth(true, NEBULA_COMPARE_GEQUAL, false);

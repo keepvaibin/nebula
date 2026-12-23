@@ -229,7 +229,11 @@ void reflect_at(uint2 px, int2 size) {
         look_.h.emission *= 1.0f - shade_lamp_share(true, roughness);  // the rest is its lamp's highlight
     }
     const uint klass = uint(material.b * 255.0f + 0.5f) & 15u;
-    float3 end = rt_sky_mirrored(look_.shown, roughness, klass == kRtGlass || klass == kRtWater ? 1.0f : mirrors);
+    const bool clear_ = klass == kRtGlass || klass == kRtWater;
+    // The glow a dim sky is lit by (rt_sky_glow) is no thing the eye sees: metal, whose colour is its mirror, keeps it; on paint, stone and
+    // a clear coat it lay as a grey veil over the colour of every wall in space.
+    const float3 there = max(look_.shown - rt_sky_glow(dir) * (clear_ ? 0.0f : 1.0f - made.metalness), 0.0f);
+    float3 end = rt_sky_mirrored(there, roughness, clear_ ? 1.0f : mirrors);
     if (look_.hit) {
         float3 o = rt_sky_about(look_.h.ns), lamps = float3(0.0f, 0.0f, 0.0f);
         bool shown = false;  // `lamps` is known

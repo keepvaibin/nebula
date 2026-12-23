@@ -256,6 +256,25 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     expect(wrong <= 8 && tilted > 500, "a thick liquid's normal is its height's: " + std::to_string(wrong) + " of 4000 differ, " + std::to_string(tilted) + " tilted");
     expect(refused == tilted, "planted: hollows for ridges is seen at each: " + std::to_string(refused));
     expect(ridge > 0.6f && hollow < 0.05f, "the picture's dark lines are the ridges");
+    // Of the dark matter's folds few shine and most are dark, for the swell turns them; planted: with no swell under them all are alike.
+    {
+        const ThickKind dark = thick_kind_of(kThickDarkMatter);
+        const auto shares = [&](float swell) {
+            int bright = 0, dim = 0;
+            for (int n = 0; n < 4000; ++n) {
+                const float3 at = {8000.0f * one(random), 8000.0f * one(random), 8000.0f * one(random)};
+                const float fold = thick_fold(thick_swell(dark, at, {0.0f, 1.0f, 0.0f}, {}, {}, 60.0f * one(random)).rise * swell);
+                bright += fold > 0.5f ? 1 : 0, dim += fold < 0.25f ? 1 : 0;
+            }
+            return std::pair<int, int>(bright, dim);
+        };
+        const auto [bright, dim] = shares(1.0f);
+        const auto [flat_bright, flat_dim] = shares(0.0f);
+        const std::string said = std::to_string(bright) + " bright and " + std::to_string(dim) + " dim of 4000";
+        expect(bright > 200 && bright < dim && dim > 1600, "few folds of the dark matter shine: " + said);
+        expect(flat_bright == 0 && flat_dim == 4000, "planted: with no swell none does: " + std::to_string(flat_bright) + ", " + std::to_string(flat_dim));
+        std::printf("dark matter: %s folds\n", said.c_str());
+    }
     // The clock comes round once an hour, and every wave with it.
     const auto still = [](const ThickKind& kind, float t) { return thick_swell(kind, {310.0f, 20.0f, -90.0f}, {0.0f, 1.0f, 0.0f}, {}, {}, t); };
     for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter, kThickHoney, kThickLava, kThickLavaCrust}) {

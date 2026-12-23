@@ -455,8 +455,8 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         const bool sky = (w0.y & kItemSky) != 0u;
         const bool star = !sky && !second && rt_star(at);  // in every stage's light: the Grand Star's own light is in its painted shine
         const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));
-        // The dome takes no coat; a star is under one always.
-        const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;
+        // The dome and a hot body (a sun, burning all over) take no coat; a star is under one always.
+        const uint shine = sky || (w0.y & kRtItemHot) != 0u ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;
         class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);
         rough = star ? kRtStarCoat : rough;
         // The paint it wears (rt_shade.hlsli), on its colour and its shine before any light; one that shows itself is the game's picture,
