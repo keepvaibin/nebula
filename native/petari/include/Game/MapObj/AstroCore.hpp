@@ -16,4 +16,6 @@ public:
     void startDemo();
     void startAnimGrow();
     void setStateBeforeGrow();
+
+    static f32 calcDark(const LiveActor* pActor);
 };

@@ -338,7 +338,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
                 s.way[r] = eye[r * 4u] * segment.way[0] + eye[r * 4u + 1u] * segment.way[1] + eye[r * 4u + 2u] * segment.way[2];
             }
         }
-        e.kind = kRtEmitterStrand | static_cast<std::uint32_t>(count) << 16u | (lamp.bare ? kRtStrandBare : 0u);
+        e.kind = kRtEmitterStrand | static_cast<std::uint32_t>(count) << 16u | (lamp.bare ? kRtStrandBare : 0u) | (lamp.flame ? kRtStrandFlame : 0u);
         e.shape = static_cast<std::uint32_t>(first) | static_cast<std::uint32_t>(bound) << 16u;
     }
     macro_.push_back(lamp.macro);
@@ -2238,6 +2238,13 @@ bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_wor
     }
     return std::fabs(e[0]) + across * e[2] <= radius * std::sqrt(1.0f + across * across) &&
            std::fabs(e[1]) + up * e[2] <= radius * std::sqrt(1.0f + up * up);
+}
+
+void rt_landmark_hue(const float seen[3], float light[3]) noexcept {
+    const float most = std::max({seen[0], seen[1], seen[2]});
+    for (unsigned c = 0; c < 3u; ++c) {
+        light[c] = most > 0.0f && std::isfinite(most) ? 1.0f - kRtLandmarkHue * (1.0f - std::max(seen[c], 0.0f) / most) : 1.0f;
+    }
 }
 
 bool rt_landmark_light(std::vector<RtLamp>& lamps, const RtLandmarkLight& drawn, RtLandmarkLight& last) {

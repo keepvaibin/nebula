@@ -361,7 +361,8 @@ impl Laid<'_> {
                 Some(Picture { hash: ir.record_hashes.get(t.record).copied().unwrap_or(own.hash), ..own })
             })
             .collect();
-        let meshes = ir.shapes.iter().map(|s| super::model_write::flatten(&ir.arrays, s, None)).collect::<anyhow::Result<Vec<_>>>()?;
+        let mut meshes = ir.shapes.iter().map(|s| super::model_write::flatten(&ir.arrays, s, None)).collect::<anyhow::Result<Vec<_>>>()?;
+        super::place_light::lay(ir, &mut meshes, &ir.draw_matrices);
         let joints = debake::rest_joints(ir);
         let posed = meshes
             .iter()
@@ -463,6 +464,7 @@ impl Art<'_> {
         };
         let uv = match c.source {
             4..=11 if mesh.has_coord(usize::from(c.source - 4)) => of(&|v| mesh.coord(v, usize::from(c.source - 4)).map(f64::from)),
+            0 if super::place_light::laid(self.m).is_some_and(|l| l.0 == coord) && mesh.has_coord(0) => of(&|v| mesh.coord(v, 0).map(f64::from)),
             0 => of(&|v| [posed.positions[v][0] / 1000.0, posed.positions[v][2] / 1000.0]),
             _ => [0.5; 2],
         };

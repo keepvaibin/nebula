@@ -197,7 +197,7 @@ bool rt_sharc_take(uint2 key, out uint slot) {
 }
 
 // A sample of the indirect light at a static surface, into the cell its jittered point falls in. `closed`: 1 the way on from it
-// met a thing, 0 the sky, under 0 not known (it counts as the cell's others do). `direct`: the sun's and the lamps' light on it.
+// met a thing, 0 the sky. `direct`: the sun's and the lamps' light on it.
 void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, float3 direct, inout uint seed) {
     uint slot;
     if (!rt_sharc_take(rt_sharc_key(eye_at, eye_n, rt_random2(seed), 0u), slot)) {
@@ -213,7 +213,7 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, float
     if ((held & kSharcSampleBits) >= kSharcSamplesMost) {
         return;
     }
-    const uint step_ = uint((closed < 0.0f ? rt_sharc_closed(held) : closed) * float(kSharcClosedStep) + rt_random(seed));
+    const uint step_ = uint(closed * float(kSharcClosedStep) + 0.5f);
     g_sharc_data_rw.InterlockedAdd(at, fixed_.x);
     g_sharc_data_rw.InterlockedAdd(at + 4u, fixed_.y);
     g_sharc_data_rw.InterlockedAdd(at + 8u, fixed_.z);

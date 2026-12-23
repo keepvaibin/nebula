@@ -227,20 +227,30 @@ void indirect_at(int2 pixel, int2 size) {
                 // bounce over time); else the radiance cache's or the open sky's, with the grid's lamps.
                 float3 o = rt_sky_about(h.ns);
                 float3 known;
-                bool shown = false, whole = false;  // `whole`: the sun and the lamps are in `d`
+                bool shown = false, celled = false, whole = false;  // `whole`: the sun and the lamps are in `d`
                 float3 d = float3(0.0f, 0.0f, 0.0f);
                 if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, h, known)) {
                     o = known;
                     shown = true;
                 } else if (rt_sharc_find(h.at, h.ns, seed, known)) {
                     o = known;
+                    celled = true;
                 }
                 // (Where it is known whole its mirror shows that light too: rt_hit_radiance_lit's rule.)
-                const float closed = !shown || (rt_room_lit() && rt_sharc_find(h.at, h.ns, seed, known)) ? s_sharc_closed : 0.0f;  // (asked where a room is lit alone)
                 s_rt_sun_seen = (g_pass.z & 16u) != 0u ? rt_sun_on_screen(g_guide, g_sun_v, h) : float4(0.0f, 0.0f, 0.0f, 0.0f);
                 whole = !shown && rt_hit_direct_known(h, d);  // off the screen: what its cell of the cache holds
                 fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown || whole, d, seed);
-                fresh.light += rt_room_light(dir, far_, closed);
+                fresh.light = h.gold ? 0.0f.xxx : fresh.light;  // a coin gives back what it takes from the floor: no shade lay under it
+                [branch] if (rt_room_lit()) {
+                    // How closed the place met is; a thing that moves has no cell: as closed as the place the ray left.
+                    [branch] if (shown) {
+                        celled = rt_sharc_find(h.at, h.ns, seed, known);
+                    }
+                    [branch] if (!celled) {
+                        rt_sharc_find(s.at, s.normal, seed, known);
+                    }
+                    fresh.light += rt_room_light(dir, far_, s_sharc_closed);
+                }
             }
         }
         fresh.light = rt_radiance(fresh.light, kMostWeight);

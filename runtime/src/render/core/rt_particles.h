@@ -107,9 +107,12 @@ inline constexpr std::uint32_t rt_bubble_index(bool eye_under) noexcept { return
 // numbers from substance on, the traced sun (toward it in the stage's world, `way`; its light on a face square to it) and
 // the lighting sky's mean stand for the game's area light, at water's albedo, all of its colour lit, Henyey and
 // Greenstein's g 0.7 for the light scattered once, and its edge soft over 25 units at least. How much of the key light
-// reaches the emitter (the eighth number) stays the game's.
-constexpr float kRtWhiteAlbedo = 0.95f, kRtWhiteAsymmetry = 0.7f, kRtWhiteSoft = 25.0f;
-inline void rt_white_water_rows(float* rows, const float* way, const float* sun, const float* sky) noexcept {
+// reaches the emitter (the eighth number) stays the game's. `mist` goes into the soft fade's word, kRtWhiteMist times: kRtMistSpray, a
+// cloud of drops too fine to see one by one, for which the game has a picture of dots, is drawn as soft foam; kRtMistVeil, the
+// steam about a fountain's clear jet, at kRtVeilShare of its cover (particle.hlsl PARTICLE_VEIL, the same).
+constexpr float kRtWhiteAlbedo = 0.95f, kRtWhiteAsymmetry = 0.7f, kRtWhiteSoft = 25.0f, kRtWhiteMist = 4.0f, kRtVeilShare = 0.6f;
+constexpr std::uint8_t kRtMistSpray = 1u, kRtMistVeil = 2u;
+inline void rt_white_water_rows(float* rows, const float* way, const float* sun, const float* sky, std::uint8_t mist) noexcept {
     rows[1] = 1.0f;
     rows[2] = kRtWhiteAsymmetry;
     rows[3] = std::max(rows[3], kRtWhiteSoft);
@@ -119,6 +122,7 @@ inline void rt_white_water_rows(float* rows, const float* way, const float* sun,
         rows[8u + c] = traced ? sun[c] * kRtWhiteAlbedo : 0.0f;
         rows[12u + c] = sky[c] * kRtWhiteAlbedo;
     }
+    rows[15] += rows[15] < kRtWhiteMist ? kRtWhiteMist * static_cast<float>(mist) : 0.0f;
 }
 
 // What a lamp adds to a cloud of white water at `at` (the eye at 0): its light on a face turned to it (`colour` at the

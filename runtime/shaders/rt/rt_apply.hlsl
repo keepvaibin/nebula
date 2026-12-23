@@ -73,9 +73,15 @@ static const float kCueGrounded = 25.0f, kCueWhole = 80.0f;
 // its radius in his body's across, and by how much it widens a unit of his height; its height at half strength; from
 // how far above his feet down it lies (the ground under one boot, not the boots).
 static const float kShadeWide = 1.2f, kShadeSpread = 0.3f, kShadeHalf = 250.0f, kShadeAbove = 16.0f;
+// In a shade that is not his own (a wall's, a roof's) he has it too (g_pass_value[2].w at its middle): what keeps the sun off is asked
+// for from this far along the sun's way, past his own body.
+static const float kShadePast = 250.0f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
+// What a switched-off part shows with no light on it (row 298), in linear light: a matte grey, this much and this share of
+// the root of its art's brightness (dark art stays legible), about as dark as the game draws its own locked walkways.
+static const float kItemOffSeen = 0.003f, kItemOffSeenArt = 0.024f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
 // kLensReach R of its centre is bent toward it as a point mass bends light: what is seen at b from the centre comes
@@ -224,7 +230,83 @@ float lava_crust(float3 world, float footprint) {
     return lerp(1.0f, 1.0f + kFlowSwing * (2.0f * n - 1.0f), fade);
 }
 
+// ---- A fire rod's body (an eye beamer's beam, the beams of a turning drum): a strand the game draws by an added
+// picture of flame alone (kRtStrandFlame: one straight piece). That picture's gaps showed the floor through the fire,
+// and over a blue tile the fire was pink. So the rod has a body under the flame: hot matter as thick as its line,
+// pointed at its tips, as dense as the way the eye's ray has through it, and hidden where it lies behind a surface. Its
+// hot middle is the flame's colour added twice, as the game's flames add up over each other (an orange flame's heart is
+// yellow); its rim the flame's own. The game's flame runs over it.
+static const float kRodDense = 6.0f;                     // how dense over a way as long as the rod is thick across: at 3 it had faint slanting stripes where the floor cuts it
+static const float kRodRim = 0.9f, kRodCore = 3.2f;      // its light: at its rim, at its middle, over the stage's white
+static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
+static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
+// Whether a rod's skin is seen, `at` a point of its middle line: nothing drawn there stands before it. Out of the picture it counts as seen.
+bool rod_seen(float3 at, float r) {
+    if (!(at.z < -1.0f)) {
+        return true;
+    }
+    const int2 there = int2((float2(at.x, at.y) / -at.z - g_ray.yw) / g_ray.xz);
+    uint width, height;
+    g_factor.GetDimensions(width, height);
+    if (any(there < 0) || there.x >= int(width) || there.y >= int(height)) {
+        return true;
+    }
+    const float3 place = place_at(there);
+    return !any(place) || length(place) > length(at) - r;
+}
+void rod_bodies(float3 dir, float far_) {
+    [loop] for (uint n = 0u; n < g_grid.w; ++n) {
+        const uint record = g_glow.x + n * 48u;
+        const uint3 words = RT_WIDE3(g_drops, record + 32u);
+        [branch] if ((words.y & kRtStrandFlame) != 0u) {
+            const float4 middle = asfloat(RT_WIDE(g_drops, record));
+            const RtSegment rod = rt_segment(words.z & 0xFFFFu);
+            const float r = middle.w, turn = dot(dir, rod.way), square = max(1.0f - turn * turn, 1e-4f);
+            // Where the eye's ray passes its middle line nearest, and how far from it; past its tip, from the tip.
+            const float on = dot(rod.middle, rod.way), t = (dot(rod.middle, dir) - turn * on) / square;
+            const float u = clamp(t * turn - on, -rod.half_, rod.half_);
+            const float3 point_ = rod.middle + rod.way * u;
+            const float nearest = max(dot(point_, dir), 0.0f);
+            const float3 off = dir * nearest - point_;
+            // Its tips run out to a point over two radii, and end where the line does: past it they came through the disc behind.
+            const float taper = sqrt(saturate((rod.half_ - abs(t * turn - on)) / (2.0f * r)));
+            const float across2 = dot(off, off) / max(r * r * taper * taper, 1.0f);
+            if (!(across2 < 1.0f)) {
+                continue;
+            }
+            const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f);
+            // What stands behind a surface is hidden, and what stands over one is as bright as the whole rod: it runs solid over the hub
+            // its end sinks into. A rod on a disc's other side is seen nowhere along its line; there its middle line counts, or it
+            // bulged through the disc as a leaf.
+            float over = smoothstep(0.0f, max(0.25f * half_, 1e-3f), far_ - enters);
+            [branch] if (over > 0.0f && far_ < nearest) {
+                const float back = u > 0.0f ? -1.0f : 1.0f;
+                over = rod_seen(rod.middle + rod.way * (u + 4.0f * back * r), r) || rod_seen(rod.middle + rod.way * (u + 8.0f * back * r), r)
+                           ? over : over * smoothstep(-0.5f * r * taper, -0.25f * r * taper, far_ - nearest);
+            }
+            const float inside = (nearest + half_ - enters) * over;
+            if (!(inside > 0.0f)) {
+                continue;
+            }
+            const float through = exp(-kRodDense * inside * sqrt(square) / r);
+            const float3 colour = asfloat(RT_WIDE3(g_drops, record + 16u)), fire = colour / max(max(colour.r, max(colour.g, colour.b)), 1e-6f);
+            const float3 heart = rt_lin(saturate(2.0f * rt_enc(fire)));
+            const float hot = smoothstep(0.0f, 0.6f, 1.0f - across2);
+            const float3 light = lerp(fire * kRodRim, heart * kRodCore, hot);
+            g_rod_light = g_rod_light * through + rt_tone(light) * (1.0f - through);
+            g_rod_through *= through;
+        }
+    }
+}
+
+// kItemOffSeen's grey for a face turned `facing` to the sun.
+float off_grey(float3 art, float facing) {
+    return (kItemOffSeen + kItemOffSeenArt * sqrt(dot(art, float3(0.2126f, 0.7152f, 0.0722f)))) * (0.6f + 0.4f * facing);
+}
+
 void apply_put(uint2 id, float4 factor, float4 added) {
+    factor.rgb *= g_rod_through;
+    added.rgb = added.rgb * g_rod_through + g_rod_light;
 #if NEBULA_RT_LENS
     if (g_lens_share > 0.0f) {
         factor.rgb *= 1.0f - g_lens_share;
@@ -250,7 +332,7 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     const float along = dot(off, way.xyz);
     const uint mode = uint(g_pass_value[2].y + 0.5f);
     const float shade = g_pass_value[2].z;
-    if ((mode == kCueOff && shade <= 0.0f) || place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
+    if (place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
         return 1.0f;
     }
     // Airborne: none while he stands on this ground (his clearance over it, feet to face along his gravity).
@@ -264,8 +346,14 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     // His own shadow: a soft disc, wider and weaker the higher he is, so a jump can be judged by it.
     const float clear_of = max(along, 0.0f);
     const float size = feet.w * kShadeWide + kShadeSpread * clear_of;
-    const float own = shade * (1.0f - smoothstep(0.5f * size, 1.3f * size, aside)) * smoothstep(-kShadeAbove - 8.0f, -kShadeAbove, along) /
-                      (1.0f + clear_of / kShadeHalf);
+    const float disc = (1.0f - smoothstep(0.5f * size, 1.3f * size, aside)) * smoothstep(-kShadeAbove - 8.0f, -kShadeAbove, along) /
+                       (1.0f + clear_of / kShadeHalf);
+    float own = shade * disc;
+    const float shaded = g_pass_value[2].w * (1.0f - saturate(sun_v)) * disc;
+    [branch] if (shaded > own) {
+        const float3 to_sun = rt_sun_about(normal);
+        own = rt_through_of(place + normal * kCueLift + to_sun * kShadePast, to_sun, kRtFarAway, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).x < 0.5f ? shaded : own;
+    }
     const float take = max(strength * under, own) * fade;
     if (take <= 0.0f) {
         return 1.0f;
@@ -290,7 +378,9 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
-    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+    // A wet record may be worn stone, whose coat shows the studio's light (rt_material.hlsli rt_is_worn).
+    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u ||
+                                                           (g_items.Load((named & ~kRtRecordFlag) * 64u + 24u) >> 31u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
@@ -367,6 +457,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
 #endif
+    [branch] if (view == 0u && g_grid.w != 0u) {
+        const float3 behind = guide.a != 0.0f || g_item_map.Load(pixel).x == 0u ? place_at(pixel.xy) : float3(0.0f, 0.0f, 0.0f);
+        const float far_ = length(behind);
+        rod_bodies(far_ > 0.0f ? behind / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f)), far_ > 0.0f ? far_ : kRtFarAway);
+    }
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
         apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -389,10 +484,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         // It shows itself; a hot body by its moving crust (lava_crust).
         const uint hot_item = g_item_map.Load(pixel).x;
         float hot = 1.0f;
-        if (hot_item != 0u && (g_items.Load(g_at.x + (hot_item - 1u) * kItemBytes + 4u) & kRtItemHot) != 0u) {
+        const uint hot_flags = hot_item != 0u ? g_items.Load(g_at.x + (hot_item - 1u) * kItemBytes + 4u) : 0u;
+        if ((hot_flags & kRtItemHot) != 0u) {
             const float3 hot_at = place_at(pixel.xy);
             hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
         }
+        hot *= rt_item_lit(hot_flags);  // a part that is switched off shows nothing of the game's picture of it either
         // The game's picture first freed of the fog its draw laid, which was painted over the end of the console's reach: what
         // lies between the eye and a glow is the traced medium alone, the water's or the air's, as for every surface.
         const float3 glow_at = place_at(pixel.xy);
@@ -406,6 +503,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 own = own_light(pixel.xy, hot_item, g_item_map.Load(pixel).y);
             brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);
         }
+        // Switched off, it is the matte grey every other part is (below), in place of its picture.
+        const float off = 1.0f - rt_item_lit(hot_flags);
+        if (off > 0.0f) {
+            brighter += off * rt_tone(off_grey(rt_lin(g_base.Load(pixel).rgb), saturate(dot(smooth_, rt_sun_about(smooth_)))).xxx);
+        }
         // Under water it comes to the eye through the water as every surface does (rt_eye_medium): its colour by what the
         // water lets through, and the water's light added.
         if (rt_eye_under()) {
@@ -415,8 +517,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             // metres of Bonefin's sea stays orange-red, its light dimmed, where the water's own hue whole (its red taken
             // first) with the sea's colour added turned it mustard (the owner, 12-09).
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
-            const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue);
-            const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
+            const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue) * rt_under_sight(length(glow_at));
+            const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, glow_at));
             apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + (laid + brighter) * through, 0.0f));
         } else {
             // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
@@ -435,7 +537,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const bool star = hot_item != 0u && rt_star(g_at.x + (hot_item - 1u) * kItemBytes);
                 const float shine = star ? kRtStarShine : hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
                 const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;
-                apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
+                // The mirror's light is added to the picture's as light, by the colour the picture has there: laid on in the display's
+                // encoding a dim blue mirror image took a gold star to pale yellow.
+                const float3 body = rt_lin(g_base.Load(pixel).rgb);
+                const float3 mirrored = rt_tone(body + max(coat.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);
+                apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + mirrored * air_through + haze, 0.0f));
             } else {
                 apply_put(id.xy, float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f));
             }
@@ -543,11 +649,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
     shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);
+    // A part the game holds switched off: nothing of the light's colour or mirrors, a matte grey read by its form.
+    const float lit = own_item != 0u ? rt_item_lit(g_items.Load(own_at + 4u)) : 1.0f;
+    shaded = lerp(off_grey(colour, saturate(turned)).xxx, shaded, lit);
     {
         const bool air_traced = (g_pass.w & 16u) != 0u;
         const float3 seen_at = place_at(pixel.xy);
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -seen_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        shaded = rt_eye_medium(shaded, air, air_traced, length(seen_at));
+        shaded = rt_eye_medium(shaded, air, air_traced, seen_at);
     }
     rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour

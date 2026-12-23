@@ -367,6 +367,8 @@ impl Pack {
         for (n, r) in self.records.iter().enumerate() {
             let held = |w: u32| w & NO_TEXTURE == NO_TEXTURE || ((w & NO_TEXTURE) as usize) < self.maps.len();
             ensure!(r.words[11..15].iter().all(|&w| held(w)), "record {n} names a map the table does not hold");
+            let height = r.words[15] as u16;
+            ensure!(height == materials_table::NO_HEIGHT || usize::from(height) < self.maps.len(), "record {n} names a height the table does not hold");
         }
         ensure!(self.uses.windows(2).all(|w| (w[0].model, w[0].material) < (w[1].model, w[1].material)), "the uses are out of their order");
         ensure!(self.uses.iter().all(|u| (u.record as usize) < self.records.len()), "a material of a record that is not there");
@@ -558,8 +560,10 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
 }
 
 /// A paint's split `x` with its painted reflections at `level` (art_split::at_level). One whose stages take a half off is read there with
-/// its reflections in, which saves a paint that stands on them; Bonefin's coast stands on its corners' colour, and read so it was
-/// black but for a blue the half leaves. Over the mesh the brighter of the two readings is the paint.
+/// its reflections in, or with them out: the reading as bright as what the stages show over the reflection's whole picture is the
+/// paint's. A bean planet's fur leads from its corners' colour to a dark one by a map near white; with that map out the half took
+/// nothing off, a flat green three times as bright. However far apart the two lie, what the stages show decides: Bonefin's shell and
+/// its fish's bones are nearly black in the game, and a moss ball beside a light one is dark green.
 fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Split, level: f64) -> Split {
     if !x.sunk {
         return art_split::at_level(m, x, level);
@@ -567,30 +571,43 @@ fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Spli
     let bright = |split: &Split| {
         let art = Art { laid, m, split };
         let (points, _) = art.points(material, 256);
-        points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>()
+        points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>().max(1e-6)
     };
+    let mut greys: Vec<f64> = x.view_maps.iter().filter_map(|&n| laid.picture(m, n)).flat_map(|(p, _)| p.texels.iter().map(grey_of)).collect();
+    greys.sort_by(f64::total_cmp);
     let raised = art_split::at_level(m, x, level);
-    match art_split::split_under(m, level) {
-        Ok(plain) if bright(&plain) > bright(&raised) => plain,
-        _ => raised,
-    }
+    let (Ok(plain), false) = (art_split::split_under(m, level), greys.is_empty()) else { return raised };
+    // The reflection's picture in equal shares, each at its middle.
+    let steps = 0..REFLECTION_SHARES;
+    let shown = steps.map(|n| art_split::split(m).map_or(0.0, |x| bright(&art_split::at_level(m, x, greys[greys.len() * (2 * n + 1) / (2 * REFLECTION_SHARES)])))).sum::<f64>();
+    let off = |split: &Split| (bright(split) * REFLECTION_SHARES as f64 / shown.max(1e-6)).ln().abs();
+    if off(&plain) < off(&raised) { plain } else { raised }
+}
+
+/// How many shares of a painted reflection's picture `read_at_level` runs the stages at.
+const REFLECTION_SHARES: usize = 8;
+
+fn grey_of(t: &[u8; 4]) -> f64 {
+    (f64::from(t[0]) + f64::from(t[1]) + f64::from(t[2])) / 765.0
 }
 
 fn three_luma(c: [f64; 4]) -> f64 {
     luma([c[0], c[1], c[2]].map(|v| srgb_to_linear(v.clamp(0.0, 1.0))))
 }
 
-/// Whether a coordinate is one of the mesh's own. The game makes others from the place, the normal or a colour; a record reads its map
-/// by the mesh's own alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp laid it
-/// round them by the mesh's coordinates: half yellow, half black.
-fn lies_on_the_mesh(m: &model_ir::MaterialIr, coord: u8) -> bool {
+/// Whether a map lies on the mesh by a coordinate the mesh holds: one of its own, or a picture laid by the place, which the
+/// cook writes there (place_light.rs laid). The game makes others from the place, the normal or a colour; a record reads its
+/// map by the mesh's alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp
+/// laid it round them by the mesh's coordinates: half yellow, half black. So no ramp laid by the place is such a picture.
+fn lies_on_the_mesh(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
     m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source))
+        || place_light::laid(m).is_some_and(|l| l.0 == coord) && laid.picture(m, map).is_some_and(|(p, _)| !p.ramp)
 }
 
 /// Whether a map of an art is a picture on the surface: its texels differ (Picture::varies), and the mesh says where they lie. One
 /// read by the normal or the look is a reflection: a record reads its map by the mesh's own coordinates alone.
 fn pictures(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
-    lies_on_the_mesh(m, coord) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
+    lies_on_the_mesh(laid, m, map, coord) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
 }
 
 /// Water shows what lies under and over it by its own optics; its art is the console's foam and shine, read where it has a
@@ -613,19 +630,19 @@ fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Fa
 /// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
 /// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
 fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool) -> Colour {
-    colour_over(art, material, level, over, based, lit, pictured, None)
+    colour_over(art, &[], material, level, over, based, lit, pictured, None)
 }
 
 /// `colour_over` for a material with dark paint on its corners (PAINT_DARK). A record that reads no corner colour holds
 /// the paint's mean as its own colour and loses the gains that take it out: the surface stands near black. So it is
 /// found again among the forms that read the corners' colour, and that one is taken where it is nearly as near its art.
 #[allow(clippy::too_many_arguments)]
-fn colour_painted(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, painted: bool, made: Option<&FinishedMap>) -> Colour {
-    let free = colour_over(art, material, level, over, based, lit, pictured, made);
+fn colour_painted(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, painted: bool, made: Option<&FinishedMap>) -> Colour {
+    let free = colour_over(art, others, material, level, over, based, lit, pictured, made);
     if !painted || free.art.vertex_on_map || free.art.vertex_on_base {
         return free;
     }
-    let held = colour_over_forms(art, material, level, over, based, lit, pictured, made, true);
+    let held = colour_over_forms(art, others, material, level, over, based, lit, pictured, made, true);
     if held.fit.off <= free.fit.off + PAINT_WORTH { held } else { free }
 }
 
@@ -648,21 +665,25 @@ const MADE_PAIR: (u8, u8) = (u8::MAX, u8::MAX);
 
 /// `colour_of`; with `made` the one map is that picture.
 #[allow(clippy::too_many_arguments)]
-fn colour_over(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
-    colour_over_forms(art, material, level, over, based, lit, pictured, made, false)
+fn colour_over(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
+    colour_over_forms(art, others, material, level, over, based, lit, pictured, made, false)
 }
 
 /// `colour_over`; with `corners` only the forms that read the corners' colour over the map and whatever stands beside it.
+/// `others`: the material with each other picture the game gives its map (Written::swapped). The one line is found over them all:
+/// over the file's alone, a dark red one, the white egg of Good Egg's boss, which the game shows by another, was salmon.
 #[allow(clippy::too_many_arguments)]
-fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>, corners: bool) -> Colour {
-    let (points, _) = art.points(material, FIT_POINTS);
+fn colour_over_forms(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>, corners: bool) -> Colour {
+    let arts: Vec<Art> = std::iter::once(art.m).chain(if made.is_some() { &[] } else { others }).map(|m| Art { laid: art.laid, m, split: art.split }).collect();
+    let (own, _) = art.points(material, FIT_POINTS);
+    let points: Vec<(usize, super::debake_map::At, &Art)> = arts.iter().flat_map(|a| own.iter().map(move |(shape, at)| (*shape, *at, a))).collect();
     let first = |c: [f64; 4]| [c[0], c[1], c[2]];
     let mut maps = BTreeSet::new();
     art.split.art[..3].iter().for_each(|&id| art.split.full.maps(id, &mut maps));
     let maps: BTreeSet<(u8, u8)> = if made.is_some() { BTreeSet::from([MADE_PAIR]) } else { maps.into_iter().map(|f| (f.map, f.coord)).collect() };
     let both: Vec<(V3, V3)> = points
         .iter()
-        .map(|(shape, at)| {
+        .map(|(shape, at, art)| {
             let (held, open) = match made {
                 Some(m) if m.plan.still => m.plan.seen(art, *shape, at, m.swap),
                 _ => art.shown_with(*shape, at, false, made.and_then(|m| m.swap)),
@@ -682,7 +703,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     let opened: Vec<V3> = both.iter().zip(&shown).map(|(b, s)| if b.1.iter().any(|&v| v > 1.0) { b.1.map(|v| v / over * by) } else { *s }).collect();
     let vertex: Vec<V3> = points
         .iter()
-        .map(|(shape, at)| {
+        .map(|(shape, at, art)| {
             let mut sum = [0.0; 3];
             for (&v, share) in at.corner.iter().zip(at.share) {
                 let own = first(art.colours(&art.laid.meshes[*shape], v)[0]);
@@ -694,10 +715,11 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
     let texels_of = |(map, coord): (u8, u8)| -> Vec<V3> {
         if let Some(m) = made {
-            return points.iter().map(|(shape, at)| first(m.picture.at(m.plan.place(art.laid, *shape, at), m.plan.wrap))).collect();
+            return points.iter().map(|(shape, at, _)| first(m.picture.at(m.plan.place(art.laid, *shape, at), m.plan.wrap))).collect();
         }
-        let picture = art.laid.picture(art.m, map);
-        let read = |(shape, at): &(usize, super::debake_map::At)| picture.map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)));
+        let read = |(shape, at, art): &(usize, super::debake_map::At, &Art)| {
+            art.laid.picture(art.m, map).map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)))
+        };
         points.iter().map(read).collect()
     };
     let slot_of = |(map, coord): (u8, u8)| {
@@ -754,7 +776,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     tests::FORMS.with(|f| f.borrow_mut().push((String::new(), None, 0.0, 0.0, ArtColour::MAP)));
     for map in std::iter::once(None).chain(maps.iter().copied().map(Some)) {
         let texels = map.map(texels_of);
-        let held = made.is_some() || map.is_none_or(|(_, coord)| lies_on_the_mesh(art.m, coord));
+        let held = made.is_some() || map.is_none_or(|(map, coord)| lies_on_the_mesh(art.laid, art.m, map, coord));
         each_form(texels.as_deref(), 1.0, &mut |off, own, base| {
             let vertex = own.vertex_on_map || own.vertex_on_base;
             let plain = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
@@ -991,7 +1013,9 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
 
 /// What a record says of the coordinate `coord` its colour's map is read through (Surface::read_by).
 fn read_by(m: &model_ir::MaterialIr, coord: u8) -> u8 {
-    if coord < 8 && coord + 1 != rt_measure::base_coordinate(m) { coord + 1 } else { 0 }
+    // One laid by the place is the mesh's first coordinate, which no row of the draw moves.
+    let still = place_light::laid(m).is_some_and(|l| l.0 == coord);
+    if coord < 8 && !still && coord + 1 != rt_measure::base_coordinate(m) { coord + 1 } else { 0 }
 }
 
 /// A record's word for a map a material's art fetches by one of its mesh's coordinates.
@@ -1008,7 +1032,7 @@ fn tint_choices(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, one: &Made
     split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut fetched));
     let maps: BTreeSet<(u8, u8)> = fetched
         .into_iter()
-        .filter(|f| m.coords.get(usize::from(f.coord)).is_some_and(|c| (4..=11).contains(&c.source)))
+        .filter(|f| lies_on_the_mesh(laid, m, f.map, f.coord))
         .map(|f| (f.map, f.coord))
         .collect();
     let now = one.surface.texture[0];
@@ -1047,6 +1071,8 @@ struct Made {
     surface: materials_table::Surface,
     /// What each map of `surface` is: the two hashes of its record.
     maps: [Option<[u64; 2]>; 4],
+    /// What its height map is, likewise.
+    height: Option<[u64; 2]>,
     fit: Fit,
     /// Dark paint on its corners (paint_is_dark).
     painted: bool,
@@ -1166,9 +1192,36 @@ fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast
     let &[coord, map, ..] = m.warp_orders.first()?;
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
+    // A colour its base alone holds (one plain metal, or `f0=paint`, a metal by the paint on its corners): the picture lies on that.
+    // The game adds its reflection over the painted colour, so the picture's part has no corner paint: with it, the Gateway planets'
+    // seams, painted all but black, were black lines in the gold.
+    let flat = if flat.gain == [0.0; 3] { ArtColour { gain: flat.base, base: [0.0; 3], ..flat } } else { flat };
     let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
+}
+
+/// The level (0 to 1) a picture's green lies over in `share` of its texels.
+fn highest(picture: &Picture, share: f32) -> f32 {
+    let mut greens: Vec<u8> = picture.texels.iter().map(|t| t[1]).collect();
+    greens.sort_unstable();
+    let at = ((1.0 - share) * greens.len() as f32) as usize;
+    greens.get(at.min(greens.len().saturating_sub(1))).map_or(1.0, |&g| f32::from(g) / 255.0)
+}
+
+/// `relief=warp`: the map that warps the material's reflections, as the relief of `s`, `units` from its lowest to its
+/// highest with its mean on the mesh: its slot. The height lies by the colour map's coordinate and wraps: None where no
+/// picture warps, and where the surface has no colour map or one that lies by another coordinate.
+fn relief(laid: &Laid, m: &model_ir::MaterialIr, s: &mut materials_table::Surface, units: f32) -> Option<u32> {
+    let &[coord, map, ..] = m.warp_orders.first()?;
+    let source = m.coords.get(usize::from(coord))?.source;
+    let (picture, wrap) = laid.picture(m, map)?;
+    let colour = s.texture[0];
+    if colour & NO_TEXTURE == NO_TEXTURE || colour & !NO_TEXTURE != texture_slot(0, source.checked_sub(4)?.min(7), wrap) {
+        return None;
+    }
+    s.height = materials_table::Height { slot: u16::from(map), scale: units, mid: picture.mean[0] as f32, mode: materials_table::HeightMode::Parallax };
+    Some(u32::from(map))
 }
 
 /// The material's own first picture read by a coordinate of the mesh, held as the record's map with its light and dark
@@ -1184,7 +1237,9 @@ fn grain_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contras
     let level = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * picture.mean[k] as f32);
     let gain = [0, 1, 2].map(|k| (level[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| level[k] * (1.0 - contrast));
-    Some((texture_slot(u32::from(stage.map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
+    // The level's paint is the paint of what held it: a flag left from a gain of none turned saucers with no paint black.
+    let painted = if flat.gain == [0.0; 3] { flat.vertex_on_base } else { flat.vertex_on_map };
+    Some((texture_slot(u32::from(stage.map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, vertex_on_map: painted, vertex_on_base: painted, detail: 1.0 }))
 }
 
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
@@ -1218,6 +1273,10 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             let reading = rt_measure::reading_of(ir, model, i, Some(&table), &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
             let mut s = table.surface;
             by_review(&mut s, &reading, &metal);
+            // The review names the kind of metal; a row's own reflectance is of this one surface.
+            if let Some(f0) = row.set.f0.filter(|_| s.metalness > 0.0) {
+                (s.f0, s.f0_from_art) = (f0, false);
+            }
             Some((reading, s))
         })
         .collect();
@@ -1247,7 +1306,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         let painted = paint_is_dark(&clean[i], model, &m.name);
         // A mask opened: its cleaning was worked out with the mask shut, so the art is taken as it is.
         let (level, over) = if opened.is_some() { (0.0, 1.0) } else { (clean[i].level, clean[i].over) };
-        let colour = colour_painted(&Art { laid, m, split }, i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
+        let colour = colour_painted(&Art { laid, m, split }, &written.swapped(model, m, ir.textures.len()), i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
         // A row's own colour stands in the place of the art's gain and base. A review row's is a tint: the picture the art
         // draws stays under it (Gearmo's face, a window's frame), and an art with none is that one colour. A signature's
         // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
@@ -1281,6 +1340,13 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         }
         s.texture[0] = warped.map_or(if flat { NO_TEXTURE } else { colour.slot }, |w| w.0);
         s.texture[3] = s.texture[0];
+        // With art=warp the wet mask is the bending map itself: the tracer finds one map in both places and wears the stone
+        // bright and smooth, to coat_rough=, where it is highest: over the share coat= of it (rt_shade.hlsli rt_paint_at).
+        if let Some((slot, _)) = warped.filter(|_| row.set.wet && row.set.art_warp) {
+            if let Some((picture, _)) = laid.picture(m, (slot & NO_TEXTURE) as u8) {
+                (s.texture[1], s.coat) = (s.texture[0], highest(picture, s.coat));
+            }
+        }
         // A liquid's and a lava's picture is laid by what it is (lava_picture.rs), and the cook's own by the coordinate it was made on.
         s.read_by = if warped.is_none() && !flat && s.thick.is_none() { colour.by } else { 0 };
         s.pulse = pulses(m, split, written);
@@ -1300,6 +1366,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
             Some([long(record, 32), long(record, 40)])
         };
+        let height = row.set.relief.and_then(|units| relief(laid, m, &mut s, units)).and_then(hashes);
         let mut maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
         // A thick liquid whose lines the game draws on another layer: their picture is in the emission's place, on the
         // mesh's first coordinate and repeated, until the model's pictures are finished (lines_given). It must give no
@@ -1326,9 +1393,15 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
-        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted, shines });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, height, fit: colour.fit, painted, shines });
     }
-    Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+    let mut stops = vertex_stops(ir.shapes.len(), &clean);
+    for (of, shape) in stops.iter_mut().zip(&ir.shapes) {
+        if found.get(shape.material as usize).and_then(|f| f.as_ref()).is_some_and(|f| f.1.set.art_whole) {
+            of.clear(); // its corners' paint is its colour: nothing of it is taken out as light
+        }
+    }
+    Ok((out, stops))
 }
 
 /// The colour the game's own registers give a surface of ice, as its last stage combines them, encoded: a clear skin adds its
@@ -1507,7 +1580,7 @@ impl Gathered {
             let pictured = shows_pictures(substance.family);
             let mut skip = |why: Option<finished::Why>| self.unfinished.push((model.to_string(), one.material, one.fit.off, apart, why));
             // A surface whose colour a row gives keeps it.
-            let was = colour_painted(&art, i, level, over, based, lit, pictured, one.painted, None);
+            let was = colour_painted(&art, &written.swapped(model, m, laid.ir.textures.len()), i, level, over, based, lit, pictured, one.painted, None);
             if one.surface.art != was.art {
                 skip(Some(finished::Why::RowColour));
                 continue;
@@ -1527,7 +1600,7 @@ impl Gathered {
             let texels = plan.draw(&art, i, over, lit, swap, (cut != NO_TEXTURE).then_some(cut as u8));
             let picture = Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels);
             let source = FinishedMap { plan: &plan, picture: &picture, swap };
-            let colour = colour_painted(&art, i, level, over, based, lit, pictured, one.painted, Some(&source));
+            let colour = colour_painted(&art, &[], i, level, over, based, lit, pictured, one.painted, Some(&source));
             let better = still || colour.fit.off < one.fit.off - FINISH_GAIN || (apart > FINISH_APART && colour.fit.off <= one.fit.off + FINISH_GAIN);
             let record = if better && colour.fit.map { super::texture::made_record(plan.size[0], plan.size[1], picture.texels.clone()).ok() } else { None };
             let Some(record) = record else {
@@ -1563,7 +1636,7 @@ impl Gathered {
             let based = one.surface.metalness == 0.0 || one.surface.f0_from_art;
             let pictured = shows_pictures(substance.family);
             // A surface whose colour a row gives keeps it.
-            if one.surface.art != colour_painted(&art, i, *level, *over, based, true, pictured, one.painted, None).art {
+            if one.surface.art != colour_painted(&art, &written.swapped(model, m, laid.ir.textures.len()), i, *level, *over, based, true, pictured, one.painted, None).art {
                 continue;
             }
             let choices = tint_choices(laid, m, split, one, pictured);
@@ -1662,7 +1735,7 @@ fn reflection_level(laid: &Laid, m: &super::model_ir::MaterialIr, split: &Split)
         .view_maps
         .iter()
         .filter_map(|&n| laid.picture(m, n))
-        .map(|(p, _)| p.texels.iter().map(|t| (f64::from(t[0]) + f64::from(t[1]) + f64::from(t[2])) / 765.0).sum::<f64>() / p.texels.len().max(1) as f64)
+        .map(|(p, _)| p.texels.iter().map(grey_of).sum::<f64>() / p.texels.len().max(1) as f64)
         .collect();
     (!means.is_empty()).then(|| means.iter().sum::<f64>() / means.len() as f64)
 }
@@ -1883,7 +1956,7 @@ pub fn gather(disc: &Path, tables: &Tables) -> Result<Gathered> {
 /// The record table: one record for every one that is different, by signature and then by words.
 fn surfaces(pack: &mut Pack, made: &[(String, u64, Vec<Made>)], report: &mut Report) {
     let each = || made.iter().flat_map(|(model, key, made)| made.iter().map(move |m| (model, *key, m)));
-    let maps: BTreeSet<[u64; 2]> = each().flat_map(|(_, _, m)| m.maps).flatten().collect();
+    let maps: BTreeSet<[u64; 2]> = each().flat_map(|(_, _, m)| m.maps.into_iter().chain([m.height])).flatten().collect();
     pack.maps = maps.into_iter().collect();
     let record = |m: &Made| -> SurfaceRecord {
         let mut s = m.surface;
@@ -1892,6 +1965,10 @@ fn surfaces(pack: &mut Pack, made: &[(String, u64, Vec<Made>)], report: &mut Rep
                 Some(n) => *slot & !NO_TEXTURE | n as u32,
                 None => NO_TEXTURE,
             };
+        }
+        if s.height.slot != materials_table::NO_HEIGHT {
+            let named = m.height.and_then(|h| pack.maps.binary_search(&h).ok()).and_then(|n| u16::try_from(n).ok());
+            s.height.slot = named.unwrap_or(materials_table::NO_HEIGHT);
         }
         SurfaceRecord::pack(&s)
     };
@@ -2128,7 +2205,7 @@ pub(super) mod tests {
         let thick = Some(materials_table::Thick { kind: materials_table::ThickKind::DarkMatter, hollow: 1.0, ridge: 0.47 });
         let slot = texture_slot(0, 0, [1, 1]);
         let surface = materials_table::Surface { thick, art: ArtColour::even([0.03, 0.02, 0.04]), texture: [NO_TEXTURE, NO_TEXTURE, NO_TEXTURE, slot], ..Default::default() };
-        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false };
+        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], height: None, fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false };
         assert!(has_lines_elsewhere(&body));
 
         let mut one = body.clone();
@@ -2180,7 +2257,7 @@ pub(super) mod tests {
             let texture = [slot, slot, NO_TEXTURE, if light { slot } else { NO_TEXTURE }];
             let surface = materials_table::Surface { texture, cover, art: ArtColour::MAP, ..Default::default() };
             let own = maps[usize::from(map)];
-            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false }
+            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], height: None, fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false }
         };
 
         let mut gathered = Gathered::default();
@@ -2280,7 +2357,7 @@ pub(super) mod tests {
         let posed = debake::Posed { positions: corners.map(|c| c.map(|v| v * f64::from(r))).to_vec(), normals: corners.to_vec(), indices };
         let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
         let surface = materials_table::Surface { scatter, transport, ..Default::default() };
-        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false }])[0]
+        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], height: None, fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false }])[0]
     }
 
     #[test]
@@ -2434,6 +2511,45 @@ pub(super) mod tests {
         }
     }
 
+    /// A map a pattern clip gives other pictures is fitted over them all. The boss's egg of Good Egg has a dark red one in its
+    /// file, whose green the program cuts to nothing; the game shows it a white one, and its record made that salmon.
+    #[test]
+    fn a_swapped_picture_keeps_its_hue() {
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::clip::{ClipIr, Target, Track, KIND_PATTERN};
+        use super::super::debake_map::Picture;
+        let (mut ir, _, mesh, posed) = ball(&asset("egg", [[255; 3]; 2], |_| 1.0, "bone", ""));
+        let checks = |dark: [u8; 3], light: [u8; 3]| Picture::new(16, 16, (0..256).map(|n| if (n / 4 + n / 64) % 2 == 0 { dark } else { light }).map(|[r, g, b]| [r, g, b, 255]).collect());
+        ir.textures.push(ir.textures[0].clone());
+        let m = &mut ir.materials[0];
+        m.name = "Shell".into();
+        m.stages[0].color_in = [15, 12, 8, 2]; // register 0 and the map: a grey step down
+        m.registers[0] = [-60, -60, -60, 0];
+        m.textures = vec![0, 1];
+        let mut written = Written::default();
+        let named = |indices| ClipIr {
+            kind: KIND_PATTERN,
+            tracks: vec![Track { count: 2, at: 0, ..Track::default() }],
+            targets: vec![Target { name: b"Shell".to_vec(), material: 0, slot: 0, center: [0.0; 3] }],
+            indices,
+            ..ClipIr::default()
+        };
+        written.add_moves("/ObjectData/Egg.arc/Egg/Vs1.btp", &named(vec![0, 1]));
+        let laid = Laid { ir: &ir, pictures: vec![Some(checks([110, 60, 55], [215, 60, 50])), Some(checks([235, 235, 225], [120, 120, 110]))], meshes: vec![mesh], posed: vec![posed] };
+        let m = &ir.materials[0];
+        let split = art_split::split(m).unwrap();
+        let art = Art { laid: &laid, m, split: &split };
+        let others = written.swapped("egg", m, 2);
+        assert_eq!((others.len(), others[0].textures[0], written.swapped("egg", m, 1).len(), written.swapped("nut", m, 2).len()), (1, 1, 0, 0));
+        let white = |others: &[model_ir::MaterialIr]| {
+            let own = colour_painted(&art, others, 0, 0.0, 1.0, true, true, true, false, None).art;
+            [0, 1, 2].map(|k: usize| own.gain[k] * [0.922, 0.922, 0.882][k] + own.base[k])
+        };
+        let (alone, all) = (white(&[]), white(&others));
+        assert!(alone[1] < 0.5 * alone[0], "by the file's picture alone the white turns red: {alone:?}");
+        assert!((all[1] - all[0]).abs() < 0.08 && all[2] > 0.85 * all[0] && all[0] > 0.5, "white, as the game shows it: {all:?}");
+    }
+
     /// A record keeps the map that fits its art best, and says which coordinate reads it where the stages' first colour is read through
     /// another: the tracer moves the picture by that one's rows (a saucer's brushed rim, a tenth of its map long, was at the whole of it).
     #[test]
@@ -2499,6 +2615,32 @@ pub(super) mod tests {
             assert_eq!((s.texture[0] & NO_TEXTURE != NO_TEXTURE, s.texture[3] == s.texture[0], made[0].maps[0]), (kept, true, kept.then_some(PICTURE)), "{set:?}");
             // A record that drops the picture all the same stops the cook, the row's colour or not.
             assert_eq!(picture_lost(&laid, m, &split, Family::Metal, None, !set.is_empty()), kept);
+        }
+    }
+
+    /// Melty Molten's rock: `wet=mask` beside `art=warp` names the bending map as the mask too, the level its highest share lies
+    /// over and the patch's roughness in the coat's place; either alone names none.
+    #[test]
+    fn a_bending_map_is_the_mask_of_what_it_wears() {
+        let steps = Picture::new(10, 1, (0..10u8).map(|k| [0, 10 * k, 0, 255]).collect());
+        assert_eq!([0.2, 0.5, 0.0, 1.0].map(|share| (highest(&steps, share) * 255.0).round()), [80.0, 50.0, 90.0, 0.0], "two of ten lie from the ninth up");
+        use super::super::census_invariants::shipped;
+        use super::super::census_invariants::tests::{asset, ball};
+        for (set, both) in [("wet=mask art=warp:2 coat=0.2 coat_rough=0.12", true), ("art=warp:2", false), ("wet=mask", false)] {
+            let set = format!("albedo=0.03,0.03,0.01 {set}");
+            let (mut ir, pictures, mesh, posed): (_, Vec<Option<Picture>>, _, _) = ball(&asset("slab", [[90, 90, 90], [160, 160, 160]], |_| 1.0, "rock", ""));
+            ir.materials[0].warp_orders = vec![[0, 0, 0, 0]];
+            (ir.records, ir.textures[0].record) = (vec![vec![7; super::super::texture::HEADER]], 0);
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let split = art_split::split(&ir.materials[0]).unwrap();
+            let mut tables = shipped().unwrap();
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{:016x}\t\trock\t{set}\tverified\tone colour\tslab\n", laid.signature(&ir.materials[0], &split).0);
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            let (made, _) = made_of("slab", &laid, &tables, &Written::default()).unwrap();
+            let (s, maps) = (&made[0].surface, &made[0].maps);
+            assert_eq!((s.texture[1] & NO_TEXTURE != NO_TEXTURE, maps[1].is_some() && maps[1] == maps[0]), (both, both), "{set}");
+            let level = highest(laid.picture(&ir.materials[0], 0).expect("its picture").0, 0.2);
+            assert!(!both || (s.wet_mask && s.texture[1] == s.texture[0] && (s.coat, s.coat_roughness) == (level, 0.12)), "{set}: {s:?}");
         }
     }
 
@@ -2651,16 +2793,41 @@ pub(super) mod tests {
             let shown = |texel: f64| f64::from(over.gain[k]) * texel + f64::from(over.base[k]);
             assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.7).abs() < 1e-5, "{over:?} {mean:?}");
         }
+        // A metal by its corners' paint: at white paint and the picture's mean its own colour, and where the paint is black the
+        // picture's own share of it is left, as the game's reflection is: a seam painted black is no black line.
+        let (_, painted) = warp_picture(&laid, &ir.materials[0], own_by_paint([0.2; 3]), 0.4).expect("a picture warps");
+        let whole = encoded(0.2);
+        for (paint, share) in [(1.0, 1.0), (0.5, 0.7), (0.0, 0.4)] {
+            let shown = painted.at([0, 1, 2].map(|k| mean[k]), [paint; 3]).map(encoded);
+            assert!(shown.iter().all(|v| (v - share * whole).abs() < 1e-3), "{painted:?} at {paint}: {shown:?}");
+        }
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
         assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
+        // The same map as the relief: its mean on the mesh, by the colour's own coordinate or not at all.
+        let mut skin = materials_table::Surface { art, ..Default::default() };
+        assert!(relief(&laid, &ir.materials[0], &mut skin, 32.0).is_none() && skin.height.slot == materials_table::NO_HEIGHT, "no colour map to lie by");
+        skin.texture[0] = slot;
+        assert_eq!(relief(&laid, &ir.materials[0], &mut skin, 32.0), Some(0));
+        assert!(skin.height.scale == 32.0 && (f64::from(skin.height.mid) - mean[0]).abs() < 1e-5, "{:?} {mean:?}", skin.height);
+        let made = |height| Made { material: 0, signature: 1, surface: skin, maps: [Some([9, 9]), None, None, None], height, fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false };
+        let mut pack = Pack::default();
+        surfaces(&mut pack, &[("slab".into(), 1, vec![made(Some([4, 4]))])], &mut Report::default());
+        let shown = pack.records[0].unpack();
+        assert_eq!((pack.maps.clone(), shown.texture[0] & NO_TEXTURE, shown.height.slot), (vec![[4, 4], [9, 9]], 1, 0), "its height is named in the pack's maps, beside its colour");
+        let mut bare = Pack::default();
+        surfaces(&mut bare, &[("slab".into(), 1, vec![made(None)])], &mut Report::default());
+        assert_eq!(bare.records[0].unpack().height.slot, materials_table::NO_HEIGHT, "a height that is no picture of the model's is none");
+        skin.texture[0] = slot ^ 1 << 20;
+        assert!(relief(&laid, &ir.materials[0], &mut skin, 32.0).is_none(), "a colour that lies by another coordinate");
         // Its own picture as grain, from a record that held one flat colour: the mean still shows it.
         let mut own = ir.materials[0].clone();
         own.pixel_stage_count = 1;
         (own.stages[0].map, own.stages[0].coord) = (0, 0);
         own.coords = vec![super::super::model_ir::CoordIr { kind: 1, source: 4, matrix: 30 }];
-        let level = ArtColour { gain: [0.0; 3], base: [0.4; 3], ..ArtColour::MAP };
+        let level = ArtColour { gain: [0.0; 3], base: [0.4; 3], vertex_on_map: true, ..ArtColour::MAP };
         let (_, grain) = grain_picture(&laid, &own, level, 2.0).expect("it reads a picture by the mesh");
+        assert!(!grain.vertex_on_map && !grain.vertex_on_base, "a mesh without paint is no black one: {grain:?}");
         for k in 0..3 {
             let shown = |texel: f64| f64::from(grain.gain[k]) * texel + f64::from(grain.base[k]);
             assert!((shown(mean[k]) - 0.4).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.32).abs() < 1e-5, "{grain:?} {mean:?}");
@@ -2694,6 +2861,51 @@ pub(super) mod tests {
         assert!(made[0].fit.off < PAINT_WORTH, "{:?}", made[0].fit);
         held_stops(&ir, &made, &BTreeSet::new(), &[], &mut stops);
         assert!(!stops[0].is_empty(), "the gains that take the paint out reach the game file");
+        // The same row with `art=whole` keeps the corners' paint as it is drawn (the Observatory's cream disc).
+        let whole = text.replace("\trock\t\t", "\trock\tart=whole\t");
+        assert_ne!(whole, text);
+        tables.materials = materials_table::Materials::parse(&whole, &tables.substances).unwrap();
+        let (made, stops) = made_of("eggshell", &laid, &tables, &Written::default()).unwrap();
+        assert!(stops[0].is_empty() && made[0].surface.art.vertex_on_map, "nothing of a whole paint is taken out: {:?}", made[0].surface.art);
+    }
+
+    /// A bean planet's fur: map * corners, then + lerp(corners, a dark constant, a map by the normal) - 1/2, doubled. The map is near
+    /// white, so the half bites: read with the map out it was over twice as bright, and flat. The same stages over corners all of one
+    /// grey show next to nothing of them, and that is their paint too (Bonefin's bones, nearly black in the game).
+    #[test]
+    fn a_fur_that_stands_on_a_half_taken_off_is_read_as_the_stages_show_it() {
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::debake_map::Picture;
+        // The mean light with the map out, at the map's level, and as it is read.
+        let read = |paint: fn(V3) -> f64| {
+            let (mut ir, mut pictures, mesh, posed): (_, Vec<Option<Picture>>, _, _) = ball(&asset("bean", [[30, 130, 48], [40, 160, 60]], paint, "felt", ""));
+            pictures.push(Some(Picture::new(4, 1, vec![[164, 164, 164, 255], [204; 4], [204; 4], [244, 244, 244, 255]])));
+            let second = ir.textures[0].clone();
+            ir.textures.push(second);
+            let m = &mut ir.materials[0];
+            let mut second = m.stages[0].clone();
+            (second.map, second.coord, second.color_in, second.color_bias, second.color_scale) = (1, 1, [10, 14, 8, 0], 2, 1);
+            m.stages.push(second);
+            m.pixel_stage_count = 2;
+            m.constants[0] = [105, 63, 95, 255];
+            m.textures.push(1);
+            m.coords.push(super::super::model_ir::CoordIr { kind: 1, source: 1, matrix: 0 });
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let x = art_split::split(m).unwrap();
+            assert!(x.sunk);
+            let level = reflection_level(&laid, m, &x).unwrap();
+            let light = |split: &Split| {
+                let art = Art { laid: &laid, m, split };
+                let (points, _) = art.points(0, 256);
+                points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>() / points.len() as f64
+            };
+            [light(&art_split::split_under(m, level).unwrap()), light(&art_split::at_level(m, art_split::split(m).unwrap(), level)), light(&read_at_level(&laid, m, 0, x, level))]
+        };
+        let [without, shown, bean] = read(|n| 0.2 + 0.8 * (0.5 + 0.5 * n[1]));
+        assert!(without > 2.0 * shown && bean == shown, "the fur: {without} {shown} {bean}");
+        let [without, shown, bones] = read(|_| 0.4);
+        assert!(without > 4.0 * shown && bones == shown, "the bones: {without} {shown} {bones}");
     }
 
     /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`, `.bmd`) as both writers take it, the

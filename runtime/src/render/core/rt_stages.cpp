@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/rt_stages.h"
 
+#include "render/core/rt_particles.h"
 #include "render/core/rt_sphere.h"
 
 #include "galaxy/render/rt/rt_stage.h"
@@ -244,7 +245,7 @@ std::size_t RtEffectTable::read(std::string_view text) {
         // Water in air: its sprite is lit as white water (rt_white_water_rows). A water row that is no bubble is water in
         // air too: left to the game's shade, a fountain's column was tinted blue twice. Only drops and spray ring the water.
         const bool falls = shape == "drop" || shape == "spray";
-        const bool white = falls || (kind == "water" && (shape.empty() || shape == "flat"));
+        const bool white = falls || (kind == "water" && (shape.empty() || shape == "flat" || shape == "veil"));
         const bool bubble = shape == "bubble" || shape == "fizz" || film;
         if (name.empty() || (!lit && !bubble && !white)) {
             rows_.erase(rt_effect_hash(name));  // a later row of none takes an earlier one's light away
@@ -257,6 +258,7 @@ std::size_t RtEffectTable::read(std::string_view text) {
         row.drops = drops;
         row.white = white;
         row.falls = falls;
+        row.mist = shape == "spray" ? kRtMistSpray : shape == "veil" ? kRtMistVeil : std::uint8_t{0u};
         row.owned = !owner.empty();
         row.flame = kind == "fire or lava";
     }

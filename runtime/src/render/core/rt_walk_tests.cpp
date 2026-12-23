@@ -15,9 +15,11 @@
 #include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
+#include "render/core/material_block.h"
 #include "render/core/picture_eye.h"
 #include "render/core/rt_map_places.h"
 #include "render/core/rt_paint.h"
+#include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_sphere.h"
@@ -1984,6 +1986,15 @@ bool a_whole_surface_is_drawn_before_the_tracers_point() {
     ok &= expect(rt_fade_draw(false, true, false) == RtFadeDraw::Blended && rt_fade_draw(false, false, true) == RtFadeDraw::Blended,
                  "one that fades now stays blended at its own place, before the point or after it");
     ok &= expect(rt_fade_draw(true, false, false) == RtFadeDraw::Blended, "and one that is no part of the scene the tracer shows is the game's");
+    // A solid the game draws late for its kind alone (rt_solid_ahead): Matter Splatter's Spring Mushroom in its crystal box.
+    constexpr std::uint32_t kSolid = 1u << 10u | 1u << 14u | static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE);
+    constexpr std::uint32_t kItem = NEBULA_CATEGORY_INDIRECT_MAP_OBJ_STRONG_LIGHT;
+    ok &= expect(rt_solid_ahead(kSolid, kItem, false, true), "a solid drawn late for its kind is drawn before the point");
+    ok &= expect(!rt_solid_ahead(kSolid, kItem, true, true) && !rt_solid_ahead(kSolid, kItem, false, false), "one drawn before it, or past the scene, stays");
+    ok &= expect(!rt_solid_ahead(kSolid | 1u, kItem, false, true) && !rt_solid_ahead(kSolid & ~(1u << 14u), kItem, false, true),
+                 "nor is one that is blended or writes no depth");
+    ok &= expect(!rt_solid_ahead(kSolid, NEBULA_CATEGORY_CRYSTAL_BOX, false, true) && !rt_solid_ahead(kSolid, NEBULA_CATEGORY_BLOOM_MODEL, false, true),
+                 "nor a crystal's body or a glow");
     // A frame as the game lists it: its solids, the point, its see-through things, the scene's end and what is drawn over the picture.
     std::array<NebulaFramePass, 7> passes{};
     const auto lists = [&passes](std::initializer_list<std::uint32_t> kinds) {
@@ -2792,6 +2803,9 @@ static_assert(rt_zero_depth_func(1u << 17u) == 1u << 17u);
 // A blended prop's solid form: no blend, marked the renderer's, every other bit kept; a solid's the same but the mark.
 static_assert(rt_solid_state(0x00035051u) == (0x00035000u | kStateTracedSolid));
 static_assert(rt_solid_state(0x00035000u) == (0x00035000u | kStateTracedSolid));
+// A goo's hull drawn by its far wall is its near side; a blended one, one drawn by both sides and one by its near side stay.
+static_assert(rt_near_side(0x00035000u) == 0x0002D000u && rt_near_side(0x00035051u) == 0x00035051u);
+static_assert(rt_near_side(0x0002D000u) == 0x0002D000u && rt_near_side(0x00025000u) == 0x00025000u);
 static_assert((kStateTracedSolid & ~kStateRendererBits) == 0u && stencil_state(rt_solid_state(0x00035051u)).enabled == stencil_state(0x00035000u).enabled);
 
 bool the_frame_before_is_found_from_this_frames_eye() {
@@ -3818,8 +3832,8 @@ bool the_stage_rows_are_read() {
                      b->air_colour[1] == 1.0f && b->air_colour[2] == 1.0f,
                  "a short row keeps its cells' defaults");
     const RtStage* still = table.find(rt_stage_hash("TestC"));
-    ok &= expect(still != nullptr && still->water_kind == water::WaterKind::Still && still->water_hue == 0.0f,
-                 "a ball of still water takes its kind's grey loss without a water hue of its own");
+    ok &= expect(still != nullptr && still->water_kind == water::WaterKind::Still && still->water_hue == 1.0f,
+                 "a ball of still water takes its kind's whole hue without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
@@ -3863,12 +3877,18 @@ bool the_effect_rows_are_read() {
         "AirBubbleGeneratorShoot00\twater\t0\tsteady\tbubble\r\n"
         "Splash00\twater\t0\tsteady\t\r\n"
         "FireBubble00\tfire or lava\t500\tflicker\tbubble\r\n"
+        "FountainB00\twater\t0\tsteady\tveil\r\n"
+        "FountainB01\twater\t0\tsteady\tspray\r\n"
         "2PGlowActiveLoop00\tglow or lamp\t300\tsteady\tsprite\r\n");
     const RtEffect* air = table.find(game_hash("AirBubbleGeneratorShoot00"));
     const RtEffect* fire_bubble = table.find(game_hash("FireBubble00"));
     const RtEffect* sprite = table.find(game_hash("2PGlowActiveLoop00"));
     const RtEffect* splash = table.find(game_hash("Splash00"));
-    ok &= expect(shaped == 4u && air != nullptr && air->bubble && !air->white && air->luminance == 0.0f, "a bubble of no light is a row");
+    const RtEffect *steam = table.find(game_hash("FountainB00")), *spray = table.find(game_hash("FountainB01"));
+    ok &= expect(steam != nullptr && steam->white && !steam->falls && steam->mist == kRtMistVeil && spray != nullptr && spray->falls &&
+                     spray->mist == kRtMistSpray && splash != nullptr && splash->mist == 0u,
+                 "a spray is soft foam, the steam about a clear jet a thin veil, other water its own picture");
+    ok &= expect(shaped == 6u && air != nullptr && air->bubble && !air->white && air->luminance == 0.0f, "a bubble of no light is a row");
     ok &= expect(splash != nullptr && splash->white && !splash->falls && !splash->bubble,
                  "water with no shape is water in air: lit as white water, ringing nothing");
     ok &= expect(fire_bubble != nullptr && fire_bubble->bubble && fire_bubble->luminance == 500.0f && sprite != nullptr && !sprite->bubble,
@@ -5036,6 +5056,31 @@ bool a_mesh_without_normals_is_round_where_its_faces_are() {
     return ok;
 }
 
+// The game's level bias under 0 stays in every look for a sky's hand-drawn levels alone (material_block.h game_lod_bias): a
+// draw of any other category, water's among them, has none, whichever maps it reads and whatever else reads them.
+bool only_a_sky_keeps_the_games_bias() {
+    bool ok = true;
+    const auto item_of = [](std::uint32_t category) {
+        NebulaFrameItem item{};
+        item.flags = NEBULA_ITEM_ONE_MATRIX | NEBULA_ITEM_INDEXED | category << NEBULA_ITEM_CATEGORY_SHIFT;
+        return item;
+    };
+    const auto bias_of = [](const TextureTable& table) { return game_lod_bias(-1.0f, true, table.sky_only()); };
+    for (std::uint32_t category = 0u; category <= NEBULA_ITEM_CATEGORY_MASK >> NEBULA_ITEM_CATEGORY_SHIFT; ++category) {
+        TextureTable table;
+        ok &= bias_of(table) == 0.0f;  // named by nobody yet
+        table.name(item_of(category));
+        const bool sky = category == NEBULA_CATEGORY_SKY || category == NEBULA_CATEGORY_AIR;
+        ok &= bias_of(table) == (sky ? -1.0f : 0.0f);
+        TextureTable shared;  // a sky's table that such a draw names too, before or after
+        shared.name(item_of(NEBULA_CATEGORY_SKY));
+        shared.name(item_of(category));
+        shared.name(item_of(NEBULA_CATEGORY_SKY));
+        ok &= bias_of(shared) == (sky ? -1.0f : 0.0f);
+    }
+    return expect(ok, "the game's level bias stays for a sky's own tables alone, never for water's or any other draw's");
+}
+
 bool every_timed_pass_has_a_bucket() {
     bool ok = true;
     for (const RtNode& node : kRtNodes) {
@@ -5052,6 +5097,7 @@ int main(int argc, char** argv) {
     }
     bool ok = true;
     ok &= every_timed_pass_has_a_bucket();
+    ok &= only_a_sky_keeps_the_games_bias();
     ok &= the_raster_names_list_items();
     ok &= the_particles_are_placed_under_their_own_bit();
     ok &= the_particles_box_holds_every_square();

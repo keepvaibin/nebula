@@ -391,6 +391,7 @@ float rt_bend(RtCorners c) {
 struct RtFace {
     float3 ng;          // the geometric normal, toward `back`
     float3 ns;          // the vertices' normal, on ng's side; ng where the vertices' do not go with the surface
+    float3 back;        // toward where it is seen from
     float area;         // twice the triangle's (0: none)
     float2 uv;
     float3 vertex;      // the vertices' colour as the art has it (encoded)
@@ -416,6 +417,7 @@ RtFace rt_face(RtCorners c, float3 weight, float3 back, float grey) {
     const float side = dot(unit, f.ng);
     // Vertex normals that lie off their surface by more than 60 degrees are not its shape.
     f.ns = size > 1e-12f && abs(side) >= 0.5f ? (side < 0.0f ? -unit : unit) : f.ng;
+    f.back = back;
     f.uv = c.uv[0] * weight.x + c.uv[1] * weight.y + c.uv[2] * weight.z;
     float3 vertex = float3(0.0f, 0.0f, 0.0f), clean = float3(0.0f, 0.0f, 0.0f);
     float alpha = 0.0f;
@@ -591,6 +593,7 @@ float3 rt_object_relief(uint at, uint word, float2 own, float4 own_steps, uint t
 // the others say the mesh's coordinate (pbr_pack.rs, place_light.rs), and the draw's rows for it are its coordinate block's words
 // 48-55 (rt_glue.cpp rt_coordinates): as the draw has them now, so it stays by the lava as the stone sinks, or sweeps up a step.
 static const uint kMapByPlace = 7u, kCoordPlace = 64u;
+static const float kPlaceStone = 0.22f, kPlaceShown = 0.75f;  // a dark stone's value in the game's picture, and the share that shows as there
 bool rt_lit_by_place(RtMaterial m) {
     return m.maps.w != m.maps.x && pbr_texture_index(m.maps.w) != kPbrNoTexture && pbr_texture_coordinate(m.maps.w) == kMapByPlace &&
            pbr_texture_wraps(m.maps.w).x != 3u;
@@ -607,31 +610,43 @@ float3 rt_place_light(uint at, RtMaterial m, float3 place, float3 ng, float3 loo
         const float3 side_step = rt_world_dir(cross(ng, along)) * width, along_step = rt_world_dir(along) * (width / max(abs(facing), 0.05f));
         const float4 steps = float4(dot(s.xyz, side_step), dot(t.xyz, side_step), dot(s.xyz, along_step), dot(t.xyz, along_step));
         const float4 ramp = rt_map(m.maps.w, float2(dot(s, there), dot(t, there)), steps, 0.0f, float4(0.0f, 0.0f, 0.0f, 0.0f), taps);
-        light = m.s.emission * pbr_srgb_decode(ramp.rgb);
+        // The game adds the ramp to its picture's values, over the stone's: as light alone its orange and yellow end was a dull red.
+        const float3 stone = float3(kPlaceStone, kPlaceStone, 0.4f * kPlaceStone);
+        light = kPlaceShown * m.s.emission * (pbr_srgb_decode(ramp.rgb + stone) - pbr_srgb_decode(stone));
     }
     return light;
 }
+float3 rt_worn_normal(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, out float light, out float open_);
+float3 rt_studio(float3 dir, float3 n, float fill);
+static const float kWornStudio = 1.0f;  // the studio's share in worn stone's coat (rt_worn_normal), 0 none
 // `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `own_steps` the footprint on
 // the mesh's own coordinate (face.uv, before the draw moves it), `taps` rt_map's.
 RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float4 own_steps, uint taps) {
     RtPaint p;
     const float4 one = float4(1.0f, 1.0f, 1.0f, 1.0f);
-    const float4 art = rt_map(m.maps.x, uv, steps, rt_map_bias(at), one, taps);
+    const bool worn = rt_is_worn(m);
+    float4 art = rt_map(m.maps.x, uv, steps, rt_map_bias(at), one, taps);
     const float4 mask = rt_map(m.maps.y, uv, steps, 0.0f, one, taps);
     const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f), taps);
+    float worn_light = 0.0f, worn_open = 1.0f;
+    float3 worn_ns = face.ns;
+    [branch] if (worn) {
+        worn_ns = rt_worn_normal(at, m, face, uv, steps, worn_light, worn_open);
+        art.rgb = float3(worn_light, worn_light, worn_light);
+    }
     const bool placed = rt_lit_by_place(m);
     const float4 glow = rt_map(placed ? kPbrNoTexture : m.maps.w, uv, steps, 0.0f, one, taps);
     // The corners' gains stand only where the record holds the paint they take out (pbr_pack.rs held_stops): paint in a
     // map comes out of a surface that reads no vertex colour too.
     const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;
-    const float wetness = m.wet ? mask.g : 0.0f;
+    const float wetness = m.wet && !worn ? mask.g : 0.0f;
     p.alpha = art.a;
-    p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
+    p.rough = lerp(saturate(m.s.roughness * (worn ? 1.0f : mask.r)), 0.08f, wetness);  // a film of water over it
     p.metal = saturate(m.s.metalness * (m.wet ? 1.0f : mask.g));
     p.cavity = lerp(1.0f, mask.b, m.cavity);
     // Held whole, not by channel (pbr_within): the gain that takes painted shade out may lift a colour past what a surface
     // sends back, and a channel at a time that made Mario's face grey and a coin silver.
-    const float3 albedo = pbr_within(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
+    const float3 albedo = pbr_within(look * (worn_open * (1.0f - 0.35f * wetness)), kShadeBaseMost);
     const float3 f0 = pbr_within(rt_metal_f0(m, m.art_f0 ? look : m.s.f0), 1.0f);
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
@@ -644,6 +659,12 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float rise = sqrt(max(1.0f - dot(slope, slope), 0.01f));
     const bool flat_ = pbr_texture_index(m.maps.z) == kPbrNoTexture;
     p.ns = flat_ ? face.ns : normalize(t * slope.x + b * slope.y + face.ns * rise);
+    [branch] if (worn) {
+        p.ns = worn_ns;
+        const float turned = 1.0f - saturate(dot(p.ns, face.back));
+        const float share = pbr_f0_of(kWornIor);
+        p.emission += kWornStudio * (share + (1.0f - share) * turned * turned * turned * turned * turned) * rt_studio(reflect(-face.back, p.ns), p.ns, 1.0f);
+    }
     const uint object_relief = g_items.Load(at + 64u);
     [branch] if ((object_relief & kRtObjectRelief) != 0u) {
         p.ns = rt_object_relief(at, object_relief, face.uv, own_steps, taps, face.ns);
@@ -817,6 +838,35 @@ struct RtThickField {
         return of(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].SampleLevel(g_wrap, at, lod));
     }
 };
+// Worn stone (rt_is_worn: Melty Molten's rock): a thin polished coat over a rough dark ground. The game bends the look into a
+// soft picture of light by a map laid on the mesh: even places stay calm, and rims, holes and steep sides break into curls. So
+// that map is the stone's relief, read as a thick liquid's (round ridges, no specks), still and slight, and the coat mirrors at
+// least the studio's light (rt_studio): a lava stage has nothing bright and even to mirror. How high the map stands from black
+// to white, in its repeats; how many of its texels a repeat are read, as a power of two; and what a ridge's foot loses of its
+// light.
+static const float kWornRise = 0.45f, kWornTexels = 5.25f, kWornFoot = 0.35f;
+// The normal on the relief, how light the map is there, and what the ridges about the place leave of the light.
+float3 rt_worn_normal(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, out float light, out float open_) {
+    const float g00 = dot(face.along_u, face.along_u), g01 = dot(face.along_u, face.along_v), g11 = dot(face.along_v, face.along_v);
+    const float gram = g00 * g11 - g01 * g01;
+    const float over = gram > 1e-24f * max(g00 * g11, 1e-30f) ? 1.0f / max(gram, 1e-38f) : 0.0f;
+    const float3 up_u = (face.along_u * g11 - face.along_v * g01) * over, up_v = (face.along_v * g00 - face.along_u * g01) * over;
+    float4 xy = float4(up_u.x, up_v.x, up_u.y, up_v.y), z = float4(up_u.z, up_v.z, 0.0f, 0.0f);
+    rt_moved(at, face.uv, xy);
+    rt_moved(at, face.uv, z);
+    const float3 over_u = float3(xy.x, xy.z, z.x), over_v = float3(xy.y, xy.w, z.y);
+    const float a_unit = sqrt(max(0.5f * (dot(over_u, over_u) + dot(over_v, over_v)), 1e-20f));  // repeats
+    RtThickField field;
+    field.map = m.maps.y;
+    field.alpha = false;
+    const float2 size = field.size(0u), a = steps.xy * size, b = steps.zw * size;
+    const float lod = max(0.5f * log2(max(max(dot(a, a), dot(b, b)), 1e-12f)), log2(size.x) - kWornTexels);
+    const ThickRelief r = thick_relief(field, 31u << 25u, uv, lod);  // from black to white
+    light = r.height;
+    open_ = 1.0f - kWornFoot * saturate((field.light(uv, lod + kThickWide) - r.height) * 20.0f);
+    const float3 rise = (over_u * r.slope.x + over_v * r.slope.y) * (kWornRise / a_unit);
+    return thick_faced(normalize(face.ns - (rise - face.ns * dot(rise, face.ns))), face.back, face.ns);
+}
 // The whole of a thick liquid's look for the hit being read (thick_look), as the surface pass has it: rt_apply.hlsl own_light.
 static bool g_thick_whole = false;
 // Which map that is: the colour's, or the one in the emission's place where the lines lie on another layer of the model
@@ -926,27 +976,38 @@ struct RtIceFacets {
 RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 own, float2 uv, float4 steps, float3 view, uint taps) {
     RtIceFacets f;
     const float4 skin_steps = steps * kIceFacetSkin;
-    const float told = ice_told(max(length(skin_steps.xy), length(skin_steps.zw)) * 128.0f);
+    const float texels = max(length(skin_steps.xy), length(skin_steps.zw)) * kIceFacetPicture;
+    const float told = ice_told(texels);
     const float level = rt_ice_light(m, uv * kIceFacetSkin, skin_steps, taps);
-    f.ns = ice_facet(face.ns, i.u, i.v, level, told);
+    float3 lean = ice_lean(i.u, i.v, level);
+    [branch] if (texels < 1.0f) {
+        // Close by, a point between two facets lies between their two leans. By the level between their levels the lean went round through
+        // every way there: each facet had a curled line about it, and the sun drew a white scribble along the lines.
+        const float2 at_texel = uv * kIceFacetSkin * kIceFacetPicture - 0.5f, first = floor(at_texel), part = at_texel - first;
+        lean = float3(0.0f, 0.0f, 0.0f);
+        [loop] for (uint k = 0u; k < 4u; ++k) {
+            const float2 step_ = float2(k & 1u, k >> 1u);
+            const float2 share = lerp(1.0f - part, part, step_);
+            lean += ice_lean(i.u, i.v, rt_ice_light(m, (first + step_ + 0.5f) / kIceFacetPicture, float4(0.0f, 0.0f, 0.0f, 0.0f), 1u)) * (share.x * share.y);
+        }
+    }
+    f.ns = ice_leaned(face.ns, lean, told);
     const float bend = ice_bend(m.height, level);
     const float3 about = rt_world_dir(face.ng);
     const float2 there = 0.5f * about.xz + 0.5f + float2(0.0f, bend);
     f.picture = ice_ring(lerp(kIceMean, rt_ice_light(m, there, skin_steps * 2.0f, taps), told));
-    const float2 under = rt_ice_under(at, face, i, view, f.ns, kIceDeep);
+    const float2 under = rt_ice_under(at, face, i, view, face.ns, kIceDeep);  // by the even face: by each facet's lean its edges curled
     const float deep = ice_ring(rt_ice_light(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
     f.glow = ice_glow(own, f.picture + kIceDeepShare * deep, ice_even(m.height));
     return f;
 }
 void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
     const RtIce i = rt_ice_face(m, face);
-    float level = 0.0f;
+    float level = 0.0f, mirrored = 0.0f;
     float3 ns = face.ns;
     [branch] if (i.given && ice_kind(m.height) == kIceClear) {
-        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
-        level = f.picture;
-        ns = f.ns;
-        p.colour = f.glow;
+        // A wall in the ice: the facets' mean light. The skin over it holds the facets: laid on both, the two stood as a crackle.
+        p.colour = ice_glow(rt_enc(p.colour), ice_ring(kIceMean), 0.0f);
     } else if (i.given) {
         // The streaks lie a little under the skin; the skin rises over them. How fast: by a step of the footprint, two texels at least.
         const float step_ = max(max(length(steps.xy), length(steps.zw)), 1.0f / 256.0f);
@@ -955,10 +1016,11 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
         ns = ice_streaked(face.ns, (i.over_u * to_u + i.over_v * to_v) / step_);
         const float2 under = rt_ice_under(at, face, i, view, face.ns, kIceUnder);
         p.colour = ice_frost(rt_enc(p.colour), rt_ice_level(m, uv + under, steps, taps));
+        mirrored = kIceFrostMirror;
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);
-    p.metal = 0.0f;
+    p.metal = mirrored;
     p.alpha = 1.0f;
 }
 // The skin of ice that is looked through (a clear layer's): each facet its own lean, for its mirror and for the look that goes in,
@@ -1018,6 +1080,7 @@ struct RtHit {
     bool listed;           // that light is one of the lamps' list: a ray that lights something takes it there
     bool glow_body;        // a lit body that glows (word 14 bit 25)
     bool being;            // a glowing body that is a being (item word 1 bit 30)
+    bool gold;             // a gold with a light of its own (rt_material.hlsli): seen, and lights nothing
     float through;         // the sun's share on its far side (a crown, a cloud, a thin sheet); its sun ray passes its own item
     float lift;            // how far over its facet its round surface stands (rt_lift): a ray toward a light leaves from there
     float bend;            // the radius of its surface's bend, units (rt_bend), where light wanders inside it; else kRtFlat
@@ -1044,6 +1107,7 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
     h.bend = kRtFlat;
     h.alpha = 1.0f;
     h.paint_alpha = -1.0f;
+    h.gold = false;
     h.emission = float3(0.0f, 0.0f, 0.0f);
     h.metal_kind = 0u;
     // A clear thing's index (word 15 bits 12-19, (n - 1) x 100; 0 its class's own) and thickness (word 17, units).
@@ -1131,6 +1195,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                 const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
                 p.colour = own.colour;
                 p.rough = rt_rough_with(own.rough, thick.slope_lost);
+                p.metal = max(p.metal, own.gold);
             }
         } else {
             p = rt_paint(at, m, f, steps);
@@ -1142,12 +1207,14 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
-        h.base = rt_enc(p.colour);
+        const RtCoinLook coin = rt_coin_look(m, h.ns, h.view, f.vertex);
+        h.base = rt_enc(m.gold ? coin.takes : p.colour);
         h.alpha = p.alpha;
         h.paint_alpha = (w0.y & kItemSurface) != 0u && h.klass == kClassWaterFoam ? saturate(p.alpha * f.vertex_alpha) : -1.0f;
         h.roughness = p.rough;
         h.metal = p.metal;
-        h.emission = p.emission;
+        h.gold = m.gold;
+        h.emission = m.gold ? (rt_coin_plain(m) ? m.s.emission : p.emission) * coin.gives : p.emission;
         [branch] if (rt_lit_by_place(m)) {
             h.emission += rt_place_light(at, m, h.at, f.ng, direction, rt_cone_width(origin, far_, cone), kRtHitTaps);
         }
@@ -1160,6 +1227,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
 #endif
     }
+    h.emission *= m.lit;  // a part that is switched off gives no light of its own
 }
 // A hit's record and its face's shape, no map read (`base` the record's colour, no emission): what a walk that steers by
 // what it meets reads at each leg (RT_LOOK_SHAPE), the one hit it shades being read whole at its end.
@@ -1337,7 +1405,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
         return h.emission * rt_hot_seen(h);
     }
-    if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
+    if (h.listed || h.gold || (g_more.z & kRtNoGlowLight) != 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
@@ -2181,7 +2249,7 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
         const uint at = g_at.x + item * kItemBytes;
         const uint class_ = g_items.Load(at + 44u) & 255u;
         const bool adds = (g_items.Load(at + 4u) & kItemAdds) != 0u;
-        if (!adds && class_ != kClassGlass && class_ != kClassTranslucent && !rt_shell_paints(at)) {
+        if ((!adds && class_ != kClassGlass && class_ != kClassTranslucent && !rt_shell_paints(at)) || rt_gem_solid(at)) {
             continue;
         }
         s.item[s.n] = item;
@@ -2530,6 +2598,37 @@ float3 rt_mirror_seen(float3 from, float3 dir, float cone, uint options, inout u
 }
 
 #endif
+
+// The light a polished stone or glass is shown in: the sun's key as a bright soft box (kStudioKey of its light), a fill brighter from
+// above (kStudioFill) and one crisp strip just over the horizon (kStudioStrip), all laid by the face's Fresnel share, so they grow toward
+// the rim. On a floor the fill and the strip would show as one white plate over the whole pane: it takes the soft box alone.
+static const float kStudioKey = 8.0f, kStudioKeySharp = 24.0f, kStudioFill = 0.7f, kStudioStrip = 2.0f;
+float3 rt_studio(float3 dir, float3 n, float fill = 1.0f) {
+    const float3 sun_way = rt_sun_about(n);
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
+    const float high = dot(dir, up);
+    const float floor_ = smoothstep(0.995f, 0.999f, dot(n, up));
+    return max(g_sun_light.rgb, 0.0f) * (kStudioKey * pow(saturate(dot(dir, sun_way)), kStudioKeySharp) +
+                                         (1.0f - floor_) * (kStudioFill * smoothstep(-0.4f, 0.9f, high) + kStudioStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f)) * fill);
+}
+// The studio a gold coat and a polished metal in glass are shown in: two soft boxes and a broad light above, brighter toward the sun, nothing
+// below, and an edge between them: by its light and dark shapes one knows the metal. `above`: 1 over the edge.
+static const float kCoatAbove = 1.6f, kCoatBox = 6.0f;
+float rt_soft_box(float along, float high, float4 box) {  // from, to along; from, to in height
+    return smoothstep(box.x - 0.08f, box.x + 0.08f, along) * (1.0f - smoothstep(box.y - 0.08f, box.y + 0.08f, along)) *
+           smoothstep(box.z - 0.08f, box.z + 0.08f, high) * (1.0f - smoothstep(box.w - 0.08f, box.w + 0.08f, high));
+}
+float3 rt_coat_studio(float3 dir, float3 n, out float above) {
+    const float3 sun_way = rt_sun_about(n);
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
+    const float high = dot(dir, up);
+    const float3 eye = normalize(-n + 1e-3f * up);  // the boxes stand to the sides of the eye, whichever way the sun is
+    const float3 side = normalize(cross(up, float3(0.0f, 0.0f, 1.0f)) + 1e-3f * eye);
+    const float along = dot(dir, side);
+    above = smoothstep(-0.05f, 0.1f, high);
+    return max(g_sun_light.rgb, 0.0f) * (kCoatAbove * above * (0.15f + 0.85f * smoothstep(0.0f, 0.9f, dot(dir, sun_way))) +
+                                         kCoatBox * (rt_soft_box(along, high, float4(0.3f, 0.75f, 0.3f, 0.7f)) + 0.5f * rt_soft_box(along, high, float4(-0.8f, -0.5f, 0.1f, 0.5f))));
+}
 
 // A clear body's index against the medium the light reaches it through: water's (kRtWaterIor) where the eye is under
 // water (g_more.z bit 12) or where the body is air (an index under kRtAirMost: an air bubble, only ever met in water),

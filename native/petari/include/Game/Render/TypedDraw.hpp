@@ -530,6 +530,11 @@ public:
         mNormalsScaled = true;
         mBlockKnown = false;
     }
+    // A volume that marks how far a thing reaches (NEBULA_BLOCK_REACH).
+    void setReach() {
+        mReach = true;
+        mBlockKnown = false;
+    }
     // The number the next draw takes among the object's draws (Frame::setPart); an empty draw (no vertices) keeps its number.
     void setPart(u32 part) {
         Frame::setPart(part);
@@ -613,6 +618,7 @@ private:
     u32 mBlock;
     bool mBlockKnown;
     bool mNormalsScaled;
+    bool mReach;
     const ModelData* mJointsOf;
     const f32 (*mJoints)[4];
     bool mEye;

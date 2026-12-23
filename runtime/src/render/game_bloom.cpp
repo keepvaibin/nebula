@@ -404,7 +404,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     // Additive when the untouched scene is already in place (single-sample normal via glow_ trade, or any simple bloom).
     const bool additive = !normal || given;
     // A traced frame's glow is light on light (game_bloom_shape.h light_glow): the composite reads the scene it writes over.
-    const float light = bloom::light_glow(in.traced, in.unclamped);
+    const float light = bloom::light_glow(in.traced, normal, in.unclamped);
     const bool added = additive && light == 0.0f;
     ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr, added);
     if (additive && bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
@@ -599,7 +599,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     }
     Constants c{};
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
-    c.params[1] = std::max(p.strength, 0.0f) * (light != 0.0f ? bloom::kGlare : 1.0f);
+    c.params[1] = std::max(p.strength, 0.0f) * bloom::glow_share(in.traced, normal);
     c.params[2] = normal ? 1.0f : 2.0f;
     c.params[3] = light != 0.0f ? 1.0f + light : in.unclamped ? 1.0f : 0.0f;
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});

@@ -20,6 +20,13 @@ static const uint kRtHitVertexColour = 8u, kRtHitEnvironment = 16u;
 static const uint kRtItemArea = 32u;
 static const uint kRtItemBeing = 1u << 30u;  // a being's glowing body (a character's, or skinned): lit, its glow over that
 static const uint kRtItemHot = 1u << 31u;    // a hot body by its name (lava, a sun): shows its colour whatever light reaches it
+// Item word 1 bits 17-24 (rt_glue.cpp kRtItemDarkShift): how much of the part the game holds switched off (the Comet
+// Observatory's, until its light is back), of 255. rt_item_lit: the share of itself it shows.
+static const uint kItemDarkShift = 17u;
+static const float kItemOffShade = 0.06f;
+float rt_item_lit(uint item_flags) {
+    return 1.0f - float(item_flags >> kItemDarkShift & 255u) / 255.0f;
+}
 // Item word 14 bits 0-23: the record's emission, a channel's square root over this (rt_record.h kRtEmissionMost).
 static const float kRtEmissionMost = 16.0f;
 static const float kRtFlat = 1.0e6f;  // the bend of a face that does not bend (PbrLook::wrap)
@@ -50,7 +57,9 @@ struct RtMaterial {
     float grey;           // rt_face's
     uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
     float cavity;         // how much of its mask map's cavity counts
+    bool gold;            // a coin's metal, with a light of its own: rt_coin_look
     float4 kind_hue;      // a grey metal's kind (silver, iron, chrome): its hue, w 1; its art gives its brightness alone
+    float lit;            // rt_item_lit
 };
 
 // A grey metal's hue by its kind (item word 15 bits 12-19 on a metal: hit_record.rs METAL_KINDS' place + 1), the kind's
@@ -90,6 +99,41 @@ bool rt_gold(float3 f0) {
 float3 rt_gold_glow(float3 nits, float3 f0) {
     return nits / kRtGoldShareNits * f0;
 }
+// A violet one is a purple coin.
+bool rt_coin_metal(float3 f0) {
+    return rt_gold(f0) || f0.b > 3.0f * f0.g;
+}
+// Such a thing is shown in one studio wherever it lies, as the polished stones are (rt_shade.hlsli rt_studio): a wide lamp over it
+// and to the eye's side, and brown shade under it. In a room of even bright sand a coin mirrored the same light from every side: its
+// rim, its face and its slot were one flat tone. The game paints those three tones on the corners of its coins (`vertex`, encoded):
+// the bevel white, the face half as light, the slot near black, and what the metal mirrors keeps them.
+// The lamp as each mirrors it, as the game paints it: lemon in gold, pink in violet.
+float3 rt_coin_lit(float3 f0) {
+    return rt_gold(f0) ? float3(1.0f, 1.28f, 1.0f) : float3(1.2f, 2.6f, 1.0f);
+}
+struct RtCoinLook {
+    float3 takes;  // its reflectance
+    float3 gives;  // times its own light
+};
+bool rt_coin_plain(RtMaterial m) {
+    return pbr_texture_index(m.maps.x) == kPbrNoTexture && m.art.vertex_on_map > 0.0f;
+}
+RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
+    const float l2 = dot(g_up.xyz, g_up.xyz);
+    const float3 up = l2 > 0.25f ? g_up.xyz * rsqrt(l2) : float3(0.0f, 1.0f, 0.0f);
+    const float turned = dot(n, normalize(up + 0.75f * view));
+    const float painted = rt_coin_plain(m) ? saturate(max(vertex.r, max(vertex.g, vertex.b))) : 1.0f;
+    const float corner = pow(painted, 1.6f);
+    const bool violet = !rt_gold(m.s.f0);
+    const float even = violet ? 0.4f : 0.15f;  // of its light, from every side: violet mirrors little of what lies about it
+    const float shine = smoothstep(0.3f, 0.78f, turned) * corner;
+    const float tone = corner * lerp(0.4f, 1.0f, smoothstep(-0.35f, 0.35f, turned));
+    const float3 hue = m.s.f0 / max(max(m.s.f0.r, max(m.s.f0.g, m.s.f0.b)), 0.01f);
+    RtCoinLook o;
+    o.takes = m.s.f0 * tone * lerp(hue, float3(1.0f, 1.0f, 1.0f), tone);  // the darker the browner
+    o.gives = (even * corner + (violet ? 1.5f : 2.9f) * shine) * lerp(float3(1.0f, 1.0f, 1.0f), rt_coin_lit(m.s.f0), shine);
+    return o;
+}
 
 // A record's own light in the scene's units: the cook writes it as a share of white, kGlowWhite for the whole (glow_face.rs), so a lamp
 // is one brightness in the dark of space and on a beach. By the stage's cd/m2 a sign shone twenty times white in space, and an item
@@ -104,6 +148,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     RtMaterial m;
     const uint named = g_items.Load(at + 72u);
     const uint class_ = w2.w & 255u;
+    m.lit = rt_item_lit(w0.y);
     if ((named & kRtRecordFlag) != 0u) {
 #if defined(NEBULA_RT_WIDE)
         const uint row = (named & ~kRtRecordFlag) * 4u;  // pbr_load_record, read wide
@@ -124,7 +169,8 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
             m.light = m.art;
         }
         // What its face shows of its own light (glow_face.rs), a share of the stage's white; a gold's own glow in its own colour.
-        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);
+        m.gold = pbr_own_metal(r) && rt_coin_metal(m.s.f0) && m.s.emission.r > 0.0f;
+        m.s.emission = pbr_own_metal(r) && rt_coin_metal(m.s.f0) ? rt_gold_glow(max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)).xxx, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);
         // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance over the stage's white (word 14:
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
@@ -192,6 +238,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.maps = uint4(map, kPbrNoTexture, kPbrNoTexture, map);
         m.detail = 1.0f;
         m.art_f0 = true;
+        m.gold = false;
         m.kind_hue = rt_grey_metal_hue(class_ == kClassMetal ? ior_bits : 0u);
         m.wet = false;
         m.grey = kVertexGrey;
@@ -201,17 +248,28 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     return m;
 }
 
+// Worn stone: a wet record whose mask is its colour's own map, the one that bends the game's painted sheen (pbr_pack.rs). It has
+// a coat of this index over all of it, 0.025 of the light straight on (rt_shade.hlsli rt_worn_normal), and the ground's index is
+// the one it has under that coat.
+static const float kWornIor = 1.376f, kWornGround = 1.1f;
+bool rt_is_worn(RtMaterial m) {
+    return m.wet && pbr_texture_index(m.maps.y) != kPbrNoTexture && pbr_texture_index(m.maps.y) == pbr_texture_index(m.maps.x);
+}
+
 // The surface at one point of it: `colour` its art there (linear), with the roughness and the metalness its maps and its decals
 // left it. A hit and a pixel keep no tangent: a brushed lobe by its mean. Where the mask map's green is wetness the film of
 // water is in the roughness already (rt_paint), so it is no coat as well.
 PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, float3 emission) {
     PbrSurface s = m.s;
     s.albedo = pbr_within(colour, kShadeBaseMost);
-    s.f0 = rt_metal_f0(m, m.art_f0 ? colour : s.f0);
+    s.f0 = rt_metal_f0(m, m.art_f0 ? colour : m.gold ? colour : s.f0);  // (a coin's colour is what it takes: rt_coin_look)
     s.roughness = rough;
     s.metalness = metal;
     s.anisotropy = 0.0f;
-    s.coat = m.wet ? 0.0f : s.coat;
+    const bool worn = rt_is_worn(m);
+    s.coat = worn ? 1.0f : m.wet ? 0.0f : s.coat;
+    s.coat_ior = worn ? kWornIor : s.coat_ior;
+    s.ior = worn ? kWornGround : s.ior;
     s.emission = emission;
     // Ice the game draws as solid is one body whatever its row's stuff is called: its paint holds the light it gives back
     // (rt_ice.hlsli), under one clear skin. By two stuffs a slide and the ice at its top met at a line of another blue.
@@ -222,6 +280,20 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
         s.coat = 0.0f;
         s.sheen = float3(0.0f, 0.0f, 0.0f);
         s.film_nm = 0.0f;
+    }
+    // A part that is switched off is dark and matte, as the game draws it: kItemOffShade of its brightness, no colour, no
+    // mirror, no coat, and nothing through it.
+    if (m.lit < 1.0f) {
+        const float shade = dot(s.albedo, float3(0.2126f, 0.7152f, 0.0722f)) * kItemOffShade;
+        s.albedo = lerp(float3(shade, shade, shade), s.albedo, m.lit);
+        s.metalness *= m.lit;
+        s.f0 *= m.lit;
+        s.through *= m.lit;
+        s.sheen *= m.lit;
+        s.coat *= m.lit;
+        s.ior = 1.0f + (s.ior - 1.0f) * m.lit;  // at 1 it mirrors nothing (surface_closure.hlsli)
+        s.film_nm = m.lit > 0.0f ? s.film_nm : 0.0f;
+        s.transport = m.lit > 0.0f ? s.transport : kPbrOpaque;
     }
     return s;
 }

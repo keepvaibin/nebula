@@ -28,7 +28,8 @@ struct MaterialConstants {
     float4 key_way;       // the way to the scene's key light in the world, w: how much of it reaches the emitter
     float4 key_light;     // the key light in linear light
     float4 ambient;       // the light from all about in linear light; w: what the soft fade takes: 1 the alpha, 2 the
-                          // colour, 3 both, 0 no fade
+                          // colour, 3 both, 0 no fade; and 4 where the sprite is a spray's mist, 8 a thin
+                          // veil (rt_particles.h kRtWhiteMist)
 };
 
 #define NATIVE_PARTICLE 1
@@ -81,6 +82,25 @@ float particle_soft(float4 pos, float length) {
     return lerp(1.0, shown * shown * (3.0 - 2.0 * shown), meets);
 }
 
+// A spray's picture is of dots, for drops too fine to see one by one: its sprite is a soft round puff as dense as the dots are
+// (the picture's small copy, read by hand: the game's sampler holds this picture to its first level), a part PARTICLE_DROPS of them
+// still drawn over it.
+#define PARTICLE_DROPS 0.2
+#define PARTICLE_VEIL 0.6  // the share of its cover the steam about a clear jet keeps, the water seen through it
+float4 particle_mist(float4 dots, float2 uv, float2 corner_uv) {
+    uint w, h;
+    TEX(0).GetDimensions(w, h);
+    const uint level = 3u;
+    const int2 last = int2(max(uint2(w, h) >> level, 1u)) - 1;
+    const float2 at = saturate(uv) * float2(last + 1) - 0.5;
+    const int2 low = int2(floor(at)), a = clamp(low, 0, last), b = clamp(low + 1, 0, last);
+    const float2 f = at - float2(low);
+    const float4 puff = lerp(lerp(TEX(0).Load(int3(a, level)), TEX(0).Load(int3(b.x, a.y, level)), f.x),
+                             lerp(TEX(0).Load(int3(a.x, b.y, level)), TEX(0).Load(int3(b, level)), f.x), f.y);
+    const float4 mist = lerp(puff, dots, PARTICLE_DROPS);
+    return float4(mist.rgb, mist.a * (1.0 - smoothstep(0.5, 1.0, length(2.0 * corner_uv - 1.0))));
+}
+
 float4 material_color(NativeVaryings i) {
     const uint flags = uint(material.params.z);
     float2 uv = i.uv[0].xy;
@@ -98,6 +118,11 @@ float4 material_color(NativeVaryings i) {
     if ((flags & 16u) != 0u) {
         t = lerp(TEX(4).Sample(SAMP(4), uv), t, saturate(view_scale.y));
     }
+    const uint soft = uint(material.ambient.w);
+    if ((view_flags & 8u) != 0u && (soft & 4u) != 0u && (flags & 8u) == 0u) {
+        t = particle_mist(t, uv, i.uv[1].xy);
+    }
+    const float veil = (view_flags & 8u) != 0u && (soft & 8u) != 0u ? PARTICLE_VEIL : 1.0;
     const float3 prm = i.color.rgb;
     const float3 env = i.color1.rgb;
     float3 c;
@@ -134,11 +159,11 @@ float4 material_color(NativeVaryings i) {
         }
     }
     c = native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color);
-    const uint soft = uint(material.ambient.w);
-    if ((view_flags & 8u) != 0u && soft != 0u) {
+    if ((view_flags & 8u) != 0u && (soft & 3u) != 0u) {
         const float shown = particle_soft(i.pos, i.uv[2].w);
         a *= (soft & 1u) != 0u ? shown : 1.0;
         c *= (soft & 2u) != 0u ? shown : 1.0;
     }
+    a *= veil;
     return float4(c, a);
 }

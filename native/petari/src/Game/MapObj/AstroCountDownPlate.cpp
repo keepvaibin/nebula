@@ -5,6 +5,7 @@
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/EffectUtil.hpp"
 #include "Game/Util/EventUtil.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
 #include "Game/Util/ModelUtil.hpp"
@@ -54,6 +55,23 @@ void AstroCountDownPlate::init(const TableIter& rIter) {
     initNerve(GET_NERVE(AstroCountDownPlate, AstroCountDownPlateNrvDead));
     selectNrvWait();
     makeActorAppeared();
+    GameLightSignal::registerPart(this, &AstroCountDownPlate::calcDark);
+}
+
+// How much of the plate is off: all of it while dead, then what is left of its revival clip.
+f32 AstroCountDownPlate::calcDark(const LiveActor* pActor) {
+    const AstroCountDownPlate* pPlate = static_cast< const AstroCountDownPlate* >(pActor);
+
+    if (pPlate->isNerve(GET_NERVE(AstroCountDownPlate, AstroCountDownPlateNrvDead))) {
+        return 1.0f;
+    }
+
+    if (pPlate->isNerve(GET_NERVE(AstroCountDownPlate, AstroCountDownPlateNrvRevival))) {
+        const f32 done = MR::getBrkFrame(pPlate) / MR::getBrkFrameMax(pPlate);
+        return done < 1.0f ? 1.0f - done : 0.0f;
+    }
+
+    return 0.0f;
 }
 
 void AstroCountDownPlate::exeWait() {

@@ -133,7 +133,7 @@ jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.85 0.55	150
 phantomcandlestand	0.82 0.90 1.0	50
 teresamansioncandlestand	1.0 0.85 0.55	150
-gravitylighta	own	500
+gravitylighta	own	0
 spotmarklight	own	300
 torpedolight	1.0 0.90 0.70	600
 # The light cones (m17): a spot of the cone's own half-angle, measured from its mesh as the runtime's cone test reads
@@ -154,7 +154,9 @@ mariofireball	1.0 0.82 0.50	125
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	800
 jumpbeamerbody/ray_v	1.0 0.90 0.77	800
-icelavaislandlavamovablestepa/lava_v	1.0 0.40 0.10	-300
+# Freezeflame's lava plates (row 1020): each a light a metre of the lines through its face (rt_lay_strand), as an area light its glow
+# met too few rays to be seen on the ice and on Mario beside it.
+icelavaislandlavamovablestepa/lava_v	1.0 0.40 0.10	20
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
 # Mario over it and the water around it; 1200, as the water between takes much of it on its way.
@@ -376,7 +378,7 @@ astrodomeentranceobservatory/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentrancekitchen/starlightmat_v	1.0 0.90 0.60	600
 astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	0
 astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	0
-astromapboard/screen_v	own	60
+astromapboard/screen_v	own	0
 # Self-lit parts the art shows lit, and the Starshroom's cockpit meters.
 heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
 heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0

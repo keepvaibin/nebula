@@ -115,10 +115,13 @@ void a_facet_leans_by_its_picture() {
         for (int k = 0; k <= 10; ++k) {
             const float level = 0.1f * float(k);
             const float3 a = ice_facet(n, u, v, level, 1.0f), next = ice_facet(n, u, v, level + 0.05f, 1.0f);
-            expect(dot(a, n) > 0.96f && dot(a, n) < 0.995f, "a facet leans 6 to 16 degrees: a slab stays a slab");
-            expect(dot(a, next) < 0.99f, "two facets of near lights mirror two ways");
+            expect(dot(a, n) > 0.996f && dot(a, n) < 0.9995f, "a facet leans 2 to 5 degrees: a slab stays a slab, and what is seen in it whole");
+            expect(dot(a, next) < 0.9995f, "two facets of near lights mirror two ways");
             expect(near(dot(ice_facet(n, u, v, level, 0.0f), n), 1.0f, 1e-5f), "too far off to be told apart, the face is even");
         }
+        // Halfway between two facets the face leans no further than either.
+        const float3 between = ice_leaned(n, ice_lean(u, v, 0.2f) * 0.5f + ice_lean(u, v, 0.7f) * 0.5f, 1.0f);
+        expect(dot(between, n) >= dot(ice_facet(n, u, v, 0.2f, 1.0f), n) - 1e-4f, "an edge between two facets lies between their leans");
         // A coordinate that gives no way over the face (a mesh with none) leaves it as it is.
         const float3 none(0.0f, 0.0f, 0.0f);
         expect(near(dot(ice_facet(n, none, none, 1.0f, 1.0f), n), 1.0f, 1e-5f), "no coordinate, no lean");
@@ -158,13 +161,27 @@ void its_light_is_the_games_and_never_more_than_came() {
         }
         expect(near(ice_glow(own, 0.0f, 0.0f).z, 0.0f, 1e-6f), "between its facets it is clear");
     }
+    float3 last = ice_dye(0.0f);
+    expect(near(last.x, 1.0f, 1e-6f) && near(last.z, 1.0f, 1e-6f), "at its skin it takes nothing");
+    for (int i = 1; i <= 20; ++i) {
+        const float3 dye = ice_dye(25.0f * float(i));
+        expect(dye.x < last.x && dye.z < last.z && dye.x < dye.y && dye.y < dye.z, "the deeper the look goes in it, the bluer and dimmer what comes back");
+        last = dye;
+    }
+    expect(ice_lit(1.0f) == 1.0f && ice_lit(ice_lit_kept(0.0f)) == 0.0f && ice_lit_kept(0.0f) > 0.0f && near(ice_lit(ice_lit_kept(kIceLitAt)), 0.632f, 1e-3f), "its light stands before what is deep in it, not before what is at its skin");
     expect(ice_glow(island, 0.3f, 0.0f).x < 0.5f * ice_glow(lake, 0.3f, 0.0f).x, "an island is a deeper blue than the lake");
-    expect(near(ice_opened(75.0f / 255.0f), ice_frost(slide, 0.0f).x, 1e-5f) && ice_frost(slide, 1.0f).x > 0.8f && ice_frost(slide, 1.0f).z < 0.97f, "the slide goes from its own teal to white");
+    expect(ice_frost(slide, 0.0f).x > 0.12f && ice_frost(slide, 1.0f).x > 0.4f && ice_frost(slide, 1.0f).x < 0.8f * ice_frost(slide, 1.0f).y, "the slide is pale in its own teal, in its scratches too");
+    expect(ice_frost(slide, 1.0f).y < 0.85f && ice_frost(slide, 1.0f).y > 2.0f * ice_frost(slide, 0.0f).y, "and no white slab: its streaks show");
+    const float mirrored = 0.018f + (ice_frost(slide, 1.0f).y - 0.018f) * kIceFrostMirror, white = ice_frost(slide, 1.0f).y * (1.0f - kIceFrostMirror);
+    expect(mirrored > 0.15f && mirrored < 0.35f && white > 2.0f * mirrored, "it mirrors a slab's share of what stands over it, and is frosted for the rest");
     for (int i = 0; i <= 20; ++i) {
         const float a = float(i) / 20.0f, r = ice_skin_rough(a), turned = ice_crack(a);
         expect(r >= 0.03f && r <= 0.10f, "its skin is clear ice's");
         expect(turned >= 0.0f && turned + kIceMirrorShown <= 0.46f, "a crack turns back a half at the most");
     }
+    // Its sheets, cracks of air: clear to a look straight at them, a mirror past ice's angle of whole reflection (49.8 degrees).
+    expect(near(ice_sheet_share(1.0f), kIceSheetFrost, 1e-6f) && ice_sheet_share(0.6f) == 1.0f && ice_sheet_share(0.0f) == 1.0f, "a crack is clear or a mirror by the look's angle");
+    expect(ice_sheet_share(0.72f) < 0.35f && ice_sheet_share(0.66f) > ice_sheet_share(0.72f), "and turns from the one to the other near that angle");
     expect(ice_taken(0.0f) == 1.0f && ice_taken(kIceOpenReach) == 0.0f && ice_taken(60.0f) > 0.6f && ice_taken(150.0f) < 0.3f, "what stands on it is dark about its foot alone");
     expect(ice_through_open(1.0f) == 1.0f && ice_through_open(0.5f) < 0.75f, "and the look through it with it");
     expect(ice_bend(0xFFFFu | kIceClear << 16u | 31u << 20u, 1.0f) == 2.0f && ice_bend(0xFFFFu, 1.0f) == 0.0f, "how far a level moves the read is the row's");

@@ -735,6 +735,8 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
 // itself (an arm over the chest). Within that reach only the faces a ray leaves the body by (back faces: it started
 // inside the traced body) are passed over, and the faces it meets from outside nearer than kCharacterSkinFront: a
 // 12-unit hole passed through a whole arm (thinner than that), and a backlit arm shaded nothing of itself.
+// The faces a look passes (rt_transmit.hlsl: a look through glass sees what the raster draws there); none for every other ray.
+static uint g_ray_cull = RAY_FLAG_NONE;
 static uint g_ray_own_slot = 0xFFFFFFFFu;
 static float g_ray_own_reach = 0.0f;
 static const float kCharacterSkin = 12.0f, kCharacterSkinFront = 3.0f;
@@ -753,7 +755,7 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
     const uint own_id = own & ~kOwnWhole;
     const uint flags = (own_whole ? RAY_FLAG_FORCE_NON_OPAQUE
                         : (mask & kMaskCutout) != 0u || own != 0xFFFFFFFFu ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE) |
-                       (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | cull;
+                       (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | cull | g_ray_cull;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(g_scene, flags, mask, ray);
     while (query.Proceed()) {
@@ -808,29 +810,21 @@ float occluder_at(float3 origin, float3 direction, float reach, uint mask, bool 
     return occluder_at_but(origin, direction, reach, mask, any, 0xFFFFFFFFu, met);
 }
 
-// Water's clear way: green's 1/e way in units, the stage's (rt_stages.tsv water clear, g_look.w; default 1770:
-// pure water's 0.0565 per metre at 550 nm with a unit a centimetre, Mario 160 units tall) times kWaterClarity.
-// The owner's water is clearer than pure water at that scale (12-08: "more clear than blue", twice): at the
-// stage's way alone, and at 2.5 times it, Beach Bowl's shallows read a green veil over their sand. At 3.5 the eye under
-// Beach Bowl's water saw its sand green-teal a dozen metres off (red's way 1.8 of its 1/e, green's 0.3), the clam's pink
-// lip maroon, the open water a pale veil (RTAAA-029); at 7 the sand keeps its colour under a cool cast.
+// Water's clear way, green's 1/e way in units. Seen from the air, one for all water: 60 metres (a unit a centimetre), so two metres of it have next to
+// no colour, fifteen are blue-cyan and thirty deep blue and dark: how deep a ground lies is seen by it. By a way twice and four times as long a pool's
+// absorption did nothing, and the only tint left was the water's own light: a pale blue sheet with no depth (the owner, 12-23).
+static const float kWaterClear = 6000.0f;
+// With the eye under water the stage's own (rt_stages.tsv water clear, g_look.w; default 1770) times kWaterClarity: how far a swimmer sees.
 static const float kWaterClarity = 7.0f;
 float rt_water_clear() {
-    return (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
+    return (g_more.z & 4096u) == 0u ? kWaterClear : (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
-// Water's absorption against green's: pure water's red and green (Pope and Fry 1997: 0.340, 0.0565 per metre at 650 and
-// 550 nm) and a coastal or reef sea's blue as much as its green (pure water's 0.0092 at 450 nm and the dissolved matter
-// of Jerlov's coastal types, which takes blue first), so a long way reads cyan to teal, as the game's seas are, and never
-// bluer than them (the owner's rule: clearer, never bluer). By pure water's blue a few metres of it turned a white bed
-// royal blue and the open sea navy; at 0.035 Sea Slide's wave still went from the game's cyan to a deep navy and
-// Loopdeeloop's green sea blue (RTQA-016). With blue as green's a white bed under water read green (Beach Bowl's sand
-// from under its water, RTAAA-029); a tropical reef's blue, 0.038, keeps it sand under a turquoise cast, at twice the
-// clear way (kWaterClarity 7) a half of the old 0.035's shift toward blue. The way is in units of the stage's water
-// clear, green's 1/e way.
+// Water's absorption against green's: red's 1/e way 22 metres, green's 60, blue's 150 (kWaterClear), so its colour comes of the way through it alone: none
+// where it is thin, blue-cyan where it is deeper, and ever darker.
 // That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_absorb).
 float3 rt_water_ratio() {
-    return g_water_absorb.y > 0.0f ? g_water_absorb.xyz : float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
+    return g_water_absorb.y > 0.0f ? g_water_absorb.xyz : float3(0.154f, 0.0565f, 0.0226f) / 0.0565f;
 }
 // Water's colour: what its way absorbs, at the share of its hue its kind keeps (g_water_absorb.w). Whole (1): the way's own
 // absorption, red taken first, so a white bed under a few metres of clear water reads cyan and deeper water blue (at
@@ -860,8 +854,10 @@ static const float kWaterLongestWay = 1500.0f;
 // cyan (red all but gone, green and blue by half) instead of fading to navy. From above it is not held: a sea over the
 // void reads deep by that way.
 static const float kWaterLongestLook = 20000.0f;
+// A swimmer's eye is used to the light under water: of the red a beam loses on its way down he sees this share gone.
+static const float kUnderUsed = 0.3f;
 float3 rt_water_absorb(float way) {
-    return rt_water_taken(min(way, kWaterLongestWay));
+    return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
@@ -882,20 +878,10 @@ float rt_water_cover(float way) {
     const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
     return 1.0f - dot(whole, float3(0.2126f, 0.7152f, 0.0722f));
 }
-// The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
-// single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
-// game's own water colour (OceanRing's cWaterColor, 0x76D7FF) in linear light at its whole hue, at luminance
-// 0.24. Clear sea water sends back a few percent of the light that enters it (its reflectance under the surface, 0.02
-// to 0.05 in the open ocean, more over a pale bed: a lagoon's sand and lime); at 0.3 deep water read as pale paint over
-// its bed, hiding what lies under it (Beach Bowl's sunken arch, its shells and weed) and the sky its surface mirrors; at
-// 0.12 it read dim and grey beside the sky its surface mirrors, the sum a cobalt where the game's water is turquoise;
-// at 0.16 Beach Bowl's open water read 0.24 in linear luminance with its mirrored sky where the game shows 0.35. Its hue
-// turquoise, near the game's open water as it shows it (Beach Bowl's: 0.02 : 0.83 : 1 in linear light; red kept a little
-// over it): by the art's sky-blue 0x76D7FF the deep water read a royal blue beside the game's.
-// That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_body: a lagoon's lighter and
-// bluer, a fresh stream's dark and near grey).
+// The light a body of water sends back of its own where it is deep: a deep blue-cyan, a tenth or two of what enters it. By a half of it every sea lay under an
+// even pale veil, its ground gone (the owner, 12-23). Each stage's water kind gives its own (water_plan.h kWaterOptics, g_water_body).
 float3 rt_water_body() {
-    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0300f, 0.2960f, 0.3560f);
+    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.010f, 0.130f, 0.210f);
 }
 // The share of the sun's light on a face square to it that enters level water: its height over it (mu) times what the
 // surface lets through there (Fresnel, F0 0.02). By the stage's up, not the surface's own normal: by that a ball of water
@@ -932,6 +918,28 @@ bool rt_eye_under() {
 float3 rt_under_scattered(float way, float3 v) {
     return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }
+// How far a swimmer sees: near things stay clear, and past a quarter of the stage's clear way (kUnderSight; Beach Bowl's: seventy metres, Bonefin's
+// ball twice that) they go over into the water's own light, as in the clearest sea. By the clear way alone Beach Bowl's sky, its clouds and rocks a
+// hundred metres off stood sharp behind a swimmer, as behind glass. Of the way's power kUnderSightBend, so what is a few metres off loses nothing.
+static const float kUnderSight = 0.25f, kUnderSightBend = 1.6f;
+float rt_under_sight(float way) {
+    return exp(-pow(max(way, 0.0f) / (kUnderSight * rt_water_clear()), kUnderSightBend));
+}
+// The light far water sends a swimmer along `look`: the water's own colour a little toward blue, never navy, under the stage's light (`v` the sun's
+// share). What comes down through the water falls off with depth by kUnderDown of what a look loses on its way, so a look up ends in lighter water
+// and a look down in darker: the sum of its light along the look, 1 / (1 - kUnderDown x the look's rise) of a level one's.
+static const float3 kUnderFar = float3(2.4f, 4.0f, 3.4f);
+static const float kUnderDown = 0.65f;
+float3 rt_under_far(float3 v, float3 look) {
+    const float rise = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(look, normalize(g_up.xyz)) : 0.0f;
+    return rt_water_body() * kUnderFar * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water()) / (1.0f - kUnderDown * rise);
+}
+// The share of rt_under_far that the water sends over a way through which `sight` of a picture comes: the sum of its light as far as that way
+// goes. By 1 - sight a look up to a near surface took more than twice the light the water on the way sends, and the surface lay under a pale wall.
+float rt_under_sent(float sight, float3 look) {
+    const float rise = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(look, normalize(g_up.xyz)) : 0.0f;
+    return 1.0f - pow(max(sight, 0.0f), 1.0f - kUnderDown * rise);
+}
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);
 }
@@ -949,6 +957,11 @@ float rt_hg4pi(float cosine, float g) {
 float rt_clear_ior(uint at) {
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
     return ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : 1.5f;
+}
+// A gem the game draws solid (core::rt_gem: glass, its tint whole): every ray meets it as a solid, and
+// none that walks the blended draws meets it again.
+bool rt_gem_solid(uint at) {
+    return (g_items.Load(at + 44u) & 255u) == kClassGlass && (g_items.Load(at + 60u) & 255u) == 255u && rt_clear_ior(at) >= 1.7f;
 }
 // Falling water (hit_record.rs CLEAR_FALL): a clear sheet at water's own index and roughness, 1.33 and 0.03 (item
 // word 15's index bits 33, word 11's roughness byte 8, as code-drawn water's); a bubble's film is 0.02.
@@ -1007,6 +1020,33 @@ static const uint kRtSeaPattern = 1u, kRtSeaSphere = 2u, kRtSeaVertexAlpha = 1u,
 float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
+}
+// A deep stone (core::kRtGemDeep: glass of a crystal's index, dyed whole, of little body: the rolling rock's ruby) is cut finer than its
+// mesh: each triangle in kDeepCuts^2 small faces, each leaned its own way by kDeepLean. Laid by the triangle's own edges, they turn with
+// the stone. `n` toward the eye, `p` the pixel's place in the eye's space; w the small face's own number, 0 to 1.
+static const float kDeepCuts = 3.0f, kDeepLean = 0.45f, kDeepBodyMost = 0.3f;
+bool rt_deep_stone(uint at) {
+    return (g_items.Load(at + 60u) & 255u) >= 240u && rt_optics(at).body < kDeepBodyMost;
+}
+float4 rt_deep_cut(uint item, uint triangle_, float3 p, float3 n) {
+    const uint at = g_at.x + item * kItemBytes;
+    float3 place[3];
+    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+        return float4(n, 0.5f);
+    }
+    const uint3 cell = uint3(saturate(triangle_weights(place, p)) * (kDeepCuts - 1e-3f));
+    const uint pick = rt_hash(triangle_ * 64u + cell.x * 16u + cell.y * 4u + cell.z);
+    const float2 lean = float2(float(pick & 0xFFFFu), float(pick >> 16u)) / 32767.5f - 1.0f;
+    const float3 along = normalize(place[1] - place[0] + 1e-6f);
+    const float3 cut = normalize(n + kDeepLean * (lean.x * along + lean.y * cross(n, along))), look = normalize(p);
+    // None turns its back to the eye.
+    return float4(normalize(cut - look * max(dot(cut, look) + 0.15f, 0.0f)), float(rt_hash(pick) & 0xFFFFu) / 65535.0f);
+}
+// How much of its hue a clear cut stone shows: its tint keep over the clear law's whole one (rt_records.h kRtGemClear, kRtGemShown). A dyed
+// stone's is over it (the ruby, a Star Bit): it stands as it is.
+static const float kGemKeep = 0.65f;
+float rt_gem_shown(uint at) {
+    return min(float(g_items.Load(at + 60u) & 255u) / 255.0f / kGemKeep, 1.0f);
 }
 // The art a clear thing's body shows (rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
 // tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
@@ -1073,6 +1113,9 @@ static const float kCausticMost = 4.0f;
 // lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
 static const float kCausticDrawn = 1.2f;
 static const float kCausticShown = 0.75f;
+// Below this the lines are drawn as here. By the whole depth the sun's own width and the waves' crossing leave a bed forty metres down no line at all,
+// and Beach Bowl's and Bonefin's sand lay in an even light.
+static const float kCausticDeep = 1000.0f;
 // Set where the sun's visibility goes on into a filter (rt_sun.hlsl): the waves' lines left out of it. They run, and what holds a share of
 // the light between 0 and 1 and averages it over its history made an even grey of them, dimmer than the sun they gather. Who
 // shades the pixel lays them on after, whole (rt_apply.hlsl sun_lines).
@@ -1120,7 +1163,7 @@ float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, flo
     if (!(dot(n_eye, n_eye) > 1e-18f)) {
         return 1.0f;
     }
-    const float deep = depth;
+    const float deep = min(depth, kCausticDeep);
     g_sea_smooth = true;
     const float3 h = sea_curvature(sea_water(triangle_, g_items.Load(at + 60u), deep), rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)),
                                    max(2.0f * g_sun.w * deep, kCausticDrawn * drawn), deep);
@@ -1169,6 +1212,9 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         const uint at = g_at.x + item * kItemBytes;
         if ((g_items.Load(at + 4u) & kItemAdds) != 0u || (g_items.Load(at + 56u) >> 25u & 1u) != 0u) {
             continue;  // light added, or a body that is a lamp of the list (word 14: a glowing ring, a halo): light throws no shadow
+        }
+        if (rt_gem_solid(at)) {
+            continue;
         }
         const uint class_ = g_items.Load(at + 44u) & 255u;
         float3 passes = float3(1.0f, 1.0f, 1.0f);

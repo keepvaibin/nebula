@@ -288,13 +288,16 @@ fn radiance(art: &Art, shape: usize, at: &At) -> V3 {
     [r, g, b].map(|v| srgb_to_linear(v.clamp(0.0, 1.0)) * a)
 }
 
-/// The clips of the disc: which colours move.
+/// The clips of the disc: which colours, maps and pictures move, as the cook gathers them.
 pub(super) fn written(disc: &Path) -> Result<Written> {
     let mut out = Written::default();
     walk(disc, &mut |name, bytes| {
         // C-13: the file's kind, by its ending.
-        if name.to_ascii_lowercase().ends_with(".brk") {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".brk") {
             out.add(name, &super::clip::read(&bytes).with_context(|| name.to_string())?);
+        } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
+            out.add_moves(name, &super::clip::read(&bytes).with_context(|| name.to_string())?);
         }
         Ok(())
     })?;

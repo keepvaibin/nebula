@@ -121,6 +121,15 @@ enum class RtFadeDraw : std::uint32_t { Blended, Solid, Early };
     }
     return before_point ? RtFadeDraw::Solid : RtFadeDraw::Early;
 }
+// A solid the game draws after the tracer's point for its kind alone: the kinds that may read a copy of the frame are drawn once it is
+// taken (NEBULA_CATEGORY_INDIRECT_*: a power-up in its crystal box, the gold ring of a glass ball, Rosalina). One that reads no copy (the
+// caller asks its colour map) is a solid as any other and is drawn Early. Left at its place it was in no depth the
+// tracer reads: the crystal's traced colour lay over Matter Splatter's Spring Mushroom, of which only the shadow was seen.
+[[nodiscard]] constexpr bool rt_solid_ahead(std::uint32_t state, std::uint32_t category, bool before_point, bool reached) noexcept {
+    constexpr std::uint32_t kStands = 1u << 10u | 1u << 14u | static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE);
+    return !before_point && reached && (state & 0x3FFu) == 0u && (state & kStands) == kStands &&
+           category >= NEBULA_CATEGORY_INDIRECT_MAP_OBJ && category <= NEBULA_CATEGORY_INDIRECT_PLANET;
+}
 // The first pass after the tracer's point (`tracer_at`, the first NEBULA_PASS_OPAQUE_END) that is no more the scene the tracer shows: the
 // scene's end, another scene's beginning, the frame shown, or its depth cleared for what is drawn over it.
 [[nodiscard]] inline std::uint32_t rt_scene_reach(std::span<const NebulaFramePass> passes, std::uint32_t tracer_at) noexcept {
