@@ -628,14 +628,16 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         .map(|(shape, at)| {
             let (held, open) = art.shown_with(*shape, at, false, made.and_then(|m| m.swap));
             let held = first(held);
-            if lit { (art_split::hue_kept(held, open), open.map(|v| v.max(0.0))) } else { (held, held) }
+            // Only light takes a surface past white with its hue to keep. A program with no light in it clips the paint
+            // itself, a channel at a time, and that is the paint's colour (an orange of twice itself is yellow).
+            if lit && art.split.lit { (art_split::hue_kept(held, open), open.map(|v| v.max(0.0))) } else { (held, held) }
         })
         .collect();
     let target: Vec<V3> = both.iter().map(|b| b.0.map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)) * level.exp2())).collect();
     let shown: Vec<V3> = target.iter().map(|t| t.map(encoded)).collect();
     // The same before the screen's limit: where the stages only multiply, a gain past 1 says it exactly, and the record's
     // own limit (ArtColour::at) does what the console's did. Found beside the limited one; the nearer is taken.
-    let past = lit && both.iter().any(|b| b.1.iter().any(|&v| v > 1.0));
+    let past = lit && art.split.lit && both.iter().any(|b| b.1.iter().any(|&v| v > 1.0));
     let by = encoded(level.exp2());
     let opened: Vec<V3> = both.iter().zip(&shown).map(|(b, s)| if b.1.iter().any(|&v| v > 1.0) { b.1.map(|v| v / over * by) } else { *s }).collect();
     let vertex: Vec<V3> = points
@@ -1969,6 +1971,35 @@ mod tests {
         let (lit, shade) = (painted.at([1.0; 3], [1.0; 3]).map(materials_table::encoded), painted.at([1.0; 3], [0.4; 3]).map(materials_table::encoded));
         assert!((0..3).all(|k| lit[k] >= f64::from(plain.gain[k]) - 1e-3 && shade[k] <= f64::from(plain.gain[k]) + 1e-3), "{lit:?} {shade:?} about {:?}", plain.gain);
         assert!(lit[2] > shade[2] + 0.1, "{lit:?} {shade:?}");
+    }
+
+    /// A program with no light in it that doubles a map past white clips it a channel at a time, and the record says
+    /// that colour; where light comes into the same stage the hue stays.
+    #[test]
+    fn paint_doubled_past_white_is_clipped_and_under_light_keeps_its_hue() {
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::census_invariants::shipped;
+        let one: fn([f64; 3]) -> f64 = |_| 1.0;
+        let record = |raster: u8| {
+            let (mut ir, pictures, mesh, posed) = ball(&asset("plate", [[220, 160, 0], [220, 160, 0]], one, "painted-metal", ""));
+            ir.materials[0].stages[0].color_in = [15, 8, raster, 15];
+            ir.materials[0].stages[0].color_scale = 1;
+            ir.materials[0].channels[0].enable = 1;
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let split = art_split::split(m).unwrap();
+            let mut tables = shipped().unwrap();
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{:016x}\t\tpainted-metal\t\tverified\ta plate\tplate\n", laid.signature(m, &split).0);
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            let surface = made_of("plate", &laid, &tables, &Written::default()).unwrap().0[0].surface;
+            let read = surface.texture[0] & NO_TEXTURE != NO_TEXTURE;
+            let texel = if read { [220.0, 160.0, 0.0].map(|v| v / 255.0) } else { [1.0; 3] };
+            surface.art.at(texel, [1.0; 3]).map(materials_table::encoded)
+        };
+        let (unlit, lit) = (record(12), record(10));
+        // (A painted metal's albedo stops at 0.90, 0.955 as drawn.)
+        assert!(unlit[0] > 0.93 && (unlit[1] / unlit[0] - 1.0).abs() < 0.02 && unlit[2] < 0.02, "clipped to yellow: {unlit:?}");
+        assert!(lit[0] > 0.93 && (lit[1] / lit[0] - 160.0 / 220.0).abs() < 0.03, "the orange's hue under light: {lit:?}");
     }
 
     /// Marble planet's frame draws a gold reflection alone: by `f0=paint` it is the metal's gold on a white corner and
