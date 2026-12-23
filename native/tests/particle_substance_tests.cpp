@@ -89,9 +89,13 @@ int main() {
             const float all[3] = {about[0] + seen * key[0], about[1] + seen * key[1], about[2] + seen * key[2]};
             return std::min({all[0], all[1], all[2]}) > 0.45f && std::max({all[0], all[1], all[2]}) < 1.1f && all[0] > 0.5f * all[2];
         };
+        // Its side away from the light: well over half as light as the side in it, or it stands on snow as a dark ball.
+        const auto soft = [&] { return ParticleSubstance::brightOf(about) > 0.6f * (ParticleSubstance::brightOf(about) + seen * ParticleSubstance::brightOf(key)); };
         expect(!white(), "the planted dyed or dark dust is refused");
+        expect(seen == 0.0f || !soft(), "the planted dark underside is refused");
         ParticleSubstance::whiten(key, about, seen);
         expect(white(), "white dust is white");
+        expect(soft(), "white dust has no dark underside");
         const float all = ParticleSubstance::brightOf(about) + seen * ParticleSubstance::brightOf(key);
         expect(place % 2 == 0 || all > last, "it is lighter in the key light than out of it");
         last = all;
