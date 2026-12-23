@@ -86,6 +86,7 @@ static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteri
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
 static const float kGlobeIor = 1.0f;
 static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
+static const float kIcePainted = 0.45f, kIcePaintLeast = 0.35f;  // ice of this much body is a creature's, its paint never under this
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
 // past the bed (the water mesh's edge over a shore, a crack between the ground's meshes) and is aimed at the drawn bed.
@@ -164,8 +165,8 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
     const bool cast_given = configured && !clear_blank_row(colour);
     const bool painted = own || (!cast_given && layer.a > 0.5f * kRtLayerOwn);
     const float3 cast = painted ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
-    if (cast_given || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
-        return max(cast, 1e-4f);  // a row's cast, an air body, ice (rt_clear.hlsl frosts it)
+    if (cast_given || ior < kRtAirMost || ice_by_index(ior)) {
+        return max(cast, 1e-4f);  // a row's cast, an air body, ice
     }
     // Dyed glass (the Observatory's walkways, a green star): where its art is a saturated colour, what it passes is that
     // hue with its brightest channel whole, as a dye takes the other two. Pale art keeps the light cast (a window, a
@@ -1091,11 +1092,13 @@ void transmit_pixel(uint3 id, bool lone) {
     // diverging lens of air (its middle refracted away from the normal into the air and back out, its rim past 48.6
     // degrees turned back whole: rt_clear.hlsl's mirror there).
     const bool air_bubble = kMeetsGlass && klass == kClassGlass && ior < kRtAirMost && rt_eye_under();
+    // Ice: its own absorption by the units of its way, its bubbles' light over it (rt_ice.hlsli).
+    const bool ice = kMeetsGlass && klass == kClassGlass && ice_by_index(ior);
     // A gem (crystal, or glass with a body in its row; not water's index, not ice's, not air) and an open one: a sheet,
     // its row's thickness under kThinGlass (rt_census.rs OPEN_GEM: a single-walled mesh, Space Junk's octagonal tube,
     // no closed solid to walk). Each wall it crosses is one traverse of the stone (wall_way), so its colour and its own
     // light come by the slant alone: thin straight on, deep along a grazing bevel.
-    const bool gem = kMeetsGlass && klass == kClassGlass && !water_body && ior >= kRtAirMost && (ior < 1.295f || ior > 1.325f);
+    const bool gem = kMeetsGlass && klass == kClassGlass && !water_body && ior >= kRtAirMost && !ice;
     const bool gem_sheet = gem && thickness < kThinGlass && rt_optics(at).body > 0.0f;
     const uint way_kind = water ? kWayWater : foam || !kMeetsGlass ? kWayWalls : crystal || air_bubble || gem_sheet || thickness >= kThinGlass ? kWayBody : kWayWalls;
     // The eye under water: a glass or a bubble stands in the water, so its looks out (not the one inside a body, which
@@ -1733,9 +1736,9 @@ void transmit_pixel(uint3 id, bool lone) {
             // A gem's volume (its row's body: a jade, a sapphire, an amber, Space Junk's cyan): one radiative-transfer
             // law, as a water globe's. What lies behind passes by Beer-Lambert (T below), and the stone's own light
             // builds along the way inside, scatter_w = (1 - e^(-inside / thickness)) x its body: a thin edge clear,
-            // a thick heart a deep glowing colour, lit by gem_in_scatter. Ice's body is its frost (rt_clear.hlsl); a
-            // body of no body clear whole.
-            const float gem_body = gem && !air_bubble ? rt_optics(at).body : 0.0f;
+            // a thick heart a deep glowing colour, lit by gem_in_scatter. Ice's body
+            // is the share its bubbles take of a straight look over its thickness, by the same law; a body of no body clear whole.
+            const float gem_body = (gem || ice) && !air_bubble ? rt_optics(at).body : 0.0f;
             const float scatter_w = (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
             // Its record's tint keep where it gives one (a clear cut crystal's 0.06, a jade's 0.14), else kGemInteriorKeep.
             // Held to kGemInteriorKeep and kGemCastLeast at least, the coin cages and Star Bit boxes asked 0.06 of their
@@ -1746,15 +1749,19 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
             // A crystal seen through (no solid inside) by its cast at kGemCastOut of the keep (kGemCastLeast where its record
             // gives none): by the cast whole Gusty Garden's and the breakable crystals read a deep blue-cyan (RTAAA-026).
-            const float3 sigma = -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep)
+            const float3 sigma = ice ? kIceTakes / kIceMetre : -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep)
                                       : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, record_keep > 0.0f ? saturate(keep * kGemCastOut) : kGemCastLeast)
                                                 : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
             // what lights it inside. By its cast (its transmittance's hue, brightest channel whole: a crystal's is held
             // pale, kGemCastOut) Space Junk's teal crystal scattered a milky grey.
-            const float3 own = scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) * gem_in_scatter(s.at, n_eye, look, sun_v)
-                                                : float3(0.0f, 0.0f, 0.0f);
+            // Ice's is what its bubbles send back, white with the blue of its depth; a creature's (half a body or more) has the
+            // creature's paint in it.
+            const float gem_paint = ice && gem_body < kIcePainted ? 0.0f : 1.0f;
+            const float3 own_art = scatter_w * gem_paint > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
+            const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
+            const float3 own = scatter_w > 0.0f ? own_body * gem_in_scatter(s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
             // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
             // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the

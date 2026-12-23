@@ -179,56 +179,60 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 10] = [
 /// sheen is a light (rt_glow.tsv: every crystal cage and box 0).
 pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), ("crystalbox*", "HiLightMat*")];
 
-/// Ice: clear ice, ior 1.31, roughness 0.03 (a sharp traced reflection: Mario upright over it, inverted in it), 0.15 of
-/// its art's tint (the crystal recipe's light cyan cast, the owner's "clear with a light cyan cast": at 0.7 Freezeflame's
-/// ice rocks read flat dark teal and its floor dark grey, RTAAA-019 and RTQA-032, Agent 9 12-10 09:58) and a 0.3 frost body (the floor reads as ice, not as a window onto the
-/// aurora under it). Freezeflame's lake, Ice Mountain, the ice steps and every ice floor; the game's painted mirror view
-/// over the ice is left out (ICE_SHELLS), its frost cracks kept (ICE_CRACKS). The Ice Flower's forms (ICE_FORMS) and
-/// the ice beings are not floors.
-/// The spec (AAA 12-10): roughness 0.025, 0.25 of its tint, a 0.22 frost body.
-pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
-pub const ICE_FLOORS: [(&str, &str); 12] = [
+/// Ice is one body (rt_ice.hlsli), and the game says which way a surface shows it.
+///
+/// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
+/// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
+/// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
+pub const ICE_BODIES: [(&str, &str); 26] = [
     ("iceringiceplanet", "BackFaceMat"),
+    ("icesliproad", "BackFaceMat"),
+    ("icecannonplanet", "BackFaceMat"),
+    ("assemblyblockpartsice?", "IceBackFaceMat_v"),
+    ("iceringfireplanet", "Ice_01_v"),
+    ("iceball", "UraMat_v"),
+    ("icecube", "lambert2"),
+    ("icesliproad", "IceFlame_v"),
+    ("icecannonplanet", "IceFlame_v"),
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
+    ("icemountainplanet", "marb01L_v"),
+    ("icemountainplanet", "marb02L_v"),
     ("icemountainseesawslip?", "BIceBack01_v"),
-    ("iceringfireplanet", "Ice_01_v"),
+    ("icemountainseesawslip?", "Amarb01L_v"),
+    ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
     ("icelavaislandicemovablestepa", "Ice01_v"),
+    ("icewaterupdownplanet", "Hyouga03_v"),
     ("icestep", "IceStep01_Mat"),
     ("icestepnoslip", "IceStepNoSlip_Mat"),
-    ("assemblyblockpartsice?", "IceFaceMat_v"),
+    ("twinfalllakeplanet", "kori_v"),
+    ("twinfalllakeplanetlow", "kori_v"),
+    ("mirrormodeltwinfalllake", "kori_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
-/// Ice blocks (m17 audit): clear ice by the ICE recipe, thickness by their solid; each one's painted sheen layer left out
-/// while tracing (ICE_BLOCK_SHEENS), the traced ice its reflection. Were translucent 0.45 and a matte dielectric 1.0.
-pub const ICE_BLOCKS: [(&str, &str); 2] = [("icebox", "IceBox01_Mat_v"), ("icecube", "lambert2")];
-pub const ICE_BLOCK_SHEENS: [(&str, &str); 2] = [("icebox", "IceBox00_Mat_v_x"), ("icecube", "lambert2(2)")];
-pub const ICE_SHELLS: [(&str, &str); 4] = [
-    ("icesliproad", "BackFaceMat"),
-    ("icecannonplanet", "BackFaceMat"),
-    ("icemountainseesawslipa", "DIceFace01_v"),
-    ("assemblyblockpartsice?", "IceBackFaceMat_v"),
+/// The clear face of a slab whose far wall is one of ICE_BODIES (the game winds that wall to face in, and adds this face over
+/// it as painted light): ice looked through, with the cracks, the frozen flames and the far wall in it where they stand. `body`:
+/// the share its bubbles take of a straight look over its thickness.
+pub const ICE_SKIN: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: None, body: Some(0.3) };
+pub const ICE_SKINS: [(&str, &str); 10] = [
+    ("iceringiceplanet", "FaceMat"),
+    ("icesliproad", "FaceMat"),
+    ("icecannonplanet", "FaceMat"),
+    ("assemblyblockpartsice?", "IceFaceMat_v"),
+    ("iceringfireplanet", "Ice_03_v"),
+    ("icemountainplanet", "CIceFace01_v"),
+    ("icemountainseesawslip?", "DIceFace01_v"),
+    ("icelavaislandicemovablestepa", "Ice03_v"),
+    ("iceball", "OmoteMat_v"),
+    ("icecube", "lambert2(2)"),
 ];
-/// A frozen lake the game draws as an opaque body under its ice face over a mirror's view (Freezeflame's): the body glass
-/// of transmission 0, drawn (never hidden: hidden, the starfield and the clouds under the planet showed through the
-/// floor; never raster), with no colour cell, so its colour program is kept and cooks its own colour, the lake's: the
-/// engine's framed mirror (rt_clear.hlsl framed_mirror) needs that program, and lays the traced mirror (Mario upside
-/// down) under its colour. Painted in a colour the program dropped and the reflection went (m6a). The face over it ice
-/// left to the game's raster over the traced body (m4; as traced glass, ICE_FACE, it stood in front of the body in the
-/// clear pass's ray and blocked the framed mirror: RTQA-032, the floor 0.36-0.60x and no reflection, 12-10).
-/// Model, body, face, the lake's colour as its program gives it.
-/// An ice face over a lake body (FaceMat over BackFaceMat): the game's added sheen layer, whose colour is black, so it
-/// keeps none of it and has no frost body: clear ice, ior 1.31, roughness 0.03, its traced reflection by Fresnel over
-/// the body's colour. By ICE (0.7 of a black tint, a black 0.3 body) Freezeflame's floor read slate and the frame 0.6x
-/// of the game's (pak-m5b, m6f: 45 89 100 against 73 153 176); i58, the face added over the lake, matched.
-pub const ICE_FACE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.0), body: Some(0.0) };
-pub const ICE_FACES: [(&str, &str); 2] = [("icesliproad", "FaceMat"), ("icecannonplanet", "FaceMat")];
-/// Ice sheets standing in front of what the player sees through them: clear ice with no frost body (0.06 of the tint,
-/// body 0).
-pub const ICE_SHEET: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.06), body: Some(0.0) };
-pub const ICE_SHEETS: [(&str, &str); 1] = [("icewaterupdownplanet", "Hyouga03_v")];
+/// Blocks the game blends whole: ice looked through with no far wall of its own, as thick as its solid; its painted sheen layer
+/// is left out while tracing (ICE_BLOCK_SHEENS).
+pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
+pub const ICE_BLOCKS: [(&str, &str); 1] = [("icebox", "IceBox01_Mat_v")];
+pub const ICE_BLOCK_SHEENS: [(&str, &str); 1] = [("icebox", "IceBox00_Mat_v_x")];
 /// Stone that the game draws with a painted icy sheen, never clear ice, crystal or glass: Freezeflame's stone tower
 /// (icemountainplanet Hyouga03_v, its map Rock_006_C, opaque). As clear ice (ICE_SHEETS) the clear pass laid its program
 /// (signed registers, C0.a -17 and C1.a -153) as the body: solid magenta 129 64 106 (RTAAA-019). A polished stone gloss
@@ -256,15 +260,7 @@ pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_
 /// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
 /// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
 pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
-/// Freezeflame's lake (AAA 12-10): its painted face left out while tracing (no raster row), its body polished clear
-/// ice by the ICE recipe (ICE_FLOORS), a sheet (thickness 0) drawn, its program kept (no colour cell), the lake's own
-/// blue as its program gives it: model, body, face, the lake's colour.
-pub const ICE_LAKES: [(&str, &str, &str, [f32; 3]); 1] = [("iceringiceplanet", "BackFaceMat", "FaceMat", [0.13, 0.44, 0.64])];
-/// A lake body's mirror-ice silver share (the owner, m12 audit 12-10, RTAAA-022): glass of metal ICE_LAKE_METAL (a
-/// back silvering, as MIRROR_FLOORS) at roughness ICE_LAKE_ROUGHNESS, ICE's ior, tint and body otherwise. As bare ice
-/// (ior 1.31) it reflected 2.4% at 50 degrees: Mario under his boots invisible in RT and the path tracer alike.
-pub const ICE_LAKE_METAL: (f32, f32) = (0.30, 0.35);
-pub const ICE_LAKE_ROUGHNESS: f32 = 0.02;
+/// The cracks the game draws in its ice, painted between the skin and the far wall.
 pub const ICE_CRACKS: [(&str, &str); 5] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
@@ -831,7 +827,7 @@ pub const PAINTED_OVER_METAL: [(&str, &str, &str); 15] = [
     ("koopaplatecoin", "MetalMat_v*", "a gold collectible: gloss of metal 0.95 (GOLD_COLLECTIBLES)"),
 ];
 /// Tier B's satin: walls, concrete, marble, a lens, an apple, machine bodies, painted (never bare) metal.
-pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
+pub const TIER_B_MEMBERS: [(&str, &str); 27] = [
     // Yellow plastic, as its red, green and blue sisters the painted-metal law finds.
     ("mechakoopapartscaterpillar", "lambert40_v"),
     // Megaleg's maroon plating and pipes (m17 audit): painted metal, a satin coat, never the fallback matte.
@@ -861,7 +857,6 @@ pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
     ("electricbazookabreak", "WBCapsuleFrame_Mat_v"),
     ("icewaterupdownplanet", "Amarb01L_v"),
     ("icewaterupdownplanet", "Surface_093_C_v"),
-    ("icemountainplanet", "marb02L_v"),
 ];
 
 /// Tier C, hero props: a bright glossy coat in the colour the game paints them (gloss, metal 0, metal kind art:

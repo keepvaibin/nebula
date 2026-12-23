@@ -1286,9 +1286,10 @@ fn lines_given(one: &mut Made, hash: Option<u64>) -> Made {
     let slot = one.surface.texture[3];
     (one.surface.texture[3], one.maps[3]) = (NO_TEXTURE, None);
     let mut plain = one.clone();
-    plain.surface.thick = None;
+    // Ice stays ice without its frost's picture (its frost then lies by the place); a liquid has no relief then.
+    plain.surface.thick = one.surface.thick.filter(|t| t.is_ice()).map(|t| materials_table::Thick { hollow: 0.0, ridge: 0.0, ..t });
     let Some(hash) = hash else {
-        one.surface.thick = None;
+        one.surface.thick = plain.surface.thick;
         return plain;
     };
     let art = one.surface.art;

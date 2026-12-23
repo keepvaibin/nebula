@@ -101,8 +101,8 @@ static const uint kRtSiteBubbleIndex = 33u << 12u;  // item word 15 of a bubble 
 //     interference (rt_film_airy: what it sends back of each colour, the rest through), the far face's mirror, its middle clear;
 //   crystal (kOpticCrystal: index 1.7 and over): cut facets (the facet's own normal, not the smooth one: each facet
 //     mirrors one way, crisp), its configured cast through it, its glints at kCrystalGlint;
-//   ice (kOpticIce: index 1.295 to 1.325): a clear top coat over the way through and at least kIceFrost of its frost
-//     body lit softly (the light its crystals scatter inside);
+//   ice (kOpticIce: index 1.295 to 1.325): a clear skin over the way through, which holds its colour and its bubbles' light
+//     (rt_transmit.hlsl by rt_ice.hlsli);
 //   glass (kOpticGlass): a clear pane or shell; glazed where its record gives a body (RTMT body: the share its painted
 //     glaze covers, lit softly as frosted glass is, under the crisp coat's mirror: a cabin window); silvered where its
 //     record gives it a metal share (a mirror floor: kSilver of the light under the glass's own Fresnel); a tinted body
@@ -133,7 +133,7 @@ uint clear_mode(uint at, bool water, bool foam, float ior) {
     if (ior >= 1.7f) {
         return kOpticCrystal;
     }
-    if (ior >= 1.295f && ior <= 1.325f) {
+    if (ice_by_index(ior)) {
         return kOpticIce;
     }
     return kOpticGlass;
@@ -149,24 +149,8 @@ static const float kMirrorConeTurns = 8.0f;
 // The far sea (from kSeaFarFrom units, wholly at kSeaFarTo): its mirror's normal kSeaFarCalm of the way back to the
 // still surface's, the open sky in it as a rough face holds it. Near water as it is.
 static const float kSeaFarFrom = 3000.0f, kSeaFarTo = 12000.0f, kSeaFarCalm = 0.8f, kSeaFarRough = 0.7f;
-// Ice: the share of its frost body (light scattered by the ice's own crystals and bubbles) over the view through, where
-// its record gives less. Its art says where it is rough: dark ice stays clear over what lies under it (kIceFrost), white
-// ice is frosted through (kIcePaintedFrost), between kIceArtFrom and kIceArtWhite of the art's linear luminance. At one
-// share of 0.06 Freezeflame's ice slide and Toy Time's floor read as a sheet of window glass: nothing to stand on.
-static const float kIceFrost = 0.2f, kIcePaintedFrost = 0.7f;
-static const float kIceArtFrom = 0.15f, kIceArtWhite = 0.6f;
-static const float kIceBodyOwn = 0.45f;
-// Ice takes the red of the light that crosses it first, then green: an ice body (a creature's, Ice Mario's) is its art
-// seen through that, shining blue, not a flat grey or a navy cut-out.
-static const float3 kIceHue = float3(0.55f, 0.82f, 1.0f);
-// A glaze or a frost lit softly: light comes through it from every side, so a face turned from the sun keeps
-// kGlazeWrap of the sun's light and the sun held off keeps kGlazeShade of it. Lit as an opaque face, a Starshroom's
-// window on its shaded side was a black void under its mirror (RTAAA-005).
-static const float kGlazeWrap = 0.5f, kGlazeShade = 0.5f;
 // A silvered pane's metal (silver's reflectance, the metal share of the record giving how much of it).
 static const float kSilver = 0.92f;
-// A body lit softly (a glaze, a frost): the sky, and the sun wrapped about the face (kGlazeWrap) and through its shadow
-// (kGlazeShade), where its program sums the lights (item word 1 kItemLit); whole where it takes none.
 // White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
 static const float kPlungeAlbedo = 0.85f;
 // Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
@@ -178,14 +162,6 @@ static const float kWaterMirrorShown = 0.85f;
 // a little greener for the short way through (red and blue are lost first).
 static const float kCrestWrap = 0.25f;
 static const float3 kCrestHue = float3(1.0f, 1.25f, 1.10f);
-float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) {
-    if ((g_items.Load(at + 4u) & kItemLit) == 0u) {
-        return float3(1.0f, 1.0f, 1.0f);
-    }
-    const float wrapped = (dot(n, rt_sun_about(n)) + kGlazeWrap) / (1.0f + kGlazeWrap);
-    return (sun_traced ? rt_sun_on(wrapped) * lerp(kGlazeShade.xxx, 1.0f.xxx, v) : float3(0.0f, 0.0f, 0.0f)) + sky;
-}
-
 // The index a clear face shows against the medium about it: under water every glass and bubble by its index over
 // water's (an air bubble's rim turned back whole past 48.6 degrees); in air its own, a body of air's none (1: it bends
 // and mirrors nothing).
@@ -510,11 +486,10 @@ void clear_pixel(uint3 id, bool lone) {
     }
     // A crystal's glints never under the class's own (a cut stone's facets flash the sun whole); a bubble's whole.
     const float shine = !glass || air_body || film ? 1.0f : crystal ? max(optics.shine, 1.0f) : optics.shine;
-    // A silvered pane (glass or ice with a metal share: a mirror floor, Freezeflame's mirror ice, RTAAA-022; by glass
-    // alone the ice's silver was dropped and Mario showed in none of it): the pane's own Fresnel F, and under it the
+    // A silvered pane (glass with a metal share: a mirror floor): the pane's own Fresnel F, and under it the
     // silver's kSilver, seen through the glass twice (in and back out: (1 - F)^2) with the light it sends back between the
     // two faces (1 / (1 - F R)). The view through passes what the silver does not take.
-    const float silver = mode == kOpticGlass || mode == kOpticIce ? kSilver * float(g_items.Load(at + 44u) >> 24u) / 255.0f : 0.0f;
+    const float silver = mode == kOpticGlass ? kSilver * float(g_items.Load(at + 44u) >> 24u) / 255.0f : 0.0f;
     // A pane (glass or ice thinner than kPaneThick: a dome's, a ball's, a window's shell) is a slab of two faces: what
     // passes the first and comes back off the second, again and again between them (Stokes), sends back 2F / (1 + F) in
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
@@ -540,26 +515,10 @@ void clear_pixel(uint3 id, bool lone) {
         fall_matte = 1.0f - fall_mirror_share(fall_w);
         frame_share = saturate(2.0f * (1.0f - through.a));
     } else if (glass && !air_body && !film && !crystal) {
-        // Ice alone has a frosted skin: its crystals and bubbles scatter at the face, at least kIceFrost of its body,
-        // in the colour its program gives at the pixel (clear_body_art), lit softly (clear_soft_lit: no face a void).
-        // Crystal and glass are polished skins over a volume: their body is the light scattered inside them along the
-        // way through (rt_transmit.hlsl, a gem's Beer-Lambert walk and its in-scatter), never a flat paint laid on the
+        // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
+        // way through (rt_transmit.hlsl, the Beer-Lambert walk and its in-scatter), never a flat paint laid on the
         // face: laid there it read as matte clay over every crystal with a body in its row (Space Junk's, Gusty
-        // Garden's, the breakable ones), the mirror and the stone inside under it.
-        if (mode == kOpticIce) {
-            // A white row says how clear, not the colour, and a black one nothing: the colour of the blue ice blocks and of
-            // the slides is their art's.
-            const float4 layer = g_layer_base.Load(here);
-            const uint row_colour = g_items.Load(at + 48u);
-            const float3 art = clear_blank_row(row_colour) && layer.a > 0.5f * kRtLayerOwn ? min(rt_lin(layer.rgb), 0.9f) : rt_clear_body_art(at, layer);
-            const float painted = lerp(kIceFrost, kIcePaintedFrost, smoothstep(kIceArtFrom, kIceArtWhite, luminance(art)));
-            // A row of half a body or more says itself how milky its ice is (Ice Mario, the ice creatures): no frost on it.
-            const float frost = optics.body < kIceBodyOwn ? painted : 0.0f;
-            const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, frost)));
-            const bool own_body = optics.body >= kIceBodyOwn;  // a creature's ice: its own blue, however dark its drawn pixel
-            const float3 body_art = own_body ? max(art, float3(0.35f, 0.35f, 0.35f)) * kIceHue : art;
-            under = lerp(body_art * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
-        }
+        // Garden's, the breakable ones), the mirror and the stone inside under it, and over ice as fog.
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
         // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.

@@ -376,6 +376,9 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                 paint.rough = rt_rough_with(own.rough, liquid.slope_lost);
             }
         }
+        [branch] if (rt_is_ice(m)) {
+            rt_paint_ice(m, f, uv, steps, view, away * abs(g_ray.x), kSurfaceTaps, true, paint);
+        }
 
         // Where the point was: both layers, each by its own surfaces.
         const float away_before = before.z < -1.0f ? -before.z : 0.0f;
