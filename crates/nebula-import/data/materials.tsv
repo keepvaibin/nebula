@@ -761,7 +761,7 @@ signature	only	substance	set	state	reason	seen on
 36cb7d8fbbeaee81		fur		verified		bee/BeeBody
 36ccd775c871d51d		wood		verified		spacedustwoodb/WoodDust00_v
 36cefcc28a685246		skin-smooth		verified		penguinmaster/mat_penguinMst_v
-36e76e8906c00996		membrane		verified		bossstinkbugwing/Wing_v +1
+36e76e8906c00996		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/Wing_v +1
 36eaa89df0e90305		painted-metal		verified		relayplaneth/planetbase_v
 3710420820ab0e7c		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/steel_v
 37195d58549a70de		bone		verified		stareggroadeggplaneta/blinn1_v
@@ -1051,7 +1051,7 @@ signature	only	substance	set	state	reason	seen on
 4b7a99ebcae236d0		energy	emission=64	verified		jellyfishelectric/JellyFishElectric4_v
 4b852853a4d89513		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/Wire_v +36
 4bad7f45bfebb454		iron		verified		forestnarrowstepa/nedle_v
-4bb12c896e455c82		membrane		verified		bossstinkbugwing/lambert3_v_x +1
+4bb12c896e455c82		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert3_v_x +1
 4bb5e2601da1965c		ice-frosted		verified	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
 4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
@@ -2121,7 +2121,7 @@ signature	only	substance	set	state	reason	seen on
 944c291d1a5aa59f		wood		verified		onimasuplanet/WoodGrass_00_v +1
 944ca32d1bb2208a		felt		verified		penguingoodsleader/lambert11
 9454b95ab0d1d803		cotton		verified		astrobaseb/bedcloth00_v
-947fbde131a922b9		membrane		verified		honeyqueenwing/lambert2_v_x +1
+947fbde131a922b9		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	honeyqueenwing/lambert2_v_x +1
 948f65df9dcd4297		sand		verified		oceanpuddingplanet/lambert16_v
 94915deff9ce1d9b		cake		verified		holebeltconveyerpartsa/B_Cookie_05_v +6
 94a0bca26d246598		sky		verified		scenarioselectsky/UniverseMat_v
@@ -2602,7 +2602,7 @@ b5b1567b142804d8		chitin		verified		smallfly/lambert6
 b5b44f5d0fe985f8		rock		verified		dinopackunbattlelv2planetlow/lambert5_v +1
 b5b92ea9b6950d9e		painted-metal		verified		minibattleshipgalaxy/lambert18_v
 b5b983db78dc8b3b		chitin		verified		submarinevolcanobigcolumn/BigCalamOp_Mat_v
-b5bd209f2c3f21c5		membrane		verified		bossstinkbugwing/lambert2_v_x +1
+b5bd209f2c3f21c5		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert2_v_x +1
 b5c779d7ae8eb9cc		brick		verified		oceanpuddingplanet/lambert94_v
 b5ce7fac35c4af25		lacquer		verified		banekiti/lambert2_v
 b5d4f0cb23390c24		marble		verified	C-11: a floor or a wall of polished stone	otakingbathplanet/UraMat2_v
@@ -3656,7 +3656,7 @@ f8fe229cc41b58ad		painted-metal		verified		hugebattleshipplanet/parts_v
 f901015742ad37bd		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	minitrileglv1galaxy/FixMainBody_v
 f90d44f048a68101		leaf		verified		plantseed/SeedMat_v +2
 f9226f88fb178b15		painted-metal		verified		dodoryu/DodoryuMet_Mat_v
-f924dc1d5f4af65e		membrane		verified		honeyqueenwing/lambert3_v_x +1
+f924dc1d5f4af65e		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	honeyqueenwing/lambert3_v_x +1
 f934cd2db437adcf		fur		verified		trickrabbitbaby/TrickRabbit_m_v
 f966775e5eca2ebe		fur		verified		dodoryu/FurDodoryuFaceCry_Mat_v
 f97fffc1b1abe8a5		sky		verified		cloudsky/Cloud01Mat_v +3
