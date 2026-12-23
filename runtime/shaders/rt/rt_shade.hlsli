@@ -617,7 +617,7 @@ float3 rt_place_light(uint at, RtMaterial m, float3 place, float3 ng, float3 loo
     return light;
 }
 float3 rt_worn_normal(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, out float light, out float open_);
-float3 rt_studio(float3 dir, float3 n);
+float3 rt_studio(float3 dir, float3 n, float fill);
 static const float kWornStudio = 1.0f;  // the studio's share in worn stone's coat (rt_worn_normal), 0 none
 // `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `own_steps` the footprint on
 // the mesh's own coordinate (face.uv, before the draw moves it), `taps` rt_map's.
@@ -663,7 +663,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
         p.ns = worn_ns;
         const float turned = 1.0f - saturate(dot(p.ns, face.back));
         const float share = pbr_f0_of(kWornIor);
-        p.emission += kWornStudio * (share + (1.0f - share) * turned * turned * turned * turned * turned) * rt_studio(reflect(-face.back, p.ns), p.ns);
+        p.emission += kWornStudio * (share + (1.0f - share) * turned * turned * turned * turned * turned) * rt_studio(reflect(-face.back, p.ns), p.ns, 1.0f);
     }
     const uint object_relief = g_items.Load(at + 64u);
     [branch] if ((object_relief & kRtObjectRelief) != 0u) {
