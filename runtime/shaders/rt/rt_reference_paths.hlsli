@@ -196,7 +196,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         bool ends = false;
         const RtHit h = l.h;
         if (!l.hit) {
-            sent = lighting ? rt_sky_lighting(l.shown) : l.shown;
+            sent = lighting ? rt_sky_lighting(l.shown) : rt_sky_mirrored(l.shown, roughness, 1.0f);
             ends = true;
         } else if (h.klass == kRtGlass && !h.glows && !h.glow_body) {
             const float f = shade_fresnel_exact(abs(dot(dir, h.ns)), h.ior);

@@ -153,6 +153,7 @@ bool shut(float3 from, float3 dir, float reach) {
 float3 rt_off(float3 at, float3 ng) { return at + ng * 1e-2f; }
 float3 rt_ray_origin(const RtSurface& s, float3) { return s.origin; }
 float3 rt_sky_lighting(float3 dome) { return dome; }
+float3 rt_sky_mirrored(float3 sky, float, float) { return sky; }
 float3 rt_sky_mean() { return g_scene.sky; }
 float3 rt_water_way(float3, float3, float) { return {1.0f, 1.0f, 1.0f}; }
 bool rt_sun_traced() { return true; }

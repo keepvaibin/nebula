@@ -228,7 +228,8 @@ void reflect_at(uint2 px, int2 size) {
     if (look_.hit && look_.h.listed && lamps_shine) {
         look_.h.emission *= 1.0f - shade_lamp_share(true, roughness);  // the rest is its lamp's highlight
     }
-    float3 end = look_.shown;
+    const uint klass = uint(material.b * 255.0f + 0.5f) & 15u;
+    float3 end = rt_sky_mirrored(look_.shown, roughness, klass == kRtGlass || klass == kRtWater ? 1.0f : mirrors);
     if (look_.hit) {
         float3 o = rt_sky_about(look_.h.ns), lamps = float3(0.0f, 0.0f, 0.0f);
         bool shown = false;  // `lamps` is known
