@@ -555,8 +555,8 @@ bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index,
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29 its ring of water, 30-31 spare: a
-// row of whole 16-byte steps).
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29 its ring of water, 30-31 the paint it
+// is: rt_paint.h; a row of whole 16-byte steps).
 inline constexpr std::size_t kRtItemWords = 32u;
 
 // Fur (FurCtrl::drawFur): a fur's shells are drawn as its model's object (the item's slot), each layer a part past the
@@ -698,6 +698,8 @@ inline constexpr std::uint32_t kRtNoGlowLight = 1u << 24u;
 inline constexpr std::uint32_t kRtLongGap = 1u << 25u;
 // The frame's items hold water, or the water's rings stand in the scene: a gathered ray looks for it (rt_shade.hlsli rt_water_way).
 inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
+// The frame's items hold paint of a surface (rt_paint.h): the surface pass and a mirror's look lay it (rt_shade.hlsli rt_paint_layers).
+inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
