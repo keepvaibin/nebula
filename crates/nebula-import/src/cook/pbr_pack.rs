@@ -663,7 +663,10 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     let both: Vec<(V3, V3)> = points
         .iter()
         .map(|(shape, at)| {
-            let (held, open) = art.shown_with(*shape, at, false, made.and_then(|m| m.swap));
+            let (held, open) = match made {
+                Some(m) if m.plan.still => m.plan.seen(art, *shape, at, m.swap),
+                _ => art.shown_with(*shape, at, false, made.and_then(|m| m.swap)),
+            };
             let held = first(held);
             // Only light takes a surface past white with its hue to keep. A program with no light in it clips the paint
             // itself, a channel at a time, and that is the paint's colour (an orange of twice itself is yellow).

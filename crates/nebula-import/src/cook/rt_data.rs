@@ -48,8 +48,9 @@ pub const EFFECT_BEHAVIOURS: [&str; 6] = ["steady", "flicker", "pulse", "flash",
 /// The words of an effect's `shape`: what the tracer draws its particles as (empty: the game's flat sprite). A bubble:
 /// a round air or soap bubble the renderer draws, while tracing, as a refractive sphere in place of its flat quad.
 /// Film: a soap bubble, never under water, a sphere on a stage with water too. Flat: named for a bubble and rightly the
-/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble).
-pub const EFFECT_SHAPES: [&str; 3] = ["bubble", "film", "flat"];
+/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble). Drop, spray: water drawn anew as drops in air, one a
+/// sprite, or a small cloud of them where the sprite paints a cloud of dots. Fizz: such a cloud of air bubbles.
+pub const EFFECT_SHAPES: [&str; 6] = ["bubble", "film", "flat", "drop", "spray", "fizz"];
 /// The words of a stage's `sun`, besides a direction of three numbers (empty: auto).
 pub const SUN_WORDS: [&str; 4] = ["auto", "object", "key", "none"];
 
@@ -692,6 +693,28 @@ mod tests {
         for name in ["itemblock", "coinblock/question_mat_v"] {
             let row: Vec<&str> = table.lines().find(|l| l.split('\t').next() == Some(name)).map_or(Vec::new(), |l| l.split('\t').collect());
             assert!(row.get(1) == Some(&"own") && row.get(2).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v >= 20.0), "{name}: {row:?}");
+        }
+    }
+
+    /// The electric fence is the light: its posts are golden balls. At 3000 cd/m2 every ray that met one brought back a solid
+    /// yellow ball, so the metal deck mirrored each post as a saturated blob with specks about it, brighter than the fence.
+    #[test]
+    fn a_fence_post_glows_no_brighter_than_it_shows() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("electricrailpoint/BiribiriMat_v")).unwrap_or("");
+        let shines = line.split("emission=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).and_then(|v| v.parse::<f32>().ok());
+        assert!(shines.is_some_and(|v| v <= 150.0), "{line}");
+    }
+
+    /// Dreadnought's beam cube is a turquoise box: by its pale cyan art under the traced light it was a grey-green one.
+    #[test]
+    fn the_beam_cube_is_turquoise() {
+        let table = include_str!("../../data/materials.tsv");
+        for planet in ["eyebeamercubeplanet/Gutter_v(4)", "eyebeamercubeplanetlow/Gutter_v(4)"] {
+            let line = table.lines().find(|l| l.ends_with(planet)).unwrap_or("");
+            let paint = line.split("albedo=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).unwrap_or("");
+            let paint: Vec<f32> = paint.split(',').filter_map(|v| v.parse().ok()).collect();
+            assert!(paint.len() == 3 && paint[1] > 4.0 * paint[0] && paint[2] > 4.0 * paint[0] && paint[1] >= 0.5, "{planet}: {line}");
         }
     }
 

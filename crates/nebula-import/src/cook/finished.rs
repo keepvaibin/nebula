@@ -142,6 +142,8 @@ pub struct Plan {
     pub sources: u8,
     /// The tiles of the first coordinate the picture spans, across and down: 1 but for a still picture.
     pub tiles: [u32; 2],
+    /// A still picture: its layers are laid where it has them, not where the game draws them at any one moment.
+    pub still: bool,
 }
 
 /// The maps a material's colour reads, and its alpha where its cover reads that.
@@ -310,7 +312,7 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
             size[a] = size[a].max((texels.ceil().clamp(1.0, f64::from(most)) as u32).next_power_of_two().min(most));
         }
     }
-    Ok(Plan { layers, base, wrap, size, sources, tiles })
+    Ok(Plan { layers, base, wrap, size, sources, tiles, still: moves.still })
 }
 
 /// A texture read between its four nearest texels, wrapped as it is (0 clamp, 1 repeat, 2 mirror).
@@ -367,6 +369,35 @@ impl Plan {
             uv = [uv[0] + f64::from(own[0]) * share, uv[1] + f64::from(own[1]) * share];
         }
         apply(&self.base, uv)
+    }
+
+    /// The art at a mesh point as the picture holds it: each layer read where the picture laid it, with the point's own
+    /// vertex colours. A still picture's record is fitted to this: held to the art as drawn, whose layers it moved, the
+    /// fit matched arrows against bricks and flattened the wall.
+    pub fn seen(&self, art: &Art, shape: usize, at: &At, swap: Option<(u32, &Picture)>) -> ([f64; 4], [f64; 3]) {
+        let mut vertex = [[0.0; 4]; 2];
+        for (&v, share) in at.corner.iter().zip(at.share) {
+            let own = art.colours(&art.laid.meshes[shape], v);
+            for n in 0..2 {
+                for c in 0..4 {
+                    vertex[n][c] += own[n][c] * share;
+                }
+            }
+        }
+        // Where the picture holds the point: a repeating picture's one tile.
+        let mut q = self.place(art.laid, shape, at);
+        for a in 0..2 {
+            q[a] = if self.wrap[a] == 1 { q[a].rem_euclid(1.0) } else { q[a].clamp(0.0, 1.0) };
+        }
+        let maps = |f: Fetch| -> [f64; 4] {
+            let Some((own, wrap)) = art.laid.picture(art.m, f.map) else { return [1.0; 4] };
+            let own = swap.filter(|s| art.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(own, |s| s.1);
+            match self.layers.iter().find(|l| (l.map, l.coord) == (f.map, f.coord)) {
+                Some(l) => between(own, apply(&l.to, q), wrap),
+                None => own.mean,
+            }
+        };
+        art.sample(&maps, vertex)
     }
 
     /// The picture: the art's colour over `over` (CleanMaterial's), with its hue kept where the surface is lit; the
@@ -577,6 +608,19 @@ mod tests {
         let art = art_split::split(&ir.materials[0]).unwrap();
         let near = super::plan(&laid, 0, &art, 0, Moves { matrices: 1, maps: 0, still: true }).unwrap();
         assert_eq!((near.tiles, near.wrap), ([1, 1], [1, 1]));
+        // Its record is the picture's: fitted to the art as drawn, a tenth off, the fit would answer the shift.
+        let mut near = near;
+        near.size = [64, 64];
+        let drawn = Art { laid: &laid, m: &ir.materials[0], split: &art };
+        let picture = Picture::new(64, 64, near.draw(&drawn, 0, 1.0, true, None, None));
+        let off = |plan: &Plan| {
+            let made = FinishedMap { plan, picture: &picture, swap: None };
+            colour_over(&drawn, 0, 0.0, 1.0, true, true, true, Some(&made)).fit.off
+        };
+        let still = off(&near);
+        near.still = false;
+        let moved = off(&near);
+        assert!(still < 0.05 && moved > 3.0 * still, "the record holds the still picture: off by {still}, {moved} as drawn");
     }
 
     /// Paint in a map that the finished picture already lacks is not taken out again at the corners.

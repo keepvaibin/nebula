@@ -208,7 +208,7 @@ ThickPlace floor_at(float x, float z, float seconds, float width) {
     p.place = {x, 0.0f, z};
     p.facet = p.smooth_ = p.view = {0.0f, 1.0f, 0.0f};
     p.sun = normalize(float3(0.8f, 0.6f, 0.0f));
-    p.width = width, p.seconds = seconds;
+    p.width = width, p.seconds = seconds, p.rim = 0.0f;
     return p;
 }
 
@@ -258,8 +258,9 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     expect(ridge > 0.6f && hollow < 0.05f, "the picture's dark lines are the ridges");
     // The clock comes round once an hour, and every wave with it.
     const auto still = [](const ThickKind& kind, float t) { return thick_swell(kind, {310.0f, 20.0f, -90.0f}, {0.0f, 1.0f, 0.0f}, {}, {}, t); };
-    for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter, kThickLava, kThickLavaCrust}) {
+    for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter, kThickHoney, kThickLava, kThickLavaCrust}) {
         const ThickKind kind = thick_kind_of(name);
+        const float calm = name == kThickHoney ? 2.0f : 1.0f;  // honey's is shorter, to be seen within a cell, and still no wave of water's
         const float before = still(kind, 3599.9995f).height, after = still(kind, 0.0f).height;
         expect(near(before, after, 0.02f), "no jump where the clock comes round: " + std::to_string(before) + " and " + std::to_string(after));
         // Slight: its slopes never near a wave's of open water that is about to break (0.44), and seldom a tenth of it.
@@ -273,7 +274,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             most = std::fmax(most, std::sqrt(dot(s.rise, s.rise)));
             fastest = std::fmax(fastest, std::fabs(thick_swell(kind, at, {0.0f, 1.0f, 0.0f}, {}, {}, t + 0.05f).height - s.height) / 0.05f);
         }
-        expect(std::sqrt(slopes) < 0.044 && most < 0.13f && slopes > 0.0, "the swell is slight: " + std::to_string(std::sqrt(slopes)) + ", at most " + std::to_string(most));
+        expect(std::sqrt(slopes) < 0.044 * calm && most < 0.13f * calm && slopes > 0.0, "the swell is slight: " + std::to_string(std::sqrt(slopes)) + ", at most " + std::to_string(most));
         expect(fastest < 14.0f, "and slow: " + std::to_string(fastest) + " units a second at most");
     }
     // A wave that does not come round whole in the hour jumps (planted: a clock that wraps elsewhere).
@@ -328,6 +329,30 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     const int planted = astray(63.0f);
     expect(settled == 0 && planted > 100, "the look settles on the relief: " + std::to_string(settled) + " of 4000 do not, " + farthest + " units at most; planted " + std::to_string(planted));
     std::printf("thick liquids: the look ends within %s units of the relief (planted, too steep: %d of 4000 past 1)\n", farthest.c_str(), planted);
+    // Honey: deep in the middle of a cell and thin at its rim, where the art's normals lean out or its corners are dark; the deeper the
+    // darker and the redder. Its picture's clouds lie under its skin, so a cell seen from the side shows others: planted, none of any other kind.
+    {
+        const float3 map = {0.97f, 0.45f, 0.01f};
+        double deep = 0.0, thin = 0.0, red_deep = 0.0, red_thin = 0.0, light_deep = 0.0, light_thin = 0.0;
+        int slid = 0;
+        for (int n = 0; n < 2000; ++n) {
+            ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
+            p.word = thick_word(kThickHoney, 5u, 31u);
+            ThickPlace leaning = p, dark = p, side = p;
+            leaning.smooth_ = normalize(float3(0.5f, 0.86f, 0.0f)), dark.rim = 1.0f, side.view = normalize(float3(0.7f, 0.7f, 0.0f));
+            ThickLook a = thick_look(field, p), b = thick_look(field, leaning), c = thick_look(field, dark), d = thick_look(field, side);
+            expect(a.deep >= 0.0f && a.deep <= 1.0f && b.deep < 0.05f && c.deep == 0.0f, "honey is thin at a cell's rim: " + std::to_string(b.deep));
+            slid += std::fabs(d.deep - a.deep) > 0.02f ? 1 : 0;
+            a.sheen = b.sheen = 0.0f;
+            const float3 in = thick_paint(p.word, a, map, 0.1f).colour, out = thick_paint(p.word, b, map, 0.1f).colour;
+            deep += a.deep, thin += b.deep, red_deep += in.x / in.y, red_thin += out.x / out.y, light_deep += in.y, light_thin += out.y;
+            expect(in.x <= 1.0f && in.y <= 1.0f && in.z <= 1.0f && out.x <= 1.0f && out.y <= 1.0f && out.z <= 1.0f, "and sends no more light back than it takes");
+            p.word = thick_word(kThickSlime, 5u, 31u);
+            expect(thick_look(field, p).deep == 0.0f, "no other liquid is told how deep it is");
+        }
+        expect(deep > thin + 600.0 && red_deep > 1.3 * red_thin && light_deep < 0.75 * light_thin, "honey is darker and redder the deeper it is");
+        expect(slid > 200, "its clouds lie under its skin: " + std::to_string(slid));
+    }
     // A slant look moves over the relief no farther than its height over the least slant.
     for (int n = 0; n < 2000; ++n) {
         ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);

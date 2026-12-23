@@ -80,9 +80,9 @@ PbrArt rt_plain_art(float3 gain, float vertex) {
 }
 
 // Gold with a glow of its own is a thing to collect (a coin, a ? coin, a Power Star): the game paints it shining, and
-// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white (0.5, held as
-// 50 cd/m2) in the gold's own colour, so it is as bright in the dark of space as on a beach, beside what it mirrors.
-static const float kRtGoldShareNits = 100.0f;  // the record's cd/m2 that stand for the whole of the stage's white
+// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white in the gold's own
+// colour (the row's 0.5, held as 50 cd/m2, is seven tenths), so it is as bright in the dark of space as on a beach.
+static const float kRtGoldShareNits = 70.0f;  // the record's cd/m2 that stand for the whole of the stage's white
 bool rt_gold(float3 f0) {
     return f0.r > 2.0f * f0.b;  // gold mirrors little blue; a coin plate's steel does not
 }
@@ -119,7 +119,9 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
         // cd/m2 or at 500, and the rock at its shore took none (owner 12-17, lava a genuine light).
-        if ((w0.y & kRtItemHot) != 0u) {
+        // Not a lava with a picture of its own (rt_thick_lava.hlsli): that word is empty where its glow is a lamp's, and a geyser's
+        // column at Bowser's last fight was black rock.
+        if ((w0.y & kRtItemHot) != 0u && !((r.d.w & kPbrNoHeight) == kPbrNoHeight && thick_is_lava(r.d.w))) {
             const float3 root = rt_bytes3(w3.z);
             m.s.emission = root * root * kRtEmissionMost;
             m.light = rt_plain_art(float3(1.0f, 1.0f, 1.0f), 0.0f);
