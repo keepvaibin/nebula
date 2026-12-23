@@ -67,13 +67,14 @@ pub struct Recipe {
 /// inside the solid in the gem's own hue (its colour or cast), never on its skin; a look in bent by it and out by its
 /// far face; as thick as itself (gem_thickness); never drawn by the game over the traced picture (no raster row).
 ///
-/// A cut crystal or jewel (CRYSTAL): clear with a small tint of its art's hue (owner 12-17, 12-22), 0.12 of it in what
-/// passes, taken once over the way whatever its size (rt_transmit.hlsl), and a body CRYSTAL_BODY: white comes through
-/// with 0.9 of its light and its hue moved by under 0.06, so what it holds is seen in its own colours. The coin cages
+/// A cut crystal or jewel (CRYSTAL): clear with a small tint (owner 12-17, 12-22), 0.10 of its hue in what passes,
+/// taken once over the way whatever its size (rt_transmit.hlsl), and a body CRYSTAL_BODY: white comes through with
+/// 0.86 0.91 0.92 of its light, so what it holds is seen in its own colours. The cages, boxes and planet crystals
+/// have one cool blue-white colour (their rows'): at the game's teal they read green (owner 12-22). The coin cages
 /// and Star Bit boxes, the planets' crystal clusters, the Crystal Switch, the Comet Observatory's jewels and crystal
 /// backs, the miniature's crystals, Kamek's wand jewel. At 0.6 and at 0.22 of their hue, taken again at every turn
 /// inside, Gusty Garden's and Freezeflame's read as green bottle glass.
-pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.12), body: Some(CRYSTAL_BODY) };
+pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.10), body: Some(CRYSTAL_BODY) };
 pub const CRYSTAL_BODY: f32 = 0.04;
 pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
 /// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
@@ -380,12 +381,11 @@ pub const CRYSTAL_CASTS: [(&str, &str); 11] = [
     ("starduststartplanet", "CryA_v"),
     ("tshapeplanet", "crystal_v"),
 ];
-/// A crystal's cast (CRYSTAL_CASTS, AAA 12-10): its identity hue as the game shows it, from green-teal to cyan (the
-/// Star Bit boxes' green-teal, the cages' teal, Space Junk's teal), clearly coloured (RTAAA-025/026 on m11: the pale cyan
-/// casts read as sky-blue plastic and Space Junk's near-white crystal vanished against black space). The cages' teal is
-/// their stage's own: K0 (0 136 131) x (1 - MAT0) + the screen x MAT0, over the dark (Agent 3 12-10 20:33).
-pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
-pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
+/// A crystal's cast (CRYSTAL_CASTS): one cool blue-white for the cages, the boxes and the planets' crystals (owner
+/// 12-22: clear with a slight tint; at the game's own teal, saturation 0.45 and over, they read teal). The row keeps
+/// 0.10 of it, so what passes is nearly white.
+pub const CRYSTAL_CAST_HUE: (f32, f32) = (180.0, 200.0);
+pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.3, 0.5);
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
