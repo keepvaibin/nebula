@@ -96,6 +96,10 @@ static const float kIceDepthAt = 40.0f;     // and after how many units two thir
 static const float kIceLitAt = 80.0f;       // after how many units of it two thirds of its light stand before what lies in it
 static const float kIceCrack = 0.1f;        // the most a facet with air behind it turns back whole
 static const float kIceMirrorLean = 0.4f;   // of a facet's lean, for its mirror: 2 degrees, so what is mirrored is still known
+// Over a shard (the cracks below) the skin mirrors by the shard's own lean: what stands on broken ice breaks along the shards one sees.
+static const float kIceShardLean = 0.3f;    // of the shard's lean
+static const float kIceShardMost = 0.1f;    // and 6 degrees at the most: a piece of a thing is still known
+static const float kIceShardReach = 300.0f; // units down the bent look
 static const float kIceMirrorShown = 0.35f; // what a slab mirrors beside its Fresnel share: its picture's second face
 
 // How open ice is to the sky about what stands on it (rt_clear.hlsl): what a thing `far_` along a ray takes of the ray's share, all

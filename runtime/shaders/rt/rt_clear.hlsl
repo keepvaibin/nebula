@@ -254,6 +254,37 @@ float mirror_normals_turn(int2 px, uint item, float3 smooth_) {
     return turn;
 }
 
+// The lean of the first shard a look meets under a slab's skin (rt_ice.hlsli: its cracks, items of their own), of its own face against the
+// skin; none where the ice is whole there.
+float3 ice_shard_lean(uint self, float3 from, float3 look, float3 skin) {
+    RayDesc ray;
+    ray.Origin = from;
+    ray.Direction = ice_way(-look, skin).dir;
+    ray.TMin = 0.01f;
+    ray.TMax = kIceShardReach;
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    while (query.Proceed()) {
+        const uint met = g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes;
+        if (met != self && (g_items.Load(met + 44u) & 255u) == kClassGlass && ice_by_index(rt_clear_ior(met))) {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const uint at = g_at.x + rt_hit_item(query.CommittedInstanceID()) * kItemBytes;
+    float3 place[3];
+    if (!triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u),
+                              rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex()), place)) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    float3 face = rt_safe_normalize(cross(place[1] - place[0], place[2] - place[0]), skin);
+    face = dot(face, skin) < 0.0f ? -face : face;
+    const float3 lean = (face - skin * dot(face, skin)) * kIceShardLean;
+    return lean * min(1.0f, kIceShardMost / max(length(lean), 1e-5f));
+}
+
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
 // its surface stands beside (rt_checker_lone), which the census does not count again (its traced partner stands for it).
 void clear_pixel(uint3 id, bool lone) {
@@ -348,6 +379,9 @@ void clear_pixel(uint3 id, bool lone) {
     const float far_sea = water && !rt_eye_under() ? smoothstep(kSeaFarFrom, kSeaFarTo, length(s.at)) : 0.0f;
     const bool slab = mode == kOpticIce && g_material.Load(here).a > 0.4f * kIceFaceted;  // ice with facets (rt_surface.hlsl)
     float3 dir = reflect(look, normalize(lerp(n, shape_eye, slab ? 1.0f - kIceMirrorLean : kSeaFarCalm * far_sea)));
+    [branch] if (slab) {
+        dir = reflect(look, normalize(lerp(n, shape_eye, 1.0f - kIceMirrorLean) + ice_shard_lean(at, s.at, look, shape_eye)));
+    }
     if (dot(dir, over) <= 0.0f) {
         dir = normalize(dir - over * (dot(dir, over) - kMirrorLift));
     }
