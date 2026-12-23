@@ -1051,10 +1051,6 @@ fn raster_lit(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
     raster_colour(m, code, light)
 }
 
-/// The rule of an unlit tone, which no reading takes any more: such a surface keeps its class and the tracer lights it.
-/// Only rt_census_tests.rs still names it.
-pub const UNLIT_TONE: &str = "an unlit tone";
-
 /// A lit material whose colour does not rise with light: its program run under no light and under full light (both
 /// channels lit as the raster lights them, maps mid grey, painted reflections none) shows no brighter a colour under
 /// full light. Its lights reach its alpha alone and never darken its colour (Ghostly's tower and the Galaxy Reactor's

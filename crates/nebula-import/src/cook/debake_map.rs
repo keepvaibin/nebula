@@ -4,6 +4,7 @@
 
 use super::debake::{self, luma, srgb_to_linear};
 use super::hit_record;
+use super::materials_table::encoded;
 use super::limits::NONE;
 use super::model_ir::{MaterialIr, ModelIr};
 use super::model_write::MeshStreams;
@@ -100,9 +101,7 @@ pub fn plain_coordinate(m: &MaterialIr, coord: u8) -> Option<usize> {
 }
 
 fn to_srgb_byte(v: f64) -> u8 {
-    let v = v.clamp(0.0, 1.0);
-    let s = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-    (s * 255.0).round() as u8
+    (encoded(v) * 255.0).round() as u8
 }
 
 /// A map's painted light taken out of its texels. `wrap` as TextureIr's (0 clamp, 1 repeat, 2 mirror). `range`: the
@@ -1053,55 +1052,6 @@ mod tests {
         assert_eq!(level_held(&mut [(0, vec![-1.0, 2.0], Vec::new())], &mut vec![[2.0; 3]]), 0.0, "a level that darkens is left");
     }
 
-    /// Every material of the game's models (NEBULA_MODELS) whose level the hold takes down, the farthest first.
-    #[test]
-    #[ignore = "NEBULA_MODELS names the models' folder"]
-    fn which_levels_the_hold_takes_down() {
-        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
-        files.sort();
-        let tables = super::super::census_invariants::shipped().unwrap();
-        let (next, told, lifted) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()), std::sync::atomic::AtomicUsize::new(0));
-        std::thread::scope(|scope| {
-            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
-                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
-                    let Some(ir) = super::super::hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
-                    let laid = Laid::new(&ir).unwrap();
-                    let splits: Vec<Option<Split>> = ir.materials.iter().map(|m| super::super::art_split::split(m).ok()).collect();
-                    let range = |i: usize| {
-                        let signature = laid.signature(&ir.materials[i], splits[i].as_ref()?).0;
-                        let row = tables.materials.row(signature, &model, &ir.materials[i].name)?;
-                        super::super::census_invariants::albedo_range(tables.substances.get(&row.substance)?)
-                    };
-                    for (i, c) in clean_model(&laid, &splits, &range).iter().enumerate() {
-                        let Some(range) = range(i) else { continue };
-                        if c.held > 0.07 {
-                            told.lock().unwrap().push((c.held.exp2(), format!("{model}/{}\tcorner level x{:.2} taken back\talbedo {:.3}", ir.materials[i].name, c.held.exp2(), luma(c.albedo))));
-                        }
-                        let mean = c.albedo.map(|v| v / c.level.exp2());
-                        let light = luma(mean);
-                        if light <= 0.0 {
-                            continue;
-                        }
-                        let was = (light.clamp(range[0], range[1]) / light).min(ALBEDO_CHANNEL_MOST / mean.iter().fold(light, |a, &v| a.max(v)));
-                        lifted.fetch_add(usize::from(was > 1.0), std::sync::atomic::Ordering::Relaxed);
-                        if was > c.level.exp2() * 1.05 {
-                            told.lock().unwrap().push((was / c.level.exp2(), format!("{model}/{}\tlift x{was:.2} -> x{:.2}\talbedo {light:.3} -> {:.3}", ir.materials[i].name, c.level.exp2(), luma(c.albedo))));
-                        }
-                    }
-                });
-            }
-        });
-        let mut told = told.into_inner().unwrap();
-        told.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let past = |by: f64| told.iter().filter(|t| t.0 > by).count();
-        println!("{} lifted, {} held by more than 1.05 ({} by more than 1.5, {} by more than 2, {} by more than 4)", lifted.into_inner(), told.len(), past(1.5), past(2.0), past(4.0));
-        for t in &told {
-            println!("MOVE\t{}", t.1);
-        }
-    }
-
     /// Dusty Dune's sand reads its corner colour as red alone (how dark the pit goes) and as green alone (which sand):
     /// a mask. A colour read whole may be painted light.
     #[test]
@@ -1115,123 +1065,6 @@ mod tests {
         assert!(!corner_mask(&m), "one stage takes the colour whole");
         m.stages = vec![StageIr { channel: 4, color_in: [15, 8, 12, 15], ..Default::default() }];
         assert!(!corner_mask(&m), "no stage reads the colour");
-    }
-
-    /// Every material of the game's models (NEBULA_MODELS) whose corner colour is a mask, and what the clean-up of painted
-    /// light had lifted its corners by.
-    #[test]
-    #[ignore = "NEBULA_MODELS names the models' folder"]
-    fn which_corner_colours_are_masks() {
-        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
-        files.sort();
-        for file in files {
-            let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
-            let Some(ir) = super::super::hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
-            for m in ir.materials.iter().filter(|m| corner_mask(m) && debake::debakes(m)) {
-                println!("MASK\t{model}/{}", m.name);
-            }
-        }
-    }
-
-    /// Every material of the game's models (NEBULA_MODELS) with corner paint whose darkest side (of the six, by the
-    /// triangles' area) stays under half of its brightest after the clean-up, and why: the share of that side painted
-    /// pure black (no gain lifts it), a mask, a side the shape closes in, another colour, the clean-up's own verdict.
-    #[test]
-    #[ignore = "NEBULA_MODELS names the models' folder"]
-    fn which_sides_stay_dark() {
-        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
-        files.sort();
-        let tables = super::super::census_invariants::shipped().unwrap();
-        let (next, painted) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
-        std::thread::scope(|scope| {
-            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
-                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
-                    let Some(ir) = super::super::hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
-                    let laid = Laid::new(&ir).unwrap();
-                    let splits: Vec<Option<Split>> = ir.materials.iter().map(|m| super::super::art_split::split(m).ok()).collect();
-                    let range = |i: usize| {
-                        let signature = laid.signature(&ir.materials[i], splits[i].as_ref()?).0;
-                        let row = tables.materials.row(signature, &model, &ir.materials[i].name)?;
-                        super::super::census_invariants::albedo_range(tables.substances.get(&row.substance)?)
-                    };
-                    for (i, c) in clean_model(&laid, &splits, &range).iter().enumerate() {
-                        let (How::Vertex(state), Some(split)) = (c.how, splits[i].as_ref()) else { continue };
-                        if range(i).is_none() {
-                            continue;
-                        }
-                        let m = &ir.materials[i];
-                        let art = Art { laid: &laid, m, split };
-                        // A side's area, its light before and after, its black share, its openness, its colour.
-                        let mut side = [[0.0f64; 9]; 6];
-                        for shape in laid.shapes_of(i) {
-                            let posed = &laid.posed[shape];
-                            if posed.positions.is_empty() {
-                                continue;
-                            }
-                            let neutral: Vec<[f64; 3]> = (0..posed.positions.len()).map(|v| art.surface(shape, &Art::at_vertex(v), true)).collect();
-                            let top = neutral.iter().flatten().fold(1.0f64, |a, &v| a.max(v));
-                            let found = c.shapes.iter().find(|s| s.0 == shape);
-                            for t in posed.indices.chunks_exact(3) {
-                                let [p0, p1, p2] = [0, 1, 2].map(|k: usize| posed.positions[t[k] as usize]);
-                                let e = [0, 1, 2].map(|k: usize| p1[k] - p0[k]);
-                                let f = [0, 1, 2].map(|k: usize| p2[k] - p0[k]);
-                                let face = debake::cross(e, f);
-                                let area = debake::dot(face, face).sqrt() / 2.0;
-                                let n = [0, 1, 2].map(|k: usize| t.iter().map(|&v| posed.normals[v as usize][k]).sum::<f64>());
-                                let axis = (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs())).unwrap();
-                                let at = &mut side[2 * axis + usize::from(n[axis] < 0.0)];
-                                for &v in t {
-                                    let v = v as usize;
-                                    let w = area / 3.0;
-                                    let raw = linear3(neutral[v], top);
-                                    let gain = found.map_or(1.0, |s| 2f64.powf(s.1[v]));
-                                    at[0] += w;
-                                    at[1] += w * luma(raw);
-                                    at[2] += w * luma(raw.map(|x| (x * gain).min(1.0)));
-                                    at[3] += w * f64::from(u8::from(luma(raw) < 1.0 / 512.0));
-                                    at[4] += w * found.and_then(|s| s.2.get(v).copied()).unwrap_or(1.0);
-                                    (0..3).for_each(|k| at[5 + k] += w * raw[k]);
-                                }
-                            }
-                        }
-                        let total: f64 = side.iter().map(|s| s[0]).sum();
-                        let have: Vec<usize> = (0..6).filter(|&k| side[k][0] > 0.04 * total).collect();
-                        if have.len() < 2 {
-                            continue;
-                        }
-                        painted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let of = |k: usize, at: usize| side[k][at] / side[k][0];
-                        let ends = |at: usize| {
-                            let dark = have.iter().copied().min_by(|&a, &b| of(a, at).total_cmp(&of(b, at))).unwrap();
-                            let light = have.iter().copied().max_by(|&a, &b| of(a, at).total_cmp(&of(b, at))).unwrap();
-                            (dark, light, of(dark, at) / of(light, at).max(1e-9))
-                        };
-                        let ((_, _, before), (dark, light, after)) = (ends(1), ends(2));
-                        if after >= 0.5 {
-                            continue;
-                        }
-                        let hue = |k: usize| {
-                            let sum: f64 = (5..8).map(|at| of(k, at)).sum::<f64>().max(1e-9);
-                            [of(k, 5) / sum, of(k, 6) / sum]
-                        };
-                        let apart = (hue(dark)[0] - hue(light)[0]).hypot(hue(dark)[1] - hue(light)[1]);
-                        println!(
-                            "DARK\t{model}/{}\t{after:.2}\t{before:.2}\t{}\t{:.0}\tblack {:.2}\tmask {}\topen {:.2}\thue {apart:.2}\t{state:?}",
-                            m.name,
-                            ["+x", "-x", "+y", "-y", "+z", "-z"][dark],
-                            total,
-                            of(dark, 3),
-                            u8::from(corner_mask(m)),
-                            of(dark, 4) / of(light, 4).max(1e-9),
-                        );
-                    }
-                });
-            }
-        });
-        println!("PAINTED\t{}", painted.into_inner());
     }
 
     #[test]

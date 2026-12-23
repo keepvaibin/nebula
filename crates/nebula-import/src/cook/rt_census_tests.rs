@@ -1906,10 +1906,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if live_panes.contains(&key) && number(10) != 0.0 {
             faults.push(format!("{pair}: a live pane with a painted share {}", c[10]));
         }
-        // A Tier B unlit tone (hit_record::unlit_tone_rule: Space Junk's MetalA_v panels) is painted as the game draws
-        // it, its art's teal, never lit black in space: the coat over it is the renderer's to add (agent-board 12-09).
-        let tone = tier_b.contains(&key) && class == "painted" && c[24] == hit_record::UNLIT_TONE;
-        if (tier_b.contains(&key) || tier_c.contains(&key)) && ((class != "gloss" && !tone) || number(4) != 0.0) {
+        if (tier_b.contains(&key) || tier_c.contains(&key)) && (class != "gloss" || number(4) != 0.0) {
             faults.push(format!("{pair}: a coat cooked {class} metal {}", c[4]));
         }
         if (tier_c.contains(&key) || gold.contains(&key)) && (glow <= 0.0 || c[9].split_whitespace().all(|v| v.parse::<f32>().unwrap_or(0.0) == 0.0)) {
