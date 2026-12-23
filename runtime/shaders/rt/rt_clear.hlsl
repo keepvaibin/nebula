@@ -587,7 +587,9 @@ void clear_pixel(uint3 id, bool lone) {
     // green or gold (row 296), and the Observatory's mirror floor lost its teal.
     float3 silver_hue = float3(1.0f, 1.0f, 1.0f);
     if (silver > 0.0f && mode == kOpticGlass) {
-        const float3 art = rt_clear_body_art(at, g_layer_base.Load(here));
+        // (A white row says no colour: the pink walkway's pink is a register colour its record reads as white.)
+        const float4 paint = g_layer_base.Load(here);
+        const float3 art = clear_blank_row(g_items.Load(at + 48u)) && paint.a > 0.5f * kRtLayerOwn ? min(rt_lin(paint.rgb), 0.9f) : rt_clear_body_art(at, paint);
         const float top = max(art.r, max(art.g, art.b));
         if (top > 0.02f) {
             silver_hue = (f + (silvered_f - f) * (art / top)) / max(silvered_f, 1e-3f);
