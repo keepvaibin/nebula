@@ -49,5 +49,6 @@ Bytes bytes_of(const std::string& path);
 void the_cooked_section(const std::string& folder);  // pbr_pak_tests.cpp
 void the_exact_hit();                                // surface_hit_tests.cpp
 void lava();                                         // thick_lava_tests.cpp
+void ice();                                          // ice_tests.cpp
 
 }  // namespace pbr_tests
