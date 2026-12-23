@@ -5662,6 +5662,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     rt_->frame_glow_unshadowed += glow_line ? 1u : 0u;
                     lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0u);
                     std::copy_n(colour, 3u, lamp.colour);
+                    // A rod of fire by an added picture (an eye beamer's beam, a turning drum's): one straight link in a fire's colour.
+                    lamp.flame = blended && chain.size() == 1u && colour[2] < 0.25f * colour[0];
                     const float metres = length / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength * metres : -strength * metres * (2.0f * lamp.radius / core::kRtUnitsPerMetre) * kRtGlowShare;
                     lamp.slot = item.block;

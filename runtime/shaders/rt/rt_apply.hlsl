@@ -224,41 +224,45 @@ float lava_crust(float3 world, float footprint) {
     return lerp(1.0f, 1.0f + kFlowSwing * (2.0f * n - 1.0f), fade);
 }
 
-// ---- A fire rod's body (an eye beamer's beam, the beams of a turning drum): a strand of one straight piece, thicker than kRodThick, that the game
-// draws by an added picture of flame alone. That picture's gaps showed the floor through the fire, and over a blue tile the fire was pink. So the
-// rod has a body under the flame: hot matter as thick as its line, its middle hotter (nearly white) and its rim the fire's own colour, as dense as the
-// way the eye's ray has through it, up to what stands in it (a rod half in a floor is a rod half in a floor). The game's flame runs over it.
-static const float kRodThick = 50.0f, kRodDense = 1.6f;  // units; how dense over a way as long as the rod is thick across
-static const float kRodRim = 0.75f, kRodCore = 2.6f;     // its light: at its rim, at its middle, over the stage's white
+// ---- A fire rod's body (an eye beamer's beam, the beams of a turning drum): a strand the game draws by an added
+// picture of flame alone (kRtStrandFlame: one straight piece). That picture's gaps showed the floor through the fire, and over a blue tile the fire was pink. So the
+// rod has a body under the flame: hot matter as thick as its line, round ended toward its tips, as dense as the way the eye's ray has through it, up to
+// what stands in it (a rod half in a floor is a rod half in a floor). Its hot middle is the flame's colour added twice, as the game's flames add up over
+// each other (an orange flame's heart is yellow); its rim the flame's own. The game's flame runs over it.
+static const float kRodDense = 3.0f;                     // how dense over a way as long as the rod is thick across
+static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
 static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
 void rod_bodies(float3 dir, float far_) {
     [loop] for (uint n = 0u; n < g_grid.w; ++n) {
         const uint record = g_glow.x + n * 48u;
-        const float4 middle = asfloat(RT_WIDE(g_drops, record));
-        [branch] if (middle.w >= kRodThick) {
-            const uint3 words = RT_WIDE3(g_drops, record + 32u);
-            if (rt_strand_count(words.y) != 1u || (words.y & kRtStrandBare) == 0u) {
-                continue;
-            }
+        const uint3 words = RT_WIDE3(g_drops, record + 32u);
+        [branch] if ((words.y & kRtStrandFlame) != 0u) {
+            const float4 middle = asfloat(RT_WIDE(g_drops, record));
             const RtSegment rod = rt_segment(words.z & 0xFFFFu);
             const float r = middle.w, turn = dot(dir, rod.way), square = max(1.0f - turn * turn, 1e-4f);
-            // Where the eye's ray passes its middle line nearest, and how far from it.
-            const float on = dot(rod.middle, rod.way), t = (dot(rod.middle, dir) - turn * on) / square, u = t * turn - on;
-            const float3 off = dir * t - rod.middle - rod.way * u;
-            const float across2 = dot(off, off) / (r * r);
+            // Where the eye's ray passes its middle line nearest, and how far from it; past its tip, from the tip.
+            const float on = dot(rod.middle, rod.way), t = (dot(rod.middle, dir) - turn * on) / square;
+            const float u = clamp(t * turn - on, -rod.half_, rod.half_);
+            const float3 point_ = rod.middle + rod.way * u;
+            const float nearest = max(dot(point_, dir), 0.0f);
+            const float3 off = dir * nearest - point_;
+            // Its tips run out to a point over two radii.
+            const float taper = sqrt(saturate((rod.half_ + r - abs(t * turn - on)) / (2.0f * r)));
+            const float across2 = dot(off, off) / max(r * r * taper * taper, 1.0f);
             if (!(across2 < 1.0f)) {
                 continue;
             }
-            const float half_ = r * sqrt((1.0f - across2) / square), enters = max(t - half_, 0.0f), leaves = min(t + half_, far_);
-            const float inside = leaves - enters, ends = smoothstep(0.0f, 0.5f * r, rod.half_ + 0.25f * r - abs(u));
-            if (!(inside > 0.0f) || !(ends > 0.0f)) {
+            const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f), leaves = min(nearest + half_, far_);
+            const float inside = leaves - enters;
+            if (!(inside > 0.0f)) {
                 continue;
             }
-            const float through = exp(-kRodDense * ends * inside * sqrt(square) / r);
+            const float through = exp(-kRodDense * inside * sqrt(square) / r);
             const float3 colour = asfloat(RT_WIDE3(g_drops, record + 16u)), fire = colour / max(max(colour.r, max(colour.g, colour.b)), 1e-6f);
-            const float hot = pow(1.0f - across2, 1.5f);
-            const float3 light = lerp(fire * kRodRim, lerp(fire, float3(1.0f, 1.0f, 1.0f), 0.35f) * kRodCore, hot);
+            const float3 heart = rt_lin(saturate(2.0f * rt_enc(fire)));
+            const float hot = smoothstep(0.0f, 0.6f, 1.0f - across2);
+            const float3 light = lerp(fire * kRodRim, heart * kRodCore, hot);
             g_rod_light = g_rod_light * through + rt_tone(light) * (1.0f - through);
             g_rod_through *= through;
         }
