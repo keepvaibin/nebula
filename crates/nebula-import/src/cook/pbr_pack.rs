@@ -1160,14 +1160,31 @@ fn own_by_paint(f0: [f32; 3]) -> ArtColour {
 
 /// `art=warp`: the map that warps the material's reflections, as the record's picture about the surface's own colour
 /// `flat`: its slot, and the art with its gain over the picture's mean, its light and dark `contrast` times as strong
-/// about that mean (the colour there stays `flat`). None where no picture warps.
+/// about that mean (the colour there stays `flat`), below none turned over: the game shows a slab's grooves light where
+/// the picture has them dark. None where no picture warps.
 fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast: f32) -> Option<(u32, ArtColour)> {
     let &[coord, map, ..] = m.warp_orders.first()?;
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
-    let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).min(ART_MOST));
+    let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
+}
+
+/// The material's own first picture read by a coordinate of the mesh, held as the record's map with its light and dark
+/// taken `contrast` times about its mean, the colour there the record's level (`flat`: gain at white paint, over the
+/// picture's mean, and base). None where no stage reads a picture by the mesh.
+fn grain_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast: f32) -> Option<(u32, ArtColour)> {
+    let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
+    let (stage, source) = stages.iter().filter(|s| s.map != 0xFF).find_map(|s| {
+        let source = m.coords.get(usize::from(s.coord))?.source;
+        (4..=11).contains(&source).then_some((s, source))
+    })?;
+    let (picture, wrap) = laid.picture(m, stage.map)?;
+    let level = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * picture.mean[k] as f32);
+    let gain = [0, 1, 2].map(|k| (level[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
+    let base = [0, 1, 2].map(|k| level[k] * (1.0 - contrast));
+    Some((texture_slot(u32::from(stage.map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
 }
 
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
@@ -1245,7 +1262,14 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if row.set.f0_paint {
             s.art = own_by_paint(s.f0);
         }
-        let warped = if row.set.art_warp { warp_picture(laid, m, s.art, row.set.warp_contrast.unwrap_or(1.0)) } else { None };
+        let contrast = row.set.warp_contrast.unwrap_or(1.0);
+        let warped = if row.set.art_warp {
+            warp_picture(laid, m, s.art, contrast)
+        } else if row.set.art_grain {
+            grain_picture(laid, m, s.art, contrast)
+        } else {
+            None
+        };
         if let Some((_, art)) = warped {
             s.art = art;
         }
@@ -1286,6 +1310,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
                 bail!("{model}/{}: thick= names {name:?}, and the model has no such picture or the surface gives light", m.name);
             };
             (s.texture[3], maps[3]) = (texture_slot(0, 0, [1, 1]), Some([long(picture, 32), long(picture, 40)]));
+            if let Some(own) = s.thick.filter(|t| t.is_ice()).and_then(|t| ice_register(m, t.kind)) {
+                s.art = ArtColour { gain: own, ..ArtColour::MAP };
+            }
         }
         // The heat about a rock's foot (place_light.rs): its light in place of an even glow over the whole of it. A thick liquid's light is
         // its own picture's.
@@ -1302,6 +1329,26 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted, shines });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+}
+
+/// The colour the game's own registers give a surface of ice, as its last stage combines them, encoded: a clear skin adds its
+/// facets' picture times the material's colour, by the stage's scale (half of it here: ART's ceiling; rt_ice.hlsli takes it
+/// twice); frosted ice shows its constant less a half where its painted sky is black, and goes to white with it.
+fn ice_register(m: &model_ir::MaterialIr, kind: materials_table::ThickKind) -> Option<[f32; 3]> {
+    const KONST: u8 = 14;
+    const ZERO: u8 = 15;
+    const LESS_HALF: u8 = 2;
+    let last = m.stages.last()?;
+    let scale = [1.0, 2.0, 4.0, 0.5][usize::from(last.color_scale & 3)];
+    let of = |c: [u8; 4]| [0, 1, 2].map(|k| f32::from(c[k]) / 255.0);
+    match kind {
+        materials_table::ThickKind::Ice if last.color_in[3] == ZERO => Some(of(m.material_color[0]).map(|v| (v * scale * 0.5).min(1.0))),
+        materials_table::ThickKind::IceWhite if last.color_in[3] == KONST && last.color_bias == LESS_HALF => {
+            let konst = m.constants.get(usize::from(last.color_constant.checked_sub(12)?))?;
+            Some(of(*konst).map(|v| ((v - 0.5) * scale).clamp(0.0, 1.0)))
+        }
+        _ => None,
+    }
 }
 
 /// `m` with the picture `mask` not bound: the art reads it white (materials.tsv open=), as the game shows the surface
@@ -2033,6 +2080,22 @@ pub(super) mod tests {
         println!("{} records\n{}", told.len(), told.join("\n"));
     }
 
+    /// Freezeflame's lake (55 77 92, four times), its islands (40 38 122, twice) and its slide (202 253 254 less a half): each
+    /// ice its own colour, never one blue for all.
+    #[test]
+    fn ice_takes_its_colour_from_its_own_registers() {
+        use materials_table::ThickKind;
+        let of = |colour: [u8; 4], konst: [u8; 4], d: u8, bias: u8, scale: u8, kind| {
+            let stage = model_ir::StageIr { color_in: [15, 8, 10, d], color_bias: bias, color_scale: scale, color_constant: 15, ..Default::default() };
+            let m = model_ir::MaterialIr { material_color: [colour; 2], constants: [[255; 4], [255; 4], [255; 4], konst], stages: vec![stage], ..Default::default() };
+            ice_register(&m, kind).map(|c| c.map(|v| (v * 255.0).round()))
+        };
+        assert_eq!(of([55, 77, 92, 255], [255; 4], 15, 0, 2, ThickKind::Ice), Some([110.0, 154.0, 184.0]));
+        assert_eq!(of([40, 38, 122, 255], [255; 4], 15, 0, 1, ThickKind::Ice), Some([40.0, 38.0, 122.0]));
+        assert_eq!(of([204; 4], [202, 253, 254, 255], 14, 2, 0, ThickKind::IceWhite), Some([75.0, 126.0, 127.0]));
+        assert_eq!(of([0, 40, 65, 255], [136; 4], 14, 2, 1, ThickKind::Ice), None, "a far wall keeps its own");
+    }
+
     /// A liquid whose lines lie on another layer gets them as a picture of its own: the game reads no picture its draw
     /// does not bind, and drops the whole record for one it cannot find.
     #[test]
@@ -2582,9 +2645,28 @@ pub(super) mod tests {
             let shown = |texel: f64| f64::from(four.gain[k]) * texel + f64::from(four.base[k]);
             assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.3).abs() < 1e-5, "{four:?} {mean:?}");
         }
+        // Turned over, the mean still shows the colour and a tenth under it shows that much more.
+        let (_, over) = warp_picture(&laid, &ir.materials[0], flat, -4.0).expect("a picture warps");
+        for k in 0..3 {
+            let shown = |texel: f64| f64::from(over.gain[k]) * texel + f64::from(over.base[k]);
+            assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.7).abs() < 1e-5, "{over:?} {mean:?}");
+        }
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
         assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
+        // Its own picture as grain, from a record that held one flat colour: the mean still shows it.
+        let mut own = ir.materials[0].clone();
+        own.pixel_stage_count = 1;
+        (own.stages[0].map, own.stages[0].coord) = (0, 0);
+        own.coords = vec![super::super::model_ir::CoordIr { kind: 1, source: 4, matrix: 30 }];
+        let level = ArtColour { gain: [0.0; 3], base: [0.4; 3], ..ArtColour::MAP };
+        let (_, grain) = grain_picture(&laid, &own, level, 2.0).expect("it reads a picture by the mesh");
+        for k in 0..3 {
+            let shown = |texel: f64| f64::from(grain.gain[k]) * texel + f64::from(grain.base[k]);
+            assert!((shown(mean[k]) - 0.4).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.32).abs() < 1e-5, "{grain:?} {mean:?}");
+        }
+        own.coords[0].source = 1;
+        assert!(grain_picture(&laid, &own, level, 2.0).is_none(), "a sphere picture is no grain");
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains

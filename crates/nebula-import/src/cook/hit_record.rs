@@ -2655,7 +2655,7 @@ lake	Body	painted				0.24 0.51 0.68
         let tables = super::super::census_invariants::shipped().unwrap();
         let gold = tables.substances.get("gold").unwrap();
         let of = OfTable { surface: gold.surface, family: gold.family, art_warp: false };
-        for (model, material, light) in [("coin", "lambert3_v", [0.5; 3]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
+        for (model, material, light) in [("coin", "lambert3_v", [0.6, 0.45, 0.005]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
             let mut r = read(&painted());
             finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
             assert!(r.decided.emission, "{model}/{material}: the light its row gives is lost");

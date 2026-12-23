@@ -2109,7 +2109,8 @@ void test_shader_guard() {
                   squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
               "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
         const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
-        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,kSeaFarCalm*far_sea)));") != std::string::npos &&
+        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,slab?1.0f-kIceMirrorLean:kSeaFarCalm*far_sea)));") != std::string::npos &&
+                  seen_far.find("constboolslab=mode==kOpticIce&&") != std::string::npos &&  // the other lean is the ice's alone
                   seen_far.find("r=lerp(r,rt_environment_sky(g_wrap,dir,kSeaFarRough),far_sea);") != std::string::npos,
               "water: far waves under a pixel leave the mirror's normal for the sky's blur, no white specks over the far sea");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
@@ -5289,10 +5290,11 @@ void test_clear_bodies() {
     // Ice: one law (rt_ice.hlsli), by the units of its way and its own spectrum, and no paint laid on its face.
     check(clear.find("if(mode==kOpticIce)") == std::string::npos && clear.find("Frost") == std::string::npos,
           "ice: no frost is painted over its face, which stood as fog before what it holds");
-    check(transmit.find("constfloat3sigma=ice?kIceTakes/kIceMetre:-log(") != std::string::npos &&
+    check(transmit.find("constfloat3sigma=ice_own?kIceTakes/kIceMetre:-log(") != std::string::npos &&
+              transmit.find("constfloatscatter_w=ice_own?0.0f:") != std::string::npos &&
               transmit.find("constfloatgem_body=(gem||ice)&&!air_bubble?rt_optics(at).body:0.0f;") != std::string::npos &&
               transmit.find("constfloat3own_body=ice?ice_out(ice_body(kIceSeenBack))*max(own_art,kIcePaintLeast):own_art;") != std::string::npos,
-          "ice: it takes red first by the way through it, and its bubbles send back white light with the blue of its depth");
+          "ice: a slab is clear and takes red first by the way through it; a creature of ice has its own paint in its bubbles' light");
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
           "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");

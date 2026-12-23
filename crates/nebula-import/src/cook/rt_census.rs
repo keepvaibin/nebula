@@ -67,36 +67,25 @@ pub struct Recipe {
 /// inside the solid in the gem's own hue (its colour or cast), never on its skin; a look in bent by it and out by its
 /// far face; as thick as itself (gem_thickness); never drawn by the game over the traced picture (no raster row).
 ///
-/// Translucent jade or gemstone (CRYSTAL): a decorative stone over space, its body JADE_BODY (within JADE_BODY_RANGE),
-/// 0.14 of its art's hue, so a thick one glows like backlit jade or sapphire: Space Junk's crystals and octagonal tube,
-/// the assembly blocks' jade, sapphire and amber, the Crystal Switch, the Comet Observatory's jewels and crystal backs,
-/// the miniature's crystals, Kamek's wand jewel.
-pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.14), body: Some(JADE_BODY) };
-pub const JADE_BODY: f32 = 0.28;
-pub const JADE_BODY_RANGE: (f32, f32) = (0.25, 0.32);
-/// Clear cut crystal (CLEAR_CRYSTAL): a crystal that holds something inside, which must read clearly through crisp
-/// refracting glass: the coin and Star Bit cages and boxes (whole and breaking: the Sling Pod's, Gusty's and
-/// Freezeflame's), the capsule cages, the Observatory's inner cage, and the collected star's clear shell (the Power
-/// Star's and Grand Star's Empty). Its body CLEAR_BODY (within CLEAR_BODY_RANGE), 0.06 of its art's hue: a pale clear
-/// cast. Dense jade scatter (m15's 0.40 on every crystal) read these opaque teal.
-pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), body: Some(CLEAR_BODY), ..CRYSTAL };
-pub const CLEAR_BODY: f32 = 0.10;
-/// The crystal cages' bodies (TINTED_CAGES): clear cut crystal that shows its own colour. At CLEAR_CRYSTAL's 0.06 a
-/// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
-/// through it. Its body stays in CLEAR_BODY_RANGE.
-pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
-/// So is the crystal box an item stands in: bright green in the game, a faint grey-blue diamond at CLEAR_CRYSTAL.
-/// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
-pub const TINTED_CAGES: [(&str, &str); 6] = [("crystalcage*", "IndTex*"), ("crystalbox*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
-pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
-pub const CLEAR_CRYSTALS: [(&str, &str); 13] = [
-    ("demopeachcastlegate", "StarPiece1_v*"),
-    ("*star*", "StarPiece1_v*"),
-    ("starpiececluster", "StarPieceClusterMat_v"),
-    ("starpiececluster", "StarPieceClusterMat_v(2)"),
-    ("crystalcage*", "IndTex*"),
+/// A cut crystal or jewel (CRYSTAL): clear with a small tint (owner 12-17, 12-22), 0.10 of its hue in what passes,
+/// taken once over the way whatever its size (rt_transmit.hlsl), and a body CRYSTAL_BODY: white comes through with
+/// 0.86 0.91 0.92 of its light, so what it holds is seen in its own colours. The cages, boxes and planet crystals
+/// have one cool blue-white colour (their rows'): at the game's teal they read green (owner 12-22). The coin cages
+/// and Star Bit boxes, the planets' crystal clusters, the Crystal Switch, the Comet Observatory's jewels and crystal
+/// backs, the miniature's crystals, Kamek's wand jewel. At 0.6 and at 0.22 of their hue, taken again at every turn
+/// inside, Gusty Garden's and Freezeflame's read as green bottle glass.
+pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.10), body: Some(CRYSTAL_BODY) };
+pub const CRYSTAL_BODY: f32 = 0.04;
+pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
+/// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
+/// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
+pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
+/// The Star Bits and the rolling rock's ruby are coloured gems, not clear crystal: a red one is red and a yellow one
+/// yellow, their whole hue in what passes.
+pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
+pub const STAR_BITS: [(&str, &str); 5] = [("rock", "IndTex_v"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
+pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
     ("crystalcage*", "CrackMat*"),
-    ("crystalbox*", "IndTex*"),
     ("capsulecage", "CrystalBackFace*"),
     ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
@@ -128,7 +117,8 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
+    ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
     ("starpiececluster", "StarPieceClusterMat_v"),
@@ -184,40 +174,46 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
 /// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
 /// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
-pub const ICE_BODIES: [(&str, &str); 27] = [
-    ("iceringiceplanet", "BackFaceMat"),
-    ("icesliproad", "BackFaceMat"),
-    ("icecannonplanet", "BackFaceMat"),
+pub const ICE_BODIES: [(&str, &str); 18] = [
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
-    ("iceringfireplanet", "Ice_01_v"),
     ("iceball", "UraMat_v"),
     ("icecube", "lambert2"),
     ("icesliproad", "IceFlame_v"),
     ("icecannonplanet", "IceFlame_v"),
-    ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
     ("icemountainplanet", "marb01L_v"),
     ("icemountainplanet", "marb02L_v"),
-    ("icemountainseesawslip?", "BIceBack01_v"),
     ("icemountainseesawslip?", "Amarb01L_v"),
     ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
-    ("icelavaislandicemovablestepa", "Ice01_v"),
     ("icewaterupdownplanet", "Hyouga03_v"),
-    ("icestep", "IceStep01_Mat"),
-    ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("twinfalllakeplanet", "kori_v"),
     ("twinfalllakeplanetlow", "kori_v"),
     ("mirrormodeltwinfalllake", "kori_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
     ("driftwood", "wood011_v"),
 ];
-/// The clear face of a slab whose far wall is one of ICE_BODIES (the game winds that wall to face in, and adds this face over
-/// it as painted light): ice looked through, with the cracks, the frozen flames and the far wall in it where they stand. `body`:
+/// The far walls of the slabs of ICE_SKINS: solid to the game alone, which bends and tints a copy of the frame on them. Hidden while
+/// tracing: the look through the clear skin is bent by its facets and goes on to what really stands behind. Drawn, they were a
+/// painted blue between the eye and the sky under Freezeflame's lake (the owner, 12-22).
+pub const ICE_FAR_WALLS: [(&str, &str); 7] = [
+    ("iceringiceplanet", "BackFaceMat"),
+    ("icesliproad", "BackFaceMat"),
+    ("icecannonplanet", "BackFaceMat"),
+    ("iceringfireplanet", "Ice_01_v"),
+    ("icemountainplanet", "AIceBack01_v"),
+    ("icemountainseesawslip?", "BIceBack01_v"),
+    ("icelavaislandicemovablestepa", "Ice01_v"),
+];
+/// The clear face of a slab, whose far wall is one of ICE_FAR_WALLS or ICE_BODIES (the game winds that wall to face in, and adds
+/// this face over it as painted light): ice looked through, with the cracks and the frozen flames in it where they stand. The plates of
+/// ice Ice Mario makes too: closed, clear, their own picture (blue, white at the edges) the light in them. `body`:
 /// under a being's (rt_ice.hlsli kIcePainted), so it is the slab's and has no paint of its own.
 pub const ICE_SKIN: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: None, body: Some(0.3) };
-pub const ICE_SKINS: [(&str, &str); 10] = [
+pub const ICE_SKINS: [(&str, &str); 12] = [
+    ("icestep", "IceStep01_Mat"),
+    ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("iceringiceplanet", "FaceMat"),
     ("icesliproad", "FaceMat"),
     ("icecannonplanet", "FaceMat"),
@@ -230,8 +226,9 @@ pub const ICE_SKINS: [(&str, &str); 10] = [
     ("icecube", "lambert2(2)"),
 ];
 /// The skins and the far walls whose light the game bends by its picture of crystal facets: materials.tsv gives each that picture
-/// (thick=ice:HOLLOW:RIDGE:IceCrystal), for the lean of its facets and the milky light in them. Bare, Freezeflame's lake was one
-/// flat navy under a sheet of window glass (to 12-22).
+/// (thick=ice:BEND:EVEN:IceCrystal), for the lean of its facets and the light in them (rt_ice.hlsli ice_light_of): BEND, how far
+/// a facet's level moves the read, in fours of the picture; EVEN, the light its far wall adds everywhere. Bare, Freezeflame's
+/// lake was one flat navy under a sheet of window glass (to 12-22).
 pub const ICE_FACETS: &str = "IceCrystal";
 pub const ICE_FACETED: [(&str, &str); 14] = [
     ("iceringiceplanet", "FaceMat"),
@@ -386,12 +383,11 @@ pub const CRYSTAL_CASTS: [(&str, &str); 11] = [
     ("starduststartplanet", "CryA_v"),
     ("tshapeplanet", "crystal_v"),
 ];
-/// A crystal's cast (CRYSTAL_CASTS, AAA 12-10): its identity hue as the game shows it, from green-teal to cyan (the
-/// Star Bit boxes' green-teal, the cages' teal, Space Junk's teal), clearly coloured (RTAAA-025/026 on m11: the pale cyan
-/// casts read as sky-blue plastic and Space Junk's near-white crystal vanished against black space). The cages' teal is
-/// their stage's own: K0 (0 136 131) x (1 - MAT0) + the screen x MAT0, over the dark (Agent 3 12-10 20:33).
-pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
-pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
+/// A crystal's cast (CRYSTAL_CASTS): one cool blue-white for the cages, the boxes and the planets' crystals (owner
+/// 12-22: clear with a slight tint; at the game's own teal, saturation 0.45 and over, they read teal). The row keeps
+/// 0.10 of it, so what passes is nearly white.
+pub const CRYSTAL_CAST_HUE: (f32, f32) = (180.0, 200.0);
+pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.3, 0.5);
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);

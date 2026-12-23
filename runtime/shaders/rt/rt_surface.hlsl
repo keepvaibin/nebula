@@ -377,14 +377,15 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                 paint.rough = rt_rough_with(own.rough, liquid.slope_lost);
             }
         }
-        [branch] if (rt_is_ice(m)) {
-            rt_paint_ice(m, f, uv, steps, view, away * abs(g_ray.x), kSurfaceTaps, true, paint);
+        // Ice (rt_ice.hlsli): drawn solid, its picture under its skin; looked through, its skin alone, and the light in its facets.
+        const bool skin = second && (w2.w & 255u) == kClassGlass && rt_is_ice_skin(at);
+        float within = -1.0f;
+        [branch] if (rt_is_ice(m) && !skin) {
+            rt_paint_ice(at, m, f, uv, steps, view, kSurfaceTaps, paint);
         }
-        // The clear skin of ice that is looked through: the same relief and rime (a creature's skin is clean, its paint shows).
-        float rime = 0.0f, within = -1.0f;
 #if NEBULA_RT_SURFACE_CLEAR
-        [branch] if (second && (w2.w & 255u) == kClassGlass && rt_is_ice_skin(at)) {
-            rime = rt_paint_ice_skin(f, view, away * abs(g_ray.x), rt_optics(at).body >= kIcePainted, rt_finite(asfloat(g_items.Load(at + 68u))), paint, within);
+        [branch] if (skin) {
+            within = rt_paint_ice_skin(at, m, f, uv, steps, view, kSurfaceTaps, paint);
         }
 #endif
 
@@ -443,9 +444,13 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         class_ = lava ? kClassGloss : class_;
         const float shines = lava || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));
         const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
-        const bool shows_itself = !lava && rt_shows_itself(class_, shines, w3.w, w0.y);
-        const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;  // the dome takes no coat
-        class_ = rt_surface_class(class_, shows_itself, shine);
+        const bool sky = (w0.y & kItemSky) != 0u;
+        const bool star = !sky && !second && rt_star(at);  // in every stage's light: the Grand Star's own light is in its painted shine
+        const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));
+        // The dome takes no coat; a star is under one always.
+        const uint shine = sky ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;
+        class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);
+        rough = star ? kRtStarCoat : rough;
         // The paint it wears (rt_shade.hlsli), on its colour and its shine before any light; one that shows itself is the game's picture,
         // which has it on.
         [branch] if ((g_more.z & kRtHasPaint) != 0u && !second && !shows_itself) {
@@ -463,7 +468,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             p.material.ga = waves_own;  // the crest's light and the white water (rt_clear.hlsl)
         }
         if (within >= 0.0f) {
-            p.material.ga = float2(rime, within);  // ice's rime, and the share of the look its cracks and bubbles take (rt_clear.hlsl)
+            p.material.a = within;  // whether ice has facets, and what they turn back (rt_clear.hlsl)
         }
 #endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the

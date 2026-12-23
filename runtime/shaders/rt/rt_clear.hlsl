@@ -334,7 +334,8 @@ void clear_pixel(uint3 id, bool lone) {
     // Far water: waves under a pixel turn each mirror ray to another bit of the sky, white specks all over the far sea
     // under clouds. With distance their slopes leave the mirror's normal and go into the sky's blur below (the owner).
     const float far_sea = water && !rt_eye_under() ? smoothstep(kSeaFarFrom, kSeaFarTo, length(s.at)) : 0.0f;
-    float3 dir = reflect(look, normalize(lerp(n, shape_eye, kSeaFarCalm * far_sea)));
+    const bool slab = mode == kOpticIce && g_material.Load(here).a > 0.4f * kIceFaceted;  // ice with facets (rt_surface.hlsl)
+    float3 dir = reflect(look, normalize(lerp(n, shape_eye, slab ? 1.0f - kIceMirrorLean : kSeaFarCalm * far_sea)));
     if (dot(dir, over) <= 0.0f) {
         dir = normalize(dir - over * (dot(dir, over) - kMirrorLift));
     }
@@ -440,10 +441,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float4 froth_layer = water && rt_optics(at).body > 0.0f ? g_layer_base.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float froth_sheet = rt_froth_cover(froth_layer.a);
     const float plunge_waves = saturate(struck + wave_foam * (1.0f - struck));
-    // Ice's rime (rt_surface.hlsl: its skin's, rt_ice.hlsli): small crystals in air over the clear face, which mirrors nothing under
-    // them. Ice is no water: rime and froth never meet on a pixel.
     const bool ice = mode == kOpticIce && klass == kClassGlass;
-    const float rime = ice ? kIceRimeHides * g_material.Load(here).g : 0.0f;
     const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves));
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
@@ -461,6 +459,25 @@ void clear_pixel(uint3 id, bool lone) {
     float3 v = float3(1.0f, 1.0f, 1.0f);
     if (sun_traced) {
         v = saturate(g_sun_soft.Load(here).rgb);
+    }
+    // How open a slab of ice is about what stands on it (ice_taken): rays over the half space of its still face, their spread turned by
+    // the pixel and the frame, as every light here is, for the filter over time. By the stage's constant sky alone a stump, a boulder
+    // and Mario left no dark on Freezeflame's lake and stood on it like cut-outs (the owner, 12-22).
+    float open_ = 1.0f;
+    if (slab) {
+        const float2 turned = rt_sample(id.xy, g_more.y, kSampleNear);
+        const float3 side = normalize(abs(shape_eye.y) < 0.9f ? cross(shape_eye, float3(0.0f, 1.0f, 0.0f)) : cross(shape_eye, float3(1.0f, 0.0f, 0.0f)));
+        const float3 across = cross(shape_eye, side);
+        float taken = 0.0f;
+        [loop] for (uint k = 0u; k < kIceOpenRays; ++k) {
+            const float up2 = (float(k) + turned.x) / float(kIceOpenRays);  // by the cosine: the disc's rings in equal parts
+            const float ring_ = sqrt(up2), about = 2.39996f * float(k) + 6.2831853f * turned.y;
+            const float3 way = normalize((side * cos(about) + across * sin(about)) * ring_ + shape_eye * sqrt(max(1.0f - up2, 0.0025f)));
+            uint met;
+            const float far_ = occluder_at(rt_ray_origin(s, way), way, kIceOpenReach, kMaskSolid | kMaskCutout | kMaskGlow, false, met);
+            taken += far_ >= 0.0f ? ice_taken(far_) : 0.0f;
+        }
+        open_ = 1.0f - taken / float(kIceOpenRays);
     }
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
     const float water_f = paths.fresnel;
@@ -499,10 +516,13 @@ void clear_pixel(uint3 id, bool lone) {
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
     // space mirrored half the starfield, the lava and the sun a real one does: dull and dark over what it holds.
     const bool pane = (mode == kOpticGlass || mode == kOpticIce) && rt_finite(asfloat(g_items.Load(at + 68u))) < kPaneThick;
-    const float face_f = (pane ? 2.0f * f / (1.0f + f) : f) * (1.0f - rime);
+    const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
     const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
+    // Ice's facets (rt_ice.hlsli): the light in them, and what one with air behind it turns back whole.
+    const float ice_turned = slab ? kIceMirrorShown + max(g_material.Load(here).a - kIceFaceted, 0.0f) : 0.0f;
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
+                           : ice   ? silvered_f + (1.0f - silvered_f) * ice_turned
                            : water || foam ? water_f : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + (mirror_traced ? float3(0.0f, 0.0f, 0.0f) : rt_grid_glints(s.at, n, -look, m, lobes))) *
                          (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
@@ -519,10 +539,13 @@ void clear_pixel(uint3 id, bool lone) {
         fall_matte = 1.0f - fall_mirror_share(fall_w);
         frame_share = saturate(2.0f * (1.0f - through.a));
     } else if (ice) {
-        // The cracks and the clouds of bubbles under the skin (rt_surface.hlsl: rt_ice.hlsli ice_within), lit from all about them: the
-        // sun that comes into ice wanders, so a shadow on it is soft and never black.
-        under = lerp(t, min(rt_lin(g_layer_base.Load(here).rgb), 0.95f) * ice_light(v, sun, sky, dot(n, rt_sun_about(n))), g_material.Load(here).a);
-        under = lerp(under, kIceRime * (sun * v * saturate(dot(n, rt_sun_about(n))) + sky), rime);
+        // The light in its facets (rt_surface.hlsl: rt_ice.hlsli ice_glow) added over the look through, as the game adds it, and lit
+        // from all about: the sun that comes into ice wanders, so a shadow on it is soft and never black.
+        if (slab) {
+            const float3 glow = rt_lin(g_layer_base.Load(here).rgb);
+            under = t * (ice_through_open(open_) * (1.0f - 0.5f * max(glow.r, max(glow.g, glow.b)))) +
+                    glow * ice_light(v, sun, sky * open_, dot(n, rt_sun_about(n)));
+        }
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
         // way through (rt_transmit.hlsl, the Beer-Lambert walk and its in-scatter), never a flat paint laid on the

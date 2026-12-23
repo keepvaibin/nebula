@@ -6,7 +6,7 @@
 // galaxy/render/pbr/surface_decal.h gives the same text to the tests.
 //
 // A decal is a box in the eye's space: three rows taking a point of it to the unit box (x across the print, y along it
-// heel to toe, z out of the ground; inside where each is within 1), and its look: x the share of the colour taken at the
+// heel to toe, z out of the ground; inside where x and y are within 1 and z lies from -kPbrDecalBelow to 1), and its look: x the share of the colour taken at the
 // print's floor, y the roughness added there (negative: smoother, packed snow), z the dent's depth in units, w its
 // strength (the print's fade as it melts away, 0 to 1). The print's shape is a sole: a toe and a heel, each an ellipse,
 // joined smoothly; its depth goes from the rim to the floor over a band of the box's size, and its walls give the normal
@@ -18,6 +18,10 @@ static const uint kPbrDecalsMost = 256u;      // a frame's decals at most (Nebul
 static const uint kPbrDecalBytes = 64u;
 static const float kPbrDecalWall = 0.22f;     // the dent's wall, in the unit box: from its rim to its floor
 static const float kPbrDecalStep = 0.02f;     // the step the depth's slope is measured over, in the unit box
+// The box reaches this many of its half depths under the print's place, and fades over the last one. The game lays a print at
+// Mario's own place, which stands over the drawn ground: by one to two half depths on Good Egg's bean planet, where no print
+// showed with the box even about its place. The original's quad floats over the ground there and is seen all the same.
+static const float kPbrDecalBelow = 3.0f;
 
 struct PbrDecal {
     float4 to_box[3];   // the eye's space to the unit box
@@ -45,14 +49,14 @@ inline float pbr_decal_ellipse(float2 q, float2 c, float2 r) {
     return (k - 1.0f) * min(r.x, r.y);
 }
 
-// The print's depth at a place of its plane, 0 outside to 1 at its floor: the toe and the heel joined smoothly.
+// The print's depth at a place of its plane, 0 outside to 1 at its floor, as the game's own print picture draws it: one
+// rounded sole filling the quad, a notch at its heel's end (y -1) and three treads across it that the floor stands up in.
 inline float pbr_decal_print(float2 q) {
-    const float toe = pbr_decal_ellipse(q, float2(0.0f, 0.34f), float2(0.62f, 0.6f));
-    const float heel = pbr_decal_ellipse(q, float2(0.0f, -0.56f), float2(0.46f, 0.4f));
-    // A smooth union (polynomial, a band of 0.18): the arch between them is a shallow neck, not a seam.
-    const float h = saturate(0.5f + 0.5f * (heel - toe) / 0.18f);
-    const float d = lerp(heel, toe, h) - 0.18f * h * (1.0f - h);
-    return pbr_decal_step(0.0f, kPbrDecalWall, -d);
+    const float sole = pbr_decal_ellipse(q, float2(0.0f, 0.0f), float2(0.8f, 0.92f));
+    const float notch = 0.3f - sqrt(q.x * q.x + (q.y + 0.95f) * (q.y + 0.95f));
+    const float d = max(sole, notch);
+    const float tread = pbr_decal_step(0.3f, 0.8f, cos(q.y * 11.3f)) * pbr_decal_step(kPbrDecalWall, 2.0f * kPbrDecalWall, -d);
+    return pbr_decal_step(0.0f, kPbrDecalWall, -d) * (1.0f - 0.3f * tread);
 }
 
 inline float3 pbr_decal_row(float4 row) { return float3(row.x, row.y, row.z); }
@@ -65,11 +69,11 @@ inline PbrDecalSurface pbr_decal_apply(PbrDecal d, float3 at, PbrDecalSurface s)
     const float3 q = float3(pbr_decal_dot(d.to_box[0], at), pbr_decal_dot(d.to_box[1], at), pbr_decal_dot(d.to_box[2], at));
     const float3 across = pbr_decal_row(d.to_box[0]), along = pbr_decal_row(d.to_box[1]), out_of = pbr_decal_row(d.to_box[2]);
     const float out_size = dot(out_of, out_of);
-    const bool inside = abs(q.x) < 1.0f && abs(q.y) < 1.0f && abs(q.z) < 1.0f && d.look.w > 0.0f && out_size > 0.0f;
+    const bool inside = abs(q.x) < 1.0f && abs(q.y) < 1.0f && q.z < 1.0f && q.z > -kPbrDecalBelow && d.look.w > 0.0f && out_size > 0.0f;
     // Only a face that turns the way the print was pressed takes it (not a wall the box reaches over), and the box's top
     // and bottom fade it.
     const float facing = inside ? dot(s.n, out_of) / sqrt(out_size) : 0.0f;
-    const float w = inside ? d.look.w * pbr_decal_step(0.35f, 0.7f, facing) * pbr_decal_step(0.0f, 0.25f, 1.0f - abs(q.z)) : 0.0f;
+    const float w = inside ? d.look.w * pbr_decal_step(0.35f, 0.7f, facing) * pbr_decal_step(0.0f, 0.25f, 1.0f - q.z) * pbr_decal_step(0.0f, 1.0f, q.z + kPbrDecalBelow) : 0.0f;
     const float2 p = float2(q.x, q.y);
     const float depth = inside ? pbr_decal_print(p) : 0.0f;
     PbrDecalSurface o = s;

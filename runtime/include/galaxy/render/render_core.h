@@ -457,6 +457,7 @@ private:
     // Spray and drops (rt_effects.tsv) are lit as white water by the traced sun and sky: a particle draw's constants
     // `index` of this walk, `rows` swapped for `lit`'s where they are such a draw's.
     void rt_white_reset() noexcept;
+    void rt_white_lamps(const float* at, float* rows) const;
     void rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const;
     void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);

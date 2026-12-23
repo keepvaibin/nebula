@@ -75,17 +75,19 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // A cut stone is always a body (RT-AAA spec, Optical Mode 1): refracted in by its facet, three colours at its index
 // less and more kCrystalSpread (dispersion: rainbow edges), turned back inside by total internal reflection, out
 // again. Its colour is its transmittance over its thickness (item word 17), or where the record gives none (a shell's
-// 0) over its first chord inside: the stone's cast at its own size. A solid met inside it before its far face (a coin,
-// Star Bits, a mushroom, Mario in a cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn
-// (a cut stone's facets each turn it its own way: bent whole the thing inside broke into shreds across the facets),
-// through the stone's cast at its tint keep (kGemInteriorKeep where its record gives none: an encased thing legible in
-// its own colours).
-static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteriorKeep = 0.14f;
+// 0) over its first chord inside. A solid met inside it before its far face (a coin, Star Bits, a mushroom, Mario in a
+// cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn (a cut stone's facets each turn it
+// its own way: bent whole the thing inside broke into shreds across the facets).
+// A cut stone takes its record's tint keep of its hue (its cast's brightest channel whole) from what passes, once over
+// its way: whatever its size and however often the light turns inside (kGemTint where the record gives none). A clear
+// crystal's row keeps 0.12: white comes through with 0.9 of its light and its hue moved by under 0.06, so what it holds
+// is seen in its own colours (owner 12-17, 12-22). At a box's 0.6, taken 2.5 times for a look through and again at
+// every turn inside, white came through Gusty Garden's Star Bit crystal as 0.03 0.89 0.47: a green stone.
+static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemTint = 0.12f;
 // A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
 // Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
 static const float kGlobeIor = 1.0f;
-static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 static const float kIcePaintLeast = 0.35f;  // a creature of ice: its paint never under this
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
@@ -1238,7 +1240,6 @@ void transmit_pixel(uint3 id, bool lone) {
         float3 out_normal = n;  // a body: the last face's normal toward the outside
         float inside = 0.0f;    // a body: the way inside
         float chord = 0.0f;     // a body: its first chord inside (a crystal's colour over it where the record gives no thickness)
-        bool interior = false;  // a crystal: a solid met inside it (kGemInteriorBend, kGemInteriorKeep)
         bool trapped = false;   // a body: its last turn inside was total internal reflection (no way out was left)
         // A crystal: its placement's hue, the vertex colour of the first face met inside (the Star Bit boxes' emerald in
         // Gusty Garden, teal in Melty Molten), at its brightest channel whole: a grey vertex colour (a cage's) is white.
@@ -1556,7 +1557,6 @@ void transmit_pixel(uint3 id, bool lone) {
                     why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (kMeetsGlass && way_kind == kWayBody && solid) {
                     inside += k.far_;
-                    interior = gem_inside;
                 } else if (kMeetsGlass && way_kind == kWayBody && first && !gem_sheet) {
                     // No face to leave by (an open mesh walked as a solid): one wall's way at its thickness and the
                     // slant, never none (a way of 0 gave the stone none of its own light).
@@ -1841,8 +1841,7 @@ void transmit_pixel(uint3 id, bool lone) {
                                     (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v +
                                      rt_grid_light_whole(s.at, n_eye, 0xFFFFFFFFu, true));
         } else {
-            // Over its thickness, or its first chord where the record gives none (a crystal's shell row); a solid inside
-            // a crystal through its cast at the tint keep (kGemInteriorKeep where its record gives none).
+            // Over its thickness, or its first chord where the record gives none (a crystal's shell row).
             const float body_thick = gem_sheet ? kThinGlass : thickness >= kThinGlass ? thickness : max(chord, 1.0f);
             // A gem's volume (its row's body: a jade, a sapphire, an amber, Space Junk's cyan): one radiative-transfer
             // law, as a water globe's. What lies behind passes by Beer-Lambert (T below), and the stone's own light
@@ -1850,32 +1849,23 @@ void transmit_pixel(uint3 id, bool lone) {
             // a thick heart a deep glowing colour, lit by gem_in_scatter. Ice's body
             // is the share its bubbles take of a straight look over its thickness, by the same law; a body of no body clear whole.
             const float gem_body = (gem || ice) && !air_bubble ? rt_optics(at).body : 0.0f;
-            // Ice's is the slide's own body: what is frozen near its skin is seen, and by the metre it goes into light blue, never dark.
+            // A slab's is clear to its far wall, tinted by the way alone: its milky light lies in its facets (rt_clear.hlsl).
             const bool ice_own = ice && gem_body < kIcePainted;
-            const float scatter_w = ice_own ? 1.0f - exp(-inside / kIceSeenDeep) : (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
-            // Its record's tint keep where it gives one (a clear cut crystal's 0.06, a jade's 0.14), else kGemInteriorKeep.
-            // Held to kGemInteriorKeep and kGemCastLeast at least, the coin cages and Star Bit boxes asked 0.06 of their
-            // hue and showed 0.35 of it at full strength, compounded over every way inside: a green stone (owner 12-17).
+            // A cut stone's way counts once over, however long.
+            const float way = crystal ? min(inside, body_thick) : inside;
+            const float scatter_w = ice_own ? 0.0f : (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float record_keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
-            const float keep = record_keep > 0.0f ? record_keep : kGemInteriorKeep;
+            const float keep = record_keep > 0.0f ? record_keep : kGemTint;
             const float3 placed_cast = colour * saturate(placement);
             const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
-            // A crystal seen through (no solid inside) by its cast at kGemCastOut of the keep (kGemCastLeast where its record
-            // gives none): by the cast whole Gusty Garden's and the breakable crystals read a deep blue-cyan (RTAAA-026).
-            const float3 sigma = ice ? kIceTakes / kIceMetre : -log(interior ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep)
-                                      : crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, record_keep > 0.0f ? saturate(keep * kGemCastOut) : kGemCastLeast)
-                                                : cast) /
+            const float3 sigma = ice_own ? kIceTakes / kIceMetre : -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
-            // what lights it inside. By its cast (its transmittance's hue, brightest channel whole: a crystal's is held
-            // pale, kGemCastOut) Space Junk's teal crystal scattered a milky grey.
-            // Ice's is what its bubbles send back, white with the blue of its depth; a creature's (half a body or more) has the
-            // creature's paint in it.
-            const float gem_paint = ice_own ? 0.0f : 1.0f;
-            const float3 own_art = scatter_w * gem_paint > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
+            // what lights it inside.
+            // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
+            const float3 own_art = scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
-            const float3 own = ice_own ? ice_seen_deep() * ice_light(sun_v, max(g_sun_light.rgb, 0.0f), max(g_sky_light.rgb, 0.0f), dot(n_eye, rt_sun_about(n_eye)))
-                               : scatter_w > 0.0f ? own_body * gem_in_scatter(s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
+            const float3 own = scatter_w > 0.0f ? own_body * gem_in_scatter(s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
             // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
             // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the
@@ -1887,7 +1877,7 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
             // The share scattered is taken from the way straight through (the single-scatter albedo's split): by adding
             // it over what passed whole, a clear cut crystal took a milky veil over the thing it holds.
-            const float3 passed = lerp(behind * exp(-sigma * inside), own, scatter_w);
+            const float3 passed = lerp(behind * exp(-sigma * way), own, scatter_w);
             if (colours == 3u) {
                 t[c] = passed[c];
             } else {

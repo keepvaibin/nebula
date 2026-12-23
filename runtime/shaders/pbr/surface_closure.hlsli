@@ -270,7 +270,10 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
     o.mirror_f0 = lerp(one * dielectric, s.f0, s.metalness);
     // Nor does it rise at a flat look there: in a coat of 1.5 no way is flatter than 42 degrees from straight in, where a
     // mirror has not begun to rise. Risen to 1 as in air, paint under lacquer lay white under every low sun.
-    o.mirror_f90 = lerp(one, o.mirror_f0, saturate(s.coat));
+    // A surface that mirrors next to nothing straight on has no edge that does (Lagarde 2014): one the game holds black, its
+    // index sent to 1 with its paint (rt_records.cpp), is black at every look. Every real index, 1.22 and up, is as it was.
+    const float real = saturate(max(o.mirror_f0.x, max(o.mirror_f0.y, o.mirror_f0.z)) * 100.0f);
+    o.mirror_f90 = lerp(one * real, o.mirror_f0, saturate(s.coat));
     const float2 d = pbr_dfg(o.nv, s.roughness);
     const float e = max(d.x + d.y, 1e-4f);
     const float3 single = o.mirror_f0 * d.x + o.mirror_f90 * d.y;

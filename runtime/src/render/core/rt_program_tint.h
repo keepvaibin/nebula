@@ -131,7 +131,7 @@ inline bool rt_program_sunk(const std::uint32_t* words, std::size_t count, std::
 // raster_colour). `live`: the draw's block (rt_glue.cpp rt_program_live: word 0 its mask, words 1-14 head words 5-18),
 // or null. False where the words are not a program.
 inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, std::uint32_t env, float env_value, const std::uint32_t* live,
-                                float out[4], float texel = 0.5f) {
+                                float out[4], float texel = 0.5f, float vertex = 0.5f) {
     using namespace program_tint;
     if (words == nullptr || count < kRtProgramHeadWords) {
         return false;
@@ -160,7 +160,7 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
     const Rgba material[2] = {rgba8(head[15]), rgba8(head[16])};
     const Rgba ambient[2] = {rgba8(head[17]), rgba8(head[18])};
     const std::uint32_t bits = head[19];
-    const Rgba grey{{0.5f, 0.5f, 0.5f, 1.0f}};
+    const Rgba grey{{vertex, vertex, vertex, 1.0f}};
     const Rgba mapped{{texel, texel, texel, 1.0f}};
     // The rasteriser's colour `code` under full light (rt_common.hlsli rt_program_raster, the lights' alpha whole).
     const auto raster = [&](std::uint32_t code) -> Rgba {
@@ -380,6 +380,9 @@ inline bool rt_program_env_tint(const std::uint32_t* words, std::size_t count, s
 // brother's own), and no share of the old colours makes the new: its gain and base are fitted anew to the program over
 // its map's texels, at the brightness the cook lifted the record to. Every other record goes by rt_record_live, and so
 // does one whose change is one share of each channel (a fade), or whose vertex colour is on the gain or the base alone.
+// What the game's values turn wholly black, painted reflections and all, loses its shine and its metal too: the
+// Observatory's locked parts, black until the game gives them their light, mirrored their sky as a dark grey, and their gold
+// trim, which the game dims by a constant of its program, stayed gold.
 [[nodiscard]] pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count,
                                                    std::uint32_t env, const std::uint32_t* live) noexcept;
 
