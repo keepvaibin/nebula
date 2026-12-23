@@ -461,9 +461,10 @@ pub const GLINTS: [&str; 8] =
     ["coin", "coinflower", "koopaplatecoin", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece"];
 pub const GLINT: (f32, f32) = (45.0, 60.0);
 /// The electric rails' light on what they run beside, candela a metre (their posts' balls: a lamp): a faint even glow in the rail's own
-/// colour (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure).
+/// colour (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure), as strong as the RingBeamer's ring. A
+/// post's ball gives the least: its line's ends light the ground there already, and at 12 each post stood in a pool of its own.
 pub const RAILS: [&str; 3] = ["electricrail", "electricrailmoving", "electricrailpoint"];
-pub const RAIL: (f32, f32) = (4.0, 20.0);
+pub const RAIL: (f32, f32) = (4.0, RING_MOST);
 /// The most the RingBeamer's ring gives, candela a metre: a thin line of light over a lit deck, where a rail runs in the
 /// dark. At 10 its red on the floor was 3 %, not seen; at 80 too bright (the owner, 12-22). 30 is about 9 %: just seen.
 pub const RING_MOST: f32 = 40.0;
