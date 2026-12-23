@@ -417,7 +417,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     PbrSurface made = mirror_surface(own_item, g_material.Load(pixel), base.rgb);
     made.scatter = furred ? float3(0.0f, 0.0f, 0.0f) : made.scatter;  // the strands are over the skin
     const bool scatters = any(made.scatter > 0.0f);
-    const PbrLook shares = pbr_look(made, dot(smooth_, eye_way), own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f,
+    const PbrLook shares = mirror_look(own_item, made, dot(smooth_, eye_way), own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f,
                                     scatters ? rt_item_bend(own_at, g_item_map.Load(pixel).y) : kRtFlat);
     const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), made.scatter);
     const float3 sky = max(g_sky_light.rgb, 0.0f);

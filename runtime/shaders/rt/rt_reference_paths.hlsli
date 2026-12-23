@@ -23,7 +23,7 @@ static const uint kRefBounces = 64u;
 // whose item is not known keeps its slot's rule.
 uint ref_self(int2 pixel, uint slot) {
     const uint here = g_item_map.Load(int3(pixel, 0)).x;
-    return here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? slot : 0xFFFFFFFFu;
+    return here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? slot : slot | kSelfOnlyOwnBody;
 }
 
 // What a light adds at a surface: on its body, and on its faces (`mirrors`, seen along h.view). Every lamp is chosen by one
@@ -166,7 +166,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         float rough = 1.0f;  // of the way's lobe
         if (!ends) {
             const PbrSurface s = rt_hit_surface(h, false);
-            const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+            const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
             sent = lighting && !h.listed ? rt_hit_emission(h, true) : s.emission * (h.listed ? shows : 1.0f);
             const float3 sun_way = rt_sun_about(h.ns);
             float3 v, to_sun;
@@ -180,7 +180,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
                 sent += sun_body * square +
                         (pbr_light_mirror(lit, wide, v, to_sun) + pbr_light_coat(lit, wide, v, to_sun)) * square;
             }
-            const RefLit lamp = ref_lamp(s, look, h.at, rt_off(h.at, h.ng), h.ns, h.view, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
+            const RefLit lamp = ref_lamp(s, look, h.at, rt_off(h.at, h.ng), h.ns, h.view, rt_hit_self(h), seed);
             sent += lamp.body + lamp.mirrors;
             way = ref_way(look, rt_random(seed), on);
             rough = way == kRefCoat ? s.coat_roughness : s.roughness;

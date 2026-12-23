@@ -326,7 +326,7 @@ teresamansionglaringlightb	own	400
 tripodbosscore/core_v	own	479
 tripodbosscore/eyelight_v_x	own	400
 whiteroom	own	1500
-jumpbeamerbeam/beam	own	10
+jumpbeamerbeam/beam	own	30
 eyebeamerbeam	own	600
 groundstar	1.0 0.90 0.40	200
 starduststar	1.0 0.90 0.40	200
@@ -434,6 +434,9 @@ lavabegomanplanetmiddle/glowlightline	own	60
 nearfire	1.0 0.82 0.50	400
 # The ? block (rt_census.rs TIER_C): a hero collectible, a mild light of its own colour as a coin's.
 itemblock	own	40
+# The ? block of the walkways and Buoy Base (coinblock) is painted unlit in the game: by the traced light alone it was a
+# dim brown block with a purple ? in shade. It takes the ? block's own mild light.
+coinblock/question_mat_v	own	40
 # Good Egg capsule's Power Star (rt_census.rs TIER_C_PROGRAM): lit as every Power Star.
 foostar	own	900
 # Good Egg capsule (owner 12-09): its 34 blue and red lamps are accents, 15 cd each (at 60 the capsule flooded purple).
