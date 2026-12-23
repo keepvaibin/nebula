@@ -2240,6 +2240,13 @@ bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_wor
            std::fabs(e[1]) + up * e[2] <= radius * std::sqrt(1.0f + up * up);
 }
 
+void rt_landmark_hue(const float seen[3], float light[3]) noexcept {
+    const float most = std::max({seen[0], seen[1], seen[2]});
+    for (unsigned c = 0; c < 3u; ++c) {
+        light[c] = most > 0.0f && std::isfinite(most) ? 1.0f - kRtLandmarkHue * (1.0f - std::max(seen[c], 0.0f) / most) : 1.0f;
+    }
+}
+
 bool rt_landmark_light(std::vector<RtLamp>& lamps, const RtLandmarkLight& drawn, RtLandmarkLight& last) {
     if (std::none_of(lamps.begin(), lamps.end(), [](const RtLamp& lamp) { return lamp.macro; })) {
         last = {};

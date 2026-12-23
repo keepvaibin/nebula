@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include <nebula_game_api.h>
 #include <nebula_geometry.hpp>
 
@@ -137,6 +139,27 @@ namespace ParticleSubstance {
         }
         for (u32 c = 0; c < 3; c++) {
             rAboutOut[c] += cFillShare * fill;
+        }
+    }
+
+    // Smoke, steam and dust are white, and the eye, used to the light of the place, sees them so: they take a quarter of a light's hue, and of its strength
+    // the fourth root (a fifth of white is two thirds of it). With all of both Mario's dust was pale blue at the Star Festival, sand brown at Drip Drop and
+    // a dark grey in the Observatory. A darker place still gives darker smoke. `seen`: how much of the key light reaches it.
+    const f32 cSmokeHue = 0.25f;
+    inline bool isWhite(const ParticleSubstanceData* pRow) {
+        return pRow != nullptr && (pRow->mSubstance == Kind_Smoke || pRow->mSubstance == Kind_Steam || pRow->mSubstance == Kind_Dust);
+    }
+    inline f32 brightOf(const f32 (&rLight)[3]) {
+        return 0.2126f * rLight[0] + 0.7152f * rLight[1] + 0.0722f * rLight[2];
+    }
+    inline void whiten(f32 (&rKey)[3], f32 (&rAbout)[3], f32 seen) {
+        const f32 key = brightOf(rKey);
+        const f32 about = brightOf(rAbout);
+        const f32 all = about + key * seen;
+        const f32 lift = all > 0.001f && all < 1.0f ? std::sqrt(std::sqrt(all)) / all : 1.0f;
+        for (u32 c = 0; c < 3; c++) {
+            rKey[c] = lift * (key + cSmokeHue * (rKey[c] - key));
+            rAbout[c] = lift * (about + cSmokeHue * (rAbout[c] - about));
         }
     }
 }  // namespace ParticleSubstance
