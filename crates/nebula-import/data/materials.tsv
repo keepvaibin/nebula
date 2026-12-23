@@ -168,7 +168,7 @@ signature	only	substance	set	state	reason	seen on
 0a955bed2b375de9		panel	emission=45	verified		astrocountdownplate/StarNumber01_v_x +1
 0ab3684996dd9d63		cream		verified		birthdaycakeplanetlow/cream01Low_v +1
 0acd2997936a260a		skin-smooth		verified		dinopackun/Head_Mat_v +1
-0af2e0deabb09a78		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplanetc/cream06_v +1
+0af2e0deabb09a78		chocolate		verified	a swirl of red sauce, as its picture	choconveyorplanetc/cream06_v +1
 0af81dcbb40604bc		brick		verified		waterroadcaveplanet/renga_v
 0afad5a88510e024		painted-metal		verified		koopajrnormalshipalow/k_tetu01_v +5
 0b191ab013e71cff		glass-pane		verified		astrodomeentrancemachine/glass_v
@@ -297,7 +297,7 @@ signature	only	substance	set	state	reason	seen on
 14596eb8fbb290a4		wood		verified		heavensdoormysteriousplanet/kirikabu00_v +1
 1463c2c704d69c6f		wood		verified		phantomshipalow/tesuri_parts_mat_low_v +1
 1469a0895aba22a8		earth		verified		questionflowergardenplanet/jimen00_v
-1483a17c6e33b1bf		cream		verified		choconveyorplanetblow/Choco00_v
+1483a17c6e33b1bf		chocolate		verified		choconveyorplanetblow/Choco00_v
 14bc9315f06a3e21		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	floaterlandplanet/akasabiwall_v
 14c9012eb7047745		chitin		verified		bigflybody/lambert6
 14e70950dad966a3		wood		verified		dangersignboard/lambert2_v
@@ -456,7 +456,7 @@ signature	only	substance	set	state	reason	seen on
 20d6c7e85566ad2a		skin		verified		koopajr/Body_Mat_v +2
 20f9bea8d661468f		wood		verified		tripodplanet/lambert25_v
 2107f8120eb7a6ed		leaf		verified		springflower/Leaf_v
-214369b25bd97eed		cream		verified		choconveyormovechocoa/Choco00_v
+214369b25bd97eed		chocolate		verified		choconveyormovechocoa/Choco00_v
 21443c5e03fa1ae3		glass		verified		electricbazookaplanetlow/bottleLow_v
 21443c5e03fa1ae3	electricbazookaplanetlow/bottleLow_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 217ab71b7eb6f7b9		brick		verified		astrodomekitchen/plstr03L02_v
@@ -1249,7 +1249,7 @@ signature	only	substance	set	state	reason	seen on
 59df1554e131e214		gold		verified		astrodomebedroom/gold_v
 59e526d337d6494c		wood		verified		phantomfirewood/lambert30_v
 59e9468225f4296a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	icemountainplanet/rust10S_v
-5a04171b0cf0a142		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplanetalow/cream06_v
+5a04171b0cf0a142		chocolate	under=0.000,0.008,0.006	verified	the cake's swirl from afar	choconveyorplanetalow/cream06_v
 5a0a8b8083528bbb		painted-metal		verified		hugebattleshipplanet/KillerGunnerMat_v
 5a131d930d0a75e4		gold		verified		questioncoin/lambert9_v
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
@@ -1647,7 +1647,7 @@ signature	only	substance	set	state	reason	seen on
 73199de69bf227b6		cotton		verified		luiginpc/Body1_v
 731cb4d9f0fe8521		rock		verified		honeyqueenplanet/rock01_v
 732dcb9487f8a2af		not-drawn		verified		icelavaislandicemovablestepa/Ice03_v
-735775f5697edc87		cream		verified		holebeltconveyerpartsg/B_Cream07_v +1
+735775f5697edc87		chocolate		verified		holebeltconveyerpartsg/B_Cream07_v +1
 735b42b70735cf1a		wood		verified		twinfalllakeplanet/nennrin_v
 735e58d9199a3a77		grass	through=0,0,0	verified		diskflowerplanet/GrassMat_v +1
 736e27c7d2aec04a		wood		verified		teresaracegoalplanet/lambert2_v +1
@@ -2172,7 +2172,7 @@ signature	only	substance	set	state	reason	seen on
 97bf205c298451cf		painted-metal		verified		questionboxmovestepb/Red00_v +11
 97c88f84893f147d		wood		verified		mshaperelayplanetlow/Poihana01_v +3
 97de32e89cb28765		painted-metal		verified		reversegravitytowerplanetlow/lambert6_v
-97e03e44f762be9e		cream		verified		holebeltconveyerplanet/Choco_02_v
+97e03e44f762be9e		chocolate		verified		holebeltconveyerplanet/Choco_02_v
 97e48b1974a21c2f		not-drawn		verified		lensflare/LensFleareMat
 97e9928756528e02		rock		verified		ghostshipcaveplanetlow/Rock64_v
 97fddb0b70dacd73		rock		verified		foresthomebridge/Rock05_v
@@ -2385,7 +2385,7 @@ a6eb3bc6e960b182		wood		verified		forestpoihanafencea/kirikabu_white_v +1
 a6f1d6d2ea56c4b5		water		verified		honeyqueenplanetlow/water_v
 a726587303de19ba		painted-metal		verified		cannonstormspaceshipplanet/duct01_v
 a72a6c2d2f0ac5e6		lava	emission=300	verified		lavahomevolcanoinnerflow/LavaMat_v
-a74ed90e1c0757ca		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplaneta/cream06_v
+a74ed90e1c0757ca		chocolate	under=0.000,0.008,0.006	verified	the cake's swirl: dark chocolate, its marbling faint	choconveyorplaneta/cream06_v
 a762c81c02170ac5		brick		verified		teresaracegoalplanet/Goal_Mat_v +1
 a78377d1ba601339		ember	emission=50	verified		lavaprominencetriple/ProminenceMat_v
 a7843ad361cd4786		painted-metal		verified		bombbirdbomb/BombBirdBomb_Mat
@@ -3203,7 +3203,7 @@ e0ac837482faa0ed		skin-smooth		verified		hanachanhead/HanachanAngly1_v +1
 e0adb5dc8530d2bd		chitin		verified		bossstinkbug/Eyelid_v +1
 e0d1ba67975631e5		cake		verified		birthdaycakeplanet/sponge01_v +5
 e0d3a20d5d9ea27e		rock		verified		submarinevolcanoplanetlow/CutStoneA_v
-e0d3c88b4d008f3a		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplanetclow/cream06_v
+e0d3c88b4d008f3a		chocolate		verified	a swirl of red sauce from afar	choconveyorplanetclow/cream06_v
 e0f06badb5825780		wood		verified		icemountainseesawnoslipa/Wood01_v
 e10622c24b6f4fe8		wood-varnished		verified	its picture is mostly wood; its gold trim is painted on it	astrolibrary/Telescope_v
 e127e2b67faacc47		sand		verified		sandcolumn/Dummy01(2)
@@ -3577,7 +3577,7 @@ f437a59784e7629a		brass		verified		tripodbossgearb/FixIronGold +4
 f438164c61b551aa		plastic		verified		cubebubbleexrotatewalls/___e___A__1_
 f43c2e8d3af5feec		not-drawn		verified		astrodomewell/zz_kasan_v_x
 f45301af6d57a164		not-drawn		verified		miniaturegalaxyshadow/ShadowMat
-f4589836a1dedb33		cream		verified		choconveyormovechocoa/chocoSide01_v
+f4589836a1dedb33		chocolate		verified		choconveyormovechocoa/chocoSide01_v
 f458f1c407de3348		eye		verified		unizo/Unizo_Eye_Mat +1
 f46c3beaa9e62dee		brick		verified		diskgardenplanetlow/Low_f_v
 f48be05e984f62d9		brick		verified		darknessroomplanet/lambert6_v +7
