@@ -183,10 +183,11 @@ inline float thick_sheen(float3 n, float3 view) {
 }
 // The bright lines that run over honey: the game lays four round lights over it by its normal as the eye sees it (HighLightSample) and
 // bends them by small waves (IndBendSmple, 110 to 180 units each): what shows is their edge, a thin line that runs from wave to wave.
-// Its two large ones here, x and y where, z how wide.
+// Its two large ones here, x and y where, z how wide. The waves alone hardly lean as far as a light's edge (0.22 off the level), so a
+// line runs where the honey itself leans, at a cell's sides; at 8 units each crest on the level middle drew a closed ring.
 static const float3 kThickFlowKey = float3(0.46f, 0.44f, 0.42f), kThickFlowSide = float3(-0.52f, -0.30f, 0.34f);
 static const float3 kThickFlowLight = float3(1.0f, 0.84f, 0.3f);
-static const float kThickFlowLength = 150.0f, kThickFlowSwell = 8.0f, kThickFlowSeconds = 9.0f, kThickFlowEdge = 0.05f;
+static const float kThickFlowLength = 150.0f, kThickFlowSwell = 2.8f, kThickFlowSeconds = 9.0f, kThickFlowEdge = 0.05f;
 inline float thick_flow_edge(float right, float over, float3 spot) {
     const float a = right - spot.x, b = over - spot.y;
     const float off = saturate(1.0f - abs(sqrt(a * a + b * b) - spot.z) / kThickFlowEdge);
