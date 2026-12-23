@@ -288,6 +288,9 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
             triangle_ = query.CandidatePrimitiveIndex();
             where_ = query.CandidateTriangleBarycentrics();
             found = true;
+            // The ray ends here: the walk offers nothing farther (as rt_water_vis.hlsli). Without it every blended face of
+            // the stage along the ray was visited, to its reach (audit S3).
+            query.CommitNonOpaqueTriangleHit();
         }
     }
     triangle_ = found ? rt_hit_triangle(instance, triangle_) : 0u;
