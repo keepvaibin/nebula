@@ -911,6 +911,8 @@ pub const TIER_C_COAT_PROGRAM: [(&str, &str); 1] = [("superspindriver", "lambert
 /// share is every other's.
 pub const TIER_C_GLOW_SHARE: f32 = 0.5;
 pub const TIER_C_GLOW_SHARE_SLACK: f32 = 0.05;
+/// The coins' share (GOLD_COLLECTIBLES): under half the others', so the gold's mirror reads through its glow.
+pub const COIN_GLOW_SHARE: f32 = 0.23;
 /// The gold collectibles (AAA 12-10): gleaming metallic gold, a gloss whose metal cell is GOLD_METAL (the shader's F0
 /// the art's gold, or the program's live colour for the stars: TIER_C_PROGRAM), roughness GOLD_ROUGHNESS, their
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.

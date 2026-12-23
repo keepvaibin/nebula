@@ -1904,8 +1904,9 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         if tier_c.contains(&key) || gold.contains(&key) {
             let most = |i: usize| c[i].split_whitespace().filter_map(|v| v.parse::<f32>().ok()).fold(0.0f32, f32::max);
             let share = if most(8) > 0.0 { most(9) / most(8) } else { f32::INFINITY };
-            if (share - TIER_C_GLOW_SHARE).abs() > TIER_C_GLOW_SHARE_SLACK {
-                faults.push(format!("{pair}: its glow on screen {share:.2} of its colour (emission {} over its record {}), not {TIER_C_GLOW_SHARE}", c[9], c[8]));
+            let want = if gold.contains(&key) { COIN_GLOW_SHARE } else { TIER_C_GLOW_SHARE };
+            if (share - want).abs() > TIER_C_GLOW_SHARE_SLACK {
+                faults.push(format!("{pair}: its glow on screen {share:.2} of its colour (emission {} over its record {}), not {want}", c[9], c[8]));
             }
         }
         if POLARIS.contains(&key) && !c[8].split(' ').filter_map(|v| v.parse::<f32>().ok()).all(|v| v <= POLARI_VALUE_MOST + 0.005) {
