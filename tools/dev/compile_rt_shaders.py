@@ -57,6 +57,8 @@ RASTER_PROFILE = "ps_6_6"
 # DXC inlines a whole shader before it packs the ids again, and the reference picture's passes the 4,194,303 ids it allows
 # by default ("ID overflow"). This raises that limit for the compile alone; the module written is compact (129,225 ids).
 SPIRV_ROOM = ["-fspv-max-id", "16000000"]
+# The most ids every driver takes in the module it is given: a written module past it fails here, not on a device.
+ID_BOUND = 0x3FFFFF
 USES = ("table", "extra", "raster")
 QUERY_HEADER = os.path.join(SOURCES, "rt_query.hlsli")
 
@@ -474,6 +476,9 @@ def main():
     store = shader_cache.Store(os.path.join(work, "kept"))
     made, counts = shader_cache.compile_all(units, dxc, store, sources, ROOT)
     failed = [fault for _, fault in made if fault]
+    if backend == "spirv":
+        failed += ["%s: its ids pass 0x%X, more than every driver takes" % (row[1], ID_BOUND)
+                   for (data, fault), row in zip(made, rows) if not fault and int.from_bytes(data[12:16], "little") > ID_BOUND]
     if failed:
         sys.stderr.write("".join(fault + "\n" for fault in failed))
         sys.stderr.write("%d of %d shaders failed (%s)\n" % (len(failed), len(rows), backend))
