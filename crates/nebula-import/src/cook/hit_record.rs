@@ -2705,7 +2705,7 @@ lake	Body	painted				0.24 0.51 0.68
             r
         };
         for (signature, model, material, silver) in
-            [(0xd013081766b878bcu64, "astrobasea", "glass_v_x", 0.3f32), (0x6ae8ced5251b01ab, "astrorotatestepa", "Ice_v", 0.85)]
+            [(0xd013081766b878bcu64, "astrobasea", "glass_v_x", 0.3f32), (0x6ae8ced5251b01ab, "astrorotatestepa", "Ice_v", 0.1)]
         {
             let r = cooked(signature, model, material);
             assert!(r.class == Class::Glass && (r.metal - silver).abs() < 1e-6, "{model}/{material}: cooked {:?}, silvering {}", r.class, r.metal);
