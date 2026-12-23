@@ -100,6 +100,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     to_sun = pbr_turned(to_sun, turn);
     const PbrSurface lit = pbr_lit_on(made, g_sun.w, turn.by);
     const PbrLook wide = pbr_look_lit(lit, shares);
-    const float3 sun = (pbr_light_mirror(lit, wide, to_eye, to_sun) + pbr_light_coat(lit, wide, to_eye, to_sun)) * kPbrPi * g_sun_light.rgb * v;
-    g_mirror[id.xy] = rt_finite(float4(mirrors * seen + sun, saturate(1.0f - pbr_luminance(mirrors))));
+    // The paint's own broad highlight is a veil too, and goes with what it mirrors; its coat's sharp one stays the sun's.
+    const float3 sun = kPbrPi * g_sun_light.rgb * v, broad = pbr_light_mirror(lit, wide, to_eye, to_sun) * sun;
+    const float3 sharp = pbr_light_coat(lit, wide, to_eye, to_sun) * sun;
+    g_mirror[id.xy] = rt_finite(float4(mirror_in_paint(made, shares, mirrors * seen + broad, i) + sharp, saturate(1.0f - pbr_luminance(mirrors))));
 }
