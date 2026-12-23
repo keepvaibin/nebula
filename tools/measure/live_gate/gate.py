@@ -8,7 +8,7 @@ Direct3D 12, the display's own window (display mode 1) at 3840x2160, scale 100%,
 resolution, HDR off, immediate, cap 60, High (the folder ultra: Ultra). "visible" is for an owner-authorized foreground session only; "hidden" is the same
 play for iteration and never counts as the gate (live_judge.py says which it was).
   cold/live-cold  a player's first switch, no pipeline cache yet: Ray Traced chosen in play keeps the raster's picture (the menu says it
-                starts at the next area load: picture "told"), compiles nothing in play, and starts after the next load. Run first, in a
+                is being prepared: picture "told") while its pipelines are made beside play, then starts. Run first, in a
                 suite of its own: hidden.sh gives its cache to the others (--warm), where the switch must start on the spot.
   live-switch   the Observatory in the raster; Nebula Settings opened, LOOK to Ray Traced, applied; then three minutes of play with
                 the camera moving: standing by the particles, arcs past the curtains and gold, stairs, stop, reverse.
@@ -125,11 +125,10 @@ def main():
     menu = Menu(800)
     menu.change("LOOK", "right", close=False)
     menu.add(60, picture="told"); menu.add(key="esc")
-    cold = test("live-cold", "A first switch to Ray Traced in play with no pipeline cache: the raster stays, the menu says when it starts, "
-                "nothing is compiled in play, and it starts after the next area load.",
-                route(130, 780) + menu.steps + route(menu.at + 30, 2000) + [{"at": 2100, "stage": {"name": "EggStarGalaxy", "scenario": 1}}]
-                + [{"at": 3600, "picture": "traced"}, {"at": 4800, "end": True}],
-                [{"log": "the next scene load makes what the cache does not hold"}, {"log": "\\[rt\\] ray tracing started"}], visible)
+    cold = test("live-cold", "A first switch to Ray Traced in play with no pipeline cache: the raster stays and play goes on while "
+                "everything is compiled beside it, then it starts.",
+                route(130, 780) + menu.steps + route(menu.at + 30, 6000) + [{"at": 6000, "picture": "traced"}, {"at": 6060, "end": True}],
+                [{"log": "ray tracing asked for; the raster is shown until"}, {"log": "\\[rt\\] ray tracing started"}], visible)
     for folder, some in (("cold", [cold]), ("", tests), ("ultra", ultra)):
         write(out / folder, some)
 

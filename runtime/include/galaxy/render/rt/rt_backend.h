@@ -288,18 +288,8 @@ using ProgramBufferIs = bool (*)(const void* context, std::uint32_t handle);
 [[nodiscard]] ProgramCheck program_check(std::span<const ProgramBinding> layout, const ProgramBinds& binds, const void* context,
                                          ProgramImageOf image_of, ProgramBufferIs buffer_is) noexcept;
 
-// Ray tracing's passes made ahead, out of play, while the setting is off on a device that traces (RenderCore::
-// rt_follow_setting), so a start in play makes none: Backend::start takes them. Direct3D 12 alone (rt_prepares_ahead): its
-// pipeline creations hold every Present (core/present_gate.h), and a start in play compiles nothing there (the passes the
-// cache does not hold are left for the next time out of play: Backend::passes_left_for_later). The other back ends make
-// their passes beside the frames (no gate) and make none ahead. Made ahead means loaded from the pipeline cache alone: a look
-// not asked for compiles nothing, and a pass the cache does not hold is made by the start once ray tracing is asked for
-// (TO-PEER 49). rt_prepare: false where none are loaded (in play, a diagnostic of cold passes, a device that cannot
-// trace); true once begun or done for this device. rt_release_prepared: before the device goes (a pass not yet begun is
-// then not loaded).
-[[nodiscard]] bool rt_prepares_ahead() noexcept;
-bool rt_prepare(gpu::Device* device);
-void rt_release_prepared() noexcept;
+// Before the device goes: the passes of a start turned off while they were being made go too.
+void rt_release_left() noexcept;
 
 class Backend {
 public:
@@ -322,14 +312,7 @@ public:
     // passes run. False while they are being made, or when one was refused (`failed`). `wait`: until they are made or
     // refused (a test's start: its pictures traced from the scene's first frame, as when the start made them).
     [[nodiscard]] bool poll() noexcept;
-    // The clear layer's passes made too (rt_shader_clear_layer): poll is true once every other pass is made, and the
-    // tracer runs without the clear layer (the raster draws its water, glass and crystals) until this is true. True
-    // with poll on a start whose pipelines were all made at once (a warm driver cache, the fake).
-    [[nodiscard]] bool clear_ready() noexcept;
     void wait() noexcept;
-    // Passes a start in play left for the next time out of play (Direct3D 12: not in the cache, and nothing is compiled in
-    // play); poll is false until they are made. 0 on the other back ends.
-    [[nodiscard]] unsigned passes_left_for_later() const noexcept;
     // Every pass of the table made now (after the start's, which it waits for), the reference's too that are otherwise
     // made at their first dispatch: a device test's proof that the driver takes the whole table. The passes still
     // without a pipeline afterwards (refused by the driver, or no shader bytes); every pass of the table when the

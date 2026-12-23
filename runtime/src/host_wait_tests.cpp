@@ -3,6 +3,7 @@
 // galaxy/load_wait.h: a scene's load waits while pipelines are made, and gives up on a driver that makes none.
 #include "galaxy/host_wait.h"
 #include "galaxy/load_wait.h"
+#include "galaxy/render_api.h"
 
 #include <atomic>
 #include <cerrno>
@@ -113,6 +114,18 @@ int main() {
         passed &= expect(late.waits(2u, 0u, t0) && late.waits(1u, 1u, t0 + 59s) && late.waits(1u, 1u, t0 + 118s) &&
                              !late.waits(1u, 1u, t0 + 119s),
                          "one made late starts the 60 s again, once");
+    }
+
+    // What each wait is for, and how far it is.
+    {
+        galaxy::render::PipelineProgress cold{.done = 100u, .left = 60u, .later = 10u, .traced = 40u, .passes_done = 1u, .passes = 3u};
+        passed &= expect(cold.left_for_start() == 73u && cold.left_for_load() == 30u,
+                         "the first start waits for all of it, a scene not for what the tracer alone draws");
+        passed &= expect(cold.share() == (100u + 256u) * 10000u / (170u + 4u * 256u), "a pass counts as the pipelines made meanwhile");
+        cold.warm = true;
+        passed &= expect(cold.left_for_start() == 3u, "with every pipeline in the driver's cache it waits for the tracer's passes alone");
+        passed &= expect(galaxy::render::PipelineProgress{}.share() == 0u && galaxy::render::PipelineProgress{.done = 5u}.share() == 10000u,
+                         "nothing known yet is 0, all made is all");
     }
 
     if (!passed) return 1;

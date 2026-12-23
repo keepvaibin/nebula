@@ -302,8 +302,7 @@ struct PassSet {
     Pipeline pipelines[kShaderCount];
     std::array<Pipeline, kWaterCount == 0u ? 1u : kWaterCount> water;
     std::array<std::atomic<bool>, kWaterCount == 0u ? 1u : kWaterCount> water_made{};
-    std::atomic<unsigned> water_left{kWaterCount};  // not yet made, refused or left out: the tracer starts at 0
-    std::atomic<bool> leaving{false};               // let go: a water program not begun is left to make_program
+    std::atomic<bool> leaving{false};  // let go: a water program not begun is left to make_program
     std::chrono::steady_clock::time_point making_since{};
     unsigned making_count = 0u, making_later = 0u;
     RtMaking maker;  // last: its end waits for its threads, which write the rest
@@ -339,7 +338,6 @@ struct PassSet {
                                          kRtWaterPrograms[at].name, why);
                 water_made[at].store(water[at].state != nil, std::memory_order_release);
             }
-            water_left.fetch_sub(1u, std::memory_order_acq_rel);
             return true;  // (a refused one is make_program's to tell: the tracer runs without the water)
 #endif
         }
@@ -411,8 +409,7 @@ struct Backend::State {
     id<MTLSamplerState> wrap = nil;             // the table's s0 (rt_bindings.hlsli): linear, repeating, every mip
     Live live_now{};
     std::unique_ptr<PassSet> set;  // its passes and who makes them; kept past a stop while busy
-    bool running = false;          // every pass but the clear layer's made: the tracer runs (poll)
-    bool all_made = false;         // the clear layer's too (clear_ready)
+    bool running = false;          // the start's pipelines all made (poll)
     id<MTLCommandBuffer> commands = nil;
     id<MTLAccelerationStructureCommandEncoder> builds = nil;
     bool builds_refit = false;  // what the last primitive structure work was (Backend::build)
@@ -901,43 +898,17 @@ bool Backend::poll() noexcept {
     }
     PassSet& set = *state_->set;
     (void)set.maker.resume();  // those left out while ray tracing was off
-    if (set.maker.result() > 0) {
-        return clear_ready();  // every one made
-    }
-    if (!set.maker.core_made() || set.water_left.load(std::memory_order_acquire) != 0u) {
-        return false;  // still making, or refused (failed)
-    }
-    std::fprintf(stderr, "[rt] passes: the start's made in %.1f ms but the clear layer's: the tracer runs, water, glass and crystals "
-                 "the raster's until they are made\n",
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - set.making_since).count());
-    state_->running = true;
-    note_backend_started();
-    return true;
-}
-bool Backend::clear_ready() noexcept {
-    if (state_ == nullptr || state_->all_made) {
-        return state_ != nullptr;
-    }
-    PassSet& set = *state_->set;
-    (void)set.maker.resume();
     if (set.maker.result() <= 0) {
         return false;  // still making, or refused (failed)
     }
     set.maker.wait();
     std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", set.making_count,
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - set.making_since).count(), set.making_later);
-    state_->all_made = true;
-    if (!state_->running) {
-        note_backend_started();
-    }
     state_->running = true;
+    note_backend_started();
     return true;
 }
-// Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
-bool rt_prepares_ahead() noexcept { return false; }
-bool rt_prepare(gpu::Device*) { return false; }
-void rt_release_prepared() noexcept {}  // (g_left outlives a lost device: above)
-unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
+void rt_release_left() noexcept {}  // (g_left outlives a lost device: above)
 void Backend::wait() noexcept {
     if (state_ != nullptr) {
         state_->set->maker.wait();
@@ -1514,7 +1485,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     }
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
-    if (index >= kShaderCount || groups_x == 0u || groups_y == 0u || !s.running || (rt_shader_clear_layer(shader) && !s.all_made)) {
+    if (index >= kShaderCount || groups_x == 0u || groups_y == 0u || !s.running) {
         return false;  // (the maker's threads may be writing it)
     }
     if (s.set->pipelines[index].state == nil && (!rt_shader_made_on_first_use(shader) || !s.set->make(index))) {
@@ -2218,12 +2189,7 @@ void Backend::stop() noexcept {}
 bool Backend::started() const noexcept { return false; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return false; }
-bool Backend::clear_ready() noexcept { return false; }
-// (a build without Metal ray tracing) Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
-bool rt_prepares_ahead() noexcept { return false; }
-bool rt_prepare(gpu::Device*) { return false; }
-void rt_release_prepared() noexcept {}
-unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
+void rt_release_left() noexcept {}
 void Backend::wait() noexcept {}
 // Not started: every pass of the table is missing (the probe is shaders_load's; no opacity micromaps here).
 std::uint32_t Backend::make_every_pass() {

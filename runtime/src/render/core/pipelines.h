@@ -34,9 +34,12 @@ public:
 #endif
     void initialize(gpu::Device* device, RootLayout root, void* backend = nullptr);
     void shutdown() noexcept;
-    // At a host's exit, which ends the process without shutdown: the cache files written with what was made since the start's
-    // set (the tracer's passes, a scene's late forms). Any thread, the workers still running; bytes written, 0 when nothing new.
-    std::size_t save_at_exit() noexcept;
+    // The cache files written with what was made since they last were: at a host's exit, which ends the process without shutdown, and
+    // on a worker as follow_saves asks. Any thread, the workers still running; bytes written, 0 when nothing new.
+    std::size_t save() noexcept;
+    // The render thread, each frame: whether a worker writes the files now (pipeline_save_due). `passes`: the tracer's made so far, which
+    // join the same file.
+    void follow_saves(std::uint32_t passes) noexcept;
     // The last stop's parts (DUO1/F-003): the joins, the workers that were in a job as it began (a build in the driver,
     // which the stop waits out, on Vulkan for kStopPatience at the most), and the cache's write with the pipelines' release.
     struct StopTimes {
@@ -53,8 +56,9 @@ public:
     // written (a draw sharing the motion draws' pass).
     // A texture target's form is noted the first time a run draws it (note_target_drawn): the forms a target pass has drawn
     // are the ones prepared ahead (the targets file). A pipeline not made yet is never built here (missing): null, and the
-    // draw is left out of this picture.
-    gpu::Pipeline* get(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux) {
+    // draw is left out of this picture. `stands_in`: the draw shows another form until this one is made (one of the renderer's own of a
+    // pipeline of the game's): it is asked for and never linked on the draw's thread, nor counted as missed.
+    gpu::Pipeline* get(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, bool stands_in = false) {
         const std::uint32_t key = key_of(variant, aux);
         const bool target = target_form(variant, aux);
         const Page* page = page_of(id);
@@ -67,7 +71,7 @@ public:
                 return found;
             }
         }
-        gpu::Pipeline* made = missing(id, entry, variant, aux);
+        gpu::Pipeline* made = missing(id, entry, variant, aux, stands_in);
         if (made != nullptr && target) {
             note_target_drawn(id, entry, variant, aux);
         }
@@ -89,24 +93,13 @@ public:
     // aux a scene draw of its state can take (scene_aux; 4 for every other with `one_pass`, 3 only with `layer`), and while
     // the wide variant is listed the narrow variant's left for a load's wait (defer). The jobs are made before
     // the queue's lock is taken, and the queue takes them all at once.
-    // The visibility forms (program_table.h aux 5 and 6, the motion pass's while the tracer reads the raster's visibility
-    // buffer) are prepared with the motion forms, and the motion forms with them where the scene has no temporal upscaler
-    // (the motion pass then drawn for the tracer). Set before the frame's pipelines are queued (RenderCore::follow_vis_forms).
+    // The visibility forms (program_table.h aux 5 to 7, the motion pass's while the tracer reads the raster's visibility
+    // buffer) are prepared beside the raster's own and behind them, so ray tracing goes on and off without a missing form.
+    // Set before the frame's pipelines are queued (RenderCore::follow_vis_forms).
     void set_vis_forms(bool on) noexcept { vis_forms_.store(on, std::memory_order_relaxed); }
     [[nodiscard]] bool vis_forms() const noexcept { return vis_forms_.load(std::memory_order_relaxed); }
-    // The visibility forms kept ready while they are off (RenderCore::follow_vis_forms: Direct3D 12, a device that traces,
-    // ray tracing off): left for a load's wait (left_jobs_), so ray tracing turned on in play finds them made and no
-    // worker compiles one while a Present waits (present_gate.h; RC8b's live switch queued every form again in play).
-    // Loaded from the pipeline cache alone (pipeline_workers.h vis_form_from_cache_only): a look not asked for compiles
-    // nothing.
-    void set_vis_spare(bool on) noexcept { vis_spare_.store(on, std::memory_order_relaxed); }
-    [[nodiscard]] bool vis_spare() const noexcept { return vis_spare_.load(std::memory_order_relaxed); }
-    // A start of ray tracing waits for the visibility forms: in play, the ones the cache lacks are left for the next
-    // scene's load (vis_left of them).
-    void set_vis_start_waits(bool on) noexcept { vis_start_waits_.store(on, std::memory_order_relaxed); }
+    // Of pending(), those the tracer alone draws.
     [[nodiscard]] std::uint32_t vis_left() const noexcept { return vis_left_.load(std::memory_order_acquire); }
-    // Those left queued for the workers now, where they are no more than kVisFormsInPlayMost (pipeline_workers.h).
-    void make_few_vis_left() noexcept;
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                  bool one_pass);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
@@ -187,7 +180,7 @@ private:
         bool optimize = false;  // a draw's quickly linked pipeline, to be replaced by the optimised link
         bool deferred = false;  // a form left out of the start's set, made while a load waits (defer)
         bool urgent = false;    // a draw's miss: at the queue's front, built at the normal priority (missing)
-        bool cold = false;      // a visibility form a start in play found missing from the cache (counted in vis_left_)
+        bool vis = false;       // a form the tracer alone draws, counted in vis_left_ (prepare)
     };
     // A form the start's set leaves out (a texture target form no run has drawn; any other kind a caller decides the same way):
     // queued in left_jobs_, made by a worker while a load waits (hurried) once jobs_ is empty, or at the queue's front when a
@@ -200,22 +193,21 @@ private:
     // libraries, the optimised link queued behind) or queued at the front of the workers' queue as an urgent job. Null then,
     // and the draw is left out until a later picture finds the cell filled; with wait_for_missing_, and before play (no
     // picture with a scene yet), the draw waits for the urgent job instead. Refused forms are null at once.
-    gpu::Pipeline* missing(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux);
+    gpu::Pipeline* missing(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, bool stands_in);
     // The first draw that missed `form` (its urgent_ entry made under lock_ with the bit): counted, recorded, logged once a
     // scene has been shown, then linked and published, or queued at the front. Erases the urgent_ entry when nothing is queued.
     void note_missed(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, std::uint64_t form,
-                     std::atomic<gpu::Pipeline*>& at);
+                     std::atomic<gpu::Pipeline*>& at, bool stands_in);
     std::atomic<gpu::Pipeline*>* cell(std::uint64_t id, unsigned variant, unsigned aux);
     void refuse(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux);
     // Why a build returned null: the driver refused the pipeline, the device ran out of memory, or the device was lost.
-    // not_cached: asked for from the cache alone, which does not hold it.
-    enum class Failure : unsigned char { refused, memory, device_lost, not_cached };
+    enum class Failure : unsigned char { refused, memory, device_lost };
     // A build that returned null: refused; for lack of memory (pipeline_workers.h) the workers' wait and, below
     // kPipelineMemoryTries, a later try (`job`: a worker's, queued again behind the others); with the device lost,
     // nothing: the pipeline is not at fault, and the device made after the loss is asked for it (N-4024).
     void failed(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, Failure why, const Job* job);
     // build(), and why it failed (note_pipeline_out_of_memory, note_pipeline_device_lost on this thread).
-    gpu::Pipeline* build_noting(const PipelineEntry& entry, unsigned variant, unsigned aux, Failure& why, bool cached_only = false);
+    gpu::Pipeline* build_noting(const PipelineEntry& entry, unsigned variant, unsigned aux, Failure& why);
     // Whether the form failed for memory and the wait after it is not over: its draw is left out until then.
     [[nodiscard]] bool waiting_for_memory(std::uint64_t key);
     // Whether the driver has refused this entry's program pair often enough that no state of it is asked for again.
@@ -277,10 +269,7 @@ private:
     bool start_drained_ = false;  // this run's start's set drained (drained): the cache written from then holds it
     std::atomic<std::uint64_t> start_settings_{0u};
     std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
-    std::atomic<bool> vis_spare_{false}, vis_start_waits_{false};
-    std::atomic<std::uint32_t> vis_left_{0u};                          // cold jobs left for a load, not yet done
-    std::atomic<std::uint32_t> vis_cold_queued_{0u};                   // of them, those in left_jobs_ (raised and lowered under lock_)
-    std::atomic<std::uint32_t> vis_ahead_loaded_{0u}, vis_ahead_cold_{0u};  // forms asked from the cache alone, since last told
+    std::atomic<std::uint32_t> vis_left_{0u};
     std::atomic<bool> warm_{false}, warm_decided_{false};
     std::filesystem::path targets_file_;
     std::unordered_set<std::uint64_t> target_cached_;  // in the cache the driver took at the start
@@ -327,7 +316,10 @@ private:
     std::atomic<std::uint64_t> created_{0u}, failures_{0u};
     std::atomic<std::uint64_t> misses_{0u};  // the draw's thread counts (missing), a worker reports (drained)
     unsigned workers_ = 0u;
-    std::atomic<bool> unsaved_{false};  // a pipeline was made since the cache was last written
+    std::atomic<std::uint64_t> saved_{0u};  // the pipelines and the passes made when the cache was last written
+    std::atomic<std::uint32_t> passes_{0u};  // the tracer's made so far (follow_saves)
+    std::atomic<std::int64_t> saved_at_{0}, save_took_{0};  // steady_ticks() as that write began, and how many it took
+    std::atomic<bool> save_asked_{false};    // a worker writes next
     std::atomic<bool> reported_{false};
     std::chrono::steady_clock::time_point started_{};
     bool quit_ = false;
@@ -345,10 +337,6 @@ private:
 
 // For a back end's build: the driver refused a pipeline for lack of memory (pipeline_workers.h), on this thread.
 void note_pipeline_out_of_memory() noexcept;
-// For Direct3D 12's build: whether this thread's build may only load its pipeline from the cache, and that the cache does
-// not hold it.
-[[nodiscard]] bool pipeline_from_cache_only() noexcept;
-void note_pipeline_not_cached() noexcept;
 // For a back end's build: the device was lost (removed, reset, hung) while it built, on this thread: no refusal.
 void note_pipeline_device_lost() noexcept;
 

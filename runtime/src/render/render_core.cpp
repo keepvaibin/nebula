@@ -787,7 +787,7 @@ bool RenderCore::save_pipelines_at_exit(std::chrono::milliseconds limit) {
         const auto answer = std::make_shared<Answer>();  // outlives a wait given up
         std::thread([this, answer] {
             const auto hold = device_gate_.hold();  // never beside a card's remake, which lets the cache go
-            const std::size_t bytes = pipelines_.save_at_exit();
+            const std::size_t bytes = pipelines_.save();
             {
                 const std::lock_guard<std::mutex> guard(answer->lock);
                 answer->bytes = bytes;
@@ -1737,8 +1737,7 @@ bool RenderCore::restart_device() {
             mark = now;
         };
         lap(steps.waited);
-        rt_stop();  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
-        rt_forget_prepared();  // made for this device: the new one makes its own, out of play
+        rt_stop(true);  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
         rt_gave_up_ = false;
         lap(steps.tracer);
         pipelines_.shutdown();
@@ -1778,10 +1777,9 @@ bool RenderCore::restart_device() {
         instance_blocks_.initialize(renderer_.device());
         pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
         // The raster's visibility forms went with the device: off until the next scene queues them again, and a tracer's
-        // start waits for them (follow_vis_forms). Left on, the tracer started on its own passes while they were still
+        // start waits for them (rt_ready_told). Left on, the tracer started on its own passes while they were still
         // being made, and its first pictures lacked the draws that miss theirs (DUO1/F-030).
         pipelines_.set_vis_forms(false);
-        vis_forms_lost_ = true;
         cap_texture_packs();
         lap(steps.starts);
         device_gate_.end_rebuild(rebuilding);
@@ -2684,14 +2682,6 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             pipelines_settings_ = settings;
             pipelines_queued_.store(0u, std::memory_order_relaxed);
         }
-        // The requeue's end: how long it took and what a Present in play met at worst (present_gate.h kInPlayBackground).
-        if (pipelines_requeued_ && pipelines_.pending() == 0u) {
-            pipelines_requeued_ = false;
-            const auto [most, background] = core::gPresentGate.take_most_in_play();
-            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - pipelines_requeued_at_).count();
-            std::fprintf(stderr, "[pipelines] queued again and made in %lld ms; in play at most %u creations in flight at once, %u of them nothing waited for (%u Presents held so far)\n",
-                         static_cast<long long>(ms), most, background, core::gPresentGate.play_waits());
-        }
         const std::uint32_t count = registries_.pipeline_count();
         if (pipelines_queued_.load(std::memory_order_relaxed) != count) {
             const std::vector<unsigned> variants = prepared_scene_variants(samples, wide, float_scene);
@@ -2711,6 +2701,15 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             pipelines_queued_.store(count, std::memory_order_relaxed);
             pipelines_noted_ = std::max(pipelines_noted_, count);
         }
+        // The requeue's end: how long it took and what a Present in play met at worst (present_gate.h kInPlayBackground).
+        if (pipelines_requeued_ && pipelines_.pending() == 0u) {
+            pipelines_requeued_ = false;
+            const auto [most, background] = core::gPresentGate.take_most_in_play();
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - pipelines_requeued_at_).count();
+            std::fprintf(stderr, "[pipelines] queued again and made in %lld ms; in play at most %u creations in flight at once, %u of them nothing waited for (%u Presents held so far)\n",
+                         static_cast<long long>(ms), most, background, core::gPresentGate.play_waits());
+        }
+        pipelines_.follow_saves(g_rt_pipelines_made.load(std::memory_order_acquire));
         // Fixed steps, and the scenes after a setting changed in play (PipelineSettle): a missing pipeline is waited for, not
         // left out.
         // A scene's load gate drains the queue and the left forms here.

@@ -199,21 +199,13 @@ void hash_tests() {
     check(cache_bytes_hash(nullptr, 0u) == cache_bytes_hash(nullptr, 0u), "the empty hash is defined");
 }
 
-// Ray tracing off compiles none of its visibility forms, and a start in play none either (vis_form_from_cache_only): every
-// one of the 64 cases, each beside the rule in words.
-void visibility_form_tests() {
-    for (unsigned bits = 0u; bits < 64u; ++bits) {
-        const bool form = (bits & 1u) != 0u, urgent = (bits & 2u) != 0u, left = (bits & 4u) != 0u, wanted = (bits & 8u) != 0u,
-                   waits = (bits & 16u) != 0u, play = (bits & 32u) != 0u;
-        bool want = false;
-        if (form && !urgent && !wanted) {
-            want = true;  // not asked for: whatever else holds
-        } else if (form && !urgent && waits && play) {
-            want = !left;  // a start in play, unless a load is making what was left to it
-        }
-        check(vis_form_from_cache_only(form, urgent, left, wanted, waits, play) == want,
-              "a visibility form is compiled only for a tracer asked for, and never by a start in play");
-    }
+// When the cache is written while the run goes on (pipeline_save_due).
+void save_tests() {
+    using namespace std::chrono_literals;
+    check(!pipeline_save_due(false, 1h, 0ms), "nothing new: nothing written");
+    check(!pipeline_save_due(true, kPipelineSaveEvery - 1ms, 0ms), "one after another: not at each");
+    check(pipeline_save_due(true, kPipelineSaveEvery, 0ms), "a long compile: kept as it goes on, so a run ended half way loses little");
+    check(!pipeline_save_due(true, 5s, 600ms) && pipeline_save_due(true, 6s, 600ms), "a slow disk: a tenth of the time at most");
 }
 
 // The workers' rule (pipeline_workers.h): the game's and render thread's cores left, a quarter of the free memory at
@@ -237,7 +229,7 @@ int main() {
     vulkan_tests();
     d3d12_tests();
     worker_tests();
-    visibility_form_tests();
+    save_tests();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d checks failed\n", g_failures);
         return 1;

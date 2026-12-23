@@ -154,7 +154,6 @@ bool start_with_the_setting_on(vk::Context& context) {
             ok &= expect(backend.started() && !rt::rt_active(), "the gate stays shut while its passes' pipelines are made");
             backend.wait();
             ok &= expect(backend.poll() && !backend.failed() && rt::rt_active(), "and opens once they are all made, none refused");
-            ok &= expect(backend.clear_ready(), "the clear layer's passes are made with them");
             // The passes made at their first dispatch (the reference's) too: every pass of the table on this driver.
             const std::uint32_t missing = backend.make_every_pass();
             std::cout << "tracer passes: " << missing << " refused\n";

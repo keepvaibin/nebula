@@ -1490,26 +1490,13 @@ public:
     // The back end's start's pipelines all made (rt::Backend::poll): the tracer runs from then. `wait_ready`: until
     // they are made or refused.
     [[nodiscard]] bool ready() noexcept { return backend_.poll(); }
-    // The clear layer's passes made too (Backend::clear_ready): until then the frame's parts take it as off.
-    [[nodiscard]] bool clear_ready() noexcept { return backend_.clear_ready(); }
-    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed). Where
-    // pipeline creations hold every Present (Direct3D 12: rt_prepares_ahead, core/present_gate.h), until the clear
-    // layer's passes are made too (clear_ready): left to finish in play, their creations held the first Present in play
-    // for as long as they took (Beach Bowl at Ultra after a shader change, a cold driver cache: transmit 18.4 s, the
-    // Present 16.9 s, the game thread stopped and read as NEB-N05), the frames no sooner traced for it. Elsewhere not
-    // for them (a cold driver cache takes some 20 s, RTQA-051): the first frames traced as a player's, the clear layer the
-    // raster's until they are made beside the frames.
-    // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up. False at once when a
-    // pass is left for a time out of play (Direct3D 12 in play makes only what the cache holds): nothing would end it.
+    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed). Bounded
+    // (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up.
     [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
         RtHoldWatch watch;
         watch.since = std::chrono::steady_clock::now();
         watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
-        const bool with_clear = rt::rt_prepares_ahead();
-        while (!(with_clear ? backend_.clear_ready() : backend_.poll()) && !backend_.failed()) {
-            if (backend_.passes_left_for_later() != 0u) {
-                return false;
-            }
+        while (!backend_.poll() && !backend_.failed()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             if (watch.still_too_long(g_rt_pipelines_made.load(std::memory_order_acquire), std::chrono::steady_clock::now(), still_most)) {
                 return false;
