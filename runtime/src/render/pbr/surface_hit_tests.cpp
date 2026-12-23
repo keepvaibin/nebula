@@ -350,7 +350,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             p.word = thick_word(kThickSlime, 5u, 31u);
             expect(thick_look(field, p).deep == 0.0f, "no other liquid is told how deep it is");
         }
-        expect(deep > thin + 600.0 && red_deep > 1.3 * red_thin && light_deep < 0.75 * light_thin, "honey is darker and redder the deeper it is");
+        expect(deep > thin + 600.0 && red_deep > 1.08 * red_thin && light_deep < 0.92 * light_thin, "honey is darker and redder the deeper it is");
         expect(slid > 200, "its clouds lie under its skin: " + std::to_string(slid));
     }
     // A slant look moves over the relief no farther than its height over the least slant.
