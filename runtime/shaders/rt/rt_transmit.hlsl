@@ -79,9 +79,9 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn (a cut stone's facets each turn it
 // its own way: bent whole the thing inside broke into shreds across the facets).
 // A cut stone takes its item's tint of its hue (rt_records.h rt_gem; its cast's brightest channel whole) from what passes, once over its
-// way: whatever its size and however often the light turns inside. A thing it holds is seen through kGemBefore of that, the part before it:
+// way whatever its size, and twice (kGemTurned) where the light turned back inside, or those facets were grey. A thing it holds is seen through kGemBefore of that, the part before it:
 // dyed and veiled by the whole stone, a coin was green and Star Bits pale.
-static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.05f, kGemBefore = 0.3f;
+static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.05f, kGemBefore = 0.3f, kGemTurned = 2.0f;
 // A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
 // Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
@@ -1967,7 +1967,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // A slab's is clear to its far wall, tinted by the way alone: its milky light lies in its facets (rt_clear.hlsl).
             const bool ice_own = ice && gem_body < kIcePainted;
             // A cut stone's way counts once over, long or short: one tint for every crystal, whatever its size.
-            const float way = crystal ? body_thick * before : inside;
+            const float way = crystal ? body_thick * (trapped ? kGemTurned : before) : inside;
             const float3 placed_cast = colour * saturate(placement);
             const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
             // A stone of no hue is clear and sends back nothing: the grey shell of a fading Star Bit hid the blue one inside it.
