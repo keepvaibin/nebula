@@ -356,7 +356,7 @@ signature	only	substance	set	state	reason	seen on
 184f11147e43f299	pukupukugambolplanetlow/water_insied	water		verified	one plain colour on many models; on this one it is water
 184f11147e43f299	punchingkinoko/konoko	rubber		verified	one plain colour on many models; on this one it is rubber
 18558acb2caf2050		cotton		verified		beachparasol/BeachParasol_00_v
-1863da6c90cfcc13		lacquer		verified		assemblyblockpartsa/coreA_v +4
+1863da6c90cfcc13		panel	emission=100	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartsa/coreA_v +4
 1863da6c90cfcc13	assemblyblockplanet/MetalE_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
 1863da6c90cfcc13	starduststartplanet/MetalE_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
 1863da6c90cfcc13	tshapeplanet/MetalE_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
@@ -911,7 +911,7 @@ signature	only	substance	set	state	reason	seen on
 41c98e80a34d9e14		gem		verified		astrodomeentrancebedroom/jewelry1_v +5
 41e4f2fee3d4e3b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/TeppanLow_v
 41e6a1fb47b4d12a		iron		verified		kameckship/Metal_v
-41ec7af99ce8564d		lacquer		verified		assemblyblockpartsa/coreE_v +4
+41ec7af99ce8564d		panel	emission=100	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartsa/coreE_v +4
 4210fffe6c114f7e		felt		verified		fileselectdatamario/Cap_v
 4234030c8f769a60		leaf		verified		plantleaf/LeafMat_v
 423ebd6cc4108bed		rock		verified		lavaobstaclerockhomea/HipDropSwitch01_v
@@ -1973,7 +1973,7 @@ signature	only	substance	set	state	reason	seen on
 89a66de0d9f4d7df		bone		verified		minikoopagalaxy/Shell_v
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
 89ab5c8493eb63b6		eye		verified		unizobreak/Unizo_Eye_Mat +1
-89b38604706d85d1		lacquer		verified		assemblyblockpartstimera/coreA_v +1
+89b38604706d85d1		panel	emission=100	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
 89b63547e0128697		chitin		verified		unizoshoalbreak/Unizo_Body_Mat +5
