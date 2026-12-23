@@ -1039,8 +1039,8 @@ KinokoOneUpAppear00	smoke, steam or dust	0	steady
 KinokoOneUpAppear01	pick-up glow	100	flash		kinokooneup
 KinokoOneUpGet00	pick-up glow	100	flash		kinokooneup
 KinokoOneUpGet01	pick-up glow	100	flash		kinokooneup
-KinokoOneUpGlow00	pick-up glow	100	flash		kinokooneup
-KinokoOneUpGlow01	pick-up glow	50	flash		kinokooneup
+KinokoOneUpGlow00	pick-up glow	100	flash		kinokooneup ticoshopgoodsoneup
+KinokoOneUpGlow01	pick-up glow	50	flash		kinokooneup ticoshopgoodsoneup
 KinokoOneUpLight00	star sparkle	150	own		kinokooneup
 KinopioClistal00	ice or crystal sparkle	40	own
 KinopioClistal01	ice or crystal sparkle	40	own
