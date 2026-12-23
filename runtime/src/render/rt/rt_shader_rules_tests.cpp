@@ -413,24 +413,27 @@ bool no_ray_looks_for_water_that_is_not_there() {
     return ok;
 }
 
-// A black hole turns a ray where the ray crosses the hole's plane. Started from the place the far light comes from instead, up
-// to the horizon's radius beside its own way, the ray missed what stands just behind that plane: Bowser's slide was
-// half see-through (row 341). A surface at the plane keeps its own pixel, and the bent picture is laid half over the pixel's
-// own only where the two are within a few pixels of each other: further apart, everything showed twice.
-bool a_bent_ray_starts_on_its_own_way() {
+// A black hole bends what stands far behind it. A solid close behind its plane is hardly moved by it and keeps its place, by its own
+// pixels and by a bent ray, which starts past it: bent, the end of Bowser's slide beside the hole was drawn where the game's own
+// depth holds the sky, and the hole's dust lay over it, half see-through, and its horizon bit a black piece out of it (row 341). The bent picture is laid half over the
+// pixel's own only where the two are within a few pixels of each other: further apart, everything showed twice.
+bool a_black_hole_leaves_near_solids_in_place() {
     const std::string apply = shader("rt_apply.hlsl");
-    const auto on_its_way = [](const std::string& text) {
-        return holds(text, "const float3 crossing = t * dir;") && holds(text, "rt_mirror_seen(crossing, bent, ") &&
+    const auto right = [](const std::string& text) {
+        const std::size_t swallowed = text.find("if (b < r) {"), kept = text.find("if (far_ > 0.0f && far_ - t < kLensNear * r) {");
+        return kept != std::string::npos && swallowed != std::string::npos && kept < swallowed && holds(text, "const float3 crossing = t * dir + bent * (kLensNear * r);") &&
+               holds(text, "rt_mirror_seen(crossing, bent, ") &&
                holds(text, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_ > 0.0f ? saturate((far_ - t) / far_) : 1.0f));");
     };
-    // The planted faults: the ray started beside its way again, and a surface at the plane moved whole.
+    // The planted faults: near solids bent again, a bent ray that meets them, and the two pictures laid over each other.
     const auto changed = [](std::string text, const std::string& what, const char* to) {
         const std::size_t at = text.find(what);
         return at == std::string::npos ? text : text.replace(at, what.size(), to);
     };
-    return expect(on_its_way(apply) && !on_its_way(changed(apply, "rt_mirror_seen(crossing, bent, ", "rt_mirror_seen(source, bent, ")) &&
-                      !on_its_way(changed(apply, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_", "share = ease * (1.0f * (far_")),
-                  "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
+    return expect(right(apply) && !right(changed(apply, "far_ - t < kLensNear * r", "far_ < t")) &&
+                      !right(changed(apply, "t * dir + bent * (kLensNear * r)", "t * dir")) &&
+                      !right(changed(apply, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_", "share = ease * (1.0f * (far_")),
+                  "rt_apply.hlsl: a solid close behind a black hole stands where it is, and only what is far behind it is bent");
 }
 
 // A lava's mirror is outshone by its melt (rt_item_look) in every pass that shades an item: one that takes the closure's share
@@ -2439,7 +2442,7 @@ int main(int argc, char** argv) {
     ok &= the_sky_has_no_record();
     ok &= a_gold_collectible_shows_its_own_colour();
     ok &= a_gem_takes_the_light_about_it();
-    ok &= a_bent_ray_starts_on_its_own_way();
+    ok &= a_black_hole_leaves_near_solids_in_place();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
