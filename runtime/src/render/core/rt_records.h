@@ -124,13 +124,18 @@ constexpr void rt_pale_cool_flame(double (&hue)[3]) noexcept {
 // celestial.tsv lighting where that is more; a room: celestial.tsv lighting, with none kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
 // colours no shade); by the row's sky and ambient gains. No `record` (a mod's stage): an even white sun, the least
 // kRtSkyShare.
-[[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept;
+// `place`: the light the game itself lays on things where the player is, over white (RenderCore::rt_room), or null.
+[[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome, const float* place = nullptr) noexcept;
 inline constexpr float kRtSkyShare = 0.127f;
 // A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).
 inline constexpr float kRtRoomShare = 0.214f;
 // The least mean the lighting sky of an open stage has, in the white's units, the same for every stage: under a black
 // or night sky the shaded side of things stays readable (space play: a mine's walls, a planet's far side).
 inline constexpr float kRtOpenShare = 0.22f;
+// Where the drawn sky itself gives little (space), the least is what the game lays on things at that place in the mean, up to
+// this much: the far side of a planet the game lights is no night. Good Egg's reference has its shade at 0.32 of the sunlit grass,
+// and the game's own light there is 0.30 of white; at the bare least it was 0.2, and a marble floor's warm squares went grey.
+inline constexpr float kRtPlaceMost = 0.35f;
 
 class RtSurfaces {
 public:

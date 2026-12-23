@@ -6253,7 +6253,8 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     if (traced_sun) {
         in.sun[3] = record ? std::tan(record->key.angular_radius) : stage.sun_size;
     }
-    const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
+    rt_room(list, in);  // what the game lights the place by: a closed room's air, and the least of an open sky
+    const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr, in.room);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sky, 3u, in.sky_light);
     in.sun_light[3] = rt_day_word(light);  // rt_frame.hlsli g_sun_light.w
@@ -6290,7 +6291,6 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     }
     in.sky_up[3] = light.held;  // rt_shade.hlsli rt_sky_lighting
     rt_set_fills(list, view_now, in);
-    rt_room(list, in);
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
     in.water_hue = stage.water_hue;
