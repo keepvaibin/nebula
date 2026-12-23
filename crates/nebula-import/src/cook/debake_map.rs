@@ -293,6 +293,8 @@ pub struct Picture {
     /// What it holds: its size and texels, whatever file or name it came from, and whatever form a device's GPU samples it
     /// in (texture::surface_hash).
     pub hash: u64,
+    /// Whether it is a ramp (place_light.rs ramp_of), found once: the art asks at every point it is read at.
+    pub ramp: bool,
 }
 
 impl Picture {
@@ -304,7 +306,8 @@ impl Picture {
             }
         }
         let n = texels.len().max(1) as f64;
-        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::texels_hash(width as u32, height as u32, &texels), texels }
+        let ramp = super::place_light::ramp_of(width, height, &texels);
+        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::texels_hash(width as u32, height as u32, &texels), ramp, texels }
     }
     /// Whether it is a picture: one colour throughout is none (a dummy the game binds where a stage wants a map).
     pub fn varies(&self) -> bool {
