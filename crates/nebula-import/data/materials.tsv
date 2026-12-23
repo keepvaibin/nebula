@@ -1962,7 +1962,7 @@ signature	only	substance	set	state	reason	seen on
 896552e2dc9539f0		painted-metal		verified		minibattleshipgalaxy/partsB_v
 8989bc4dc89768a4		steel		verified		poweruplife/Metal
 898bd1a2fbeb594d		grass	through=0,0,0	verified		heavensdoorblackholeplanet/lawn00_v +6
-899252fb7a7ece83		lava	emission=300 thick=lava-crust:0:1	verified		lavafloatingstepa/MeltMat_v +4
+899252fb7a7ece83		lava-crust	emission=75 thick=lava-crust:0:1	verified	the floating stones are dark crust, as their far form is: as molten lava their light buried the stone	lavafloatingstepa/MeltMat_v +4
 899d391fe6f3588d		mark		verified		dpdoutpointer/DPDOutPoint_Mat_v
 89a66de0d9f4d7df		bone		verified		minikoopagalaxy/Shell_v
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
