@@ -144,7 +144,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
             roughness = max(roughness, h.roughness);
             continue;
         } else if (h.glows && !h.glow_body) {  // a glowing solid body is shaded whole, its glow added (rt_shade.hlsli)
-            sent = h.emission * (h.listed ? shows : 1.0f);
+            sent = lighting && !h.listed ? rt_hit_emission(h, true) : h.emission * (h.listed ? shows : 1.0f);
             ends = true;
         }
         float3 on = float3(0.0f, 0.0f, 0.0f);
@@ -153,7 +153,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         if (!ends) {
             const PbrSurface s = rt_hit_surface(h, false);
             const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
-            sent = s.emission * (h.listed ? shows : 1.0f);
+            sent = lighting && !h.listed ? rt_hit_emission(h, true) : s.emission * (h.listed ? shows : 1.0f);
             const float3 sun_way = rt_sun_about(h.ns);
             float3 v, to_sun;
             rt_in_frame(h.ns, h.view, sun_way, v, to_sun);
