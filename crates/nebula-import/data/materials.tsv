@@ -799,7 +799,7 @@ signature	only	substance	set	state	reason	seen on
 3994986ea46ae42c		wood		verified		astrobaseb/WoodPanelMat_v
 39b31b154728f997		marble		verified	C-11: a floor or a wall of polished stone	otakingbathplanetlow/OtaKingLow_b_v
 39ba57875a164612		gem		verified		otaking/Daiya1_v
-39bcb9845e18d032		lava-crust	emission=75	verified		lavaballrisingplanet/ground_v
+39bcb9845e18d032		earth		verified	cracked ground (picture Ground_02, floor Normal, sound Soil), not crust over lava: it gives no light	lavaballrisingplanet/ground_v
 39de4d3dabca55cd		painted-metal		verified		astrodomemachine/PipeMat_v
 39fd85a02fe53adf		glass-pane		verified		kinopiogoodsglasses/lambert24_v
 3a0d8381dc32927d		ice		verified		basabasaice/IceBasabasaBody2_v
@@ -1948,7 +1948,7 @@ signature	only	substance	set	state	reason	seen on
 88bcf95a73d6ad1e		cake		verified		sweetdecorateepartsorange/orange_v
 88e0c34676b747c6		steel		verified		seesawmovenutb/nut_v
 88e8c673fd680fe9		lava	emission=300	verified		dinopackunflame/LavaMat_v +1
-89062454a455cd47		lava	emission=950	verified		dinopackunbattlelv2planet/Lava_v +4
+89062454a455cd47		earth		verified	the cracked ground Mario walks on beside the lava (picture Ground_01, floors Normal), not lava: it gives no light	dinopackunbattlelv2planet/Lava_v +4
 891bdc82fc10abc8		brick		verified		forestbossplanet/stone00_v
 89363c76ad4906dc		painted-metal		verified		hellballguidepartsa/Parts_v
 894be5c3b7555df6		grass	through=0,0,0	verified		astroroomlibrary/Gras02Mat_v

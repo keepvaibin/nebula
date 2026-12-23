@@ -159,6 +159,7 @@ submarinevolcanoinside/lavaundergorund_v	1.0 0.38 0.08	1500
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.
+dinopackunbattlelv2planet/lava_v	own	0
 oceanjshapeplanet/lava2_v	own	0
 oceanjshapeplanetlow/lava2_v	own	0
 # Ice enemies: a faint cold light of their own (lit ice, a pale blue pool as the fire twin's warm one).
@@ -261,7 +262,6 @@ meteorstrike/rock_m_v	1.0 0.50 0.15	743
 # Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
-dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
 exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-300
 floaterotakingplanet/lava00_v	1.0 0.40 0.10	-300
