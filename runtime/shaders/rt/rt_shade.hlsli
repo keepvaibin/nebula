@@ -1214,7 +1214,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         h.roughness = p.rough;
         h.metal = p.metal;
         h.gold = m.gold;
-        h.emission = m.gold ? (rt_coin_plain(m) ? m.s.emission : p.emission) * coin.gives : p.emission;
+        h.emission = m.gold ? (rt_coin_whole_light(m) ? m.s.emission : p.emission) * coin.gives : p.emission;
         [branch] if (rt_lit_by_place(m)) {
             h.emission += rt_place_light(at, m, h.at, f.ng, direction, rt_cone_width(origin, far_, cone), kRtHitTaps);
         }
