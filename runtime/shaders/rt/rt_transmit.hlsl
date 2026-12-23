@@ -134,6 +134,9 @@ static const float kUnderTurnPixels = 24.0f;  // how far the slopes it hides blu
 // show (water_under_face), as for a look that meets the surface no lower than this cosine. By every wave each pixel looked at another thing:
 // Mario and the bed in the surface were a cloud of coloured grains. The shorter waves still show by how much of each look the surface gives.
 static const float kUnderLow = 0.3f;
+// The window out may fold what it shows, as a rippled surface does: its waves go down to this share of those that would keep it whole. By the whole
+// ones alone the surface from below was a flat pane; by every wave it was a grain of scraps.
+static const float kWindowBend = 0.25f;
 // The ray cone's refracted spread (ray cones' curvature term, below) at most this many pixels' angles: where the
 // normal turns sharply between neighbours (a crest's edge, a fall's rib, two triangles of a coarse sheet) the cone
 // otherwise took the whole turn, and the bed's texture switched between its finest level and a blur from one pixel to
@@ -887,9 +890,10 @@ float3 water_bend_face(int2 px, uint at, RtSurface s, float3 look, float3 n, flo
     return dot(face, look) < 0.0f ? face : up;
 }
 
-// The face the surface seen from under water turns a look by, by the same rule: its mirror turns a look by twice the slope, over the cosine it
-// meets the surface at, and what it shows may stand any way off, so what is thrown is by the eye's own way to the surface.
-float3 water_under_face(int2 px, uint at, float3 place, float3 look, out float hidden) {
+// The face the surface seen from under water turns a look by, by the same rule: a look is turned by `turn` of the slope (its mirror by twice it, the
+// window out by the water's index less 1, kWindowBend of it), over the cosine it meets the surface at, and what it shows may stand any way off, so what is thrown is by
+// the eye's own way to the surface.
+float3 water_under_face(int2 px, uint at, float3 place, float3 look, float turn, out float hidden) {
     hidden = 0.0f;
     const uint words = sea_words(), ring = rt_item_ring(at);
     const float3 up = water_still(px, at, place, look);
@@ -900,7 +904,7 @@ float3 water_under_face(int2 px, uint at, float3 place, float3 look, out float h
     SeaWater w = sea_water(ring, g_items.Load(at + 60u), kDeepDepth);
     const float waves = w.body != 0u ? asfloat(g_items.Load(w.body + 28u)) : w.waves;
     const float3 share = sea_share(waves, kDeepDepth);
-    const float thrown = 2.0f * length(place) / max(-dot(look, up), kUnderLow);
+    const float thrown = turn * length(place) / max(-dot(look, up), kUnderLow);
     const float width = max(kBendThrown * thrown * sqrt(kSeaSteep * dot(share * share, sea_whole(words))), -place.z * sea_drawn_angle());
     g_sea_smooth = true;
     g_sea_ripples_kept = 1.0f / (1.0f + kRippleBend * thrown);
@@ -1000,13 +1004,15 @@ void transmit_pixel(uint3 id, bool lone) {
             return;
         }
         const float3 eye_dir = normalize(u.at);
-        // Toward the eye (down into the water), its long waves alone (water_under_face): by the short ones each pixel near the critical angle went to
-        // the sky or to the mirror on its own, and Beach Bowl's surface from below was covered in hard dark and light flecks. What the face leaves
-        // out is `hidden`, the variance of its slopes, and goes into the window's rim.
+        // Toward the eye (down into the water): the window's face with the waves that ripple what it shows, the mirror's with the long ones alone
+        // (water_under_face). By every wave each pixel near the critical angle went to the sky or to the mirror on its own: hard dark and light
+        // flecks. What the window's face leaves out is `hidden`, the variance of its slopes, and goes into the window's rim and the sun's picture.
         float hidden;
-        const float3 un = water_under_face(int2(id.xy), at, u.at, eye_dir, hidden);
         const uint water_ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
         const float water_ior = water_ior_bits != 0u ? 1.0f + float(water_ior_bits) / 100.0f : 1.333f;
+        float mirror_hidden;
+        const float3 mirror_face = water_under_face(int2(id.xy), at, u.at, eye_dir, 2.0f, mirror_hidden);
+        const float3 un = water_under_face(int2(id.xy), at, u.at, eye_dir, kWindowBend * (water_ior - 1.0f), hidden);
         const float c_in = saturate(-dot(eye_dir, un));
         const float c_out = sqrt(max(1.0f - water_ior * water_ior * (1.0f - c_in * c_in), 0.0f));
         // The slopes the face does not show, along the look: the look's cone takes them, magnified as refraction out of the water magnifies them
@@ -1045,7 +1051,8 @@ void transmit_pixel(uint3 id, bool lone) {
         // dark sky over lit things) is traced.
         const bool window = mirror_share < 1.0f;
         const float3 window_pre = rt_sky_picture(out_dir);
-        const float3 mirror_pre = rt_under_far(under_sun.xxx);
+        const float3 mirror_dir = reflect(eye_dir, mirror_face);
+        const float3 mirror_pre = rt_under_far(under_sun.xxx, mirror_dir);
         InterfacePaths paths;
         paths.fresnel = mirror_share;
         paths.transmittance = 1.0f;
@@ -1059,7 +1066,7 @@ void transmit_pixel(uint3 id, bool lone) {
         const uint looks = (look_out ? 1u : 0u) + (look_back ? 1u : 0u);
         [loop] for (uint w = 0u; w < looks; ++w) {
             const bool out_ = look_out && w == 0u;
-            const float3 under_dir = out_ ? out_dir : reflect(eye_dir, un);
+            const float3 under_dir = out_ ? out_dir : mirror_dir;
             g_water_left = out_ ? item - 1u : 0xFFFFFFFFu;
             g_water_left_at = u.at;
             g_look_under = !out_;
@@ -1069,8 +1076,9 @@ void transmit_pixel(uint3 id, bool lone) {
             const float share = out_ ? 1.0f - mirror_share : mirror_share;
             const float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
             // What the underside mirrors is seen through its own way of water (rt_eye_medium), the deep past a swimmer's sight.
-            under += share * (out_ ? met : lerp(rt_under_far(under_sun.xxx), met, rt_under_sight(k.met ? k.far_ : 1e30f)));
+            under += share * (out_ ? met : lerp(rt_under_far(under_sun.xxx, mirror_dir), met, rt_under_sight(k.met ? k.far_ : 1e30f)));
         }
+        under += under_sun_seen(eye_dir, un, water_ior, hidden) * (g_sun_light.rgb * under_sun);
         rt_count(24u);
         if ((g_more.z & 65536u) != 0u) {
             // rt_dev transmit_why under water: green the window (out into the air), red total internal reflection.
