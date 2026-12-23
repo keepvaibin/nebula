@@ -630,8 +630,17 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         const float carried = share * std::max(1.0f - off / kBlend, 0.0f);
         const float gained = line.slope + carried * (cook_gain[c] - then.slope);
         const float based_on = line.level - line.slope * mean + carried * (cook_base[c] - (then.level - then.slope * mean));
-        *gain[c] = std::clamp(gained / on_gain, -kMostTimes, kMostTimes);
-        *base[c] = std::clamp(based_on / on_base, -kMostTimes, kMostTimes);
+        // A colour the game adds makes no texel darker. Where the vertex colour is on one part, its grey ends the fit at half the
+        // map, and past the white stop the line lies flat: a bomb's brass key gained no red as its body turned red.
+        float dips = apart ? 0.0f : kDark;
+        for (std::uint32_t n = lo; n <= hi; ++n) {
+            dips = std::max(dips, file[n][c] - now[n][c]);
+        }
+        const float whole_gain = gained / on_gain, whole_base = based_on / on_base;
+        const float short_of = cook_gain[c] / on_gain + cook_base[c] / on_base - (whole_gain + whole_base);
+        const float added = std::max(1.0f - dips / kDark, 0.0f) * std::clamp(10.0f * now[hi][c] - 9.0f, 0.0f, 1.0f);  // evenly, and at the stop alone
+        *gain[c] = std::clamp(whole_gain + std::max(short_of, 0.0f) * added, -kMostTimes, kMostTimes);
+        *base[c] = std::clamp(whole_base, -kMostTimes, kMostTimes);
     }
     return pbr::pack_surface(s);
 }

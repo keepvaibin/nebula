@@ -812,6 +812,20 @@ void a_colour_added_to_a_picture() {
         rt_program_evaluate(added.data(), added.size(), 255u, 0.0f, red.data(), is);
         expect(pbr::unpack_surface(rt_record_live(cooked, was, is)).gain.x > 1.3f, "planted: a share of the colours burns out instead");
     }
+    // A bomb about to burst: the map times the corners' colour, doubled, with its red added. Its white was the cook's and more
+    // than white, and the red does not take from it.
+    {
+        auto brass = program_of(1u, 1u);
+        brass[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | 10u << 16u | 2u << 24u;
+        brass[kRtProgramHeadWords + 2u] = 1u << 12u | 1u << 16u;
+        pbr::SurfaceNumbers b;
+        b.gain = {2.0f, 2.0f, 2.0f};
+        b.texture[0] = 5u;
+        b.vertex_on_map = true;
+        const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_record_program(pbr::pack_surface(b), brass.data(), brass.size(), 255u, red.data()));
+        expect(lit.base.x > 0.2f && lit.gain.x + lit.base.x > 1.95f && lit.gain.y + lit.base.y < 2.05f,
+               "an added red takes none from the map's white: " + std::to_string(lit.gain.x) + " and " + std::to_string(lit.base.x));
+    }
     s.vertex_on_map = false;
     auto shown = program_of(1u, 0u);
     shown[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | 12u << 16u | 2u << 24u;  // the map + C0
