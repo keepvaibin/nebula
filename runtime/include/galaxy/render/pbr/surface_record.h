@@ -19,7 +19,8 @@
 //   9     how far light wanders inside, units (three of nine bits and one exponent of five)
 //   10    emission, cd/m2 (the same form)
 //   11-14 textures: albedo, mask, normal, emission: 0-19 the heap's slot (0xFFFFF none), 20-22 the mesh's coordinate,
-//         23-24 and 25-26 the wraps (0 held, 1 repeated, 2 mirrored); of the albedo's 27: the gain is times the
+//         23-24 and 25-26 the wraps (0 held, 1 repeated, 2 mirrored; 3 a made picture over several tiles of its coordinate
+//         that way, repeated, and 20-22 then how many less one: rt_shade.hlsli rt_map); of the albedo's 27: the gain is times the
 //         vertex colour too, 28-29: gain and base are over 1, 2, 4 or 8, 30: the base is times the vertex colour; of the
 //         normal's 27-31: what the albedo's map lacks of its whole strength, of 31 (a faint pattern over a painted mesh)
 //   15    0-15 height map's slot (0xFFFF none), 16-23 its scale (64 (v / 255)^2 units), 24-29 the level
