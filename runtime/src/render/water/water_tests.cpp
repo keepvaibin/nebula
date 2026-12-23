@@ -5339,10 +5339,12 @@ void test_clear_bodies() {
     check(clear.find("if(mode==kOpticIce)") == std::string::npos && clear.find("Frost") == std::string::npos,
           "ice: no frost is painted over its face, which stood as fog before what it holds");
     check(transmit.find("(ice_own?ice_dye(way):exp(-sigma*way))") != std::string::npos &&
-              transmit.find("constfloatscatter_w=ice_own?0.0f:") != std::string::npos &&
+              transmit.find("constfloatscatter_w=ice_own||hueless?0.0f:") != std::string::npos &&
               transmit.find("constfloatgem_body=(gem||ice)&&!air_bubble?rt_optics(at).body:0.0f;") != std::string::npos &&
               transmit.find("constfloat3own_body=ice?ice_out(ice_body(kIceSeenBack))*max(own_art,kIcePaintLeast):own_art;") != std::string::npos,
           "ice: a slab is clear and dyes what is seen through it blue by the way through it; a creature of ice has its own paint in its bubbles' light");
+    check(transmit.find("constboolhueless=crystal&&cast_high-cast_low<0.05f*cast_high;") != std::string::npos,
+          "crystal: a stone of no hue sends back nothing of its own (the shell of a fading Star Bit was grey over the blue one inside)");
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
           "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
