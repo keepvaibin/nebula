@@ -1882,7 +1882,7 @@ signature	only	substance	set	state	reason	seen on
 84b6e391e9346707		leaf	through=0,0,0	verified	C-08: the cut-out's hidden side is black on the disc	planetdisk/PlanetCastle11_lambert14(2) +2
 84e421640371e42d		iron		verified		reversegravitytowerinside/RefIron_v +1
 84e421640371e42d	submarinevolcanoplanet/CutStoneB_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift; the volcano's cut stone; the map is also a tower's iron
-851debca4d768d66		panel	emission=45	verified		koopavs2partsreversegroada/wallG_v +1
+851debca4d768d66		brick		verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallG_v +1
 852051d0192f7786		painted-metal		verified		surfingracemaingate/lambert19_v
 855db5984bdef3f5		cake		verified		choconveyorplanetdlow/inside_Low_v
 855f4cd17f61c473		skin		verified		fileselectdatakinopio/BodyMat_v
@@ -2725,7 +2725,7 @@ bf982dc20b126659		not-drawn		verified		demopeachcastlegate/Dark_v_x
 bf9ec071fddc66e9		leaf		verified		cutradish/Leaf_v
 bfa2954516722f75		painted-metal		verified		jumpstand/JumpStand65164_v
 bfbb3c1bea1f6a13		glow-card	emission=45	verified		mariolauncherattractor/AttractorMat +1
-bfbd5d97870b4ad2		panel	emission=45	verified		koopavs2partsreversegroada/wallW_v
+bfbd5d97870b4ad2		brick		verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallW_v
 bfc8d047528f0564		sky		verified		demopeachcastlegate/DemoSky
 bfc9e40605ea677d		painted-metal		verified		begomanspring/BegomanSpring_m1_v +2
 bfeffba689cd1f7e		brick		verified	its art is rough stone or brick, not glazed tile	icevolcanoappearstepa/appearstepA02_v +8
@@ -2892,7 +2892,7 @@ cb7e8a038edeab0a		brick		verified		koopavs1partsstairroad/stoneSlat_v
 cbfb270256ddf48f		paint-matte		verified		normalgalaxy/NormalSphereTestOp
 cc03ff2f8bfb251a		painted-metal		verified		koopavs2parts2dmovestepbara/side00_v +3
 cc04d4fa94363aed		fur		verified		bakky/FurBakky
-cc06ae809cec26d9		panel	emission=45	verified		koopavs2partsreversegroada/wallP_v +1
+cc06ae809cec26d9		brick		verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallP_v +1
 cc08fb1490255501		rock		verified		submarinevolcanoplanetlow/GroundMapParts_SandA_v
 cc0eb08211480321		fur		verified		honeybee/FurHoneyBee_v +2
 cc1b8034c9d7911b		membrane	albedo=0.81,0.75,0.64	verified	the coarse copy's map is black: its fine one's colour	honeyqueenlow/Wing_v
@@ -2975,7 +2975,7 @@ d20a8fcbe10aced7		skin-smooth		verified		otakinglongfoot/lambert130_v
 d2118a8d2f01391c		painted-metal		verified		hugebattleshipplanetentrance/floor_v
 d2524e73231a29f4		fruit-flesh		verified		choconveyorplaneta/kiwi00_v +1
 d25a07522c80ce4d		gold		verified		wanwanrollinggold/WanwanRollingBody
-d27eb67603f6c573		panel	emission=45	verified		koopavs1partsreversegroad/wall00_v
+d27eb67603f6c573		brick		verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs1partsreversegroad/wall00_v
 d286cd64ac481e43		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/sabi_v +29
 d293027f136e0a96		painted-metal		verified		jumpbeamerroomplanet/yellowline_v +31
 d293027f136e0a96	assemblyblockplanet/MetalA_v	painted-metal	albedo=0.06,0.04,0.08	verified	its dark purple was in its painted reflection; one plain colour on many models; this one's numbers are its own
@@ -3535,7 +3535,7 @@ f077297e8b5f964a		fruit-skin		verified		wormeatenplanetlow/WormEatenLow_v
 f077e636edcae0c7		lava-crust	emission=75	verified		lavahomeplanetlow/MeltMountain_v
 f0a8a43dfe4b0c65		brick		verified		minihellprominencegalaxy/floor_m_v
 f0b2f3332bc01d6d		wood		verified		phantomshipa/main_body_wood_mat_v +2
-f0c4ff47441f5106		panel	emission=45	verified		koopavs1partsreversegroad/wall02_v +2
+f0c4ff47441f5106		brick		verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs1partsreversegroad/wall02_v +2
 f0f2f682edbe486a		painted-metal		verified	its art is painted in colours no bare metal has	pole/PoleMat_v +1
 f1029c816c76db00		glass-pane		verified		astrodomekitchen/Window01_v
 f1029c816c76db00	astrodomekitchen/Window01_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
