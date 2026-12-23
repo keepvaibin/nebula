@@ -452,6 +452,38 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     // The vertex colour on the gain alone or the base alone: the program, run with one grey for it, cannot say which part
     // of its colour that was. On both (the Toads' caps) it is one share of the whole, which the lift below holds.
     if (!textured || cooked.metalness > 0.0f || !based || cooked.vertex_on_map != cooked.vertex_on_base) {
+        // A hue the record holds nothing of (the spin lever's red on a teal record) is one no share can give it: a channel times
+        // nothing stays nothing, and the lever turned dark olive where the game turns it orange. There the record's colour is the
+        // program's own at these values, from its map black to white, at the lift the cook gave the file's.
+        float was_full[4], is_full[4], is_none[4];
+        if (cooked.metalness <= 0.0f && rt_program_evaluate(words, count, env, seen, nullptr, was_full, 1.0f) &&
+            rt_program_evaluate(words, count, env, seen, live, is_full, 1.0f) &&
+            rt_program_evaluate(words, count, env, seen, live, is_none, 0.0f)) {
+            const float gains[3] = {cooked.gain.x, cooked.gain.y, cooked.gain.z}, bases[3] = {cooked.base.x, cooked.base.y, cooked.base.z};
+            const auto shown = [](float v) { return std::clamp(v, 0.0f, 1.0f); };
+            bool lacks = false;
+            float held = 0.0f, filed = 0.0f;  // the record's white and the file's, over the channels both have
+            for (int c = 0; c < 3; ++c) {
+                const bool none = std::fabs(gains[c]) < kDark && std::fabs(bases[c]) < kDark;
+                lacks = lacks || (none && shown(is_full[c]) - shown(was_full[c]) >= kDark);
+                if (!none && shown(was_full[c]) >= kDark) {
+                    held += gains[c] + bases[c];
+                    filed += shown(was_full[c]);
+                }
+            }
+            if (lacks && filed >= kDark && held > 0.0f) {
+                const float lift = std::clamp(held / filed, 0.25f, 4.0f);
+                // A light that follows the colour is dimmed as ever; the gain and the base are the program's.
+                pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, was, is));
+                float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
+                float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
+                for (int c = 0; c < 3; ++c) {
+                    *gain[c] = std::clamp(lift * (shown(is_full[c]) - shown(is_none[c])), -kMostTimes, kMostTimes);
+                    *base[c] = std::clamp(lift * shown(is_none[c]), -kMostTimes, kMostTimes);
+                }
+                return pbr::pack_surface(s);
+            }
+        }
         return rt_record_live(cooked_record, was, is);
     }
     float was_white[4], is_white[4];
