@@ -190,7 +190,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         bool ends = false;
         const RtHit h = l.h;
         if (!l.hit) {
-            sent = lighting ? rt_sky_lighting(l.shown) : l.shown;
+            sent = lighting ? rt_sky_lighting(l.shown) : rt_varnish_sky(l.shown, rt_sky_glow(dir), g_mirror_metal);
             ends = true;
         } else if (h.klass == kRtGlass && !h.glows && !h.glow_body) {
             const float f = shade_fresnel_exact(abs(dot(dir, h.ns)), h.ior);
@@ -243,6 +243,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         weight *= on;
         from = rt_off(h.at, h.ng);
         if (way == kRefMirror || way == kRefCoat) {
+            g_mirror_metal = h.metal;
             dir = rough < 0.03f ? reflect(-h.view, h.ns) : rt_ggx_way_random(h.ns, h.view, h.ng, rough * rough, kRefLobeDraws, seed);
             if (dot(dir, h.ng) <= 0.0f) {
                 dir = reflect(dir, h.ng);
@@ -272,6 +273,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
             weight /= keep;
         }
     }
+    g_mirror_metal = 1.0f;  // (the next path's asker says its own)
     return result;
 }
 

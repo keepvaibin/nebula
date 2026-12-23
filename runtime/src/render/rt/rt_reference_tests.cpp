@@ -54,6 +54,7 @@ struct Scene {
     std::vector<Body> bodies;
     std::vector<Lamp> lamps;
     float3 sky, sun_light, sun{0.0f, 0.0f, 1.0f};
+    float3 glow{0.0f, 0.0f, 0.0f};  // of the sky, what lights and is not drawn
     float sun_spread = 0.0f;
 };
 Scene g_scene;
@@ -154,6 +155,7 @@ float3 rt_off(float3 at, float3 ng) { return at + ng * 1e-2f; }
 float3 rt_ray_origin(const RtSurface& s, float3) { return s.origin; }
 float3 rt_sky_lighting(float3 dome) { return dome; }
 float3 rt_sky_mean() { return g_scene.sky; }
+float3 rt_sky_glow(float3) { return g_scene.glow; }
 float3 rt_water_way(float3, float3, float) { return {1.0f, 1.0f, 1.0f}; }
 bool rt_sun_traced() { return true; }
 float3 rt_sun_light() { return g_scene.sun_light; }
@@ -222,6 +224,7 @@ PbrLook rt_item_look(uint, const PbrSurface& s, float nv, float thickness, float
 static float4 g_up{0.0f, 0.0f, 1.0f, 0.0f}, g_room{0.0f, 0.0f, 0.0f, 0.0f};
 #include "../../../shaders/rt/rt_room.hlsli"
 #include "../../../shaders/rt/rt_body_light.hlsli"
+#include "../../../shaders/rt/rt_varnish.hlsli"
 #include "../../../shaders/rt/rt_reference_paths.hlsli"
 #if defined(_MSC_VER)
 #pragma warning(pop)
@@ -518,6 +521,33 @@ void cases(float fault) {
             holds("the same floor in the open: none of it", {0.0f, 0.0f, 0.0f}, look({0.0f, 0.0f, 50.0f}, kDown), 1 << 12);
         }
         g_room = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+
+    // Under a black sky that lights by its glow alone: gold shows all of it, a varnished black floor a quarter of what it mirrors, and
+    // the varnish takes no light from the body under it.
+    {
+        const float3 glow(0.2f, 0.25f, 0.3f);
+        Body gold = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, {0.8f, 0.6f, 0.2f});
+        gold.metal = 1.0f;
+        gold.rough = 0.02f;
+        set({.bodies = {gold}, .sky = glow, .glow = glow});
+        uint one = 7u;
+        g_ok = g_ok && look({0.0f, 0.0f, 50.0f}, kDown)(one).x > 0.7f * glow.x;
+        Body black = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, kBlack);
+        black.rough = 0.02f;
+        black.ior = 1.5f;
+        set({.bodies = {black}, .sky = glow});
+        float3 seen[2];
+        for (int k = 0; k < 2; ++k) {
+            uint seed = 11u;
+            g_scene.glow = k == 0 ? float3(0.0f, 0.0f, 0.0f) : glow;
+            for (int i = 0; i < 1 << 14; ++i) {
+                seen[k] += look({0.0f, 0.0f, 50.0f}, kDown)(seed) * (1.0f / (1 << 14));
+            }
+        }
+        const bool good = seen[0].y > 0.005f && std::fabs(seen[1].y / seen[0].y - kRtVarnishGlow) < 0.02f;
+        std::printf("a varnished black floor under a glow: %.4f, were it drawn %.4f: %s\n", seen[1].y, seen[0].y, good ? "ok" : "FAIL");
+        g_ok = g_ok && (good || g_expect_off);
     }
 
     // A pane at 60 degrees: its exact reflectance of the sky, the rest of the glow behind it through its colour.

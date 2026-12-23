@@ -2106,7 +2106,7 @@ bool a_traced_mirror_takes_the_skys_place() {
     };
     const std::string shade = shader("rt_shade.hlsli"), mirror = shader("rt_reflect.hlsl"), lit = body(shade, "float3 rt_hit_lit(");
     const std::string bounce = body(mirror, "void reflect_at(uint2 px");
-    return expect(holds(lit, "const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(") && holds(lit, "given = (options & kRtShadeMirrorGiven) != 0u;"),
+    return expect(holds(lit, "float3 seen = o;\n    [branch] if (!given) {") && holds(lit, "seen = d + (lighting ? o : rt_varnish_sky(rt_environment_sky(") && holds(lit, "given = (options & kRtShadeMirrorGiven) != 0u;"),
                   "rt_shade.hlsli: the light a mirror's ray brought is what the mirror shows") &
            expect(holds(mirror, "given = kRtShadeMirrorGiven;") && metals_flags(mirror) && !metals_flags(without(mirror, "kRtShadeLightRay | given")) && !metals_flags(without(mirror, " | kRtShadeLampsShown")),
                   "rt_reflect.hlsl: a metal whose mirror way was traced says so, and the lamps on it are seen") &
