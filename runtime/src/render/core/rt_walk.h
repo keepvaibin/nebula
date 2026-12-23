@@ -1731,6 +1731,8 @@ public:
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
     // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    std::vector<std::uint32_t> frame_white;  // the constants of the frame's spray and drop draws (rt_white_rows)
+    float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the
@@ -1991,8 +1993,9 @@ private:
         unsigned width = 0u, height = 0u;
     };
     LightImage light_images_[2]{};
-    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to.
-    std::uint32_t traced_[2] = {rt::kNoImage, rt::kNoImage};
+    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to; and
+    // the guides' diffuse albedo, whose open sky that way fills.
+    std::uint32_t traced_[3] = {rt::kNoImage, rt::kNoImage, rt::kNoImage};
     std::uint64_t traced_frame_ = ~std::uint64_t{0};
     [[nodiscard]] bool light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index);
     void free_light_images(std::uint64_t frame_index) noexcept;

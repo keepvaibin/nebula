@@ -929,6 +929,8 @@ float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, float
         const IceWithin w = ice_within(k, i, thick);
         p.colour = w.colour;
         within = w.cover;
+        p.rough = lerp(p.rough, kIceRimeRough, saturate(w.edge - s.frost));
+        return max(s.frost, w.edge);
     }
     return s.frost;
 }

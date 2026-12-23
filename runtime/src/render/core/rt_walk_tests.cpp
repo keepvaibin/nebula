@@ -3095,6 +3095,48 @@ bool the_guides_are_made_when_asked() {
     return ok;
 }
 
+// The open sky's albedo for an outside denoiser is what stands in the finished picture there (rt_light_boundary.hlsl): the way to light
+// writes into the frame's own guide, which is handed over again as it was. A frame without guides binds none.
+bool the_open_sky_is_its_own_albedo() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    for (const bool asked : {true, false, true}) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = asked;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && report.guides == asked, "the frame is traced");
+        std::vector<RtUpload> uploads;
+        RtLightInput light;
+        light.commands = in.commands;
+        light.descriptors = in.descriptors;
+        light.frame_slot = in.frame_slot;
+        light.frame_index = in.frame_index;
+        light.scene.picture.texture = &world.depth;
+        light.scene.width = light.scene.image_width = light.scene.output_width = in.width;
+        light.scene.height = light.scene.image_height = light.scene.output_height = in.height;
+        light.allocate = [&uploads, inner = in.allocate](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        rt::DenoiseGuides guides;
+        guides.diffuse_albedo = report.guide_textures[0];
+        ok &= expect(walk.light_to_denoiser(light, guides) && guides.light != nullptr && uploads.size() == 1u, "the picture goes to light");
+        RtPassConstants pc{};
+        std::memcpy(&pc, uploads.front().cpu, sizeof(pc));
+        ok &= expect(((pc.pass[1] & 8u) != 0u) == asked, "the albedo is bound where this frame made one");
+        ok &= expect(guides.diffuse_albedo == report.guide_textures[0], "and is handed over as it was");
+    }
+    walk.stop();
+    return ok;
+}
+
 // Raw signals hold no picture of the filters they go without: a pass that would read the frame before's finds an empty slot (its flag
 // says not to read it), and is recorded all the same. The pairs come back with the filters.
 bool raw_signals_hold_no_filters_history() {
@@ -5022,6 +5064,7 @@ int main(int argc, char** argv) {
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
+    ok &= the_open_sky_is_its_own_albedo();
     ok &= raw_signals_hold_no_filters_history();
     ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= the_signals_go_raw_only_with_the_guides();

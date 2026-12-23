@@ -452,6 +452,10 @@ private:
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
+    // Spray and drops (rt_effects.tsv) are lit as white water by the traced sun and sky: a particle draw's constants
+    // `index` of this walk, `rows` swapped for `lit`'s where they are such a draw's.
+    void rt_white_reset() noexcept;
+    void rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const;
     void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_room(const NebulaFrameList& list, core::RtFrameInput& in);
@@ -550,6 +554,8 @@ private:
     [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_light(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
+    void rt_white_reset() noexcept {}
+    void rt_white_rows(std::uint32_t, const float*&, std::size_t, std::vector<float>&) const {}
     [[nodiscard]] bool rt_hides_site(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_solid_site(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
