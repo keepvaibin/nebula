@@ -760,6 +760,10 @@ private:
     // slots beside it (DrawRoot::maps). Direct3D 12, Vulkan with descriptor indexing and Metal with arrays
     // (renderer_.bindless()).
     void walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_t& first, std::uint32_t& targets);
+    // The texture a draw samples for the game's `texture`: in the Ray Traced look its copy without the dither, where one is
+    // loaded and no texture pack shows its own (core/clean_pictures.h).
+    [[nodiscard]] std::uint32_t drawn_picture(std::uint32_t texture);
+    [[nodiscard]] std::uint64_t pictures_revision() noexcept;
     std::vector<TextureHandle> walk_handles_;
     std::vector<std::uint32_t> walk_pairs_;
     // Each target's number and the slots of its pictures as they stand (core::TargetSlots), written once a state.

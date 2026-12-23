@@ -1195,6 +1195,28 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
     return count;
 }
 
+std::uint32_t RenderCore::drawn_picture(std::uint32_t texture) {
+    struct Host {
+        RenderCore& core;
+        [[nodiscard]] static bool traced() noexcept { return rt::rt_wanted(); }
+        [[nodiscard]] bool replaced(std::uint64_t name) const noexcept {
+            const std::uint64_t packs = core.texture_store_.texture_pack_replace_key();
+            return packs == TextureStore::kPackPending || (packs != 0u && core.texture_store_.texture_pack_replaces(name));
+        }
+        // Registered before the model that brought it was handed over, so the store knows its id (Registries::apply).
+        [[nodiscard]] std::uint32_t loaded(std::uint64_t picture) const {
+            const std::uint32_t copy = core.registries_.pictures().texture(picture);
+            return copy != 0u && core.texture_store_.handle(copy).resource != nullptr ? copy : 0u;
+        }
+    };
+    return core::drawn_picture(registries_.clean_pictures(), Host{*this}, texture);
+}
+
+std::uint64_t RenderCore::pictures_revision() noexcept {
+    registries_.clean_pictures().packs(texture_store_.texture_pack_replace_key());
+    return core::pictures_revision(texture_store_.revision(), registries_.clean_pictures().changes(), rt::rt_wanted());
+}
+
 void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_t& first, std::uint32_t& targets) {
     core::TextureTable& table = registries_.table(id);
     table.last_frame = walk_.now->serial;
@@ -1219,9 +1241,9 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
         [[nodiscard]] std::uint32_t generation() const noexcept {
             return sampler_generation_in(core.renderer_.sampler_generation(), native_look);
         }
-        [[nodiscard]] std::uint64_t revision() const noexcept { return core.texture_store_.revision(); }
+        [[nodiscard]] std::uint64_t revision() const noexcept { return core.pictures_revision(); }
         [[nodiscard]] static bool is_target(std::uint32_t texture) noexcept { return TextureStore::is_target(texture); }
-        [[nodiscard]] TextureHandle handle(std::uint32_t texture) { return core.texture_store_.handle(texture); }
+        [[nodiscard]] TextureHandle handle(std::uint32_t texture) { return core.texture_store_.handle(core.drawn_picture(texture)); }
         [[nodiscard]] std::uint32_t texture_slot(const TextureHandle& handle) const noexcept {
             return core.renderer_.texture_slot(handle);
         }
@@ -1293,7 +1315,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
         return table.count == 0u ? none : table.list[std::min(i, table.count - 1u)];
     };
     const bool native_look = enhanced_lighting_ || rt::rt_wanted();
-    const core::BoundNow now{texture_store_.revision(), sampler_generation_in(renderer_.sampler_generation(), native_look),
+    const core::BoundNow now{pictures_revision(), sampler_generation_in(renderer_.sampler_generation(), native_look),
                              walk_.serial, pictures_moved_ + generated_notes_, texture_store_.views_changed()};
     const core::BoundNeed need = core::bound_need(table, table.textures.ptr != 0u, table.samplers.ptr != 0u, now);
     // The tracer reads each map of the list by its slot in the array of every texture and its sampler's frame bias
@@ -1317,7 +1339,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 const std::uint64_t key = walk_.between && generated_written(texture) ? (kGeneratedPicture | texture) : texture;
                 (void)renderer_.target_picture(key, handles[i]);
             } else {
-                handles[i] = texture_store_.handle(texture);
+                handles[i] = texture_store_.handle(drawn_picture(texture));
             }
         }
         if (need.textures || has_target) {
@@ -1360,7 +1382,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
         // a walk is enough (the store counts frames), and this runs for every draw that binds the table.
         table.bound.touched_walk = walk_.serial;
         for (std::uint32_t i = 0; i < count; ++i) {
-            texture_store_.touch(entry_of(i).texture);
+            texture_store_.touch(drawn_picture(entry_of(i).texture));
         }
     }
     textures = table.textures;
