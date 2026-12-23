@@ -454,7 +454,7 @@ signature	only	substance	set	state	reason	seen on
 2049f4812d4c9629		paper	through=0,0,0	verified		astroroomlibrary/Book_v
 2060c0ef15269b9e		lacquer		verified	drawn opaque over what it covers: a clear coat, no glass	penguingoodsswimcap/lambert13_v
 20618da4e560f4a0		brick		verified		twinfalllakeplanetlow/lambert2_v
-2067551c108c78b9		gem		verified		crystalcagem/IndTex(2)
+2067551c108c78b9		gem	through=0.15,0.9,1	verified		crystalcagem/IndTex(2)
 207c659842f8aee6		not-drawn		verified		breakablefixation/gaeasu_v
 209fc8dc0216adf1		grass	through=0,0,0	verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	dinopackunbattlelv2planetlow/FurGreen_v +1
 20c950426d1ad907		wood		verified		phantomshipa/wood_komono_parts_mat_v +2
@@ -500,7 +500,7 @@ signature	only	substance	set	state	reason	seen on
 23efa92e24ec0c3d		painted-metal		verified		minicannonfleetgalaxy/FrameMat_v
 23fd068990c35592		paint-matte		verified		rockentranceplanet/___e___A__5_
 240b7263068d21fa		sand		verified		underseatunnelplanet/MSand1_v +1
-2413bb1a8e4aa6a6		gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
+2413bb1a8e4aa6a6		gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
 24237434e44736ff		ember	emission=620	verified		firebullet/FireBullet_Mat
 24285ff46f1f4c40		painted-metal	coat=0 tint=1,1.24,1	verified	a flat unlit plate: its yellow, its orange rim and its brown lines are the paint on its corners	koopavs2partssquaremoveclipa/iron_v +4
 242c7ad2d75be4ab		felt		verified		teresamansionplanetb/Carpet_v
@@ -1677,7 +1677,7 @@ signature	only	substance	set	state	reason	seen on
 7297b2e135ecef28		tile		verified		astrodomeentrancemachine/DoorDummyMat_v +1
 73199de69bf227b6		cotton		verified		luiginpc/Body1_v
 731cb4d9f0fe8521		rock		verified		honeyqueenplanet/rock01_v
-732dcb9487f8a2af		ice	thick=ice:0.5:0.03:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icelavaislandicemovablestepa/Ice03_v
+732dcb9487f8a2af		ice	albedo=0.6,0.95,0.9 thick=ice:0.5:0.17:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icelavaislandicemovablestepa/Ice03_v
 735775f5697edc87		chocolate		verified		holebeltconveyerpartsg/B_Cream07_v +1
 735b42b70735cf1a		wood		verified		twinfalllakeplanet/nennrin_v
 735e58d9199a3a77		grass	through=0,0,0	verified		diskflowerplanet/GrassMat_v +1
@@ -1861,8 +1861,8 @@ signature	only	substance	set	state	reason	seen on
 826881de111ea8d3		bone		verified		miniphantomgalaxy/SpaceStickMat_v
 827b9aca01bc87ea		cream		verified		minifactorygalaxy/cream01Low_v
 8286e3a72d23b56a		ice	thick=ice	verified		assemblyblockpartsiceb/IceBackFaceMat_v +3
-8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
-8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
+8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem	
+8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem	
 8286e3a72d23b56a	koopavs2partsclipareadisplaya/ClipedMat	paint-matte		verified	one plain colour on many models; on this one it is paint matte
 8286e3a72d23b56a	koopavs2partsjoinedmovestep/lambert1_v	paint-matte		verified	one plain colour on many models; on this one it is paint matte
 8286e3a72d23b56a	koopavs2partsreststepcinside/stone_v	paint-matte		verified	one plain colour on many models; on this one it is paint matte
@@ -3481,7 +3481,7 @@ ec5f698e37186a98		brick		verified		gravestoneb/lambert21_v +3
 ec645c716fadc16d		chitin		verified		shellfish/ShellFishBody_m_v +2
 ec746bdf89f01305		rock		verified		iceringfireplanet/Stone_v +2
 ec763f1c3406bbc0		sand		verified		foresthomeplanet/sand_v
-ec7cfb84370b273c		gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
+ec7cfb84370b273c		gem	through=0.15,0.9,1	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
 ec7cfb84370b273c	assemblyblockplanet/CryB_v	paint-matte	albedo=0.03,0.03,0.035	verified	the dark bed under a crystal floor; the dark bed under a crystal floor; one plain colour on many models; on this one it is paint matte
 ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
@@ -3492,6 +3492,8 @@ ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.5	verified	a 
 ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalcagemoving/IndTex	gem	through=0.02,0.5,1	verified	Battlerock's crystal flower: the blue the game draws its glass in; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalcagemoving/IndTex(2)	gem	through=0.02,0.5,1	verified	Battlerock's crystal flower: the blue the game draws its glass in; one plain colour on many models; this one's numbers are its own	
 ec7cfb84370b273c	elementblockfire/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblockmetal/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblocksmash/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane

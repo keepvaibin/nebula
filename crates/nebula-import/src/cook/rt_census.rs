@@ -282,14 +282,13 @@ pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_
 pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
 /// The sheets of cracks the game draws in its ice, between the skin and the far wall: light added where they stand, seen through
 /// the skin, never a glass body of their own.
-pub const ICE_CRACKS: [(&str, &str); 7] = [
+pub const ICE_CRACKS: [(&str, &str); 6] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
     ("icecannonplanet", "CrackMat_v"),
     ("icemountainplanet", "BIceCrack01_v"),
     ("icemountainseesawslip?", "CIceCrack01_v"),
     ("iceringfireplanet", "Ice_02_v"),
-    ("icelavaislandicemovablestepa", "Ice02_v"),
 ];
 
 /// Clear hollow glass shell (the owner's m15 order 12-11, zero patchwork): every hollow glass of the game, a thin
@@ -326,7 +325,7 @@ pub const SPHERES: [(&str, &str); 6] = [
     ("astrodomeentrancemachine", "mekadome1_v"),
 ];
 /// The water-filled globes (Snow Cap's, Space Junk's water planets: lavatransparentplanet, near and far): a ball of
-/// water, WATER_GLOBE (body 0, so nothing hazes it), crisp highlights and a clear view of the island inside, in the
+/// water, WATER_GLOBE (a body of 0.30: before black space clear water with none shows nothing), crisp highlights and a clear view of the island inside, in the
 /// cyan-blue of that water (WATER_GLOBE_HUE, WATER_GLOBE_SAT). The game paints the water with its inner shell (BackMat,
 /// a tinted copy of the frame), which the tracer leaves out. With no row the globe cooked clear white and showed no
 /// water (RTAAA-024); as a 1.5 pane its tint was a faint cast; as a solid at water's index with no law, its 1.333 lens
@@ -338,7 +337,7 @@ pub const SPHERES: [(&str, &str); 6] = [
 pub const WATER_GLOBES: [(&str, &str); 2] = [("lavatransparentplanet", "FaceMat"), ("lavatransparentplanetlow", "FaceMat")];
 pub const WATER_GLOBE_IOR: f32 = 1.333;
 pub const WATER_GLOBE_THICKNESS: f32 = 1000.0;
-pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(WATER_GLOBE_IOR), tint_keep: Some(0.30), body: Some(0.0) };
+pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(WATER_GLOBE_IOR), tint_keep: Some(0.30), body: Some(0.30) };
 /// The globe's inner shell, the game's water (a tinted copy of the frame): left out while tracing, its colour the row's.
 pub const WATER_GLOBE_SHELLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat")];
 pub const WATER_GLOBE_HUE: (f32, f32) = (190.0, 205.0);
