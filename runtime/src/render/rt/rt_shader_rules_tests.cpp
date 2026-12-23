@@ -311,6 +311,14 @@ bool the_mirrors_meet_the_lit_sky() {
                   "a mirror ray's sky is the lighting sky");
 }
 
+// A crystal in a cave takes the cave's light: what lights a gem from about is the light held about its face, not the
+// open sky it cannot see, which lit every facet alike and made the stone flat.
+bool a_gem_takes_the_light_about_it() {
+    const std::string walk = shader("rt_transmit.hlsl");
+    return expect(holds(walk, "const float3 about = max(rt_sharc_find_smooth(at, n, rt_sky_mean()), 0.0f);"),
+                  "a gem's light from about is the light held at its face");
+}
+
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
 // HIT2_PAINTED_LIT) shows itself in the real-time surface pass (rt_surface.hlsl rt_shows_itself), as the reference's
 // (rt_reference.hlsl) does, and so does every draw of the sky's dome (item flag kItemSky, rt_glue.cpp's dome: the
@@ -1893,6 +1901,7 @@ int main(int argc, char** argv) {
     ok &= the_fog_is_radial();
     ok &= the_air_lies_before_a_glow();
     ok &= the_mirrors_meet_the_lit_sky();
+    ok &= a_gem_takes_the_light_about_it();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
