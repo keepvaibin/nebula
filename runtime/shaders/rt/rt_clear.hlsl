@@ -78,9 +78,6 @@ float3 glass_rim(float c, float turn, float3 light) {
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
-// A deep stone's mirror keeps this share of its own colours, the rest in the stone's hue (a blue sky on a ruby made it violet); the
-// sun stands white on its round (kDeepSpark of it) and weaker in the faces turned to it (kDeepFlash), in the shade too.
-static const float kDeepMirror = 0.05f, kDeepGlint = 0.1f, kDeepSpark = 45.0f, kDeepFlash = 12.0f, kDeepSparkSharp = 40.0f;
 static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
 // A cut stone's edges: where a facet turns from the eye its mirror rises past Schlick's, the light caught by the
 // bevels and the facets behind it (a sparkle, (1 - n.v)^4 of the rest of the mirror at kCrystalSparkle).
@@ -318,9 +315,7 @@ void clear_pixel(uint3 id, bool lone) {
     const bool crystal = mode == kOpticCrystal;
     // Crystal by its facet's own normal (cut: each facet one flat mirror, as rt_transmit.hlsl bends the view through it);
     // the rest by the smooth surface where it faces the eye.
-    const float3 face = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
-    const bool deep = crystal && rt_deep_stone(at);  // the ruby: each of its triangles a cut face, its mirror in its own hue
-    const float3 facet = deep ? rt_deep_cut(item - 1u, g_item_map.Load(here).y, s.at, face).xyz : face;
+    const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
     // A fall's sheet by its smooth shape, not its coarse facets (rt_transmit.hlsl shape_eye): the mirror lifted over it
     // and its strands laid by it.
     const float3 shape = rt_unpack_normal(guide.a);
@@ -449,12 +444,6 @@ void clear_pixel(uint3 id, bool lone) {
     }
     if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
         r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
-        if (deep) {
-            const float3 art = rt_clear_art(at);
-            r = lerp(rt_lum(r) * (art * art) / max(rt_lum(art * art), 1e-4f), r, kDeepMirror);
-            const float3 round_ = reflect(look, dot(s.smooth_, look) < 0.0f ? s.smooth_ : -s.smooth_), to_sun = rt_sun_about(n);
-            r += sun * (kDeepSpark * pow(saturate(dot(round_, to_sun)), kDeepSparkSharp) + kDeepFlash * pow(saturate(dot(dir, to_sun)), kDeepSparkSharp));
-        }
     } else if (mode == kOpticGlass && !under_look) {
         r = max(r, glass_rim(c, turn, sun + sky));
     }
@@ -496,7 +485,7 @@ void clear_pixel(uint3 id, bool lone) {
         }
         r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
     }
-    const float rough = deep ? kDeepGlint : polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
+    const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
                                  : foam ? fall_sheet_roughness(fall_w)  // the water's own: the row's is its paint's (0.40, 1.00 on Beach Bowl's: a matte fall)
                                  : water ? clamp(material_rough, kWaterGlint, kSeaGlitter) : max(material_rough, kGlassGlint);
     // The highlight's index is the face's relative one, as the mirror's, its reciprocal where under 1 (the same

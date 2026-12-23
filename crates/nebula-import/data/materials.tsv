@@ -1965,8 +1965,8 @@ signature	only	substance	set	state	reason	seen on
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem	through=0.08,0.65,1	verified	one plain colour on many models; on this one it is gem	
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	energy	emission=230 albedo=1,0.95,0.6	verified	row 626: a lit lamp of the Grand Star, yellow-white; clear amber glass gave no light	
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	energy	emission=230 albedo=1,0.95,0.6	verified	row 626: a lit lamp of the Grand Star, yellow-white; clear amber glass gave no light	
 87094c767f0506c7	heavensdoormiddlerotatepartsb/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87601498c021a6db		painted-metal		verified		questionboxmovestepa/Yellow_v +2
 876d28b0de5842d1		rock		verified		astrodomekitchen/Stone_00_v
@@ -3128,7 +3128,7 @@ d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	gem		verified	a Star Bit: a cl
 d4b568f3ae87454b	gcapturetarget/GCapture	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	gcapturetarget/GCapture(2)	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	heavenlybeachplanetwater/GxCupMat	water		verified	one plain colour on many models; on this one it is water
-d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
+d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	energy	emission=230 albedo=1,0.95,0.6	verified	row 626: a lit lamp of the Grand Star, yellow-white; clear amber glass gave no light	
 d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	gem		verified	a Star Bit: a clear coloured gem
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3342,6 +3342,7 @@ e3258b83304f528e		petal		verified		springflower/HanaSotogawa_v
 e3326845a05ca9ba		sky		verified		koopavs1sky/UniMat_v
 e33ca5f9be6124ce		cake		verified		piefortress/EdgeMat_v(3)
 e33cddfe66ed145e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	arrowswitch/Metal_v +48
+e33cddfe66ed145e	cylinderinsideplaneta/Metal_v	painted-metal	tint=2.4,2.3,2.5	verified	row 321: the game lights this floor by a painted reflection over it; without it the round room's floor had half its light	
 e33ce50aeb2990af		eye		verified		unizoland/Unizo_Eye_Mat
 e33e71dbc8fefeb2		plastic		verified		crossringtransparentplanetlow/Low_v
 e36cda74ef6c325c		ember	emission=270	verified		astrodomecomet/CometMat_v(2)

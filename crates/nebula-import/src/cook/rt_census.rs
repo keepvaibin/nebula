@@ -81,8 +81,8 @@ pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
 /// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
 /// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
-/// The rolling rock's ruby: a deep stone. Its small body is the renderer's mark for one (rt_records.h kRtGemDeepRow): dark in its own hue,
-/// its facets seen, where a Star Bit is lit through as one even colour.
+/// The rolling rock's ruby: a deep stone of small body, dark in its own hue, its facets seen, where a Star Bit is lit through as one
+/// even colour.
 pub const DEEP_STONE: Recipe = Recipe { body: Some(0.05), ..STAR_BIT };
 pub const DEEP_STONES: [(&str, &str); 1] = [("rock", "IndTex_v")];
 /// The Star Bits are coloured gems, not clear crystal: a red one is red and a yellow one

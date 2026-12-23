@@ -1021,26 +1021,6 @@ float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
-// A deep stone (core::kRtGemDeep: glass of a crystal's index, dyed whole, of little body: the rolling rock's ruby) is cut: each triangle
-// of its smooth mesh is one flat face, leaned its own way by kDeepLean along the triangle's own edges, so that it turns with the stone.
-// `n` toward the eye, `p` the pixel's place in the eye's space; w the face's own number, 0 to 1.
-static const float kDeepLean = 0.45f, kDeepBodyMost = 0.3f;
-bool rt_deep_stone(uint at) {
-    return (g_items.Load(at + 60u) & 255u) >= 240u && rt_optics(at).body < kDeepBodyMost;
-}
-float4 rt_deep_cut(uint item, uint triangle_, float3 p, float3 n) {
-    const uint at = g_at.x + item * kItemBytes;
-    float3 place[3];
-    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
-        return float4(n, 0.5f);
-    }
-    const uint pick = rt_hash(triangle_ + 1u);
-    const float2 lean = float2(float(pick & 0xFFFFu), float(pick >> 16u)) / 32767.5f - 1.0f;
-    const float3 along = normalize(place[1] - place[0] + 1e-6f);
-    const float3 cut = normalize(n + kDeepLean * (lean.x * along + lean.y * cross(n, along))), look = normalize(p);
-    // None turns its back to the eye.
-    return float4(normalize(cut - look * max(dot(cut, look) + 0.15f, 0.0f)), float(rt_hash(pick) & 0xFFFFu) / 65535.0f);
-}
 // The art a clear thing's body shows (rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
 // tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
 // whole colour), else the pixel's own where the layer knows it, else the record's.
