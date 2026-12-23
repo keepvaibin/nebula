@@ -529,7 +529,7 @@ signature	only	substance	set	state	reason	seen on
 25e5eadcfef3993b		painted-metal		verified		reversegravitytowerinside/lambert2_v
 2643830a5a1ebcde		grass	through=0,0,0	verified		flowerplanet/gras_v +11
 26497e127e3129c4		painted-metal		verified		bossbazookatower/Block_00_v +2
-26a73d304885cb7e		cotton		verified	C-08: the door's stand-in is black until it opens	astrodomeentrancebedroom/DoorDummyMat_v
+26a73d304885cb7e		cotton	albedo=0.25,0.1,0.5	verified	C-08: the bedroom door's stand-in is a purple curtain; the split reads it black through the door's vanishing mask	astrodomeentrancebedroom/DoorDummyMat_v
 26aab1be9adb57f4		bone		verified		karon/KaronMat_v
 26b6613a30e9f8fa		cotton		verified		kameckship/Rope_mat_v +1
 26cd5281ec677fbc		wood		verified		cocotwina/CoconutTree_v
@@ -984,7 +984,7 @@ signature	only	substance	set	state	reason	seen on
 46b05d2b19f5bbc0		brick		verified		oceanfloatertowerrotatestepc/___e___A__4_
 46c54341ceadd80b		wood		verified		teresamansionplanetblow/komonoS_v
 46cba9d5a61e33f5		lava-crust	emission=75	verified		lavarotateplanetstartstep/wall_m_v
-46e016c5eb927fb6		brick		verified	C-08: the door's stand-in is black until it opens	astrodomeentrancekitchen/DoorDummyMat_v
+46e016c5eb927fb6		brick	albedo=0.2,0.05,0.04	verified	C-08: the kitchen door's stand-in is red brick; the split reads it black through the door's vanishing mask	astrodomeentrancekitchen/DoorDummyMat_v
 46e3237054caa129		skin-smooth		verified		kinopi/KarikariMat_v
 46ee26189234d45a		painted-metal		verified		floaterlandplanetlow/orange_lod_v
 470e3b7496cb562e		felt		verified		kameckshiplv1/lambert30_v
