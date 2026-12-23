@@ -1858,7 +1858,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float keep = record_keep > 0.0f ? record_keep : kGemTint;
             const float3 placed_cast = colour * saturate(placement);
             const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
-            const float3 sigma = ice_own ? kIceTakes / kIceMetre : -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
+            const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
             // what lights it inside.
@@ -1877,7 +1877,7 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
             // The share scattered is taken from the way straight through (the single-scatter albedo's split): by adding
             // it over what passed whole, a clear cut crystal took a milky veil over the thing it holds.
-            const float3 passed = lerp(behind * exp(-sigma * way), own, scatter_w);
+            const float3 passed = lerp(behind * (ice_own ? ice_dye(way) : exp(-sigma * way)), own, scatter_w);
             if (colours == 3u) {
                 t[c] = passed[c];
             } else {

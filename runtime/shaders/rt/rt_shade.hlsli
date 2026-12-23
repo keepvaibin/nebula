@@ -923,7 +923,7 @@ struct RtIceFacets {
     float3 glow;     // linear, to be lit
     float picture;   // the skin's alone
 };
-RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 own, float2 uv, float4 steps, float3 view, uint taps) {
+RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 own, float2 uv, float4 steps, float3 view, uint taps, float even_) {
     RtIceFacets f;
     const float4 skin_steps = steps * kIceFacetSkin;
     const float told = ice_told(max(length(skin_steps.xy), length(skin_steps.zw)) * 128.0f);
@@ -935,7 +935,7 @@ RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 ow
     f.picture = ice_ring(lerp(kIceMean, rt_ice_light(m, there, skin_steps * 2.0f, taps), told));
     const float2 under = rt_ice_under(at, face, i, view, f.ns, kIceDeep);
     const float deep = ice_ring(rt_ice_light(m, (uv + under) * kIceFacetDeep, steps * kIceFacetDeep, taps));
-    f.glow = ice_glow(own, f.picture + kIceDeepShare * deep, ice_even(m.height));
+    f.glow = ice_glow(own, f.picture + kIceDeepShare * deep, even_);
     return f;
 }
 void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
@@ -943,7 +943,7 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
     float level = 0.0f;
     float3 ns = face.ns;
     [branch] if (i.given && ice_kind(m.height) == kIceClear) {
-        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
+        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps, 0.0f);  // a wall in the ice: the skin adds the even light
         level = f.picture;
         ns = f.ns;
         p.colour = f.glow;
@@ -972,7 +972,7 @@ float rt_paint_ice_skin(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     float3 ns = face.ns;
     float level = 0.0f, word = 0.0f;
     [branch] if (rt_is_ice(m) && i.given) {
-        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps);
+        const RtIceFacets f = rt_ice_facets(at, m, face, i, rt_enc(p.colour), uv, steps, view, taps, ice_even(m.height));
         level = f.picture;
         ns = f.ns;
         word = kIceFaceted + ice_crack(f.picture);
