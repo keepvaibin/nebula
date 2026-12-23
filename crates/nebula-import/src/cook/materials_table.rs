@@ -1186,14 +1186,20 @@ mod tests {
         assert!((was - now).abs() <= 15.0, "the face patch: hue {was:.0} to {now:.0}");
     }
 
-    /// The cake's swirl: a bright red picture tinted and laid over `under=` is dark chocolate, ground and marbling.
+    /// The cake's swirl on Toy Time: dark chocolate, ground and marbling, in the light and in the shade its corners are painted with. Over a
+    /// lighter `under=` the painted shade kept that colour whole and turned the swirl grey and olive, and a cream's range made milk of it.
     #[test]
-    fn a_tint_and_a_colour_under_make_red_cream_chocolate() {
-        let row = Overrides::parse("tint=0.35,0.35,0.35 under=0.001,0.043,0.036").unwrap();
-        let art = ArtColour::MAP.tinted(row.tint.unwrap()).over(row.under.unwrap());
-        for (texel, want) in [([123.0, 14.0, 0.0], [80.0, 30.0, 18.0]), ([155.0, 40.0, 0.0], [103.0, 39.0, 18.0])] {
-            let shown = art.at(texel.map(|v: f64| v / 255.0), [1.0; 3]).map(|v| encoded(v) * 255.0);
-            assert!((0..3).all(|k| (shown[k] - want[k]).abs() <= 10.0), "{texel:?}: {shown:?}, not {want:?}");
+    fn the_cakes_swirl_is_dark_chocolate_in_light_and_shade() {
+        let shipped = shipped().unwrap();
+        let row = shipped.materials.row(0xa74e_d90e_1c07_57ca, "choconveyorplaneta", "cream06_v").expect("the swirl's row");
+        let of = shipped.substances.get(&row.substance).expect("its substance");
+        assert!(of.albedo[0] <= 0.03 && of.albedo[1] >= 0.2, "a dark thing's range: {:?}", of.albedo);
+        let art = ArtColour { vertex_on_map: true, ..ArtColour::MAP }.over(row.set.under.unwrap());
+        for texel in [[96.0, 0.0, 0.0], [144.0, 32.0, 0.0]] {
+            for corner in [1.0, 0.3] {
+                let shown = art.at(texel.map(|v: f64| v / 255.0), [corner; 3]).map(|v| encoded(v) * 255.0);
+                assert!(shown[0] > 1.25 * shown[1] && shown[1] >= shown[2] && shown[2] < 30.0, "{texel:?} at {corner}: {shown:?}");
+            }
         }
     }
 }
