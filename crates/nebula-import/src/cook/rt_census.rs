@@ -655,9 +655,9 @@ pub const EFFECT_LIGHTS_LEAST: usize = 1300;
 /// A bubble emitter (rt_effects.tsv shape bubble, the owner's m16 order 12-11): an effect named for a bubble
 /// (BUBBLE_WORD), of class water, whose sprite is a round water ball (BUBBLE_SPRITES) drawn as a billboard: the
 /// underwater air bubbles (Mario's, the Penguru's, the fish's, the generators', the Gringill's and Kingfin's), the
-/// soap bubbles' breaking and merging. While tracing the renderer draws each particle as a refractive sphere, not its
-/// flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a wind streak (BigBubblePushWind), the
-/// steam or sand trail an emitter leaves beside its bubbles, or a sleeping Mario's snore (an emote). No bubble is a
+/// soap bubbles' breaking and merging, and the bubble a sleeping Mario snores. While tracing the renderer draws each
+/// particle as a refractive sphere, not its flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a
+/// wind streak (BigBubblePushWind), or the steam or sand trail an emitter leaves beside its bubbles. No bubble is a
 /// light (luminance 0). The sprites are the game's round water balls as their textures show them (m17, each decoded
 /// and looked at): mr_mizutama00_i, 01_ia and 03_ia (the soap film), dkm_mizutama_i, IP2_mizutama1_ia. Not
 /// test_Bubble00 or mr_steam03_ia (a foam splatter), mr_sand00_ia (a cloud of fine specks, a fizz on one card, not one
