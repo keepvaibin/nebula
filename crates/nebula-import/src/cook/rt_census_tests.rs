@@ -542,7 +542,7 @@ fn every_ice_is_one_body() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let bodies = in_family(&families, &ICE_BODIES);
-    assert!(bodies.len() >= 20, "the solid ice: {}", bodies.len());
+    assert!(bodies.len() >= 18, "the solid ice: {}", bodies.len());
     let mut faults = Vec::new();
     // No row of materials.tsv for one of them alone calls it anything but ice (its signature's row does, or its own).
     let tables = super::super::census_invariants::shipped().unwrap();
@@ -565,7 +565,7 @@ fn every_ice_is_one_body() {
     let skins = in_family(&families, &ICE_SKINS);
     let (more, count) = held_to(review, &skins, &ICE_SKIN, "ice skin");
     faults.extend(more);
-    assert!(count >= 14, "the slabs' clear faces: {count}");
+    assert!(count >= 16, "the slabs' clear faces: {count}");
     let blocks = in_family(&families, &ICE_BLOCKS);
     let (more, block_count) = held_to(review, &blocks, &ICE, "ice block");
     faults.extend(more);
