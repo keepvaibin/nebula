@@ -481,3 +481,5 @@ astrostarplatemachine/stoneflatmat_v_x	own	60
 astrostarplateobservatory/stoneflatmat_v_x	own	60
 astrostarplatetower/stoneflatmat_v_x	own	60
 astrostarplatewell/stoneflatmat_v_x	own	60
+# The Gateway's capsule at the pipe's end: a lamp of the Luma inside it (row 626).
+shockwavegenerator/glass_ura_v	0.55 0.78 1.0	500
