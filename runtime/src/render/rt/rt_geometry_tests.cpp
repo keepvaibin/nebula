@@ -548,13 +548,11 @@ bool a_skinned_draw_keeps_its_material_faces() {
     return ok;
 }
 
-// While the tracer runs its structures hold every curved mesh refined (rt_geometry.cpp), and the raster may not stand
-// on a different surface: detail_deepest_level stops the governor at level 4, where the refined triangles are still
-// drawn, however long the GPU is over its budget (100329 / 100358 / 101205: the black diamonds and neon grass of a
-// raster dropped to plain triangles under curved structures). The resolution answers for the rest (lowest() at level
-// 4). Off, every level is reached as before. Planted fault: set_deepest ignored, or the traced limit set to the last
-// level, fails the first expectation.
-bool traced_detail_stops_at_level_four() {
+// While the tracer runs the raster draws all of the far scenery whole (detail_deepest_level 0): a level thins it by a stipple, which
+// stood in the traced picture for as long as the GPU was over its budget. The resolution answers for the budget at once
+// (lowest() from the first picture). Off, every level is reached as before. Planted fault: set_deepest ignored, or
+// the traced limit back at level 4, fails the first expectation.
+bool traced_scenery_is_never_thinned() {
     using galaxy::render::DetailGovernor;
     using galaxy::render::detail_deepest_level;
     using galaxy::render::kDetailLevelCount;
@@ -570,11 +568,15 @@ bool traced_detail_stops_at_level_four() {
     bool ok = expect(backend.start(nullptr) && rt_active(), "the tracer runs");
     DetailGovernor detail;
     detail.set_deepest(detail_deepest_level(rt_active()));
-    ok &= expect(detail.deepest() == 4u, "while it runs the deepest level is 4");
-    ok &= expect(overloaded(detail, 2000u) == 4u && detail.level() == 4u && detail.lowest(),
-                 "far over budget the detail stops at level 4, and the resolution takes over there");
+    ok &= expect(detail.lowest(), "the resolution answers from the first picture");
+    ok &= expect(overloaded(detail, 2000u) == 0u && detail.lowest(), "far over budget it is still drawn whole");
+    bool whole = true;
+    for (float span = 0.25f; span < 200.0f; span *= 1.1f) {
+        whole &= detail_fade(eased_detail_share(kDetailFarPixels, span, static_cast<float>(detail.deepest()))) == kFadeSteps;
+    }
+    ok &= expect(whole, "no far object of any size is left out or stippled at the deepest level it has");
     detail.set_level(kDetailLevelCount - 1u);
-    ok &= expect(detail.level() == 4u, "a test's level past it is held at it");
+    ok &= expect(detail.level() == 0u, "a test's level past it is held at it");
     backend.stop();
     ok &= expect(!rt_active(), "the tracer stopped");
     detail.set_deepest(detail_deepest_level(rt_active()));
@@ -582,7 +584,7 @@ bool traced_detail_stops_at_level_four() {
                  "without it every level is reached, the last drawing the console's lists");
     ok &= expect(backend.start(nullptr) && rt_active(), "the tracer starts again");
     detail.set_deepest(detail_deepest_level(rt_active()));
-    ok &= expect(detail.level() == 4u, "and the level past the limit is left at once, without the settle wait");
+    ok &= expect(detail.level() == 0u, "and the level past the limit is left at once, without the settle wait");
     backend.stop();
     return ok;
 }
@@ -1740,7 +1742,7 @@ int main() {
     ok &= a_cooked_micromap_is_chosen_by_its_triangles();
     ok &= cooked_micromaps_reach_the_structures();
     ok &= a_skinned_draw_keeps_its_material_faces();
-    ok &= traced_detail_stops_at_level_four();
+    ok &= traced_scenery_is_never_thinned();
     if (ok) {
         std::cout << "rt geometry tests passed\n";
     }

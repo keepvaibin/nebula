@@ -1002,6 +1002,7 @@ int main(int argc, char** argv) {
     the_cooked_section(folder);
     the_exact_hit();
     lava();
+    ice();
     the_decals();
     a_turned_lobe_keeps_both_widths();
     the_sites_reach_hdr(folder);

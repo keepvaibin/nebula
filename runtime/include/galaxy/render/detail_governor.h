@@ -83,12 +83,13 @@ inline constexpr unsigned kFadeSteps = 16u;
     const auto step = static_cast<unsigned>(share * static_cast<float>(kFadeSteps) + 0.5f);
     return step < 1u ? 1u : (step > kFadeSteps - 1u ? kFadeSteps - 1u : step);
 }
-// The deepest level the governor may reach. While the tracer runs, its structures keep the far scenery the raster
-// leaves out (a ray that leaves a near surface still meets a far tower the picture no longer draws): level 4 leaves out
-// far scenery under 32 pixels only, and the resolution answers for the rest of the budget. Refinement is not a level's
+// The deepest level the governor may reach. While the tracer runs it is level 0: all of the far scenery is drawn, whole. A
+// level thins it by a stipple (kFadeSteps), and an object between a level's size and twice that stood stippled for as
+// long as the GPU was over its budget: no part of the traced picture may be a pattern of pixels. Nor did the levels
+// help there: of the traced plays of 12-22 that went down all four, none got faster (15.0, 15.1, 15.1 and 15.0 ms before
+// each step of one of them), for the time is the rays'. The resolution answers for the budget. Refinement is not a level's
 // at all (kDetailRefinePixels).
-inline constexpr unsigned kDetailDeepestTraced = 4u;
-static_assert(kDetailDeepestTraced < kDetailLevelCount - 1u, "the traced limit keeps the far scenery the structures hold in view");
+inline constexpr unsigned kDetailDeepestTraced = 0u;
 [[nodiscard]] constexpr unsigned detail_deepest_level(bool traced) noexcept {
     return traced ? kDetailDeepestTraced : kDetailLevelCount - 1u;
 }

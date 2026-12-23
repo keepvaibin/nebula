@@ -1863,7 +1863,7 @@ dpdpointer	Pointer_Mat_v	other surface
 dpdpointer	Ring_Mat_v	lamp or glow
 dragonheadflower	lambert3_v	other surface
 dragonheadflower	lambert4_v	other surface
-driftwood	wood011_v	wood
+driftwood	wood011_v	ice
 dropofwatercore	lambert15_v	other surface
 dropofwatercore	lambert2_v	other surface
 dropofwaterplanet	lambert15_v	other surface

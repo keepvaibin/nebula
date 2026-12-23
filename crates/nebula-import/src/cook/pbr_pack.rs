@@ -1237,16 +1237,23 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     let mut out = Vec::new();
     for (i, m) in ir.materials.iter().enumerate() {
         let (Some(split), Some((signature, row, substance)), Some((reading, s))) = (&splits[i], &found[i], &made[i]) else { continue };
+        // A model of the signature that binds no picture of that name is read as it is.
+        let opened = row.set.open.as_ref().and_then(|mask| mask_open(ir, m, mask));
+        let m = opened.as_ref().unwrap_or(m);
         let mut s = s.clone();
         let based = s.metalness == 0.0 || s.f0_from_art;
         let painted = paint_is_dark(&clean[i], model, &m.name);
-        let colour = colour_painted(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
+        // A mask opened: its cleaning was worked out with the mask shut, so the art is taken as it is.
+        let (level, over) = if opened.is_some() { (0.0, 1.0) } else { (clean[i].level, clean[i].over) };
+        let colour = colour_painted(&Art { laid, m, split }, i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
         // A row's own colour stands in the place of the art's gain and base. A review row's is a tint: the picture the art
         // draws stays under it (Gearmo's face, a window's frame), and an art with none is that one colour. A signature's
         // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
         let flat = row.set.albedo.is_some();
         s.art = match reading.decided.colour {
             _ if flat => s.art,
+            // Its art with the mask open is its colour, whole.
+            _ if opened.is_some() => colour.art,
             Some(_) => row_on_paint(&Art { laid, m, split }, i, s.art, &colour),
             None => colour.art,
         };
@@ -1308,6 +1315,19 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
 
+/// `m` with the picture `mask` not bound: the art reads it white (materials.tsv open=), as the game shows the surface
+/// while the mask stands open over all of it. None: the material has no picture of that name.
+fn mask_open(ir: &ModelIr, m: &model_ir::MaterialIr, mask: &str) -> Option<model_ir::MaterialIr> {
+    let mut out = m.clone();
+    let mut found = false;
+    for n in &mut out.textures {
+        if ir.textures.get(*n as usize).is_some_and(|t| t.name == mask) {
+            (*n, found) = (u32::MAX, true);
+        }
+    }
+    found.then_some(out)
+}
+
 /// A thick liquid whose lines are a picture its own draw never binds (materials.tsv thick=KIND:HOLLOW:RIDGE:PICTURE). The game
 /// finds a record's picture among the ones its material binds, and drops a record whose picture is not there
 /// (rt_records.cpp use_of): the body of Bowser's dark matter was traced with no record at all, black and with no line.
@@ -1332,9 +1352,10 @@ fn lines_given(one: &mut Made, hash: Option<u64>) -> Made {
     let slot = one.surface.texture[3];
     (one.surface.texture[3], one.maps[3]) = (NO_TEXTURE, None);
     let mut plain = one.clone();
-    plain.surface.thick = None;
+    // Ice stays ice without its frost's picture (its frost then lies by the place); a liquid has no relief then.
+    plain.surface.thick = one.surface.thick.filter(|t| t.is_ice()).map(|t| materials_table::Thick { hollow: 0.0, ridge: 0.0, ..t });
     let Some(hash) = hash else {
-        one.surface.thick = None;
+        one.surface.thick = plain.surface.thick;
         return plain;
     };
     let art = one.surface.art;
@@ -1437,7 +1458,11 @@ impl Gathered {
             let apart = swap.map_or(0.0, |s| finished::cleaned_apart(&art, i, s));
             // Its row asks for one still picture of its layers (art=still): made whatever the record's distance, and
             // the cook stops where it cannot be.
-            let still = tables.materials.row(one.signature, model, &m.name).is_some_and(|r| r.set.art_still);
+            let row = tables.materials.row(one.signature, model, &m.name);
+            if row.is_some_and(|r| r.set.open.is_some()) {
+                continue; // made with its mask open; the steps below would read the mask where the file has it
+            }
+            let still = row.is_some_and(|r| r.set.art_still);
             if !still && one.fit.off <= FINISH_OFF && apart <= FINISH_APART {
                 continue;
             }

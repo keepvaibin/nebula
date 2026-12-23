@@ -295,6 +295,24 @@ float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t)
     return static_cast<float>(std::fmod(at / kGameStepRate, 3600.0));
 }
 
+void rt_sky_axis_step(RtSkyAxis& axis, std::uint32_t stage, std::uint32_t world_steps, const float (&up)[3]) noexcept {
+    if (stage != axis.stage) {
+        axis = RtSkyAxis{};
+        axis.stage = stage;
+        axis.steps = world_steps;
+    }
+    axis.gone = world_steps < axis.steps ? world_steps : axis.gone + (world_steps - axis.steps);  // fewer: the world began anew
+    axis.steps = world_steps;
+    const float size = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (axis.held || !(size > 0.5f) || !std::isfinite(size)) {
+        return;
+    }
+    for (unsigned c = 0; c < 3u; ++c) {
+        axis.way[c] = up[c] / size;
+    }
+    axis.held = axis.gone >= kRtSkyAxisSteps;
+}
+
 RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before, bool before_known) noexcept {
     RtEyeMotion motion;
     Affine34 world_from_before{}, world_from_eye{};
@@ -2449,6 +2467,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_body, in.sky_body, sizeof(fc.sky_body));
     std::memcpy(fc.sky_body_way, in.sky_body_way, sizeof(fc.sky_body_way));
     std::memcpy(fc.room, in.room, sizeof(fc.room));
+    std::memcpy(fc.sky_axis, in.sky_axis, sizeof(fc.sky_axis));
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
