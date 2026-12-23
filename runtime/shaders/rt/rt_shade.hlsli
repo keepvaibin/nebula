@@ -1854,7 +1854,10 @@ bool rt_nearest_bubble(float3 origin, float3 dir, float from_t, float to_t, out 
     triangle_ = 0u;
     where_ = float2(0.0f, 0.0f);
     t = to_t;
-    if ((g_more.z & kRtHasBubbles) == 0u || !(to_t > from_t)) {
+    if ((g_more.z & kRtHasBubbles) == 0u) {
+        return false;
+    }
+    if (!(to_t > from_t)) {
         return false;
     }
     RayDesc ray;
