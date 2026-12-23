@@ -71,12 +71,7 @@ inline IceWay ice_way(float3 view, float3 normal) {
     w.dir = normalize(slant * -over - normal * w.down);
     return w;
 }
-// Past metres of it a look ends in the light its few bubbles send back: light glacier blue.
-static const float kIceShade = 0.45f;      // of the sun, in the ice under a shadow: it comes in from beside it
-static const float kIceSeenDeep = 900.0f;  // units of the look over which it covers what stands in it, about
-inline float3 ice_seen_deep() {
-    return ice_out(ice_body(4.0f)) * ice_through(560.0f);
-}
+static const float kIceShade = 0.45f;  // of the sun, in the ice under a shadow: it comes in from beside it
 // The light in ice under its skin: the sun by what reaches it there, softly about the face, and the sky.
 inline float3 ice_light(float3 seen, float3 sun, float3 sky, float toward) {
     return sun * (float3(kIceShade, kIceShade, kIceShade) + seen * (1.0f - kIceShade)) * (0.5f + 0.5f * saturate(toward)) + sky;
@@ -91,7 +86,7 @@ static const float kIceTilt = 0.22f;        // how far a facet leans over the wh
 static const float kIceStreakRise = 1.6f;   // units a streak stands up, and the most it may lean
 static const float kIceStreakLean = 0.12f;
 static const float3 kIceMilk = float3(0.66f, 0.84f, 0.94f);        // the light its facets scatter: white with the ice's own blue
-static const float3 kIceStreakDark = float3(0.36f, 0.55f, 0.58f);  // frosted ice between its streaks and on them: the game's pale
+static const float3 kIceStreakDark = float3(0.24f, 0.42f, 0.44f);  // frosted ice between its streaks and on them: the game's pale
 static const float3 kIceStreakLight = float3(0.80f, 0.91f, 0.91f); // white-green (its constant 202 253 254)
 static const float3 kIceWallDark = float3(0.10f, 0.27f, 0.42f);    // the far wall of a slab, facet by facet
 static const float3 kIceWallLight = float3(0.58f, 0.80f, 0.92f);
