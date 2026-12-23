@@ -963,6 +963,19 @@ bool an_upscalers_textures_are_read_at_the_shown_size() {
     return ok;
 }
 
+// Metal compiles its programs in a fast mode unless told not to, and in it a black hole's bent rays lost colours by whole
+// cells of 8 by 4 pixels: its program is compiled as its text states.
+bool the_black_holes_program_keeps_its_arithmetic() {
+    std::ifstream in(g_root + "/runtime/src/render/mtl/rt_mtl_backend.mm", std::ios::binary);
+    std::ostringstream read;
+    read << in.rdbuf();
+    const std::string text = read.str();
+    return expect(text.find("const bool stated = index == static_cast<unsigned>(RtShader::ApplyLens);") != std::string::npos &&
+                      text.find("kRtShaders[index].threads, label, why, stated);") != std::string::npos &&
+                      text.find("options.mathMode = MTLMathModeSafe;") != std::string::npos,
+                  "Metal compiles the black hole's program as its text states, not in its fast mode");
+}
+
 // Every draw a ray meets has its maps, whatever the raster did with it: the two places that read a draw's table walk it
 // first (rt_draw_maps.h; the walk itself on the registries' tables: gpu_sampler_tests.cpp), and no class of draw is left out.
 bool every_traced_draw_has_its_maps() {
@@ -2525,6 +2538,7 @@ int main(int argc, char** argv) {
     ok &= maps_are_read_at_their_footprint();
     ok &= an_upscalers_textures_are_read_at_the_shown_size();
     ok &= every_traced_draw_has_its_maps();
+    ok &= the_black_holes_program_keeps_its_arithmetic();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_passes_groups_are_its_grids();
     ok &= a_groups_memory_is_small();

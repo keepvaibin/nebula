@@ -98,15 +98,27 @@ struct Pipeline {
 
 // A compute pipeline from MSL text (MSL 3.1, entry main0) with the indices it declares (its binding reflection), so a
 // dispatch's empty slots get an object of the declared kind. Nil and a reason when the device refuses it.
+// `stated`: the arithmetic is compiled as the text states it. Metal's default is its fast mode, which may reorder it and
+// takes no value for infinite or not a number.
 Pipeline make_compute(id<MTLDevice> device, const char* text, std::size_t size, const unsigned (&threads)[3], const char* label,
-                      const char*& why) API_AVAILABLE(macos(14.0), ios(17.0));
+                      const char*& why, bool stated = false) API_AVAILABLE(macos(14.0), ios(17.0));
 Pipeline make_compute(id<MTLDevice> device, const char* text, std::size_t size, const unsigned (&threads)[3], const char* label,
-                      const char*& why) {
+                      const char*& why, bool stated) {
     Pipeline made;
     @autoreleasepool {
         NSString* source = [[NSString alloc] initWithBytes:text length:size encoding:NSUTF8StringEncoding];
         MTLCompileOptions* options = [MTLCompileOptions new];
         options.languageVersion = MTLLanguageVersion3_1;
+        if (stated) {
+            if (@available(macOS 15.0, iOS 18.0, *)) {
+                options.mathMode = MTLMathModeSafe;
+            } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                options.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+            }
+        }
         NSError* error = nil;
         id<MTLLibrary> library = source != nil ? [device newLibraryWithSource:source options:options error:&error] : nil;
         id<MTLFunction> function = library != nil ? [library newFunctionWithName:@"main0"] : nil;
@@ -162,7 +174,11 @@ Pipeline make_pipeline(id<MTLDevice> device, unsigned index, const char*& why) {
 #if defined(GALAXY_RT_MSL)
     char label[32];
     std::snprintf(label, sizeof(label), "tracer shader %u", index);
-    return make_compute(device, kRtShaders[index].data, kRtShaders[index].size, kRtShaders[index].threads, label, why);
+    // A black hole's bent rays are compiled as stated. In the fast mode whole SIMD groups of them (cells of 8 by 4 pixels)
+    // lost their blue, or their red, about the hole: 169 to 231 cells a picture in Beach Bowl, none as stated. The other
+    // programs show no such cells, and the whole tracer compiled so takes 8 to 9 % longer.
+    const bool stated = index == static_cast<unsigned>(RtShader::ApplyLens);
+    return make_compute(device, kRtShaders[index].data, kRtShaders[index].size, kRtShaders[index].threads, label, why, stated);
 #else
     (void)device;
     (void)index;
