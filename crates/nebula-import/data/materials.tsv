@@ -1988,8 +1988,9 @@ signature	only	substance	set	state	reason	seen on
 89a66de0d9f4d7df		bone		verified		minikoopagalaxy/Shell_v
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
 89ab5c8493eb63b6		eye		verified		unizobreak/Unizo_Eye_Mat +1
-89b38604706d85d1		panel	emission=350	verified	a light of its own behind its glass: the game draws it unlit; at 100 the block was dark green glass (row 319)	assemblyblockpartstimera/coreA_v +1
+89b38604706d85d1		panel	emission=300	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
+89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.1,0.7,0.95	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
 89b63547e0128697		chitin		verified		unizoshoalbreak/Unizo_Body_Mat +5
 89b6b4f32b8f94f8		skin		verified		peachmiddle/PeachSkinMat_v
@@ -3405,7 +3406,7 @@ e894847fb6fdf760		leaf	through=0,0,0	verified		diskgardenplanetlow/Low_a_v
 e89ef45c86500c30		eye		verified		koopajrmiddle/Eye_Mat_v
 e8a90523d39b68dc		wood		verified		beewallclimbplanetalow/woodwhite_v +2
 e8b8465298e829e2		brick		verified		peachcastlegardenplanet/Block00_v +2
-e8c27974380cb2d5		lacquer		verified	the Launch Star: its own orange, lit by the place; a light of its own bleached it to pale yellow (row 324)	superspindriver/SpinDriverMat
+e8c27974380cb2d5		lacquer		verified	the Launch Star in its own orange, lit by the place: a light of its own bleached it to pale yellow	superspindriver/SpinDriverMat
 e8e215829bc614ac		paint-matte		verified		teresaroomplanet/TeresaRoomWall01_v
 e8e6426a162257b8		grass	through=0,0,0	verified		holeplanetlow/lambert137_v +2
 e8e6426a162257b8	tripodplanetlow/lambert23_v	grass	through=0,0,0	verified	C-03: the coarse model numbers its parts anew: this one is its grass, not the fine one's rust
