@@ -2408,7 +2408,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
                   (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
                   (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold_water(in.items) ? kRtHasWater : 0u) |
-                  (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u);
+                  (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u) | (rt_items_hold_bubbles(in.items) ? kRtHasBubbles : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];

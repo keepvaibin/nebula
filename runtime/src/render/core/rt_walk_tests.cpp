@@ -1156,6 +1156,13 @@ bool water_is_told_by_the_items() {
     ok &= expect(!rt_items_ray_found(items), "no item of these is found by the ray");
     items[kRtItemWords + 1u] = kRtItemRinged;
     ok &= expect(rt_items_ray_found(items) && !rt_items_ray_found({}), "a marked item is");
+    // A bubble is a marked item of the glass class (kRtHasBubbles): the marked item above is glass. Planted: glass the raster draws,
+    // marked water.
+    ok &= expect(rt_items_hold_bubbles(items) && !rt_items_hold_bubbles({}), "a marked item of glass is a bubble");
+    items[kRtItemWords + 1u] = 0u;
+    ok &= expect(!rt_items_hold_bubbles(items), "glass the raster draws is none");
+    items[2u * kRtItemWords + 1u] = kRtItemRinged;
+    ok &= expect(!rt_items_hold_bubbles(items), "nor is marked water");
     return ok;
 }
 
