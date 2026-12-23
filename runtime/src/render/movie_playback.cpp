@@ -1447,11 +1447,10 @@ void MoviePlayback::shutdown() noexcept {
 template <class D>
 void MoviePlayback::retire(std::unique_ptr<D> decoder) noexcept {
     if (!decoder) return;
-    std::shared_ptr<D> held(std::move(decoder));
     try {
-        worker_->post([held]() mutable { held.reset(); });
+        end_in_job(std::move(decoder), [&](std::function<void()> job) { worker_->post(std::move(job)); });
     } catch (...) {
-        held.reset();  // no room for the job: ended here
+        // no room for the job: it ended here, with the job
     }
 }
 

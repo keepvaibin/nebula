@@ -480,7 +480,7 @@ pub const HERO_LIGHTS: [(&str, f32); 15] = [
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
     ("beamgoroundbeam/sparkmat", 800.0),
-    ("jumpbeamerbeam/beam", 800.0),
+    ("jumpbeamerbeam/beam", 80.0),
     ("ringbeamer/ray_v", 800.0),
     ("bosskameckbarrier/kekkai_v_x", 600.0),
     ("dorayakifortressplanet/birikage_v_x", 600.0),
@@ -655,9 +655,9 @@ pub const EFFECT_LIGHTS_LEAST: usize = 1300;
 /// A bubble emitter (rt_effects.tsv shape bubble, the owner's m16 order 12-11): an effect named for a bubble
 /// (BUBBLE_WORD), of class water, whose sprite is a round water ball (BUBBLE_SPRITES) drawn as a billboard: the
 /// underwater air bubbles (Mario's, the Penguru's, the fish's, the generators', the Gringill's and Kingfin's), the
-/// soap bubbles' breaking and merging. While tracing the renderer draws each particle as a refractive sphere, not its
-/// flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a wind streak (BigBubblePushWind), the
-/// steam or sand trail an emitter leaves beside its bubbles, or a sleeping Mario's snore (an emote). No bubble is a
+/// soap bubbles' breaking and merging, and the bubble a sleeping Mario snores. While tracing the renderer draws each
+/// particle as a refractive sphere, not its flat quad. Not a fire inside a bubble (FireBubble's flames, class fire), a
+/// wind streak (BigBubblePushWind), or the steam or sand trail an emitter leaves beside its bubbles. No bubble is a
 /// light (luminance 0). The sprites are the game's round water balls as their textures show them (m17, each decoded
 /// and looked at): mr_mizutama00_i, 01_ia and 03_ia (the soap film), dkm_mizutama_i, IP2_mizutama1_ia. Not
 /// test_Bubble00 or mr_steam03_ia (a foam splatter), mr_sand00_ia (a cloud of fine specks, a fizz on one card, not one
@@ -1080,11 +1080,6 @@ pub const VISIBLE_SUN_STAGES: [&str; 10] = [
     "StarDustGalaxy",
     "TriLegLv1Galaxy",
 ];
-/// The most fill a stage with the game's sun in its sky takes (ambient gain), and the most sun (sun gain): with the
-/// engine's shade floor (r33) more lifted the shade toward grey (pak-m5b, ambient 1.6 and Buoy Base's sun 1.25: the
-/// tower 1.42x RT-off, saturation 0.81x, pink-white where the game's walls are terracotta).
-pub const SUN_STAGE_FILL_MOST: f32 = 1.25;
-pub const SUN_STAGE_SUN_MOST: f32 = 1.0;
 /// Highest a fixed sun stands over a stage whose sun the game sets low on its horizon (Sea Slide's), in degrees.
 pub const LOW_SUN_STAGES: [(&str, f32); 1] = [("OceanFloaterLandGalaxy", 25.0)];
 /// The most air a desert's golden haze may hold (Dusty Dune's: more washed its far planets to grey olive).

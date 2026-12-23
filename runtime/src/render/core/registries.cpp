@@ -486,6 +486,7 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
 // empty).
 constexpr std::uint32_t kRtProgramHeadBytes = 112u, kRtProgramStageBytes = 20u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES, RTMT_STAGE_BYTES
 constexpr std::uint32_t kRtProgramOtherShift = 20u, kRtProgramOtherOwn = 1u << 19u;  // rt_measure.rs RTMT_PROGRAM_OTHER_*
+constexpr std::uint32_t kRtProgramRecordOnly = 1u << 18u;                            // rt_measure.rs RTMT_PROGRAM_RECORD_ONLY
 constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
 constexpr std::uint32_t kRtWarpBytes = 32u;                                       // rt_measure.rs RTMT_WARP_BYTES
 constexpr std::uint32_t kRtProgramValuesAt = 20u;  // the program head's word 5: its registers, constants, material and ambient colours
@@ -515,7 +516,8 @@ void rt_looks_of(const void* file, const NebulaModelView& view, const std::vecto
         }
         const bool programmed = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark;
         std::uint8_t mended[kRtmtBytes];
-        look.pipe = programmed && m < names.size() && rt_pipe_of_old(names[m], record);
+        look.record_only = programmed && (head & kRtProgramRecordOnly) != 0u;
+        look.pipe = programmed && !look.record_only && m < names.size() && rt_pipe_of_old(names[m], record);
         if (look.pipe) {
             std::memcpy(mended, record, sizeof(mended));
             rt_pipe_mend(mended, at<std::uint32_t>(file, program_at + kRtProgramValuesAt));
@@ -524,13 +526,13 @@ void rt_looks_of(const void* file, const NebulaModelView& view, const std::vecto
         rt_look_of_record(record, look);
         look.program_at = programmed ? program_at : 0u;
         // Its other coordinate (rt_measure.rs RTMT_PROGRAM_OTHER_SHIFT, bits 20-23 from 1; bit 19 the mesh's own).
-        if (look.program_at != 0u) {
+        if (look.program_at != 0u && !look.record_only) {
             look.other_coord = static_cast<std::uint8_t>(head >> kRtProgramOtherShift & 15u);
             look.other_own = look.other_coord != 0u && (head & kRtProgramOtherOwn) != 0u;
         }
         // Its warp's block after its stages (rt_measure.rs warp), whole in the section; else no warp.
         if (look.warp_coord != 0u &&
-            (look.program_at == 0u || look.warp_matrix == 0u || program_end + kRtWarpBytes > std::uint64_t{rtmt->at} + rtmt->size)) {
+            (look.program_at == 0u || look.record_only || look.warp_matrix == 0u || program_end + kRtWarpBytes > std::uint64_t{rtmt->at} + rtmt->size)) {
             look.warp_coord = 0u;
             look.warp_matrix = 0u;
         }
@@ -541,7 +543,7 @@ void rt_looks_of(const void* file, const NebulaModelView& view, const std::vecto
         }
         // The row its glow's colour comes from, as cooked (the program head's values): what the game's change to that
         // row is measured against (rt_record.h rt_live_glow).
-        if (look.program_at != 0u && look.glow[3] != 0.0f) {
+        if (look.program_at != 0u && !look.record_only && look.glow[3] != 0.0f) {
             const auto* values = at<std::uint32_t>(file, look.program_at + kRtProgramValuesAt);
             look.glow_cooked_known = rt_row_colour(values, look.glow_source & 31u, look.glow_cooked);
         }
@@ -985,7 +987,7 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
                 gpu_mesh.gain_count = count;
             }
         }
-        if (programs.size != 0u && placed.gpu != 0u && gpu_mesh.look.program_at >= programs.from &&
+        if (programs.size != 0u && placed.gpu != 0u && !gpu_mesh.look.record_only && gpu_mesh.look.program_at >= programs.from &&
             gpu_mesh.look.program_at < std::uint64_t{programs.from} + programs.size) {
             gpu_mesh.program = placed.gpu + rt_programs_offset(live.file, view) + (gpu_mesh.look.program_at - programs.from);
         }

@@ -28,6 +28,7 @@ pub mod material;
 pub mod hit_record;
 pub mod material_marks;
 pub mod kcl;
+pub mod lava_picture;
 pub mod layout_anim;
 pub mod layout_json;
 pub mod layout_patch;

@@ -40,8 +40,9 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
         across = cross(axis, up);
         along = -axis;
     }
-    // The field's coordinate, then its frame and the place in eye space (one in each of the next three coordinates' w).
-    o.uv[0] = float4(v.uv[0], 0.0, 0.0);
+    // The field's coordinate and the draw's light set (z: the vertex stage alone knows it), then the floor's frame and the
+    // place in eye space (one in each of the next three coordinates' w).
+    o.uv[0] = float4(v.uv[0], float(g_light_base), 0.0);
     o.uv[1] = float4(snow_to_eye(v, across), v.eye.x);
     o.uv[2] = float4(snow_to_eye(v, along), v.eye.y);
     o.uv[3] = float4(snow_to_eye(v, up), v.eye.z);
@@ -80,6 +81,8 @@ float4 material_color(NativeVaryings i) {
     float3 c = float3(0.0, 0.0, 0.0);
     float lit = 0.0;
     // The actor's two lights (0 and 1: a material names the rest for its own ends), their colours 0-255 as the game's.
+    // Without the set's place this stage reads the rows' start, another draw's matrices: the snow came out mint green.
+    g_light_base = uint(i.uv[0].z + 0.5);
     const uint count = min(native_light_count(), 2u);
     for (uint k = 0u; k < count; ++k) {
         const float3 lpos = float3(native_light_row(k, 2u).z, native_light_row(k, 2u).w, native_light_row(k, 3u).x);
