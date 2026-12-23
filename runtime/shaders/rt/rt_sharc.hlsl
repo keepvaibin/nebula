@@ -195,8 +195,10 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
         room[k] = float3(0.0f, 0.0f, 0.0f);
         [branch] if (k != 0u && rt_room_lit()) {
             float3 ignored;
-            const float closed = rt_sharc_find(h.at, h.ns, seed, ignored) ? s_sharc_closed : 0.0f;
-            room[k - 1u] = rt_room_light(dir, far_, closed);
+            [branch] if (!rt_sharc_find(h.at, h.ns, seed, ignored)) {  // a thing that moves has no cell: as closed as the place before it
+                rt_sharc_find(at[k - 1u], normal[k - 1u], seed, ignored);
+            }
+            room[k - 1u] = rt_room_light(dir, far_, s_sharc_closed);
         }
         if (k + 1u == kSharcBounces) {
             float3 cached;
@@ -211,8 +213,10 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     float3 coming = last;
     [loop] for (int j = int(surfaces) - 1; j >= 0; --j) {
         coming += room[j];
-        if (keeps[j]) {
-            rt_sharc_add(at[j], normal[j], coming, j + 1 < int(surfaces) ? 1.0f : left ? 0.0f : -1.0f, direct[j], seed);
+        // (Not where the path was cut short: nothing is known there of the way on, and what comes is the cell's own light or a guess.)
+        const bool goes_on = j + 1 < int(surfaces);
+        if (keeps[j] && (goes_on || left)) {
+            rt_sharc_add(at[j], normal[j], coming, goes_on ? 1.0f : 0.0f, direct[j], seed);
         }
         coming = own[j] + albedo[j] * coming;
     }
