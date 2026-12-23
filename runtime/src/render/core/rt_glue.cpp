@@ -635,7 +635,18 @@ void rt_keep_glow_lamps(core::RtWalk& rt, std::vector<std::uint32_t>& items) {
 }
 // rt_sharc.hlsli kItemDynamic: a thing that moves on its own (a skinned body, a character) reads the radiance cache and
 // never writes it, so it leaves no light behind it in the air. The light set's number keeps bits 8 to 25.
-constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 17u) - 1u;
+constexpr std::uint32_t kRtItemDynamic = 1u << 26u, kRtLightSetsMost = (1u << 9u) - 1u;
+// Item word 1 bits 17-24 (rt_material.hlsli kItemDarkShift): how much of the part the game holds switched off, of 255.
+constexpr std::uint32_t kRtItemDarkShift = 17u;
+// That of the model drawn in `slot` (RtSignals.h NebulaRtDarkPart), 0 for every other.
+std::uint32_t rt_dark_level(const std::vector<std::pair<std::uint32_t, std::uint32_t>>& parts, std::uint32_t slot) {
+    const auto at = std::lower_bound(parts.begin(), parts.end(), std::pair<std::uint32_t, std::uint32_t>(slot, 0u));
+    return at != parts.end() && at->first == slot ? at->second : 0u;
+}
+// A draw's bits for it, by its item class: the game's own water runs on in a part that is off.
+std::uint32_t rt_dark_bits(const std::vector<std::pair<std::uint32_t, std::uint32_t>>& parts, std::uint32_t slot, std::uint32_t look_class) {
+    return look_class == core::kRtmtWater || look_class == core::kRtmtWaterFoam ? 0u : rt_dark_level(parts, slot) << kRtItemDarkShift;
+}
 // The set table's floats a set (t2, rt_common.hlsli g_sets, kSetBytes): a fill slot of 8 floats, zero (rt_set_fills);
 // the count of the set's lights (a word, then three
 // unused); then its first kRtSetLightsMost lights in the raster's four rows (program.hlsli one_light_term: the colour
@@ -1797,7 +1808,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             rt_->frame_glow_lamps.clear();
             rt_->frame_effect_lamps.clear();
         }
-        for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
+        for (core::RtLamp lamp : rt_->frame_glow_lamps) {
+            // A glowing part that is switched off lights nothing (its block is the lamp's body, RtLamp::slot).
+            const NebulaFrameList* drawn = walk_.now != nullptr ? walk_.now->list : nullptr;
+            if (drawn != nullptr && lamp.slot < drawn->block_count) {
+                lamp.candela *= 1.0f - static_cast<float>(rt_dark_level(rt_->frame_dark_parts, drawn->blocks[lamp.slot].slot)) / 255.0f;
+            }
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
         for (const core::RtLamp& lamp : rt_->frame_beam_lamps) {
@@ -2341,6 +2357,7 @@ bool RenderCore::rt_takes_lamps() {
     lamps.clear();
     rt_->frame_core_found = false;
     rt_->frame_hidden_volumes.clear();
+    rt_->frame_dark_parts.clear();
     rt_->frame_beam_lamps.clear();
     rt_->frame_hidden_lights.clear();
     rt_->frame_hidden_clear.clear();
@@ -2391,6 +2408,13 @@ bool RenderCore::rt_takes_lamps() {
         return false;
     }
     rt_drops(signals);
+    for (std::uint32_t d = 0; d < signals.dark_part_count && d < NEBULA_RT_MAX_DARK_PARTS; ++d) {
+        const NebulaRtDarkPart& part = signals.dark_parts[d];
+        if (part.slot != 0u && part.dark > 0.0f) {
+            rt_->frame_dark_parts.emplace_back(part.slot, static_cast<std::uint32_t>(std::lround(std::min(part.dark, 1.0f) * 255.0f)));
+        }
+    }
+    std::sort(rt_->frame_dark_parts.begin(), rt_->frame_dark_parts.end());
     if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference)) {
         return false;  // the reference is the sun's and the sky's: the raster's lamps stay
     }
@@ -4951,6 +4975,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         rt_->frame_sea_items.push_back(id);
                     }
                 }
+                words[1] |= rt_dark_bits(rt_->frame_dark_parts, item.slot, words[core::kRtItemClassWord] & 255u);
                 items.insert(items.end(), std::begin(words), std::end(words));
                 rt_vis_name(*rt_, i, id, site_clear);
                 if (census) {
@@ -5778,6 +5803,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     words[14] = (words[14] & ~0xFFFFFFu) | core::rt_hot_emission_bytes(look.glow, rt_->hot_white);
                 }
             }
+            words[1] |= rt_dark_bits(rt_->frame_dark_parts, item.slot, words[core::kRtItemClassWord] & 255u);
             items.insert(items.end(), std::begin(words), std::end(words));
             rt_vis_name(*rt_, i, id, clear_draw);
             rt_->frame_seen_items.emplace(seen_key, id);

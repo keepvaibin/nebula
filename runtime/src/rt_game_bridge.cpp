@@ -82,11 +82,14 @@ void copy_record(NebulaRtSignals* out, const NebulaRtSignals& in) {
     constexpr std::size_t kHead = offsetof(NebulaRtSignals, lights);
     const std::uint32_t lights = in.light_count <= NEBULA_RT_MAX_LIGHTS ? in.light_count : NEBULA_RT_MAX_LIGHTS;
     const std::uint32_t drops = in.drop_shadow_count <= NEBULA_RT_MAX_DROP_SHADOWS ? in.drop_shadow_count : NEBULA_RT_MAX_DROP_SHADOWS;
+    const std::uint32_t parts = in.dark_part_count <= NEBULA_RT_MAX_DARK_PARTS ? in.dark_part_count : NEBULA_RT_MAX_DARK_PARTS;
     std::memcpy(out, &in, kHead);
     out->light_count = lights;
     out->drop_shadow_count = drops;
+    out->dark_part_count = parts;
     std::memcpy(out->lights, in.lights, sizeof(NebulaRtLight) * lights);
     std::memcpy(out->drop_shadows, in.drop_shadows, sizeof(NebulaRtDropShadow) * drops);
+    std::memcpy(out->dark_parts, in.dark_parts, sizeof(NebulaRtDarkPart) * parts);
 }
 
 std::uint32_t load_sequence(const NebulaRtSignals* record, std::memory_order order) {
@@ -208,9 +211,12 @@ bool rt_game_read(NebulaRtSignals* out, int* tries) {
         // Relaxed atomic words, as the game writes them (RtRecord.hpp): a copy taken mid-write is thrown away below.
         RtRecord::loadWords(&out->frame, &src->frame, kHeader);
         // The counts may be torn while the game writes: past the capacity they are not read, and the try is lost.
-        if (out->light_count > NEBULA_RT_MAX_LIGHTS || out->drop_shadow_count > NEBULA_RT_MAX_DROP_SHADOWS) continue;
+        if (out->light_count > NEBULA_RT_MAX_LIGHTS || out->drop_shadow_count > NEBULA_RT_MAX_DROP_SHADOWS || out->dark_part_count > NEBULA_RT_MAX_DARK_PARTS) {
+            continue;
+        }
         RtRecord::loadWords(out->lights, src->lights, sizeof(NebulaRtLight) * out->light_count);
         RtRecord::loadWords(out->drop_shadows, src->drop_shadows, sizeof(NebulaRtDropShadow) * out->drop_shadow_count);
+        RtRecord::loadWords(out->dark_parts, src->dark_parts, sizeof(NebulaRtDarkPart) * out->dark_part_count);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (load_sequence(src, std::memory_order_relaxed) != before) continue;
         out->version = src->version;
