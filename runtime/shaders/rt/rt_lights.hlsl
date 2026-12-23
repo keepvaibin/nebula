@@ -144,7 +144,7 @@ groupshared uint s_lines[16];  // and for each glowing line (lines_at)
 // Each such line as finely as any pixel of the group needs it: its segments one after another in s_pieces, or the list's own where these are full
 // (kLineWhole). s_runs: the first and, from bit 16, how many.
 static const uint kLinePieces = 4096u, kLineWhole = 1u << 31u;
-groupshared uint s_pieces[kLinePieces], s_runs[512], s_full;
+groupshared uint s_pieces[kLinePieces], s_runs[512], s_full;  // s_full: how many of s_pieces are taken
 static const float kLineLeast = 0.0005f;  // of a white face's light: under it a line's light is none
 groupshared uint s_nearest, s_farthest;  // the eye's distances of what the group shows, a float's bits
 uint2 lamp_run(uint2 pixel) {
@@ -357,7 +357,7 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
         g_lamp_from = s.origin;
         g_lamp_facet = float4(s.normal, s.lift);
         g_lamp_penumbra = 0.0f;
-        const bool reaches = lamp_reaches(s.origin, float4(s.at + to, rt_strand_thick(to, s.smooth_, sqrt(line_.r2))), line_.slot, min(uint(rt_unit(rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u)) * float(kLampPoints)), kLampPoints - 1u));
+        const bool reaches = lamp_reaches(s.origin, float4(s.at + to, rt_strand_thick(to, s.smooth_, sqrt(line_.r2))), line_.slot, min(uint(u.x * float(kLampPoints)), kLampPoints - 1u));
         // Shadowed: the kept line's own light goes, by as much as it was seldom drawn, and the others' stays.
         if (!reaches) {
             light = max(light - kept_light * (sum / kept_shows), float3(0.0f, 0.0f, 0.0f));
@@ -691,6 +691,7 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     if (flat == 0u) {
         s_nearest = 0x7F7FFFFFu;
         s_farthest = 0u;
+        s_full = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 across = uint2(pairs ? 16u : 8u, 8u), first = thread.xy / 8u * across;
