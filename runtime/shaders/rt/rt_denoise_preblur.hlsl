@@ -189,8 +189,8 @@ void gather_pixel(uint2 id, int2 size) {
         [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
             const float3x3 turned = (float3x3)to_before;
             const float3 faced = moves ? normal_before : mul(turned, facing), along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
-            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before) -
-                     rt_image_steps(on_before, faced, along, under, none, none, seen_before);
+            const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
+            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, rt_lobe_tells(smooth_as, hit, most)) - flat;
         }
         // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
         // the other: at the mean of the two moves stood the image of neither.
