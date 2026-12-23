@@ -224,7 +224,50 @@ float lava_crust(float3 world, float footprint) {
     return lerp(1.0f, 1.0f + kFlowSwing * (2.0f * n - 1.0f), fade);
 }
 
+// ---- A fire rod's body (an eye beamer's beam, the beams of a turning drum): a strand of one straight piece, thicker than kRodThick, that the game
+// draws by an added picture of flame alone. That picture's gaps showed the floor through the fire, and over a blue tile the fire was pink. So the
+// rod has a body under the flame: hot matter as thick as its line, its middle hotter (nearly white) and its rim the fire's own colour, as dense as the
+// way the eye's ray has through it, up to what stands in it (a rod half in a floor is a rod half in a floor). The game's flame runs over it.
+static const float kRodThick = 50.0f, kRodDense = 1.6f;  // units; how dense over a way as long as the rod is thick across
+static const float kRodRim = 0.75f, kRodCore = 2.6f;     // its light: at its rim, at its middle, over the stage's white
+static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
+static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
+void rod_bodies(float3 dir, float far_) {
+    [loop] for (uint n = 0u; n < g_grid.w; ++n) {
+        const uint record = g_glow.x + n * 48u;
+        const float4 middle = asfloat(RT_WIDE(g_drops, record));
+        [branch] if (middle.w >= kRodThick) {
+            const uint3 words = RT_WIDE3(g_drops, record + 32u);
+            if (rt_strand_count(words.y) != 1u || (words.y & kRtStrandBare) == 0u) {
+                continue;
+            }
+            const RtSegment rod = rt_segment(words.z & 0xFFFFu);
+            const float r = middle.w, turn = dot(dir, rod.way), square = max(1.0f - turn * turn, 1e-4f);
+            // Where the eye's ray passes its middle line nearest, and how far from it.
+            const float on = dot(rod.middle, rod.way), t = (dot(rod.middle, dir) - turn * on) / square, u = t * turn - on;
+            const float3 off = dir * t - rod.middle - rod.way * u;
+            const float across2 = dot(off, off) / (r * r);
+            if (!(across2 < 1.0f)) {
+                continue;
+            }
+            const float half_ = r * sqrt((1.0f - across2) / square), enters = max(t - half_, 0.0f), leaves = min(t + half_, far_);
+            const float inside = leaves - enters, ends = smoothstep(0.0f, 0.5f * r, rod.half_ + 0.25f * r - abs(u));
+            if (!(inside > 0.0f) || !(ends > 0.0f)) {
+                continue;
+            }
+            const float through = exp(-kRodDense * ends * inside * sqrt(square) / r);
+            const float3 colour = asfloat(RT_WIDE3(g_drops, record + 16u)), fire = colour / max(max(colour.r, max(colour.g, colour.b)), 1e-6f);
+            const float hot = pow(1.0f - across2, 1.5f);
+            const float3 light = lerp(fire * kRodRim, lerp(fire, float3(1.0f, 1.0f, 1.0f), 0.35f) * kRodCore, hot);
+            g_rod_light = g_rod_light * through + rt_tone(light) * (1.0f - through);
+            g_rod_through *= through;
+        }
+    }
+}
+
 void apply_put(uint2 id, float4 factor, float4 added) {
+    factor.rgb *= g_rod_through;
+    added.rgb = added.rgb * g_rod_through + g_rod_light;
 #if NEBULA_RT_LENS
     if (g_lens_share > 0.0f) {
         factor.rgb *= 1.0f - g_lens_share;
@@ -367,6 +410,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
 #endif
+    [branch] if (view == 0u && g_grid.w != 0u) {
+        const float3 behind = guide.a != 0.0f || g_item_map.Load(pixel).x == 0u ? place_at(pixel.xy) : float3(0.0f, 0.0f, 0.0f);
+        const float far_ = length(behind);
+        rod_bodies(far_ > 0.0f ? behind / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f)), far_ > 0.0f ? far_ : kRtFarAway);
+    }
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
         apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
