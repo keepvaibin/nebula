@@ -1066,7 +1066,14 @@ void a_clear_gem_is_clear_with_a_tint() {
     expect(worn(0x14FFFFFFu, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
     const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
     expect(worn(plain, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
+    s.transport = pbr::Transport::Solid;
+    s.through = {0.15f, 0.65f, 0.6f};
+    const std::uint32_t passed = worn(plain, pbr::pack_surface(s));
+    expect((passed & 255u) >= 57u && (passed & 255u) <= 61u && (passed >> 8u & 255u) == 255u && (passed >> 16u & 255u) >= 233u && (passed >> 16u & 255u) <= 238u,
+           "what its record lets through stands before its gain");
+    expect(worn(0x1433C8FFu, pbr::pack_surface(s)) == (passed & 0xFFFFFFu | 0x14000000u), "and before its row's colour");
     s.gain = {0.503f, 0.503f, 0.503f};
+    s.through = {0.5f, 0.5f, 0.5f};
     expect(worn(plain, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
 }
 
