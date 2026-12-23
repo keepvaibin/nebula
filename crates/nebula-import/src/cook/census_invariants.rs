@@ -979,15 +979,15 @@ fn film(nv: f32, n: f32, d: f32) -> [f32; 3] {
 pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3] {
     let f0_of = |n: f32| ((n - 1.0) / (n + 1.0)).powi(2);
     let nv = nv.clamp(0.0, 1.0).max(NV_LEAST);
-    // A lobe of even light with its multiple scattering.
-    let all = |f0: f32, d: [f32; 2]| {
+    // A lobe of even light with its multiple scattering; `f90` is what it rises to at a flat look.
+    let all = |f0: f32, f90: f32, d: [f32; 2]| {
         let e = (d[0] + d[1]).max(1e-4);
-        let single = f0 * d[0] + d[1];
-        let avg = f0 + (1.0 - f0) / 21.0;
+        let single = f0 * d[0] + f90 * d[1];
+        let avg = f0 + (f90 - f0) / 21.0;
         single + single * avg / (1.0 - avg * (1.0 - e)) * (1.0 - e)
     };
     let share = s.coat.clamp(0.0, 1.0);
-    let coat = share * all(f0_of(s.coat_ior), dfg(nv, s.coat_roughness));
+    let coat = share * all(f0_of(s.coat_ior), 1.0, dfg(nv, s.coat_roughness));
     let rise = (1.0 - nv).clamp(0.0, 1.0).powf(5.0 + (1.5 - 5.0) * s.sheen_roughness.clamp(0.0, 1.0));
     let own = dfg(nv, s.roughness);
     let dielectric = f0_of(s.ior) * (1.0 - share * 0.75);
@@ -1003,7 +1003,8 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
         let sheen = left * s.sheen[k] * hue[k] * rise;
         left -= sheen;
         let through = s.through[k];
-        let mut mirror = all(dielectric + (s.f0[k] - dielectric) * s.metalness, own) * (1.0 + (s.edge_tint[k] - 1.0) * edge);
+        let f0 = dielectric + (s.f0[k] - dielectric) * s.metalness;
+        let mut mirror = all(f0, 1.0 + (f0 - 1.0) * share, own) * (1.0 + (s.edge_tint[k] - 1.0) * edge);
         if s.film_nm > 0.0 {
             mirror = bands[k] + (mirror - bands[k]) * s.metalness;
         } else if s.transport == Transport::Thin {

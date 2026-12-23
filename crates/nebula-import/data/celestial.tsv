@@ -65,11 +65,11 @@ SurfingLv1Galaxy	stage				summersky		80 160			sea by day
 SurfingLv1Galaxy	sky-sun	0 0.6429 0.7659	1	314 300 275						the game's sun lies on the horizon of this bearing: here 40 degrees up
 OceanFloaterLandGalaxy	stage				galaxysky homeair		50 120			a sea under the stars
 OceanFloaterLandGalaxy	sky-sun	0 0.208 0.9781	1	314 285 240						the bearing of the game's own sun, 12 degrees up
-PhantomGalaxy	stage				phantomsky	-123 76 -158	65 90			night
+PhantomGalaxy	stage				phantomsky	-123 76 -158	65 90		26	night
 PhantomGalaxy	moon	0.7299 -0.6805 0.0643	1.5	110 125 150					43 degrees over the ground the player starts on, on the bearing of the sky's own light (-8 degrees there): from under that ground it lit neither floor nor player	where the game places its light, behind the mansion
-TeresaMario2DGalaxy	stage				phantomsky		65 90			night
+TeresaMario2DGalaxy	stage				phantomsky		65 90		26	night
 TeresaMario2DGalaxy	moon	-0.2417 -0.7439 0.623	1.5	110 125 150					43 degrees over the ground the player starts on, on the bearing of the sky's own light (-19 degrees there): from under that ground it lit neither floor nor player	where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-SkullSharkGalaxy	stage				phantomsky		65 90			night, over a ball of sea
+SkullSharkGalaxy	stage				phantomsky		65 90		26	night, over a ball of sea
 SkullSharkGalaxy	moon	sky	1.5	110 125 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 PeachCastleGardenGalaxy	stage				galaxysky	0 37 135	25 90			the castle at night
 PeachCastleGardenGalaxy	moon	sky	1.5	120 130 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws

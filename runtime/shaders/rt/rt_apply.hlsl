@@ -83,17 +83,18 @@ static const float kUnderGlowHue = 0.25f;
 // kLensReach R with no step in it or its first two slopes. The stars and the faces behind stretch round the horizon
 // and close up at its edge, every side alike. By a fixed bend (0.3 rad at the horizon, far past the hole's own width
 // on the screen) the ray crossed to the far side and showed the sky beside the tower: a blue crescent in the disc.
-// The bent ray goes on from the hole's plane and shows what it meets (the reflections' walk,
-// rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole), over the game's own
-// pixel by the same ease (`share`): whole at the horizon, none where the bend ends, so no edge shows where the lens
-// stops and the scene's own light carries on. A ray passing inside R is swallowed: black, its edge eased over a tenth
-// of R. The photon ring (the light circling the hole once before it leaves) a faint sheen on what is seen at 1.5R, no
+// The bent ray goes on from where it crosses the hole's plane and shows what it meets (the reflections' walk,
+// rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole). It stands whole in place of the
+// pixel's own picture where the two are apart on the screen, and eases into it (`share`) where the bend is as good as none, so
+// no edge shows where the lens stops and the scene's own light carries on. A ray passing inside R is swallowed: black,
+// its edge eased over a tenth of R. The photon ring (the light circling the hole once before it leaves) a faint sheen on what is seen at 1.5R, no
 // light of its own. At 1.4 rad over 5R, replacing the scene with its own warm rim, the lens read as a cartoon eye with a
 // hard round seam. `far_`: how far the pixel's own surface is along the ray (0: none, the sky): a surface nearer than
 // the hole's middle is not bent. False: no lens bends the ray.
 #if NEBULA_RT_LENS
 static const uint kLensesMost = 4u;          // g_lens: rt_glue.cpp kRtLensesMost
 static const float kLensReach = 3.0f;        // of R: where the game's warp ends (rt_glue.cpp kRtLensWarpReach)
+static const float kLensTurn = 0.0025f;     // radians on the screen: four pixels of a picture 1440 high
 static const float kLensRimSheen = 0.12f;    // the photon ring's lift of what is seen
 static const float kLensRimWidth = 0.12f;    // of R
 static const uint kLensDraws = 2u;
@@ -115,16 +116,27 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         if (b >= kLensReach * r) {
             continue;
         }
-        rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
         share = 1.0f;
         if (b < r) {
+            rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
             return true;  // past its horizon: no light comes back
         }
         const float x = saturate((b - r) / ((kLensReach - 1.0f) * r));
         const float ease = (1.0f - x * x) * (1.0f - x * x) * (1.0f - x * x);
-        const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R
-        const float3 source = lens.xyz - (off / b) * source_b;  // on the hole's plane, where the light seen comes from
-        const float3 bent = normalize(source);
+        const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R: what is far off is seen from there
+        // The ray crosses the hole's plane where it was going and only turns there, so what stands close behind the plane
+        // is hardly moved. Started where the far light comes from, up to R beside its own way, it missed the near faces:
+        // Bowser's slide by the hole was half sky (row 341).
+        const float3 crossing = t * dir;
+        const float3 bent = normalize(lens.xyz - (off / b) * source_b);
+        // The bent picture stands whole wherever the bend moves this pixel's picture by more than kLensTurn on the screen, and
+        // eases into the pixel's own only within it: two pictures laid over each other further apart than that show
+        // everything twice, half see-through. A surface at the hole's plane is not moved yet and keeps its own pixel.
+        share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_ > 0.0f ? saturate((far_ - t) / far_) : 1.0f));
+        if (!(share > 0.0f)) {
+            continue;
+        }
+        rt_count_sum(39u, 1u);
         // From the hole's plane on (its core and dust are out of the tracer's scene): what stands behind it. No filter comes after,
         // so its sun's point and lamps are two fixed draws, the same at every pixel and frame: drawn anew each time, the
         // whole bent picture boiled. Two, so that a soft shadow has a step between.
@@ -132,12 +144,11 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         [loop] for (uint k = 0u; k < kLensDraws; ++k) {
             uint seed = rt_seed(uint2(0u, 0u), k, 71u);
             g_look_eye = true;  // the eye's own view, bent: the drawn sky
-            behind += rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
+            behind += rt_mirror_seen(crossing, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
             g_look_eye = false;
         }
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
-        share = ease;
         return true;
     }
     return false;
