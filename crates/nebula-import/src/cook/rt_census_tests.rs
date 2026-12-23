@@ -280,6 +280,18 @@ fn the_marble_planet_frame_is_gold_by_its_paint() {
     assert!(cell[3].split(' ').any(|v| v == "f0=paint"), "{row}");
 }
 
+/// Freezeflame's cave slabs and walls show their tiles and cracks by the picture that pushes their painted reflection
+/// about: traced without it they were flat pale plates.
+#[test]
+fn freezeflames_slabs_keep_their_tiles() {
+    let table = include_str!("../../data/materials.tsv");
+    for material in ["Surface_093_C_v", "Amarb01L_v", "Rock_015_C_v"] {
+        let only = format!("icewaterupdownplanet/{material}");
+        let row = table.lines().find(|l| l.split('\t').nth(1) == Some(&only)).unwrap_or_else(|| panic!("{only}: no row"));
+        assert!(row.split('\t').nth(3).is_some_and(|set| set.split(' ').any(|v| v == "art=warp")), "{row}");
+    }
+}
+
 /// Dark Matter's turning gratings and the spiked mines are painted by their pictures as they are, and the sand
 /// planet's thorns are a dull steel.
 #[test]
