@@ -57,7 +57,7 @@ struct RtMaterial {
     float grey;           // rt_face's
     uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
     float cavity;         // how much of its mask map's cavity counts
-    bool gold;            // a gold with a light of its own: rt_gold_shine
+    bool gold;            // a coin's metal, with a light of its own: rt_coin_look
     float4 kind_hue;      // a grey metal's kind (silver, iron, chrome): its hue, w 1; its art gives its brightness alone
     float lit;            // rt_item_lit
 };
@@ -99,13 +99,35 @@ bool rt_gold(float3 f0) {
 float3 rt_gold_glow(float3 nits, float3 f0) {
     return nits / kRtGoldShareNits * f0;
 }
-// That light is a lamp's over the thing and a little to the eye's side, and polished gold mirrors it: bright on a rim turned up,
-// dark on one turned down and in the notch. Laid on evenly it left a coin in a bright room one flat orange.
-float rt_gold_shine(float3 n, float3 view) {
+// A violet one is a purple coin.
+bool rt_coin_metal(float3 f0) {
+    return rt_gold(f0) || f0.b > 3.0f * f0.g;
+}
+// Such a thing is shown in one studio wherever it lies, as the polished stones are (rt_shade.hlsli rt_studio): a wide lamp over it
+// and to the eye's side, and brown shade under it. In a room of even bright sand a coin mirrored the same light from every side: its
+// rim, its face and its slot were one flat tone. The game paints those three tones on the corners of its coins (`vertex`, encoded):
+// the bevel white, the face half as light, the slot near black, and what the metal mirrors keeps them.
+static const float3 kCoinGoldLit = float3(1.0f, 1.28f, 1.0f), kCoinVioletLit = float3(0.8f, 1.7f, 1.0f);  // the lamp in it, as the game paints it: lemon, lilac
+struct RtCoinLook {
+    float3 takes;  // its reflectance
+    float3 gives;  // times its own light
+};
+bool rt_coin_plain(RtMaterial m) {
+    return pbr_texture_index(m.maps.x) == kPbrNoTexture && m.art.vertex_on_map > 0.0f;
+}
+RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
     const float l2 = dot(g_up.xyz, g_up.xyz);
     const float3 up = l2 > 0.25f ? g_up.xyz * rsqrt(l2) : float3(0.0f, 1.0f, 0.0f);
-    const float turned = dot(reflect(-view, n), normalize(up + 0.35f * view));
-    return 0.1f + 2.0f * smoothstep(-0.3f, 0.95f, turned);
+    const float turned = dot(n, normalize(up + 0.75f * view));
+    const float painted = rt_coin_plain(m) ? saturate(max(vertex.r, max(vertex.g, vertex.b))) : 1.0f;
+    const float corner = painted * painted;
+    const float shine = smoothstep(0.3f, 0.78f, turned) * corner;
+    const float tone = corner * lerp(0.4f, 1.0f, smoothstep(-0.35f, 0.35f, turned));
+    const float3 hue = m.s.f0 / max(max(m.s.f0.r, max(m.s.f0.g, m.s.f0.b)), 0.01f);
+    RtCoinLook o;
+    o.takes = m.s.f0 * tone * lerp(hue, float3(1.0f, 1.0f, 1.0f), tone);  // the darker the browner
+    o.gives = (0.05f * corner + 2.3f * shine) * lerp(float3(1.0f, 1.0f, 1.0f), rt_gold(m.s.f0) ? kCoinGoldLit : kCoinVioletLit, shine);
+    return o;
 }
 
 // A record's own light in the scene's units: the cook writes it as a share of white, kGlowWhite for the whole (glow_face.rs), so a lamp
@@ -142,8 +164,8 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
             m.light = m.art;
         }
         // What its face shows of its own light (glow_face.rs), a share of the stage's white; a gold's own glow in its own colour.
-        m.gold = pbr_own_metal(r) && rt_gold(m.s.f0) && m.s.emission.r > 0.0f;
-        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);
+        m.gold = pbr_own_metal(r) && rt_coin_metal(m.s.f0) && m.s.emission.r > 0.0f;
+        m.s.emission = pbr_own_metal(r) && rt_coin_metal(m.s.f0) ? rt_gold_glow(max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)).xxx, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);
         // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance over the stage's white (word 14:
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
@@ -227,7 +249,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
 PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, float3 emission) {
     PbrSurface s = m.s;
     s.albedo = pbr_within(colour, kShadeBaseMost);
-    s.f0 = rt_metal_f0(m, m.art_f0 ? colour : s.f0);
+    s.f0 = rt_metal_f0(m, m.art_f0 ? colour : m.gold ? colour : s.f0);  // (a coin's colour is what it takes: rt_coin_look)
     s.roughness = rough;
     s.metalness = metal;
     s.anisotropy = 0.0f;
