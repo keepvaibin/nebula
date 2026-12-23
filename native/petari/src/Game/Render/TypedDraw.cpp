@@ -137,6 +137,7 @@ void SiteMaterial::setColor(u32 at, u8 r, u8 g, u8 b, u8 a) {
 
 void TypedDraw::clearFields() {
     mNormalsScaled = false;
+    mReach = false;
     mJointsOf = nullptr;
     mJoints = nullptr;
     mFlags = 0;
@@ -377,7 +378,7 @@ u32 TypedDraw::block() {
         block.model = mJointsOf != nullptr ? mJointsOf->mGpuModel : 0;
         block.slot = Frame::objectSlot();
         block.generation = Frame::objectGeneration();
-        block.flags = static_cast< u32 >(mEye ? NEBULA_BLOCK_EYE_SPACE : 0);
+        block.flags = static_cast< u32 >((mEye ? NEBULA_BLOCK_EYE_SPACE : 0) | (mReach ? NEBULA_BLOCK_REACH : 0));
         block.camera = mEye ? static_cast< u32 >(NEBULA_NONE32) : mCamera;
         block.calc_mode = mEye ? 1 : 0;
         block.normals_from = NEBULA_NONE32;

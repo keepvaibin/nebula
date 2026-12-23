@@ -892,6 +892,29 @@ bool a_whole_surface_after_the_point_is_drawn_before_it_once() {
     return ok;
 }
 
+// A gravity light's volume marks where the pull holds, through walls: a lamp's beam in its place is shadowed by the wall it
+// comes to from behind, and the last fight's pale discs were gone. The game names the volume, the renderer makes no beam of it.
+bool a_gravity_lights_volume_is_no_lamps_beam() {
+    const auto read = [](const char* file) {
+        std::ifstream in(g_root + file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const auto kept = [](const std::string& glue, const std::string& light, const std::string& drawer) {
+        const std::size_t from = glue.find("RenderCore::rt_light_volumes("), end = glue.find("\n}\n", from), at = glue.find("(block.flags & NEBULA_BLOCK_REACH) != 0u ||", from);
+        return from != std::string::npos && at < end && light.find("mLightVolume->mReach = true;") != std::string::npos &&
+               drawer.find("site.setReach();") != std::string::npos;
+    };
+    const std::string glue = read("/runtime/src/render/core/rt_glue.cpp"), light = read("/native/petari/src/Game/MapObj/GravityLight.cpp"),
+                      drawer = read("/native/petari/src/Game/LiveActor/VolumeModelDrawer.cpp");
+    std::string beamed = glue;
+    const std::size_t at = beamed.find("(block.flags & NEBULA_BLOCK_REACH) != 0u ||");
+    if (at != std::string::npos) beamed.erase(at, 43u);
+    return expect(kept(glue, light, drawer), "a gravity light's volume keeps the game's own draws") &
+           expect(!kept(beamed, light, drawer), "planted: made a lamp's beam it is seen");
+}
+
 // A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes
 // have the bit as well. Every file of the renderer is read; the bit may be set in a new name, or taken off where the number is wanted.
 bool the_written_shaders_bit_is_asked_for_in_one_place() {
@@ -2721,6 +2744,7 @@ int main(int argc, char** argv) {
     ok &= the_cooks_cutout_states_answer_first();
     ok &= a_surface_that_fades_is_one_solid_for_both();
     ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
+    ok &= a_gravity_lights_volume_is_no_lamps_beam();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();

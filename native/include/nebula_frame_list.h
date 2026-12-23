@@ -105,6 +105,7 @@ enum {
     NEBULA_BLOCK_AT_CAMERA = 1u << 4,  /* calc mode 0, centred on each picture's camera (a sky): base's column 3 is the
                                           place the game centred it on, which its joints' places less turn with the
                                           picture's camera alone; its world rows stay the game's */
+    NEBULA_BLOCK_REACH = 1u << 5,      /* a volume that marks how far a thing reaches, through walls too: no lamp's light */
 };
 
 /* One model's or one draw site's world matrices for this frame, under a camera. Identity is `slot` and `generation`.
