@@ -741,6 +741,7 @@ signature	only	substance	set	state	reason	seen on
 35ed146cfc849b4b		paint-matte		verified		starmanfort/Rub37M2_v +4
 35f6ff2ec298f769		skin-smooth		verified		cocosambohead/SamboMatFace_v
 360c900505adbda5		steel		verified		lavabegomanplanetlow/MetalMat
+360c900505adbda5	lavabegomanplanetlow/MetalMat	steel	f0=art rough=0.08 tint=0.36,0.37,0.4	verified	Cannon Fleet's electric saucer: dark grey industrial metal with sharp mirrors; as plain steel it read light silver, near white on the rim	lavabegomanplanetlow/MetalMat
 361c415561fe1370		grass	through=0,0,0	verified		foresthomeplanet/seal00_v_x
 36273bf36b9ac47c		wood		verified		phantomdecoratepartsb/lambert17_v +3
 3630e6ab8e6c9a6d		panel	emission=45	verified		miniaturegalaxystarnumber/StarNumber01 +2
@@ -1328,6 +1329,8 @@ signature	only	substance	set	state	reason	seen on
 5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	biribiribegomanspikeplanet/MetalMat_v	steel	f0=art rough=0.25 tint=0.07,0.072,0.08	verified	Battlerock's domed table: a dark brushed floor in the art; as plain steel it mirrored the sky near white	biribiribegomanspikepistona/MetalMat_v +15
+5e2bcd89fdac1b94	lavabegomanplanetmiddle/MetalMat	steel	f0=art rough=0.08 tint=0.36,0.37,0.4	verified	Cannon Fleet's electric saucer: dark grey industrial metal with sharp mirrors; as plain steel it read light silver, near white on the rim	lavabegomanplanetmiddle/MetalMat
+5e2bcd89fdac1b94	lavabegomanplanet/MetalMat	steel	f0=art rough=0.08 tint=0.36,0.37,0.4	verified	Cannon Fleet's electric saucer: dark grey industrial metal with sharp mirrors; as plain steel it read light silver, near white on the rim	lavabegomanplanet/MetalMat
 5e323eb5af0e3810		gold	f0=art rough=0.35	verified	the Gateway planets' shell is striped ochre with orange rings, painted by its vertex colours; gold's own reflectance drew it one smooth metal	heavensdoormiddleplanet/sintyu_v +1
 5e3646654e67c88b		leaf		verified		minicosmosgardengalaxy/LeefMat_v
 5e55ebd1394bad0b		paper		verified		astroroomlibrary/Photo03_v
