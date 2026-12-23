@@ -183,9 +183,9 @@ bool traced_maps(ID3D12Device* device) {
     std::uint64_t frame = 1u;
     bool walked = true;
     const auto walk = [&](std::uint32_t id) { walked &= walker(registry.table(id), frame); };
-    // The map at `entry` of `table` as a ray reads it of a draw of no clear class.
+    // The map at `entry` of `table` as a ray reads it.
     const auto read = [&](std::uint32_t table, std::uint32_t entry) {
-        return core::rt_table_map(core::rt_walked_table(registry, table, true, false, walk), entry, kMost, kNoMap);
+        return core::rt_table_map(core::rt_walked_table(registry, table, walk), entry, kMost, kNoMap);
     };
 
     // A table registered and never walked: a solid beyond the camera's sight, a new effect's particles.
@@ -219,11 +219,6 @@ bool traced_maps(ID3D12Device* device) {
     passed &= expect(walker.lookups == lookups && walker.lists.writes() == writes, "a table walked in this walk costs no second look-up");
     passed &= expect(walked, "every walk made its list");
 
-    // Without an array of every texture the draws' own walk writes the pairs (walk_bound_tables): the tracer walks only the
-    // draws it leaves out of the raster.
-    passed &= expect(!core::rt_walks_table(cut, false, false) && core::rt_walks_table(cut, false, true) && core::rt_walks_table(cut, true, false) &&
-                         !core::rt_walks_table(0u, true, true),
-                     "which tables the tracer walks");
     registry.shutdown();
     return passed;
 }

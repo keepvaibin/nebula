@@ -715,7 +715,7 @@ signature	only	substance	set	state	reason	seen on
 33a9d317e781c6b2		brick		verified		mirrormodeltwinfalllake/mizunaka_renga_v +1
 33cf9383c4e403d3		brick		verified		waterroadcaverotateground/floor2_v +2
 33f53d20df0495da		ember	emission=720	verified		lavaprominence/fire
-33f5e150c1ac64a4		membrane		verified		beemariowing/WingMat
+33f5e150c1ac64a4		plastic		verified	row 41: the game's own blended draw stands (rt_census.rs INSECT_WING), its painted rim and veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	beemariowing/WingMat
 34039af55eef999c		leaf		verified		spacedustwoodb/leaf_v
 341dc9c0a565a69a		painted-metal		verified		reversegravityroomplanet/blue_metal_v +33
 342c001fec24a625		sky		verified		cometnearorbitsky/CometCoreMat_v_x
@@ -761,7 +761,7 @@ signature	only	substance	set	state	reason	seen on
 36cb7d8fbbeaee81		fur		verified		bee/BeeBody
 36ccd775c871d51d		wood		verified		spacedustwoodb/WoodDust00_v
 36cefcc28a685246		skin-smooth		verified		penguinmaster/mat_penguinMst_v
-36e76e8906c00996		membrane		verified		bossstinkbugwing/Wing_v +1
+36e76e8906c00996		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/Wing_v +1
 36eaa89df0e90305		painted-metal		verified		relayplaneth/planetbase_v
 3710420820ab0e7c		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/steel_v
 37195d58549a70de		bone		verified		stareggroadeggplaneta/blinn1_v
@@ -1051,7 +1051,7 @@ signature	only	substance	set	state	reason	seen on
 4b7a99ebcae236d0		energy	emission=64	verified		jellyfishelectric/JellyFishElectric4_v
 4b852853a4d89513		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/Wire_v +36
 4bad7f45bfebb454		iron		verified		forestnarrowstepa/nedle_v
-4bb12c896e455c82		membrane		verified		bossstinkbugwing/lambert3_v_x +1
+4bb12c896e455c82		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert3_v_x +1
 4bb5e2601da1965c		ice-frosted		verified	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
 4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
@@ -1522,7 +1522,7 @@ signature	only	substance	set	state	reason	seen on
 6a9b3672041e2107		painted-metal		verified		electricbazooka/WaterBazooka2_v
 6abdba2940de3a52		brick		verified		mysterygravityroomplanet/floor_v
 6ae3f7aa4a8c3a7f		wood		verified		darknessroomdoora/ki_mm_v +23
-6ae8ced5251b01ab		glass-pane		verified	the Beacon's turning ring (the owner 12-18): a back-silvered pane, crisp and mirrored about the core (rt_census.rs BEACON_RINGS); named Ice, it was filed as frosted ice and read cloudy and see-through	astrorotatestepa/Ice_v +1
+6ae8ced5251b01ab		glass-pane		verified	the Beacon's turning ring (the owner 12-18 and 12-22): a smooth mirror pane of green glass (rt_census.rs BEACON_RINGS); named Ice, it was filed as frosted ice and read cloudy and see-through	astrorotatestepa/Ice_v +1
 6af6439f813f1d90		painted-metal		verified		bosscrab/LegGrid +16
 6af6d0a5a3a88f7e		brick		verified		minioceanringgalaxy/StoneWall_v +5
 6af9c641f52c8d13		eye		verified		mogucchishooter/Eye_Mat_v
@@ -2121,7 +2121,7 @@ signature	only	substance	set	state	reason	seen on
 944c291d1a5aa59f		wood		verified		onimasuplanet/WoodGrass_00_v +1
 944ca32d1bb2208a		felt		verified		penguingoodsleader/lambert11
 9454b95ab0d1d803		cotton		verified		astrobaseb/bedcloth00_v
-947fbde131a922b9		membrane		verified		honeyqueenwing/lambert2_v_x +1
+947fbde131a922b9		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	honeyqueenwing/lambert2_v_x +1
 948f65df9dcd4297		sand		verified		oceanpuddingplanet/lambert16_v
 94915deff9ce1d9b		cake		verified		holebeltconveyerpartsa/B_Cookie_05_v +6
 94a0bca26d246598		sky		verified		scenarioselectsky/UniverseMat_v
@@ -2445,7 +2445,7 @@ a9f07ea1790e02e2		wood		verified		onimasuzoneobstaclepartsa/lambert7_v
 aa167f4918d623ef		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanetlow/FloorMat
 aa2855cbf9317e55		painted-metal		verified		koopajrkillershipa/k_komono00_v +2
 aa4b83cbb7f8c9ab		wood		verified		spacedustwooda/WoodMat_v
-aa5701ea43bf51d2		gold		verified		coinblock/FireBarCore_Mat_v
+aa5701ea43bf51d2		painted-metal		verified	the ? block's body: yellow paint, as its sisters' (as bare gold it mirrored a blue sky teal)	coinblock/FireBarCore_Mat_v
 aa668572a70761bb		paint-matte		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of; the game's colour for it follows	koopabattlemapplanetvs3lv2/OtherMat_v
 aa799501c9eb2aa8		skin-smooth		verified		greencaterpillarbigfacelow/GreenCaterpillarFace_v
 aa7ef92e7a61d998		ember	emission=270	verified		koopavs3cylinderinsideplanet/firetekkotu_v +1
@@ -2527,7 +2527,7 @@ afaf6aa5f0f543d0		not-drawn		verified		tripodbossbodyabloom/Bloom_Allow
 afe144ed3d0b7471		painted-metal		verified		cannonfortressplanet/pipe_v
 b03fc93c22043aac		grass	through=0,0,0	verified		astrodometower/DGrass00_v
 b044dc424da6e0c0		wood		verified		choochootrain/Wood_v +5
-b04ff9f1ab808b28		cotton	albedo=0.55,0.22,0.01	verified	C-08: the library's door is an open orange curtain in the game; the split reads its picture black through the door's vanishing mask, and black cloth drew it dull grey	astrolibrary/DoorDummyMat_v
+b04ff9f1ab808b28		cotton	open=DisappearDoor	verified	C-08: the library's door is an open orange curtain in the game; its art is that picture times a mask the game moves to take the door away, which stands closed over all of it at rest	astrolibrary/DoorDummyMat_v
 b0531525ea68be29		wood		verified		relayplanetelow/wood_low_v
 b05494f93154edd5		not-drawn		verified		astrodomekitchen/Shadow01_v_x
 b05f04cf62d27c99		not-drawn		verified		fullmoonplanetbloom/BloomMat
@@ -2604,7 +2604,7 @@ b5b1567b142804d8		chitin		verified		smallfly/lambert6
 b5b44f5d0fe985f8		rock		verified		dinopackunbattlelv2planetlow/lambert5_v +1
 b5b92ea9b6950d9e		painted-metal		verified		minibattleshipgalaxy/lambert18_v
 b5b983db78dc8b3b		chitin		verified		submarinevolcanobigcolumn/BigCalamOp_Mat_v
-b5bd209f2c3f21c5		membrane		verified		bossstinkbugwing/lambert2_v_x +1
+b5bd209f2c3f21c5		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert2_v_x +1
 b5c779d7ae8eb9cc		brick		verified		oceanpuddingplanet/lambert94_v
 b5ce7fac35c4af25		lacquer		verified		banekiti/lambert2_v
 b5d4f0cb23390c24		marble		verified	C-11: a floor or a wall of polished stone	otakingbathplanet/UraMat2_v
@@ -2620,7 +2620,7 @@ b6faf42855af0899		brick		verified		lavamazecubeplanetlow/StoneWallMat_v
 b6fb6c983255ee57		lamp	emission=210	verified		quarterrollgravityroomarrow/sankakulamp_v
 b7781760b5cb74ee		glass-pane		verified		ufokinoko/lambert4_v +1
 b7781760b5cb74ee	astrodecoratepartsa/CrystalFaceMat	not-drawn		verified	one plain colour on many models; on this one it is not drawn
-b799ffdd323f8ef6		membrane		verified		beemariowing/WingMat2 +1
+b799ffdd323f8ef6		plastic		verified	row 41: the game's own blended draw stands (rt_census.rs INSECT_WING), its painted rim and veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	beemariowing/WingMat2 +1
 b7ab0305f433e5af		iron		verified		bigbirikyu/Env_v
 b808e311c7650635		cream		verified		candylifta/Cream_00_v +1
 b813ad300b4491ad		ice-frosted		verified		smallmazeplanet/GroundMat_v(2)
@@ -3658,7 +3658,7 @@ f8fe229cc41b58ad		painted-metal		verified		hugebattleshipplanet/parts_v
 f901015742ad37bd		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	minitrileglv1galaxy/FixMainBody_v
 f90d44f048a68101		leaf		verified		plantseed/SeedMat_v +2
 f9226f88fb178b15		painted-metal		verified		dodoryu/DodoryuMet_Mat_v
-f924dc1d5f4af65e		membrane		verified		honeyqueenwing/lambert3_v_x +1
+f924dc1d5f4af65e		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	honeyqueenwing/lambert3_v_x +1
 f934cd2db437adcf		fur		verified		trickrabbitbaby/TrickRabbit_m_v
 f966775e5eca2ebe		fur		verified		dodoryu/FurDodoryuFaceCry_Mat_v
 f97fffc1b1abe8a5		sky		verified		cloudsky/Cloud01Mat_v +3

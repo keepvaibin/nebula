@@ -1294,33 +1294,11 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                              walk_.serial, pictures_moved_ + generated_notes_, texture_store_.views_changed()};
     const core::BoundNeed need = core::bound_need(table, table.textures.ptr != 0u, table.samplers.ptr != 0u, now);
     // The tracer reads each map of the list by its slot in the array of every texture and its sampler's frame bias
-    // (rt_glue.cpp: table.list_pairs, as walk_list writes them where the draws read that array). Here the draws bind
-    // tables of their own, so the pairs are written for the tracer: the whole list, not the bound table's first maps,
-    // a target marked kTargetMap as walk_list marks it (the tracer takes no target as a map).
-    if (rt::rt_wanted() && (need.any() || table.list_pairs.size() != std::size_t{listed} * 2u)) {
-        table.list_pairs.assign(std::size_t{listed} * 2u, 0u);
-        for (std::uint32_t i = 0; i < listed; ++i) {
-            const NebulaFrameTexture& t = entry_of(i);
-            if (t.texture != 0u && TextureStore::is_target(t.texture)) {
-                table.list_pairs[2u * i] = core::kTargetMap;
-                continue;
-            }
-            const TextureHandle handle = t.texture != 0u ? texture_store_.handle(t.texture) : TextureHandle{};
-            table.list_pairs[2u * i] = renderer_.texture_slot(handle);
-            TextureSampler mode;
-            mode.wrap_s = static_cast<TexWrap>(t.wrap_s);
-            mode.wrap_t = static_cast<TexWrap>(t.wrap_t);
-            mode.min_linear = t.min_linear != 0u;
-            mode.mag_linear = t.mag_linear != 0u;
-            mode.mip = t.mip_filter;
-            mode.anisotropy = t.anisotropy;
-            mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
-            mode.min_lod = t.min_lod;
-            mode.max_lod = t.max_lod;
-            take_made_levels(mode, handle.generated_mips, native_look);
-            table.list_pairs[2u * i + 1u] = static_cast<std::uint32_t>(sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels))
-                                            << gpu::kTableBiasShift;
-        }
+    // (rt_glue.cpp: table.list_pairs), so the list is walked too, as where the draws read that array.
+    if (rt::rt_wanted()) {
+        gpu::Address lists = 0u;
+        std::uint32_t list_first = 0u, list_targets = 0u;
+        walk_tables(id, lists, list_first, list_targets);
     }
     if (need.any()) {
         walk_handles_.assign(count, TextureHandle{});

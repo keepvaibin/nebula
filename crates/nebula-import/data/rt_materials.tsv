@@ -472,8 +472,8 @@ astrobasea	yellowtile_v	gloss	0.25	0							room surface: a floor, tiles or marbl
 astrobaseb	WoodMat_v	gloss	0.40	0							room surface: varnished wood, was dielectric
 astrobaseb	WoodPanelMat_v	gloss	0.40	0							room surface: varnished wood, was dielectric
 astrobaseb	glass_v_x	glass	0.02	0.3	1.5						the Observatory's mirror floor (rt_census.rs MIRROR_FLOORS): a back-silvered pane, metal 0.3 (rt_clear.hlsl reads a glass row's metal as its silvering: Mario, Rosalina and the core mirrored, the star inlays under the glass through 1 - 0.92 x 0.3; the owner 12-18: at 0.7 the starry sky overhead drowned them); was a see-through glass whose mirror was the painted sheen's (the white glare smear)
-astrorotatestepa	Ice_v	glass	0.02	0.85	1.5		0.15	0			the Beacon's turning ring (rt_census.rs BEACON_RINGS, the owner 12-18): a back-silvered pane, metal 0.85, so it reads solid, crisp and mirrored about the core (1 - 0.92 x 0.85 of what lies behind it through, keeping 0.15 of its own hue, a solid clear body's most); was the ICE recipe, a cloudy see-through frosted ice
-astrorotatestepb	Ice_v	glass	0.02	0.85	1.5		0.15	0			the Beacon's turning ring (rt_census.rs BEACON_RINGS, the owner 12-18): a back-silvered pane, metal 0.85, so it reads solid, crisp and mirrored about the core (1 - 0.92 x 0.85 of what lies behind it through, keeping 0.15 of its own hue, a solid clear body's most); was the ICE recipe, a cloudy see-through frosted ice
+astrorotatestepa	Ice_v	glass	0.02	0.1	1.5		0.8	0.8			the Beacon's turning ring (rt_census.rs BEACON_RINGS, the owner 12-18 and 12-22): a smooth mirror pane of green glass, faintly silvered (metal 0.1), its own green or gold held (tint keep 0.8, body 0.8), so it reads green over black space; at metal 0.85 and no body it mirrored the dark and read black; as ICE it was cloudy frosted ice
+astrorotatestepb	Ice_v	glass	0.02	0.1	1.5		0.8	0.8			the Beacon's turning ring (rt_census.rs BEACON_RINGS, the owner 12-18 and 12-22): a smooth mirror pane of green glass, faintly silvered (metal 0.1), its own green or gold held (tint keep 0.8, body 0.8), so it reads green over black space; at metal 0.85 and no body it mirrored the dark and read black; as ICE it was cloudy frosted ice
 astrobaseb	mabletileKitchen_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was painted
 astrobaseb	woodpanelW_v	gloss	0.40	0							room surface: varnished wood, was painted
 astrodomemachine	FloorMat1_v	gloss	0.15	0							a painted reflection 0.50 of its colour, not named a metal: gloss kept, polished (roughness 0.15)
@@ -691,7 +691,8 @@ icesliproad	CrackMat_v	painted				0					an ice road's crack lines, an added over
 icecannonplanet	CrackMat_v	painted				0					an ice planet's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
 icemountainseesawslipa	CIceCrack01_v	painted				0					an ice seesaw's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
 icelavaislandicemovablestepa	Ice02_v	painted				0					an ice step's added layer, an added overlay, not a glass body (the transmit pass bent rays through it)
-coinblock	Question_Mat_v	gloss									the ? block: painted metal, lit like any other block
+coinblock	FireBarCore_Mat_v	gloss	0.15	0						0.5 0.5 0.5	the ? block's body (named for the fire bars' pivot): Tier C, as itemblock's		art
+coinblock	Question_Mat_v	gloss	0.15	0						0.5 0.5 0.5	the ? block's marks: Tier C, as its body		art
 cubebubbleexrotatewalll	PowerStarKeeperA_0406:metalami_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: a steel wire grating (kanaami), roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.24).		art
 cubebubbleexstartstep	PowerStarKeeperA_0406:metalami_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: a steel wire grating (kanaami), roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.24).		art
 powerstarkeepera	metalami_v	metal	0.14	1							a wire grating (kanaami), named metal, was lit diffuse: iron wire in its own grey, 0.30 so a lamp near it (an electric rail) shows on it Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.14, was 0.30. Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.28).		art
@@ -1145,11 +1146,11 @@ piefortress	BarrierMat_v	emissive									an energy barrier, not glass: light ad
 piefortresslow	BarrierMat_v	emissive									the energy barrier's far twin: light added over what is behind it (m17 audit)
 lensflare	LensFleareMat										a lens flare: a screen overlay, never a thing in the traced scene: left out while tracing (m17 audit)	hidden
 astrodomeentrancewell	domeinside_v	painted									the dome's inside as seen from under it: an unlit painted sky, shown as the game draws it (m17 audit)
-reversegravitytowerplanetlow	CollOp_MapColor00001_v	painted									the tower's far twin: an unlit painted colour, shown as the game draws it (m17 audit)
-reversegravitytowerplanetlow	MapColor00002_v	painted									the tower's far twin: an unlit painted colour, shown as the game draws it (m17 audit)
-reversegravitytowerplanetlow	lambert2_v	painted									the tower's far twin: an unlit painted colour, shown as the game draws it (m17 audit)
-reversegravitytowerplanetlow	lambert4_v	painted									the tower's far twin: an unlit painted colour, shown as the game draws it (m17 audit)
-reversegravitytowerplanetlow	lambert5_v	painted									the tower's far twin: an unlit painted colour, shown as the game draws it (m17 audit)
+reversegravitytowerplanetlow	CollOp_MapColor00001_v	dielectric	0.8	0							the tower's far twin's painted colour on a rough plain surface, as its grass: light and shadow reach it (row 294)
+reversegravitytowerplanetlow	MapColor00002_v	dielectric	0.8	0							the tower's far twin's painted colour on a rough plain surface, as its grass: light and shadow reach it (row 294)
+reversegravitytowerplanetlow	lambert2_v	dielectric	0.8	0							the tower's far twin's painted colour on a rough plain surface, as its grass: light and shadow reach it (row 294)
+reversegravitytowerplanetlow	lambert4_v	dielectric	0.8	0							the tower's far twin's painted colour on a rough plain surface, as its grass: light and shadow reach it (row 294)
+reversegravitytowerplanetlow	lambert5_v	dielectric	0.8	0							the tower's far twin's painted colour on a rough plain surface, as its grass: light and shadow reach it (row 294)
 reversegravitytowerplanetlow	lambert6_v	dielectric	0.8	0							the tower's far twin's grass: a rough plain surface, not the fallback matte 1.0 (m17 audit)
 airbubblegenerator	AirBubbleGenerator_Mat_v	gloss	0.25	0							the bubble vent's shell: a smooth wet shell over its own colour, never a painted sprite highlight (m17 audit)
 waterbazookacapsule	WBCapsuleFrame_Mat_v*	gloss	0.32	0							the capsule's frame: Tier B painted metal, satin 0.32 over its own colour (m17 audit)

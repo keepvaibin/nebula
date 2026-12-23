@@ -245,13 +245,15 @@ pub const MAGENTA_SATURATION: f32 = 0.25;
 /// 12-18): at 0.7 the starry sky overhead drowned the star inlays under the glass.
 pub const MIRROR_FLOORS: [(&str, &str); 2] = [("astrobasea", "glass_v_x"), ("astrobaseb", "glass_v_x")];
 pub const MIRROR_FLOOR_METAL: f32 = 0.3;
-/// The Beacon's turning ring (the owner 12-18): named Ice and drawn blended (the clear layer's), but a solid ring, crisp
-/// and mirrored about the core: a back-silvered pane as MIRROR_FLOORS, silvered BEACON_RING_METAL (1 - 0.92 x 0.85 of
-/// what lies behind it through), that light keeping BEACON_RING_TINT_KEEP of its own green or gold (a solid clear body's most); roughness 0.02, ior
-/// 1.5, no frosted body. As clear ice (ICE) it read cloudy and see-through.
+/// The Beacon's turning ring (the owner 12-18 and 12-22): named Ice and drawn blended (the clear layer's), but a solid
+/// ring, crisp and mirrored about the core: a smooth pane of green glass, faintly silvered (BEACON_RING_METAL), its own
+/// green or gold held (BEACON_RING_TINT_KEEP) in a body (BEACON_RING_BODY) lit by the sun and the sky. Silvered 0.85 with
+/// no body it mirrored the dark about it and read black; as clear ice (ICE) it read cloudy and see-through. Roughness
+/// 0.02, ior 1.5.
 pub const BEACON_RINGS: [(&str, &str); 1] = [("astrorotatestep?", "Ice_v")];
-pub const BEACON_RING_METAL: f32 = 0.85;
-pub const BEACON_RING_TINT_KEEP: f32 = 0.15;
+pub const BEACON_RING_METAL: f32 = 0.1;
+pub const BEACON_RING_TINT_KEEP: f32 = 0.8;
+pub const BEACON_RING_BODY: f32 = 0.8;
 pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_v")];
 /// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
 /// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
@@ -460,11 +462,11 @@ pub const CAPTAIN_TOAD_SPOT: (f32, f32) = (20.0, 38.0);
 pub const GLINTS: [&str; 8] =
     ["coin", "coinflower", "koopaplatecoin", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece"];
 pub const GLINT: (f32, f32) = (45.0, 60.0);
-/// The electric rails' light on what they run beside, candela a metre: a faint even glow in the rail's own colour (the
-/// owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure). The fence is the light: its posts
-/// (electricrailpoint) are golden balls with no row.
+/// The electric rails' light on what they run beside, candela a metre: a faint even glow in the rail's own colour, as strong as the
+/// RingBeamer's ring (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure). The fence is the
+/// light: its posts (electricrailpoint) are golden balls with no row.
 pub const RAILS: [&str; 2] = ["electricrail", "electricrailmoving"];
-pub const RAIL: (f32, f32) = (4.0, 20.0);
+pub const RAIL: (f32, f32) = (4.0, RING_MOST);
 /// The most the RingBeamer's ring gives, candela a metre: a thin line of light over a lit deck, where a rail runs in the
 /// dark. At 10 its red on the floor was 3 %, not seen; at 80 too bright (the owner, 12-22). 30 is about 9 %: just seen.
 pub const RING_MOST: f32 = 40.0;
@@ -870,7 +872,9 @@ pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
 /// their rt_glow row a light) so they gleam in space and in shade: Launch Stars, Sling Stars, ? blocks. The coins and
 /// the stars are gold metal (GOLD_COLLECTIBLES, TIER_C_PROGRAM).
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 5] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
+    ("coinblock", "FireBarCore_Mat_v"),
+    ("coinblock", "Question_Mat_v"),
     ("superspindriver", "lambert2_v*"),
     ("superspindriver", "SpinDriverMat"),
     ("spindriver", "SpinDriverMat"),
