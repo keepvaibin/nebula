@@ -16,9 +16,9 @@ use super::model_write::MeshStreams;
 /// What a map word's coordinate says for a map laid by the place (surface_record.h, rt_map_places.h kRtMapByPlace).
 pub const PLACE: u8 = 7;
 
-/// The light where the ramp is white and the material adds it whole, cd/m2: what lava crust gives (materials.tsv), under the lit white of
-/// a display (100), so that a rock's hot foot glows and never burns out.
-pub const PLACE_CD: f32 = 75.0;
+/// The light where the ramp is white and the material adds it whole, cd/m2: a little under the lava's own (300, materials.tsv), so that a
+/// rock's foot is as hot as what it stands in. At 75 Melty Molten's rocks had a pale rim and no heat.
+pub const PLACE_CD: f32 = 280.0;
 
 /// How far a ramp's texels may stand from their line's mean, and how dark its dark end is and how bright its bright one.
 const RAMP_ACROSS: f64 = 0.15;
