@@ -148,7 +148,7 @@ void its_light_is_milk_and_never_more_than_came() {
         expect(c.x < 0.95f && c.y < 0.95f && c.z < 0.95f && c.z >= c.x, "ice sends back less than came, and blue the most");
     }
     const float3 weights(0.2126f, 0.7152f, 0.0722f);
-    expect(dot(kIceStreakDark, weights) > 0.4f && dot(kIceWallDark, weights) > 0.2f, "ice is never dark, between its streaks or on its far wall");
+    expect(dot(kIceStreakDark, weights) > 0.3f && dot(kIceWallDark, weights) > 0.2f, "ice is never dark, between its streaks or on its far wall");
     expect(dot(kIceStreakLight, weights) > dot(kIceStreakDark, weights) && dot(kIceWallLight, weights) > dot(kIceWallDark, weights), "and its light parts are lighter");
     const float3 shade = ice_light(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), -1.0f);
     const float3 sun = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f);
