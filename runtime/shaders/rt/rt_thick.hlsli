@@ -135,7 +135,7 @@ struct ThickLook {
     float slope_lost;  // the slope variance the footprint no longer shows: into the roughness (Toksvig)
     float sheen;       // the soft light its wet skin shows from over the eye's shoulder, 0 to 1 (kThickDarkMatter, kThickHoney; else 0)
     float deep;        // how much honey the look goes through, 0 none to 1 (kThickHoney; else 0)
-    float flow;        // how much of a bright line that runs over it stands here, 0 to 1 (kThickHoney; else 0)
+    float flow;        // how much of a bright line that runs over it stands here, 0 to 1 (kThickHoney), or how brightly a fold shines (kThickDarkMatter; else 0)
 };
 
 inline ThickLook thick_flat(ThickPlace p) {
@@ -162,7 +162,15 @@ static const float kThickHoneyHalf = 50.0f;  // units: half as deep as the comb'
 // box (as a dark mirror too, 12-22). Its skin therefore shows a broad soft light of its own, from above and behind the eye: each
 // ridge is lit on its upper side and dark under it, and the swell moves that light. It is paint, not a glow: a shadow dims it.
 static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
-static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
+// Its folds are blue-violet and few shine at a time: the game lays a bright band over them by the way they face, so one is brilliant and the
+// next nearly black. Here the swell under them turns them toward that band (thick_fold). A thin magenta line runs along each one's edge.
+static const float3 kThickDarkFold = float3(0.26f, 0.17f, 1.0f), kThickDarkEdge = float3(0.16f, 0.0f, 0.16f);
+static const float3 kThickFoldWay = float3(0.48f, 0.64f, 0.60f);
+static const float kThickFoldTurn = 11.0f, kThickFoldLeast = 0.08f;
+inline float thick_fold(float3 rise) {
+    const float at = saturate(0.35f + kThickFoldTurn * dot(rise, kThickFoldWay));
+    return kThickFoldLeast + (1.0f - kThickFoldLeast) * at * at;
+}
 // Honey is no painted card: the deeper it is the darker and redder its amber (its blue goes first, then its green: Beer and
 // Lambert's law on the picture's colour), the picture's own gold where it runs thin at the rim, with a soft light on its humps.
 static const float3 kThickHoneyTakes = float3(0.04f, 0.18f, 1.5f);
@@ -174,7 +182,7 @@ inline float thick_crown(ThickPlace p) {
     const float upright = saturate(dot(p.smooth_, p.facet));
     return saturate(1.0f - (1.0f - upright * upright) * 4.0f) * (1.0f - p.rim);
 }
-static const float3 kThickDarkSheen = float3(0.220f, 0.170f, 0.310f);
+static const float3 kThickDarkSheen = float3(0.170f, 0.140f, 0.340f);
 inline float thick_sheen(float3 n, float3 view) {
     const float3 key = view + float3(0.0f, 1.2f, 0.0f);
     const float3 back = n * (2.0f * dot(n, view)) - view;
@@ -209,7 +217,8 @@ inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough
     p.colour = colour;
     p.rough = rough;
     if (thick_kind(word) == kThickDarkMatter) {
-        p.colour = lerp(kThickDarkBody, kThickDarkRidge, l.height * l.height) + kThickDarkSheen * l.sheen;
+        const float fold = saturate((l.height - 0.30f) * 5.0f), top = saturate((l.height - 0.50f) * 5.0f);
+        p.colour = lerp(kThickDarkBody + kThickDarkSheen * l.sheen, kThickDarkFold * l.flow, fold) + kThickDarkEdge * (fold - top);
         p.rough = 0.16f;
     }
     if (thick_kind(word) == kThickHoney) {
@@ -439,6 +448,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         const float3 rise = (p.over_u * r.slope.x + p.over_v * r.slope.y) * kind.relief + swell.rise;
         l.normal = thick_faced(normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_))), p.view, p.smooth_);
         if (named == kThickDarkMatter || named == kThickHoney) l.sheen = thick_sheen(l.normal, p.view);
+        if (named == kThickDarkMatter) l.flow = thick_fold(swell.rise);
         if (named == kThickHoney) {
             // Clouds stand in the body under the skin: the picture again, read where the look, bent into the honey, is half way
             // down. They slide under the skin as the eye moves, and the humps bend them.
