@@ -822,6 +822,18 @@ void a_colour_added_to_a_picture() {
     expect(fresh.base.x > 0.15f && std::fabs(fresh.base.y) < 0.01f && std::fabs(fresh.gain.y - 1.0f) < 0.01f,
            "a new star's number is red by its highlight: " + std::to_string(fresh.base.x));
     expect(rt_record_program(pbr::pack_surface(s), number.data(), number.size(), 255u, red.data()) != pbr::pack_surface(s), "the same with the map its own");
+    // A Launch Star: nothing but its reflection times the game's colour.
+    auto star = program_of(1u, 0u);
+    star[kRtProgramHeadWords + 1u] = 15u | 2u << 8u | 8u << 16u | 15u << 24u;
+    star[5] = halves(255, 255);
+    star[6] = halves(255, 255);
+    red[1] = halves(181, 82);
+    red[2] = halves(255, 255);
+    pbr::SurfaceNumbers gold;
+    gold.gain = {0.9f, 0.8f, 0.3f};
+    const pbr::SurfaceNumbers violet = pbr::unpack_surface(rt_record_program(pbr::pack_surface(gold), star.data(), star.size(), 0u, red.data()));
+    expect(std::fabs(violet.gain.x - 0.9f * 181.0f / 255.0f) < 0.02f && std::fabs(violet.gain.y - 0.8f * 82.0f / 255.0f) < 0.02f && std::fabs(violet.gain.z - 0.3f) < 0.02f,
+           "a Launch Star turns with its reflection: " + std::to_string(violet.gain.x) + " " + std::to_string(violet.gain.y));
 }
 
 // Bowser's Star Reactor's tube: its corners' colour and register 0 toward register 1 by a painted reflection, then their colour again by a second,

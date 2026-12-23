@@ -431,7 +431,8 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         return cooked_record;
     }
     // A colour the game gives to the painted highlight over a paint and to nothing else (a dome's star number, red while it is
-    // new) is laid over that paint at a highlight's own level, about a quarter: the record holds the paint alone.
+    // new) is laid over that paint at a highlight's own level, about a quarter: the record holds the paint alone. One that is
+    // the whole look (a Launch Star, gold to violet and back) is measured with it before and after.
     float seen_live = seen;
     if (seen == 0.0f && cooked.metalness <= 0.0f && cooked.transport == pbr::Transport::Opaque) {
         const auto alike = [&](float env_value, float texel) {
@@ -440,8 +441,13 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
                    !rt_program_evaluate(words, count, env, env_value, live, now, texel) ||
                    (std::fabs(now[0] - file[0]) < kAlike && std::fabs(now[1] - file[1]) < kAlike && std::fabs(now[2] - file[2]) < kAlike);
         };
-        if (std::max({was[0], was[1], was[2]}) >= kDark && alike(0.0f, 0.0f) && alike(0.0f, 0.5f) && alike(0.0f, 1.0f) && !alike(0.25f, 0.5f)) {
-            seen_live = 0.25f;
+        if (alike(0.0f, 0.0f) && alike(0.0f, 0.5f) && alike(0.0f, 1.0f) && !alike(0.5f, 0.5f)) {
+            if (std::max({was[0], was[1], was[2]}) >= kDark) {
+                seen_live = 0.25f;
+            } else {
+                seen = seen_live = 1.0f;
+                rt_program_evaluate(words, count, env, seen, nullptr, was);
+            }
             rt_program_evaluate(words, count, env, seen_live, live, is);
         }
     }
