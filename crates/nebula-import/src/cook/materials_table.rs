@@ -734,6 +734,9 @@ pub struct Overrides {
     /// The metal's own reflectance by the paint on its corners, for one whose only picture is its reflection
     /// (`f0=paint`): taken as its art it was traced black.
     pub f0_paint: bool,
+    /// The picture that pushes the painted reflection about is the surface's pattern (`art=warp`): Freezeflame's
+    /// slabs showed their tiles only by that push, and the reflection goes with the tracer.
+    pub art_warp: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// Its own picture is its relief, under a slow swell.
@@ -781,6 +784,7 @@ impl Overrides {
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
+                "art" if value == "warp" => out.art_warp = true,
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
                     out.thick = Some(Thick::parse(value).ok_or_else(|| {

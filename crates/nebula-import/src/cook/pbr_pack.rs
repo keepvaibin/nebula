@@ -1060,6 +1060,16 @@ fn own_by_paint(f0: [f32; 3]) -> ArtColour {
     ArtColour { gain: [0.0; 3], base: f0.map(|v| encoded(f64::from(v)) as f32), vertex_on_base: true, ..ArtColour::MAP }
 }
 
+/// `art=warp`: the map that warps the material's reflections, as the record's picture about the surface's own colour
+/// `flat`: its slot, and the art with its gain over the picture's mean. None where no picture warps.
+fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour) -> Option<(u32, ArtColour)> {
+    let &[coord, map, ..] = m.warp_orders.first()?;
+    let source = m.coords.get(usize::from(coord))?.source;
+    let (picture, wrap) = laid.picture(m, map)?;
+    let gain = [0, 1, 2].map(|k| flat.gain[k] / picture.mean[k].max(0.05) as f32);
+    Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, detail: 1.0, ..flat }))
+}
+
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
 fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
@@ -1128,13 +1138,17 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if row.set.f0_paint {
             s.art = own_by_paint(s.f0);
         }
+        let warped = if row.set.art_warp { warp_picture(laid, m, s.art) } else { None };
+        if let Some((_, art)) = warped {
+            s.art = art;
+        }
         if let Some(tint) = row.set.tint {
             s.art = s.art.tinted(tint);
         }
         if let Some(under) = row.set.under {
             s.art = s.art.over(under);
         }
-        s.texture[0] = if flat { NO_TEXTURE } else { colour.slot };
+        s.texture[0] = if flat { NO_TEXTURE } else { warped.map_or(colour.slot, |w| w.0) };
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
@@ -1942,6 +1956,25 @@ mod tests {
         let (white, orange) = (art.at([1.0; 3], [1.0; 3]), art.at([1.0; 3], [1.0, 0.36, 0.0]));
         assert!(white[0] > 0.9 && (white[1] - 0.66).abs() < 0.02 && (white[2] - 0.15).abs() < 0.02, "{white:?}");
         assert!(orange[0] > 0.9 && orange[1] < 0.2 && orange[2] < 0.01, "{orange:?}");
+    }
+
+    /// A surface drawn as a painted reflection that a picture pushes about holds no map: with `art=warp` its record
+    /// holds that picture, about the same colour.
+    #[test]
+    fn the_picture_that_warps_a_reflection_is_the_pattern() {
+        use super::super::census_invariants::tests::{asset, ball};
+        let what = asset("slab", [[90, 90, 90], [160, 160, 160]], |_| 1.0, "marble", "");
+        let (mut ir, pictures, mesh, posed) = ball(&what);
+        ir.materials[0].warp_orders = vec![[0, 0, 0, 0]];
+        let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+        let flat = ArtColour { gain: [0.5; 3], ..ArtColour::MAP };
+        let (slot, art) = warp_picture(&laid, &ir.materials[0], flat).expect("a picture warps");
+        assert_eq!(slot & NO_TEXTURE, 0, "the warp's map");
+        let mean = laid.picture(&ir.materials[0], 0).expect("its picture").0.mean;
+        assert!((0..3).all(|k| (f64::from(art.gain[k]) * mean[k] - 0.5).abs() < 1e-5), "{art:?} {mean:?}");
+        let mut none = ir.materials[0].clone();
+        none.warp_orders.clear();
+        assert!(warp_picture(&laid, &none, flat).is_none());
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains
