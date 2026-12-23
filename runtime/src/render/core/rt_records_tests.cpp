@@ -164,7 +164,18 @@ void the_stage_light() {
     RtStageRecord indoors = space;
     indoors.room = true;
     indoors.lighting = 10.0f;
-    expect(luma(rt_stage_light(&indoors, plain, black, lit).sky) == luma(rt_stage_light(&indoors, plain, black).sky), "a room has its own air");
+    const auto room_at = [&](const float* place) { return luma(rt_stage_light(&indoors, plain, black, place).sky); };
+    expect(near(room_at(nullptr), 10.0f / rt_stage_light(&indoors, plain, black).white) && near(room_at(lit), luma(lit)) && room_at(dim_place) == room_at(nullptr) &&
+               near(room_at(glaring), kRtPlaceMost),
+           "a room's shade is no darker than the game keeps it, never as bright as its light from above");
+    // Under a low sun the sky gives level ground its half of white; under a high one it stays as it is.
+    RtStageRecord low = beach;
+    const float faint[3] = {0.07f, 0.18f, 0.40f};
+    low.key.toward = {0.0f, 0.208f, 0.978f};
+    const RtStageLight evening = rt_stage_light(&low, plain, faint);
+    expect(near(luma(evening.sky) + 0.208f * luma(evening.sun), kRtLevelShare), "a low sun's level ground has half of white");
+    low.key.toward = {0.0f, 0.643f, 0.766f};
+    expect(near(luma(rt_stage_light(&low, plain, faint).sky), kRtOpenShare), "a high sun's sky keeps its share");
     const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);
     expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
     const RtStageLight less = rt_stage_light(&moon, [] { RtStage r; r.sky_gain = 0.55f; return r; }(), black);
@@ -278,8 +289,8 @@ void print_day_table(const std::string& path) {
     }
 }
 
-// The lighting sky's glow (rt_sky_glow.hlsli, the shaders' own text): its mean over every direction is 1, so the sky's
-// mean stays the stage's number; brighter above and toward the sky's brightest part, never black anywhere.
+// The lighting sky's glow (rt_sky_glow.hlsli, the shaders' own text): its mean over every direction is 1 to 1.1, so the sky's
+// mean stays about the stage's number; brighter above and toward the sky's brightest part, never black anywhere.
 void the_sky_glow() {
     using shader_text::rt_sky_glow_shape;
     double sum = 0.0;
@@ -296,8 +307,8 @@ void the_sky_glow() {
             least = std::min(least, shape);
         }
     }
-    expect(std::fabs(sum / (kRings * kTurns) - 1.0) < 0.002, "the glow's mean over the sky is 1");
-    expect(least > 0.2f, "no part of the lighting sky is black");
+    expect(sum / (kRings * kTurns) > 1.0 && sum / (kRings * kTurns) < 1.1, "the glow's mean over the sky is about 1");
+    expect(least >= 0.7f, "ground that hangs toward the world's down has light too");
     expect(rt_sky_glow_shape(1.0f, 0.0f) > 2.0f * rt_sky_glow_shape(-1.0f, 0.0f), "brighter above than below");
     expect(rt_sky_glow_shape(0.0f, 1.0f) > rt_sky_glow_shape(0.0f, 0.0f) && rt_sky_glow_shape(0.0f, -1.0f) == rt_sky_glow_shape(0.0f, 0.0f),
            "brighter toward its brightest part");

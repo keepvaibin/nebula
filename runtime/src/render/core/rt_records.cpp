@@ -235,11 +235,19 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
     if (!lit && !(least > 0.0f)) {
         least = kRtRoomShare;
     }
-    if (record != nullptr && lit && !record->room) {
+    if (record != nullptr && lit) {
         const float laid = place != nullptr ? kLuma[0] * place[0] + kLuma[1] * place[1] + kLuma[2] * place[2] : 0.0f;
-        const float dark = std::clamp(1.0f - gives / kRtOpenShare, 0.0f, 1.0f);  // a sky that lights by itself: as it is drawn
-        const float here = std::isfinite(laid) ? std::clamp(laid, kRtOpenShare, kRtPlaceMost) : kRtOpenShare;
-        least = std::max(least, kRtOpenShare + (here - kRtOpenShare) * dark);
+        const float here = std::clamp(std::isfinite(laid) ? laid : 0.0f, 0.0f, kRtPlaceMost);
+        if (record->room) {
+            least = std::max(least, here);  // what the light from above does not reach is as light as the game keeps it
+        } else {
+            const float dark = std::clamp(1.0f - gives / kRtOpenShare, 0.0f, 1.0f);  // a sky that lights by itself: as it is drawn
+            least = std::max(least, kRtOpenShare + (std::max(here, kRtOpenShare) - kRtOpenShare) * dark);
+            if (record->key.kind == pbr::CelestialKind::Sun || record->key.kind == pbr::CelestialKind::AuthoredSkySun) {
+                const float ground = (1.0f - kRtSkyShare) * level * std::max(record->key.toward.y, 0.0f);
+                least = std::max(least, std::min(kRtLevelShare - ground, kRtPlaceMost));
+            }
+        }
     }
     least = std::max(least, kStarlight);
     float hue[3] = {1.0f, 1.0f, 1.0f};
