@@ -2014,13 +2014,12 @@ bool water_from_under_is_hidden_behind_the_drawn() {
 // Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
-    bool ok = expect(holds(text, "static const float kThinWaterWay = 1600.0f;") &&
-                         holds(text, "leaned * water_through(medium, way) * thin + own") &&
-                         holds(text, "seen *= thin_water_tint(m, sheet);"),
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 150.0f;") &&
+                         holds(text, "seen * water_through(medium, way) * thin + own") &&
+                         holds(text, "seen *= thin_water_tint(m, sheet, kThinFallWay);"),
                      "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
-    // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than
-    // a quarter; green keeps over 9/10.
-    const double red = std::exp(-800.0 * 0.340 / 0.0565 / 28000.0), green = std::exp(-800.0 / 28000.0);
+    // Of red a quarter goes over a fall's way, a fifteenth at a shore; green keeps over 9/10.
+    const double red = std::exp(-600.0 * 0.154 / 0.0565 / 6000.0), green = std::exp(-600.0 / 6000.0);
     ok &= expect(red > 0.75 && red < 0.9 && green > 0.9, "a slight cyan, no more");
     return ok;
 }
