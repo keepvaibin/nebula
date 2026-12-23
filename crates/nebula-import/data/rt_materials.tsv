@@ -691,7 +691,8 @@ icesliproad	CrackMat_v	painted				0					an ice road's crack lines, an added over
 icecannonplanet	CrackMat_v	painted				0					an ice planet's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
 icemountainseesawslipa	CIceCrack01_v	painted				0					an ice seesaw's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
 icelavaislandicemovablestepa	Ice02_v	painted				0					an ice step's added layer, an added overlay, not a glass body (the transmit pass bent rays through it)
-coinblock	Question_Mat_v	gloss									the ? block: painted metal, lit like any other block
+coinblock	FireBarCore_Mat_v	gloss	0.15	0						0.5 0.5 0.5	the ? block's body (named for the fire bars' pivot): Tier C, as itemblock's		art
+coinblock	Question_Mat_v	gloss	0.15	0						0.5 0.5 0.5	the ? block's marks: Tier C, as its body		art
 cubebubbleexrotatewalll	PowerStarKeeperA_0406:metalami_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: a steel wire grating (kanaami), roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.24).		art
 cubebubbleexstartstep	PowerStarKeeperA_0406:metalami_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: a steel wire grating (kanaami), roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.24).		art
 powerstarkeepera	metalami_v	metal	0.14	1							a wire grating (kanaami), named metal, was lit diffuse: iron wire in its own grey, 0.30 so a lamp near it (an electric rail) shows on it Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.14, was 0.30. Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.28).		art

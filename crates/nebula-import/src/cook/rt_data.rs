@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn the_question_blocks_show_their_yellow_in_shade() {
         let table = include_str!("../../data/rt_glow.tsv");
-        for name in ["itemblock", "coinblock/question_mat_v"] {
+        for name in ["itemblock", "coinblock"] {
             let row: Vec<&str> = table.lines().find(|l| l.split('\t').next() == Some(name)).map_or(Vec::new(), |l| l.split('\t').collect());
             assert!(row.get(1) == Some(&"own") && row.get(2).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v >= 20.0), "{name}: {row:?}");
         }
@@ -690,6 +690,15 @@ mod tests {
             let paint: Vec<f32> = paint.split(',').filter_map(|v| v.parse().ok()).collect();
             assert!(paint.len() == 3 && paint[1] > 4.0 * paint[0] && paint[2] > 4.0 * paint[0] && paint[1] >= 0.5, "{planet}: {line}");
         }
+    }
+
+    /// The ? block's body is named for the fire bars' pivot but is the block: as bare gold it had no colour of its own, and
+    /// under Buoy Base's blue sky one face read teal, the other olive.
+    #[test]
+    fn the_question_blocks_body_is_yellow_paint() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("coinblock/FireBarCore_Mat_v")).unwrap_or("");
+        assert_eq!(line.split('\t').nth(2), Some("painted-metal"), "{line}");
     }
 
     #[test]

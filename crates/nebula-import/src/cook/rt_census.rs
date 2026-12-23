@@ -872,7 +872,9 @@ pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
 /// their rt_glow row a light) so they gleam in space and in shade: Launch Stars, Sling Stars, ? blocks. The coins and
 /// the stars are gold metal (GOLD_COLLECTIBLES, TIER_C_PROGRAM).
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 5] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
+    ("coinblock", "FireBarCore_Mat_v"),
+    ("coinblock", "Question_Mat_v"),
     ("superspindriver", "lambert2_v*"),
     ("superspindriver", "SpinDriverMat"),
     ("spindriver", "SpinDriverMat"),
