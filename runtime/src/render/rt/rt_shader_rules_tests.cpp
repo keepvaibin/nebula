@@ -2342,6 +2342,23 @@ bool a_beings_glow_lights_none_of_it() {
     return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
 }
 
+// The sky's mean is a number of the stage: counted about its one axis, in the world, so the same directions of the sky are asked every frame. Planted:
+// about the player's up, as it was; about the axis taken for one of the eye's space, by which the directions turn with the camera.
+bool the_skys_mean_is_the_stages() {
+    const std::string text = shader("rt_shade.hlsli");
+    const std::string as_it_is = "rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u))";
+    const auto planted = [&](const char* fault) {
+        const std::size_t at = text.find(as_it_is);
+        return at == std::string::npos ? text : text.substr(0u, at) + fault + text.substr(at + as_it_is.size());
+    };
+    const auto still = [&](const std::string& of) {
+        const std::string count = body(of, "void rt_count_dome_directions(uint2 id) {");
+        return holds(count, as_it_is.c_str()) && !holds(count, "g_up");
+    };
+    return expect(still(text) && !still(planted("rt_cosine(normalize(g_up.xyz), u)")) && !still(planted("rt_cosine(normalize(g_sky_axis.xyz), u)")),
+                  "rt_shade.hlsli: the sky's mean is counted about the stage's one axis, in the world");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -2421,6 +2438,7 @@ int main(int argc, char** argv) {
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
+    ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";

@@ -83,6 +83,8 @@ cbuffer FrameConstants : register(b0) {
     float4 g_sky_body;      // rgb: the light of the stage's second body where it lies (rt_sky.hlsli), black: none
     float4 g_sky_body_way;  // xyz: the way to it, in the eye's space; w the cosine of its radius
     float4 g_room;          // rgb: the light a closed room's own air carries (rt_room.hlsli rt_room_light), light units; black: none
+    float4 g_sky_axis;      // xyz: the way the sky's mean is counted about (rt_count_dome_directions), in the world, one for a whole
+                            // stage (rt_walk.h RtSkyAxis); 0: none known yet
 };
 
 // The stage's white, cd/m2 (rt_records.h RtStageLight::white): a luminance L is L / rt_white() in the scene's units.

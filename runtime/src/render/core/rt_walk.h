@@ -676,6 +676,7 @@ struct RtFrameConstants {
     float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
     float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
     float room[4];  // g_room: the light a closed room's own air carries
+    float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -691,7 +692,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 43u * 16u);
+static_assert(sizeof(RtFrameConstants) == 44u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -1214,6 +1215,7 @@ struct RtFrameInput {
     float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
     float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
     float room[4]{};  // a closed room's own light (rt_room.hlsli rt_room_light), light units
+    float sky_axis[4]{};  // RtSkyAxis::way
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
@@ -1322,6 +1324,18 @@ inline constexpr float kRtIntervalLongest = 0.50f;
 // world_steps): it goes on evenly at any frame rate, stands while the world is held, and starts again with a stage.
 // Wrapped at an hour, a whole count of the falls' periods, where a float still holds a step.
 [[nodiscard]] float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t) noexcept;
+
+// The way the sky's mean is counted about (g_sky_axis; rt_shade.hlsli rt_count_dome_directions), in the world: one for a stage, the
+// ground's up where the stage began, taken once its world has moved kRtSkyAxisSteps steps (its first lists may still name the last
+// stage's; steps, not frames, so it is the same at every frame rate). Until then it is the up as named. What a sky gives is the sky's:
+// about the player's up as it stood, all light of the sky changed as he ran round a planet, by a fifth on Ghostly.
+struct RtSkyAxis {
+    float way[3]{};  // unit; 0: none named yet
+    std::uint32_t stage = 0xFFFFFFFFu, steps = 0u, gone = 0u;
+    bool held = false;
+};
+inline constexpr std::uint32_t kRtSkyAxisSteps = 30u;
+void rt_sky_axis_step(RtSkyAxis& axis, std::uint32_t stage, std::uint32_t world_steps, const float (&up)[3]) noexcept;
 
 // The camera's move between two frames' views (each the eye from the world): this frame's eye space from the frame
 // before's (eye_from_before, a point the frame before saw carried into this frame) and its inverse, the frame before's
@@ -1767,6 +1781,7 @@ public:
     // The dome's running mean as the bounce rays counted it (rt_shade.hlsli rt_count_dome), and the radiance cache's
     // anchor (a point near the camera on a coarse grid, moved only when the camera goes far).
     float dome_mean = 0.0f, dome_colour[3]{};
+    core::RtSkyAxis sky_axis{};                    // the way it is counted about
     std::uint32_t dome_stage = 0xFFFFFFFFu;        // the stage the dome's mean is of
     // The map parts (draw slot << 32 | mesh) whose rows this stage has seen: a hash of each one's rows as last seen, and
     // those whose rows have changed since the stage began (a turning planet, a lift, a door): dynamic for the radiance

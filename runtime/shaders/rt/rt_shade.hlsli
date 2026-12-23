@@ -1069,19 +1069,20 @@ void rt_count_dome(float3 dome) {
     rt_count_sum(50u, c.b);
 }
 
-// The dome's mean as a property of the stage's sky: kDomeDirections fixed directions, cosine-weighted
-// about the player's up, traced from the eye against the sky alone; the indirect pass and the reference each count
-// the same set (threads 0 to 63 by 0 to 63), so both divide by the same number and open ground at the player reads 1.
-// A direction that meets no dome is not counted.
+// The dome's mean as a property of the stage's sky: kDomeDirections fixed directions of the world, cosine-weighted about the stage's
+// one axis (g_sky_axis: the ground's up where the stage began), traced from the eye against the sky alone; the indirect pass and the
+// reference each count the same set (threads 0 to 63 by 0 to 63), so both light by the same number. A direction that meets no dome is
+// not counted. Never about the player's up: it turns as he runs round a small planet, and by this mean the whole stage's sky gives its
+// light (rt_records.h rt_stage_light); every body changed its brightness with his way, and its histories brought that late.
 static const uint kDomeDirections = 4096u;
 static const float kSunOverMean = 4.0f, kSunWeightMost = 64.0f, kSunUnit = 256.0f;  // the dome's brightest part
 void rt_count_dome_directions(uint2 id) {
-    if (any(id >= uint2(64u, 64u)) || !(dot(g_up.xyz, g_up.xyz) > 0.25f)) {
+    if (any(id >= uint2(64u, 64u)) || !(dot(g_sky_axis.xyz, g_sky_axis.xyz) > 0.25f)) {
         return;
     }
     const uint k = id.y * 64u + id.x;
     const float2 u = float2((float(k) + 0.5f) / float(kDomeDirections), frac(float(k) * 0.6180339887f));
-    const float3 dir = rt_cosine(normalize(g_up.xyz), u);
+    const float3 dir = rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u));
     uint item, triangle_;
     float2 where_;
     float far_;
