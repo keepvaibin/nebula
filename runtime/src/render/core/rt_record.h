@@ -41,7 +41,7 @@ constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none),
 // Their low bits (the high bits a lamp's spot: rt_measure.rs spot_bits) and the spot's step in degrees (RTMT_SPOT_STEP).
 constexpr std::uint8_t kRtmtEnvCoordBits = 15u, kRtmtEnvSpaceBits = 7u;
 constexpr float kRtmtSpotStep = 3.0f;
-constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1; 0 no first coordinate of the mesh)
+constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (bits 0-3, from 1; 0 no first coordinate of the mesh), place_coord (bits 4-7)
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
@@ -124,6 +124,9 @@ struct RtLook {
     // The coordinate its colour map is read through where it is the mesh's first (byte 118, from 1), moved by the rows
     // the draw has for it (a scrolling fall's, an animation's); 0 where it is another.
     std::uint8_t base_coord = 0u;
+    // The coordinate that lays a map by the place in the world (byte 118's high bits, from 1; 0 none): a light's, where the material's
+    // surface record has one (rt_map_places.h rt_record_lit_by_place).
+    std::uint8_t place_coord = 0u;
     // Its colour map's warp (byte 119, rt_measure.rs warp: a fall's streaks moved by its warp map): the coordinate its
     // warp map is read through, from 1 (0 none), and the warp's matrix, 1 to 3. The warp's block follows its program's
     // stages (registries.cpp rt_looks_of checks it is there).
@@ -281,7 +284,8 @@ inline void rt_look_of_record(const std::uint8_t* record, RtLook& look) noexcept
     look.env_space = environment ? static_cast<std::uint8_t>(record[kRtmtEnvCoordAt + 1u] & kRtmtEnvSpaceBits) : std::uint8_t{0u};
     look.spot_outer = static_cast<float>(record[kRtmtEnvCoordAt + 1u] >> 3u) * kRtmtSpotStep;
     look.spot_inner = look.spot_outer * static_cast<float>(record[kRtmtEnvCoordAt] >> 4u) / 15.0f;
-    look.base_coord = record[kRtmtBaseCoordAt];
+    look.base_coord = static_cast<std::uint8_t>(record[kRtmtBaseCoordAt] & 15u);
+    look.place_coord = static_cast<std::uint8_t>(record[kRtmtBaseCoordAt] >> 4u);
     look.warp_coord = static_cast<std::uint8_t>(record[kRtmtWarpAt] & 15u);
     look.warp_matrix = static_cast<std::uint8_t>(record[kRtmtWarpAt] >> 4u & 3u);
     look.index |= environment && (record[kRtmtWarpAt] & kRtmtEnvAdded) != 0u ? kRtLookEnvAdded : 0u;

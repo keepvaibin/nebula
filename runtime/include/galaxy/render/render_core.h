@@ -447,8 +447,8 @@ private:
     void rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
     bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
                          std::vector<std::uint32_t>& out) const;
-    bool rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t map, std::uint32_t wrap,
-                        const core::RtLook& look, std::vector<std::uint32_t>& out);
+    bool rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t base, std::uint32_t map,
+                        std::uint32_t wrap, const core::RtLook& look, bool lit_by_place, std::vector<std::uint32_t>& out);
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);

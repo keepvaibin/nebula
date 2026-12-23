@@ -448,7 +448,7 @@ bool no_structure_is_named_before_it_is_built() {
     run.geometry.want(1u, mesh(1000u));
     log.refuse_scratch = true;
     run.step();
-    bool ok = expect(run.geometry.name(1u) == 0u && log.builds == 0u && log.structures == 0u && run.geometry.stats().waiting == 1u,
+    bool ok = expect(run.geometry.name(1u) == 0u && log.builds == 0u && log.structures == 0u && run.geometry.stats().refused_waiting == 1u,
                      "with no scratch nothing is made, and the mesh waits");
     log.refuse_scratch = false;
     run.step();
@@ -606,6 +606,98 @@ bool a_ceiling_releases_the_least_recently_named() {
     run.geometry.want(1u, mesh(1000u, 0x10000u));
     run.step();
     ok &= expect(log.builds == builds + 1u && run.geometry.name(1u) != 0u, "a released mesh is built again when wanted");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// A structure released past the ceiling is asked for by nobody but the draw that meets it gone (a mesh is wanted once, when it
+// arrives): the draw has it built again, in the next frame. Freezeflame on a Mac: 311 of 604 things in no reflection, shadow or
+// bounced light for the rest of the stage.
+bool a_draw_brings_a_released_structure_back() {
+    Run run;
+    fake::Log& log = fake::log();
+    log.memory_budget = fake::structure_bytes(1000u) * Geometry::kBudgetShare;  // a ceiling of one mesh's structure
+    for (std::uint64_t key = 1u; key <= 5u; ++key) {
+        run.geometry.want(key, mesh(1000u, key * 0x10000u));
+    }
+    for (unsigned i = 0; i < 12u; ++i) {
+        run.step();
+        (void)run.geometry.name(5u);
+    }
+    bool ok = expect(run.geometry.stats().released >= 3u && run.geometry.name(1u) == 0u && run.geometry.stats().waiting == 0u,
+                     "a mesh nothing drew was released, and waits for nothing");
+    const std::uint32_t builds = log.builds;
+    run.step();
+    ok &= expect(log.builds == builds, "undrawn, it stays gone");
+    run.geometry.drawn_at(1u, 0.0f);
+    run.geometry.drawn_at(1u, 0.0f);  // two draws of it in one frame
+    run.step();
+    ok &= expect(log.builds == builds + 1u && run.geometry.name(1u) != 0u && run.geometry.stats().wanted_again == 1u,
+                 "drawn, it is built again in the next frame, once");
+    run.geometry.forget(2u);
+    run.geometry.drawn_at(2u, 0.0f);
+    run.step();
+    ok &= expect(run.geometry.name(2u) == 0u && log.builds == builds + 1u, "a mesh that is gone is not brought back by a late draw");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// The ceiling counts what can go: a stage's moving meshes (its water's rings), however large, send no standing mesh away.
+bool moving_meshes_send_no_standing_one_away() {
+    Run run;
+    fake::Log& log = fake::log();
+    log.memory_budget = fake::structure_bytes(1000u) * 3u * Geometry::kBudgetShare;  // a ceiling of three meshes' structures
+    run.geometry.want(1u, mesh(1000u, 0x10000u));
+    run.geometry.want(2u, mesh(1000u, 0x20000u));
+    for (unsigned i = 0; i < 12u; ++i) {
+        for (std::uint64_t key = 101u; key <= 104u; ++key) {
+            run.geometry.move_refitted(key, mesh(4000u, key * 0x10000u));
+        }
+        run.step();
+    }
+    bool ok = expect(run.geometry.stats().structure_bytes > 4u * run.geometry.stats().ceiling, "the moving meshes alone are past the ceiling");
+    ok &= expect(run.geometry.stats().released == 0u && run.geometry.name(1u) != 0u && run.geometry.name(2u) != 0u,
+                 "and the standing ones, under it, stay though nothing named them");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// A build the device refuses holds up no other: those behind it are built in the same frame, it is tried again after 1, 2, 4
+// frames and so on, and it is built once the device gives it.
+bool a_refused_build_holds_up_no_other() {
+    Run run;
+    fake::Log& log = fake::log();
+    log.refuse_triangles = 3000u;
+    run.geometry.want(1u, mesh(3000u, 0x10000u));
+    run.geometry.want(2u, mesh(1000u, 0x20000u));
+    run.geometry.want(3u, mesh(1000u, 0x30000u));
+    run.step();
+    bool ok = expect(run.geometry.name(1u) == 0u && run.geometry.name(2u) != 0u && run.geometry.name(3u) != 0u,
+                     "the meshes behind a refused one are built in the same frame");
+    ok &= expect(run.geometry.stats().waiting == 0u && run.geometry.stats().refused_waiting == 1u, "it alone still waits, told apart");
+    for (unsigned i = 1u; i < 32u; ++i) {
+        run.step();
+    }
+    ok &= expect(log.refused_structures == 6u && run.geometry.stats().refused == 6u, "in 32 frames it is tried six times: in the 1st, 2nd, 4th, 8th, 16th, 32nd");
+    log.refuse_triangles = 0u;
+    for (unsigned i = 0; i < 32u; ++i) {
+        run.step();
+    }
+    ok &= expect(run.geometry.name(1u) != 0u && run.geometry.stats().refused_waiting == 0u && run.geometry.stats().waiting == 0u && log.structures == 3u,
+                 "and it is built once the device gives it");
+    // A device that gives no page at all: a few are met in a frame, not every waiting mesh.
+    log.refuse_pages = true;
+    const std::uint32_t before = log.refused_structures;
+    for (std::uint64_t key = 10u; key < 30u; ++key) {
+        run.geometry.want(key, mesh(200000u, key * 0x10000u));
+    }
+    run.step();
+    ok &= expect(log.refused_structures == before + Geometry::kMostRefusals, "a full device is asked a few times a frame");
+    log.refuse_pages = false;
+    for (unsigned i = 0; i < 8u; ++i) {
+        run.step();
+    }
+    ok &= expect(run.geometry.stats().structures == 23u && run.geometry.stats().refused_waiting == 0u, "and all are built when it has room again");
     ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
     return ok;
 }
@@ -1612,6 +1704,9 @@ int main() {
     const fake::ScopedRtOn on;
     bool ok = ranges_fit_and_merge();
     ok &= a_ceiling_releases_the_least_recently_named();
+    ok &= a_draw_brings_a_released_structure_back();
+    ok &= moving_meshes_send_no_standing_one_away();
+    ok &= a_refused_build_holds_up_no_other();
     ok &= the_ceiling_is_a_share_of_the_budget();
     ok &= a_mesh_is_built_compacted_and_released();
     ok &= a_queued_mesh_is_built_from_its_last_form();

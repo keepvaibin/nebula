@@ -84,14 +84,6 @@ inline bool rt_item_unplaced(std::uint32_t not_placed, bool band, bool bubbles) 
     return not_placed != 0u && !band && !bubbles;
 }
 
-// Whether this frame traces an effect's bubbles. A sphere behind a water surface is not seen through it (the water's
-// refracted ray meets the solid scene alone), so a bubble under a sea looked at from above would be gone: there they stay
-// the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres; a soap bubble
-// (rt_effects.tsv shape film) is never under the sea, and the game marks the bubbles clear of the water
-// (NEBULA_PARTICLE_IN_AIR): `in_air`, a sphere everywhere.
-inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn, bool in_air = false) noexcept {
-    return in_air || camera_in_water || !water_drawn;
-}
 // Whether a run of particle shapes is of bubbles clear of the water (its first row's word; a run is all one or the other).
 inline bool rt_run_in_air(const float* first_row) noexcept {
     NebulaParticleShape shape;

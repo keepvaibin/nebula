@@ -96,8 +96,70 @@ float rt_box(float v, float mean, float fast, float room) {
     return clamp(v, min(mean, fast) - room, max(mean, fast) + room);
 }
 
-// `now` the pixel's light this frame; `about` the mean light of the 3 x 3 of its surface; `mean`, `spread` theirs, perceived;
-// `most` the frames the slow average may hold here, at this `rate`. `changed`: how sure the light is another, 0 to 1.
+// How far a light strays, by its spread about the pixel (luma and both chromas) and its luma's from frame to frame, both together. The chromas
+// count: a reservoir picks by the luma, so its light may stand still in that and be another sample's colour in each pixel.
+float rt_stray(float3 room, float spread) {
+    return sqrt(room.x * room.x + 0.25f * (room.y * room.y + room.z * room.z) + spread * spread);  // as rt_apart weighs them
+}
+// The most of a change from frame to frame that may count as noise: kRtGrainStrays times the pixels' own grain, and a little of the light (perceived).
+// A light that changes where no pixel differs from its neighbours has changed: a flame's, a lamp's going by. Taken for noise it made its own room,
+// and the averages went on showing the light of ten frames before.
+static const float kRtGrainStrays = 2.0f, kRtGrainLight = 0.004f, kRtGrainDark = 2e-4f;
+float rt_noise_most(float3 grain, float light) {
+    return kRtGrainStrays * rt_stray(grain, 0.0f) + kRtGrainLight * light + kRtGrainDark;
+}
+// How many frames the noise asks for: so many that what is left of it is kRtGrainLight of the light, for noise falls as their root. A light without
+// any is shown as it comes: thirty frames of it are no smoother, only later.
+static const float kRtAskedLeast = 1.5f, kRtAskedDark = 3e-4f;
+float rt_frames_asked(float3 grain, float spread, float light, float rate) {
+    const float strays = rt_stray(grain, spread) / (kRtGrainLight * light + kRtAskedDark);
+    return max(strays * strays, kRtAskedLeast) * rate;
+}
+
+// How much the light of a surface has changed, a share a channel (1: not), from `n` of its pixels far about: the sums of their light `now` and of an
+// average made `before`, and of the squares of the two's differences. Nine pixels of a few rays each cannot tell a light that rises by 2 % a frame
+// from their own noise; sixteen over a wide disc can. Only a mean that stands `sure` times over its own error counts, whole from twice that, and only from
+// kRtWideLeast of the light on. That error is what the sixteen scatter by, and no less than `own`, the pixel's own light's known one, gives sixteen of its
+// kind: where few rays bring much light the sixteen may all have missed it, and would agree that it has gone.
+static const float kRtWideLeast = 0.01f, kRtWideDark = 1e-4f, kRtWideFewest = 5.5f;
+static const float kRtWideSureNow = 5.0f, kRtWideSureKept = 3.0f;  // this frame's light against the fast average; the fast against the slow
+float rt_wide_sure(float mean, float square, float n, float light, float own, float sure) {
+    const float off = max(sqrt(max(square / n - mean * mean, 0.0f) / (n - 1.0f)), own / sqrt(n)) + 1e-6f;
+    return saturate((abs(mean) / off - sure) / sure) * saturate(abs(mean) / (kRtWideLeast * light + kRtWideDark) - 1.0f);
+}
+float3 rt_wide_change(float3 now, float3 before, float3 square, float n, float own, float sure) {
+    if (n < kRtWideFewest) {
+        return float3(1.0f, 1.0f, 1.0f);
+    }
+    const float light = rt_ycocg_luma(before) / n, dark = n * kRtWideDark;
+    const float is = max(rt_wide_sure((now.x - before.x) / n, square.x, n, light, own, sure),
+                         max(rt_wide_sure((now.y - before.y) / n, square.y, n, light, own, sure), rt_wide_sure((now.z - before.z) / n, square.z, n, light, own, sure)));
+    return float3(lerp(1.0f, clamp((now.x + dark) / (before.x + dark), 0.1f, 10.0f), is), lerp(1.0f, clamp((now.y + dark) / (before.y + dark), 0.1f, 10.0f), is),
+                  lerp(1.0f, clamp((now.z + dark) / (before.z + dark), 0.1f, 10.0f), is));
+}
+// A memory after both: `lately` how much the light has changed since its fast average was made, `kept` how much that has moved from the slow one. Each only
+// where it brings the memory nearer to what the pixel itself has: its own nine pixels' mean this frame (`about`), its own fast average. So a lamp's edge that
+// has swept over most of the disc, and not over the pixel, changes nothing there.
+RtMemory rt_widely_followed(RtMemory m, float3 lately, float3 kept, float3 about) {
+    const float3 fast = m.fast * lately, own = rt_perceive(about);
+    const bool sooner = rt_apart(rt_perceive(fast), own) <= rt_apart(rt_perceive(m.fast), own) + kRtGrainDark;
+    if (sooner) {
+        m.fast = fast;
+        m.slow = m.slow * lately;
+    }
+    const float3 slow = m.slow * kept, there = rt_perceive(m.fast);
+    if (rt_apart(rt_perceive(slow), there) <= rt_apart(rt_perceive(m.slow), there) + kRtGrainDark) {
+        m.slow = slow;
+    }
+    return m;
+}
+// How far a light strays from frame to frame, from its perceived spread (rt_perceive: log2(1 + light)).
+float rt_unperceived(float spread, float light) {
+    return spread * 0.6931472f * (1.0f + light);
+}
+
+// `now` the pixel's light this frame; `about` the mean light of the 3 x 3 of its surface; `mean` theirs, perceived, and `spread` their grain, the slope
+// through them taken out (rt_grain); `most` the frames the slow average may hold here, at this `rate`. `changed`: how sure the light is another, 0 to 1.
 RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3 spread, float most, float rate, RT_OUT(float) changed) {
     RtMemory m = was;
     const float3 there = rt_perceive(about), before = rt_perceive(was.fast);
@@ -135,10 +197,12 @@ RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3
         }
     }
     kept = lerp(kept, m.fast, changed);
-    m.frames = min(lerp(was.frames, min(was.frames, kRtFreshFrames), changed) + 1.0f, most);
-    m.slow = lerp(kept, fresh, 1.0f / max(max(m.frames, min(was.stands * (1.0f - changed) + 1.0f, most)), 1.0f));
+    // The age counts on to kRtYoungFrames where less is asked: a pixel of a steady light is not a new one (rt_denoise_history_fix.hlsl).
+    const float asked = rt_frames_asked(spread, was.spread, mean.x, rate);
+    m.frames = min(lerp(was.frames, min(was.frames, kRtFreshFrames), changed) + 1.0f, min(max(asked, kRtYoungFrames), most));
+    m.slow = lerp(kept, fresh, 1.0f / max(max(min(m.frames, asked), min(was.stands * (1.0f - changed) + 1.0f, most)), 1.0f));
     m.stands = 0.0f;
-    const float strays = min(abs(there.x - before.x), 3.0f * error + 0.004f);
+    const float strays = min(abs(there.x - before.x), min(3.0f * error + 0.004f, rt_noise_most(spread, mean.x)));
     const float next = sqrt(max(lerp(was.spread * was.spread, strays * strays, 1.0f / min(was.frames + 1.0f, rt_lasts(kRtSpreadFrames, rate))), 0.0f));
     m.spread = lerp(next, spread.x / 3.0f, changed);
     return m;
@@ -227,11 +291,6 @@ float rt_specular_facing(float facing, float rough) {
 static const float kRtHeldDiffuse = 8.0f, kRtHeldSpecular = 4.0f;
 float rt_noise_left(float spread, float frames, float held, float rate) {
     return spread / sqrt(max(min(2.0f * frames - 1.0f, 2.0f * rt_lasts(kRtSlowFrames, rate)) / rt_lasts(held, rate), 1.0f));
-}
-// How far a light strays, by its spread about the pixel (luma and both chromas) and its luma's from frame to frame, both together. The chromas
-// count: a reservoir picks by the luma, so its light may stand still in that and be another sample's colour in each pixel.
-float rt_stray(float3 room, float spread) {
-    return sqrt(room.x * room.x + 0.25f * (room.y * room.y + room.z * room.z) + spread * spread);  // as rt_apart weighs them
 }
 // The spread of nine pixels about a smooth slope through them, from their variance about their mean and the slope (`across`, `down`: a
 // pixel's step): what of it is grain. A highlight's flank, a penumbra, taken for noise, was blurred by a turning disc, which laid its own
