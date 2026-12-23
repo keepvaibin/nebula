@@ -651,9 +651,15 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
         let least = if row.substance == DARK_METAL.0 { DARK_METAL.1 } else { METAL_LEAST };
         if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < least {
             c[6].fail(&what, format!("{what}: {} is a metal with no reflectance of its own", row.substance));
-        } else if surface.f0_from_art && luma(colour) < METAL_LEAST {
+        } else if surface.f0_from_art && !(row.set.f0_paint && f.finished.is_none()) && luma(colour) < METAL_LEAST {
+            // f0=paint is the corners' paint, which the disc's art does not show: the finished file is judged for it.
             // A metal that takes its colour from the paint reflects what the paint keeps, and no less is asked of it.
-            c[6].fail(&what, format!("{what}: {} takes its reflectance from its paint, {:.3}", row.substance, luma(colour)));
+            let said = format!("{what}: {} takes its reflectance from its paint, {:.3}", row.substance, luma(colour));
+            if excused(7) {
+                c[6].review.push(format!("{said}: {}", row.reason));
+            } else {
+                c[6].fail(&what, said);
+            }
         }
     } else {
         let f0 = ((surface.ior - 1.0) / (surface.ior + 1.0)).powi(2);
@@ -787,7 +793,12 @@ fn same_light(family: Family, kind: ParticleKind) -> bool {
 fn particles(corpus: &Corpus, tables: &Tables, v: &mut Verdict) {
     // What each model's own surfaces give.
     let mut gives: BTreeMap<&str, BTreeSet<Family>> = BTreeMap::new();
+    // And which draw a Star Bit: a clear gem, which lights nothing of its own and takes no lamp (12-22).
+    let mut gems: BTreeSet<&str> = BTreeSet::new();
     for f in &corpus.surfaces {
+        if tables.of(f).is_some_and(|r| r.0.substance == "gem") {
+            gems.insert(&f.model);
+        }
         if let Some((_, s)) = tables.of(f).filter(|r| shines(r.1)) {
             gives.entry(&f.model).or_default().insert(s.family);
         }
@@ -816,7 +827,7 @@ fn particles(corpus: &Corpus, tables: &Tables, v: &mut Verdict) {
         let named: BTreeSet<&str> = p.owners.iter().map(String::as_str).collect();
         if let Some(m) = twice.difference(&named).next() {
             v.fail(e, format!("{e}: {m} gives this light already"));
-        } else if let Some(m) = named.difference(&twice).next() {
+        } else if let Some(m) = named.difference(&twice).find(|m| !gems.contains(**m) || gives.contains_key(**m)) {
             v.fail(e, format!("{e}: {m} does not start it, or gives no such light"));
         } else if !named.is_empty() {
             v.review.push(format!("{e}: its light is {}'s", p.owners.join(", ")));
@@ -1477,6 +1488,14 @@ pub(super) mod tests {
         plant("C-12", "EmberFire00: hill does not start it", &game(), &|_, t| {
             t.particles = with("EmberFire00\tfire\town\t500\tember hill\nHillDust00\tdust\t\t0\n");
         });
+        // A Star Bit's owner is a gem: it lights nothing of its own, and that is no fault. Any other owner that gives no light is one.
+        let mut assets = game();
+        assets[4] = asset("pipe", [[90, 90, 90], [96, 96, 96]], even, "gem", "");
+        let (corpus, mut tables) = read(&assets);
+        tables.particles = with("EmberFire00\tfire\town\t500\tember pipe\nHillDust00\tdust\t\t0\n");
+        let said = judge(&corpus, &tables, &[("made_of.rs", CLEAN)]);
+        let failures = &said.iter().find(|v| v.id == "C-12").unwrap().failures;
+        assert!(failures.is_empty(), "{failures:?}");
         plant("C-12", "the game has no such emitter", &game(), &|_, t| {
             t.particles = with("EmberFire00\tfire\town\t500\tember\nHillDust00\tdust\t\t0\nOld00\tdust\t\t0\n");
         });

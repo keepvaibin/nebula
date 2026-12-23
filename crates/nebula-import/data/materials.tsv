@@ -2116,6 +2116,7 @@ signature	only	substance	set	state	reason	seen on
 9347889ccb0387d9	ufobattlestaged/colormetal	painted-metal		verified	coloured metal panels: paint under a clear coat	biribiribegomanspikeplanet/maruwaku_v +8
 9347889ccb0387d9	ufobattlestagee/colormetal	painted-metal		verified	coloured metal panels: paint under a clear coat	biribiribegomanspikeplanet/maruwaku_v +8
 9347889ccb0387d9	lavabegomanplanet/FloorMat	steel		verified	brushed grey steel under an environment map: bare steel, as the coarse model's floor	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	lavabegomanplanetmiddle/FloorMat	steel		verified	brushed grey steel under an environment map: bare steel, as the full model's floor	lavabegomanplanetmiddle/FloorMat
 9349487c5993f299		earth		verified		minieggstargalaxy/LawnWallMat_v
 939476b834ee3eae		brick		verified		fruitpeelplanet/TochkaWallMat_v +2
 939e2f60f879bd33		sand		verified		sandgolem/SandBlockB
