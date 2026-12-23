@@ -107,18 +107,13 @@ inline constexpr std::uint32_t rt_bubble_index(bool eye_under) noexcept { return
 // numbers from substance on, the traced sun (toward it in the stage's world, `way`; its light on a face square to it) and
 // the lighting sky's mean stand for the game's area light, at water's albedo, all of its colour lit, Henyey and
 // Greenstein's g 0.7 for the light scattered once, and its edge soft over 25 units at least. How much of the key light
-// reaches the emitter (the eighth number) is the game's answer of its world for ITS key light: it holds for the traced
-// sun only where the two stand within 45 degrees; elsewhere the sun reaches it (a castle fountain in the open lay in the
-// shade of the game's other light and read grey).
+// reaches the emitter (the eighth number) stays the game's.
 constexpr float kRtWhiteAlbedo = 0.95f, kRtWhiteAsymmetry = 0.7f, kRtWhiteSoft = 25.0f;
 inline void rt_white_water_rows(float* rows, const float* way, const float* sun, const float* sky) noexcept {
     rows[1] = 1.0f;
     rows[2] = kRtWhiteAsymmetry;
     rows[3] = std::max(rows[3], kRtWhiteSoft);
     const bool traced = way[0] * way[0] + way[1] * way[1] + way[2] * way[2] > 0.5f;
-    if (traced && !(rows[4] * way[0] + rows[5] * way[1] + rows[6] * way[2] >= 0.7f)) {
-        rows[7] = 1.0f;
-    }
     for (unsigned c = 0; c < 3u; ++c) {
         rows[4u + c] = traced ? way[c] : rows[4u + c];
         rows[8u + c] = traced ? sun[c] * kRtWhiteAlbedo : 0.0f;
