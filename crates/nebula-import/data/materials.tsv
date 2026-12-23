@@ -1036,6 +1036,7 @@ signature	only	substance	set	state	reason	seen on
 4a6adc858917481d		paint-matte		verified		cylinderinsideplaneta/Green_v
 4a7922498522aac0		leaf		verified		billbird/DummyMat +14
 4a8a434b70aebf4a		painted-metal		verified		biribiribegomanspikeplanet/plate01_v +17
+4a8a434b70aebf4a	biribiribegomanspikeplanet/plate01_v	painted-metal	coat=0 rough=0.7	verified	Battlerock's domed table: its ring is dark slate paint; a clear coat mirrored the bright sky over it and it read near white	biribiribegomanspikeplanet/plate01_v +17
 4abbe0bd5ad8e2e8		fur		verified		dodoryu/DodoryuFaceAngry_Mat_v
 4b028b6a398e9607		felt		verified		luiginpclow/Cap_v
 4b1a0258173bea6f		skin		verified		bombteresatongue/BodyM_v
@@ -1322,9 +1323,10 @@ signature	only	substance	set	state	reason	seen on
 5e2bcd89fdac1b94	ufobattlestagec/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
 5e2bcd89fdac1b94	ufobattlestaged/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
 5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
-5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.25,0.25,0.27	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.25,0.25,0.27	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08 tint=0.25,0.25,0.27	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	biribiribegomanspikeplanet/MetalMat_v	steel	f0=art rough=0.15 tint=0.14,0.145,0.16	verified	Battlerock's domed table: a dark brushed floor in the art; as plain steel it mirrored the sky near white	biribiribegomanspikepistona/MetalMat_v +15
 5e323eb5af0e3810		gold		verified	the Gateway planets' shell is yellow gold in the game; as brass it mirrored the sky ivory	heavensdoormiddleplanet/sintyu_v +1
 5e3646654e67c88b		leaf		verified		minicosmosgardengalaxy/LeefMat_v
 5e55ebd1394bad0b		paper		verified		astroroomlibrary/Photo03_v
