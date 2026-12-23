@@ -76,7 +76,7 @@ struct RtLaterCoordinates {
 // third changes with the place, is no ramp by height: false.
 [[nodiscard]] inline bool rt_place_rows(const float (&rows)[3][4], float (&out)[2][4]) noexcept {
     const float w = rows[2][3];
-    if (rows[2][0] != 0.0f || rows[2][1] != 0.0f || rows[2][2] != 0.0f || !std::isfinite(w) || std::fabs(w) < 1e-6f) {
+    if (rows[2][0] != 0.0f || rows[2][1] != 0.0f || rows[2][2] != 0.0f || !std::isfinite(w) || !(w >= 1e-6f || w <= -1e-6f)) {
         return false;
     }
     for (unsigned r = 0; r < 2u; ++r) {
