@@ -1965,8 +1965,8 @@ signature	only	substance	set	state	reason	seen on
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem	through=0.08,0.65,1	verified	one plain colour on many models; on this one it is gem	
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=0.95,0.985,1	verified	the bars round Gateway's Grand Star: solid clear reflective glass, a very slight blue tint (owner 12-23)	
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=0.95,0.985,1	verified	the bars round Gateway's Grand Star: solid clear reflective glass, a very slight blue tint (owner 12-23)	
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=0.88,1,0.92	verified	the bars round Gateway's Grand Star: clear reflective glass, a slight pale green as the game's (the user, 12-23)	heavensdoorinsideplanetpartsa/CrystalBackFace
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=0.88,1,0.92	verified	the bars round Gateway's Grand Star: clear reflective glass, a slight pale green as the game's (the user, 12-23)	heavensdoorinsideplanetpartsa/CrystalBackFace(2)
 87094c767f0506c7	heavensdoormiddlerotatepartsb/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87601498c021a6db		painted-metal		verified		questionboxmovestepa/Yellow_v +2
 876d28b0de5842d1		rock		verified		astrodomekitchen/Stone_00_v
@@ -2014,7 +2014,7 @@ signature	only	substance	set	state	reason	seen on
 89b38604706d85d1		panel	emission=300	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
 89b38604706d85d1	assemblyblockpartstimera/coreA_v	panel	emission=300 tint=1,0.68,1.65	verified	the lit inside of the box round the bars: its hue drawn to cyan, the shading painted on its corners kept; by one flat colour it stood as a glowing slab over the bars	assemblyblockpartstimera/coreA_v
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
-89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.3,0.85,1	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
+89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.1,0.63,0.85	verified	the bar of light in the block: the cyan of the approved picture, not white	assemblyblockpartstimera/coreE_v
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
 89b63547e0128697		chitin		verified		unizoshoalbreak/Unizo_Body_Mat +5
 89b6b4f32b8f94f8		skin		verified		peachmiddle/PeachSkinMat_v
@@ -2033,7 +2033,7 @@ signature	only	substance	set	state	reason	seen on
 8a488e09fdf97157		petal		verified		trapeze/FlowerMat_v
 8a56278194dbf6a8		skin		verified		koopajrmiddle/Body_Mat_v +2
 8a776f0f1783bbd2		skin-smooth		verified		packunpetit/PackunPetitMat_v
-8a79eee65eb5fecd		silver	rough=0.25	verified	the Spring Mushroom shines white in the game wherever it lies: as polished steel it was a dark mirror in a dark room (row 647)	poweruphopper/PowerUpHopperCap_Mat_v
+8a79eee65eb5fecd		silver	rough=0.1	verified	the Spring Mushroom is bare polished metal, as the coil Mario wears	poweruphopper/PowerUpHopperCap_Mat_v
 8a83b2460a962b95		wood		verified		miniphantomgalaxy/soto_00_v
 8ab44a901fabb68a		gold		verified		heavensdoormiddleplanet/kinmekki_v +1
 8ab87e8ffbbc5d1f		brass		verified		peachcastletownafterattack/aa_Gaito_v
@@ -2824,7 +2824,7 @@ c1d6b92f9d4cf78f	foostar/lambert2_v	star	albedo=0.75,0.06,0.05 emission=400	veri
 c1d6b92f9d4cf78f	foostar/lambert2_v(2)	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	powerupfoo/GCapture	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	straytico/FooMat	luma	albedo=0.6,0.6,0.65 emission=40	verified	a silver star: its colour was in its painted reflection; one plain colour on many models; on this one it is luma
-c1d6b92f9d4cf78f	tamakoro/FooMat	gold	f0=1,0.88,0.3	verified	the star in a star ball is polished gold: its colour was in its painted reflection	tamakoro/FooMat
+c1d6b92f9d4cf78f	tamakoro/FooMat	gold	f0=0.96,0.563,0.06	verified	the star in the star ball: orange gold, not pale yellow	tamakoro/FooMat
 c1f4ddc6491517c7		star	emission=280	verified		invincibleluigi/EyeLid_v +33
 c1f6ca54be66caeb		chitin		verified		miniskullsharkgalaxy/lambert14_v +4
 c201eccda8ca763f		rock		verified		submarinevolcanosmallcolumn/NormalAirTower_v
@@ -3128,7 +3128,7 @@ d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	gem		verified	a Star Bit: a cl
 d4b568f3ae87454b	gcapturetarget/GCapture	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	gcapturetarget/GCapture(2)	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	heavenlybeachplanetwater/GxCupMat	water		verified	one plain colour on many models; on this one it is water
-d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem	through=0.95,0.985,1	verified	the bars round Gateway's Grand Star: solid clear reflective glass, a very slight blue tint (owner 12-23)	
+d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem	through=0.88,1,0.92	verified	the bars round Gateway's Grand Star: clear reflective glass, a slight pale green as the game's (the user, 12-23)	heavensdoorinsideplanetpartsa/CrystalBackFace(3)
 d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	gem		verified	a Star Bit: a clear coloured gem
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3514,8 +3514,8 @@ ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.5	verified	a 
 ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalcagemoving/IndTex	gem	through=0.02,0.5,1	verified	Battlerock's crystal flower: the blue the game draws its glass in; one plain colour on many models; this one's numbers are its own	
-ec7cfb84370b273c	crystalcagemoving/IndTex(2)	gem	through=0.02,0.5,1	verified	Battlerock's crystal flower: the blue the game draws its glass in; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalcagemoving/IndTex	gem	through=0.88,0.945,1	verified	clear with a slight blue tint (the user, 12-23): a pale number, the shader tints by as much as it says; one plain colour on many models; this one's numbers are its own	
+ec7cfb84370b273c	crystalcagemoving/IndTex(2)	gem	through=0.88,0.945,1	verified	clear with a slight blue tint (the user, 12-23): a pale number, the shader tints by as much as it says; one plain colour on many models; this one's numbers are its own	
 ec7cfb84370b273c	elementblockfire/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblockmetal/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblocksmash/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane

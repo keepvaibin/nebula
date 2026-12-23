@@ -155,6 +155,13 @@ float3 gem_hue(float3 colour) {
     const float spread = (high - low) / max(high, 0.002f);
     return clamp(lerp(float3(1.0f, 1.0f, 1.0f), (colour - low) / max(high - low, 1e-4f), smoothstep(0.03f, 0.15f, spread)), 1e-4f, 1.0f);
 }
+// How much of its hue a clear stone shows. gem_hue takes a hue's direction alone, so a pale row dyed a stone as deep as a strong one
+// (Battlerock's crystal round the Luma): from kGemPaleAll of saturation up it is all of it, as every cage's, below that as pale as its
+// row says, none at kGemPaleNone.
+static const float kGemPaleNone = 0.10f, kGemPaleAll = 0.29f;
+float gem_tint_share(float high, float low) {
+    return saturate(((high - low) / max(high, 0.002f) - kGemPaleNone) / (kGemPaleAll - kGemPaleNone));
+}
 // How much of its green a clear cyan stone keeps under a blue sky: the game's stones let the sky behind them through, so the same stone is mint
 // in a garden under white clouds and deep blue over a gold planet in a blue night (all of it where the sky is no bluer than green).
 float gem_place_blue(float3 look) {
@@ -2120,14 +2127,17 @@ void transmit_pixel(uint3 id, bool lone) {
             const bool hueless = grey && !silver;
             // A clear stone's own light stands at its rims, where the look runs longest in it: even over a whole face it was a veil
             // (Gateway's bell, whose star and tubes stand beside the glass).
-            const float rim = crystal && !deep_stone && gem_body < kGemClearMost ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
-            const float scatter_w = ice_own || hueless ? 0.0f : rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
-            const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
+            const bool clear_cut = crystal && gem_body < kGemClearMost;
+            const float rim = clear_cut && !deep_stone ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
+            const float2 tinted = clear_cut ? rt_gem_tinted(at) : float2(1.0f, float(g_items.Load(at + 60u) & 255u) / 255.0f);
+            const float tint_share = clear_cut && !silver && !deep_stone ? tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;
+            const float scatter_w = ice_own || hueless ? 0.0f : tint_share * rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
+            const float keep = tinted.y;
             // A deep stone (core::kRtGemDeep, the ruby): of its own hue too only kGemDeep passes.
             // A dyed stone (a Star Bit) has its own colour as it is: made pure, its blue was violet.
-            float3 cast = silver ? kSilverPasses.xxx : deep_stone ? gem_hue(placed_cast) * kGemDeep : crystal && gem_body < kGemClearMost ? gem_hue(placed_cast) : crystal ? placed_cast : colour;
-            if (crystal && !hueless && !silver && !deep_stone && gem_body < kGemClearMost) {
-                cast.g *= gem_place_blue(look);
+            float3 cast = silver ? kSilverPasses.xxx : deep_stone ? gem_hue(placed_cast) * kGemDeep : clear_cut ? lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share) : crystal ? placed_cast : colour;
+            if (clear_cut && !hueless && !silver && !deep_stone) {
+                cast.g *= lerp(1.0f, gem_place_blue(look), tint_share);
             }
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
@@ -2161,8 +2171,8 @@ void transmit_pixel(uint3 id, bool lone) {
                 // More of it where what is behind is of the hue the stone takes out (gold behind a blue one).
                 const float3 taken = 1.0f - cast;
                 const float against = smoothstep(1.0f, 1.4f, dot(passed, taken) / max(dot(taken, float3(1.0f, 1.0f, 1.0f)) * rt_lum(passed), 1e-4f));
-                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), lerp(kGemOwnHue, kGemOwnMost, against) * held);
-                passed += kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
+                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), lerp(kGemOwnHue, kGemOwnMost, against) * held * tint_share);
+                passed += tint_share * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
             if (colours == 3u) {
                 t[c] = passed[c];

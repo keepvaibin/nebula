@@ -81,6 +81,12 @@ pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
 /// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
 /// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
+/// The crystals the player is to see in more of their colour than the rest: the tracer shows 0.7 of every crystal's tint
+/// (rt_common.hlsli rt_gem_tinted), a sixth less than whole of the green boxes', the whole of the stones of Space Junk's first planet.
+pub const BOX_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.12), ..CRYSTAL };
+pub const BOX_CRYSTALS: [(&str, &str); 1] = [("crystalbox*", "IndTex*")];
+pub const WHOLE_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.145), ..CRYSTAL };
+pub const WHOLE_CRYSTALS: [(&str, &str); 1] = [("starduststartplanet", "CryA_v")];
 /// The rolling rock's ruby: a deep stone of small body, dark in its own hue, its facets seen, where a Star Bit is lit through as one
 /// even colour.
 pub const DEEP_STONE: Recipe = Recipe { body: Some(0.05), ..STAR_BIT };

@@ -489,13 +489,20 @@ fn every_crystal_is_one_gemstone() {
     assert!(stars.len() >= 4 && stars.is_subset(&bodies) && stars.is_disjoint(&clear), "the Star Bits: {}", stars.len());
     let deep = in_family(&families, &DEEP_STONES);
     assert!(deep.len() == 1 && deep.is_subset(&bodies) && deep.is_disjoint(&stars), "the deep stones: {}", deep.len());
-    let tinted: BTreeSet<(&str, &str)> = bodies.difference(&clear).filter(|k| !stars.contains(*k) && !deep.contains(*k)).copied().collect();
+    let (boxes, whole) = (in_family(&families, &BOX_CRYSTALS), in_family(&families, &WHOLE_CRYSTALS));
+    assert!(boxes.len() >= 2 && whole.len() == 1 && boxes.is_subset(&bodies) && whole.is_subset(&bodies), "the coloured crystals: {} and {}", boxes.len(), whole.len());
+    assert!(WHOLE_CRYSTAL.tint_keep.unwrap() < 0.2 && BOX_CRYSTAL.tint_keep < WHOLE_CRYSTAL.tint_keep, "under a dyed stone's keep (rt_common.hlsli kGemDyed)");
+    let own = |k: &(&str, &str)| [&stars, &deep, &boxes, &whole].iter().any(|s| s.contains(k));
+    let tinted: BTreeSet<(&str, &str)> = bodies.difference(&clear).filter(|k| !own(k)).copied().collect();
     let (mut faults, count) = held_to(review, &tinted, &CRYSTAL, "crystal");
     let (more, clear_count) = held_to(review, &clear, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
     let (more, star_count) = held_to(review, &stars, &STAR_BIT, "star bit");
     faults.extend(more);
     faults.extend(held_to(review, &deep, &DEEP_STONE, "deep stone").0);
+    faults.extend(held_to(review, &boxes, &BOX_CRYSTAL, "crystal box").0);
+    faults.extend(held_to(review, &whole, &WHOLE_CRYSTAL, "whole-coloured crystal").0);
+    let count = count + boxes.len() + whole.len();
     // 38 crystals and jewels since gold6: the Astro core's four crystal shell materials show themselves, painted (CORE_SHELL_COATS).
     assert!(count + clear_count + star_count >= 110 && count >= 38, "the crystals: {count}, clear {clear_count}, Star Bits {star_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");

@@ -482,10 +482,11 @@ void clear_pixel(uint3 id, bool lone) {
         }
     }
     if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
-        r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
+        const float3 art = sqrt(rt_clear_art(at));  // in the stone's pale hue, by as much as the stone shows it
+        r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * lerp(max(art.r, max(art.g, art.b)).xxx, art, rt_gem_tinted(at).x));
         if (deep) {
-            const float3 art = rt_clear_art(at);
-            r = lerp(rt_lum(r) * (art * art) / max(rt_lum(art * art), 1e-4f), r, kDeepMirror);
+            const float3 whole = rt_clear_art(at);
+            r = lerp(rt_lum(r) * (whole * whole) / max(rt_lum(whole * whole), 1e-4f), r, kDeepMirror);
             r += sun * (kDeepSpark * pow(saturate(dot(dir, rt_sun_about(n))), kDeepSparkSharp));
         }
     } else if (mode == kOpticGlass && !under_look) {
