@@ -675,6 +675,9 @@ pub struct Overrides {
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
     pub f0_from_art: bool,
+    /// The metal's own reflectance by the paint on its corners, for one whose only picture is its reflection
+    /// (`f0=paint`): taken as its art it was traced black.
+    pub f0_paint: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// A tube, a ring or a spot stands for the surface when its light is sampled.
@@ -719,6 +722,7 @@ impl Overrides {
                 "tint" => out.tint = colour()?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
+                "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
                 "wet" if value == "mask" => out.wet = true,
                 "proxy" => {
                     out.proxy = Some(match value {

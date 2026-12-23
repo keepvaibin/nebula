@@ -1050,6 +1050,11 @@ fn row_on_paint(art: &Art, material: usize, row: ArtColour, drawn: &Colour) -> A
 #[path = "surface_census.rs"]
 mod surface_census;
 
+/// `f0=paint`: the metal's reflectance `f0` times the paint on each corner (Marble planet's gold frame, its ring red).
+fn own_by_paint(f0: [f32; 3]) -> ArtColour {
+    ArtColour { gain: [0.0; 3], base: f0.map(|v| encoded(f64::from(v)) as f32), vertex_on_base: true, ..ArtColour::MAP }
+}
+
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
 fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
@@ -1115,6 +1120,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some(_) => row_on_paint(&Art { laid, m, split }, i, s.art, &colour),
             None => colour.art,
         };
+        if row.set.f0_paint {
+            s.art = own_by_paint(s.f0);
+        }
         if let Some(tint) = row.set.tint {
             s.art = s.art.tinted(tint);
         }
@@ -1885,6 +1893,16 @@ mod tests {
         let (lit, shade) = (painted.at([1.0; 3], [1.0; 3]).map(materials_table::encoded), painted.at([1.0; 3], [0.4; 3]).map(materials_table::encoded));
         assert!((0..3).all(|k| lit[k] >= f64::from(plain.gain[k]) - 1e-3 && shade[k] <= f64::from(plain.gain[k]) + 1e-3), "{lit:?} {shade:?} about {:?}", plain.gain);
         assert!(lit[2] > shade[2] + 0.1, "{lit:?} {shade:?}");
+    }
+
+    /// Marble planet's frame draws a gold reflection alone: by `f0=paint` it is the metal's gold on a white corner and
+    /// redder on an orange one, never the black its art is.
+    #[test]
+    fn a_metal_by_its_paint_is_never_black() {
+        let art = own_by_paint([1.0, 0.66, 0.15]);
+        let (white, orange) = (art.at([1.0; 3], [1.0; 3]), art.at([1.0; 3], [1.0, 0.36, 0.0]));
+        assert!(white[0] > 0.9 && (white[1] - 0.66).abs() < 0.02 && (white[2] - 0.15).abs() < 0.02, "{white:?}");
+        assert!(orange[0] > 0.9 && orange[1] < 0.2 && orange[2] < 0.01, "{orange:?}");
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains

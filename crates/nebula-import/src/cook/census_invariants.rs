@@ -666,7 +666,7 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
     c[9].checked += 1;
     if f.review.contains(&Review::OnlyView) && row.set.albedo.is_none() && row.set.through.is_none() {
         // A metal is its reflectance, and shows the place it stands in by it.
-        if surface.metalness > 0.0 && !surface.f0_from_art {
+        if surface.metalness > 0.0 && (!surface.f0_from_art || row.set.f0_paint) {
             c[9].review.push(format!("{what}: {}, by the metal's own reflectance", row.substance));
         } else {
             c[9].fail(&what, format!("{what}: {} with nothing of its own to show", row.substance));
