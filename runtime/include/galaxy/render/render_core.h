@@ -399,6 +399,8 @@ private:
     bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
     std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
     bool rt_overlay_walk_ = false;    // walk_draw_items draws the held overlays alone (rt_draw_held_overlays)
+    bool rt_early_walk_ = false;      // walk_draw_items draws the whole solids of after the tracer's point alone (rt_draw_early)
+    bool rt_early_drawn_ = false;     // they were drawn before it in this walk: their own passes leave them out
     bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
     bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
     // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
@@ -480,6 +482,10 @@ private:
     // A blended code-drawn surface the tracer shades (RtWalk::frame_solid_site), and its draw's form: no blend, the
     // visibility word written. Null: not made yet.
     [[nodiscard]] bool rt_solid_site(std::uint32_t draw) const noexcept;
+    // One of those the game draws after the tracer's point (RtWalk::frame_early_items): drawn just before it instead.
+    [[nodiscard]] bool rt_early_item(std::uint32_t draw) const noexcept;
+    [[nodiscard]] const std::vector<std::uint32_t>* rt_early_items() const noexcept;
+    void rt_draw_early();
     [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                    std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_solid_ids_;
@@ -552,6 +558,8 @@ private:
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_site(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_solid_site(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_early_item(std::uint32_t) const noexcept { return false; }
+    void rt_draw_early() noexcept {}
     [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
         return nullptr;
     }

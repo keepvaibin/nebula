@@ -1921,13 +1921,12 @@ bool a_surface_blended_for_its_fade_alone_is_a_solid() {
                      program_written(NEBULA_PROGRAM_SITE | std::uint64_t{NEBULA_SHADER_SNOW_SURFACE} << 1u | 1u),
                  "the game's own shaders are, their widened lines too");
     constexpr std::uint32_t kWall = 0x000ADD51u, kC0 = 1u, kKonst1 = 5u, kSecondColour = 9u;  // astrodomewell/Kabe_02_v: register C0's alpha
-    ok &= expect(rt_fade_drawn(kWall, kC0, true), "a wall blended for its fade alone is drawn as a solid may be");
-    ok &= expect(!rt_fade_drawn(kWall, 0u, true), "a layer with the same state that shows what is under it is not");
-    ok &= expect(!rt_fade_drawn(kWall, kC0, false), "nor one drawn after the point: it is over the traced picture already");
-    ok &= expect(!rt_fade_drawn(kWall & ~(1u << 14u), kC0, true) && !rt_fade_drawn(kWall & ~(1u << 10u), kC0, true) &&
-                     !rt_fade_drawn(kWall & ~static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE), kC0, true),
+    ok &= expect(rt_fade_drawn(kWall, kC0), "a wall blended for its fade alone is drawn as a solid may be");
+    ok &= expect(!rt_fade_drawn(kWall, 0u), "a layer with the same state that shows what is under it is not");
+    ok &= expect(!rt_fade_drawn(kWall & ~(1u << 14u), kC0) && !rt_fade_drawn(kWall & ~(1u << 10u), kC0) &&
+                     !rt_fade_drawn(kWall & ~static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE), kC0),
                  "nor one that leaves no depth, tests none or draws no colour");
-    ok &= expect(!rt_fade_drawn(0x000A5C51u, kC0, true) && !rt_fade_drawn(kWall & ~0x3FFu, kC0, true), "nor one that is added, nor a solid, which is one already");
+    ok &= expect(!rt_fade_drawn(0x000A5C51u, kC0) && !rt_fade_drawn(kWall & ~0x3FFu, kC0), "nor one that is added, nor a solid, which is one already");
     // As a solid it keeps its depth, its culling and its colour, and blends no more.
     ok &= expect((rt_solid_state(kWall) & 0x3FFu) == 0u && ((rt_solid_state(kWall) ^ kWall) & 0x000FFC00u) == 0u, "a solid's state is the draw's own without its blend");
     // The draw's block (rt_program_live): word 0 which values it gives, C0's blue and alpha in word 2, constant 1 in 8, the second colour in 12.
@@ -1948,6 +1947,39 @@ bool a_surface_blended_for_its_fade_alone_is_a_solid() {
     ok &= expect((NEBULA_MATL_FADES_MASK & (NEBULA_MATL_TRANSLUCENT | NEBULA_MATL_NORMAL_SCALE | NEBULA_MATL_ON_BILLBOARD)) == 0 &&
                      NEBULA_MATL_FADES_MASK >> NEBULA_MATL_WRAP_SHIFT == 0,
                  "the mark shares no bit with the material's other flags");
+    return ok;
+}
+
+// Where a surface that only fades is drawn while tracing (rt_fade_draw, rt_scene_reach). The Observatory's first dome draws its star floor and
+// three of its walls after the tracer's point, its kitchen 12 of 20: left there they stood over the traced picture, flat and with no shadow.
+bool a_whole_surface_is_drawn_before_the_tracers_point() {
+    bool ok = true;
+    ok &= expect(rt_fade_draw(true, true, false) == RtFadeDraw::Solid, "whole and drawn before the point it is a solid at its own place");
+    ok &= expect(rt_fade_draw(true, false, true) == RtFadeDraw::Early, "whole and drawn after it, it is a solid drawn before it");
+    ok &= expect(rt_fade_draw(false, true, false) == RtFadeDraw::Blended && rt_fade_draw(false, false, true) == RtFadeDraw::Blended,
+                 "one that fades now stays blended at its own place, before the point or after it");
+    ok &= expect(rt_fade_draw(true, false, false) == RtFadeDraw::Blended, "and one that is no part of the scene the tracer shows is the game's");
+    // A frame as the game lists it: its solids, the point, its see-through things, the scene's end and what is drawn over the picture.
+    std::array<NebulaFramePass, 7> passes{};
+    const auto lists = [&passes](std::initializer_list<std::uint32_t> kinds) {
+        std::size_t at = 0u;
+        for (const std::uint32_t kind : kinds) {
+            passes[at] = NebulaFramePass{};
+            passes[at++].kind = static_cast<decltype(passes[0].kind)>(kind);
+        }
+    };
+    const std::span<const NebulaFramePass> all(passes);
+    lists({NEBULA_PASS_SCENE_BEGIN, NEBULA_PASS_DRAW, NEBULA_PASS_OPAQUE_END, NEBULA_PASS_DRAW, NEBULA_PASS_COPY_FRAME, NEBULA_PASS_SCENE_END, NEBULA_PASS_DRAW});
+    ok &= expect(rt_scene_reach(all, 2u) == 5u, "the scene's see-through things reach to its end, past a copy of the frame");
+    lists({NEBULA_PASS_SCENE_BEGIN, NEBULA_PASS_DRAW, NEBULA_PASS_OPAQUE_END, NEBULA_PASS_DRAW, NEBULA_PASS_CLEAR, NEBULA_PASS_DRAW, NEBULA_PASS_SCENE_END});
+    passes[4].layer = NEBULA_LAYER_SCENE;
+    passes[4].clear_channels = NEBULA_CLEAR_DEPTH;
+    ok &= expect(rt_scene_reach(all, 2u) == 4u, "what is drawn on a cleared depth lies over the scene, not in it");
+    passes[4].layer = NEBULA_LAYER_TARGET;
+    ok &= expect(rt_scene_reach(all, 2u) == 6u, "a texture's own depth cleared is nothing to the scene");
+    lists({NEBULA_PASS_DRAW, NEBULA_PASS_OPAQUE_END, NEBULA_PASS_DRAW, NEBULA_PASS_SCENE_BEGIN, NEBULA_PASS_DRAW, NEBULA_PASS_SHOW, NEBULA_PASS_DRAW});
+    ok &= expect(rt_scene_reach(all, 1u) == 3u, "nor is another scene's");
+    ok &= expect(rt_scene_reach(all, 7u) == 7u, "a frame with no such point has none after it");
     return ok;
 }
 
@@ -4934,6 +4966,7 @@ int main(int argc, char** argv) {
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= a_surface_blended_for_its_fade_alone_is_a_solid();
+    ok &= a_whole_surface_is_drawn_before_the_tracers_point();
     ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();

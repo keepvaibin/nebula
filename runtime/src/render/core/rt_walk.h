@@ -1642,7 +1642,10 @@ public:
     // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
     // the tracer to read.
     std::vector<std::uint32_t> frame_solid_site;
-    // The draws of materials blended for a fade alone (GpuMesh::fades), for the log: taken as solids; drawn after the tracer's point;
+    // Those of them the game draws after the tracer's point (rt_paint.h RtFadeDraw::Early): drawn just before it, and there alone
+    // (RenderCore::rt_draw_early).
+    std::vector<std::uint32_t> frame_early_items;
+    // The draws of materials blended for a fade alone (GpuMesh::fades), for the log: taken as solids; those of them after the tracer's point;
     // another's by their class or row; fading now; not such a draw by their state.
     std::uint32_t frame_fades[5]{};
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
