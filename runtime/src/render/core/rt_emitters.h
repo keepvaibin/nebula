@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -69,6 +70,11 @@ struct RtSegment {
     float way[3]{}, share = 0.0f;  // its line's way (unit length); its share of the strand's light (a strand's add up to 1)
 };
 static_assert(sizeof(RtSegment) == 32u);
+// The strand that is all of `segments` from `first` on gets its joints behind its pieces (rt_strand.hlsli's walk): a binary tree in heap order, for
+// `count` pieces the next power of two less one. A joint is the segment with its pieces' middle, their spread along the line through them and
+// their share; its way is longer than 1 by the farthest, units, any end of them lies from the place on it that has as much light before it.
+void rt_join_segments(std::vector<RtSegment>& segments, std::size_t first);
+[[nodiscard]] constexpr std::size_t rt_joined_count(std::size_t count) noexcept { return count == 0u ? 0u : count + std::bit_ceil(count) - 1u; }
 // One emitter, 48 bytes (rt_common.hlsli emitter_light reads it so).
 struct RtEmitter {
     float centre[3]{}, radius = 0.0f;  // the eye's space; the source's own radius
