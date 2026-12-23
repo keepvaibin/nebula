@@ -498,6 +498,8 @@ def hidden_path(value, path):
 
 def read_test(folder, types=None):
     folder = pathlib.Path(folder)
+    # A reader without a bin folder (the queue, which reads a test before it asks for the card) names the types file in the environment.
+    types = types if types is not None or CLASSES is not None else os.environ.get("LUMA_TEST_TYPES") or None
     classes = class_names(types) if types is not None else CLASSES
     t = load_json(folder / "test.json")
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "pack", "code", "language", "seed", "continue_from",
