@@ -932,6 +932,18 @@ bool rt_eye_under() {
 float3 rt_under_scattered(float way, float3 v) {
     return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }
+// How far a swimmer sees: near things stay clear, and past a quarter of the stage's clear way (kUnderSight; Beach Bowl's: seventy metres, Bonefin's
+// ball twice that) they go over into the water's own light, as in the clearest sea. By the clear way alone Beach Bowl's sky, its clouds and rocks a
+// hundred metres off stood sharp behind a swimmer, as behind glass. Of the way's power kUnderSightBend, so what is a few metres off loses nothing.
+static const float kUnderSight = 0.25f, kUnderSightBend = 1.6f;
+float rt_under_sight(float way) {
+    return exp(-pow(max(way, 0.0f) / (kUnderSight * rt_water_clear()), kUnderSightBend));
+}
+// The light far water sends a swimmer: the water's own colour a little toward blue, never navy, under the stage's light (`v` the sun's share).
+static const float3 kUnderFar = float3(2.0f, 1.45f, 1.75f);
+float3 rt_under_far(float3 v) {
+    return rt_water_body() * kUnderFar * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
+}
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);
 }
@@ -1078,6 +1090,9 @@ static const float kCausticMost = 4.0f;
 // lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
 static const float kCausticDrawn = 1.2f;
 static const float kCausticShown = 0.75f;
+// Below this the lines are drawn as here. By the whole depth the sun's own width and the waves' crossing leave a bed forty metres down no line at all,
+// and Beach Bowl's and Bonefin's sand lay in an even light.
+static const float kCausticDeep = 1000.0f;
 // Set where the sun's visibility goes on into a filter (rt_sun.hlsl): the waves' lines left out of it. They run, and what holds a share of
 // the light between 0 and 1 and averages it over its history made an even grey of them, dimmer than the sun they gather. Who
 // shades the pixel lays them on after, whole (rt_apply.hlsl sun_lines).
@@ -1125,7 +1140,7 @@ float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, flo
     if (!(dot(n_eye, n_eye) > 1e-18f)) {
         return 1.0f;
     }
-    const float deep = depth;
+    const float deep = min(depth, kCausticDeep);
     g_sea_smooth = true;
     const float3 h = sea_curvature(sea_water(triangle_, g_items.Load(at + 60u), deep), rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)),
                                    max(2.0f * g_sun.w * deep, kCausticDrawn * drawn), deep);

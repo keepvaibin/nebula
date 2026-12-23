@@ -89,7 +89,9 @@ static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kWaterStretch = 64.0f;
 
 // How far the nearest solid thing stands along a ray, or -1 (its own query: the solid ground alone, every triangle whole).
-float water_bed(float3 from, float3 dir, float reach) {
+// `level`: how level it lies to a face across the ray, where it stands within kPoolFilmNone (painted_pool); 0 further off.
+float water_bed(float3 from, float3 dir, float reach, out float level) {
+    level = 0.0f;
     RayDesc ray;
     ray.Origin = from;
     ray.Direction = dir;
@@ -98,7 +100,16 @@ float water_bed(float3 from, float3 dir, float reach) {
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_OPAQUE, kMaskSolid, ray);
     query.Proceed();
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0f;
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return -1.0f;
+    }
+    [branch] if (query.CommittedRayT() < kPoolFilmNone + kShoreLift) {
+        RtHit h;
+        rt_hit_read_shape(rt_hit_item(query.CommittedInstanceID()), query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics(),
+                          query.CommittedRayT(), from, dir, h);
+        level = abs(dot(h.ng, dir));
+    }
+    return query.CommittedRayT();
 }
 
 // What the waves give rt_clear.hlsl besides their normal, in the two channels of the clear layer's material that water leaves
@@ -111,10 +122,6 @@ float2 water_own(SeaMeta m, float kept, float foam) {
 }
 // White water: the open sea's steepest crests, broken into lace, and the swash along a shore. Its patterns drift along a slow
 // circle, and its pulse and its circle both close in g_stage.z's hour, so neither jumps where that starts over.
-// A bay that opens on the sea (Beach Bowl's, whose waves are the open sea's by half) whitens on the steepest of its crests alone,
-// kBayCrest sooner than the open sea does, and over deep water only: none on its lagoon, a pool or a spring.
-static const float2 kBayDeep = float2(250.0f, 900.0f), kBayWaves = float2(0.38f, 0.45f);
-static const float kBayCrest = 0.09f;
 static const float kShoreFoamDepth = 28.0f;                        // units of water over the bed where the swash foams
 static const float kShorePulseTime = 7.2f;                         // seconds a lap: 500 to the hour
 static const float kFoamDriftTime = 240.0f, kFoamDrift = 160.0f;   // seconds round, units out: 4 units a second
@@ -142,7 +149,8 @@ float foam_net(float2 p) {
 }
 // Foam as it lies: a sheet with holes that opens to a net of threads as it thins (`cover`, 1 to 0), a finer net in the
 // holes while there is enough of it, bubbles along the edges; where a pixel (`pixel` units) spans the net, its cover evenly.
-// Thin foam is a film of bubbles the water shows through, kFoamThin of a thick one's white: laid whole, crests wore grey flakes.
+// Thin foam is a film of bubbles the water shows through, kFoamThin of a thick one's white: laid whole, crests wore grey flakes. The thinnest is none:
+// a wave that has only begun to break left lone white threads, flakes all over a bay and a ball of water.
 static const float kFoamThin = 0.4f;
 static const float kFoamCell = 22.0f;
 float foam_lace(float2 at, float cover, float pixel) {
@@ -153,7 +161,7 @@ float foam_lace(float2 at, float cover, float pixel) {
     const float wall = 0.75f * cover * (0.45f + 1.1f * sea_noise(0.6f * p + float2(31.0f, -8.0f)));
     const float2 off = float2(foam_net(p + 0.9f * drawn), foam_net(finer)) + float2(0.10f, 0.14f) * (bubbles - 0.5f);
     const float2 net = 1.0f - smoothstep(0.35f * wall, wall + 0.05f, off);
-    const float white = max(net.x, 0.75f * net.y * smoothstep(0.12f, 0.5f, cover)) * smoothstep(0.0f, 0.10f, cover) * lerp(kFoamThin, 1.0f, smoothstep(0.10f, 0.60f, cover)) *
+    const float white = max(net.x, 0.75f * net.y * smoothstep(0.12f, 0.5f, cover)) * smoothstep(0.10f, 0.45f, cover) * lerp(kFoamThin, 1.0f, smoothstep(0.10f, 0.60f, cover)) *
                         (0.75f + 0.25f * bubbles);
     return lerp(0.8f * cover, white, saturate(1.5f - 5.0f * pixel / kFoamCell));
 }
@@ -168,8 +176,6 @@ float water_foam(SeaMeta m, float2 at, float pixel) {
     const float2 on = at + kFoamDrift * float2(cos(turn), sin(turn));
     // The crests': more of it the farther the crest has drawn together.
     float cover = jacobian_foam(m.jacobian) * smoothstep(0.55f, 0.90f, m.waves_scale);
-    const float bay = smoothstep(kBayDeep.x, kBayDeep.y, m.depth) * smoothstep(kBayWaves.x, kBayWaves.y, m.waves_scale);
-    cover = max(cover, jacobian_foam(m.jacobian - kBayCrest) * bay * (1.0f - smoothstep(0.55f, 0.90f, m.waves_scale)));
     // The shore's: laps that run in over the last of the depth, each place in its own time, thinned to nothing seaward.
     // None on a spring or a fountain (0.25): the whole of its basin is no deeper than a shore, and nothing breaks there.
     if (m.depth >= 0.0f && m.depth < kShoreFoamDepth) {
@@ -210,8 +216,10 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
         kept = smoothstep(0.2f, 0.5f, along);
     } else {
         // Its bed under it; sand standing over the point (a sheet that runs on under the shore's edge) is the shore.
-        const float bed = water_bed(place + smooth_ * kShoreLift, -smooth_, kOpenDepth + kShoreLift) - kShoreLift;
-        const float over = water_bed(rt_start(place, smooth_, smooth_), smooth_, max(0.005f * length(place), 1.0f) + kShoreLift);
+        float level, unused;
+        const float met = water_bed(place + smooth_ * kShoreLift, -smooth_, kOpenDepth + kShoreLift, level) - kShoreLift;
+        const float over = water_bed(rt_start(place, smooth_, smooth_), smooth_, max(0.005f * length(place), 1.0f) + kShoreLift, unused);
+        const float bed = lerp(met, max(met, kPoolFloor), painted_pool(0u, level, met));
         const bool none = bed < -kShoreLift - 0.5f;
         const float open_sea = none ? 1.0f : smoothstep(kLagoonDepth, kOpenDepth, bed);
         const float3 look_world = rt_world_dir(eye_way);

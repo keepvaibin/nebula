@@ -163,6 +163,9 @@ static const float kPlungeAlbedo = 0.85f;
 // Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
 // sheets of white cloud over the bed they are meant to show. What the still water mirrors, near and far, stays whole.
 static const float kWaveMirror = 0.5f;
+// The sun in water: small moving lights, one on each wave that turns it to the eye. Waves too small to be drawn do not spread a light any wider than
+// this roughness gives it: they take from it what they turn elsewhere. By their whole spread half of Buoy Base's sea was one white glare.
+static const float kSeaGlitter = 0.2f;
 static const float kWaterMirrorShown = 0.85f;
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
@@ -350,8 +353,8 @@ void clear_pixel(uint3 id, bool lone) {
     // to go on (a ray does not meet the water it leaves), the far sides of the waves mirrored the bed.
     const uint ring = water ? rt_item_ring(at) : 0u;
     float c_still = c;
-    if (ring != 0u) {
-        const float3 still = rt_ring_normal(ring, s.at);
+    if (water) {
+        const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : shape_eye;
         c_still = abs(dot(still, look));
         const float down = dot(dir, dot(still, look) < 0.0f ? still : -still);
         dir = down < 0.0f ? normalize(dir - (2.0f * down) * (dot(still, look) < 0.0f ? still : -still)) : dir;
@@ -371,10 +374,20 @@ void clear_pixel(uint3 id, bool lone) {
     // kPathCut (5%) of the pixel's expected light at least (its Fresnel share of the sky's light along it against what
     // shows through, T, by the rest); under that the sky's light along it, prefiltered, never nothing. Glass's always.
     InterfacePaths paths;
-    paths.fresnel = water || foam ? meniscus_fresnel(c, seen_ior, water ? waterline_seen(int2(id.xy), guide.r) : 1.0e4f) : f;
-    if (ring != 0u && !rt_eye_under()) {
+    // The water's face from below: what it mirrors and lets in is T's already (rt_transmit.hlsl from_under). Mirrored here too, as from the air,
+    // its waves sent back the open sky in hard white specks over everything a swimmer saw.
+    paths.fresnel = water && rt_eye_under() ? 0.0f : water || foam ? meniscus_fresnel(c, seen_ior, water ? waterline_seen(int2(id.xy), guide.r) : 1.0e4f) : f;
+    // Of every water: a bay's waves with no such rule showed the sky whole on each face turned from the eye, white flecks over its bed.
+    if (water && !rt_eye_under()) {
         const float level = meniscus_fresnel(c_still, seen_ior, 1.0e4f);
         paths.fresnel = min(paths.fresnel, lerp(level, paths.fresnel, kWaveMirror));
+    }
+    // Waves too small to be drawn turn the sea's faces every way: from low over it they mirror far less than a flat sheet does, by their
+    // slopes' spread (Bruneton, Neyret and Holzschuch 2010, the mean Fresnel share of a rough sea). By the flat sheet's whole mirror Buoy
+    // Base's far sea was the navy of its sky, none of its own colour left.
+    if (water && !rt_eye_under()) {
+        const float spread = 0.70710678f * g_material.Load(here).r * g_material.Load(here).r;
+        paths.fresnel = saturate(paths.fresnel * pow(max(1.0f - c, 1e-3f), 5.0f * (exp(-2.69f * spread) - 1.0f)) / (1.0f + 22.7f * pow(spread, 1.5f)));
     }
     // The owner (12-22): what near water mirrors, a little less than it does, easier on the eyes; the light goes through instead.
     // The far sea's mirror is whole: there it is the sea's own colour.
@@ -447,7 +460,8 @@ void clear_pixel(uint3 id, bool lone) {
     // and mirrorless alike: `plunge` is the share of both.
     const float struck = water ? fall_plunge(rt_wave_world(s.at)) : 0.0f;
     const float2 waves_own = water ? g_material.Load(here).ga : float2(0.0f, 0.0f);
-    const float crest_sss = waves_own.x, wave_foam = waves_own.y;
+    // From below it is no white: its bubbles lie on the far side of the face, and shone there as hard white specks over a swimmer.
+    const float crest_sss = waves_own.x, wave_foam = rt_eye_under() ? 0.0f : waves_own.y;
     // A sheet of white the game blends over still water lies on the pixel as froth too, in its own drawn colour.
     const float4 froth_layer = water && rt_optics(at).body > 0.0f ? g_layer_base.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float froth_sheet = rt_froth_cover(froth_layer.a);
@@ -460,7 +474,7 @@ void clear_pixel(uint3 id, bool lone) {
     }
     const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
                                  : foam ? fall_sheet_roughness(fall_w)  // the water's own: the row's is its paint's (0.40, 1.00 on Beach Bowl's: a matte fall)
-                                 : max(material_rough, water ? kWaterGlint : kGlassGlint);
+                                 : water ? clamp(material_rough, kWaterGlint, kSeaGlitter) : max(material_rough, kGlassGlint);
     // The highlight's index is the face's relative one, as the mirror's, its reciprocal where under 1 (the same
     // reflectance head-on): by the record's own 1.01 an air bubble's head-on reflectance was 0.000025 where water against
     // air gives 0.02. A body of no index (1) has none.
@@ -536,7 +550,7 @@ void clear_pixel(uint3 id, bool lone) {
                            : ice   ? silvered_f + (1.0f - silvered_f) * ice_turned
                            : water || foam ? water_f : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + (mirror_traced ? float3(0.0f, 0.0f, 0.0f) : rt_grid_glints(s.at, n, -look, m, lobes))) *
-                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
+                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (water ? 1.0f / (1.0f + pow(material_rough / kSeaGlitter, 4.0f)) : 1.0f) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)

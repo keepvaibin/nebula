@@ -1149,7 +1149,7 @@ bool every_surface_takes_the_sun_it_faces() {
         }
     }
     ok &= expect(holds(body(frame, "float3 rt_sun_about(float3 n)"),
-                       "return rt_body_way(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n);"),
+                       "return rt_body_way(rt_sun_axis(), g_sun.w, (g_more.z & kSunBothWays) != 0u, n);"),
                  "both suns, each by its part over the surface's horizon (rt_reference_tests.cpp: the sum itself); with one sun, that one");
     // A body that fills a part of the sky: every shadow ray goes to the part of it that lights the surface, never over its flat disc.
     for (const auto& [file, asked] : {std::pair{"rt_sun.hlsl", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(a.face, u) : within(a.way, g_sun.w, u);"},
@@ -1981,7 +1981,7 @@ bool water_from_under_is_hidden_behind_the_drawn() {
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(holds(text, "static const float kThinWaterWay = 1600.0f;") &&
-                         holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
+                         holds(text, "leaned * water_through(medium, way) * thin + own") &&
                          holds(text, "seen *= thin_water_tint(m, sheet);"),
                      "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
     // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than

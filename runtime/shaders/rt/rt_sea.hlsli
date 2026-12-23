@@ -57,6 +57,7 @@ static const uint kSeaAnchors = 368u;   // then open_cap
 
 static const uint kSeaBedsAcross = 4096u;
 static const uint kSeaBowl = 0u, kSeaRing = 1u;   // water_types.h FluidBodyKind
+bool sea_still_kind(uint kind) { return kind == 4u || kind == 6u || kind == 7u; }  // an area's box or cylinder, a pool: it lies level, no swell
 // Whether a body's mesh there is laid on its own plane (water_displace_clipmap.hlsl displace_rings: a bowl, an area's box or
 // cylinder, a pool). A ring's or a ball's stands on the world's three planes (displace_surface), level or not: read by its own
 // plane wherever the rail ran level, Sea Slide's water was lit by other waves than it was raised by, with a seam where it tipped.
@@ -113,6 +114,25 @@ SeaWater sea_water(uint triangle_, uint word15, float depth) {
         w.body = at != 0u ? table + at : 0u;
     }
     return w;
+}
+// A still pool: water of the game's own sheets, or a body that lies level (an area's box or cylinder, a pool), never a sea or a ball of water
+// with a swell. The game gives it its depth by paint: Freezeflame's cold pool and the Star Festival's paved moat are a few metres of clear
+// water over a floor in the shade of night, and by the water's own way and a dark sky's mirror alone they were a dry floor. A still pool
+// has its water's own light as over kThinWaterWay (rt_transmit.hlsl), and the net its waves gather lies on its floor and in its water
+// whatever light it stands in.
+bool still_pool(uint triangle_) {
+    const SeaWater w = sea_water(triangle_, 0u, 0.0f);
+    return triangle_ == 0u || (w.body != 0u && sea_still_kind(g_items.Load<SeaBody>(w.body).kind));
+}
+// Where its sheet lies a unit or a few over a level floor it is no shore's last edge either: its surface stays whole there, its waves as over
+// kPoolFloor units. Told from a shore by how level the floor lies (`level`: the floor's own face against the still water's). 0 to 1.
+static const float kPoolFloor = 150.0f;        // the depth its waves and their net have at least
+static const float kPoolLevelFrom = 0.978f;    // the floor within 12 degrees of the still water
+static const float kPoolLevelWhole = 0.9976f;  // whole by 4
+static const float kPoolFilm = 8.0f;           // units of water over it: whole to this
+static const float kPoolFilmNone = 60.0f;      // none past this, where a shore's waves stand whole (kShoreCalm)
+float painted_pool(uint triangle_, float level, float depth) {
+    return still_pool(triangle_) ? smoothstep(kPoolLevelFrom, kPoolLevelWhole, level) * (1.0f - smoothstep(kPoolFilm, kPoolFilmNone, depth)) : 0.0f;
 }
 
 float sea_bed_texel(SeaBody b, int2 at, uint2 size) {

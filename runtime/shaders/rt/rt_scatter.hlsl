@@ -99,15 +99,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 sky_body = rt_water_body() * kUnderBackscatter * stage;
         const float sigma_under = rt_under_sigma();
         const float3 beam_hue = rt_water_body() / max(dot(rt_water_body(), float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
-        float3 sun_in = g_sun.xyz;  // toward the sun in the water: refracted through a level surface over the eye
-        if (dot(g_up.xyz, g_up.xyz) > 0.25f) {
-            const float3 up = normalize(g_up.xyz);
-            const float mu = dot(g_sun.xyz, up);
-            if (mu > 0.0f) {
-                const float3 across = (g_sun.xyz - up * mu) / kRtWaterIor;
-                sun_in = across + up * sqrt(saturate(1.0f - dot(across, across)));
-            }
-        }
+        const float3 sun_in = rt_sun_axis();  // toward the sun in the water
         const float sun_phase = 0.25f * min(rt_hg4pi(dot(look, sun_in), kUnderForward), hg_cone_mean(kUnderForward, kBeamPhaseCone)) * stage;
         for (uint w = 0u; w < kAirCells.z; ++w) {
             const float t_to = air_slice_depth(float(w) + 0.5f) / max(-look.z, 0.05f);
