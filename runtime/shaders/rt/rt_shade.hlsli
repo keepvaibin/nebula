@@ -989,8 +989,23 @@ float3 rt_air_share(float s, float3 v) {
 // ---- What a hit sends back.
 // Its own light, for a ray that looks; a ray that lights something takes a listed glow's through the lamps alone, never
 // again by meeting it, and none at all where the glows light nothing (kRtNoGlowLight: rt-no-glow's matched captures).
+// What a sea of lava or a sun gives to other things (a hot area light) is bounded, however bright it is seen: at most
+// kRtSeaGives of the stage's white in luminance, and in the orange a black body near 1500 K shows on a camera (kRtSeaHue,
+// of luminance 1). Its own radiance (2.75 of white at Freezeflame) flooded the cave's stone and Mario salmon pink.
+static const float kRtSeaGives = 0.25f;
+static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
+float3 rt_sea_given(float3 emission) {
+    return kRtSeaHue * min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives);
+}
 float3 rt_hit_emission(RtHit h, bool lighting) {
-    return lighting && (h.listed || (g_more.z & kRtNoGlowLight) != 0u) ? float3(0.0f, 0.0f, 0.0f) : h.emission;
+    if (!lighting) {
+        return h.emission;
+    }
+    if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
+    return sea ? rt_sea_given(h.emission) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {

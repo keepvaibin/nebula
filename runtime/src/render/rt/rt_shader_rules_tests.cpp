@@ -365,6 +365,39 @@ bool a_bent_ray_starts_on_its_own_way() {
                   "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
 }
 
+// A sea of lava is seen as bright as it is, but what it gives to other things is bounded and orange: its own radiance, 2.75
+// of the stage's white at Freezeflame, flooded the cave's stone salmon pink. Every taker of a hit's light sees the same
+// number (the gathered rays, the radiance cache, the far look and the path tracer), or the picture would pump.
+bool a_sea_of_lava_gives_bounded_light() {
+    const std::string shade = shader("rt_shade.hlsli");
+    const std::string paths = shader("rt_reference_paths.hlsli");
+    const std::size_t gives_at = shade.find("kRtSeaGives = "), hue_at = shade.find("kRtSeaHue = float3(");
+    if (!expect(gives_at != std::string::npos && hue_at != std::string::npos, "the sea's bound and hue are named")) {
+        return false;
+    }
+    const float gives = std::strtof(shade.c_str() + gives_at + std::string("kRtSeaGives = ").size(), nullptr);
+    float hue[3] = {};
+    const char* at = shade.c_str() + hue_at + std::string("kRtSeaHue = float3(").size();
+    for (float& channel : hue) {
+        char* end = nullptr;
+        channel = std::strtof(at, &end);
+        at = end + 2;  // past "f,"
+    }
+    const float lum = 0.2126f * hue[0] + 0.7152f * hue[1] + 0.0722f * hue[2];
+    bool ok = expect(gives > 0.1f && gives <= 0.3f, "a sea gives at most three tenths of the stage's white");
+    ok &= expect(std::fabs(lum - 1.0f) < 0.03f && hue[1] > 0.18f * hue[0] && hue[1] < 0.4f * hue[0] && hue[2] < hue[1],
+                 "what it gives is orange, not red, and of luminance 1");
+    ok &= expect(holds(shade, "const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);") &&
+                     holds(shade, "return sea ? rt_sea_given(h.emission) : h.emission;"),
+                 "a ray that lights something takes a hot area light's bounded share");
+    ok &= expect(holds(shader("rt_sharc.hlsl"), "return rt_hit_emission(h, true);") && holds(shader("rt_indirect.hlsl"), "fresh.light = rt_hit_emission(h, true);"),
+                 "the radiance cache and the far look take the same number");
+    ok &= expect(holds(paths, "sent = lighting && !h.listed ? rt_hit_emission(h, true) : h.emission * (h.listed ? shows : 1.0f);") &&
+                     holds(paths, "sent = lighting && !h.listed ? rt_hit_emission(h, true) : s.emission * (h.listed ? shows : 1.0f);"),
+                 "so does the path tracer's lighting path");
+    return ok;
+}
+
 // A crystal in a cave takes the cave's light: what lights a gem from about is the light held about its face, not the
 // open sky it cannot see, which lit every facet alike and made the stone flat.
 bool a_gem_takes_the_light_about_it() {
@@ -2091,6 +2124,7 @@ int main(int argc, char** argv) {
     ok &= a_traced_glow_is_light();
     ok &= the_air_lies_before_a_glow();
     ok &= the_mirrors_meet_the_lit_sky();
+    ok &= a_sea_of_lava_gives_bounded_light();
     ok &= a_gem_takes_the_light_about_it();
     ok &= a_bent_ray_starts_on_its_own_way();
     ok &= a_painted_light_shows_itself();
