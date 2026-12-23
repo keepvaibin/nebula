@@ -293,6 +293,8 @@ pub struct Picture {
     /// What it holds: its size and texels, whatever file or name it came from, and whatever form a device's GPU samples it
     /// in (texture::surface_hash).
     pub hash: u64,
+    /// Whether it is a ramp (place_light.rs ramp_of), found once: the art asks at every point it is read at.
+    pub ramp: bool,
 }
 
 impl Picture {
@@ -304,7 +306,8 @@ impl Picture {
             }
         }
         let n = texels.len().max(1) as f64;
-        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::texels_hash(width as u32, height as u32, &texels), texels }
+        let ramp = super::place_light::ramp_of(width, height, &texels);
+        Picture { width, height, mean: sum.map(|s| s / n), hash: texture::texels_hash(width as u32, height as u32, &texels), ramp, texels }
     }
     /// Whether it is a picture: one colour throughout is none (a dummy the game binds where a stage wants a map).
     pub fn varies(&self) -> bool {
@@ -376,6 +379,12 @@ impl Laid<'_> {
     pub fn picture(&self, m: &MaterialIr, map: u8) -> Option<(&Picture, [u8; 2])> {
         let n = *m.textures.get(usize::from(map))? as usize;
         Some((self.pictures.get(n)?.as_ref()?, self.ir.textures.get(n).map(|t| [t.wrap_s, t.wrap_t])?))
+    }
+
+    /// A material's picture without its dither (undither.rs); None where it has none.
+    pub fn undithered(&self, m: &MaterialIr, map: u8) -> Option<std::sync::Arc<super::undither::Clean>> {
+        let t = self.ir.textures.get(*m.textures.get(usize::from(map))? as usize)?;
+        super::undither::of(self.ir.records.get(t.record)?, [t.wrap_s, t.wrap_t])
     }
 
     /// A surface's signature (materials_table.rs `signature`): the split program, what its kept maps hold, and its
@@ -503,7 +512,7 @@ impl Art<'_> {
         }
         let maps = |f: Fetch| -> [f64; 4] {
             match self.laid.picture(self.m, f.map) {
-                Some((p, _)) if super::art_split::is_light_by_the_place(self.m, f.map, f.coord) => [0.0, 0.0, 0.0, p.mean[3]],
+                Some((p, _)) if super::place_light::is_no_colour(self, p, f) => [0.0, 0.0, 0.0, p.mean[3]],
                 Some((p, _)) if neutral => {
                     let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
                     [grey, grey, grey, p.mean[3]]

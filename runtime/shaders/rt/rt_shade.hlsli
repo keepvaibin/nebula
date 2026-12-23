@@ -84,6 +84,7 @@ float rt_lum(float3 c) {
 }
 
 #include "rt_sampling.hlsli"
+#include "rt_strand_shine.hlsli"
 #if defined(NEBULA_RT_SHARC)
 #include "rt_sharc.hlsli"  // a thin sheet's far side's light (rt_rear_light)
 #endif
@@ -166,7 +167,7 @@ uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle
         }
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
-                       dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
+                       dome ? kMaskSky : kMaskSeen, item, triangle_, where_, far_)) {
             return dome ? 1u : 2u;
         }
     }
@@ -299,7 +300,7 @@ struct RtCorners {
     float3 own[3];      // in the mesh's space
     float3 place[3];    // in the eye's
     float3 normal[3];   // as the matrix turns it, not unit
-    float2 uv[3];       // the first coordinate
+    float2 uv[3];       // the coordinate its record's pictures lie by: the first, or the one item word 22 names
     uint colour[3];
     uint gain[3];       // a de-lighting gain word (RTGN; 0: 1)
     uint matrix_[3];    // rows past the item's first, in matrices
@@ -326,7 +327,7 @@ struct RtVertexWords {
     } else { READ(g_rows) }
 #define RT_READ_INDICES(b) words = b.Load3(from & ~3u);
 #define RT_READ_VERTEX(b) v.matrix_ = b.Load(matrix_at); v.own = asfloat(b.Load3(own_at)); v.head = b.Load4(head_at); \
-    v.uv = asfloat(b.Load2(head_at + 16u)); v.gain = b.Load(gain_at);
+    v.uv = asfloat(b.Load2(uv_at)); v.gain = b.Load(gain_at);
 
 // The vertices of triangle `triangle_`: `w0`, `w1` the item's words 0 to 7. An index is of 16 or 32 bits; three of
 // either lie in three words.
@@ -341,8 +342,9 @@ uint3 rt_vertices(uint4 w0, uint4 w1, uint triangle_) {
     return select(narrow.xxx, select(((from & 2u) != 0u).xxx, odd, even), words);
 }
 
-// `stream` the item's word 10 (its matrix stream's first byte from 1; 0: one matrix), `gains` its word 19.
-RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint triangle_) {
+// `stream` the item's word 10 (its matrix stream's first byte from 1; 0: one matrix), `gains` its word 19, `later` its word 22 (the mesh's
+// later coordinate that its record's pictures lie by, as word 19 names the gains; 0: the first).
+RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint later, uint triangle_) {
     RtCorners c;
     const uint arena = w0.z, base = mesh_at(arena), rows = mesh_at(8u) + w1.w * 16u;
     const uint3 vertex = rt_vertices(w0, w1, triangle_);
@@ -352,6 +354,7 @@ RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint triangle_
         // Where the mesh has no stream or no gains the vertex's own first word is read in their place, and let go.
         const uint matrix_at = stream != 0u ? base + stream - 1u + n * 4u : head_at;
         const uint gain_at = gains != 0u ? base + (gains & 0x0FFFFFFFu) * 4u + n * ((gains >> 28u) * 4u) : head_at;
+        const uint uv_at = later != 0u ? base + (later & 0x0FFFFFFFu) * 4u + n * ((later >> 28u) * 4u) : head_at + 16u;
         RtVertexWords v;
         RT_OF_ARENA(arena, RT_READ_VERTEX)
         const uint matrix_ = stream != 0u ? v.matrix_ : 0u;
@@ -444,15 +447,19 @@ float rt_lift(RtCorners c, float3 weight, float3 at, float3 ng) {
     return clamp(dot(terminator_lift(at, c.place, normal, weight) - at, ng), 0.0f, most);
 }
 
+// The way a cone's footprint on a face is longest: the look laid on it; any way of the face where the look is straight down on it.
+float3 rt_footprint_along(float3 ng, float3 look, float facing) {
+    const float3 slant = look - ng * facing;
+    const float3 any_way = abs(ng.y) < 0.9f ? cross(ng, float3(0.0f, 1.0f, 0.0f)) : cross(ng, float3(1.0f, 0.0f, 0.0f));
+    return normalize(dot(slant, slant) > 1e-10f ? slant : any_way);
+}
 // The footprint of a cone `width` wide on the face, as two steps of the coordinate (xy across the look, zw along it, the
 // cone's width over its slant): F = a u + b v solved over the plane by its Gram matrix. 0 where the face has no map.
 float4 rt_footprint(RtFace f, float3 look, float width) {
     const float g00 = dot(f.along_u, f.along_u), g01 = dot(f.along_u, f.along_v), g11 = dot(f.along_v, f.along_v);
     const float gram = g00 * g11 - g01 * g01;
     const float facing = dot(look, f.ng);
-    const float3 slant = look - f.ng * facing;
-    const float3 any_way = abs(f.ng.y) < 0.9f ? cross(f.ng, float3(0.0f, 1.0f, 0.0f)) : cross(f.ng, float3(1.0f, 0.0f, 0.0f));
-    const float3 along = normalize(dot(slant, slant) > 1e-10f ? slant : any_way);
+    const float3 along = rt_footprint_along(f.ng, look, facing);
     const float3 side = cross(f.ng, along);
     const float2 s = float2(dot(f.along_u, side), dot(f.along_v, side)) * width;
     const float2 a = float2(dot(f.along_u, along), dot(f.along_v, along)) * (width / max(abs(facing), 0.05f));
@@ -478,7 +485,7 @@ float rt_item_bend(uint at, uint triangle_) {
     [branch] if (w0.z >= kMeshNone || triangle_ == 0xFFFFFFFFu) {
         return kRtFlat;
     }
-    return rt_bend(rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), 0u, triangle_));
+    return rt_bend(rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), 0u, 0u, triangle_));
 }
 float rt_item_through(uint at, uint item_flags) {
     const uint named = g_items.Load(at + 72u);
@@ -569,6 +576,31 @@ float3 rt_object_relief(uint at, uint word, float2 own, float4 own_steps, uint t
     const float3 n = rt_safe_normalize(world, toward);
     return dot(n, toward) < 0.0f ? -n : n;
 }
+// Light the game lays over a surface by its place in the world and by no coordinate of its mesh: the heat of the lava about the foot of
+// Melty Molten's rocks, floors and stones, a ramp of colour by the height over it. Such a record's emission map says kMapByPlace where
+// the others say the mesh's coordinate (pbr_pack.rs, place_light.rs), and the draw's rows for it are its coordinate block's words
+// 48-55 (rt_glue.cpp rt_coordinates): as the draw has them now, so it stays by the lava as the stone sinks, or sweeps up a step.
+static const uint kMapByPlace = 7u, kCoordPlace = 64u;
+bool rt_lit_by_place(RtMaterial m) {
+    return m.maps.w != m.maps.x && pbr_texture_index(m.maps.w) != kPbrNoTexture && pbr_texture_coordinate(m.maps.w) == kMapByPlace &&
+           pbr_texture_wraps(m.maps.w).x != 3u;
+}
+// That light at `place` (the eye's space) of a face `ng` met along `look` by a cone `width` wide there; none where the draw gave no rows.
+float3 rt_place_light(uint at, RtMaterial m, float3 place, float3 ng, float3 look, float width, uint taps) {
+    float3 light = float3(0.0f, 0.0f, 0.0f);
+    const uint block = g_items.Load(at + 84u);
+    [branch] if (block != 0u && (g_items.Load(block + 12u) & kCoordPlace) != 0u) {
+        const float4 s = asfloat(RT_WIDE(g_items, block + 192u)), t = asfloat(RT_WIDE(g_items, block + 208u));
+        const float4 there = float4(rt_wave_world(place), 1.0f);
+        const float facing = dot(look, ng);
+        const float3 along = rt_footprint_along(ng, look, facing);
+        const float3 side_step = rt_world_dir(cross(ng, along)) * width, along_step = rt_world_dir(along) * (width / max(abs(facing), 0.05f));
+        const float4 steps = float4(dot(s.xyz, side_step), dot(t.xyz, side_step), dot(s.xyz, along_step), dot(t.xyz, along_step));
+        const float4 ramp = rt_map(m.maps.w, float2(dot(s, there), dot(t, there)), steps, 0.0f, float4(0.0f, 0.0f, 0.0f, 0.0f), taps);
+        light = m.s.emission * pbr_srgb_decode(ramp.rgb);
+    }
+    return light;
+}
 // `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `own_steps` the footprint on
 // the mesh's own coordinate (face.uv, before the draw moves it), `taps` rt_map's.
 RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float4 own_steps, uint taps) {
@@ -577,7 +609,8 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float4 art = rt_map(m.maps.x, uv, steps, rt_map_bias(at), one, taps);
     const float4 mask = rt_map(m.maps.y, uv, steps, 0.0f, one, taps);
     const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f), taps);
-    const float4 glow = rt_map(m.maps.w, uv, steps, 0.0f, one, taps);
+    const bool placed = rt_lit_by_place(m);
+    const float4 glow = rt_map(placed ? kPbrNoTexture : m.maps.w, uv, steps, 0.0f, one, taps);
     // The corners' gains stand only where the record holds the paint they take out (pbr_pack.rs held_stops): paint in a
     // map comes out of a surface that reads no vertex colour too.
     const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;
@@ -593,6 +626,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
     p.emission = m.s.emission * pbr_srgb_decode(pbr_art_light(m.light, pbr_art_texel(m.detail, glow.rgb), face.vertex)) * clean_light;
+    p.emission = placed ? float3(0.0f, 0.0f, 0.0f) : p.emission;  // rt_place_light's, over the lit surface
     // The relief along the map's two directions; the third channel from the two.
     const float2 slope = relief.rg * 2.0f - 1.0f;
     const float3 t = rt_safe_normalize(face.along_u - face.ns * dot(face.along_u, face.ns), float3(0.0f, 0.0f, 0.0f));
@@ -725,7 +759,7 @@ RtPainted rt_paint_layers(float3 origin, float3 dir, float reach, float cone) {
         }
         const uint word = g_items.Load(at + kItemPaint);
         const RtMaterial m = rt_material(at, w0, w2, w3);
-        const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), triangle_[k]);
+        const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), g_items.Load(at + 88u), triangle_[k]);
         const RtFace f = rt_face(c, float3(1.0f - where_[k].x - where_[k].y, where_[k]), -dir, m.grey);
         float4 steps = rt_footprint(f, dir, rt_cone_width(origin, t_[k], cone));
         const float4 own_steps = steps;
@@ -816,6 +850,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     p.sun = rt_world_dir(rt_sun_about(face.ns));
     p.width = width;
     p.seconds = g_stage.z;
+    p.rim = thick_kind(m.height) == kThickHoney ? 1.0f - saturate((dot(face.vertex, kLuminance) / max(m.grey, 0.01f) - 0.4f) * 2.0f) : 0.0f;
     RtThickField field;
     field.map = rt_thick_map(m);
     field.alpha = thick_is_lava(m.height);
@@ -909,7 +944,7 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
 // The face a ray met: its normals, its place and its vertices' colour into `h`. The place is the corners' by the hit's
 // weights: origin + direction x far is as far off the face as a float's step of `far` is long.
 RtFace rt_hit_face(uint at, uint4 w0, uint4 w1, uint4 w2, uint triangle_, float2 where_, float grey, inout RtHit h) {
-    const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), triangle_);
+    const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), g_items.Load(at + 88u), triangle_);
     const float3 weight = float3(1.0f - where_.x - where_.y, where_.x, where_.y);
     const RtFace f = rt_face(c, weight, h.view, grey);
     h.at = c.place[0] * weight.x + c.place[1] * weight.y + c.place[2] * weight.z;
@@ -987,6 +1022,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         h.roughness = p.rough;
         h.metal = p.metal;
         h.emission = p.emission;
+        [branch] if (rt_lit_by_place(m)) {
+            h.emission += rt_place_light(at, m, h.at, f.ng, direction, rt_cone_width(origin, far_, cone), kRtHitTaps);
+        }
 #if RT_LOOK_PAINT
         const uint painted = (g_more.z & kRtHasPaint) != 0u ? g_items.Load(at + kItemPaint) : 0u;
         [branch] if (painted != 0u) {
@@ -1198,7 +1236,8 @@ float3 rt_hit_sun_by(RtHit h, bool disc, float2 u, bool solid) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
-    const float3 toward = disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
+    // A wide body's ray always goes to one of its parts: by its middle a wall under it is lit or dark whole.
+    const float3 toward = rt_body_wide(g_sun.w) ? rt_sun_ray_about(h.ns, u) : disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
     float3 from;
     uint self;
     rt_hit_sun_way(h, from, self);
@@ -1451,6 +1490,31 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
+    rt_in_frame(n, v, n, eye, foot);
+    const float3 up = float3(0.0f, 0.0f, 1.0f);
+    const float r = sqrt(r2);
+    [loop] for (uint k = 0u; k < count; ++k) {
+        const RtSeen seen = rt_segment_seen(first + k, at);
+        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
+        if (!(lit.share > 0.0f)) {
+            continue;
+        }
+        rt_in_frame(n, v, seen.foot, eye, foot);
+        rt_in_frame(n, v, seen.way, eye, way);
+        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
+        const uint pieces = rt_arc_pieces(across);
+        [loop] for (uint j = 0u; j < pieces; ++j) {
+            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        }
+    }
+    return sum;
+}
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
 // its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
 // one shadow ray to it, through the water on the way where the eye is under it (rt_lamp_water). By the sun's glint
@@ -1475,17 +1539,32 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
-        const float4 centre = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
-        const float3 to = centre.xyz - at;
+        float4 place = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
+        const uint kind_word = g_drops.Load(g_glow.x + index * 48u + 36u);
+        const bool line_ = (kind_word & 0xFFFFu) == kRtEmitterStrand;
+        float3 to = place.xyz - at, light, glint;
+        uint slot;
+        [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
+            to = place.xyz - at;
+            if (!(rt_lum(light) > 0.0f)) {
+                continue;
+            }
+            const float4 colour = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u + 16u));
+            const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
+            const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+            light = colour.rgb;
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+        }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
             continue;
         }
         const float3 l = to / far_;
-        float4 place;
-        uint slot;
-        float3 light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
-        const float3 glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        [branch] if (!line_) {
+            light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+            glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        }
         if (!(rt_lum(light * glint) > 0.0f)) {
             continue;
         }
@@ -1721,6 +1800,19 @@ float4 rt_sun_on_screen(Texture2D<float4> guide, Texture2D<float4> sun_v, RtHit 
     return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+#if defined(NEBULA_RT_SHARC)
+// Whether a hit takes the sun and the lamps from its cell of the light cache (rt_sharc_direct): a still surface that lets no light through. A thing that
+// moves carries its own shade along, and a leaf's far side is lit by a sun its cell knows nothing of. True: `d` is all of it, and no ray is cast for it.
+bool rt_hit_direct_known(RtHit h, out float3 d) {
+    d = float3(0.0f, 0.0f, 0.0f);
+    if (h.through > 0.0f || (h.item_flags & kItemDynamic) != 0u || h.glows || !rt_sharc_direct(d)) {
+        return false;
+    }
+    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);  // (it is within `d`)
+    return true;
+}
+#endif
+
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
     const bool lighting = (options & kRtShadeLighting) != 0u;
@@ -1737,7 +1829,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = s_rt_sun_seen.rgb;
             [branch] if (!(s_rt_sun_seen.a > 0.0f)) {
-                v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+                v = rt_hit_sun_by(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
             }
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
@@ -2072,7 +2164,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float t = kept_t;
         bool met = kept_met;
         if (!resumed) {
-            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
+            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSeen, item, triangle_, where_, t);
         }
         const bool in_water = g_look_under && !watered && !dome;
         const bool water_wanted = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces));

@@ -98,14 +98,12 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
     for (uint k = 0u; k < looks; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + (each ? k : min(uint(rt_random(seed) * float(run.y)), run.y - 1u))) * 4u);
         const uint emitter = g_glow.x + (entry & 0xFFFFu) * 48u;
-        // Facing the light: all of it. emitter_light takes a unit facing (its n.l); the way itself was the distance
-        // times n.l, every lamp in the air as many times too bright as it was units away.
-        const float3 toward = asfloat(RT_WIDE3(g_drops, emitter)) - at;
-        const float far2 = dot(toward, toward);
-        const float3 facing = far2 > 1e-8f ? toward * rsqrt(far2) : float3(0.0f, 0.0f, 0.0f);
+        float3 toward;
         float4 place;
         uint slot;
-        float3 light = emitter_light(emitter, at, facing, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+        float3 light = emitter_light_in_air(emitter, at, toward, place, slot) * float(max(entry >> 16u, 1u));
+        const float far2 = dot(toward, toward);
+        const float3 facing = far2 > 1e-8f ? toward * rsqrt(far2) : float3(0.0f, 0.0f, 0.0f);
         // Under water: the light the froxel sends toward the eye by the water's forward phase (from the lamp through
         // the froxel on to the eye: a halo where the eye looks toward the lamp), and what the water takes of its beam
         // on the way from the lamp (rt_water_absorb, as the lamp's light on a surface under water: rt_lights.hlsl).
@@ -141,6 +139,11 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
     return estimate;
 }
 
+// A way to a point of the sun's disc; of a body that fills a part of the sky, to any part of it alike.
+float3 air_sun_way(float2 u) {
+    return rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) : rt_within(g_sun.xyz, g_sun.w, u);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint3 froxel = uint3(group.x * 8u + thread.x, (group.y % 7u) * 8u + thread.y, group.y / 7u);
@@ -160,9 +163,9 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // the shadow it continues; the history averages the disc).
     float3 v = float3(1.0f, 1.0f, 1.0f);
     if (rt_sun_traced()) {
-        v = rt_through_of(at, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true));
+        v = rt_through_of(at, air_sun_way(rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true));
         if (rt_part_ultra(kPartVolume)) {  // Ultra: a second point of the disc, the two averaged
-            v = 0.5f * (v + rt_through_of(at, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true)));
+            v = 0.5f * (v + rt_through_of(at, air_sun_way(rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true)));
         }
     }
     // The sky: what stops a gathered ray stops it (solid and cut-out things: rt_gather's mask; a crown of leaves hides

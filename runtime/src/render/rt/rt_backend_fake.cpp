@@ -147,7 +147,8 @@ BuildSizes Backend::sizes(const TriangleInput& input, BuildKind) const {
 }
 
 std::uint32_t Backend::make_page(std::uint64_t bytes, bool scratch) {
-    if (scratch && g_log.refuse_scratch) {
+    if (scratch ? g_log.refuse_scratch : g_log.refuse_pages) {
+        g_log.refused_structures += scratch ? 0u : 1u;
         return ~0u;
     }
     state_->pages.push_back(bytes);
@@ -163,6 +164,10 @@ void Backend::free_page(std::uint32_t page) noexcept {
 }
 
 Structure Backend::make_structure(const Range& range, bool) {
+    if (g_log.refuse_triangles != 0u && range.size == (fake::structure_bytes(g_log.refuse_triangles) + kRangeAlign - 1u) / kRangeAlign * kRangeAlign) {
+        ++g_log.refused_structures;
+        return {};
+    }
     Structure out;
     out.range = range;
     out.name = (std::uint64_t{range.page} + 1u) << 48u | range.offset;

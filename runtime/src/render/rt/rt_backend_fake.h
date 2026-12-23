@@ -59,6 +59,11 @@ struct Log {
     // What a test sets: scratch pages are refused, as by a device whose memory is full; the device's memory budget
     // (Backend::memory_budget; 0: not known).
     bool refuse_scratch = false;
+    // The same for structures: no page is given for them; or none is placed for a mesh of so many triangles (0: every one is),
+    // and how many were asked for and refused.
+    bool refuse_pages = false;
+    std::uint32_t refuse_triangles = 0u;
+    std::uint32_t refused_structures = 0u;
     std::uint64_t memory_budget = 0u;
     // Placed heaps and images (Backend::make_heap, make_placed_image), the aliasing barriers recorded, and the passes
     // that touched a placed image whose memory another image had taken since it was begun (each also a fault).

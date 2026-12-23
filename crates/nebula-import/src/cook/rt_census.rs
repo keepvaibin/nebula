@@ -460,9 +460,10 @@ pub const CAPTAIN_TOAD_SPOT: (f32, f32) = (20.0, 38.0);
 pub const GLINTS: [&str; 8] =
     ["coin", "coinflower", "koopaplatecoin", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece"];
 pub const GLINT: (f32, f32) = (45.0, 60.0);
-/// The electric rails' light on what they run beside, candela a metre (their posts' balls: a lamp): a faint even glow in the rail's own
-/// colour (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure).
-pub const RAILS: [&str; 3] = ["electricrail", "electricrailmoving", "electricrailpoint"];
+/// The electric rails' light on what they run beside, candela a metre: a faint even glow in the rail's own colour (the
+/// owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure). The fence is the light: its posts
+/// (electricrailpoint) are golden balls with no row.
+pub const RAILS: [&str; 2] = ["electricrail", "electricrailmoving"];
 pub const RAIL: (f32, f32) = (4.0, 20.0);
 /// The most the RingBeamer's ring gives, candela a metre: a thin line of light over a lit deck, where a rail runs in the
 /// dark. At 10 its red on the floor was 3 %, not seen; at 80 too bright (the owner, 12-22). 30 is about 9 %: just seen.
@@ -869,7 +870,9 @@ pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
 /// their rt_glow row a light) so they gleam in space and in shade: Launch Stars, Sling Stars, ? blocks. The coins and
 /// the stars are gold metal (GOLD_COLLECTIBLES, TIER_C_PROGRAM).
 pub const TIER_C: Recipe = Recipe { class: "gloss", roughness: Some(0.15), ior: None, tint_keep: None, body: None };
-pub const TIER_C_MEMBERS: [(&str, &str); 5] = [
+pub const TIER_C_MEMBERS: [(&str, &str); 7] = [
+    ("coinblock", "FireBarCore_Mat_v"),
+    ("coinblock", "Question_Mat_v"),
     ("superspindriver", "lambert2_v*"),
     ("superspindriver", "SpinDriverMat"),
     ("spindriver", "SpinDriverMat"),

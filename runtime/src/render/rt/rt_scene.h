@@ -25,7 +25,7 @@ struct Instance {
 static_assert(sizeof(Instance) == 64u);
 
 // Which rays see an instance.
-inline constexpr std::uint32_t kMaskOpaque = 1u;   // writes depth unblended: stops light
+inline constexpr std::uint32_t kMaskOpaque = 1u;   // writes depth unblended; alone: a glowing line (a fence's beam), seen, in no light's way
 inline constexpr std::uint32_t kMaskBlended = 2u;  // drawn blended or without depth: seen, casts no hard shadow
 // The particles' quads (core::RtWalk's kParticlesKey: the frame's mirror sprites, each a quad facing the eye): met only by a
 // ray that asks for them. Bit 4 was the depth's own opaque draws (drawn before the scene's opaque end), which no ray asked

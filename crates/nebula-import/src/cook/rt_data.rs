@@ -690,10 +690,41 @@ mod tests {
     #[test]
     fn the_question_blocks_show_their_yellow_in_shade() {
         let table = include_str!("../../data/rt_glow.tsv");
-        for name in ["itemblock", "coinblock/question_mat_v"] {
+        for name in ["itemblock", "coinblock"] {
             let row: Vec<&str> = table.lines().find(|l| l.split('\t').next() == Some(name)).map_or(Vec::new(), |l| l.split('\t').collect());
             assert!(row.get(1) == Some(&"own") && row.get(2).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v >= 20.0), "{name}: {row:?}");
         }
+    }
+
+    /// The electric fence is the light: its posts are golden balls. At 3000 cd/m2 every ray that met one brought back a solid
+    /// yellow ball, so the metal deck mirrored each post as a saturated blob with specks about it, brighter than the fence.
+    #[test]
+    fn a_fence_post_glows_no_brighter_than_it_shows() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("electricrailpoint/BiribiriMat_v")).unwrap_or("");
+        let shines = line.split("emission=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).and_then(|v| v.parse::<f32>().ok());
+        assert!(shines.is_some_and(|v| v <= 150.0), "{line}");
+    }
+
+    /// Dreadnought's beam cube is a turquoise box: by its pale cyan art under the traced light it was a grey-green one.
+    #[test]
+    fn the_beam_cube_is_turquoise() {
+        let table = include_str!("../../data/materials.tsv");
+        for planet in ["eyebeamercubeplanet/Gutter_v(4)", "eyebeamercubeplanetlow/Gutter_v(4)"] {
+            let line = table.lines().find(|l| l.ends_with(planet)).unwrap_or("");
+            let paint = line.split("albedo=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).unwrap_or("");
+            let paint: Vec<f32> = paint.split(',').filter_map(|v| v.parse().ok()).collect();
+            assert!(paint.len() == 3 && paint[1] > 4.0 * paint[0] && paint[2] > 4.0 * paint[0] && paint[1] >= 0.5, "{planet}: {line}");
+        }
+    }
+
+    /// The ? block's body is named for the fire bars' pivot but is the block: as bare gold it had no colour of its own, and
+    /// under Buoy Base's blue sky one face read teal, the other olive.
+    #[test]
+    fn the_question_blocks_body_is_yellow_paint() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("coinblock/FireBarCore_Mat_v")).unwrap_or("");
+        assert_eq!(line.split('\t').nth(2), Some("painted-metal"), "{line}");
     }
 
     #[test]
