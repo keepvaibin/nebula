@@ -64,6 +64,10 @@ inline constexpr std::array<FluidClass, 6> kFluidClasses{FluidClass::Water, Flui
                                                          FluidClass::Honey, FluidClass::Quicksand, FluidClass::Mud};
 [[nodiscard]] const char* fluid_class_name(FluidClass c) noexcept;
 
+// A ball of water in space (OceanSphere: Good Egg's, Bonefin's) has no wind over it: of the open sea's waves it takes a pool's share.
+// By the whole of them its crests broke, and white flakes lay all over a clear ball.
+inline constexpr float kBallWaves = 0.35f;
+
 // FluidBodies.tsv's kinds. Bowl, Ring, Sphere and Road are code bodies (drawn from the actor's own data); the Area kinds
 // are the WaterCube/WaterSphere/WaterCylinder physics volumes; Pool, River, Tunnel, Globe and Fall come from the model's
 // own mesh.

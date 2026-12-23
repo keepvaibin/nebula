@@ -84,7 +84,7 @@ WaterWaves stage_waves(const WaterStageData& data, std::uint32_t seed) {
     WaterWaves out;
     // The cook gives the open sea's choppiness by the body's share of its waves; every shader takes the shift by that share again
     // (sea_heights), so it comes out here: twice, a lagoon at 0.45 kept a fifth of the open sea's and its crests stayed round.
-    const float share = spectral < data.bodies().size() ? data.body_desc(spectral).waves : 1.0f;
+    const float share = spectral < data.bodies().size() ? data.bodies()[spectral].waves : 1.0f;  // the cook's own share, which its choppiness holds
     const float cooked = spectrum.choppiness > 0.0f ? spectrum.choppiness / (share > 0.0f ? share : 1.0f) : kChoppiness;
     // Less than nothing: the transform's shift is -i k/|k| h~(k) under e^{+i k x} (water_fft_batched.hlsl), which runs away from a
     // crest. By a positive share the crests spread out, round, and the troughs were drawn to peaks.

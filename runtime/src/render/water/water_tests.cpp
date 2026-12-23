@@ -3862,6 +3862,25 @@ void test_choppiness() {
     check(load_water_pak(calm_blob.span(), calm) == PakError::None && calm.body_desc(0).waves == kCalm && calm.spectrum(0).choppiness < 0.5f * kCooked &&
               std::fabs(stage_waves(calm).choppiness - now) < 1e-5f,
           "choppiness: a calm body's sea is as steep in itself as the open one, its share taken once");
+    // A ball of water in space takes a pool's share of the open sea's waves, too little for a crest to break (rt_surface.hlsl water_foam:
+    // from 0.38 on), its sea as steep in itself. Planted: the whole share the cook gives it.
+    Blob ball_blob = blob_of(kGolden, std::size(kGolden));
+    put_u32(ball_blob, 96 + offsetof(NfldBody, kind), static_cast<std::uint32_t>(FluidBodyKind::Sphere));
+    put_f32(ball_blob, 96 + offsetof(NfldBody, waves), 1.0f);
+    put_f32(ball_blob, 96 + offsetof(NfldBody, choppiness), kCooked);
+    reseal(ball_blob);
+    WaterStageData ball;
+    const std::string foam_light = squash(strip_comments(shader_source("rt/rt_surface.hlsl")));
+    const std::string bay_waves = "kBayWaves=float2(";
+    std::size_t at = foam_light.find(bay_waves);
+    float breaks = 0.0f;
+    if (at != std::string::npos) {
+        at += bay_waves.size();
+        breaks = parse_number(foam_light, at);
+    }
+    check(load_water_pak(ball_blob.span(), ball) == PakError::None && ball.body_desc(0).waves == kBallWaves && kBallWaves < breaks && kBallWaves >= 0.25f &&
+              !(ball.bodies()[0].waves < breaks) && std::fabs(stage_waves(ball).choppiness - now) < 1e-5f,
+          "a ball of water has a pool's waves and no white crests; planted: the open sea's are refused");
     const std::string pass = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/water/water_gpu_pass.cpp")));
     check(pass.find("out.choppiness=-std::min(cooked*kChoppinessGain,kChoppinessMost);") != std::string::npos &&
               pass.find("kChoppinessGain=1.6f,kChoppinessMost=1.45f;") != std::string::npos, "choppiness: held under 1.45");
