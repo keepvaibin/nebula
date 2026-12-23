@@ -372,7 +372,7 @@ signature	only	substance	set	state	reason	seen on
 18eaca0e9c29a739		earth		verified		snowcapsuleplanet/lambert2_v
 19154b4fd05b4ce9		felt		verified		deviltail/lambert11_v
 19178951d1437d6f		eye		verified		stinkbugsmall/EyeBall_v +1
-191d057707ad07f3		painted-metal		verified		bombhei/BombHeiMat_v
+191d057707ad07f3		painted-metal	coat=0 rough=0.7	verified	a Bob-omb is matt black in the game; a clear coat laid the bright room over it	bombhei/BombHeiMat_v
 191f6b043e3dc224		sand		verified		sunakazekun/lambert9_v +2
 19465c6261c763a1		wood		verified		astrodomekitchen/Wood04_v
 196c87c454d5a908		jelly		verified		jellyfishelectric/JellyFishElectric3_v

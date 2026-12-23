@@ -143,9 +143,9 @@ BlueChipWaitLight00	pick-up glow	100	flash
 BombBirdFeather00	debris, shard or leaf	0	steady
 BombBirdFeatherS00	debris, shard or leaf	0	steady
 BombHeiIgnite00	dark or shadow	0	steady
-BombHeiIgnite01	explosion or fuse	1500	flash
-BombHeiIgnite02	explosion or fuse	1500	flash
-BombHeiIgnite03	explosion or fuse	1500	flash
+BombHeiIgnite01	explosion or fuse	60	flash
+BombHeiIgnite02	explosion or fuse	60	flash
+BombHeiIgnite03	explosion or fuse	60	flash
 BombTeresaAppear00	smoke, steam or dust	0	steady
 BombTeresaAppear01	smoke, steam or dust	0	steady
 BombTeresaBall00	water	0	steady
@@ -341,9 +341,9 @@ CrystalBreakS00	debris, shard or leaf	0	steady
 CrystalBreakS01	debris, shard or leaf	0	steady
 CrystalBreakS02	ice or crystal sparkle	40	own
 DamageBombHeadFire00	dark or shadow	0	steady
-DamageBombHeadFire01	explosion or fuse	1500	flash
-DamageBombHeadFire02	explosion or fuse	1500	flash
-DamageBombHeadFire03	explosion or fuse	1500	flash
+DamageBombHeadFire01	explosion or fuse	60	flash
+DamageBombHeadFire02	explosion or fuse	60	flash
+DamageBombHeadFire03	explosion or fuse	60	flash
 DashRingShoot00	smoke, steam or dust	0	steady
 DashRingShoot01	pick-up glow	100	flash		dashring
 DashRingShoot02	smoke, steam or dust	0	steady
