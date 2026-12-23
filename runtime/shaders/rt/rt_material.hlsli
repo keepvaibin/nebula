@@ -130,7 +130,7 @@ RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
     // light washed the mirror out.
     const float lamp = saturate((max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)) - 0.5f) / 0.7f);
     const float rim = 1.0f - saturate(dot(n, view));
-    const float even = violet ? 0.4f : 0.15f + lamp * (0.25f + 2.2f * rim * rim);
+    const float even = violet ? 0.4f : 0.15f + lamp * (0.1f + 1.6f * rim * rim);
     const float shine = smoothstep(0.3f, 0.78f, turned) * corner;
     const float tone = corner * lerp(0.4f, 1.0f, smoothstep(-0.35f, 0.35f, turned));
     const float3 hue = m.s.f0 / max(max(m.s.f0.r, max(m.s.f0.g, m.s.f0.b)), 0.01f);
