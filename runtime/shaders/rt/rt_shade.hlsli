@@ -258,6 +258,9 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     triangle_ = 0u;
     where_ = float2(0.0f, 0.0f);
     t = reach;
+    if ((g_more.z & kRtHasWater) == 0u) {
+        return false;  // no water in the scene: its glass and shells are not walked for it, as rt_water_way
+    }
     if (!(reach > from_t)) {
         return false;  // what stands nearer than the search's start ends it: a ray past its own end is undefined
     }

@@ -395,6 +395,24 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
                   "a bounce takes the sun of what the screen shows from its picture, where that faces the sun");
 }
 
+// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold_water): each of the walks for it alone asks first. A rough mirror's ray
+// walked all of the Observatory's glass for it, one ray more a leg.
+bool no_ray_looks_for_water_that_is_not_there() {
+    const std::string shade = shader("rt_shade.hlsli");
+    const auto asks_first = [](const std::string& walk) {
+        const std::size_t asked = walk.find("if ((g_more.z & kRtHasWater) == 0u) {"), traced = walk.find("TraceRayInline(");
+        return asked != std::string::npos && traced != std::string::npos && asked < traced;
+    };
+    bool ok = true;
+    for (const char* name : {"bool rt_water_nearest(", "float3 rt_water_way("}) {
+        std::string walk = body(shade, name);
+        ok &= expect(asks_first(walk), (std::string(name) + ": the stage's water is asked for before a ray").c_str());
+        const std::size_t at = walk.find("(g_more.z & kRtHasWater) == 0u");
+        ok &= expect(at != std::string::npos && !asks_first(walk.replace(at == std::string::npos ? 0u : at, 30u, "false")), "the question forgotten is seen");
+    }
+    return ok;
+}
+
 // A black hole turns a ray where the ray crosses the hole's plane. Started from the place the far light comes from instead, up
 // to the horizon's radius beside its own way, the ray missed what stands just behind that plane: Bowser's slide was
 // half see-through (row 341). A surface at the plane keeps its own pixel, and the bent picture is laid half over the pixel's
@@ -2357,6 +2375,7 @@ int main(int argc, char** argv) {
     ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_gathered_ray_reads_the_skys_picture();
     ok &= a_bounce_reads_the_sun_the_screen_shows();
+    ok &= no_ray_looks_for_water_that_is_not_there();
     ok &= a_sea_of_lava_gives_bounded_light();
     ok &= no_pass_veils_lava();
     ok &= the_sky_has_no_record();
