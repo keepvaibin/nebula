@@ -583,7 +583,12 @@ std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t i
 bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept {
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
     // 1.55: the gem substance (substances.tsv), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
-    if (s.transport == pbr::Transport::Opaque || !gem_gain(look, index, 55u, s, record)) {
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 55u || s.transport == pbr::Transport::Opaque) {
+        return false;
+    }
+    // Its colour in its map or its vertices (the Observatory's door jewels): the stone shows that art. Else the gain's hue.
+    const bool in_art = (record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base;
+    if (!in_art && !gem_gain(look, index, 55u, s, record)) {
         return false;
     }
     constexpr float kGlint = 40.0f;  // cd/m2, times the stone's colour: the game's Star Bits sparkle

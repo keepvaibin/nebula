@@ -970,6 +970,14 @@ void a_gem_drawn_solid_is_a_stone_of_its_colour() {
     s.gain = {0.5f, 0.5f, 0.5f};
     pbr::SurfaceRecord grey = pbr::pack_surface(s);
     expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");
+    s.gain = {1.0f, 0.0f, 1.0f};  // a door's jewel: its colour in a map and its vertices
+    s.vertex_on_map = true;
+    s.texture[0] = s.texture[3] = 0x4cdu;
+    pbr::SurfaceRecord jewel = pbr::pack_surface(s);
+    expect(rt_gem_stone(glass, index, jewel), "a gem painted by its art is a stone too");
+    const pbr::SurfaceNumbers worn = pbr::unpack_surface(jewel);
+    expect(worn.transport == pbr::Transport::Opaque && worn.vertex_on_map && worn.texture[0] == 0x4cdu && worn.texture[3] == 0x4cdu,
+           "with its art kept, and its light times it");
     pbr::SurfaceRecord pane = cooked, water = cooked;
     expect(!rt_gem_stone(glass, 50u << 12u, pane) && !rt_gem_stone(kRtmtWater | 13u << 16u, index, water) && pane == cooked && water == cooked,
            "a window and water are no gem");
