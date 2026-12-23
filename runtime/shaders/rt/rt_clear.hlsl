@@ -56,14 +56,10 @@ static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWate
 // (rt_surface.hlsl, Toksvig): a floor of 0.15 over them spread the sun into one milky sheet on the near sea. Polished glass and
 // crystal carry a trace of scratches (0.02: the sun's disc mirrored crisp, not a blur).
 // Glass in an empty sky mirrors nothing and reads as no glass at all (Space Junk's, in open space: its share of a black
-// sky is black). Where a polished face's mirror ray meets nothing it sees at least the stage's own key light as a studio
-// shows it: a bright soft box about the sun (kGlassKey of the sun's light), a fill brighter from above (kGlassFill) and
-// one crisp strip just over the horizon (kGlassStrip), all laid by the face's Fresnel share, so they grow toward the rim.
-// A brighter sky stands; nothing of the game's paint.
+// sky is black). Where a polished face's mirror ray meets nothing it sees at least the studio (rt_studio); a brighter sky stands.
 // Only an empty sky takes it: a drawn sky with any light of its own is what the face mirrors (the drawn sky's mean, of the
-// scene's white: Space Junk's black space 0.001, the Observatory's dark blue 0.033), or the studio lay white over it. On a
-// floor the fill and the strip would show as one white plate over the whole pane: it takes the key's soft box alone.
-static const float kGlassKey = 8.0f, kGlassKeySharp = 24.0f, kGlassFill = 0.7f, kGlassStrip = 2.0f;
+// scene's white: Space Junk's black space 0.001, the Observatory's dark blue 0.033), or the studio lay white over it. A cut stone's
+// facets take it everywhere, as the game lights its gems.
 static const float kGlassSkyEmpty = 0.004f, kGlassSkyDrawn = 0.012f;
 float glass_empty_sky(float3 dir) {
     float drawn = rt_dome_mean_lum();
@@ -71,15 +67,6 @@ float glass_empty_sky(float3 dir) {
         drawn = max(drawn, rt_lum(rt_sky_picture_by(g_wrap, dir)));
     }
     return 1.0f - smoothstep(kGlassSkyEmpty, kGlassSkyDrawn, drawn);
-}
-float3 glass_surround(float3 dir, float3 n) {
-    const float3 sun_way = rt_sun_about(n);
-    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
-    const float high = dot(dir, up);
-    const float floor_ = smoothstep(0.995f, 0.999f, dot(n, up));
-    const float light = kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) +
-                        (1.0f - floor_) * (kGlassFill * smoothstep(-0.4f, 0.9f, high) + kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f));
-    return max(g_sun_light.rgb, 0.0f) * light * glass_empty_sky(dir);
 }
 // A ball or a bell of glass gathers the light of the whole place into its rim: past kRimFrom of the cosine to the eye it mirrors, by
 // its Fresnel share, at least a white thing (kRimWhite) in the stage's own light. A flat pane has no rim and a cut
@@ -432,11 +419,15 @@ void clear_pixel(uint3 id, bool lone) {
     }
     if ((crystal || mode == kOpticGlass || mode == kOpticFilm) && !under_look && !l.hit) {
         // First the sky the player sees there; the studio light only where that is darker, and none on a soap film.
-        const float3 studio = mode == kOpticFilm ? float3(0.0f, 0.0f, 0.0f) : glass_surround(dir, n);
-        r = max(r, max(rt_sky_picture_by(g_wrap, dir), studio));
+        r = max(r, rt_sky_picture_by(g_wrap, dir));
+        if (mode != kOpticFilm && !crystal) {
+            r = max(r, rt_studio(dir, n) * glass_empty_sky(dir));
+        }
     }
-    if ((crystal || mode == kOpticGlass) && !under_look) {
-        r = max(r, glass_rim(c, turn, sun + sky) * (crystal ? sqrt(rt_clear_art(at)) : float3(1.0f, 1.0f, 1.0f)));  // a crystal's in its pale hue
+    if (crystal && !under_look) {
+        r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
+    } else if (mode == kOpticGlass && !under_look) {
+        r = max(r, glass_rim(c, turn, sun + sky));
     }
     if (water && !rt_eye_under() && ring_on_rail(ring)) {
         r = channel_water(r, rt_sky_mean());

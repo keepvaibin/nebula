@@ -185,8 +185,8 @@ inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 // Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.
 [[nodiscard]] bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept;
 
-// A gem's item words 12 (its colour: the row's, or the hue the game gives this draw, which stands in the record's gain alone: a Star
-// Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its
+// A gem's item words 12 (its colour: the row's, or the hue the game gives this draw, in what its record lets through or in
+// its gain: a Star Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its
 // colour with a little of its own light, and `record` is made so; the eye sees it through the clear layer.
 void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept;
 

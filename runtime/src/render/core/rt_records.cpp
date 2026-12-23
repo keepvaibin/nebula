@@ -632,6 +632,16 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 
 namespace {
 
+// What a record lets through, where that has a hue: the game's own colour of the stone.
+std::optional<std::array<float, 3>> gem_through(const pbr::SurfaceNumbers& s) {
+    const std::array<float, 3> through = {std::max(s.through.x, 0.0f), std::max(s.through.y, 0.0f), std::max(s.through.z, 0.0f)};
+    const float high = std::max({through[0], through[1], through[2]}), low = std::min({through[0], through[1], through[2]});
+    if (high < 0.05f || high - low < 0.05f * high) {
+        return std::nullopt;
+    }
+    return through;
+}
+
 // A gem all of whose colour is its record's gain: that gain, where it has a hue.
 std::optional<std::array<float, 3>> gem_gain(const pbr::SurfaceNumbers& s, const pbr::SurfaceRecord& record) {
     if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
@@ -653,15 +663,16 @@ bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept {
 
 void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept {
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
-    const std::optional<std::array<float, 3>> gain = gem_gain(s, record);
+    const std::optional<std::array<float, 3>> through = drawn_solid ? std::nullopt : gem_through(s);
+    const std::optional<std::array<float, 3>> hue = through ? through : gem_gain(s, record);
     const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
     const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
-    // A row with a colour of its own keeps it, and of a black or white one the clear layer takes the pixel's paint.
-    if (gain && (drawn_solid || (most - least <= 8u && most >= 16u && least < 0xF0u))) {
-        const float high = std::max({(*gain)[0], (*gain)[1], (*gain)[2]});
+    // Else a row with a colour of its own keeps it, and of a black or white one the clear layer takes the pixel's paint.
+    if (hue && (drawn_solid || through || (most - least <= 8u && most >= 16u && least < 0xF0u))) {
+        const float high = std::max({(*hue)[0], (*hue)[1], (*hue)[2]});
         colour &= 0xFF000000u;
         for (std::uint32_t c = 0u; c < 3u; ++c) {
-            colour |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*gain)[c] / high, 1.0f))) << (8u * c);
+            colour |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*hue)[c] / high, 1.0f))) << (8u * c);
         }
     }
     const auto byte_of = [](float share, float most_of) { return static_cast<std::uint32_t>(std::lround(share * most_of)); };
