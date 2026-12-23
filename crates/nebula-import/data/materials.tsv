@@ -3484,7 +3484,7 @@ ec392b90e68ff5fb		painted-metal		verified		minibattleshipgalaxy/partsO_v
 ec3a0da1a902d915		plastic		verified		oceanringplanetlowinwater/WhiteA_v
 ec52f9e3504e648e		grass	through=0,0,0	verified		foresthomeplanet/moss_v +1
 ec52f9e3504e648e	reversekingdomplanet/moss_v	grass	through=0,0,0	verified	C-08 C-05: painted into near darkness on the disc; its colour is what the shade is taken out of
-ec5cff03a4dea130		gold	f0=0.62,0.13,0.95	verified	the purple coin is a coin: the same polished metal in violet, not varnished paint	purplecoin/lambert3_v
+ec5cff03a4dea130		gold	f0=0.6,0.06,0.95	verified	the purple coin is a coin: the same polished metal in violet, not varnished paint	purplecoin/lambert3_v
 ec5cff03a4dea130	coin/lambert3_v	gold		verified	one plain colour on many models; on this one it is gold
 ec5f698e37186a98		brick		verified		gravestoneb/lambert21_v +3
 ec645c716fadc16d		chitin		verified		shellfish/ShellFishBody_m_v +2
