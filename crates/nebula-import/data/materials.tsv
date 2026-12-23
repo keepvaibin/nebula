@@ -398,7 +398,7 @@ signature	only	substance	set	state	reason	seen on
 1b17b64ccdc272e0		dark-matter	albedo=0.02,0.02,0.02	verified	the hole is black	blackhole/BKMat
 1b19abdd3b5cb657		chitin		verified		koopathornbreak/Shell_v +9
 1b2a2736246e4e42		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	takobarrela/Iron_v +1
-1b2a2736246e4e42	eyebeamer/MetalMat_v	painted-metal		verified	black art with its colour on the corners: paint
+1b2a2736246e4e42	eyebeamer/MetalMat_v	painted-metal	albedo=0.075,0.115,0.020	verified	black art with its colour on the corners: the olive paint it is drawn in
 1b5733ac573fb9b3		wood		verified		minieggstargalaxy/Low_c_v
 1b81ae4b57630553		cake		verified		choconveyorplanetc/tarte_v +2
 1b872eaee972b297		sand		verified		cocotwinalow/ground_low_v +1
@@ -2797,7 +2797,7 @@ c381fffb719051d3		brick		verified		starmanfort/Brck66S2_v +5
 c38dd87679fd63d4		cream		verified		holebeltconveyerpartsb/B_Blue_v
 c39d580473d41cca		rock		verified		hugebattleshipplanet/ground_v
 c3a5922d7712afcf		painted-metal		verified		biribiribegomanspikepistona/ufoline_v +5
-c3c99129ff351d8e		luma	emission=40	verified		ticocomet/Body_v +8
+c3c99129ff351d8e		luma	albedo=0.34,0.02,0.50 emission=40	verified	the comet Luma: its body is near black under a magenta sheen the game adds by the view, and that sheen is its colour	ticocomet/Body_v +8
 c3f5f629518da406		plastic		verified		mechakoopapartscaterpillar/BlueMetal_v +1
 c3f9eed7fd4af4bb		skin-smooth		verified		sambohead/SamboMatFace_v
 c40111f22716c28f		eye		verified		teresamario/Eye_v
@@ -3094,7 +3094,7 @@ d68be37ac4bb5c6a		steel		verified		flexiblesandplanet/TogeMat_v
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		verified	a jellyfish's body	jellyfish/JellyFish1_v
-d6dc9a37dc251311		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
+d6dc9a37dc251311		painted-metal	albedo=0.013,0.013,0.013	verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
 d706edc8c923413b		eye		verified		neckdragon/Tekari_v
 d712faa851e8f8fb		painted-metal		verified		cannonfortressbreakstepa/whiteneji_v +7
 d716e62b507126c6		air		verified		bossplanetr50/lambert41
