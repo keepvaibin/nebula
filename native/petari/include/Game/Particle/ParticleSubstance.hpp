@@ -145,7 +145,10 @@ namespace ParticleSubstance {
     // Smoke, steam and dust are white, and the eye, used to the light of the place, sees them so: they take a quarter of a light's hue, and of its strength
     // the fourth root (a fifth of white is two thirds of it). With all of both Mario's dust was pale blue at the Star Festival, sand brown at Drip Drop and
     // a dark grey in the Observatory. A darker place still gives darker smoke. `seen`: how much of the key light reaches it.
+    // Light goes through white smoke and lights its far side: three fifths of the key light count as light from all about, or the snow's puffs at
+    // Mario's feet had dark undersides on white snow.
     const f32 cSmokeHue = 0.25f;
+    const f32 cSmokeThrough = 0.6f;
     inline bool isWhite(const ParticleSubstanceData* pRow) {
         return pRow != nullptr && (pRow->mSubstance == Kind_Smoke || pRow->mSubstance == Kind_Steam || pRow->mSubstance == Kind_Dust);
     }
@@ -159,7 +162,8 @@ namespace ParticleSubstance {
         const f32 lift = all > 0.001f && all < 1.0f ? std::sqrt(std::sqrt(all)) / all : 1.0f;
         for (u32 c = 0; c < 3; c++) {
             rKey[c] = lift * (key + cSmokeHue * (rKey[c] - key));
-            rAbout[c] = lift * (about + cSmokeHue * (rAbout[c] - about));
+            rAbout[c] = lift * (about + cSmokeHue * (rAbout[c] - about)) + cSmokeThrough * seen * rKey[c];
+            rKey[c] *= 1.0f - cSmokeThrough;
         }
     }
 }  // namespace ParticleSubstance
