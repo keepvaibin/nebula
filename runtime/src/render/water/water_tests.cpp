@@ -2099,7 +2099,7 @@ void test_shader_guard() {
         // One smooth sheet (the owner, 12-23): no rows of streaks that all end at once, no edge of the river's bed behind it.
         check(waves.find("y=p.y+float((seed>>8u)&0xFFFFu)/65536.0f") != std::string::npos,
               "water: each strand of a fall begins at a time of its own");
-        check(foam_branch.find("seen=fall_river(s.at,look,fp,last.far_,seen,froth,fall_w.air);t=lerp(seen,") != std::string::npos,
+        check(foam_branch.find("seen=fall_river(s.at,look,fp,seen,froth,fall_w.air);t=lerp(seen,") != std::string::npos,
               "water: behind a sheet below its lip stands the river it pours from");
         // Its face rougher as it takes up air and its sharp mirror gone to the sky's mean light, or it mirrors whole palm
         // trees as polished glass (the owner, 12-22).
