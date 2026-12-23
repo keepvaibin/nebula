@@ -440,10 +440,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float4 froth_layer = water && rt_optics(at).body > 0.0f ? g_layer_base.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float froth_sheet = rt_froth_cover(froth_layer.a);
     const float plunge_waves = saturate(struck + wave_foam * (1.0f - struck));
-    // Ice's rime (rt_surface.hlsl: its skin's, rt_ice.hlsli): small crystals in air over the clear face, which mirrors nothing under
-    // them. Ice is no water: rime and froth never meet on a pixel.
     const bool ice = mode == kOpticIce && klass == kClassGlass;
-    const float rime = ice ? kIceRimeHides * g_material.Load(here).g : 0.0f;
     const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves));
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
@@ -499,7 +496,7 @@ void clear_pixel(uint3 id, bool lone) {
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
     // space mirrored half the starfield, the lava and the sun a real one does: dull and dark over what it holds.
     const bool pane = (mode == kOpticGlass || mode == kOpticIce) && rt_finite(asfloat(g_items.Load(at + 68u))) < kPaneThick;
-    const float face_f = (pane ? 2.0f * f / (1.0f + f) : f) * (1.0f - rime);
+    const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
     const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
@@ -519,10 +516,9 @@ void clear_pixel(uint3 id, bool lone) {
         fall_matte = 1.0f - fall_mirror_share(fall_w);
         frame_share = saturate(2.0f * (1.0f - through.a));
     } else if (ice) {
-        // The cracks and the clouds of bubbles under the skin (rt_surface.hlsl: rt_ice.hlsli ice_within), lit from all about them: the
-        // sun that comes into ice wanders, so a shadow on it is soft and never black.
+        // The milky light in its facets (rt_surface.hlsl: rt_ice.hlsli ice_milk), lit from all about them: the sun that comes into
+        // ice wanders, so a shadow on it is soft and never black.
         under = lerp(t, min(rt_lin(g_layer_base.Load(here).rgb), 0.95f) * ice_light(v, sun, sky, dot(n, rt_sun_about(n))), g_material.Load(here).a);
-        under = lerp(under, kIceRime * (sun * v * saturate(dot(n, rt_sun_about(n))) + sky), rime);
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
         // way through (rt_transmit.hlsl, the Beer-Lambert walk and its in-scatter), never a flat paint laid on the

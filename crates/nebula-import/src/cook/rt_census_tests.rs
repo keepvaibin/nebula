@@ -336,7 +336,7 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     // The water balls and the ice blocks are held exactly by those recipes too (m17).
     let water_globes: BTreeSet<_> = in_family(&families, &WATER_GLOBES).union(&in_family(&families, &WATER_BALLS)).copied().collect();
     let ice: BTreeSet<_> = ice.union(&in_family(&families, &ICE_BLOCKS)).copied().collect();
-    // The crystal cages and the Beacon's green ring keep their own colour, held exactly by TINTED_CAGE and BEACON_RINGS.
+    // The crystal cages and the Beacon's green ring keep their own colour, held exactly by TINTED_CAGE, SEEN_CAGE and BEACON_RINGS.
     let tinted: BTreeSet<_> = in_family(&families, &TINTED_CAGES).union(&in_family(&families, &BEACON_RINGS)).copied().collect();
     for (model, material) in families.keys() {
         if tinted.contains(&(model.as_str(), material.as_str())) {
@@ -488,9 +488,13 @@ fn every_crystal_is_one_gemstone() {
     let pale: BTreeSet<(&str, &str)> = clear.difference(&tinted).copied().collect();
     let (more, pale_count) = held_to(review, &pale, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
-    let (more, tinted_count) = held_to(review, &tinted, &TINTED_CAGE, "tinted cage");
+    let cages = in_family(&families, &SEEN_CAGES);
+    assert!(cages.len() >= 9 && cages.is_subset(&tinted), "the cages: {}", cages.len());
+    let (more, cage_count) = held_to(review, &cages, &SEEN_CAGE, "crystal cage");
     faults.extend(more);
-    let clear_count = pale_count + tinted_count;
+    let (more, tinted_count) = held_to(review, &tinted.difference(&cages).copied().collect(), &TINTED_CAGE, "tinted box");
+    faults.extend(more);
+    let clear_count = pale_count + tinted_count + cage_count;
     // Jade 38 since gold6: the Astro core's four crystal shell materials show themselves, painted (CORE_SHELL_COATS).
     assert!(count + clear_count >= 110 && count >= 38 && clear_count >= 60, "the crystals: jade {count}, clear {clear_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");
@@ -1987,7 +1991,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
                 faults.push(format!("{pair}: a gem outside the gem family"));
             }
             // Column 28 the body, 7 the tint kept: a crystal that holds something clear cut, every other jade.
-            let want = if in_family(&families, &TINTED_CAGES).contains(&key) { TINTED_CAGE } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
+            let want = if in_family(&families, &SEEN_CAGES).contains(&key) { SEEN_CAGE } else if in_family(&families, &TINTED_CAGES).contains(&key) { TINTED_CAGE } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
             if (number(28) - want.body.unwrap()).abs() > 0.006 || (number(7) - want.tint_keep.unwrap()).abs() > 0.006 {
                 faults.push(format!("{pair}: a gem cooked body {} tint {}, not its kind's {:?} {:?}", c[28], c[7], want.body, want.tint_keep));
             }

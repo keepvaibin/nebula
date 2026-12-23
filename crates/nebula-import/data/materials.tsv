@@ -2394,7 +2394,7 @@ a555004f373e80d7		wood		verified		trialbubblerevolvingpartsa/wood_00_v
 a57875e0ddd211d6		painted-metal		verified		oceanfloatertypeu/redami_v +1
 a5823c7b76797429		tile		verified		minibreakdownplanetgalaxy/PlaneMat_v
 a594e393dc03e2b0		brick		verified		koopavs3cylinderinsideplanetlow/block01_lod_v
-a5e78db178b4d5f5		ice-frosted	through=0.6,0.85,0.95	verified	drawn opaque: frosted ice, no clear solid	icemariomat/EyeLid_v +8
+a5e78db178b4d5f5		ice		verified	the Ice Flower's forms: the game bends a copy of the frame in them and lays a light on them, a body of clear ice	icemariomat/EyeLid_v +8
 a5e78db178b4d5f5	icemariomat/EyeballL_v	eye		verified	an eye	icemariomat/EyeballL_v
 a5e78db178b4d5f5	icemariomat/EyeballR_v	eye		verified	an eye	icemariomat/EyeballR_v
 a5ecc6479c1635a7		energy	emission=390	verified		whiteroom/LiughtStreamMat_v +1
@@ -3707,7 +3707,7 @@ fb98ed3b89133ce8		lava	emission=300 thick=lava:0:1	verified		lavahomeplanetlow/L
 fbb13433d9139e66		painted-metal		verified		cannonfortressplanet/SFrame04_v
 fbbaef17d65e760a		bubble		verified		itembubble/LifeBubble_Mat
 fbcfc7841c322751		leaf		verified		doughnutplanet/leaf_v +1
-fbd1b1d0d0187deb		ice-frosted		verified	drawn opaque: frosted ice, no clear solid	iceluigi/EyeLid_v +33
+fbd1b1d0d0187deb		ice		verified	the Ice Flower's forms: the game bends a copy of the frame in them and lays a light on them, a body of clear ice	iceluigi/EyeLid_v +33
 fbd1b1d0d0187deb	iceluigi/EyeballL_v	eye		verified	an eye	iceluigi/EyeballL_v
 fbd1b1d0d0187deb	iceluigi/EyeballR_v	eye		verified	an eye	iceluigi/EyeballR_v
 fbd1b1d0d0187deb	icemario/EyeballL_v	eye		verified	an eye	icemario/EyeballL_v
