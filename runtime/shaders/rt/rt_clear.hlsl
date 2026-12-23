@@ -515,7 +515,7 @@ void clear_pixel(uint3 id, bool lone) {
             const float far_ = occluder_at(rt_ray_origin(s, way), way, kIceOpenReach, kMaskSolid | kMaskCutout | kMaskGlow, false, met);
             taken += far_ >= 0.0f ? ice_taken(far_) : 0.0f;
         }
-        open_ = ice_open(taken / float(kIceOpenRays));
+        open_ = 1.0f - taken / float(kIceOpenRays);
     }
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
     const float water_f = paths.fresnel;
@@ -587,7 +587,7 @@ void clear_pixel(uint3 id, bool lone) {
         if (slab) {
             const float3 glow = rt_lin(g_layer_base.Load(here).rgb);
             under = t * ice_through_open(open_) +
-                    glow * ice_lit(through.a) * ice_light(v, sun, sky, dot(n, rt_sun_about(n)), open_);
+                    glow * ice_lit(through.a) * ice_light(v, sun, sky * open_, dot(n, rt_sun_about(n)));
         }
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the

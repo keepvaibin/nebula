@@ -183,13 +183,10 @@ void its_light_is_the_games_and_never_more_than_came() {
     expect(near(ice_sheet_share(1.0f), kIceSheetFrost, 1e-6f) && ice_sheet_share(0.6f) == 1.0f && ice_sheet_share(0.0f) == 1.0f, "a crack is clear or a mirror by the look's angle");
     expect(ice_sheet_share(0.72f) < 0.35f && ice_sheet_share(0.66f) > ice_sheet_share(0.72f), "and turns from the one to the other near that angle");
     expect(ice_taken(0.0f) == 1.0f && ice_taken(kIceOpenReach) == 0.0f && ice_taken(60.0f) > 0.6f && ice_taken(150.0f) < 0.3f, "what stands on it is dark about its foot alone");
-    expect(ice_open(0.0f) == 1.0f && ice_open(1.0f) == 0.0f && ice_open(0.05f) > 0.9f && ice_open(0.45f) < 0.35f, "a foot is dark, and what stands far off takes next to nothing");
     expect(ice_through_open(1.0f) == 1.0f && ice_through_open(0.5f) < 0.75f, "and the look through it with it");
     expect(ice_bend(0xFFFFu | kIceClear << 16u | 31u << 20u, 1.0f) == 2.0f && ice_bend(0xFFFFu, 1.0f) == 0.0f, "how far a level moves the read is the row's");
-    const float3 shade = ice_light(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), -1.0f, 1.0f);
-    const float3 sun = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f, 1.0f);
-    const float3 foot = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f, 0.5f);
-    expect(near(foot.x, 0.5f * sun.x, 1e-5f), "at the foot of what stands on it the sun's light in it is less too");
+    const float3 shade = ice_light(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), -1.0f);
+    const float3 sun = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f);
     expect(shade.x > 0.1f && shade.x < 0.25f && near(sun.x, 1.0f, 1e-5f), "in shadow it is not black, in the sun it has the sun's light and no more");
 }
 void only_ice_is_ice() {
