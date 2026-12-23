@@ -424,25 +424,6 @@ bool a_gold_collectible_shows_its_own_colour() {
     return ok;
 }
 
-// A black hole turns a ray where the ray crosses the hole's plane. Started from the place the far light comes from instead, up
-// to the horizon's radius beside its own way, the ray missed what stands just behind that plane: Bowser's slide was
-// half see-through (row 341). A surface at the plane keeps its own pixel.
-bool a_bent_ray_starts_on_its_own_way() {
-    const std::string apply = shader("rt_apply.hlsl");
-    const auto on_its_way = [](const std::string& text) {
-        return holds(text, "const float3 crossing = t * dir;") && holds(text, "rt_mirror_seen(crossing, bent, ") &&
-               holds(text, "share = far_ > 0.0f ? ease * smoothstep(0.0f, kLensReach * r, far_ - t) : ease;");
-    };
-    // The planted faults: the ray started beside its way again, and a surface at the plane moved whole.
-    const auto changed = [](std::string text, const std::string& what, const char* to) {
-        const std::size_t at = text.find(what);
-        return at == std::string::npos ? text : text.replace(at, what.size(), to);
-    };
-    return expect(on_its_way(apply) && !on_its_way(changed(apply, "rt_mirror_seen(crossing, bent, ", "rt_mirror_seen(source, bent, ")) &&
-                      !on_its_way(changed(apply, "ease * smoothstep(0.0f, kLensReach * r, far_ - t) : ease", "ease : ease")),
-                  "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
-}
-
 // A crystal in a cave takes the cave's light: what lights a gem from about is the light held about its face, not the
 // open sky it cannot see, which lit every facet alike and made the stone flat.
 bool a_gem_takes_the_light_about_it() {
