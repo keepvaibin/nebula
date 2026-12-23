@@ -203,20 +203,20 @@ BossKameckStickLightLoop00	glow or lamp	300	steady		bosskameck
 BossStinkBugExplosion00	smoke, steam or dust	0	steady
 BossStinkBugExplosion01	explosion or fuse	750	flash
 BossStinkBugExplosion02	explosion or fuse	1500	flash
-BossStinkBugExplosionWater00	water	0	steady
-BossStinkBugExplosionWater01	water	0	steady
+BossStinkBugExplosionWater00	water	0	steady	spray
+BossStinkBugExplosionWater01	water	0	steady	drop
 BossStinkBugFlap00	smoke, steam or dust	0	steady
 BossStinkBugFlap01	smoke, steam or dust	0	steady
 BossStinkBugGroundDamageSmoke00	smoke, steam or dust	0	steady
 BossStinkBugGroundDamageSmoke01	smoke, steam or dust	0	steady
 BossStinkBugGroundDamageWater00	water	0	steady
-BossStinkBugGroundDamageWater01	water	0	steady
+BossStinkBugGroundDamageWater01	water	0	steady	spray
 BossStinkBugGroundRunSmoke00	smoke, steam or dust	0	steady
 BossStinkBugGroundRunSmoke01	smoke, steam or dust	0	steady
 BossStinkBugGroundRunSmoke02	smoke, steam or dust	0	steady
 BossStinkBugGroundRunSmoke03	smoke, steam or dust	0	steady
-BossStinkBugGroundRunWater00	water	0	steady
-BossStinkBugGroundRunWater01	water	0	steady
+BossStinkBugGroundRunWater00	water	0	steady	drop
+BossStinkBugGroundRunWater01	water	0	steady	spray
 BossStinkBugJumpSmoke00	smoke, steam or dust	0	steady
 BossStinkBugShoot00	smoke, steam or dust	0	steady
 BreakableBungBreak00	debris, shard or leaf	0	steady
@@ -384,8 +384,8 @@ DeathSmokeTeresa01	smoke, steam or dust	0	steady
 DeathSmokeUnizo00	smoke, steam or dust	0	steady
 DeathSmokeUnizoShoal00	smoke, steam or dust	0	steady
 DeathSmokeWaterS00	water	0	steady
-DeathSmokeWaterS01	water	0	steady
-DeathSmokeWaterS02	water	0	steady
+DeathSmokeWaterS01	water	0	steady	spray
+DeathSmokeWaterS02	water	0	steady	drop
 DeathSmokeWaterS03	smoke, steam or dust	0	steady
 DeathSmokeWaterS04	water	0	steady
 DeathSmokeWaterS05	smoke, steam or dust	0	steady
@@ -447,7 +447,7 @@ DinoPackunDamageSlaver00	motion streak	0	steady
 DinoPackunDamageSlaver01	motion streak	0	steady
 DinoPackunDamageSlaver02	motion streak	0	steady
 DinoPackunDownDemoSlaver00	motion streak	0	steady
-DinoPackunDownDemoSlaver01	water	0	steady
+DinoPackunDownDemoSlaver01	water	0	steady	drop
 DinoPackunDownDemoSmoke00	smoke, steam or dust	0	steady
 DinoPackunDownDemoSmoke01	smoke, steam or dust	0	steady
 DinoPackunDownDemoSmoke02	smoke, steam or dust	0	steady
@@ -473,10 +473,10 @@ DinoPackunOpenEggFire00	fire or lava	250	flicker
 DinoPackunOpenEggFire01	fire or lava	500	flicker
 DinoPackunOpenEggFire02	fire or lava	250	flicker
 DinoPackunOpenEggFire03	fire or lava	500	flicker
-DinoPackunSlaver00	water	0	steady
-DinoPackunSlaver01	water	0	steady
-DinoPackunSlaver02	water	0	steady
-DinoPackunSlaver03	water	0	steady
+DinoPackunSlaver00	water	0	steady	drop
+DinoPackunSlaver01	water	0	steady	drop
+DinoPackunSlaver02	water	0	steady	drop
+DinoPackunSlaver03	water	0	steady	drop
 DinoPackunTailBallFire00	fire or lava	250	flicker
 DinoPackunTailBallFire01	fire or lava	500	flicker
 DinoPackunTailBallFire02	fire or lava	500	flicker
@@ -528,7 +528,7 @@ DodoryuLeadHillSmoke00	smoke, steam or dust	0	steady
 DodoryuLeadHillSmoke01	smoke, steam or dust	0	steady
 DodoryuLeadHillSmoke02	smoke, steam or dust	0	steady
 DodoryuLeadHillSmoke03	smoke, steam or dust	0	steady
-DodoryuSweat00	water	0	steady
+DodoryuSweat00	water	0	steady	drop
 DodoryuUnderGroundWalkSmoke00	smoke, steam or dust	0	steady
 DodoryuUnderGroundWalkSmoke01	smoke, steam or dust	0	steady
 DodoryuUnderGroundWalkSmoke02	smoke, steam or dust	0	steady
@@ -540,7 +540,7 @@ DodoryuWalkSmoke02	smoke, steam or dust	0	steady
 DriftWoodBreak00	debris, shard or leaf	0	steady
 DriftWoodBreak01	impact flash	120	flash
 DriftWoodBreak02	smoke, steam or dust	0	steady
-DropWater00	water	0	steady
+DropWater00	water	0	steady	drop
 Dust00	smoke, steam or dust	0	steady
 Dust01	smoke, steam or dust	0	steady
 EarthenPipeSplash00	water	0	steady
@@ -673,25 +673,25 @@ FooMarioGlow02	glow or lamp	300	steady
 ForestObstacleWoodAFallSmoke00	smoke, steam or dust	0	steady
 ForestObstacleWoodAFallSmoke01	smoke, steam or dust	0	steady
 ForestWaterFall00	water	0	steady
-ForestWaterFall01	water	0	steady
+ForestWaterFall01	water	0	steady	spray
 ForestWaterFall02	water	0	steady
-ForestWaterFall03	water	0	steady
+ForestWaterFall03	water	0	steady	drop
 ForestWaterFall04	water	0	steady
 ForestWaterFallS00	water	0	steady
-ForestWaterFallS01	water	0	steady
-ForestWaterFallS02	water	0	steady
+ForestWaterFallS01	water	0	steady	spray
+ForestWaterFallS02	water	0	steady	drop
 ForestWaterFallS03	water	0	steady
 Fountain00	water	0	steady
-Fountain01	water	0	steady
-Fountain02	water	0	steady
+Fountain01	water	0	steady	drop
+Fountain02	water	0	steady	spray
 Fountain03	water	0	steady
-Fountain04	water	0	steady
+Fountain04	water	0	steady	drop
 FountainB00	water	0	steady
-FountainB01	water	0	steady
-FountainB02	water	0	steady
+FountainB01	water	0	steady	spray
+FountainB02	water	0	steady	drop
 FountainB03	water	0	steady
-FountainB04	water	0	steady
-FountainB05	water	0	steady
+FountainB04	water	0	steady	spray
+FountainB05	water	0	steady	spray
 GCaptureRibbonBreak00	debris, shard or leaf	0	steady
 GCaptureRibbonBreak01	launch or pull star	300	pulse
 GCaptureRibbonSplash00	launch or pull star	300	pulse
@@ -764,8 +764,8 @@ HipDropSmoke02	water	0	steady
 HipDropSnow00	water	0	steady
 HipDropSnow01	water	0	steady
 HipDropWater00	water	0	steady
-HipDropWater01	water	0	steady
-HipDropWater02	water	0	steady
+HipDropWater01	water	0	steady	drop
+HipDropWater02	water	0	steady	spray
 HipDropWater03	water	0	steady
 HitMarkClash00	mark, emote or screen	0	steady
 HitMarkDamage00	mark, emote or screen	0	steady
@@ -1120,7 +1120,7 @@ KoopaJrShipHeadCannonShoot00	smoke, steam or dust	0	steady
 KoopaJrShipHeadCannonShoot01	smoke, steam or dust	0	steady
 KoopaJrShipPodLastLight00	glow or lamp	300	steady
 KoopaJrShipPodLastSmoke00	smoke, steam or dust	0	steady
-KoopaJrSweat00	water	0	steady
+KoopaJrSweat00	water	0	steady	drop
 KoopaOPDemoFire00	fire or lava	500	flicker
 KoopaOPDemoFire01	fire or lava	500	flicker
 KoopaOPDemoFire02	fire or lava	500	flicker
@@ -1378,7 +1378,7 @@ MarblePlanetBreak02	debris, shard or leaf	0	steady
 MarblePlanetBreak03	debris, shard or leaf	0	steady
 MarblePlanetBreak04	debris, shard or leaf	0	steady
 Mario4aRunSmoke00	smoke, steam or dust	0	steady
-MarioAirRecover00	water	0	steady
+MarioAirRecover00	water	0	steady	drop
 MarioAirRecover01	glow or lamp	300	steady
 MarioDamageBlueFire00	dark or shadow	0	steady
 MarioDamageBlueFire01	fire or lava	500	flicker
@@ -1402,9 +1402,9 @@ MarioDieDeathMud00	water	0	steady
 MarioDieDeathMud01	smoke, steam or dust	0	steady
 MarioDieDeathMud02	water	0	steady
 MarioDieDeathMud03	water	0	steady
-MarioDieSwim00	water	0	steady
+MarioDieSwim00	water	0	steady	drop
 MarioDieSwim01	water	0	steady
-MarioDieSwim02	water	0	steady
+MarioDieSwim02	water	0	steady	drop
 MarioElectricWire00	electricity	800	flicker
 MarioFireBall00	smoke, steam or dust	0	steady
 MarioFireBall01	fire or lava	500	flicker
@@ -1493,8 +1493,8 @@ MarioSpinRing00	spin of the player	400	flash
 MarioSpinRing01	debris, shard or leaf	0	steady
 MarioSuperSpinDriverEnd00	launch or pull star	300	pulse
 MarioSuperSpinDriverEnd01	launch or pull star	300	pulse
-MarioSweat00	water	0	steady
-MarioSweatSphere00	water	0	steady
+MarioSweat00	water	0	steady	drop
+MarioSweatSphere00	water	0	steady	drop
 MarioSwimBodyBubble00	water	0	steady	bubble
 MarioSwimBodyBubble01	water	0	steady	fizz
 MarioSwimBodyBubble02	water	0	steady	flat
@@ -1690,8 +1690,8 @@ NormalBlockBreak02	smoke, steam or dust	0	steady
 NormalBlockBreak03	impact flash	120	flash
 NormalBlockBreakWater00	water	0	steady
 NormalBlockBreakWater01	water	0	steady
-NormalBlockBreakWater02	water	0	steady
-NormalBlockBreakWater03	water	0	steady
+NormalBlockBreakWater02	water	0	steady	spray
+NormalBlockBreakWater03	water	0	steady	drop
 NoteBlur00	motion streak	0	streak
 NoteBlur01	motion streak	0	streak
 NoteGet00	pick-up glow	50	flash
@@ -1703,23 +1703,23 @@ OceanBigTurtleBubble01	water	0	steady	bubble
 OceanFloaterChurchBellRing00	water	0	steady
 OceanFloaterChurchBellRing01	pick-up glow	100	flash
 OceanFloaterChurchBellRing02	pick-up glow	100	flash
-OceanFloaterChurchRise00	water	0	steady
-OceanFloaterChurchRise01	water	0	steady
+OceanFloaterChurchRise00	water	0	steady	drop
+OceanFloaterChurchRise01	water	0	steady	spray
 OceanFloaterChurchRise02	water	0	steady
 OceanFloaterChurchRise03	water	0	steady
 OceanFloaterChurchRise04	water	0	steady
-OceanFloaterStepsRise00	water	0	steady
-OceanFloaterStepsRise01	water	0	steady
+OceanFloaterStepsRise00	water	0	steady	drop
+OceanFloaterStepsRise01	water	0	steady	spray
 OceanFloaterStepsRise02	water	0	steady
 OceanFloaterStepsRise03	water	0	steady
 OceanFloaterStepsRise04	water	0	steady
-OceanFloaterTypeURise00	water	0	steady
-OceanFloaterTypeURise01	water	0	steady
+OceanFloaterTypeURise00	water	0	steady	drop
+OceanFloaterTypeURise01	water	0	steady	spray
 OceanFloaterTypeURise02	water	0	steady
 OceanFloaterTypeURise03	water	0	steady
 OceanFloaterTypeURise04	water	0	steady
 OceanHomePlanetWaterFall00	water	0	steady
-OceanHomePlanetWaterFall01	water	0	steady
+OceanHomePlanetWaterFall01	water	0	steady	spray
 OceanHomePlanetWaterFallS00	water	0	steady
 OceanHomePlanetWaterFallS01	water	0	steady
 OceanHomeUnderRockSplash00	water	0	steady
@@ -1761,7 +1761,7 @@ PackunFlowerAttackSandColumn00	smoke, steam or dust	0	steady
 PackunFlowerAttackSandColumn01	smoke, steam or dust	0	steady
 PackunFlowerAttackSandColumn02	smoke, steam or dust	0	steady
 PackunFlowerAttackSandColumn03	smoke, steam or dust	0	steady
-PackunFlowerAttackSlaver00	water	0	steady
+PackunFlowerAttackSlaver00	water	0	steady	drop
 PackunFlowerBodyVanish00	debris, shard or leaf	0	steady
 PackunFlowerBodyVanish01	smoke, steam or dust	0	steady
 PackunFlowerDownSmoke00	smoke, steam or dust	0	steady
@@ -1771,7 +1771,7 @@ PackunFlowerPullSmoke02	smoke, steam or dust	0	steady
 PackunFlowerPullSmoke03	smoke, steam or dust	0	steady
 PackunFlowerPullSmoke04	smoke, steam or dust	0	steady
 PackunFlowerPullSmoke05	smoke, steam or dust	0	steady
-PackunFlowerSwoonSlaver00	water	0	steady
+PackunFlowerSwoonSlaver00	water	0	steady	drop
 PackunPetitBodyVanish00	debris, shard or leaf	0	steady
 PackunPetitBodyVanish01	smoke, steam or dust	0	steady
 Pal50Test00	glow or lamp	300	steady
@@ -1801,9 +1801,9 @@ PenguinSwimBodyBubble01	water	0	steady	fizz
 PenguinSwimBubble00	water	0	steady	flat
 PenguinSwimBubble01	water	0	steady	fizz
 PenguinSwimBubble02	water	0	steady	bubble
-PenguinSwimSurface00	water	0	steady
-PenguinSwimSurface01	water	0	steady
-PenguinSwimSurfaceBody00	water	0	steady
+PenguinSwimSurface00	water	0	steady	drop
+PenguinSwimSurface01	water	0	steady	spray
+PenguinSwimSurfaceBody00	water	0	steady	spray
 PetariAppearSmoke00	smoke, steam or dust	0	steady
 PetariAppearSmoke01	smoke, steam or dust	0	steady
 PetariHideSmoke00	smoke, steam or dust	0	steady
@@ -1985,8 +1985,8 @@ PrizeRingGet03	pick-up glow	50	flash		prizering
 PrizeRingGet04	pick-up glow	50	flash		prizering
 PrizeRingWaitLight00	pick-up glow	100	steady		dashring prizering
 PrizeRingWaitLight01	pick-up glow	50	flash		dashring prizering
-PukupukuLandSplash00	water	0	steady
-PukupukuLandSplash01	water	0	steady
+PukupukuLandSplash00	water	0	steady	drop
+PukupukuLandSplash01	water	0	steady	spray
 PukupukuSpinDamageBubble00	water	0	steady	flat
 PukupukuSpinDamageBubble01	water	0	steady	bubble
 PukupukuSwimBubble00	water	0	steady	bubble
@@ -2013,7 +2013,7 @@ RainCloudVanish01	water	0	steady
 RainLine00	motion streak	0	steady
 RainLine01	motion streak	0	steady
 RainSplash00	water	0	steady
-RainSplash01	water	0	steady
+RainSplash01	water	0	steady	drop
 RecoveryBubble00	water	0	steady	flat
 RecoveryBubble01	water	0	steady	flat
 RedCoinGet00	pick-up glow	100	flash
@@ -2147,7 +2147,7 @@ SkeletalFishBabyBreak00	debris, shard or leaf	0	steady
 SkeletalFishBabyBreak01	smoke, steam or dust	0	steady
 SkeletalFishBabySwimBubble00	water	0	steady	bubble
 SkeletalFishBabySwimBubble01	water	0	steady	fizz
-SkeletalFishBabySwimScrew00	water	0	steady
+SkeletalFishBabySwimScrew00	water	0	steady	drop
 SkeletalFishBabySwimScrew01	water	0	steady
 SkeletalFishBossDamageBorn00	debris, shard or leaf	0	steady
 SkeletalFishBossDamageBorn01	water	0	steady
@@ -2167,7 +2167,7 @@ SkeletalFishBossSwimBubble01	water	0	steady	fizz
 SkeletalFishGuardEyeLight00	glow or lamp	300	steady
 SkeletalFishGuardEyeLight01	glow or lamp	300	steady
 SkeletalFishGuardSwimScrew00	water	0	steady
-SkeletalFishGuardSwimScrew01	water	0	steady
+SkeletalFishGuardSwimScrew01	water	0	steady	drop
 SkeltalDamageLastA00	smoke, steam or dust	0	steady
 SkeltalDamageLastA01	impact flash	120	flash
 SkeltalDamageLastB00	impact flash	120	flash
@@ -2256,10 +2256,10 @@ SpringWaterL00	water	0	steady
 SpringWaterL01	water	0	steady
 SpringWaterL02	water	0	steady
 SpringWaterL03	water	0	steady
-SpringWaterL04	water	0	steady
+SpringWaterL04	water	0	steady	drop
 SpringWaterS00	water	0	steady
-SpringWaterS01	water	0	steady
-SpringWaterS02	water	0	steady
+SpringWaterS01	water	0	steady	drop
+SpringWaterS02	water	0	steady	spray
 StarDustVanish00	smoke, steam or dust	0	steady
 StarDustVanish01	star sparkle	150	own
 StarFanIcon00	water	0	steady
@@ -2872,17 +2872,17 @@ SuperSpinDriverShootSmoke00	smoke, steam or dust	0	steady
 SuperSpinDriverShootSmoke01	smoke, steam or dust	0	steady
 SuperSpinDriverShootSmoke02	smoke, steam or dust	0	steady
 SurfRaySplash00	water	0	steady
-SurfRaySplash01	water	0	steady
-SurfRaySplash02	water	0	steady
+SurfRaySplash01	water	0	steady	drop
+SurfRaySplash02	water	0	steady	spray
 SurfRaySwimDashSplash00	water	0	steady
 SurfRaySwimDashSplash01	water	0	steady
 SurfRaySwimDashSplash02	water	0	steady
-SurfRaySwimDashSplash03	water	0	steady
+SurfRaySwimDashSplash03	water	0	steady	drop
 SurfRaySwimSplash00	water	0	steady
-SurfRaySwimSplash01	water	0	steady
-SurfRaySwimSplash02	water	0	steady
+SurfRaySwimSplash01	water	0	steady	spray
+SurfRaySwimSplash02	water	0	steady	spray
 SurfRaySwimSplash03	water	0	steady
-SurfRaySwimSplash04	water	0	steady
+SurfRaySwimSplash04	water	0	steady	drop
 SwimShellBubble00	water	0	steady	flat
 SwimShellBubble01	water	0	steady	flat
 SwimShellBubble02	water	0	steady	bubble
@@ -2909,8 +2909,8 @@ SwitchBoxBreak04	impact flash	120	flash
 SwitchBoxBreakWater00	water	0	steady
 SwoonEnemy00	glow or lamp	300	steady
 SwoonEnemy01	star sparkle	150	own
-SyatiSurfaceSplash00	water	0	steady
-SyatiSurfaceSplash01	water	0	steady
+SyatiSurfaceSplash00	water	0	steady	drop
+SyatiSurfaceSplash01	water	0	steady	spray
 SyatiSwimFinBubbleL00	water	0	steady	bubble
 SyatiSwimFinBubbleR00	water	0	steady	bubble
 SyatiSwimScrewBubble00	water	0	steady	flat
@@ -2925,8 +2925,8 @@ SyatiSwimTurnBubble00	water	0	steady	flat
 SyatiSwimTurnBubble01	water	0	steady	fizz
 SyatiSwimTurnBubble02	water	0	steady	bubble
 SyatiSwimTurnSplash00	water	0	steady
-SyatiSwimTurnSplash01	water	0	steady
-SyatiSwimTurnSplash02	water	0	steady
+SyatiSwimTurnSplash01	water	0	steady	drop
+SyatiSwimTurnSplash02	water	0	steady	spray
 TailBallFireTrackFire00	fire or lava	250	flicker
 TailBallFireTrackFire01	fire or lava	500	flicker
 TailBallFireTrackFire02	fire or lava	500	flicker
@@ -2947,8 +2947,8 @@ TamakoroBreak04	impact flash	120	flash		tamakoro
 TamakoroBreak05	debris, shard or leaf	0	steady
 TeresaAppear00	warp or appearance	250	flash
 TeresaAppear01	warp or appearance	250	flash
-TeresaChiefSlaver00	water	0	steady
-TeresaChiefSweat00	water	0	steady
+TeresaChiefSlaver00	water	0	steady	drop
+TeresaChiefSweat00	water	0	steady	drop
 TeresaLoveBlur00	motion streak	0	steady
 TeresaLoveFind00	mark, emote or screen	0	steady
 TeresaLoveFind01	glow or lamp	300	steady
@@ -2968,10 +2968,10 @@ TeresaMansionDoorOpen01	warp or appearance	250	flash
 TeresaMansionDoorOpen02	warp or appearance	250	flash
 TeresaMarioSleepZ00	mark, emote or screen	0	steady
 TeresaMarioSleepZ01	mark, emote or screen	0	steady
-TeresaSlaver00	water	0	steady
-TeresaSlaverLoop00	water	0	steady
+TeresaSlaver00	water	0	steady	drop
+TeresaSlaverLoop00	water	0	steady	drop
 TeresaSpinBlur00	motion streak	0	streak
-TeresaSweat00	water	0	steady
+TeresaSweat00	water	0	steady	drop
 TestEddy00	glow or lamp	300	steady
 testFooFiterSpray00	debris, shard or leaf	0	steady
 testFooFiterSpray01	water	0	steady
@@ -3003,9 +3003,9 @@ TicoFatMetamorphosisGlow00	luma or magic	150	pulse		ticofat
 TicoFatMetamorphosisLight00	luma or magic	75	pulse		ticocomet ticofat
 TicoFatMetamorphosisLight01	luma or magic	150	pulse		ticocomet ticofat
 TicoFatScreenFog00	smoke, steam or dust	0	steady
-TicoFatSweatL00	water	0	steady
+TicoFatSweatL00	water	0	steady	drop
 TicoFatSweatL01	luma or magic	150	pulse		ticofat
-TicoFatSweatS00	water	0	steady
+TicoFatSweatS00	water	0	steady	drop
 TicoFatSweatS01	luma or magic	150	pulse		ticofat
 TicoFlyLight00	luma or magic	150	pulse		ticofat
 TicoFlyLight01	luma or magic	150	pulse		ticofat
@@ -3195,131 +3195,131 @@ WaterBazookaDownSparkTop01	electricity	800	flicker
 WaterBazookaExplosionLight00	explosion or fuse	1500	flash
 WaterBazookaShoot00	water	0	steady
 WaterBazookaShoot01	beam or laser	600	steady
-WaterBazookaShoot02	water	0	steady
+WaterBazookaShoot02	water	0	steady	drop
 WaterBazookaShoot03	beam or laser	600	steady
 WaterBazookaSmoke00	fire or lava	500	flicker
 WaterBazookaSmoke01	fire or lava	500	flicker
 WaterBazookaSmoke02	fire or lava	500	flicker
 WaterBazookaSmoke03	water	0	steady
 WaterBazookaSmoke04	water	0	steady
-WaterBound00	water	0	steady
+WaterBound00	water	0	steady	drop
 WaterBubbleSphere00	water	0	steady	fizz
 WaterBubbleSphere01	water	0	steady	bubble
-WaterBulletBreak00	water	0	steady
-WaterBulletBreak01	water	0	steady
-WaterBulletBreak02	water	0	steady
+WaterBulletBreak00	water	0	steady	drop
+WaterBulletBreak01	water	0	steady	drop
+WaterBulletBreak02	water	0	steady	spray
 WaterBulletBreak03	water	0	steady
-WaterChill00	water	0	steady
+WaterChill00	water	0	steady	drop
 WaterChill01	water	0	steady
 WaterChill02	water	0	steady
 WaterCircle00	water	0	steady
-WaterCircle01	water	0	steady
-WaterCircle02	water	0	steady
-WaterCircleLoop00	water	0	steady
-WaterCircleLoop01	water	0	steady
-WaterColumn00	water	0	steady
-WaterColumn01	water	0	steady
+WaterCircle01	water	0	steady	drop
+WaterCircle02	water	0	steady	spray
+WaterCircleLoop00	water	0	steady	drop
+WaterCircleLoop01	water	0	steady	spray
+WaterColumn00	water	0	steady	drop
+WaterColumn01	water	0	steady	spray
 WaterColumn02	water	0	steady
 WaterColumn03	water	0	steady
 WaterColumn04	water	0	steady
-WaterColumn05	water	0	steady
-WaterColumn06	water	0	steady
-WaterColumn07	water	0	steady
+WaterColumn05	water	0	steady	drop
+WaterColumn06	water	0	steady	drop
+WaterColumn07	water	0	steady	spray
 WaterColumnS00	water	0	steady
 WaterColumnS01	water	0	steady
 WaterColumnS02	water	0	steady
 WaterColumnS03	water	0	steady
-WaterColumnS04	water	0	steady
-WaterColumnS05	water	0	steady
-WaterColumnS06	water	0	steady
+WaterColumnS04	water	0	steady	drop
+WaterColumnS05	water	0	steady	drop
+WaterColumnS06	water	0	steady	spray
 WaterCover00	water	0	steady
 WaterCover01	water	0	steady
-WaterCover02	water	0	steady
+WaterCover02	water	0	steady	drop
 WaterCover03	water	0	steady
-WaterCoverWater00	water	0	steady
+WaterCoverWater00	water	0	steady	spray
 WaterCoverWater01	water	0	steady
-WaterCoverWater02	water	0	steady
+WaterCoverWater02	water	0	steady	drop
 WaterDrop00	water	0	steady
-WaterDrop01	water	0	steady
-WaterDrop02	water	0	steady
+WaterDrop01	water	0	steady	drop
+WaterDrop02	water	0	steady	drop
 WaterDropLine00	motion streak	0	steady
 WaterExplosion00	water	0	steady
-WaterExplosion01	water	0	steady
-WaterExplosion02	water	0	steady
+WaterExplosion01	water	0	steady	spray
+WaterExplosion02	water	0	steady	drop
 WaterExplosion03	explosion or fuse	1500	flash
 WaterExplosion04	explosion or fuse	1500	flash
 WaterExplosion05	explosion or fuse	1500	flash
 WaterExplosion06	explosion or fuse	1500	flash
 WaterExplosion07	explosion or fuse	1500	flash
 WaterExplosionLight00	water	0	steady
-WaterExplosionLight01	water	0	steady
-WaterExplosionLight02	water	0	steady
+WaterExplosionLight01	water	0	steady	spray
+WaterExplosionLight02	water	0	steady	drop
 WaterExplosionLight03	explosion or fuse	1500	flash
 WaterExplosionLight04	explosion or fuse	1500	flash
 WaterExplosionLight05	explosion or fuse	1500	flash
 WaterExplosionLight06	explosion or fuse	1500	flash
 WaterExplosionLight07	explosion or fuse	1500	flash
 WaterExplosionSkeletalFishBoss00	water	0	steady
-WaterExplosionSkeletalFishBoss01	water	0	steady
-WaterExplosionSkeletalFishBoss02	water	0	steady
+WaterExplosionSkeletalFishBoss01	water	0	steady	spray
+WaterExplosionSkeletalFishBoss02	water	0	steady	drop
 WaterExplosionSkeletalFishBoss03	explosion or fuse	1500	flash
 WaterExplosionSkeletalFishBoss04	explosion or fuse	1500	flash
 WaterExplosionSkeletalFishBoss05	explosion or fuse	1500	flash
 WaterExplosionSkeletalFishBoss06	explosion or fuse	1500	flash
 WaterExplosionSkeletalFishBoss07	explosion or fuse	1500	flash
-WaterfallCaveCoverBreak00	water	0	steady
-WaterfallCaveCoverBreak01	water	0	steady
+WaterfallCaveCoverBreak00	water	0	steady	spray
+WaterfallCaveCoverBreak01	water	0	steady	drop
 WaterfallCaveCoverBreak02	water	0	steady
-WaterfallCaveCoverBreak03	water	0	steady
+WaterfallCaveCoverBreak03	water	0	steady	drop
 WaterfallCaveCoverBreak04	water	0	steady
-WaterHovering00	water	0	steady
-WaterHovering01	water	0	steady
+WaterHovering00	water	0	steady	drop
+WaterHovering01	water	0	steady	spray
 WaterLayerBreak00	water	0	steady
-WaterLayerBreak01	water	0	steady
-WaterLayerBreak02	water	0	steady
-WaterLeakPipeSplash00	water	0	steady
-WaterLeakPipeSplash01	water	0	steady
-WaterLeakPipeSplash02	water	0	steady
+WaterLayerBreak01	water	0	steady	drop
+WaterLayerBreak02	water	0	steady	spray
+WaterLeakPipeSplash00	water	0	steady	spray
+WaterLeakPipeSplash01	water	0	steady	spray
+WaterLeakPipeSplash02	water	0	steady	drop
 WatermelonBreak00	water	0	steady
-WatermelonBreak01	water	0	steady
+WatermelonBreak01	water	0	steady	spray
 WaterPowerStreamSplash00	water	0	steady
 WaterPowerStreamSplash01	water	0	steady
-WaterPowerStreamSplash02	water	0	steady
+WaterPowerStreamSplash02	water	0	steady	drop
 WaterPowerStreamSplash03	water	0	steady
-WaterPowerStreamSplash04	water	0	steady
-WaterPowerStreamSplash05	water	0	steady
-WaterPowerStreamSplash06	water	0	steady
+WaterPowerStreamSplash04	water	0	steady	spray
+WaterPowerStreamSplash05	water	0	steady	drop
+WaterPowerStreamSplash06	water	0	steady	spray
 WaterPressureShoot00	water	0	steady
-WaterPressureShoot01	water	0	steady
-WaterPressureShoot02	water	0	steady
-WaterRoadEnd00	water	0	steady
+WaterPressureShoot01	water	0	steady	spray
+WaterPressureShoot02	water	0	steady	drop
+WaterRoadEnd00	water	0	steady	spray
 WaterRoadEnd01	water	0	steady
-WaterRoadEnd02	water	0	steady
-WaterRoadEnd03	water	0	steady
+WaterRoadEnd02	water	0	steady	drop
+WaterRoadEnd03	water	0	steady	spray
 WaterRoadEnd04	water	0	steady
 WaterRoadTop00	water	0	steady
 WaterRoadTop01	water	0	steady
 WaterRoadTop02	water	0	steady
-WaterRoadTop03	water	0	steady
-WaterRoadTop04	water	0	steady
+WaterRoadTop03	water	0	steady	drop
+WaterRoadTop04	water	0	steady	spray
 WaterRoadTopS00	water	0	steady
 WaterRoadTopS01	water	0	steady
-WaterRoadTopS02	water	0	steady
-WaterRoadTopS03	water	0	steady
-WaterRoadTopS04	water	0	steady
-WaterSphere00	water	0	steady
-WaterSphereLoop00	water	0	steady
+WaterRoadTopS02	water	0	steady	drop
+WaterRoadTopS03	water	0	steady	spray
+WaterRoadTopS04	water	0	steady	spray
+WaterSphere00	water	0	steady	spray
+WaterSphereLoop00	water	0	steady	spray
 WaterSpin00	water	0	steady
 WaterSpin01	water	0	steady
-WaterSpin02	water	0	steady
-WaterSpin03	water	0	steady
-WaterSpin04	water	0	steady
+WaterSpin02	water	0	steady	drop
+WaterSpin03	water	0	steady	drop
+WaterSpin04	water	0	steady	spray
 WaterSplash00	water	0	steady
-WaterSplash01	water	0	steady
-WaterSplash02	water	0	steady
+WaterSplash01	water	0	steady	drop
+WaterSplash02	water	0	steady	spray
 WaterSplashS00	water	0	steady
-WaterSplashS01	water	0	steady
-WaterSplashS02	water	0	steady
+WaterSplashS01	water	0	steady	drop
+WaterSplashS02	water	0	steady	spray
 WhiteRoomParticle00	warp or appearance	250	flash		whiteroom
 WhiteRoomParticle01	warp or appearance	250	flash		whiteroom
 WhiteSmoke00	smoke, steam or dust	0	steady
@@ -3331,7 +3331,7 @@ WoodBoxBreakWater00	water	0	steady
 WormEatenHillSplash00	water	0	steady
 WormEatenHillSplash01	water	0	steady
 WormEatenHillSplash02	water	0	steady
-WormEatenHillSplash03	water	0	steady
+WormEatenHillSplash03	water	0	steady	drop
 YellowChipGet00	pick-up glow	100	flash
 YellowChipGet01	pick-up glow	100	flash
 YellowChipWaitLight00	pick-up glow	100	flash

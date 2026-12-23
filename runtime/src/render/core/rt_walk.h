@@ -1730,6 +1730,8 @@ public:
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
     // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    std::vector<std::uint32_t> frame_white;  // the constants of the frame's spray and drop draws (rt_white_rows)
+    float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the

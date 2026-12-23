@@ -832,6 +832,7 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_views_.assign(list.view_count, WalkView{});
     walk_constants_.assign(list.constants_count, core::StaticSlot{});
     walk_constants_known_.assign(list.constants_count, 0u);
+    rt_white_reset();
     walk_constants_static_.assign(list.constants_count, 0u);
     walk_material_at_.assign(list.constants_count, NEBULA_NONE32);
     walk_lerped_.clear();
@@ -995,6 +996,8 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
 
     walk_material_settle(index);
     const float* rows = walk_material_rows(index);
+    std::vector<float> lit;
+    rt_white_rows(index, rows, std::size_t{constants.vertex_rows} + constants.pixel_rows, lit);
     std::memcpy(vertex.cpu, rows, vertex_bytes);
     std::memcpy(pixel.cpu, rows + std::size_t{constants.vertex_rows} * 4u, pixel_bytes);
     return slot;
