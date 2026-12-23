@@ -662,14 +662,16 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         .map(|(shape, at)| {
             let (held, open) = art.shown_with(*shape, at, false, made.and_then(|m| m.swap));
             let held = first(held);
-            if lit { (art_split::hue_kept(held, open), open.map(|v| v.max(0.0))) } else { (held, held) }
+            // Only light takes a surface past white with its hue to keep. A program with no light in it clips the paint
+            // itself, a channel at a time, and that is the paint's colour (an orange of twice itself is yellow).
+            if lit && art.split.lit { (art_split::hue_kept(held, open), open.map(|v| v.max(0.0))) } else { (held, held) }
         })
         .collect();
     let target: Vec<V3> = both.iter().map(|b| b.0.map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)) * level.exp2())).collect();
     let shown: Vec<V3> = target.iter().map(|t| t.map(encoded)).collect();
     // The same before the screen's limit: where the stages only multiply, a gain past 1 says it exactly, and the record's
     // own limit (ArtColour::at) does what the console's did. Found beside the limited one; the nearer is taken.
-    let past = lit && both.iter().any(|b| b.1.iter().any(|&v| v > 1.0));
+    let past = lit && art.split.lit && both.iter().any(|b| b.1.iter().any(|&v| v > 1.0));
     let by = encoded(level.exp2());
     let opened: Vec<V3> = both.iter().zip(&shown).map(|(b, s)| if b.1.iter().any(|&v| v > 1.0) { b.1.map(|v| v / over * by) } else { *s }).collect();
     let vertex: Vec<V3> = points
@@ -1137,13 +1139,15 @@ fn own_by_paint(f0: [f32; 3]) -> ArtColour {
 }
 
 /// `art=warp`: the map that warps the material's reflections, as the record's picture about the surface's own colour
-/// `flat`: its slot, and the art with its gain over the picture's mean. None where no picture warps.
-fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour) -> Option<(u32, ArtColour)> {
+/// `flat`: its slot, and the art with its gain over the picture's mean, its light and dark `contrast` times as strong
+/// about that mean (the colour there stays `flat`). None where no picture warps.
+fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast: f32) -> Option<(u32, ArtColour)> {
     let &[coord, map, ..] = m.warp_orders.first()?;
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
-    let gain = [0, 1, 2].map(|k| flat.gain[k] / picture.mean[k].max(0.05) as f32);
-    Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, detail: 1.0, ..flat }))
+    let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).min(ART_MOST));
+    let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
+    Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
 }
 
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
@@ -1214,7 +1218,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if row.set.f0_paint {
             s.art = own_by_paint(s.f0);
         }
-        let warped = if row.set.art_warp { warp_picture(laid, m, s.art) } else { None };
+        let warped = if row.set.art_warp { warp_picture(laid, m, s.art, row.set.warp_contrast.unwrap_or(1.0)) } else { None };
         if let Some((_, art)) = warped {
             s.art = art;
         }
@@ -1224,7 +1228,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if let Some(under) = row.set.under {
             s.art = s.art.over(under);
         }
-        s.texture[0] = if flat { NO_TEXTURE } else { warped.map_or(colour.slot, |w| w.0) };
+        s.texture[0] = warped.map_or(if flat { NO_TEXTURE } else { colour.slot }, |w| w.0);
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
@@ -2224,6 +2228,35 @@ mod tests {
         assert!(lit[2] > shade[2] + 0.1, "{lit:?} {shade:?}");
     }
 
+    /// A program with no light in it that doubles a map past white clips it a channel at a time, and the record says
+    /// that colour; where light comes into the same stage the hue stays.
+    #[test]
+    fn paint_doubled_past_white_is_clipped_and_under_light_keeps_its_hue() {
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::census_invariants::shipped;
+        let one: fn([f64; 3]) -> f64 = |_| 1.0;
+        let record = |raster: u8| {
+            let (mut ir, pictures, mesh, posed) = ball(&asset("plate", [[220, 160, 0], [220, 160, 0]], one, "painted-metal", ""));
+            ir.materials[0].stages[0].color_in = [15, 8, raster, 15];
+            ir.materials[0].stages[0].color_scale = 1;
+            ir.materials[0].channels[0].enable = 1;
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let split = art_split::split(m).unwrap();
+            let mut tables = shipped().unwrap();
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{:016x}\t\tpainted-metal\t\tverified\ta plate\tplate\n", laid.signature(m, &split).0);
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            let surface = made_of("plate", &laid, &tables, &Written::default()).unwrap().0[0].surface;
+            let read = surface.texture[0] & NO_TEXTURE != NO_TEXTURE;
+            let texel = if read { [220.0, 160.0, 0.0].map(|v| v / 255.0) } else { [1.0; 3] };
+            surface.art.at(texel, [1.0; 3]).map(materials_table::encoded)
+        };
+        let (unlit, lit) = (record(12), record(10));
+        // (A painted metal's albedo stops at 0.90, 0.955 as drawn.)
+        assert!(unlit[0] > 0.93 && (unlit[1] / unlit[0] - 1.0).abs() < 0.02 && unlit[2] < 0.02, "clipped to yellow: {unlit:?}");
+        assert!(lit[0] > 0.93 && (lit[1] / lit[0] - 160.0 / 220.0).abs() < 0.03, "the orange's hue under light: {lit:?}");
+    }
+
     /// Marble planet's frame draws a gold reflection alone: by `f0=paint` it is the metal's gold on a white corner and
     /// redder on an orange one, never the black its art is.
     #[test]
@@ -2244,13 +2277,19 @@ mod tests {
         ir.materials[0].warp_orders = vec![[0, 0, 0, 0]];
         let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
         let flat = ArtColour { gain: [0.5; 3], ..ArtColour::MAP };
-        let (slot, art) = warp_picture(&laid, &ir.materials[0], flat).expect("a picture warps");
+        let (slot, art) = warp_picture(&laid, &ir.materials[0], flat, 1.0).expect("a picture warps");
         assert_eq!(slot & NO_TEXTURE, 0, "the warp's map");
         let mean = laid.picture(&ir.materials[0], 0).expect("its picture").0.mean;
         assert!((0..3).all(|k| (f64::from(art.gain[k]) * mean[k] - 0.5).abs() < 1e-5), "{art:?} {mean:?}");
+        // At four times the contrast the mean still shows the colour, and a tenth under it shows four tenths less.
+        let (_, four) = warp_picture(&laid, &ir.materials[0], flat, 4.0).expect("a picture warps");
+        for k in 0..3 {
+            let shown = |texel: f64| f64::from(four.gain[k]) * texel + f64::from(four.base[k]);
+            assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.3).abs() < 1e-5, "{four:?} {mean:?}");
+        }
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
-        assert!(warp_picture(&laid, &none, flat).is_none());
+        assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains
