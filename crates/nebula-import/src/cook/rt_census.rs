@@ -610,17 +610,13 @@ pub const LIVE_NEON: [(&str, &str); 1] = [("astrostarplate*", "silver_v(3)")];
 pub const LIVE_NEON_ROUGHNESS: f32 = 0.1;
 /// Their light, candela a metre of their length, and their own brightness, candela a square metre.
 pub const LIVE_NEON_LIGHT: (f32, f32) = (60.0, 100.0);
-/// Live brass (RTAAA-043): the Observatory's telescope, whose brass is its vertex colour times its map and a metal sphere
-/// map, unlit. Read as a base it is a flat 0.5 grey, so the cook filed it as clear glass and the tracer drew it black. As
-/// the star plates' silver: a gloss of metal 1 (LIVE_BRASS_ROUGHNESS: Tier A's polished finish, m15), the F0 its live
-/// program's colour.
-pub const LIVE_BRASS: [(&str, &str); 1] = [("astrodomeobservatory", "Telescope_v")];
+/// Live brass (RTAAA-043): the Observatory's telescope and the compass star on the floor beside it, whose brass is its
+/// vertex colour times its map and a metal sphere map, unlit. Read as a base it is a flat 0.5 grey, so the cook filed it
+/// as clear glass and the tracer drew it black. As the star plates' silver: a gloss of metal 1 (LIVE_BRASS_ROUGHNESS:
+/// Tier A's polished finish, m15), the F0 its live program's colour. The star was a glow until gold7: a light is left to
+/// the game's own picture, so it lay flat on the traced floor and Mario, who stands on it, threw no shadow.
+pub const LIVE_BRASS: [(&str, &str); 2] = [("astrodomeobservatory", "Telescope_v"), ("astrodomeobservatory", "Pointer_v")];
 pub const LIVE_BRASS_ROUGHNESS: f32 = TIER_A_POLISHED;
-/// Live glows (RTAAA-043): the Observatory's compass star on the floor of the galaxy map, an unlit layer blended over the
-/// floor (about 0.7 alpha) whose gold is its vertex colour times its map and a metal sphere map. Filed as clear glass it
-/// read as an opaque black mirror; it is a glow (class emissive) of its live program's colour, blended as the game blends
-/// it, the floor tiles seen through it.
-pub const LIVE_GLOWS: [(&str, &str); 1] = [("astrodomeobservatory", "Pointer_v")];
 /// Live panes (m15): the Observatory's skylight over the telescope, whose colour is its vertex colour times its window
 /// map and a metal sphere map, unlit, with nothing modelled behind it. Filed as clear glass at its 0.5 grey read base
 /// it showed the black void through it (the same program as the telescope and the compass star). A backed window's
