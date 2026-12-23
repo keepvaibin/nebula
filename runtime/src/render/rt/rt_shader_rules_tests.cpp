@@ -313,11 +313,16 @@ bool a_traced_glow_is_light() {
                          same("kRoom", 1.0f - galaxy::pbr::kPbrShoulder) && same("kWhite", galaxy::pbr::pbr_shoulder(1.0f, 1.0f)) &&
                          same("kWideLightMost", galaxy::pbr::kPbrSceneMost),
                      "the glow's curve is the display's");
-    ok &= expect(bloom::light_glow(false, false) == 0.0f && bloom::light_glow(false, true) == 0.0f && bloom::light_glow(true, false) == 1.0f && bloom::light_glow(true, true) == 2.0f,
+    ok &= expect(bloom::light_glow(false, false, false) == 0.0f && bloom::light_glow(false, false, true) == 0.0f && bloom::light_glow(true, false, false) == 1.0f &&
+                     bloom::light_glow(true, false, true) == 2.0f,
                  "a traced frame's glow alone is light");
+    // The halo the game paints about one thing (the normal bloom's own draws: a street lamp's stars, a barrier's band) stays the game's, weaker.
+    ok &= expect(bloom::light_glow(true, true, false) == 0.0f && bloom::light_glow(true, true, true) == 0.0f && bloom::glow_share(true, true) >= 0.5f &&
+                     bloom::glow_share(true, true) < 1.0f && bloom::glow_share(true, false) == bloom::kGlare && bloom::glow_share(false, true) == 1.0f && bloom::glow_share(false, false) == 1.0f,
+                 "a painted halo stays while tracing, and the whole picture's glow is light");
     for (const char* file : {"game_bloom.cpp", "vk/game_bloom_vk.cpp", "mtl/game_bloom_mtl.mm"}) {
         const std::string host = shader((std::string("../../src/render/") + file).c_str());
-        ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "(light != 0.0f ? bloom::kGlare : 1.0f)"),
+        ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "bloom::light_glow(in.traced, normal, ") && holds(host, "* bloom::glow_share(in.traced, normal)"),
                      "each renderer hands the glow its way");
         // The scene the glow is added to is a picture of its own: left in keep_, the next frame's trade freed it while the card read it.
         ok &= expect(holds(host, ", in, lit_, ") && holds(host, "additive ? lit_"), "the lit scene is no picture the trade frees");

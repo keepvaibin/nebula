@@ -23,8 +23,14 @@ namespace galaxy::render::bloom {
 // is spread about it, near what an eye scatters (0.24 % two degrees off a lamp of one degree, by the CIE's 10 E / angle^2),
 // times the game's own fade and the player's setting: black at the edge of a lamp of four whites stays under 8 of 255.
 inline constexpr float kGlare = 0.0015f;
-[[nodiscard]] constexpr float light_glow(bool traced, bool unclamped) noexcept {
-    return !traced ? 0.0f : unclamped ? 2.0f : 1.0f;
+// So is the simple bloom, which takes the whole picture. The normal one takes only what the game draws for its glow alone (a street
+// lamp's stars, an energy field's band, a sun's blaze): a halo painted for that thing, which stays the game's at kHalo of its strength.
+inline constexpr float kHalo = 0.6f;
+[[nodiscard]] constexpr float light_glow(bool traced, bool normal, bool unclamped) noexcept {
+    return !traced || normal ? 0.0f : unclamped ? 2.0f : 1.0f;
+}
+[[nodiscard]] constexpr float glow_share(bool traced, bool normal) noexcept {
+    return !traced ? 1.0f : normal ? kHalo : kGlare;
 }
 
 // BloomEffect's rings (sL1RadAndOfs, sL2RadAndOfs: radii in frame heights, taps per ring) and BloomEffectSimple's one
