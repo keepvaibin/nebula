@@ -210,15 +210,15 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
             node.shader == RtShader::SunBlur);
 }
 // A node a plan with raw signals leaves out (RtPlan::raw) besides the denoiser's own and what reads its pictures
-// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), and the
-// clear layer's where the outside denoiser takes that layer too.
+// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce that
+// reads that filter's first image (indirect-raw reads the last), and the clear layer's where the outside denoiser takes that layer too.
 constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     if (node.guides) {
         return false;
     }
     switch (node.shader) {
     case RtShader::Sun: return !node.clear;
-    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: return true;
+    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: return true;
     case RtShader::ClearTime: return !clear_apart;
     default: return false;
     }
@@ -2619,9 +2619,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::Indirect) {
                 // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 its light on the screen (DiffuseOut), 2 the dome's counts,
-                // 3 half the pixels; w the shading frame; the values this frame's eye from the frame before's.
+                // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
+                // frame before's.
                 pc.pass[1] = indirect_mode;
-                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u);
+                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u);
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::Reflect) {
