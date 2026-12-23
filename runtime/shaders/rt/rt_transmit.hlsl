@@ -501,6 +501,15 @@ float wave_sunlit(uint at, float3 place, float3 n) {
     const float3 still = rt_ring_normal(ring, place), sun = rt_sun_about(still);
     return clamp(1.0f + kWaveSunlit * dot(n - still, sun), 0.5f, 1.6f);
 }
+// A thin fall in a dim room is all but clear against what lies behind it: the air falling water draws in is what the eye
+// finds it by, so its white water has a floor there (the Observatory's fountain). None in daylight (`froth`, the light on
+// white water, past kFallDimTo) and none on a thick fall (`sheet` past kFallThinTo units).
+static const float kFallDimWhite = 0.4f, kFallDimFrom = 0.2f, kFallDimTo = 0.6f, kFallThinTo = 90.0f;
+float fall_dim_white(float3 froth, float sheet) {
+    const float dim = saturate((kFallDimTo - dot(froth, float3(0.2126f, 0.7152f, 0.0722f))) / (kFallDimTo - kFallDimFrom));
+    const float thin = saturate((kFallThinTo - sheet) / (kFallThinTo - kFallStrand));
+    return kFallDimWhite * dim * thin;
+}
 // What a fall's water sends toward the eye at a point, its share `white` white water (lit as froth), the rest clear
 // water: its surface's Fresnel share `mirror` goes to the mirror rt_clear.hlsl lays over it (that share's light is the
 // mirror's, never also the sheet's), the rest passes into the sheet (fall_sheet). With the air between its strands
@@ -508,6 +517,7 @@ float wave_sunlit(uint at, float3 place, float3 n) {
 // + L_scatter)]: rt_clear.hlsl adds W (1 - Q) F L_mirror and takes nothing more from T (by taking its Fresnel share of
 // the whole of T it dimmed the air gaps and the white water twice, the clear water twice over: TO-PEER Batch A).
 float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror) {
+    white = max(white, fall_dim_white(froth, sheet));
     const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }

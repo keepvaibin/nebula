@@ -1547,6 +1547,35 @@ bool a_pools_froth_is_beside_its_mirror() {
     return ok;
 }
 
+// The sea as a shallow to the light: a beam's and a picture's absorption counts a longest way (the game's seas are
+// toys tens of metres deep), while the deep water's own colour takes the whole way, or it would vanish.
+bool the_seas_light_counts_a_shallows_way() {
+    const std::string text = shader("rt_common.hlsli");
+    bool ok = expect(holds(text, "static const float kWaterLongestWay = 1500.0f;") &&
+                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay));") &&
+                         holds(text, "static const float kWaterLongestLook = 20000.0f;") &&
+                         holds(text, "const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;") &&
+                         holds(text, "const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));"),
+                     "rt_common.hlsli: the absorption holds its way, the cover takes the whole of it");
+    // Beach Bowl's clear way (4000 x 7) and the sea's ratios: a bed's sun keeps over 7/10 of its red and 9/10 of green.
+    const double clear = 28000.0, held = 1500.0;
+    ok &= expect(std::exp(-held / clear * 0.340 / 0.0565) > 0.7 && std::exp(-held / clear) > 0.9,
+                 "a bed far under the game's surface keeps its colour");
+    // The far look: red all but gone, green and blue kept by about half (a light cyan, not navy).
+    const double look = 20000.0;
+    ok &= expect(std::exp(-look / clear * 0.340 / 0.0565) < 0.05 && std::exp(-look / clear) > 0.4,
+                 "the far water under Beach Bowl's sea is a light cyan");
+    return ok;
+}
+
+// A thin fall in a dim room has white water the eye finds it by; in daylight and on a thick fall it adds none.
+bool a_thin_fall_in_a_dim_room_is_seen() {
+    const std::string text = shader("rt_transmit.hlsl");
+    return expect(holds(text, "white = max(white, fall_dim_white(froth, sheet));") &&
+                      holds(text, "return kFallDimWhite * dim * thin;"),
+                  "rt_transmit.hlsl: a thin fall's white has a floor in a dim room");
+}
+
 // The composite (rt_apply.hlsl) comes after every filter: what it draws by chance is seen as it fell. Its one random pick is
 // a black hole's lens; a thin sheet's far side is the radiance cache's, read between its cells.
 bool the_composite_draws_no_light_by_chance() {
@@ -2175,6 +2204,8 @@ int main(int argc, char** argv) {
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     ok &= a_reliefs_shadow_is_on_its_highlight();
     ok &= a_pools_froth_is_beside_its_mirror();
+    ok &= the_seas_light_counts_a_shallows_way();
+    ok &= a_thin_fall_in_a_dim_room_is_seen();
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
