@@ -1079,6 +1079,30 @@ void a_clear_gem_is_clear_with_a_tint() {
     expect(worn(plain, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
 }
 
+// Glass whose record lets a hue through takes it as a clear gem does; a window, ice, water and a gem are left as they are.
+void glass_takes_its_records_hue() {
+    pbr::SurfaceNumbers s;
+    s.transport = pbr::Transport::Solid;
+    s.through = {1.0f, 0.8f, 0.2f};
+    const pbr::SurfaceRecord gold = pbr::pack_surface(s);
+    s.through = {0.95f, 0.971f, 0.959f};
+    const pbr::SurfaceRecord window = pbr::pack_surface(s);
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u;
+    const auto left = [&](std::uint32_t look, std::uint32_t ior, const pbr::SurfaceRecord& record) {
+        std::uint32_t colour = 0x14FFFFFFu, index = ior << 12u | 38u;
+        rt_glass_hue(look, colour, index, record);
+        return colour == 0x14FFFFFFu && index == (ior << 12u | 38u);
+    };
+    expect(left(glass, 50u, window) && left(glass, 31u, gold) && left(glass, 33u, gold) && left(glass, 78u, gold) && left(kRtmtWater, 50u, gold),
+           "no hue, or no glass");
+    std::uint32_t colour = 0x14FFFFFFu, index = 1u << 31u | 50u << 12u | 38u;
+    rt_glass_hue(glass, colour, index, gold);
+    expect((colour & 255u) == 255u && (colour >> 8u & 255u) >= 202u && (colour >> 8u & 255u) <= 206u && (colour >> 16u & 255u) >= 49u &&
+               (colour >> 16u & 255u) <= 53u && colour >> 24u == 0x14u,
+           "a star ball is gold");
+    expect(index == (1u << 31u | 50u << 12u | 254u), "all of it, its index and marks kept");
+}
+
 // A gem drawn solid (a Star Bit, a door's jewel) is dyed through for the eye, and to every ray a polished stone of its colour.
 void a_gem_drawn_solid_is_dyed_through() {
     pbr::SurfaceNumbers s;
@@ -1401,6 +1425,7 @@ int main(int count, char** arguments) {
     a_glow_of_two_colours();
     the_look_of_a_record();
     a_clear_gem_is_clear_with_a_tint();
+    glass_takes_its_records_hue();
     a_gem_drawn_solid_is_dyed_through();
     the_observatory_pipes();
     a_lamp_takes_its_cores_hue();

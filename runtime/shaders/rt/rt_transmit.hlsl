@@ -753,11 +753,12 @@ static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
 // octagonal tube read a flat matte teal with no facet lit apart from the next.
 static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 // The light that comes into a cut stone from every side, in shade too, or over dark ground nothing shows its hue: kGemShine of what the
-// stage lays on a white thing, half as much again through a facet that looks up and half as little through one that looks down.
+// stage lays on a white thing, half as much again through a facet that looks down and half as little through one that looks up: the light
+// comes in from above and leaves the stone below, so its upper facets are clear and its lower ones hold its hue.
 static const float kGemShine = 1.2f;
 float gem_shine(float3 n) {
     const float up = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(n, normalize(g_up.xyz)) : 0.0f;
-    return kGemShine * (1.0f + 0.5f * up) * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f));
+    return kGemShine * (1.0f - 0.5f * up) * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f));
 }
 float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;

@@ -5396,6 +5396,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     if (core::rt_is_gem(words[11], words[15])) {
                         core::rt_gem(!second, words[12], words[15], words[23], shown);
                     }
+                    core::rt_glass_hue(words[11], words[12], words[15], shown);
                     words[18] = kRtRecordFlag | rt_->frame_records.add(shown);  // its place, set after the items
                     // Its pictures' coordinate where that is not the mesh's first, which is the one in the vertex a ray reads.
                     words[22] = core::rt_later_word(mesh.later, core::rt_record_coordinate(shown), mesh.further, mesh.further_stride, arena);

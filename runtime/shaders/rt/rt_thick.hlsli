@@ -135,6 +135,7 @@ struct ThickLook {
     float slope_lost;  // the slope variance the footprint no longer shows: into the roughness (Toksvig)
     float sheen;       // the soft light its wet skin shows from over the eye's shoulder, 0 to 1 (kThickDarkMatter, kThickHoney; else 0)
     float deep;        // how much honey the look goes through, 0 none to 1 (kThickHoney; else 0)
+    float flow;        // how much of a bright line that runs over it stands here, 0 to 1 (kThickHoney; else 0)
 };
 
 inline ThickLook thick_flat(ThickPlace p) {
@@ -147,6 +148,7 @@ inline ThickLook thick_flat(ThickPlace p) {
     l.slope_lost = 0.0f;
     l.sheen = 0.0f;
     l.deep = 0.0f;
+    l.flow = 0.0f;
     return l;
 }
 
@@ -179,6 +181,25 @@ inline float thick_sheen(float3 n, float3 view) {
     const float at = saturate(dot(back, key) / sqrt(max(dot(key, key), 1e-6f))), two = at * at;
     return two * two * two;
 }
+// The bright lines that run over honey: the game lays four round lights over it by its normal as the eye sees it (HighLightSample) and
+// bends them by small waves (IndBendSmple, 110 to 180 units each): what shows is their edge, a thin line that runs from wave to wave.
+// Its two large ones here, x and y where, z how wide.
+static const float3 kThickFlowKey = float3(0.46f, 0.44f, 0.42f), kThickFlowSide = float3(-0.52f, -0.30f, 0.34f);
+static const float3 kThickFlowLight = float3(1.0f, 0.84f, 0.3f);
+static const float kThickFlowLength = 150.0f, kThickFlowSwell = 8.0f, kThickFlowSeconds = 9.0f, kThickFlowEdge = 0.05f;
+inline float thick_flow_edge(float right, float over, float3 spot) {
+    const float a = right - spot.x, b = over - spot.y;
+    const float off = saturate(1.0f - abs(sqrt(a * a + b * b) - spot.z) / kThickFlowEdge);
+    return off * off * (3.0f - 2.0f * off);
+}
+inline float thick_flow(float3 n, float3 view) {
+    const float3 across = float3(view.z, 0.0f, -view.x);
+    const float wide = sqrt(max(dot(across, across), 1e-6f));
+    const float3 right = across * (1.0f / wide);
+    const float3 over = cross(view, right);
+    const float x = dot(n, right), y = dot(n, over);
+    return saturate(thick_flow_edge(x, y, kThickFlowKey) + thick_flow_edge(x, y, kThickFlowSide));
+}
 struct ThickPaint {
     float3 colour;
     float rough;
@@ -195,6 +216,7 @@ inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough
         const float3 through = float3(exp(-kThickHoneyTakes.x * l.deep), exp(-kThickHoneyTakes.y * l.deep), exp(-kThickHoneyTakes.z * l.deep));
         const float3 amber = colour * through;
         p.colour = lerp(float3(saturate(amber.x), saturate(amber.y), saturate(amber.z)), kThickHoneySheen, kThickHoneySheenMost * l.sheen);
+        p.colour = lerp(p.colour, kThickFlowLight, l.flow);
         p.rough = 0.12f;
     }
     p.colour = p.colour * l.open_;
@@ -426,6 +448,12 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
             const float3 down = bent * (kThickHoneyHalf * fit * crown / sqrt(max(1.0f - dot(bent, bent), 0.2f)));
             const float cloud = thick_level_of(p.word, field.light(l.uv + float2(dot(down, p.over_u) + 0.37f, dot(down, p.over_v) + 0.21f), max(lod, 2.0f)));
             l.deep = saturate(crown * (0.35f + 1.0f * cloud));
+            ThickKind ripples = kind;
+            ripples.length_ = kThickFlowLength;
+            ripples.swell = kThickFlowSwell;
+            ripples.seconds = kThickFlowSeconds;
+            const ThickSwell ripple = thick_swell(ripples, p.place, p.smooth_, foot.across, foot.along, p.seconds);
+            l.flow = thick_flow(normalize(p.smooth_ - ripple.rise), p.view);
         }
         const float about = thick_height_at(field, p.word, l.uv, lod + kThickWide);
         l.open_ = 1.0f - kThickFoot * fit * saturate(about - r.height);

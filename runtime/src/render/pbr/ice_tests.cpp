@@ -115,10 +115,13 @@ void a_facet_leans_by_its_picture() {
         for (int k = 0; k <= 10; ++k) {
             const float level = 0.1f * float(k);
             const float3 a = ice_facet(n, u, v, level, 1.0f), next = ice_facet(n, u, v, level + 0.05f, 1.0f);
-            expect(dot(a, n) > 0.993f && dot(a, n) < 0.999f, "a facet leans 3 to 7 degrees: a slab stays a slab, and what is seen in it whole");
-            expect(dot(a, next) < 0.998f, "two facets of near lights mirror two ways");
+            expect(dot(a, n) > 0.996f && dot(a, n) < 0.9995f, "a facet leans 2 to 5 degrees: a slab stays a slab, and what is seen in it whole");
+            expect(dot(a, next) < 0.9995f, "two facets of near lights mirror two ways");
             expect(near(dot(ice_facet(n, u, v, level, 0.0f), n), 1.0f, 1e-5f), "too far off to be told apart, the face is even");
         }
+        // Halfway between two facets the face leans no further than either.
+        const float3 between = ice_leaned(n, ice_lean(u, v, 0.2f) * 0.5f + ice_lean(u, v, 0.7f) * 0.5f, 1.0f);
+        expect(dot(between, n) >= dot(ice_facet(n, u, v, 0.2f, 1.0f), n) - 1e-4f, "an edge between two facets lies between their leans");
         // A coordinate that gives no way over the face (a mesh with none) leaves it as it is.
         const float3 none(0.0f, 0.0f, 0.0f);
         expect(near(dot(ice_facet(n, none, none, 1.0f, 1.0f), n), 1.0f, 1e-5f), "no coordinate, no lean");

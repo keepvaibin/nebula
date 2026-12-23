@@ -82,7 +82,8 @@ static const float kIceFacetSkin = 0.415f;  // repeats of the facets a repeat of
 static const float kIceFacetDeep = -0.21f;  // and deeper in it (BackFaceMat's)
 static const float kIceDeep = 45.0f;        // units under the skin at which the deeper facets lie
 static const float kIceUnder = 12.0f;       // and the streaks of frosted ice
-static const float kIceTilt = 0.08f;        // how far a facet leans: 5 degrees; at 11 the look through it curled like water
+static const float kIceTilt = 0.04f;       // how far a facet leans: 2 degrees; at 5 what stood under the lake was a mosaic, at 11 it curled like water
+static const float kIceFacetPicture = 128.0f;  // texels of that picture a repeat
 static const float kIceStreakRise = 1.6f;   // units a streak stands up, and the most it may lean
 static const float kIceStreakLean = 0.12f;
 static const float kIceFacetTexels = 10.0f; // a facet's width in its picture
@@ -169,9 +170,15 @@ inline float ice_told(float texels) {
 }
 // The lean of a facet of this level: one way for one level, so a facet is one plane, and its neighbours lean other ways. `u`, `v`
 // the ways of the mesh's coordinate over the face, unit.
-inline float3 ice_facet(float3 normal, float3 u, float3 v, float level, float told) {
+inline float3 ice_lean(float3 u, float3 v, float level) {
     const float turn = level * 23.0f;
-    return normalize(normal + (u * cos(turn) + v * sin(turn)) * (kIceTilt * told));
+    return u * cos(turn) + v * sin(turn);
+}
+inline float3 ice_leaned(float3 normal, float3 lean, float told) {
+    return normalize(normal + lean * (kIceTilt * told));
+}
+inline float3 ice_facet(float3 normal, float3 u, float3 v, float level, float told) {
+    return ice_leaned(normal, ice_lean(u, v, level), told);
 }
 static const float kIceFaceted = 0.5f;      // in the skin's word for the clear pass: it has facets; over it, what they turn back
 // The share a facet turns back beyond its Fresnel's: a crack with air behind it, where the picture is light.
