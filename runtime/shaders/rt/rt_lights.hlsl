@@ -294,8 +294,7 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
     const bool under = (g_more.z & 4096u) != 0u;
     float2 u = rt_sample(uint2(pixel), g_more.y, kSampleLightDisc | kSampleSecond);
     float3 light = float3(0.0f, 0.0f, 0.0f), shine = light;
-    float sum = 0.0f, near_ = 0.0f, shine_near = 0.0f, kept_share = 0.0f, kept_shows = 1.0f;
-    float3 kept_light = light, kept_shine = light;
+    float sum = 0.0f, near_ = 0.0f, shine_near = 0.0f, kept_share = 0.0f;
     uint kept = 0u;
     [loop] for (uint word = 0u, bits = s_lines[0]; word < 16u; bits = ++word < 16u ? s_lines[word] : 0u)
     [loop] while (bits != 0u) {
@@ -335,9 +334,6 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
         if (u.x < chance) {
             kept = n;
             kept_share = lays.share;
-            kept_shows = shows;
-            kept_light = colour * lays.share;
-            kept_shine = mirrors;
             u.x /= chance;
         } else {
             u.x = (u.x - chance) / max(1.0f - chance, 1e-6f);
@@ -346,6 +342,7 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
     if (!(sum > 0.0f)) {
         return;
     }
+    float open_ = 1.0f;
     [branch] if (sum > kLineAsks * dot(added, kLuminance) * on.body) {
         const LampLine line_ = lamp_line(kept, s.at);
         RtStrandDraw drawn = rt_strand_draw(u.y * kept_share);
@@ -358,19 +355,15 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
         g_lamp_facet = float4(s.normal, s.lift);
         g_lamp_penumbra = 0.0f;
         const bool reaches = lamp_reaches(s.origin, float4(s.at + to, rt_strand_thick(to, s.smooth_, sqrt(line_.r2))), line_.slot, min(uint(u.x * float(kLampPoints)), kLampPoints - 1u));
-        // Shadowed: the kept line's own light goes, by as much as it was seldom drawn, and the others' stays.
-        if (!reaches) {
-            light = max(light - kept_light * (sum / kept_shows), float3(0.0f, 0.0f, 0.0f));
-            shine = max(shine - kept_shine * (sum / kept_shows), float3(0.0f, 0.0f, 0.0f));
-        }
+        open_ = reaches ? 1.0f : 0.0f;
         // Its shadow is as soft as the line is long (rt_diffuse_radius blurs by half of the penumbra).
         const float far_ = max(length(to), 1.0f), across = reaches ? 0.0f : rt_penumbra(min(line_.bound, far_), s_shadow_at, far_);
         wide = reaches ? wide : min(wide, max(across / 0.3f, 1.0f));
         g_lamp_penumbra = before;
     }
     wide = min(wide, clamp(sum / near_, 1.0f, kNoOccluder));
-    added = min(added + light, float3(32.0f, 32.0f, 32.0f));
-    const float3 mine = rt_radiance(shine, 32.0f) / max(pbr_mirrors(on.look), 1e-3f);
+    added = min(added + light * open_, float3(32.0f, 32.0f, 32.0f));
+    const float3 mine = rt_radiance(shine * open_, 32.0f) / max(pbr_mirrors(on.look), 1e-3f);
     const float had = dot(shown.rgb, kLuminance), more = dot(mine, kLuminance);
     if (more > 0.0f && shine_near > 0.0f) {
         shown = rt_finite(float4(shown.rgb + mine, clamp((had + more) / (had / max(shown.a, 1.0f) + more * shine_near / max(dot(shine, kLuminance), 1e-20f)), 1.0f, kNoOccluder)));
