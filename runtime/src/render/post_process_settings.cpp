@@ -22,6 +22,9 @@ namespace galaxy::render {
 PostProcessSettings post_process_settings_from(const RenderConfig& cfg) noexcept {
     PostProcessSettings post{};
     post.aa = static_cast<PostProcessSettings::Aa>(std::min(cfg.aa_mode, 3u));
+    if (post.aa == PostProcessSettings::Aa::kAuto && !cfg.ray_tracing_enabled) {
+        post.aa = PostProcessSettings::Aa::kOff;  // the original and enhanced looks keep the edges the game draws
+    }
     post.smaa_quality = static_cast<std::uint8_t>(std::min(cfg.smaa_quality, 3u));
     post.upscaler = cfg.upscaler == 6u && metalfx_available()
         ? PostProcessSettings::Upscaler::kMetalFx
