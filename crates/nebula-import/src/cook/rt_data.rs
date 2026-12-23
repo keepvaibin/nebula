@@ -47,7 +47,8 @@ pub const EFFECT_CLASSES: [&str; 23] = [
 pub const EFFECT_BEHAVIOURS: [&str; 6] = ["steady", "flicker", "pulse", "flash", "streak", "own"];
 /// The words of an effect's `shape`: what the tracer draws its particles as (empty: the game's flat sprite). A bubble:
 /// a round air or soap bubble the renderer draws, while tracing, as a refractive sphere in place of its flat quad.
-pub const EFFECT_SHAPES: [&str; 1] = ["bubble"];
+/// Flat: named for a bubble and rightly the game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble).
+pub const EFFECT_SHAPES: [&str; 2] = ["bubble", "flat"];
 /// The words of a stage's `sun`, besides a direction of three numbers (empty: auto).
 pub const SUN_WORDS: [&str; 4] = ["auto", "object", "key", "none"];
 
@@ -515,6 +516,25 @@ mod tests {
     }
 
     /// Each rule of the effect parser. A pack's table (`partial`) may leave a luminance out; a whole table may not.
+    /// No bubble of the game is left unclassed: an effect named for one (Bubble, or the Japanese Awa and Shabon) says
+    /// whether the tracer draws it as a sphere (bubble) or as the game's sprite (flat).
+    #[test]
+    fn every_effect_named_for_a_bubble_has_its_shape() {
+        let text = include_str!("../../data/rt_effects.tsv");
+        let mut rows = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
+        let head = rows.next().expect("a header");
+        let (name, shape) = (head.iter().position(|c| *c == "effect").unwrap(), head.iter().position(|c| *c == "shape").unwrap());
+        let unclassed: Vec<&str> = rows
+            .filter(|row| {
+                let n = row[name];
+                (n.contains("Bubble") || n.contains("Shabon") || (n.contains("Awa") && !n.contains("Away")))
+                    && row.get(shape).is_none_or(|s| s.is_empty())
+            })
+            .map(|row| row[name])
+            .collect();
+        assert!(unclassed.is_empty(), "bubble effects with no shape: {}", unclassed.join(", "));
+    }
+
     #[test]
     fn an_effect_table_with_a_fault_is_refused_naming_its_file_and_line() {
         let head = "# lights\neffect\tclass\tluminance\tbehaviour\n";
