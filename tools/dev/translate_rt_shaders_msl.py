@@ -217,6 +217,8 @@ def compile_bound(dxc, work, name, path, entry, placed, spirv_val=None):
         os.remove(spv)
     command = [dxc, "-nologo", "-T", "cs_6_6", "-E", entry, "-O3", "-WX", "-HV", "2021", "-I", SOURCES, path, "-Fo", spv,
                "-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-DNEBULA_VULKAN=1", "-DNEBULA_METAL=1"]
+    if os.path.basename(path) == "rt_reference.hlsl":
+        command += ["-fspv-max-id", "FFFFFF"]      # as compile_rt_shaders.py spirv_ids: dxc runs out of ids in this one
     for cls, reg, space, _, _, index in placed:
         # Every register at its Metal index, set 0: SPIRV-Cross's decoration binding keeps the number per kind.
         command += ["-fvk-bind-register", "%s%d" % (cls, reg), str(space), str(index), "0"]
