@@ -2144,7 +2144,7 @@ void transmit_pixel(uint3 id, bool lone) {
             float3 sheets = float3(0.0f, 0.0f, 0.0f);
             float past_sheets = 1.0f;
             if (ice_own) {
-                sheets = ice_sheets(went_in, n_eye, inside, ice_light(sun_v, max(g_sun_light.rgb, 0.0f), rt_sky_mean(), dot(n_eye, rt_sun_about(n_eye))), past_sheets);
+                sheets = ice_sheets(went_in, n_eye, inside, ice_light(sun_v, max(g_sun_light.rgb, 0.0f), rt_sky_mean(), dot(n_eye, rt_sun_about(n_eye)), 1.0f), past_sheets);
                 share = ice_lit_kept(way);  // how much of the light in its facets stands before what is seen (rt_clear.hlsl)
             }
 
