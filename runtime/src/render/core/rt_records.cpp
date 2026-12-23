@@ -604,7 +604,7 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     constexpr float kFades = 0.25f;
     const pbr::SurfaceRecord record = record_in_colour(cooked_record, words, count, env, live);
     float was[4], is[4];  // with every map white, the painted reflection's too
-    if (words == nullptr || count < kRtProgramHeadWords || (words[0] & kRtProgramRecordOnly) == 0u ||
+    if (words == nullptr || live == nullptr || count < kRtProgramHeadWords ||
         !rt_program_evaluate(words, count, env, 1.0f, nullptr, was, 1.0f) || !rt_program_evaluate(words, count, env, 1.0f, live, is, 1.0f)) {
         return record;
     }
