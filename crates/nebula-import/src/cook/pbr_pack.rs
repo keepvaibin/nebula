@@ -554,10 +554,17 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
     [gain, alone(bb, by - gain * ab)]
 }
 
+/// Whether a coordinate is one of the mesh's own. The game makes others from the place, the normal or a colour; a record reads its map
+/// by the mesh's own alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp laid it
+/// round them by the mesh's coordinates: half yellow, half black.
+fn lies_on_the_mesh(m: &model_ir::MaterialIr, coord: u8) -> bool {
+    m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source))
+}
+
 /// Whether a map of an art is a picture on the surface: its texels differ (Picture::varies), and the mesh says where they lie. One
 /// read by the normal or the look is a reflection: a record reads its map by the mesh's own coordinates alone.
 fn pictures(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
-    m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source)) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
+    lies_on_the_mesh(m, coord) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
 }
 
 /// Water shows what lies under and over it by its own optics; its art is the console's foam and shine, read where it has a
@@ -715,14 +722,15 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     tests::FORMS.with(|f| f.borrow_mut().push((String::new(), None, 0.0, 0.0, ArtColour::MAP)));
     for map in std::iter::once(None).chain(maps.iter().copied().map(Some)) {
         let texels = map.map(texels_of);
+        let held = made.is_some() || map.is_none_or(|(_, coord)| lies_on_the_mesh(art.m, coord));
         each_form(texels.as_deref(), 1.0, &mut |off, own, base| {
             let vertex = own.vertex_on_map || own.vertex_on_base;
             let plain = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
             let stain = stain_of(texels.as_deref(), own);
             let cost = plain + FIT_STAIN * stain;
             #[cfg(test)]
-            tests::FORMS.with(|f| f.borrow_mut().push((art.m.name.clone(), map, plain, stain, own)));
-            if !matches!(&best, Some(b) if b.0 <= cost) {
+            tests::FORMS.with(|f| f.borrow_mut().push((art.m.name.clone(), map, plain, if held { stain } else { f64::MAX }, own)));
+            if held && !matches!(&best, Some(b) if b.0 <= cost) {
                 best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, fit: Fit { off, map: map.is_some(), vertex } }));
             }
         });
