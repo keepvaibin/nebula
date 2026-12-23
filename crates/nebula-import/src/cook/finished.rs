@@ -23,11 +23,18 @@ const ALPHA_ONE: f64 = 0.03;
 /// A layer whose period is within this share of a whole number of the picture's is laid at the whole number. A floor's
 /// checker at 1.96 tiles of its marble (Good Egg's round room) was no picture at all, and the checker was lost.
 const NEAR_WHOLE: f64 = 0.03;
+/// The same for a still picture's layer (art=still): a wall's arrows the file scales by 1.1 over its bricks are laid at 1,
+/// a tenth larger. At 0.03 they fit only in eight tiles both ways, and the wall kept no bricks.
+const STILL_NEAR: f64 = 0.11;
 
 /// The whole number of steps `step` stands within NEAR_WHOLE of, a way of one (`by` 1) or of two (a mirrored texture).
 fn near_whole(step: f64, by: f64) -> Option<f64> {
+    within(step, by, NEAR_WHOLE)
+}
+
+fn within(step: f64, by: f64, share: f64) -> Option<f64> {
     let whole = (step / by).round();
-    ((step / by - whole).abs() <= NEAR_WHOLE * whole.abs().max(1e-3)).then_some(whole * by)
+    ((step / by - whole).abs() <= share * whole.abs().max(1e-3)).then_some(whole * by)
 }
 
 /// A record's map entry whose picture is in the game file's own surface section and not among the model's: the second
@@ -211,7 +218,7 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
             if layers.iter().any(|l| l.to[1 - a][a].abs() > 1e-3) {
                 return Err(Why::Ratio);
             }
-            let whole = |q: u32| layers.iter().all(|l| near_whole(l.to[a][a] * f64::from(q), 1.0).is_some_and(|n| n != 0.0));
+            let whole = |q: u32| layers.iter().all(|l| within(l.to[a][a] * f64::from(q), 1.0, if q == 1 { STILL_NEAR } else { NEAR_WHOLE }).is_some_and(|n| n != 0.0));
             tiles[a] = (1..=MOST_TILES).find(|&q| whole(q)).ok_or(Why::Ratio)?;
         }
         // The record says one way's tiles (slot).
@@ -274,8 +281,8 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
             .map(|l| {
                 let (_, own) = laid.picture(m, l.map)?;
                 let step = |k: usize| match own[k] {
-                    1 => near_whole(l.to[k][a], 1.0),
-                    2 => near_whole(l.to[k][a], 2.0),
+                    1 => within(l.to[k][a], 1.0, if moves.still { STILL_NEAR } else { NEAR_WHOLE }),
+                    2 => within(l.to[k][a], 2.0, if moves.still { STILL_NEAR } else { NEAR_WHOLE }),
                     _ => (l.to[k][a].abs() < 1e-9).then_some(0.0),
                 };
                 Some([step(0)?, step(1)?])
@@ -543,6 +550,12 @@ mod tests {
         assert!(at(6, 13) > at(1, 13) + 40, "the first map brightens to the right: {} {}", at(1, 13), at(6, 13));
         assert!(at(5, 13) > at(5, 2) + 30, "the second brightens downward: {} {}", at(5, 2), at(5, 13));
         assert!((at(5, 13) - at(5, 29)).abs() <= 2 && (at(5, 2) - at(5, 50)).abs() <= 2, "four times over: {} {}", at(5, 13), at(5, 29));
+        // A tenth over (Dark Matter Plant's green wall, arrows 1.1 by 1.1 over its bricks) is laid at one tile.
+        ir.materials[0].matrices[0].scale = [1.1, 1.1];
+        let laid = Laid::new(&ir).unwrap();
+        let art = art_split::split(&ir.materials[0]).unwrap();
+        let near = super::plan(&laid, 0, &art, 0, Moves { matrices: 1, maps: 0, still: true }).unwrap();
+        assert_eq!((near.tiles, near.wrap), ([1, 1], [1, 1]));
     }
 
     /// Paint in a map that the finished picture already lacks is not taken out again at the corners.
