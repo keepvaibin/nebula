@@ -468,6 +468,9 @@ pub const GLINT: (f32, f32) = (45.0, 60.0);
 /// colour (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure).
 pub const RAILS: [&str; 3] = ["electricrail", "electricrailmoving", "electricrailpoint"];
 pub const RAIL: (f32, f32) = (4.0, 20.0);
+/// The most the RingBeamer's ring gives, candela a metre: a thin line of light over a lit deck, where a rail runs in the
+/// dark. At 10 its red on the floor was 3 %, not seen; at 80 too bright (the owner, 12-22). 30 is about 9 %: just seen.
+pub const RING_MOST: f32 = 40.0;
 /// The heroes' and hazards' lights (rt_glow.tsv key, least candela): the spec's values (AAA 12-10).
 /// The player's forms are FORM_LIGHTS (their light split over their materials).
 pub const HERO_LIGHTS: [(&str, f32); 15] = [
@@ -480,7 +483,7 @@ pub const HERO_LIGHTS: [(&str, f32); 15] = [
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
     ("beamgoroundbeam/sparkmat", 800.0),
-    ("jumpbeamerbeam/beam", 20.0),
+    ("jumpbeamerbeam/beam", 30.0),
     ("ringbeamer/ray_v", 800.0),
     ("bosskameckbarrier/kekkai_v_x", 600.0),
     ("dorayakifortressplanet/birikage_v_x", 600.0),
