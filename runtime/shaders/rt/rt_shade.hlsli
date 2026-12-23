@@ -977,6 +977,8 @@ float rt_paint_ice_skin(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
         ns = f.ns;
         word = kIceFaceted + ice_crack(f.picture);
         p.colour = f.glow;
+    } else if (rt_is_ice(m)) {
+        word = kIceFaceted;  // a plate of ice: its own picture is the light in it
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);

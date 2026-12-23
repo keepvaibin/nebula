@@ -71,7 +71,7 @@ inline IceWay ice_way(float3 view, float3 normal) {
     w.dir = normalize(slant * -over - normal * w.down);
     return w;
 }
-static const float kIceShade = 0.45f;  // of the sun, in the ice under a shadow: it comes in from beside it
+static const float kIceShade = 0.25f;  // of the sun, in the ice under a shadow: it comes in from beside it
 // The light in ice under its skin: the sun by what reaches it there, softly about the face, and the sky.
 inline float3 ice_light(float3 seen, float3 sun, float3 sky, float toward) {
     return sun * (float3(kIceShade, kIceShade, kIceShade) + seen * (1.0f - kIceShade)) * (0.5f + 0.5f * saturate(toward)) + sky;
@@ -89,7 +89,22 @@ static const float kIceFacetTexels = 10.0f; // a facet's width in its picture
 static const float kIceMean = 0.433f;       // the picture's mean light
 static const float kIceDeepShare = 0.6f;    // of the deeper facets' light, over the skin's
 static const float kIceOver = 0.25f;        // the light behind it over which the game adds a facet's, encoded
-static const float kIceCrack = 0.33f;       // the most a facet with air behind it turns back whole
+static const float kIceCrack = 0.25f;       // the most a facet with air behind it turns back whole
+static const float kIceMirrorLean = 0.25f;  // of a facet's lean, for its mirror: 3 degrees, so what is mirrored is still known
+static const float kIceMirrorShown = 0.2f;  // what a slab mirrors beside its Fresnel share: its picture's second face
+
+// How open ice is to the sky about what stands on it (rt_clear.hlsl): what a thing `far_` along a ray takes of the ray's share, all
+// of it at its foot and nothing at the reach.
+static const float kIceOpenReach = 300.0f;  // units
+static const uint kIceOpenRays = 8u;
+inline float ice_taken(float far_) {
+    const float left = saturate(1.0f - far_ / kIceOpenReach);
+    return left * left;
+}
+// Of the look through it, what is left there: the light it sees by came in beside the foot too.
+inline float ice_through_open(float open_) {
+    return 0.4f + 0.6f * open_;
+}
 
 // The game reads its facets' light in a second picture of them (IceRingRefLight), at a place the first (IceCrystal) moves by its
 // own level: `level` the first's there; the way to the read, in repeats.

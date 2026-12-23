@@ -174,7 +174,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
 /// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
 /// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
-pub const ICE_BODIES: [(&str, &str); 20] = [
+pub const ICE_BODIES: [(&str, &str); 18] = [
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
     ("iceball", "UraMat_v"),
     ("icecube", "lambert2"),
@@ -188,8 +188,6 @@ pub const ICE_BODIES: [(&str, &str); 20] = [
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
     ("icewaterupdownplanet", "Hyouga03_v"),
-    ("icestep", "IceStep01_Mat"),
-    ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("twinfalllakeplanet", "kori_v"),
     ("twinfalllakeplanetlow", "kori_v"),
     ("mirrormodeltwinfalllake", "kori_v"),
@@ -209,10 +207,13 @@ pub const ICE_FAR_WALLS: [(&str, &str); 7] = [
     ("icelavaislandicemovablestepa", "Ice01_v"),
 ];
 /// The clear face of a slab, whose far wall is one of ICE_FAR_WALLS or ICE_BODIES (the game winds that wall to face in, and adds
-/// this face over it as painted light): ice looked through, with the cracks and the frozen flames in it where they stand. `body`:
+/// this face over it as painted light): ice looked through, with the cracks and the frozen flames in it where they stand. The plates of
+/// ice Ice Mario makes too: closed, clear, their own picture (blue, white at the edges) the light in them. `body`:
 /// under a being's (rt_ice.hlsli kIcePainted), so it is the slab's and has no paint of its own.
 pub const ICE_SKIN: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: None, body: Some(0.3) };
-pub const ICE_SKINS: [(&str, &str); 10] = [
+pub const ICE_SKINS: [(&str, &str); 12] = [
+    ("icestep", "IceStep01_Mat"),
+    ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("iceringiceplanet", "FaceMat"),
     ("icesliproad", "FaceMat"),
     ("icecannonplanet", "FaceMat"),
