@@ -208,7 +208,7 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
     let mut tiles = [1u32; 2];
     if moves.still {
         for a in 0..2 {
-            if layers.iter().any(|l| l.to[1 - a][a].abs() > 1e-6) {
+            if layers.iter().any(|l| l.to[1 - a][a].abs() > 1e-3) {
                 return Err(Why::Ratio);
             }
             let whole = |q: u32| layers.iter().all(|l| near_whole(l.to[a][a] * f64::from(q), 1.0).is_some_and(|n| n != 0.0));
