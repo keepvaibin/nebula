@@ -93,7 +93,7 @@ bool gi_hidden(float3 origin, float3 sample_at) {
     const float3 way = to / max(far_, 1e-4f);
     const float reach = min(far_, kIndirectReach) - max(0.002f * far_, 1.0f);
     uint met;
-    return reach > 1.0f && blocked(origin, way, reach, kMaskSolid | kMaskCutout | kMaskGlow, true, met);
+    return reach > 1.0f && blocked(origin, way, reach, kMaskSeen, true, met);
 }
 
 // Whether a sample is in sight of a surface at `at` (eye space, normal `n`), as the ray that could have drawn it starts.
@@ -161,7 +161,7 @@ void indirect_at(int2 pixel, int2 size) {
         uint item, triangle_;
         float2 where_;
         float far_;
-        const bool hit = rt_closest(origin, dir, kSkyReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_);
+        const bool hit = rt_closest(origin, dir, kSkyReach, kMaskSeen, item, triangle_, where_, far_);
         const float3 light = hit ? float3(0.0f, 0.0f, 0.0f) : rt_sky_mean();
         g_reservoirs[id] = uint4(0u, 0u, 0u, 0u);
         g_weights[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -192,7 +192,7 @@ void indirect_at(int2 pixel, int2 size) {
         float far_t = 0.0f;
         const float3 past = from + dir * kIndirectReach;
         const bool far_met = met != 2u && (g_more.z & kRtFarGlow) != 0u &&
-                             rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout | kMaskGlow, far_item, far_triangle, far_where, far_t);
+                             rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSeen, far_item, far_triangle, far_where, far_t);
         [loop] for (uint look = far_met ? 0u : 1u; look < 2u; ++look) {
             const bool far_look = look == 0u;
             if (!far_look && met == 0u) {
@@ -227,7 +227,8 @@ void indirect_at(int2 pixel, int2 size) {
                 // bounce over time); else the radiance cache's or the open sky's, with the grid's lamps.
                 float3 o = rt_sky_about(h.ns);
                 float3 known;
-                bool shown = false;
+                bool shown = false, whole = false;  // `whole`: the sun and the lamps are in `d`
+                float3 d = float3(0.0f, 0.0f, 0.0f);
                 if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, h, known)) {
                     o = known;
                     shown = true;
@@ -237,7 +238,8 @@ void indirect_at(int2 pixel, int2 size) {
                 // (Where it is known whole its mirror shows that light too: rt_hit_radiance_lit's rule.)
                 const float closed = !shown || (rt_room_lit() && rt_sharc_find(h.at, h.ns, seed, known)) ? s_sharc_closed : 0.0f;  // (asked where a room is lit alone)
                 s_rt_sun_seen = (g_pass.z & 16u) != 0u ? rt_sun_on_screen(g_guide, g_sun_v, h) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-                fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown, float3(0.0f, 0.0f, 0.0f), seed);
+                whole = !shown && rt_hit_direct_known(h, d);  // off the screen: what its cell of the cache holds
+                fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown || whole, d, seed);
                 fresh.light += rt_room_light(dir, far_, closed);
             }
         }

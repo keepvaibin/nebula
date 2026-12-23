@@ -17,6 +17,7 @@
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
 #include "render/core/rt_cone.h"
+#include "render/core/rt_map_places.h"
 #include "render/core/rt_panes.h"
 #include "render/core/rt_pictures.h"
 #include "render/core/rt_record.h"
@@ -160,6 +161,7 @@ struct GpuMesh {
     float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on
     std::uint32_t site_stride = 0u;     // nonzero: one stream at `positions`
     std::uint32_t further_stride = 0u;
+    RtLaterCoordinates later{};  // where the further stream has each coordinate past the first
     std::uint32_t single_matrix = NEBULA_MODEL_NONE;
     std::uint8_t index_bytes = 4u;
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)
@@ -185,6 +187,7 @@ struct GpuMesh {
     std::uint32_t model = 0u;
     std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
     bool opaque_material = false;  // that material is not translucent by its own data (NebulaModelMatl.flags bit 0 clear)
+    std::uint8_t fades = 0u;       // the value that fades it, of a material blended for that alone (NEBULA_MATL_FADES_SHIFT)
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;
@@ -233,20 +236,22 @@ struct TextureTable {
     std::vector<std::uint32_t> list_pairs;
     bool clamp_logged = false;  // a bound table drew fewer maps than the list names (told once)
     std::uint64_t key = 0u;
+    // The tables a draw binds where the programs read no array of every texture, their maps' SamplerFrameBias
+    // (gpu::DrawRoot::maps) and what they were made from.
     gpu::Table textures{};
     gpu::Table samplers{};
+    std::uint32_t map_bias = 0u;
+    BoundMarks bound{};
+    // What the list was made from (walk_list).
     std::uint64_t textures_revision = ~0ull;
     std::uint32_t samplers_generation = 0u;
-    std::uint32_t map_bias = 0u;  // a bound table's maps' SamplerFrameBias (gpu::DrawRoot::maps)
     bool has_target = false;
     std::uint64_t walk_stamp = 0u;
-    std::uint64_t pictures_moved = 0u;  // RenderCore::pictures_moved_ when its target's pictures were named
     // The last game frame (the walked list's serial) a walk named the table; a table idle for kTableIdleFrames gives up what
     // was built for it (retire_idle_tables) and is `retired` until a walk names it again. Game frames, not pictures: the
     // pictures a game frame is shown in vary with the rate (without bound at Unlimited).
     std::uint64_t last_frame = 0u;
     bool retired = false;
-    std::uint64_t touched_walk = 0u;  // the walk (RenderCore::walk_.serial) that last named its textures to the store (bound tables)
 };
 
 struct StaticSlot {

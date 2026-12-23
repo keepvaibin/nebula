@@ -86,7 +86,10 @@ static const float kUnderGlowHue = 0.25f;
 // The bent ray goes on from where it crosses the hole's plane and shows what it meets (the reflections' walk,
 // rt_mirror_seen: the stars and the nebula of the sky picture, the geometry behind the hole). It stands whole in place of the
 // pixel's own picture where the two are apart on the screen, and eases into it (`share`) where the bend is as good as none, so
-// no edge shows where the lens stops and the scene's own light carries on. A ray passing inside R is swallowed: black,
+// no edge shows where the lens stops and the scene's own light carries on. What stands close behind the hole (kLensNear R) is hardly
+// moved by it and is not bent at all: neither its own pixels nor a bent ray's, which starts past it. Bent, the end of Bowser's slide
+// beside the hole lay where the game's own depth holds the sky, and the hole's dust was drawn over it: half see-through (row 341).
+// A ray passing inside R is swallowed: black,
 // its edge eased over a tenth of R. The photon ring (the light circling the hole once before it leaves) a faint sheen on what is seen at 1.5R, no
 // light of its own. At 1.4 rad over 5R, replacing the scene with its own warm rim, the lens read as a cartoon eye with a
 // hard round seam. `far_`: how far the pixel's own surface is along the ray (0: none, the sky): a surface nearer than
@@ -95,6 +98,7 @@ static const float kUnderGlowHue = 0.25f;
 static const uint kLensesMost = 4u;          // g_lens: rt_glue.cpp kRtLensesMost
 static const float kLensReach = 3.0f;        // of R: where the game's warp ends (rt_glue.cpp kRtLensWarpReach)
 static const float kLensTurn = 0.0025f;     // radians on the screen: four pixels of a picture 1440 high
+static const float kLensNear = 12.0f;       // of R behind the hole's plane: a solid nearer than this keeps its place (rt_accretion's reach)
 static const float kLensRimSheen = 0.12f;    // the photon ring's lift of what is seen
 static const float kLensRimWidth = 0.12f;    // of R
 static const uint kLensDraws = 2u;
@@ -116,6 +120,9 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         if (b >= kLensReach * r) {
             continue;
         }
+        if (far_ > 0.0f && far_ - t < kLensNear * r) {
+            continue;  // a solid by the hole stands where it is; the hole's drawn core covers what it covers
+        }
         share = 1.0f;
         if (b < r) {
             rt_count_sum(39u, 1u);  // pixels a black hole bends or swallows
@@ -124,27 +131,28 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         const float x = saturate((b - r) / ((kLensReach - 1.0f) * r));
         const float ease = (1.0f - x * x) * (1.0f - x * x) * (1.0f - x * x);
         const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R: what is far off is seen from there
-        // The ray crosses the hole's plane where it was going and only turns there, so what stands close behind the plane
-        // is hardly moved. Started where the far light comes from, up to R beside its own way, it missed the near faces:
-        // Bowser's slide by the hole was half sky (row 341).
-        const float3 crossing = t * dir;
+        // How much wider the bent ray's cone is than the pixel's own (source_b's slope over b): the lens draws the far picture
+        // together there, and read with the pixel's own cone the clouds' edges came out as saw teeth.
+        const float squeeze = 1.0f + (r * r / (b * b)) * ease + (r / b) * 6.0f * x * (1.0f - x * x) * (1.0f - x * x) / (kLensReach - 1.0f);
+        // The ray crosses the hole's plane where it was going, turns there, and is asked from kLensNear R on.
         const float3 bent = normalize(lens.xyz - (off / b) * source_b);
+        const float3 crossing = t * dir + bent * (kLensNear * r);
         // The bent picture stands whole wherever the bend moves this pixel's picture by more than kLensTurn on the screen, and
         // eases into the pixel's own only within it: two pictures laid over each other further apart than that show
-        // everything twice, half see-through. A surface at the hole's plane is not moved yet and keeps its own pixel.
+        // everything twice, half see-through.
         share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_ > 0.0f ? saturate((far_ - t) / far_) : 1.0f));
         if (!(share > 0.0f)) {
             continue;
         }
         rt_count_sum(39u, 1u);
-        // From the hole's plane on (its core and dust are out of the tracer's scene): what stands behind it. No filter comes after,
+        // What stands far behind it (its core and dust are out of the tracer's scene). No filter comes after,
         // so its sun's point and lamps are two fixed draws, the same at every pixel and frame: drawn anew each time, the
         // whole bent picture boiled. Two, so that a soft shadow has a step between.
         float3 behind = float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < kLensDraws; ++k) {
             uint seed = rt_seed(uint2(0u, 0u), k, 71u);
             g_look_eye = true;  // the eye's own view, bent: the drawn sky
-            behind += rt_mirror_seen(crossing, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
+            behind += rt_mirror_seen(crossing, bent, abs(g_ray.x) * squeeze, kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
             g_look_eye = false;
         }
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
@@ -285,7 +293,7 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
-        const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), triangle_);
+        const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), g_items.Load(at + 88u), triangle_);
         const float2 none = float2(0.0f, 0.0f);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
         RtHit h;

@@ -260,15 +260,14 @@ fn fire_and_lava_are_never_metal() {
 }
 
 /// The Dark Matter Plant's arrow walls are brick that no light leaves: as signs glowing at 45 they were flat sheets.
-/// Where the arrows' step repeats over a few tiles of the bricks', the two are one still picture (art=still); the green
-/// wall's arrows, at 1.1 of a brick tile, do not.
+/// Each is one still picture of bricks and arrows (art=still): the green wall's arrows, at 1.1 of a brick tile, are laid
+/// at 1 (finished.rs STILL_NEAR).
 #[test]
 fn the_arrow_walls_are_brick() {
     let table = include_str!("../../data/materials.tsv");
     for signature in ["f0c4ff47441f5106", "851debca4d768d66", "cc06ae809cec26d9", "bfbd5d97870b4ad2", "d27eb67603f6c573"] {
         let row = table.lines().find(|l| l.starts_with(signature)).unwrap_or_else(|| panic!("{signature}: no row"));
-        let still = if signature == "851debca4d768d66" { "" } else { "art=still" };
-        assert_eq!(row.split('\t').collect::<Vec<_>>()[2..4], ["brick", still], "{row}");
+        assert_eq!(row.split('\t').collect::<Vec<_>>()[2..4], ["brick", "art=still"], "{row}");
     }
 }
 
@@ -1449,6 +1448,9 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
         if !glows.get(key).is_some_and(|g| (RAIL.0..=RAIL.1).contains(g)) {
             faults.push(format!("{key} {:?}: not an electric rail's faint light", glows.get(key)));
         }
+    }
+    if glows.contains_key("electricrailpoint") {
+        faults.push("electricrailpoint: the fence's post is a golden ball, not a lamp".to_string());
     }
     for (key, least) in HERO_LIGHTS {
         if !glows.get(key).is_some_and(|g| *g >= least) {

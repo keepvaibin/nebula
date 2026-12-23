@@ -206,6 +206,9 @@ pub struct MaterialIr {
     /// Drawn blended by alpha for a fade of the whole material: its alpha 0.9 or more over its maps' texels and its
     /// vertices (material_marks.rs mark_fades).
     pub fade_opaque: bool,
+    /// Of such a material, the value whose alpha that fade moves (material_marks.rs mark_fades: 1 to 3 the registers C0 to
+    /// C2, 4 to 7 the constants, 8 and 9 the material's colours, FADES_BY_NONE where no one of them does); 0 for every other.
+    pub fade_value: u8,
     /// A tangent-space normal map (glTF normalTexture; MOD-MATERIALS-FC.md 1: inside generate(), behind this): its slot
     /// (map n through coordinate n, which no stage reads) and its scale. The lit form turns its pixel normal by it
     /// before any light is summed; the mesh holds tangents and bitangents (ATTR_NBT, ATTR_NBT_THREE).

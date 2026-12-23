@@ -428,7 +428,7 @@ lavatransparentplanetlow	FaceMat	glass	0.015	0	1.333	1000	0.30	0			Water globe (
 koopaball	BuckFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 tamakoro	BuckFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 watersphereobj	InsideMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
-shockwavegenerator	glass_ura_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
+shockwavegenerator	glass_ura_v	emissive								0.550 0.780 1.000	the Gateway capsule's inside (row 626): the game draws it lit blue-white round the Luma; taken for a screen-warp and hidden, the capsule was a faint clear pane. Self-lit, inside the glass_omote_v pane
 glassbottletall	in1_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 capsulecage	IndMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 heavensdoorinsidecage	IndMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
@@ -1092,7 +1092,7 @@ beamgoroundplanet	beamglass_v	gloss	0.02	0							a pane the game draws opaque (b
 beamgoroundplanet	beamglass_v(2)	gloss	0.02	0							a pane the game draws opaque (blend 0, no copy of the frame), so nothing is seen through it (rt_census.rs BACKED_WINDOWS, m17 glass audit): a crisp clear coat (gloss, roughness 0.02, metal 0) over the pale silver pane, never a dark mirror over black and never matte					0.75 0.80 0.84
 koopabattlemapplanetvs2	GlassMat	gloss	0.02	0							a pane the game draws opaque (blend 0, no copy of the frame), so nothing is seen through it (rt_census.rs BACKED_WINDOWS, m17 glass audit): a crisp clear coat (gloss, roughness 0.02, metal 0) over the pale silver pane, never a dark mirror over black and never matte					0.75 0.80 0.84
 electricbazookaplanetlow	bottleLow_v	gloss	0.02	0							a pane the game draws opaque (blend 0, no copy of the frame), so nothing is seen through it (rt_census.rs BACKED_WINDOWS, m17 glass audit): a crisp clear coat (gloss, roughness 0.02, metal 0) over the pale silver pane, never a dark mirror over black and never matte					0.75 0.80 0.84
-astrobasec	PinkClearfloor_v	glass	0.015	0	1.5	0	0.30	0			tinted clear glass (rt_census.rs TINTED_PANES, m17 glass audit): hollow glass, ior 1.5, roughness 0.015, a thin shell, no body, keeping 0.30 of its own colour
+astrobasec	PinkClearfloor_v	glass	0.015	0.60	1.5	0	0.30	0			tinted clear glass (rt_census.rs TINTED_PANES, m17 glass audit): hollow glass, ior 1.5, roughness 0.015, a thin shell, no body, keeping 0.30 of its own colour; silvered as the Beacon ring is, so it mirrors in its pink (row 296: by 0.30 of a white record it drew colourless)
 koopabattlemapplanet	GlassMat	glass	0.015	0	1.5	0	0.30	0			tinted clear glass (rt_census.rs TINTED_PANES, m17 glass audit): hollow glass, ior 1.5, roughness 0.015, a thin shell, no body, keeping 0.30 of its own colour
 koopabattlemapplanetvs3lv3	GlassMat	glass	0.015	0	1.5	0	0.30	0			tinted clear glass (rt_census.rs TINTED_PANES, m17 glass audit): hollow glass, ior 1.5, roughness 0.015, a thin shell, no body, keeping 0.30 of its own colour
 koopaplatedamage	GlassMat_v_x	glass	0.015	0	1.5	0	0.30	0			tinted clear glass (rt_census.rs TINTED_PANES, m17 glass audit): hollow glass, ior 1.5, roughness 0.015, a thin shell, no body, keeping 0.30 of its own colour

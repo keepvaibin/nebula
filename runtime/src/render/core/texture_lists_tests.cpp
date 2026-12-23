@@ -131,6 +131,7 @@ struct Table {
     std::uint64_t walk_stamp = 0u;
     std::uint64_t lists = 0u;
     std::uint32_t list_first = 0u;
+    galaxy::render::core::BoundMarks bound{};
 };
 Table table_of(std::vector<std::uint32_t> textures) {
     Table table;
@@ -284,6 +285,125 @@ void test_walk_slots_beside_the_list() {
           "the list and its slots in one chunk");
 }
 
+// A device whose draws bind tables of their own (Metal; Vulkan without descriptor indexing): what RenderCore::
+// walk_bound_tables does with a table, with images that have a life. An image given back is gone: a draw that binds it is
+// the crash of Metal's setFragmentTextures at a stage's first traced picture.
+struct BoundDevice {
+    std::vector<std::uint32_t> image_of;     // per texture: its image
+    std::vector<bool> alive;                 // per image
+    std::uint32_t target_image = 0u;         // the picture of the one target
+    std::vector<std::uint32_t> table;        // the images the table a draw binds holds
+    std::uint32_t samplers_of = ~0u;         // the generation its samplers are of
+    galaxy::render::core::BoundNow now{};
+    unsigned made = 0u;
+
+    std::uint32_t image() {
+        alive.push_back(true);
+        return static_cast<std::uint32_t>(alive.size() - 1u);
+    }
+    // The texture is made again (another size, a replacement, the budget): its old image is given back.
+    void make_again(std::uint32_t texture) {
+        alive[image_of[texture]] = false;
+        image_of[texture] = image();
+        ++now.textures_revision;
+    }
+    void move_target() {
+        alive[target_image] = false;
+        target_image = image();
+        ++now.views_changed;
+    }
+    [[nodiscard]] std::vector<std::uint32_t> images_of(const Table& t) const {
+        std::vector<std::uint32_t> images;
+        for (const Entry& entry : t.list) {
+            images.push_back(CountingHost::is_target(entry.texture) ? target_image : image_of[entry.texture]);
+        }
+        return images;
+    }
+    // A draw binds the table: true when all it binds is there and is the table's own of now.
+    bool bind(Table& t) {
+        const galaxy::render::core::BoundNeed need = bound_need(t, !table.empty(), samplers_of != ~0u, now);
+        if (need.any()) {
+            bool has_target = false;
+            for (const Entry& entry : t.list) {
+                has_target |= CountingHost::is_target(entry.texture);
+            }
+            if (need.textures || has_target) {
+                table = images_of(t);
+                note_bound_textures(t, has_target, now);
+                ++made;
+            }
+            if (need.textures || need.samplers || has_target) {
+                samplers_of = now.samplers_generation;
+                note_bound_samplers(t, now);
+            }
+        }
+        for (const std::uint32_t held : table) {
+            if (!alive[held]) {
+                return false;
+            }
+        }
+        return table == images_of(t) && samplers_of == now.samplers_generation;
+    }
+};
+
+// The tracer walks the list of a draw it leaves out of the raster before that draw binds its tables (the water's and
+// glass's visibility pass): the list's walk says nothing of the bound tables.
+void test_bound_tables_after_the_lists_walk() {
+    using galaxy::render::core::walk_list;
+    constexpr std::uint32_t kTarget = 0x80000005u;
+    TextureLists lists;
+    galaxy::render::core::TargetSlots targets;
+    Maker make;
+    CountingHost host{make};
+    std::vector<Picture> handles;
+    std::vector<std::uint32_t> pairs;
+    std::uint32_t slots = 0u;
+    const auto device_of = [] {
+        BoundDevice device;
+        device.image_of = {device.image(), device.image(), device.image()};
+        device.target_image = device.image();
+        device.now.textures_revision = 7u;
+        device.now.samplers_generation = 1u;
+        device.now.walk = 1u;
+        return device;
+    };
+    // The tracer's walk of the table, at the same counts.
+    const auto tracer = [&](Table& t, const BoundDevice& device) {
+        host.walk_serial = device.now.walk;
+        host.state_now = device.now.walk + device.now.views_changed;
+        host.revision_now = device.now.textures_revision;
+        host.generation_now = device.now.samplers_generation;
+        return walk_list(t, host, lists, targets, handles, pairs, slots);
+    };
+
+    BoundDevice device = device_of();
+    Table plain = table_of({1u, 2u});
+    check(device.bind(plain) && device.made == 1u, "a draw's first bound table");
+    check(tracer(plain, device) && device.bind(plain) && device.made == 1u, "the list's walk makes no bound table again");
+    ++device.now.walk;
+    check(tracer(plain, device) && device.bind(plain) && device.made == 1u, "a table without a target stands from walk to walk");
+    device.make_again(2u);
+    ++device.now.walk;
+    check(tracer(plain, device), "the tracer walks the list of the new image");
+    check(device.bind(plain), "a draw binds no image given back, though the tracer walked its list first");
+    check(device.made == 2u && device.bind(plain) && device.made == 2u, "and its table is made again once");
+    ++device.now.samplers_generation;
+    ++device.now.walk;
+    check(tracer(plain, device) && device.bind(plain), "new samplers reach the bound table, though the tracer walked its list first");
+
+    BoundDevice drawn = device_of();
+    Table with_target = table_of({1u, kTarget});
+    check(drawn.bind(with_target) && drawn.made == 1u, "a table that names a target");
+    ++drawn.now.walk;
+    check(tracer(with_target, drawn) && drawn.bind(with_target) && drawn.made == 2u,
+          "a table that names a target is made in every walk that binds it, though the tracer walked its list first");
+    check(drawn.bind(with_target) && drawn.made == 2u, "once in a walk whose pictures stand");
+    drawn.move_target();
+    check(drawn.bind(with_target) && drawn.made == 3u, "a target's picture that moved within a walk is bound where it is now");
+    ++drawn.now.pictures_moved;
+    check(drawn.bind(with_target) && drawn.made == 4u, "and after a copy was written");
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +414,7 @@ int main() {
     test_target_numbers();
     test_walk_counts();
     test_walk_slots_beside_the_list();
+    test_bound_tables_after_the_lists_walk();
     if (failures != 0) {
         std::printf("%d failed\n", failures);
         return 1;

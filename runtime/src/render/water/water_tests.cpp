@@ -2010,7 +2010,8 @@ void test_shader_guard() {
     // deep-water test, the fall's follows it, the walls' close it.
     const std::string water_branch = between(t, "if(way_kind==kWayWater){if(deep_test){", "}elseif(foam){");
     const std::string foam_branch = between(t, "}elseif(foam){constWaterMediummedium", "}elseif(way_kind==kWayWalls){");
-    const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(glass");
+    // (Ice's branch follows the fall's: its rime and its cracks are its own colour. Ice is no water: rime and froth never meet.)
+    const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(ice){");
     check(!water_branch.empty() && !foam_branch.empty() && !clear_fall.empty(),
           "shader guard: the water and fall branches are found");
     for (const char* paint : {"g_layer_base", "rt_clear_art", "rt_lin(", "layer.", "layer_base", "rt_water_paint"}) {
@@ -5180,6 +5181,8 @@ void test_clear_bodies() {
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
           "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
+    check(glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);rt_->frame_water_drawn=rt_->frame_water_drawn||site_water;") != std::string::npos,
+          "water drawn by code alone (a sea with no mesh and no body placed) has its waves");
     check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
           "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
     check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&

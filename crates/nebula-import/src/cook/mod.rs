@@ -71,6 +71,7 @@ pub mod pack_texture;
 pub mod particle_json;
 pub mod particles;
 pub mod pbr_pack;
+pub mod place_light;
 pub mod placement_args;
 pub mod clip_events;
 pub mod font_cook;
@@ -91,6 +92,7 @@ pub mod surface_shader;
 pub mod table_columns;
 pub mod texture;
 pub mod thp;
+pub mod undither;
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};

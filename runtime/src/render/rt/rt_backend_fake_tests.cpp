@@ -124,10 +124,10 @@ bool no_shaders_no_crash() {
     return ok;
 }
 
-// The cache's size is the spec's: 2^20 cells, 8 MB of keys, 16 MB of data.
+// The cache's size: 2^19 cells, 4 MB of keys, 16 MB of data (each cell's light and, beside it, its direct light).
 bool the_cache_has_the_specs_size() {
-    return expect(kSharcCells == (1u << 20) && kSharcHashBytes == 8u * 1024u * 1024u && kSharcDataBytes == 16u * 1024u * 1024u,
-                  "2^20 cells: 8 MB of uint2 keys, 16 MB of uint4 cells");
+    return expect(kSharcCells == (1u << 19) && kSharcHashBytes == 4u * 1024u * 1024u && kSharcDataBytes == 16u * 1024u * 1024u,
+                  "2^19 cells: 4 MB of uint2 keys, 16 MB of uint4 cells, two a slot");
 }
 
 }  // namespace

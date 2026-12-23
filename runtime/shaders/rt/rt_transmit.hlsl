@@ -225,6 +225,32 @@ static const uint kPastCopyLooks = 3u;
 static bool g_look_bare = false;
 // `waters`: a solid look that still passes water's surfaces (a glass shell's or body's inside: Snow Cap's water sphere in its
 // globe, RTAAA-024; looked for no water, the walk went on to the far wall past it).
+// Where a look begins its search for bubbles: past the water's surface for a ray from above it (nearer, the eye saw them).
+static float g_bubble_from = 0.0f;
+static bool g_bubble_water = false;  // the water's own walk: its bubbles are air in water
+// A bubble on a look's way, met from outside and laid over what lies past it: what it mirrors, its share of the light, and the sun's
+// point on it. In water it is air (rt_bubble.hlsli): past 48.6 degrees its rim mirrors whole, and that ring is how it is seen.
+void transmit_bubble(float3 from, float3 dir, float reach, bool in_water, inout float3 added, inout float3 tint) {
+    uint item, triangle_;
+    float2 where_;
+    float t;
+    if (!rt_nearest_bubble(from, dir, g_bubble_from, reach, item, triangle_, where_, t)) {
+        return;
+    }
+    RtHit h;
+    rt_hit_read_shape(item, triangle_, where_, t, from, dir, h);
+    const float3 n = dot(h.ns, dir) < 0.0f ? h.ns : -h.ns;
+    const float ior = rt_clear_ior(g_at.x + item * kItemBytes);
+    const float f = rt_fresnel_seen(in_water ? 1.0f / kRtWaterIor : max(ior, 1.0f), -dot(n, dir));
+    const float3 mirrored = reflect(dir, n);
+    float3 glint = float3(0.0f, 0.0f, 0.0f);
+    if (rt_sun_traced()) {
+        glint = max(g_sun_light.rgb, 0.0f) * (pow(saturate(dot(mirrored, rt_sun_about(n))), 300.0f) * (in_water ? 2.0f : 4.0f));
+    }
+    added = f * rt_sky_light(mirrored) + glint + (1.0f - f) * added;
+    tint *= 1.0f - f;
+}
+
 TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, bool solid, bool waters = false) {
     TransmitLook k;
     k.from = from;
@@ -234,7 +260,7 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     // what it meets by path tracing (transmit_shade).
     uint met_item, met_triangle;
     float2 met_where;
-    k.met = rt_closest(from, dir, solid ? reach : kSeenReach, solid ? kMaskSolid | kMaskCutout | kMaskGlow : kMaskSolid | kMaskCutout | kMaskGlow | kMaskSky,
+    k.met = rt_closest(from, dir, solid ? reach : kSeenReach, solid ? kMaskSeen : kMaskSeen | kMaskSky,
                        met_item, met_triangle, met_where, k.far_);
     if (!k.met && !solid) {
         k.far_ = kSeenReach;
@@ -272,6 +298,12 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     k.met = k.l.met;
     k.moving = k.l.hit && (g_items.Load(g_at.x + k.l.h.item * kItemBytes + 4u) & kItemMoves) != 0u;
     k.far_ = k.l.far_;
+    // Bubbles stand in the blended layer, which this look's solid walk passes: the nearest before what it ended on.
+    if (!g_look_shells && !g_look_bare) {
+        // With the eye under water a look is in it, but for the one out through the surface (it leaves a water item).
+        transmit_bubble(from, dir, k.far_ > 0.0f ? k.far_ : whole, g_bubble_water || g_look_under || (rt_eye_under() && g_water_left == 0xFFFFFFFFu),
+                        k.l.added, k.l.tint);
+    }
 #endif
     return k;
 }
@@ -993,8 +1025,9 @@ void transmit_pixel(uint3 id, bool lone) {
         // Only where what is drawn there lies across the fall's way down (the pool, the ground it falls on: its face by
         // the drawn depth's neighbours): a bank or a wall behind the sheet, however near, is no foot. By the depth's gap
         // alone Honeyhive's sheet was cut along a diagonal where its lower half stands before the grassy bank (fk-i7).
-        const FallPlace fp = fall_place(rt_wave_world(s.at));  // read for a fall alone
-        if (foam) {
+        FallPlace fp = (FallPlace)0;
+        [branch] if (foam) {  // the stage's falls gone through one by one: for a fall's own pixels, not for every sea's
+            fp = fall_place(rt_wave_world(s.at));
             const float taper = kFallFootTaper * clamp(kFallImpactShare * fp.drop, kFallImpactLeast, kFallImpactMost);
             fall_foot = 1.0f - smoothstep(fp.drop - taper, fp.drop, fp.at.z);
             if (fall_foot < 1.0f / 255.0f) {
@@ -1339,7 +1372,12 @@ void transmit_pixel(uint3 id, bool lone) {
             float eye_way = -1.0f, shelf_off = 0.0f;
             [loop] for (uint turn = 0u; turn < 4u; ++turn) {
                 g_look_under = under_glass && !q_solid;
+                // From over the surface (`above`) a bubble counts past it; what stands nearer the eye's ray met.
+                g_bubble_from = way_kind == kWayWater && q_solid && all(q_from == above) ? s.skin / max(-dot(q_dir, n), 1e-4f) : 0.0f;
+                g_bubble_water = way_kind == kWayWater;
                 const TransmitLook got = transmit_look(q_from, q_dir, q_reach, cone, q_solid, q_waters);
+                g_bubble_from = 0.0f;
+                g_bubble_water = false;
                 g_look_under = false;
                 if (stage == 0u) {
                     k = got;

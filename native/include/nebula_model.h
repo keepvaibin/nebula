@@ -555,6 +555,12 @@ enum {
     NEBULA_MATL_TRANSLUCENT = 1u << 0,  /* drawn in the translucent buffer (decided at the cook) */
     NEBULA_MATL_NORMAL_SCALE = 1u << 1, /* its normals are scaled by normal_scale */
     NEBULA_MATL_ON_BILLBOARD = 1u << 2, /* its joint turns to the eye; eye-space coordinates read world rows */
+    /* Drawn blended only so that the game can fade it: opaque in every texel and corner while the value named here is (four
+       bits: 0 no such material, 1 to 3 the registers C0 to C2, 4 to 7 the constants, 8 and 9 the material's colours, 15 none
+       of them; material_marks.rs mark_fades). */
+    NEBULA_MATL_FADES_SHIFT = 3,
+    NEBULA_MATL_FADES_MASK = 15u << NEBULA_MATL_FADES_SHIFT,
+    NEBULA_MATL_FADES_NONE = 15u,
     /* How far light comes round its bends inside it (skin, fruit, cream, snow), a byte each for red, green and blue in
        steps of 1/1024 of a right angle's cosine; 0 for everything else (pbr_pack.rs wraps_of, program_lit.hlsli). */
     NEBULA_MATL_WRAP_SHIFT = 8,

@@ -196,7 +196,7 @@ void rt_sky_tilt(const float drawn_up[3], const float table_up[3], float (&rows)
     }
 }
 
-RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept {
+RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome, const float* place) noexcept {
     constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
     // The least light of the lighting sky: open space's starlight, so a silhouette under a black sky is never quite black.
     constexpr float kStarlight = 0.004f;
@@ -236,7 +236,10 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         least = kRtRoomShare;
     }
     if (record != nullptr && lit && !record->room) {
-        least = std::max(least, kRtOpenShare);
+        const float laid = place != nullptr ? kLuma[0] * place[0] + kLuma[1] * place[1] + kLuma[2] * place[2] : 0.0f;
+        const float dark = std::clamp(1.0f - gives / kRtOpenShare, 0.0f, 1.0f);  // a sky that lights by itself: as it is drawn
+        const float here = std::isfinite(laid) ? std::clamp(laid, kRtOpenShare, kRtPlaceMost) : kRtOpenShare;
+        least = std::max(least, kRtOpenShare + (here - kRtOpenShare) * dark);
     }
     least = std::max(least, kStarlight);
     float hue[3] = {1.0f, 1.0f, 1.0f};
