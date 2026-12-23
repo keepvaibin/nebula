@@ -99,15 +99,18 @@ bool rt_gold(float3 f0) {
 float3 rt_gold_glow(float3 nits, float3 f0) {
     return nits / kRtGoldShareNits * f0;
 }
-// A violet one is a purple coin.
+// A violet one is a purple coin, a bright white one with a light of its own the Spring Mushroom: a dark mirror in a dark room.
 bool rt_coin_metal(float3 f0) {
-    return rt_gold(f0) || f0.b > 3.0f * f0.g;
+    return rt_gold(f0) || f0.b > 3.0f * f0.g || min(f0.r, min(f0.g, f0.b)) > 0.85f;
 }
 // Such a thing is shown in one studio wherever it lies, as the polished stones are (rt_shade.hlsli rt_studio): a wide lamp over it
 // and to the eye's side, and brown shade under it. In a room of even bright sand a coin mirrored the same light from every side: its
 // rim, its face and its slot were one flat tone. The game paints those three tones on the corners of its coins (`vertex`, encoded):
 // the bevel white, the face half as light, the slot near black, and what the metal mirrors keeps them.
-static const float3 kCoinGoldLit = float3(1.0f, 1.28f, 1.0f), kCoinVioletLit = float3(0.8f, 1.7f, 1.0f);  // the lamp in it, as the game paints it: lemon, lilac
+// The lamp as each mirrors it, as the game paints it: lemon in gold, pink in violet, white in silver.
+float3 rt_coin_lit(float3 f0) {
+    return rt_gold(f0) ? float3(1.0f, 1.28f, 1.0f) : f0.b > 3.0f * f0.g ? float3(1.2f, 2.6f, 1.0f) : float3(1.0f, 1.0f, 1.0f);
+}
 struct RtCoinLook {
     float3 takes;  // its reflectance
     float3 gives;  // times its own light
@@ -120,13 +123,15 @@ RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
     const float3 up = l2 > 0.25f ? g_up.xyz * rsqrt(l2) : float3(0.0f, 1.0f, 0.0f);
     const float turned = dot(n, normalize(up + 0.75f * view));
     const float painted = rt_coin_plain(m) ? saturate(max(vertex.r, max(vertex.g, vertex.b))) : 1.0f;
-    const float corner = painted * painted;
+    const float corner = pow(painted, 1.6f);
+    const bool violet = m.s.f0.b > 3.0f * m.s.f0.g;
+    const float even = rt_gold(m.s.f0) ? 0.15f : violet ? 0.4f : 2.2f;  // of its light, from every side: violet and silver mirror little of what lies about it
     const float shine = smoothstep(0.3f, 0.78f, turned) * corner;
     const float tone = corner * lerp(0.4f, 1.0f, smoothstep(-0.35f, 0.35f, turned));
     const float3 hue = m.s.f0 / max(max(m.s.f0.r, max(m.s.f0.g, m.s.f0.b)), 0.01f);
     RtCoinLook o;
     o.takes = m.s.f0 * tone * lerp(hue, float3(1.0f, 1.0f, 1.0f), tone);  // the darker the browner
-    o.gives = (0.05f * corner + 2.3f * shine) * lerp(float3(1.0f, 1.0f, 1.0f), rt_gold(m.s.f0) ? kCoinGoldLit : kCoinVioletLit, shine);
+    o.gives = (even * corner + (violet ? 1.5f : 2.9f) * shine) * lerp(float3(1.0f, 1.0f, 1.0f), rt_coin_lit(m.s.f0), shine);
     return o;
 }
 
