@@ -380,17 +380,13 @@ pub const VOID_SPHERES: [(&str, &str); 2] = [("bluestarcupsuleplanet", "FaceMat_
 pub const VOID_SPHERE_BODY: f32 = 0.08;
 pub const VOID_SPHERE_BODY_RANGE: (f32, f32) = (0.06, 0.10);
 /// Tinted clear glass (m17 audit): hollow glass (HOLLOW_GLASS) that keeps more of its own colour than a window, each
-/// its share: the Bowser stages' green glass, the reverse-gravity road's panes, the Observatory's pink floor, the light
+/// its share: the Bowser stages' green glass, the Observatory's pink floor, the light
 /// dome, the Life Mushroom's case, the bubble planet's and the marble's glass.
-pub const TINTED_PANES: [(&str, &str, f32); 12] = [
+pub const TINTED_PANES: [(&str, &str, f32); 8] = [
     ("astrobasec", "PinkClearfloor_v", 0.30),
     ("koopabattlemapplanet", "GlassMat", 0.30),
     ("koopabattlemapplanetvs3lv3", "GlassMat", 0.30),
     ("koopaplatedamage", "GlassMat_v_x", 0.30),
-    ("koopavs2partsreversegroada", "DMMatA_v", 0.30),
-    ("koopavs2partsreversegroada", "DMMatAb_v", 0.30),
-    ("koopavs2partsreversegroadb", "DMMatA_v", 0.30),
-    ("koopavs2partsreversegroadb", "DMMatAb_v", 0.30),
     ("lightdome", "LightDomeMat_v_x", 0.15),
     ("poweruplife", "Glass", 0.15),
     ("trialbubblesplanet", "lambert4_v", 0.15),
