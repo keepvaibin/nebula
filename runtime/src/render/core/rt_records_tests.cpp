@@ -862,6 +862,56 @@ void a_plain_colour_under_grey_maps() {
     expect(rt_record_program(bright, program.data(), program.size(), 255u, dim.data()) == rt_record_live(bright, was, is), "one share of the whole stays one");
 }
 
+// An electric rail's light (electricrail SparkMat as cooked, ElectricRail.brk): the file holds the red rail's two colours, and the game gives
+// a yellow one both of its own. Its light is what the rail then shows: yellow-green, no red and no blue.
+void a_glow_of_two_colours() {
+    std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    program[0] = 0x50010001u;
+    for (std::uint32_t n = 1; n < 5u; ++n) {
+        program[n] = 0x03020100u;
+    }
+    const auto colours = [&](std::uint32_t* at, const int (&c0)[3], const int (&c2)[3]) {
+        at[0] = halves(c0[0], c0[1]), at[1] = halves(c0[2], 255), at[4] = halves(c2[0], c2[1]), at[5] = halves(c2[2], 255);
+    };
+    colours(program.data() + 5u, {120, 64, 0}, {100, 100, 80});
+    program[7] = program[8] = halves(255, 255);
+    // Stage: 4 (C2 x the map + C0 - 1/2), its alpha the map's.
+    program[28] = 0x0C000400u;
+    program[29] = 0x0208060Fu;
+    program[30] = 0x1C012200u;
+    program[31] = 0x07070704u;
+    const auto shown = [&](const std::uint32_t* live, float at) {
+        float c[4]{};
+        expect(rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, live, c, at), "the rail's stage evaluates");
+        return std::array<float, 3>{std::clamp(c[0], 0.0f, 1.0f), std::clamp(c[1], 0.0f, 1.0f), std::clamp(c[2], 0.0f, 1.0f)};
+    };
+    const std::array<float, 3> red = shown(nullptr, 0.75f);
+    expect(std::fabs(red[0] - 1.0f) < 1e-3f && std::fabs(red[1] - 4.0f * (0.75f * 100.0f / 255.0f + 64.0f / 255.0f - 128.0f / 255.0f)) < 0.02f && red[2] == 0.0f,
+           "the file's colours: a red rail, " + std::to_string(red[0]) + " " + std::to_string(red[1]) + " " + std::to_string(red[2]));
+    const float glow[4] = {1.0f, 0.0f, 0.0f, 10.0f};  // as cooked: what it shows over its map's mean
+    std::array<std::uint32_t, 16> live{};
+    live[0] = 5u;  // C0 and C2 are the draw's
+    colours(live.data() + 1u, {45, 120, 20}, {140, 70, 20});
+    float colour[3], strength = 0.0f;
+    expect(rt_program_glow(program.data(), program.size(), 255u, live.data(), glow, colour, strength), "two colours changed: read by the program");
+    expect(colour[1] == 1.0f && colour[0] > 0.15f && colour[0] < 0.9f && colour[2] == 0.0f && strength > 0.3f * glow[3] && strength <= glow[3],
+           "a yellow-green light: " + std::to_string(colour[0]) + " " + std::to_string(colour[1]) + " " + std::to_string(colour[2]) + ", " + std::to_string(strength));
+    // By its first colour alone, as before: red still leads, and blue came in.
+    RtLook look;
+    std::copy_n(glow, 4u, look.glow);
+    look.glow_cooked_known = rt_row_colour(program.data() + kRtProgramValuesWord, 1u, look.glow_cooked);
+    float one[3], before[3];
+    expect(rt_row_colour(live.data() + 1u, 1u, one) && rt_live_glow(look, one, before) > 0.0f && before[0] == 1.0f && before[2] > 0.1f, "one colour alone lit it wrong");
+    // The red rail keeps the cooked light, and one colour changed alone is rt_live_glow's.
+    colours(live.data() + 1u, {120, 64, 0}, {100, 100, 80});
+    expect(!rt_program_glow(program.data(), program.size(), 255u, live.data(), glow, colour, strength), "the file's own colours: as cooked");
+    colours(live.data() + 1u, {45, 120, 20}, {100, 100, 80});
+    expect(!rt_program_glow(program.data(), program.size(), 255u, live.data(), glow, colour, strength), "one colour changed: as before");
+}
+
 // One surface, one roughness and metal, whichever word a pass reads.
 void the_look_of_a_record() {
     pbr::SurfaceNumbers s;
@@ -877,6 +927,27 @@ void the_look_of_a_record() {
         const std::uint32_t pane = clear | 8u << 16u | 178u << 24u;
         expect(rt_look_of_record(pane, ring) == pane, "a clear class keeps its silvering and its kind of water");
     }
+}
+
+// A Star Bit is a clear gem whose colour the game sets at run time: its row gives only a plain grey way through, and each
+// draw's record holds the colour as its art's gain. The item's colour word takes it, so the eye and a ray through a
+// crystal pass the Star Bit's own colour; grey, every Star Bit was a colourless pebble.
+void a_gem_wears_its_records_colour() {
+    pbr::SurfaceNumbers s;
+    s.gain = {0.188f, 0.503f, 0.0f};
+    const pbr::SurfaceRecord green = pbr::pack_surface(s);
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 78u << 12u | 153u, plain = 0x147F7F7Fu;
+    const std::uint32_t worn = rt_gem_colour(glass, plain, index, green);
+    expect((worn & 255u) >= 93u && (worn & 255u) <= 97u && (worn >> 8u & 255u) == 255u && (worn >> 16u & 255u) == 0u && worn >> 24u == 0x14u,
+           "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");
+    expect(rt_gem_colour(glass, 0x1433C8FFu, index, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
+    expect(rt_gem_colour(glass, 0x14FFFFFFu, index, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
+    expect(rt_gem_colour(glass, plain, 31u << 12u, green) == plain && rt_gem_colour(kRtmtWater | 13u << 16u, plain, index, green) == plain,
+           "ice, a pane and water are no gem");
+    const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
+    expect(rt_gem_colour(glass, plain, index, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
+    s.gain = {0.503f, 0.503f, 0.503f};
+    expect(rt_gem_colour(glass, plain, index, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
 }
 
 void the_list() {
@@ -1148,7 +1219,9 @@ int main(int count, char** arguments) {
     a_half_taken_off_for_the_reflections();
     a_ramp_between_two_colours();
     a_plain_colour_under_grey_maps();
+    a_glow_of_two_colours();
     the_look_of_a_record();
+    a_gem_wears_its_records_colour();
     the_observatory_pipes();
     the_list();
     if (g_failed == 0) {

@@ -17,7 +17,7 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 200 a metre (a neon sign's arc), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# rail 10 a metre (a faint glow on the ground beside it), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
 # orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
@@ -123,9 +123,9 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	200
-electricrailmoving	own	200
-electricrailpoint	own	160
+electricrail	own	10
+electricrailmoving	own	10
+electricrailpoint	own	8
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
 phantomcandlestand	0.55 0.75 1.0	50
@@ -159,6 +159,7 @@ submarinevolcanoinside/lavaundergorund_v	1.0 0.38 0.08	1500
 lavaminisunplanet	own	3000
 lavaprominence	own	600
 # Lava and suns glow by their name (hit_record.rs lava_or_sun); a row of 0 where the name lies.
+dinopackunbattlelv2planet/lava_v	own	0
 oceanjshapeplanet/lava2_v	own	0
 oceanjshapeplanetlow/lava2_v	own	0
 # Ice enemies: a faint cold light of their own (lit ice, a pale blue pool as the fire twin's warm one).
@@ -231,7 +232,7 @@ lavahomevolcanoinnerflow/lavaedgemat_v	own	-300
 lavameteoplanetlow/graund_m_v	own	-300
 lavashelltower/facemat_v	own	-300
 lavashelltower/facemat_v(2)	own	-300
-lavabegomanplanet/electricraildroplight_v_x	own	-150
+lavabegomanplanet/electricraildroplight_v_x	own	-8
 smallmazeplanet/torchlightmat	own	-1000
 smallmazeplanet/torchlightmat(2)	own	-1000
 smallmazeplanet/torchlightmat(3)	own	-1000
@@ -261,7 +262,6 @@ meteorstrike/rock_m_v	1.0 0.50 0.15	743
 # Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
-dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
 exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-300
 floaterotakingplanet/lava00_v	1.0 0.40 0.10	-300
