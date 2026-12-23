@@ -6224,6 +6224,19 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
             world[c] = in.world_from_eye[c][0] * eye[0] + in.world_from_eye[c][1] * eye[1] + in.world_from_eye[c][2] * eye[2];
         }
     };
+    // The way the sky's mean is counted about: the stage's one (rt_walk.h RtSkyAxis), told once.
+    {
+        const float up_now[3] = {in.up[0], in.up[1], in.up[2]};
+        float up_there[3];
+        to_world(up_now, up_there);
+        const bool held = rt_->sky_axis.held && rt_->sky_axis.stage == stage_hash;
+        core::rt_sky_axis_step(rt_->sky_axis, stage_hash, list.world_steps, up_there);
+        std::copy_n(rt_->sky_axis.way, 3u, in.sky_axis);
+        if (rt_->sky_axis.held && !held) {
+            std::fprintf(stderr, "[rt] the sky's mean is counted about %.3f %.3f %.3f on the stage %08x\n", static_cast<double>(in.sky_axis[0]),
+                         static_cast<double>(in.sky_axis[1]), static_cast<double>(in.sky_axis[2]), static_cast<unsigned>(stage_hash));
+        }
+    }
     float toward[3]{};
     const char* source = "none";
     in.sun_both_ways = record && record->key.both_ways;
