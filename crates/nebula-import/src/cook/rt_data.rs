@@ -650,6 +650,15 @@ mod tests {
         assert!(seen >= 15, "the flame rows were not read: {seen}");
     }
 
+    /// The Gateway planets' shell is gold and their band keeps its drawn brown: as brass both mirrored the sky ivory.
+    #[test]
+    fn the_gateway_planets_keep_their_gold() {
+        let table = include_str!("../../data/materials.tsv");
+        let row = |signature: &str| -> Vec<&str> { table.lines().find(|l| l.starts_with(signature)).map_or(Vec::new(), |l| l.split('\t').collect()) };
+        assert_eq!(row("5e323eb5af0e3810").get(2), Some(&"gold"), "the shell's substance");
+        assert!(row("4130fea5bd81c675").get(3).is_some_and(|set| set.contains("f0=art")), "the band mirrors its own drawn colour");
+    }
+
     #[test]
     fn each_stage_names_its_water() {
         assert_eq!(shipped_water("heavenlybeachgalaxy"), "lagoon");
