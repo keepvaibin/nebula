@@ -627,6 +627,29 @@ mod tests {
     }
 
     /// A pack's rows laid over the shipped tables give tables the parsers read whole.
+    /// A flame's or lamp's light is its bright core's hue, pale: no fire ball, candle or flame row is a saturated colour,
+    /// and a fire bar's ball is faint.
+    #[test]
+    fn a_flames_light_is_pale() {
+        let table = include_str!("../../data/rt_glow.tsv");
+        let mut seen = 0;
+        for line in table.lines().filter(|l| !l.starts_with('#')) {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let flame = ["fire", "flame", "candle"].iter().any(|w| cells[0].contains(w)) && !cells[0].contains("lava");
+            let colour: Vec<f32> = cells.get(1).map_or(Vec::new(), |c| c.split(' ').filter_map(|v| v.parse().ok()).collect());
+            if !flame || colour.len() != 3 {
+                continue;
+            }
+            let (most, least) = (colour.iter().copied().fold(0.0f32, f32::max), colour.iter().copied().fold(f32::MAX, f32::min));
+            assert!(least >= 0.45 * most, "{}: a saturated light {:?}", cells[0], colour);
+            if cells[0].starts_with("firebar") {
+                assert!(cells[2].parse::<f32>().is_ok_and(|cd| cd <= 40.0), "{}: a fire bar's ball is faint", cells[0]);
+            }
+            seen += 1;
+        }
+        assert!(seen >= 15, "the flame rows were not read: {seen}");
+    }
+
     #[test]
     fn each_stage_names_its_water() {
         assert_eq!(shipped_water("heavenlybeachgalaxy"), "lagoon");
