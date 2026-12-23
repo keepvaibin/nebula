@@ -1169,7 +1169,7 @@ powerupfoo	PowerUpFoo_FlowerMat_v	painted	0.55	0							the Red Star's flower bas
 powerupice	FlowerMat_v	dielectric	0.20	0							the Ice Flower pickup (m17 review): an icy petal, lit, glossy (roughness 0.20)
 powerupteresa	PowerUpTeresa_Mat_v	dielectric	0.45	0							the Boo Mushroom pickup (m17 review): a mushroom cap's soft sheen, roughness 0.45
 powerupfoo	GCapture	gloss	0.10	0							the Red Star pickup (m17 review): a glossy red star, never a red mirror (its art's red under a clear coat, metal 0), its light rt_glow.tsv's		art
-superspindriver	SpinDriverMat	gloss	0.15	0						0.5 0.5 0.5	Tier C hero collectible (rt_census.rs TIER_C, m17): the Launch Star's frame, as the Sling Star's SpinDriverMat: a bright glossy coat (gloss, metal 0, roughness 0.15) and a glow of half its art (TIER_C_GLOW_SHARE; its record is white, so 0.5)		art
+superspindriver	SpinDriverMat	gloss	0.15	0						0.12 0.12 0.12	Tier C hero collectible (rt_census.rs TIER_C, m17): the Launch Star's frame, as the Sling Star's SpinDriverMat: a bright glossy coat (gloss, metal 0, roughness 0.15) and a glow of an eighth of its art: half of it bleached its orange to pale yellow		art
 itemappearstonespindriver	SpinDriver_00_v*	gloss	0.15	0						0.445 0.445 0.445	Tier C hero collectible (rt_census.rs TIER_C, m17): the Sling Star the stone gives, a bright glossy coat and a glow of half its art (TIER_C_GLOW_SHARE: its record is 0.89 grey, so 0.445)		art
 jellyfishelectric	JellyFishElectric1_v									0.30 0.40 0.50	the Jammyfish's electric shell (m17): a glow of its charge, cool blue, half its light's colour (its body's lamp rt_glow.tsv's)
 jellyfishelectric	JellyFishElectric4_v									0.30 0.40 0.50	the Jammyfish's electric tendrils (m17): a glow of its charge, as its shell's

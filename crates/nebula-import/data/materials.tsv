@@ -1484,7 +1484,7 @@ signature	only	substance	set	state	reason	seen on
 671a22d08086dd75		glow-card	emission=45	verified		zonehalo/HaloMat_v_x
 673e9f09b2670a66		sky		verified		rockplanetorbitsky/GreenPlanetMat_v
 67429eb4d5990ff4		fur		verified		dodoryu/FurDodoryuBody_Mat_v
-6746ff7a13dc0bbb		glass-pane	through=1.0,0.66,0.12	verified	a lens: the game lays orange-gold over it	warppod/LensMat
+6746ff7a13dc0bbb		glass-pane	through=1.0,0.45,0.02	verified	a lens: the game lays orange-gold over it	warppod/LensMat
 67840b9862748be1		fruit-skin		verified		minicosmosgardengalaxy/Apple2Mat_v
 679e322e8dc09d71		skin		verified		kinopiomiddle/lambert18_v
 67a23bc8401adc35		brick		verified		quarterrollgravityroomplanet/concli_v
