@@ -1369,7 +1369,8 @@ void transmit_pixel(uint3 id, bool lone) {
             float eye_way = -1.0f, shelf_off = 0.0f;
             [loop] for (uint turn = 0u; turn < 4u; ++turn) {
                 g_look_under = under_glass && !q_solid;
-                g_bubble_from = way_kind == kWayWater && q_solid && turn == 0u ? to_surface : 0.0f;
+                // From over the surface (`above`) a bubble counts past it; what stands nearer the eye's ray met.
+                g_bubble_from = way_kind == kWayWater && q_solid && all(q_from == above) ? s.skin / max(-dot(q_dir, n), 1e-4f) : 0.0f;
                 g_bubble_water = way_kind == kWayWater;
                 const TransmitLook got = transmit_look(q_from, q_dir, q_reach, cone, q_solid, q_waters);
                 g_bubble_from = 0.0f;
