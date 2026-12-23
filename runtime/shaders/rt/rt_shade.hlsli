@@ -926,9 +926,22 @@ struct RtIceFacets {
 RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 own, float2 uv, float4 steps, float3 view, uint taps) {
     RtIceFacets f;
     const float4 skin_steps = steps * kIceFacetSkin;
-    const float told = ice_told(max(length(skin_steps.xy), length(skin_steps.zw)) * 128.0f);
+    const float texels = max(length(skin_steps.xy), length(skin_steps.zw)) * kIceFacetPicture;
+    const float told = ice_told(texels);
     const float level = rt_ice_light(m, uv * kIceFacetSkin, skin_steps, taps);
-    f.ns = ice_facet(face.ns, i.u, i.v, level, told);
+    float3 lean = ice_lean(i.u, i.v, level);
+    [branch] if (texels < 1.0f) {
+        // Close by, a point between two facets lies between their two leans. By the level between their levels the lean went round through
+        // every way there: each facet had a curled line about it, and the sun drew a white scribble along the lines.
+        const float2 at_texel = uv * kIceFacetSkin * kIceFacetPicture - 0.5f, first = floor(at_texel), part = at_texel - first;
+        lean = float3(0.0f, 0.0f, 0.0f);
+        [loop] for (uint k = 0u; k < 4u; ++k) {
+            const float2 step_ = float2(k & 1u, k >> 1u);
+            const float2 share = lerp(1.0f - part, part, step_);
+            lean += ice_lean(i.u, i.v, rt_ice_light(m, (first + step_ + 0.5f) / kIceFacetPicture, float4(0.0f, 0.0f, 0.0f, 0.0f), 1u)) * (share.x * share.y);
+        }
+    }
+    f.ns = ice_leaned(face.ns, lean, told);
     const float bend = ice_bend(m.height, level);
     const float3 about = rt_world_dir(face.ng);
     const float2 there = 0.5f * about.xz + 0.5f + float2(0.0f, bend);
