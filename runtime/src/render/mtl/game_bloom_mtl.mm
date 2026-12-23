@@ -355,6 +355,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
             c.size[1] = s.h1;
             c.size[2] = s.f;
             c.sigma[0] = light;
+            c.sigma[1] = bloom::halo_light(light, normal);
             c.uv[0] = static_cast<float>(in.frame_width);
             c.uv[1] = static_cast<float>(in.frame_height);
             dispatch(encoder, kDown, c, {given ? glow_.get() : in.color, nullptr, nullptr}, {work_.get(), nullptr, nullptr},

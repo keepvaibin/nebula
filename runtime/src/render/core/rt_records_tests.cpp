@@ -1331,6 +1331,15 @@ void a_clear_gem_is_clear_with_a_tint() {
            "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");
     expect(worn(0x1433C8FFu, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
     expect(worn(0x14FFFFFFu, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
+    {
+        std::uint32_t colour = 0x14FFFFFFu, index = 78u << 12u | 255u, optics = 255u;
+        pbr::SurfaceRecord dyed = green;
+        rt_gem(false, colour, index, optics, dyed);
+        expect(colour == hue, "but a stone that keeps its own hue (a Star Bit) wears its record's, never its painted highlight's");
+        std::uint32_t shell = 0x147F7F7Fu, shell_index = 78u << 12u | 25u, hollow = 255u | kRtGemHollow;
+        rt_gem(false, shell, shell_index, hollow, dyed);
+        expect(hollow == (255u | kRtGemHollow), "a hollow shell has no body");
+    }
     const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
     expect(worn(plain, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
     s.transport = pbr::Transport::Solid;

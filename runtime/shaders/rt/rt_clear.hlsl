@@ -145,6 +145,7 @@ static const float kMirrorConeTurns = 8.0f;
 static const float kSeaFarFrom = 3000.0f, kSeaFarTo = 12000.0f, kSeaFarCalm = 0.8f, kSeaFarRough = 0.7f;
 // A silvered pane's metal (silver's reflectance, the metal share of the record giving how much of it).
 static const float kSilver = 0.92f;
+static const float kCoatLight = 16.0f, kCoatSharp = 10.0f;  // the soft light in a ball's coat (a small metal share): bright, and dark about it
 // White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
 static const float kPlungeAlbedo = 0.85f;
 // Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
@@ -429,10 +430,13 @@ void clear_pixel(uint3 id, bool lone) {
         // First the sky the player sees there; the studio light only where that is darker, and none on a soap film.
         r = max(r, rt_sky_picture_by(g_wrap, dir));
         if (mode != kOpticFilm && !crystal) {
+            // A ball of coated glass (a metal share) shows its soft lights under any sky: they are what one knows its coat by.
+            const float coated = (g_items.Load(at + 44u) >> 24u) != 0u ? smoothstep(0.0002f, 0.001f, turn) : 0.0f;
             r = max(r, rt_studio(dir, n) * glass_empty_sky(dir));
+            r += coated * kCoatLight * pow(saturate(dot(dir, rt_sun_about(n))), kCoatSharp) * max(g_sun_light.rgb, 0.0f);
         }
     }
-    if (crystal && !under_look) {
+    if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
         r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
     } else if (mode == kOpticGlass && !under_look) {
         r = max(r, glass_rim(c, turn, sun + sky));
@@ -544,6 +548,9 @@ void clear_pixel(uint3 id, bool lone) {
     // all and passes (1 - F) / (1 + F) (rt_transmit.hlsl the far wall's the same). By the one face's F a glass dome in
     // space mirrored half the starfield, the lava and the sun a real one does: dull and dark over what it holds.
     const bool pane = (mode == kOpticGlass || mode == kOpticIce) && rt_finite(asfloat(g_items.Load(at + 68u))) < kPaneThick;
+    if (silver > 0.0f) {  // a ball's coat has its glass's hue, the soft lights in it too (gold over a blue sky stood as a pink veil)
+        r *= lerp(float3(1.0f, 1.0f, 1.0f), rt_clear_through(at), smoothstep(0.0002f, 0.001f, turn));
+    }
     const float face_f = pane ? 2.0f * f / (1.0f + f) : f;
     const float silvered_f = silver > 0.0f ? f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f) : face_f;
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.

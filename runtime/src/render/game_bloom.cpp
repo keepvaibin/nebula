@@ -488,6 +488,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[2] = s.f;
         c.params[0] = bloom::source_ceiling(in.unclamped);
         c.sigma[0] = light;
+        c.sigma[1] = bloom::halo_light(light, normal);
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         transition(list, work_, gpu::Use::ComputeWrite);

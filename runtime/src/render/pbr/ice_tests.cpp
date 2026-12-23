@@ -176,6 +176,9 @@ void its_light_is_the_games_and_never_more_than_came() {
         expect(r >= 0.03f && r <= 0.10f, "its skin is clear ice's");
         expect(turned >= 0.0f && turned + kIceMirrorShown <= 0.46f, "a crack turns back a half at the most");
     }
+    // Its sheets, cracks of air: clear to a look straight at them, a mirror past ice's angle of whole reflection (49.8 degrees).
+    expect(near(ice_sheet_share(1.0f), kIceSheetFrost, 1e-6f) && ice_sheet_share(0.6f) == 1.0f && ice_sheet_share(0.0f) == 1.0f, "a crack is clear or a mirror by the look's angle");
+    expect(ice_sheet_share(0.72f) < 0.35f && ice_sheet_share(0.66f) > ice_sheet_share(0.72f), "and turns from the one to the other near that angle");
     expect(ice_taken(0.0f) == 1.0f && ice_taken(kIceOpenReach) == 0.0f && ice_taken(60.0f) > 0.6f && ice_taken(150.0f) < 0.3f, "what stands on it is dark about its foot alone");
     expect(ice_through_open(1.0f) == 1.0f && ice_through_open(0.5f) < 0.75f, "and the look through it with it");
     expect(ice_bend(0xFFFFu | kIceClear << 16u | 31u << 20u, 1.0f) == 2.0f && ice_bend(0xFFFFu, 1.0f) == 0.0f, "how far a level moves the read is the row's");
