@@ -1733,9 +1733,16 @@ fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
             r.thickness = 0.0;
         }
     }
-    r.roughness = t.surface.roughness;
-    r.metal = t.surface.metalness;
-    r.ior = t.surface.ior;
+    // What no substance says of a pane stays the review row's: its silvering (a back-silvered floor, a ring) and, of a cut
+    // stone (index 1.7 and over), its index and skin.
+    let pane = reviewed && r.class == Class::Glass;
+    if !(pane && r.ior >= 1.7) {
+        r.roughness = t.surface.roughness;
+        r.ior = t.surface.ior;
+    }
+    if !pane {
+        r.metal = t.surface.metalness;
+    }
     if r.class == Class::Metal {
         // The kind whose reflectance is nearest the record's (METAL_KINDS), or its art's colour.
         let off = |f0: [f32; 3]| (0..3).map(|c| (f0[c] - t.surface.f0[c]).abs()).sum::<f32>();
@@ -2657,6 +2664,56 @@ lake	Body	painted				0.24 0.51 0.68
         let mut r = read(&painted());
         finish_with_table(Some(&of), "no such model", "Mat_v", 0.0, &Default::default(), &mut r);
         assert!(!r.decided.emission, "no row, no light");
+    }
+
+    /// The real table has the last word on a surface's index (table_settles), and the gem law (rt_census::gem_thickness)
+    /// and the shaders' cut stone (index 1.7 and over) go by that index: what the table calls a gem must have a gem's,
+    /// or every crystal, jewel and Star Bit is traced as a plain body of glass, dull and grey in the dark.
+    #[test]
+    fn a_crystal_of_the_real_table_is_still_a_gem() {
+        let tables = super::super::materials_table::shipped().unwrap();
+        for (signature, model, material) in [
+            (0x8286e3a72d23b56au64, "crystalcages", "IndTex"),
+            (0xec7cfb84370b273c, "crystalbox", "IndTex"),
+            (0xe1976109d516f39e, "crystalswitch", "lambert3"),
+            (0xd4b568f3ae87454b, "demopeachcastlegate", "StarPiece1_v"),
+        ] {
+            let row = tables.materials.row(signature, model, material).unwrap_or_else(|| panic!("{model}/{material}: no row"));
+            let of = OfTable::new(row, tables.substances.get(&row.substance).unwrap());
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(
+                super::super::rt_census::is_gem(r.class == Class::Glass, r.ior) && r.roughness <= 0.02,
+                "{model}/{material}: a crystal cooked {:?}, index {}, roughness {}",
+                r.class,
+                r.ior,
+                r.roughness
+            );
+        }
+    }
+
+    /// No substance says how a pane is silvered, or that one is a cut stone: a review row's glass keeps its silvering (the
+    /// Observatory's mirror floor, the Beacon's ring) and, from index 1.7 up, its index and skin (an empty star shell).
+    #[test]
+    fn the_table_leaves_a_reviewed_pane_its_silvering_and_its_cut() {
+        let tables = super::super::materials_table::shipped().unwrap();
+        let cooked = |signature: u64, model: &str, material: &str| {
+            let row = tables.materials.row(signature, model, material).unwrap_or_else(|| panic!("{model}/{material}: no row"));
+            let of = OfTable::new(row, tables.substances.get(&row.substance).unwrap());
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            r
+        };
+        for (signature, model, material, silver) in
+            [(0xd013081766b878bcu64, "astrobasea", "glass_v_x", 0.3f32), (0x6ae8ced5251b01ab, "astrorotatestepa", "Ice_v", 0.85)]
+        {
+            let r = cooked(signature, model, material);
+            assert!(r.class == Class::Glass && (r.metal - silver).abs() < 1e-6, "{model}/{material}: cooked {:?}, silvering {}", r.class, r.metal);
+        }
+        for (signature, model, material) in [(0x3ca38ad91670fa39u64, "grandstar", "GrandStarEmpty"), (0x8419a4ea1dfad51e, "capsulecage", "CrystalBackFace")] {
+            let r = cooked(signature, model, material);
+            assert!(r.class == Class::Glass && r.ior >= 1.7 && r.roughness <= 0.02, "{model}/{material}: a cut shell cooked index {}, roughness {}", r.ior, r.roughness);
+        }
     }
 
     #[test]

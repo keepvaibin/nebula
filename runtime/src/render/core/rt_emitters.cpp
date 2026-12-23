@@ -220,6 +220,7 @@ std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::s
 void RtEmitterList::begin() noexcept {
     emitters_.clear();
     macro_.clear();
+    whole_.clear();
     ids_.clear();
 }
 
@@ -267,6 +268,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         }
         e.slot = lamp.slot;
         macro_.push_back(false);
+        whole_.push_back(0.0f);
         ids_.push_back(lamp.id);
         return true;
     }
@@ -275,7 +277,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     const float half_metres = lamp.reach / kRtUnitsPerMetre;
     const float value = rt_srgb_linear(std::max({lamp.colour[0], lamp.colour[1], lamp.colour[2]}));
     const float candela = std::min(lamp.candela > 0.0f ? lamp.candela : 37.5f * half_metres * half_metres * value,
-                                   lamp.macro ? kRtMacroMostCandela : kRtLampMostCandela);
+                                   lamp.macro || lamp.whole > 0.0f ? kRtMacroMostCandela : kRtLampMostCandela);
     if (!(candela > 0.0f)) {
         return false;
     }
@@ -312,7 +314,14 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         e.shape = kRtShapeBeam | octahedral_way(way);
         e.kind = kRtEmitterSpot | step(inner) << 16u | std::max(step(outer), 1u) << 24u;
     }
-    if (lamp.kind == 1u && lamp.half_length >= 1.0f) {
+    if (lamp.kind == 1u && lamp.disc) {
+        // A flat part: its way in the eye's space.
+        float way[3];
+        for (unsigned r = 0; r < 3u; ++r) {
+            way[r] = eye[r * 4u] * lamp.direction[0] + eye[r * 4u + 1u] * lamp.direction[1] + eye[r * 4u + 2u] * lamp.direction[2];
+        }
+        e.shape = kRtShapeDisc | (lamp.both_sides ? kRtShapeDiscBoth : 0u) | octahedral_way(way);
+    } else if (lamp.kind == 1u && lamp.half_length >= 1.0f) {
         // A tube: its line's way in the eye's space, half its length in its kind word.
         float way[3];
         for (unsigned r = 0; r < 3u; ++r) {
@@ -329,6 +338,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         }
     }
     macro_.push_back(lamp.macro);
+    whole_.push_back(lamp.whole > 0.0f ? lamp.whole / candela : 0.0f);
     ids_.push_back(lamp.id);
     return true;
 }
@@ -362,8 +372,11 @@ void RtEmitterList::finish(float white_nits) noexcept {
             c *= at_source;
         }
         // Where it adds under a fiftieth of a lit surface: I / d^2 = 0.02 E.
-        e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela / (0.02f * white_lux)), e.radius * 2.0f,
-                             macro ? kRtMacroMostReach : kRtLampMostReach);
+        // A part of a wider light (RtLamp::whole) where the whole adds that little: a hundred metres from a town each of its
+        // windows is far under it, and all of them light the square.
+        const float parts = n < whole_.size() ? whole_[n] : 0.0f;
+        e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela * std::max(parts, 1.0f) / (0.02f * white_lux)), e.radius * 2.0f,
+                             macro || parts > 0.0f ? kRtMacroMostReach : kRtLampMostReach);
         // A tube lights so far from every point of its line: from its middle, half its length further.
         if ((e.kind & 0xFFFFu) == kRtEmitterTube) {
             e.reach += static_cast<float>(e.kind >> 16u) * kRtTubeHalfStep;
@@ -1794,6 +1807,52 @@ void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept {
     lamp.radius = link.radius;
     lamp.half_length = link.half;
     lamp.kind = 1u;
+}
+
+void rt_keep_panes(std::vector<RtLamp>& panes, std::size_t most, const float world_from_eye[3][4]) {
+    const auto score = [&](const RtLamp& lamp) { return rt_lamp_score(lamp, world_from_eye); };
+    double all = 0.0, kept = 0.0, candela = 0.0, whole = 0.0;
+    for (const RtLamp& lamp : panes) {
+        all += double{score(lamp)};
+    }
+    rt_keep_strongest(panes, most, score);
+    for (const RtLamp& lamp : panes) {
+        kept += double{score(lamp)};
+        candela += double{lamp.candela};
+    }
+    const double rest = std::max(all - kept, 0.0);  // what the others would light at the eye
+    for (RtLamp& lamp : panes) {
+        const double own = double{score(lamp)};
+        lamp.candela = own > 0.0 && candela > 0.0 ? static_cast<float>(lamp.candela * (1.0 + rest * (lamp.candela / candela) / own)) : lamp.candela;
+        whole += double{lamp.candela};
+    }
+    for (RtLamp& lamp : panes) {
+        lamp.whole = static_cast<float>(whole);
+    }
+}
+
+bool rt_place_pane(RtLamp& lamp, const RtGlowPane& pane, const float (*rows)[4], float luminance) noexcept {
+    float at[3], way[3], scale2 = 0.0f, length2 = 0.0f;
+    for (unsigned r = 0; r < 3u; ++r) {
+        at[r] = rows[r][0] * pane.at[0] + rows[r][1] * pane.at[1] + rows[r][2] * pane.at[2] + rows[r][3];
+        way[r] = rows[r][0] * pane.way[0] + rows[r][1] * pane.way[1] + rows[r][2] * pane.way[2];
+        scale2 += (rows[r][0] * rows[r][0] + rows[r][1] * rows[r][1] + rows[r][2] * rows[r][2]) / 3.0f;
+        length2 += way[r] * way[r];
+    }
+    const float candela = luminance * pane.area * scale2 / (kRtUnitsPerMetre * kRtUnitsPerMetre);
+    if (!std::isfinite(at[0] + at[1] + at[2] + length2 + candela) || !(length2 > 1e-12f) || !(candela > 0.0f)) {
+        return false;
+    }
+    for (unsigned r = 0; r < 3u; ++r) {
+        lamp.position[r] = at[r];
+        lamp.direction[r] = way[r] / std::sqrt(length2);
+    }
+    lamp.radius = pane.radius * std::sqrt(scale2);
+    lamp.candela = candela;
+    lamp.kind = 1u;
+    lamp.disc = true;
+    lamp.both_sides = pane.both_sides;
+    return true;
 }
 
 bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept {

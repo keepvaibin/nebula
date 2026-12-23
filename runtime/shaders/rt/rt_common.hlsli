@@ -223,6 +223,12 @@ static const uint kRtFarGlow = 1u << 21u;
 static const uint kRtNoGlowLight = 1u << 24u;
 // The frame's scene holds water (rt_walk.h kRtHasWater): a gathered ray looks for it on its way (rt_shade.hlsli rt_water_way).
 static const uint kRtHasWater = 1u << 26u;
+// The frame's items hold paint of a surface (rt_walk.h kRtHasPaint), and the bytes of an item's words that say so (rt_paint.h: 30 its
+// cover, 31 its blend, how its alpha's picture repeats and which that is; 0: no paint).
+static const uint kRtHasPaint = 1u << 27u;
+// The frame's items hold a bubble only a ray finds (rt_walk.h kRtHasBubbles): a ray bent into water looks for one on its way.
+static const uint kRtHasBubbles = 1u << 28u;
+static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
@@ -839,8 +845,22 @@ float3 rt_water_hue(float3 c) {
 }
 // What `way` units under water let through of a light's beam (the sun's down to a bed, a lamp's, a shadow ray's): the
 // water's absorption alone, its particles scattering the beam forward and keeping it.
-float3 rt_water_absorb(float way) {
+float3 rt_water_taken(float way) {
     return rt_water_hue(exp(-way / rt_water_clear() * rt_water_ratio()));
+}
+// The longest way the absorption counts for a beam or a picture, units (a unit a centimetre). The game's seas are toy
+// worlds: Beach Bowl's lagoon bed lies 3,400 units down where the game paints a bright shallow. Taken over the whole way
+// the sun lost two thirds of its red on the way down and the sky dome, seen from under water with no surface between,
+// was taken over a hundred thousand units: dim sand, navy far water. A Caribbean shallow of some 15 m keeps most of
+// its blue and green and loses a quarter of its red (Jerlov's oceanic type I: Jerlov, Marine Optics, 1976; Solonenko and
+// Mobley 2015, doi:10.1364/AO.54.005392). How deep water reads is the body's own (rt_water_cover, not held).
+static const float kWaterLongestWay = 1500.0f;
+// With the eye under water the look's way is held too, far longer: past it the far water and the sky over it keep a light
+// cyan (red all but gone, green and blue by half) instead of fading to navy. From above it is not held: a sea over the
+// void reads deep by that way.
+static const float kWaterLongestLook = 20000.0f;
+float3 rt_water_absorb(float way) {
+    return rt_water_taken(min(way, kWaterLongestWay));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
@@ -852,12 +872,14 @@ float rt_water_particle_ways() {
 }
 // What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
 float3 rt_water_view(float way) {
-    return rt_water_absorb(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
+    const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;
+    return rt_water_taken(held) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
 }
 // What the water itself scatters back over `way` units of it (what it takes from the bed's picture is what it sends
 // back in its own colour), as a share of its own colour: 1 - luminance(T); 1 where it has no bed (way infinite).
 float rt_water_cover(float way) {
-    return 1.0f - dot(rt_water_view(way), float3(0.2126f, 0.7152f, 0.0722f));
+    const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
+    return 1.0f - dot(whole, float3(0.2126f, 0.7152f, 0.0722f));
 }
 // The colour every body of water scatters back where it is deep (its scattering colour, as HDRP's water and Unreal's
 // single layer water take one with an absorption distance), one for all of them so no two waters meet at a seam: the
@@ -1150,7 +1172,7 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         } else if (class_ == kClassWaterFoam) {
             // A fall's veil: its water and the half its droplets scatter away.
             passes = 0.5f * rt_water_absorb(kFoamVeil);
-        } else if (class_ == kClassTranslucent) {
+        } else if (class_ == kClassTranslucent && g_items.Load(at + kItemPaint) == 0u) {  // a stain is on its surface: it shades nothing
             passes = (1.0f - 0.5f * smoothstep(0.4f, 0.6f, alpha_there(item, query.CandidatePrimitiveIndex(),
                                                                        query.CandidateTriangleBarycentrics()))).xxx;
         } else {

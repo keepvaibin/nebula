@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "galaxy/render/pbr/shader_words.h"
+#include "galaxy/render/pbr/surface_closure.h"
 
 namespace galaxy::pbr {
 #include "../../../shaders/rt/rt_thick_lava.hlsli"
@@ -151,10 +152,44 @@ void the_relief_is_the_pictures() {
     const float plate = shown(place_of(kLavaWord, 150.0f, 0.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f)).height;
     const float crack = shown(place_of(kLavaWord, 0.0f, 0.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f)).height;
     expect(plate > crack + 0.4f, "a plate stands over a crack: " + std::to_string(plate) + " over " + std::to_string(crack));
+    // Laid twice (the game's own way), it is one surface: the slope is the height's, and it meets itself a repeat on.
+    const uint twice = kLavaWord | kThickTwice;
+    expect(thick_is_lava(twice) && thick_level_of(twice, 0.3f) == thick_level_of(kLavaWord, 0.3f), "the bit of the second layer is no part of the word's lights");
+    int astray = 0, unmet = 0, turned = 0;
+    for (int n = 0; n < 500; ++n) {
+        const float2 uv = {0.0137f * float(n), 0.0291f * float(n)};
+        const float d = 1.0f / 4096.0f;
+        const auto high = [&](float x, float y) { return thick_relief_whole(field, twice, {uv.x + x, uv.y + y}, 2.0f).height; };
+        const ThickRelief r = thick_relief_whole(field, twice, uv, 2.0f);
+        const float2 slope = {(high(d, 0.0f) - high(-d, 0.0f)) / (2.0f * d), (high(0.0f, d) - high(0.0f, -d)) / (2.0f * d)};
+        const auto off = [&](float2 a) { return std::fabs(a.x - slope.x) + std::fabs(a.y - slope.y) > 0.25f; };
+        astray += off(r.slope) ? 1 : 0;
+        turned += off({r.slope.y, r.slope.x}) ? 1 : 0;
+        unmet += std::fabs(high(1.0f, 0.0f) - r.height) + std::fabs(high(0.0f, 1.0f) - r.height) + std::fabs(high(-2.0f, 3.0f) - r.height) > 0.01f ? 1 : 0;
+    }
+    expect(astray <= 5 && unmet == 0, "two layers' slope is their height's and they meet: " + std::to_string(astray) + ", " + std::to_string(unmet));
+    expect(turned > 250, "a slope with its two ways changed is refused: " + std::to_string(turned));
     // From far off the relief is roughness, not slope: its share of the light's spread is kept.
     const ThickLook near_ = shown(place_of(kLavaWord, 150.0f, 40.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f));
     const ThickLook far_ = shown(place_of(kLavaWord, 150.0f, 40.0f, {0.0f, 1.0f, 0.0f}, 60.0f, 0.0f));
     expect(near_.slope_lost < 1e-3f && far_.slope_lost > 0.02f, "what a wide pixel cannot show goes into the roughness");
+    // A picture laid six times as wide keeps its shape: the plates' slopes shrink with the square root at most.
+    const auto steep = [&](float wide, uint word) {
+        float sum = 0.0f;
+        for (int i = 0; i < 400; ++i) {
+            const float x = float(i % 20) * kRepeat * wide / 20.0f, z = float(i / 20) * kRepeat * wide / 20.0f;
+            ThickPlace p = place_of(word, x, z, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f);
+            p.uv = {x / (kRepeat * wide), z / (kRepeat * wide)};
+            p.over_u = {1.0f / (kRepeat * wide), 0.0f, 0.0f};
+            p.over_v = {0.0f, 0.0f, 1.0f / (kRepeat * wide)};
+            const float up = shown(p).normal.y;
+            sum += (1.0f - up * up) / (up * up);
+        }
+        return std::sqrt(sum / 400.0f);
+    };
+    const float own = steep(1.0f, kLavaWord), wide = steep(3.0f, kLavaWord);
+    expect(wide > 0.7f * own, "lava laid wide is not flat: " + std::to_string(wide) + " against " + std::to_string(own));
+    expect(!(steep(3.0f, kSlimeWord) > 0.7f * steep(1.0f, kSlimeWord)), "a relief that does not grow is refused");
 }
 
 void the_swell_is_thick() {
@@ -171,6 +206,35 @@ void the_swell_is_thick() {
     expect(jump_at_the_hour(lava, kThickHour * 0.987f) > 0.012f * calm_of(lava).fastest, "a clock that comes round between waves is refused");
 }
 
+void no_veil_lies_on_the_melt() {
+    // A smooth melt under a sky as bright as the stage's white, from straight down to 2 degrees over its face: what it mirrors
+    // is less than the light of the game's red (0.35 of white in red, 0.09 in luminance), so the red stays the picture's.
+    const auto veil = [](bool outshone) {
+        float most = 0.0f;
+        for (int i = 1; i < 90; ++i) {
+            PbrSurface s{};
+            s.albedo = kLavaMeltColour, s.roughness = kLavaMeltRough, s.ior = s.coat_ior = 1.5f, s.edge_tint = float3(1.0f, 1.0f, 1.0f);
+            const PbrLook whole = pbr_look(s, std::sin(float(i) * 0.0174533f), 0.0f, 1.0e6f);
+            most = std::fmax(most, light_of(pbr_mirrors(outshone ? lava_outshines(whole) : whole)));
+        }
+        return most;
+    };
+    expect(veil(true) < 0.09f, "the melt outshines the sky in it: " + std::to_string(veil(true)));
+    expect(!(veil(false) < 0.09f), "a mirror kept whole is refused: " + std::to_string(veil(false)));
+}
+
+void the_shore_is_warm() {
+    bool falls = true;
+    for (float d = 0.0f; d < 3000.0f; d += 5.0f) {
+        falls = falls && lava_shore(d) > lava_shore(d + 5.0f) - 1e-6f && lava_shore(d) >= 1.0f;
+    }
+    // The rule, and the same with no distance in it: a cave's far stone flooded as its shore is.
+    const auto sound = [](float rim, float metres, float cave) { return rim > 5.0f && metres > 1.4f && metres < 3.0f && cave < 1.03f; };
+    expect(falls && sound(lava_shore(0.0f), lava_shore(200.0f), lava_shore(1200.0f)), "a shore is hot at its rim, warm for metres, and plain far off");
+    expect(!sound(lava_shore(0.0f), lava_shore(0.0f), lava_shore(0.0f)), "a rise at every distance is refused");
+    expect(!sound(1.0f, 1.0f, 1.0f), "no rise is refused");
+}
+
 void the_melt_gives_the_light() {
     const float3 row(3.0f, 1.2f, 0.3f), texel(0.5f, 0.1f, 0.02f);
     ThickLook l;
@@ -179,8 +243,9 @@ void the_melt_gives_the_light() {
     const LavaLook melt = lava_look(l, row, row * texel);
     l.height = 0.95f;
     const LavaLook plate = lava_look(l, row, row * texel);
-    const float want = light_of(texel) * kLavaLightMost * light_of(row);
-    expect(near(light_of(melt.emission) / want, 1.0f, 1e-4f), "the light is the row's times the picture's");
+    const float want = light_of(texel) * kLavaShown;
+    expect(near(light_of(melt.emission) / want, 1.0f, 1e-4f) && near(light_of(lava_look(l, row * 1.6f, row * 1.6f * texel).emission) / want, 1.0f, 1e-4f),
+           "the light is the picture's, in a dark stage as in a bright one");
     expect(near(melt.emission / melt.emission.x, texel / texel.x, 1e-4f), "in the picture's colour, the row's laid over it no second time");
     expect(!near(row * texel / (row.x * texel.x), texel / texel.x, 1e-2f), "a light with the row's colour in it twice is refused");
     expect(light_of(plate.colour) > light_of(melt.colour) && plate.rough > melt.rough + 0.2f, "crust is dull rock, melt smooth");
@@ -209,6 +274,8 @@ void other_surfaces_keep_theirs() {
 void lava() {
     the_relief_is_the_pictures();
     the_swell_is_thick();
+    no_veil_lies_on_the_melt();
+    the_shore_is_warm();
     the_melt_gives_the_light();
     other_surfaces_keep_theirs();
 }
