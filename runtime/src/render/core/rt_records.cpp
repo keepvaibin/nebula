@@ -593,7 +593,7 @@ std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t i
 
 bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept {
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
-    // 1.55: the gem substance (substances.tsv), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
+    // From 1.55 up: a gem (substances.tsv, 1.78), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
     if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 55u || s.transport == pbr::Transport::Opaque) {
         return false;
     }

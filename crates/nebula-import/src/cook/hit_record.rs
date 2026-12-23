@@ -2657,6 +2657,32 @@ lake	Body	painted				0.24 0.51 0.68
         assert!(!r.decided.emission, "no row, no light");
     }
 
+    /// The real table has the last word on a surface's index (table_settles), and the gem law (rt_census::gem_thickness)
+    /// and the shaders' cut stone (index 1.7 and over) go by that index: what the table calls a gem must have a gem's,
+    /// or every crystal, jewel and Star Bit is traced as a plain body of glass, dull and grey in the dark.
+    #[test]
+    fn a_crystal_of_the_real_table_is_still_a_gem() {
+        let tables = super::super::materials_table::shipped().unwrap();
+        for (signature, model, material) in [
+            (0x8286e3a72d23b56au64, "crystalcages", "IndTex"),
+            (0xec7cfb84370b273c, "crystalbox", "IndTex"),
+            (0xe1976109d516f39e, "crystalswitch", "lambert3"),
+            (0xd4b568f3ae87454b, "demopeachcastlegate", "StarPiece1_v"),
+        ] {
+            let row = tables.materials.row(signature, model, material).unwrap_or_else(|| panic!("{model}/{material}: no row"));
+            let of = OfTable::new(row, tables.substances.get(&row.substance).unwrap());
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(
+                super::super::rt_census::is_gem(r.class == Class::Glass, r.ior) && r.roughness <= 0.02,
+                "{model}/{material}: a crystal cooked {:?}, index {}, roughness {}",
+                r.class,
+                r.ior,
+                r.roughness
+            );
+        }
+    }
+
     #[test]
     fn a_substance_does_not_undo_a_light_or_a_see_through_draw() {
         assert_eq!(table_class(Class::Emissive, true, 0, Family::Metal, Class::Metal), Class::Emissive);
