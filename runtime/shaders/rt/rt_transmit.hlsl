@@ -627,7 +627,7 @@ float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v, 
 // more of it by as much as its cosine to the stage's up is more than the still face's (kWaveSideLeast at the least), kWaveSide of that: such a
 // side mirrors a dark sky and shows nothing else of its waves. By the sun alone a ball of water it stands straight over, or every way about,
 // sent the same light back from every wave. Level water has no such side.
-static const float kWaveSide = 2.4f, kWaveSideLeast = 0.5f;
+static const float kWaveSide = 4.5f, kWaveSideLeast = 0.5f;
 float wave_sunlit(uint at, float3 place, float3 n, float3 shape) {
     const uint ring = rt_item_ring(at);
     const float3 still = ring != 0u ? rt_ring_normal(ring, place) : shape, sun = rt_sun_about(still);
