@@ -41,7 +41,8 @@ float4 rt_air_seen(Texture3D<float4> scatter, SamplerState linear_, float2 pixel
 // Beer-Lambert over the way) and the light it scatters toward the eye, the integral's (the stage's light and every
 // lamp in it: rt_scatter.hlsl), else its own over the way with the stage's whole light (rt_water_scattered; no
 // volume on Low). Under water the raster's water draws are left out (the clear layer's), so this is all of its look.
-float3 rt_eye_medium(float3 colour, float4 air, bool traced, float way) {
+float3 rt_eye_medium(float3 colour, float4 air, bool traced, float3 at) {
+    const float way = length(at);
     if ((g_more.z & 4096u) != 0u) {
         const float3 near_ = colour * rt_water_view(way) + (traced ? max(air.rgb, 0.0f) : rt_under_scattered(way, float3(1.0f, 1.0f, 1.0f)));
         // Past a swimmer's sight the water's own light (rt_under_far), as far as the stage's light comes down to the water on the way: the light the
@@ -49,7 +50,7 @@ float3 rt_eye_medium(float3 colour, float4 air, bool traced, float way) {
         const float3 weight = float3(0.2126f, 0.7152f, 0.0722f);
         const float open_ = dot(rt_water_body() * g_sky_light.rgb, weight) * kUnderBackscatter * (1.0f - saturate(air.a));
         const float lit = traced ? saturate(dot(max(air.rgb, 0.0f), weight) / max(open_, 1e-6f)) : 1.0f;
-        return lerp(rt_under_far(float3(1.0f, 1.0f, 1.0f)) * lit, near_, rt_under_sight(way));
+        return lerp(rt_under_far(float3(1.0f, 1.0f, 1.0f), at / max(way, 1e-3f)) * lit, near_, rt_under_sight(way));
     }
     return traced ? colour * saturate(air.a) + max(air.rgb, 0.0f) : colour;
 }

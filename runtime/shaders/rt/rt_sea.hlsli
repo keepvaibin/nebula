@@ -662,4 +662,19 @@ float3 water_tilted(float3 smooth_, float3 gradient) {
     return normalize(smooth_ - tilt * (slope > kSlopeMost ? kSlopeMost / max(slope, 1e-6f) : 1.0f));
 }
 
+// The sun seen up through the waves, over a face's own light: the share of the slopes about `n` that bend `look` to it (Walter et al. 2007, the
+// transmitted lobe), spread by the slopes the face hides (`hidden`, their variance) and by the sun's own disc. A wave turns a look by `ior` - 1 of
+// its slope, so the disc is that much wider among slopes.
+float under_sun_seen(float3 look, float3 n, float ior, float hidden) {
+    const float3 h = normalize(g_sun.xyz - ior * look);
+    const float nh = dot(n, h), up_h = -dot(g_sun.xyz, h), eye_h = -dot(look, h);
+    if (!(nh > 0.0f && up_h > 0.0f && eye_h > 0.0f)) {
+        return 0.0f;
+    }
+    const float disc = g_sun.w / (ior - 1.0f);
+    const float spread = max(hidden, 0.0f) + 0.5f * disc * disc, slope = (1.0f - nh * nh) / (nh * nh);
+    const float lobe = exp(-slope / spread) / (spread * nh * nh * nh * nh), across = ior * eye_h - up_h;
+    return lobe * (1.0f - fresnel_dielectric(eye_h, ior, 1.0f)) * eye_h * up_h * ior * ior / (max(-dot(look, n), 0.05f) * across * across);
+}
+
 #endif

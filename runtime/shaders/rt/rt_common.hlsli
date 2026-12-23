@@ -939,10 +939,14 @@ static const float kUnderSight = 0.25f, kUnderSightBend = 1.6f;
 float rt_under_sight(float way) {
     return exp(-pow(max(way, 0.0f) / (kUnderSight * rt_water_clear()), kUnderSightBend));
 }
-// The light far water sends a swimmer: the water's own colour a little toward blue, never navy, under the stage's light (`v` the sun's share).
+// The light far water sends a swimmer along `look`: the water's own colour a little toward blue, never navy, under the stage's light (`v` the sun's
+// share). What comes down through the water falls off with depth by kUnderDown of what a look loses on its way, so a look up ends in lighter water
+// and a look down in darker: the sum of its light along the look, 1 / (1 - kUnderDown x the look's rise) of a level one's.
 static const float3 kUnderFar = float3(2.0f, 1.45f, 1.75f);
-float3 rt_under_far(float3 v) {
-    return rt_water_body() * kUnderFar * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
+static const float kUnderDown = 0.65f;
+float3 rt_under_far(float3 v, float3 look) {
+    const float rise = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(look, normalize(g_up.xyz)) : 0.0f;
+    return rt_water_body() * kUnderFar * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water()) / (1.0f - kUnderDown * rise);
 }
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);

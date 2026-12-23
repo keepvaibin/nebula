@@ -416,7 +416,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             // first) with the sea's colour added turned it mustard (the owner, 12-09).
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
             const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue) * rt_under_sight(length(glow_at));
-            const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
+            const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, glow_at));
             apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + (laid + brighter) * through, 0.0f));
         } else {
             // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
@@ -547,7 +547,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const bool air_traced = (g_pass.w & 16u) != 0u;
         const float3 seen_at = place_at(pixel.xy);
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -seen_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        shaded = rt_eye_medium(shaded, air, air_traced, length(seen_at));
+        shaded = rt_eye_medium(shaded, air, air_traced, seen_at);
     }
     rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour

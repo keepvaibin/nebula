@@ -4869,11 +4869,11 @@ void test_bend_folds() {
     const auto by_rule = [](const std::string& a, const std::string& b) {
         return a.find("constfloatthrown=gain*depth/(1.0f+depth*ca*ca/(ior*ct*ct*ct*max(length(s.at),1.0f)));"
                       "constfloatwidth=kBendThrown*thrown*sqrt(kSeaSteep*dot(share*share,sea_whole(words)));") != std::string::npos &&
-               b.find("constfloatthrown=2.0f*length(place)/max(-dot(look,up),kUnderLow);constfloatwidth=max(kBendThrown*thrown*sqrt(kSeaSteep*") != std::string::npos &&
+               b.find("constfloatthrown=turn*length(place)/max(-dot(look,up),kUnderLow);constfloatwidth=max(kBendThrown*thrown*sqrt(kSeaSteep*") != std::string::npos &&
                count_of(a + b, "g_sea_ripples_kept=1.0f/(1.0f+kRippleBend*thrown);") == 2u;
     };
     std::string narrow = below;
-    if (const std::size_t at = narrow.find("2.0f*length(place)"); at != std::string::npos) narrow.replace(at, 18u, "200.0f");
+    if (const std::size_t at = narrow.find("turn*length(place)"); at != std::string::npos) narrow.replace(at, 18u, "200.0f");
     check(by_rule(above, below) && !by_rule(above, narrow), "bend: by the depth from above, by the eye's way from under water; planted: one width for all is refused");
     check(above.find("depth=bed<kDeepDepth?bed:max(straight,kChannelDeep);") != std::string::npos && above.find("depth=max(straight,kPoolDeep)") != std::string::npos,
           "bend: not by Mario's own depth over his outline");

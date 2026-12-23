@@ -296,7 +296,7 @@ void clear_pixel(uint3 id, bool lone) {
         // and the eye (rt_eye_medium).
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        const float3 light_under = rt_eye_medium(t, air, air_traced, length(s.at));
+        const float3 light_under = rt_eye_medium(t, air, air_traced, s.at);
         const float3 seen_under = (g_pass.z & 8u) != 0u ? light_under : rt_tone(light_under);
         rt_count_sum(52u, rt_is_finite(seen_under) ? 0u : 1u);  // a colour not finite, counted before rt_finite hides it
         g_out[id.xy] = rt_finite(float4(seen_under, 1.0f));
@@ -619,7 +619,7 @@ void clear_pixel(uint3 id, bool lone) {
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        colour = rt_eye_medium(colour, air, air_traced, length(s.at));
+        colour = rt_eye_medium(colour, air, air_traced, s.at);
     }
     // A fall over the opaque layer's picture by its alpha, 1 less the frame's share under it (what its sheets and the
     // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha.
