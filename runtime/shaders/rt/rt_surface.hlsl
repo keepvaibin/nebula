@@ -435,6 +435,14 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         const bool shows_itself = !lava && rt_shows_itself(class_, shines, w3.w, w0.y);
         const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;  // the dome takes no coat
         class_ = rt_surface_class(class_, shows_itself, shine);
+        // The paint it wears (rt_shade.hlsli), on its colour and its shine before any light; one that shows itself is the game's picture,
+        // which has it on.
+        [branch] if ((g_more.z & kRtHasPaint) != 0u && !second && !shows_itself) {
+            const float along = length(ray);
+            float3 painted = rt_enc(colour);
+            rt_painted_on(rt_paint_layers(float3(0.0f, 0.0f, 0.0f), ray / along, hit.t * along, abs(g_ray.x) / along), painted, rough, paint.metal);
+            colour = rt_lin(painted);
+        }
         const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (shows_itself ? kSurfaceEmissive : 0u) |
                            (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);
         // a: the share of the sun its own relief keeps from it (a height map's horizon: 0 for a surface with none).

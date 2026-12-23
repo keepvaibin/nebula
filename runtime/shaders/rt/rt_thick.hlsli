@@ -299,10 +299,11 @@ inline ThickSteps thick_steps(ThickPlace p) {
 static const uint kThickLooks = 3u;       // how often the look is taken to the relief under it
 // The look's slant is never taken as less than this: a grazing look moves over the relief no farther, and each of its steps comes
 // nearer to the place. That holds while the relief's slope over this is under 1, so the steps read it a level softer than its
-// normal: on the swamp's picture they then end within 3.2 units of the place, and no pixel's place runs back behind its
+// normal: on the swamp's picture they then end within 2.2 units of the place, and hardly a pixel's place runs back behind its
 // neighbour's; at the normal's own level they ended up to 24 away, ragged specks behind the ridges (12-22).
 static const float kThickSlant = 0.8f;
 static const float kThickSofter = 1.0f;   // levels
+static const float kThickRise = 0.6f;     // the steepest the height is taken to rise along a look, of the look's own fall
 static const float kThickLeast = 0.4f;    // a mirror's way off the surface, of the flat surface's: never less, so never into it
 static const float kThickFoot = 0.35f;    // how much of the light about the foot of a ridge loses, for a ridge all round it
 static const float kThickWide = 3.0f;     // levels up: what stands about a point
@@ -346,14 +347,22 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         const float lod = max(seen, kind.finest);
         l.uv = still;
         if (whole) {
-            // Where the look meets the relief: from the mesh, by the height under the place last found.
+            // Where the look meets the relief: how far along it the height under a place is the look's own there. From the swell's
+            // height a plain step, then two along the line through the last two reads: plain steps alone came only 0.55 nearer
+            // each at the steepest, 5 units off after three (12-22); these end 0.05 off in 99 of 100 looks, for the same reads.
             const float facing = max(dot(p.view, p.facet), 0.0f);
             const float slant = 1.0f / sqrt(facing * facing + kThickSlant * kThickSlant);
             const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * slant;
+            float at = swell.height, before = 0.0f, found = 0.0f;
             for (uint i = 0u; i < kThickLooks; ++i) {
-                const float h = thick_height_at(field, p.word, l.uv, lod + kThickSofter);
-                l.uv = still + way * ((h - 0.5f) * kind.relief + swell.height);
+                const float h = thick_height_at(field, p.word, still + way * at, lod + kThickSofter);
+                const float here = (h - 0.5f) * kind.relief + swell.height, moved = at - before;
+                const float rise = i > 0u && abs(moved) > 1e-3f ? clamp((here - found) / moved, -1.0f, kThickRise) : 0.0f;
+                before = at;
+                found = here;
+                at += (here - at) / (1.0f - rise);
             }
+            l.uv = still + way * at;
         }
         const ThickRelief r = thick_relief_whole(field, p.word, l.uv, lod);
         l.height = r.height;

@@ -11,7 +11,7 @@ pub const TABLE: &str = include_str!("../../data/rt_marks.tsv");
 
 /// The marks of one name, or of a model's and its material's together (`and`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Marks(u32);
+pub struct Marks(u64);
 
 /// A shadow drawn by hand: a model made to be something's shadow, or a shadow decal among a model's materials.
 pub const SHADOW: Marks = Marks(1);
@@ -42,6 +42,8 @@ pub const CLOUD: Marks = Marks(1 << 15);
 /// A being's part that is metal, and a metal under coloured paint.
 pub const METAL: Marks = Marks(1 << 16);
 pub const PAINT: Marks = Marks(1 << 17);
+/// The Observatory's: the game fades its paint by a register less one half while its light is away.
+pub const FADES: Marks = Marks(1 << 32);
 
 /// The kinds of light: the word of rt_glow.tsv's `class:` rows and the luminance (candela a square metre) without one.
 pub const LIGHTS: [(&str, f32); 6] = [("lava", 300.0), ("electric", 600.0), ("fire", 400.0), ("crystal", 40.0), ("lamp", 250.0), ("star", 200.0)];
@@ -50,7 +52,7 @@ pub const PLAIN_LIGHT: (&str, f32) = ("glow", 150.0);
 const LIGHT_AT: u32 = 18;
 const METAL_AT: u32 = 24;
 
-const WORDS: [(&str, Marks); 18] = [
+const WORDS: [(&str, Marks); 19] = [
     ("shadow", SHADOW),
     ("no-shadow", NO_SHADOW),
     ("copy", COPY),
@@ -69,6 +71,7 @@ const WORDS: [(&str, Marks); 18] = [
     ("cloud", CLOUD),
     ("metal", METAL),
     ("paint", PAINT),
+    ("fades", FADES),
 ];
 
 impl Marks {

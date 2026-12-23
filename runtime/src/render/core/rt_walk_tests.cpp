@@ -16,6 +16,7 @@
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
+#include "render/core/rt_paint.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_sphere.h"
@@ -319,7 +320,7 @@ bool the_indirect_light_plans_its_passes() {
             const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
             const bool allowed =
                 (node.shader == RtShader::Apply && (signal || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
-                (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
+                (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                 (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (signal || picture)) ||
@@ -1155,6 +1156,13 @@ bool water_is_told_by_the_items() {
     ok &= expect(!rt_items_ray_found(items), "no item of these is found by the ray");
     items[kRtItemWords + 1u] = kRtItemRinged;
     ok &= expect(rt_items_ray_found(items) && !rt_items_ray_found({}), "a marked item is");
+    // A bubble is a marked item of the glass class (kRtHasBubbles): the marked item above is glass. Planted: glass the raster draws,
+    // marked water.
+    ok &= expect(rt_items_hold_bubbles(items) && !rt_items_hold_bubbles({}), "a marked item of glass is a bubble");
+    items[kRtItemWords + 1u] = 0u;
+    ok &= expect(!rt_items_hold_bubbles(items), "glass the raster draws is none");
+    items[2u * kRtItemWords + 1u] = kRtItemRinged;
+    ok &= expect(!rt_items_hold_bubbles(items), "nor is marked water");
     return ok;
 }
 
@@ -1888,6 +1896,61 @@ bool a_left_out_pixel_is_no_light() {
         ++calls;
     }
     ok &= expect(calls == 2u && both.find("sky.Load(") == std::string::npos, "both forms of rt_screen_cache take their light by rt_screen_light alone");
+    return ok;
+}
+
+// Paint a surface wears (rt_paint_blend): the game's own draws of it, their states and colour programs as the disc's files hold them.
+bool a_marking_laid_over_a_surface_is_its_paint() {
+    bool ok = true;
+    // Dreadnought's flight deck: the white landing rings (z_beamering_v: over, its depth written, a dielectric) and the blue stripes
+    // (normalline_v: the deck times a colour, translucent). Freezeflame's cracks (BIceCrack01_v: added, painted).
+    constexpr std::uint32_t kRing = 0x000ADD51u, kStripe = 0x000A9C21u, kCrack = 0x000A5C51u;
+    ok &= expect(rt_paint_blend(kRing, 0u, true, false) == RtPaintBlend::Over, "a lit layer blended over a surface before the point is its paint");
+    ok &= expect(rt_paint_blend(kStripe, 8u, true, false) == RtPaintBlend::Times, "a stain over a surface is its paint, though its class is translucent");
+    ok &= expect(rt_paint_blend(kCrack, 7u, true, false) == RtPaintBlend::Plus, "a lit layer added to a surface is its paint");
+    for (const std::uint32_t lit : {0u, 1u, 2u, 7u}) {
+        ok &= expect(rt_paint_blend(kRing, lit, true, false) == RtPaintBlend::Over, "every class that takes light can be paint");
+    }
+    // Glass, a light, a cloud, water and foam are what they are: the clear layer's, or the game's own picture.
+    for (const std::uint32_t other : {3u, 6u, 8u, 9u, 10u}) {
+        ok &= expect(rt_paint_blend(kRing, other, true, false) == RtPaintBlend::None && rt_paint_blend(kCrack, other, true, false) == RtPaintBlend::None,
+                     "a layer that takes no light as a surface is no paint");
+    }
+    ok &= expect(rt_paint_blend(kStripe, 3u, true, false) == RtPaintBlend::None, "a pane that tints what is behind it is glass, no stain");
+    ok &= expect(rt_paint_blend(kRing, 0u, false, false) == RtPaintBlend::None, "drawn after the point it is over the traced picture already");
+    ok &= expect(rt_paint_blend(kRing, 0u, true, true) == RtPaintBlend::None, "a code-drawn sheet has rules of its own");
+    ok &= expect(rt_paint_blend(kRing & ~0x3FFu, 0u, true, false) == RtPaintBlend::None, "a solid is a surface, not its paint");
+    ok &= expect(rt_paint_blend(kRing & ~(1u << 10u), 0u, true, false) == RtPaintBlend::None &&
+                     rt_paint_blend(kRing & ~static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE), 0u, true, false) == RtPaintBlend::None,
+                 "drawn flat over the frame or without colour it is none");
+    ok &= expect(rt_paint_weighed(kRing) && rt_paint_weighed(kCrack) && !rt_paint_weighed(kStripe), "a stain is whole, the others weigh by their alpha");
+
+    // How much each covers, by its colour program: the ring by its picture's alpha times its corners', the crack by its material's
+    // alone, 169 of 255, whatever its picture's alpha is.
+    constexpr std::uint32_t kRingStages[33] = {
+        0x50010001u, 0x3020100u, 0x3020100u, 0x3020100u, 0x3020100u, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu,
+        0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xC3646464u, 0x0u, 0x122u, 0x11111111u, 0xFF808080u,
+        0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xC000400u, 0xF0F0F0Au, 0x1C010000u, 0x7050407u, 0x10000u};
+    std::uint32_t crack[33] = {
+        0x50010001u, 0x3020100u, 0x3020100u, 0x3020100u, 0x3020100u, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu, 0xFF00FFu,
+        0xFF351C05u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xA9518100u, 0xA9518100u, 0xC3646464u, 0x0u, 0x102u, 0x44444444u, 0xFF808080u,
+        0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xC000400u, 0xF0A080Eu, 0x1C010000u, 0x7070705u, 0x10000u};
+    ok &= expect(rt_paint_cover(kRingStages, 33u, 0xFFu, nullptr) == 0xFF000000u, "the ring covers where both its picture's and its corners' alpha do");
+    ok &= expect(rt_paint_cover(crack, 33u, 0xFFu, nullptr) == 0xA9A9A9A9u, "the crack covers by its material's alpha alone");
+    // The game fades it at a draw (rt_program_live's block: the first material colour, bit 7).
+    std::uint32_t live[16]{};
+    live[0] = 1u << 7u;
+    live[11] = 0x40518100u;
+    ok &= expect(rt_paint_cover(crack, 33u, 0xFFu, live) == 0x40404040u, "and by what the game makes of that at the draw");
+    ok &= expect(rt_paint_cover(nullptr, 0u, 0xFFu, nullptr) == 0xFF00FF00u, "with no program, by its picture's alpha");
+
+    // Its words, and the frame's flag: the shaders look for paint only where an item is some.
+    ok &= expect(rt_paint_word(RtPaintBlend::None, 5u, 1u, 1u) == 0u, "no paint, no word");
+    ok &= expect(rt_paint_word(RtPaintBlend::Plus, 0x1234u, 1u, 2u) == (3u | 1u << 2u | 2u << 4u | 0x1234u << 8u), "its blend, how its picture repeats, its picture");
+    std::vector<std::uint32_t> items(3u * kRtItemWords, 0u);
+    ok &= expect(!rt_items_hold_paint(items), "a frame with none has no paint to look for");
+    items[2u * kRtItemWords + kRtItemPaintWord] = rt_paint_word(RtPaintBlend::Over, 0xFFFFFFFFu, 0u, 0u);
+    ok &= expect(rt_items_hold_paint(items), "one item is enough");
     return ok;
 }
 
@@ -2763,8 +2826,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 4u && with.count + 8u == without.count && at_out < at_guides,
-                     "asked: one guides pass, after the raw specular picture, the raw sun and composite, and none of the denoiser's five or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 5u && with.count + 8u == without.count && at_out < at_guides,
+                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it and the composite, and none of the denoiser's five or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }
@@ -3202,6 +3265,31 @@ bool the_particles_are_placed_under_their_own_bit() {
     ok &= expect(particle_instances() == 0u, "a frame without sprites places no particles' instance");
     ok &= expect(rt::fake::log().faults == 0u, "no fault in the back end's use");
     walk.stop();
+    return ok;
+}
+
+// Bubbles are in every mirror one way or the other: a draw taken as spheres is met by the rays themselves, and one left as the game's
+// sprites (past the frame's nearest kRtBubblesMost, or no room for its corners) keeps its sprites in the mirrors' list. Those were
+// left out of it with the spheres' own, so past 128 bubbles some stood in the picture and in no mirror.
+bool bubbles_left_as_sprites_are_mirrored() {
+    using Sprite = RtWalk::MirrorSprite;
+    std::vector<Sprite> sprites(2u);  // dust's
+    sprites[1].words[0] = 1u;
+    std::vector<std::pair<std::uint32_t, Sprite>> bubbles;
+    for (const std::uint32_t draw : {7u, 7u, 9u, 12u, 12u, 12u}) {
+        Sprite sprite{};
+        sprite.words[0] = draw * 10u + static_cast<std::uint32_t>(bubbles.size());
+        bubbles.emplace_back(draw, sprite);
+    }
+    RtWalk::keep_left_sprites(sprites, bubbles, {{3u, 1u}, {9u, 2u}});  // draw 9 became spheres; 3 is a pane of glass
+    bool ok = expect(sprites.size() == 7u, "the two draws left as sprites are mirrored, the spheres' is not");
+    std::uint32_t whole = 0u;
+    for (const std::uint32_t name : {70u, 71u, 123u, 124u, 125u}) {
+        whole += std::any_of(sprites.begin(), sprites.end(), [name](const Sprite& s) { return s.words[0] == name; }) ? 1u : 0u;
+    }
+    ok &= expect(whole == 5u && sprites[1].words[0] == 1u, "each of their sprites once, after the ones that were there");
+    RtWalk::keep_left_sprites(sprites, {}, {{9u, 2u}});
+    ok &= expect(sprites.size() == 7u, "no bubbles: nothing joins");
     return ok;
 }
 
@@ -3962,7 +4050,8 @@ bool every_mix_of_parts_plans_a_whole_graph() {
             }
             for (const RtRes res : node.reads) {
                 const bool filtered =
-                    res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime
+                    // (The bounce lights what its rays met by the sun as traced; that light has its own filter after it.)
+                    res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::Indirect
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
                         ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::Signals
                     : rt_res_base(res) == res && (res == RtRes::DiffusePre || res == RtRes::SpecularPre || (res >= RtRes::DiffuseSlow && res <= RtRes::SpecularBlur))
@@ -4700,11 +4789,13 @@ int main(int argc, char** argv) {
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
+    ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
     ok &= raw_signals_hold_no_filters_history();
+    ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();

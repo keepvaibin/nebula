@@ -36,6 +36,7 @@ Texture2D<uint4> g_reservoirs_before : register(t13);
 Texture2D<float4> g_weights_before : register(t14);
 Texture2D<float4> g_shown_before : register(t15);  // the frame before's DiffuseOut: the light on what the screen showed
 Texture2D<float4> g_guide_before : register(t16);
+Texture2D<float4> g_sun_v : register(t17);  // this frame's V as traced, where g_pass.z bit 4 says a pass wrote it
 RT_FORMAT(rgba32ui) RWTexture2D<uint4> g_reservoirs : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_weights : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u2);
@@ -199,6 +200,11 @@ void indirect_at(int2 pixel, int2 size) {
                 fresh.light = rt_sky_mean();  // nothing at all, no dome: the lighting sky's mean
                 break;
             }
+            if (!far_look && met == kGatherSky) {
+                fresh.at = gi_sky_at(from, dir, kIndirectReach);
+                fresh.light = rt_sky_lighting(rt_sky_light(dir));  // against the dome's mean: rt_count_dome_directions
+                break;
+            }
             RtHit h;
             rt_hit_read(far_look ? far_item : item, far_look ? far_triangle : triangle_, far_look ? far_where : where_,
                         far_look ? far_t : far_, far_look ? past : from, dir, 0.05f, h);
@@ -229,7 +235,8 @@ void indirect_at(int2 pixel, int2 size) {
                     o = known;
                 }
                 // (Where it is known whole its mirror shows that light too: rt_hit_radiance_lit's rule.)
-                const float closed = !shown || rt_sharc_find(h.at, h.ns, seed, known) ? s_sharc_closed : 0.0f;
+                const float closed = !shown || (rt_room_lit() && rt_sharc_find(h.at, h.ns, seed, known)) ? s_sharc_closed : 0.0f;  // (asked where a room is lit alone)
+                s_rt_sun_seen = (g_pass.z & 16u) != 0u ? rt_sun_on_screen(g_guide, g_sun_v, h) : float4(0.0f, 0.0f, 0.0f, 0.0f);
                 fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown, float3(0.0f, 0.0f, 0.0f), seed);
                 fresh.light += rt_room_light(dir, far_, closed);
             }
