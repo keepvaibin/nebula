@@ -677,9 +677,9 @@ signature	only	substance	set	state	reason	seen on
 30f43c1fb2788269		painted-metal		verified		waterroadcaveplanet/tekkotu02_v +3
 31146b3d34994ceb		cotton		verified		luigitornado/lambert10_v
 31207a46292988f4		paper		verified		kinokooneuppicture/lambert26_v
-314cc24dc0315aad		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	wormeatenplanetd/blinn2_v(2) +1
-314cc24dc0315aad	wormeatenplanetd/blinn2_v(2)	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
-314cc24dc0315aad	wormeatenplanetd/blinn2_v(3)	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
+314cc24dc0315aad		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	wormeatenplanetd/blinn2_v(2) +1
+314cc24dc0315aad	wormeatenplanetd/blinn2_v(2)	fruit-skin	rough=0.55 coat=0	verified	C-05: one side is painted darker than the four stops a gain may lift; a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)
+314cc24dc0315aad	wormeatenplanetd/blinn2_v(3)	fruit-skin	rough=0.55 coat=0	verified	C-05: one side is painted darker than the four stops a gain may lift; a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)
 3166b8ae9885fb76		rock		verified		poltagroundrock/GroundRock_v
 31811d87377d90d1		rock		verified		tombspiderplanet/MainMat_v +9
 31ce2aa10d6f410e		leaf-waxy	through=0,0,0	verified		deathsandenvironmentsapotena/CactusSpikeMat_v +2
@@ -954,7 +954,7 @@ signature	only	substance	set	state	reason	seen on
 450d66ef52313c2c		chitin		verified		stinkbugsmall/Body_Mat_v +4
 45157f0e02d5c697		mark		verified		demoletter/Peach2D_v
 452260e035297417		lacquer		verified		onitsutsu/lambert2
-452d85e5e07f4308		fruit-skin		verified		circlestrawberry/lambert5_v +4
+452d85e5e07f4308		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	circlestrawberry/lambert5_v +4
 452ec4d3841bc313		wood		verified		rosettachair/ChairMat_v
 453aa39a9fe7c048		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	starmanfort/Rust09S2_v(2)
 454d276d2d3d2ed9		wood-varnished		verified		astrobaseb/furniture00_v +1
@@ -1044,7 +1044,7 @@ signature	only	substance	set	state	reason	seen on
 4b1a0258173bea6f		skin		verified		bombteresatongue/BodyM_v
 4b2202ff7e99db4a		rock		verified		normalmapobj/lambert1
 4b3a2fc3d41f9527		wood		verified		wormeatenplanetd/lambert2_v(3)
-4b3ee0c8a9d62bcb		fruit-skin		verified		watermelon/WaterMelonMat_v
+4b3ee0c8a9d62bcb		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	watermelon/WaterMelonMat_v
 4b4b338d897be3ff		energy	proxy=tube emission=3000	verified		electricrailpoint/BiribiriMat_v
 4b68e3c31e5a10ec		fur		verified		metbo/BodyMat_v
 4b7706d3b1abe5b0		lamp	emission=250	verified		teresamansionlighta/omote_v +1
@@ -1199,9 +1199,9 @@ signature	only	substance	set	state	reason	seen on
 5503d0bc34715e40		plastic		verified		challengeballgeara/lambert2_v +6
 5518925a734c3757		plastic		verified		mechakoopapartsbody/Core_v
 5538ff7e6d8f5a53		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	wormeatenplanetd/lambert3_v +2
-5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
-5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v(2)	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
-5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v(3)	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
+5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v	grass	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift; a lawn (its picture is LawnA): grass, rough with no clear coat
+5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v(2)	grass	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift; a lawn (its picture is LawnA): grass, rough with no clear coat
+5538ff7e6d8f5a53	wormeatenplanetd/lambert3_v(3)	grass	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift; a lawn (its picture is LawnA): grass, rough with no clear coat
 5592d9483299d973		iron		verified		wanwanrollingmini/WanwanRollingBody
 55999f2b429f212f		eye		verified		peach/EyeballLMat_v +1
 55ab8bc3fd1ff756		wood		verified		forestpoihanafencea/woodWhite_v +1
@@ -2085,7 +2085,7 @@ signature	only	substance	set	state	reason	seen on
 9211ccefa9b3d609		lava	emission=950	verified		koopavs3cylinderinsideplanetbloom/BloomMat_v
 921661ae70052b3f		skin-smooth		verified		dharmasamboparts/SamboMatBody_v
 9228a18e24a1fbfe		painted-metal		verified		reversegravitytowerplanetlow/lambert4_v +1
-9268f10faa7aa5ef		fruit-skin		verified		fruitsboatb/_nuki
+9268f10faa7aa5ef		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	fruitsboatb/_nuki
 927bb2337cd7d892		earth		verified		flowerplanet/Soil03_v +12
 92b11ae15bdfe741		water		verified		heavenlybeachplanetwater/HxCupFallMat_v_x
 92d1b599d3b81d33		painted-metal		verified		cannonfortressplanet/InsideFrame_v
@@ -2659,7 +2659,7 @@ b9f497ee8b4059d0		glow-card	emission=45	verified		gravitylightroad/AGravityLight
 b9fb491782393085		brick		verified		darkhopperplanetb/StoneWall03_v +2
 ba021ab041df5f3d		tile		verified		astrobasea/colortile_v +1
 ba1e76474c30d676		brick		verified		peachcastlegardenplanet/BlockKiwa_v
-ba20873a3d7247e7		fruit-skin		verified		wormeatenplanet/AppleMat_RedA_v +1
+ba20873a3d7247e7		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	wormeatenplanet/AppleMat_RedA_v +1
 ba3d2c2d453879b2		brick		verified		rockroadcirclea/isiguro_v_x
 ba415d2fa1c7ae9c		rubber		verified		choconveyorplanetblow/beltSide00_v
 ba48aa63508b52cb		painted-metal		verified		minioceanfloaterlandgalaxy/TochkaMat_v
@@ -2809,7 +2809,7 @@ c3c99129ff351d8e		luma	albedo=0.34,0.02,0.50 emission=40	verified	the comet Luma
 c3f5f629518da406		plastic		verified		mechakoopapartscaterpillar/BlueMetal_v +1
 c3f9eed7fd4af4bb		skin-smooth		verified		sambohead/SamboMatFace_v
 c40111f22716c28f		eye		verified		teresamario/Eye_v
-c401b73d5fbe0f1c		fruit-skin		verified		choconveyorplanetc/peel00_v +2
+c401b73d5fbe0f1c		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	choconveyorplanetc/peel00_v +2
 c4486596f9bd661f		sand		verified		sandgolemblock/SandBlockMat +1
 c4507661ab8f064a		lacquer		verified		sweetsdecoratepartsforklow/parts00_v +1
 c47dd0050d36ff50		gem		verified		otakinglv2/Daiya_v +1
@@ -2837,7 +2837,7 @@ c675b37c74233a48		felt		verified		teresamario/Cap_v
 c683f77c48213e2d		painted-metal		verified		cannonfortressplanet/wall03_v +1
 c689c5afc7725e44		glass-pane		verified		capsulecage/IndMat +1
 c68fcd07b1b7073c		wood		verified		minikoopajrshiplv1galaxy/KoopaJrShip0201:k_ki00_v +2
-c69a609058f418ee		grass	through=0,0,0	verified	a lawn or green ground: grass, rough with no clear coat, never a mirror (the user: grass is never glossy)	fruitpeelplanet/aoringo_v
+c69a609058f418ee		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	fruitpeelplanet/aoringo_v
 c6a08dd6e93baf19		lava-crust	emission=75	verified		lavastrangerock/RockMat_v +2
 c6ac96f52b339c87		wood		verified		treasurebox/TreasureBox_Mat_v +1
 c6af36778db96f99		rock		verified		oceanringplanetlowinwater/CoralA1_v
@@ -3178,7 +3178,7 @@ dc8abfd884418bac		brick		verified		minieggstargalaxy/Low_f_v
 dc9b4c415b975eea		lacquer		verified		switchbox/lambert58
 dca248bb0070c047		steel		verified		beamgoroundplanet/neji_v +3
 dcac8860d6c8aba9		leather		verified		teardropplanet/UFO_Seats_v +1
-dcb6a1d7d729c64a		fruit-skin		verified		planetdisk/lambert22 +4
+dcb6a1d7d729c64a		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	planetdisk/lambert22 +4
 dccc93897afaeae7		steel		verified		reversegravitytowerplanetlow/RefIron_v
 dd31722c57690c88		cotton		verified		mariotornado/lambert10_v
 dd46d09d9afb2fad		eye		verified		pukupuku/PukupukuEye_m_v
@@ -3311,7 +3311,7 @@ e4991a90e2b1c58f		painted-metal		verified	C-08: painted into near darkness on th
 e49ac41fefb86a02		fruit-skin		verified		lavamazecubeplanet/Fruit_v
 e4bf2130cb4da73b		lacquer		verified		elementblockfire/ElementBlockMat +3
 e4c5dc275c64d08d		rock		verified		deathsandenvironmentrock/RockAMat_v
-e4d82f76fdff93d4		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanet/BeanFace_v +3
+e4d82f76fdff93d4		fruit-skin	rough=0.55 coat=0	verified	the bean planets are furry and matt, not varnished; a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	broadbeancrowdplanet/BeanFace_v +3
 e4d82f76fdff93d4	broadbeanplanetc/BeanFace_v	fruit-skin	coat=0 rough=0.95	verified	C-05: one side is painted darker than the four stops a gain may lift; matt like the other beans
 e4d82f76fdff93d4	wormeatenplanetd/blinn2_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
 e4d855f5f0682725		brick		verified		minireversekingdomgalaxy/StoneJ_v +1
@@ -3364,7 +3364,7 @@ e6dad1147f8b95ab		eye		verified		beemario/EyeballL_v +7
 e6de348343964f71		leaf	through=0,0,0	verified		peachcastlegardenplanet/Tree01_v
 e6ef6923ed75f994		painted-metal		verified		torpedo/TorpedoBody_m_v +2
 e716d39b24ab5896		brick		verified		diskflowerplanet/ConcreteMat_v +1
-e719eb3b407b8c3e		fruit-skin		verified		reversekingdomplanet/kinoko_v
+e719eb3b407b8c3e		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	reversekingdomplanet/kinoko_v
 e73c681b983af13f		snow		verified		icemountainplanet/White_v_x
 e73f6c0cd8a08f21		rock		verified		hellballplanet/rock_v +13
 e74f8f8ee92589d8		painted-metal	coat=0 rough=0.7	verified	the goal ring is matt paint by its corners: under a polished coat it mirrored the sky grey-violet	minitamakoroexlv1galaxy/Tone_v +2
@@ -3545,7 +3545,7 @@ f040d3bc7ffd7da4		skin-smooth		verified		greencaterpillarbigface/GreenCaterpilla
 f0485c9a77794635		wood		verified		koopashipe/BoardA_v +7
 f05e583411a01472		tile		verified		teresaroomplanet/tile_v
 f074fa9412f40c65		plastic		verified		teardropplanet/CockpitMeter_v +3
-f077297e8b5f964a		fruit-skin		verified		wormeatenplanetlow/WormEatenLow_v
+f077297e8b5f964a		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	wormeatenplanetlow/WormEatenLow_v
 f077e636edcae0c7		rock		verified	the far twin of the rock above (Rock_06_02Low)	lavahomeplanetlow/MeltMountain_v
 f0a8a43dfe4b0c65		brick		verified		minihellprominencegalaxy/floor_m_v
 f0b2f3332bc01d6d		wood		verified		phantomshipa/main_body_wood_mat_v +2
@@ -3568,7 +3568,7 @@ f266d21a38fa5f24		painted-metal		verified		cannonfortressbreakstepa/yellowfloorf
 f26bec09b06e119e		painted-metal		verified		seabottomtriplepropeller/propiller_v +3
 f2737c59d547f90e		painted-metal		verified		koopajrlow/Armor_Mat_v +1
 f27a5724d8d86b82		wood		verified		astrodomekitchen/wood06_v
-f28dc5280d7b3da0		fruit-skin		verified		reversekingdomplanet/kinomi_v
+f28dc5280d7b3da0		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	reversekingdomplanet/kinomi_v
 f2a51cefd1e9d71e		plastic		verified		minioceanringgalaxy/RedA_v
 f2b749f54574a5dc		painted-metal		verified		earthenpipe/EarthenPipeMat_v_x
 f2caae307d8833c8		ice		verified		icecannonplanet/CrackMat_v +2
@@ -3586,7 +3586,7 @@ f3b917a14c91a52c		steel		verified		questionboxmovestepa/MetalMat_v +4
 f3bf0f48b0a0ae06		rock		verified		tsukidashikunbig/lambert2
 f3fa863a13f4c0a2		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplanetd/Blue_v
 f4146ca854f8c15e		painted-metal		verified		koopashipmanholecover/lambert23_v +1
-f41fe0ea30fa7abd		fruit-skin		verified		birthdaycakeplanet/strawberry_v +2
+f41fe0ea30fa7abd		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	birthdaycakeplanet/strawberry_v +2
 f43484fc5f01f99b		ghost		verified		minioceanphantomcavegalaxy/body_m_v +1
 f437a59784e7629a		brass		verified		tripodbossgearb/FixIronGold +4
 f438164c61b551aa		plastic		verified		cubebubbleexrotatewalls/___e___A__1_
@@ -3651,7 +3651,7 @@ f89ab1d78e1c670d		wood		verified		astrobaseb/WoodMat_v +2
 f8b1e4e0198628b4		painted-metal		verified		tshapeplanetlow/MaterialCode:Ice_v +2
 f8b61d2970bc527b		sand		verified		astroroomlibrary/Sand_v
 f8cfc546597c7085		grass	through=0,0,0	verified		stardusthillplanet/Green_v +1
-f8d34841ab1e0128		fruit-skin		verified		wormeatenplanet/AppleMat_Green_v
+f8d34841ab1e0128		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	wormeatenplanet/AppleMat_Green_v
 f8dad9e8207a5f39		paint-matte		verified		begomanroomplanet/___e___A__7_ +1
 f8e580063862e9a3		panel	emission=20	verified		tripodbosscore/Core_v
 f8fe229cc41b58ad		painted-metal		verified		hugebattleshipplanet/parts_v
@@ -3736,7 +3736,7 @@ feeb1d6df69200d7		rock		verified		lavaobstaclerockshell/HipDropSwitch01_v
 ff20d7f372f90ba1		eye		verified		kuribomini/KuriboMiniEyeMat_v
 ff2ce7859374f7ff		water		verified		watersphereobj/OutsideMat
 ff476958dc411a35		wood		verified		astrobaseb/woodpanelW_v
-ff4a165d139c7b7c		fruit-skin		verified		fruitpeelplanetlow/aoringo_low_v
+ff4a165d139c7b7c		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	fruitpeelplanetlow/aoringo_low_v
 ff54e4b88a2f8d44		painted-metal		verified		kameckshiplv1/lambert28_v
 ff56c15f9bfe84a0		petal		verified		heavensdoorflowera/flowerY_v +5
 ff616fa3d28d8ff4		brick		verified		koopavs2partsreststepg/block01_v
