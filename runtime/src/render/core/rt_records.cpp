@@ -632,7 +632,7 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 
 namespace {
 
-// What a record lets through, where that has a hue: the game's own colour of the stone.
+// What a record lets through, where that has a hue: the game's own colour of the stone or the glass.
 std::optional<std::array<float, 3>> gem_through(const pbr::SurfaceNumbers& s) {
     const std::array<float, 3> through = {std::max(s.through.x, 0.0f), std::max(s.through.y, 0.0f), std::max(s.through.z, 0.0f)};
     const float high = std::max({through[0], through[1], through[2]}), low = std::min({through[0], through[1], through[2]});
@@ -640,6 +640,15 @@ std::optional<std::array<float, 3>> gem_through(const pbr::SurfaceNumbers& s) {
         return std::nullopt;
     }
     return through;
+}
+
+std::uint32_t coloured(std::uint32_t colour, const std::array<float, 3>& hue) {
+    const float high = std::max({hue[0], hue[1], hue[2]});
+    colour &= 0xFF000000u;
+    for (std::uint32_t c = 0u; c < 3u; ++c) {
+        colour |= static_cast<std::uint32_t>(std::lround(255.0f * std::min(hue[c] / high, 1.0f))) << (8u * c);
+    }
+    return colour;
 }
 
 // A gem all of whose colour is its record's gain: that gain, where it has a hue.
@@ -669,11 +678,7 @@ void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::
     const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
     // Else a row with a colour of its own keeps it, and of a black or white one the clear layer takes the pixel's paint.
     if (hue && (drawn_solid || through || (most - least <= 8u && most >= 16u && least < 0xF0u))) {
-        const float high = std::max({(*hue)[0], (*hue)[1], (*hue)[2]});
-        colour &= 0xFF000000u;
-        for (std::uint32_t c = 0u; c < 3u; ++c) {
-            colour |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*hue)[c] / high, 1.0f))) << (8u * c);
-        }
+        colour = coloured(colour, *hue);
     }
     const auto byte_of = [](float share, float most_of) { return static_cast<std::uint32_t>(std::lround(share * most_of)); };
     const RtGemLaw& law = drawn_solid || (index & 255u) >= 128u ? kRtGemDyed : kRtGemClear;
@@ -690,6 +695,17 @@ void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::
     s.metalness = 0.0f;
     s.emission = {kGlint, kGlint, kGlint};
     record = pbr::pack_surface(s);
+}
+
+void rt_glass_hue(std::uint32_t look, std::uint32_t& colour, std::uint32_t& index, const pbr::SurfaceRecord& record) noexcept {
+    constexpr std::uint32_t kPastWater = 35u;  // hundredths over 1: ice is 31, water 33
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < kPastWater || rt_is_gem(look, index)) {
+        return;
+    }
+    if (const std::optional<std::array<float, 3>> hue = gem_through(pbr::unpack_surface(record))) {
+        colour = coloured(colour, *hue);
+        index = (index & ~255u) | 254u;  // all of it; 255 marks a solid gem
+    }
 }
 
 std::uint32_t RtRecordList::add(const pbr::SurfaceRecord& record) {

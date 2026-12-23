@@ -179,7 +179,7 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 struct RtGemLaw {
     float tint, body;
 };
-inline constexpr RtGemLaw kRtGemClear{0.45f, 0.25f}, kRtGemDyed{0.95f, 0.55f};
+inline constexpr RtGemLaw kRtGemClear{0.65f, 0.07f}, kRtGemDyed{0.95f, 0.55f};
 inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
 // Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.
@@ -189,6 +189,10 @@ inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 // its gain: a Star Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its
 // colour with a little of its own light, and `record` is made so; the eye sees it through the clear layer.
 void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept;
+
+// Glass that is no gem, no ice and no water (item word 11 `look`), whose record lets a hue through: it lets that through, whole (a star
+// ball's gold). Item words 12 and 15; a window's record has no hue, and keeps its row's.
+void rt_glass_hue(std::uint32_t look, std::uint32_t& colour, std::uint32_t& index, const pbr::SurfaceRecord& record) noexcept;
 
 // The records of a frame, each once.
 class RtRecordList {
