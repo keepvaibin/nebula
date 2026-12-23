@@ -12,12 +12,6 @@
 #include "rt_sky.hlsli"
 #include "rt_room.hlsli"
 
-// The sun's diffuse light on a face at `facing` (its n.l, or the share of the sun a thin sheet passes), before its
-// visibility.
-float3 rt_sun_on(float facing) {
-    return rt_sun_light() * saturate(facing);
-}
-
 // How open a point is to the sky and the bounce: what it takes (`o`) over the sky's mean, 0 to 1.
 float rt_open_share(float3 o) {
     const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);

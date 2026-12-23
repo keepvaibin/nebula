@@ -27,11 +27,7 @@ const NEAR_WHOLE: f64 = 0.03;
 /// a tenth larger. At 0.03 they fit only in eight tiles both ways, and the wall kept no bricks.
 const STILL_NEAR: f64 = 0.11;
 
-/// The whole number of steps `step` stands within NEAR_WHOLE of, a way of one (`by` 1) or of two (a mirrored texture).
-fn near_whole(step: f64, by: f64) -> Option<f64> {
-    within(step, by, NEAR_WHOLE)
-}
-
+/// The whole number of steps `step` stands within `share` of, a way of one (`by` 1) or of two (a mirrored texture).
 fn within(step: f64, by: f64, share: f64) -> Option<f64> {
     let whole = (step / by).round();
     ((step / by - whole).abs() <= share * whole.abs().max(1e-3)).then_some(whole * by)
@@ -477,7 +473,7 @@ mod tests {
     use super::super::super::art_split;
     use super::super::super::model_ir::{plain_texture, ArraysIr, CoordIr, CoordMatrixIr, Corner, GroupIr, ModelIr, ShapeIr, StageIr, ATTR_COLOR0, ATTR_NORMAL};
     use super::super::super::texture::{cook, Format, Image};
-    use super::super::{colour_of, colour_over, held_stops, FinishedMap, Made};
+    use super::super::{colour_over, held_stops, FinishedMap, Made};
     use super::*;
 
     const SIDE: usize = 8;
@@ -546,7 +542,7 @@ mod tests {
         assert!(at(12, 3) > at(3, 3) + 40, "the first map brightens to the right: {} {}", at(3, 3), at(12, 3));
         assert!(at(5, 6) > at(5, 1) + 30 && (at(5, 6) - at(5, 14)).abs() <= 2, "the second brightens downward, twice over: {} {} {}", at(5, 1), at(5, 6), at(5, 14));
         let picture = Picture::new(16, 16, texels);
-        let plain = colour_of(&art, 0, 0.0, 1.0, true, true, true);
+        let plain = colour_over(&art, &[], 0, 0.0, 1.0, true, true, true, None);
         let source = FinishedMap { plan: &plan, picture: &picture, swap: None };
         let made = colour_over(&art, &[], 0, 0.0, 1.0, true, true, true, Some(&source));
         assert!(plain.fit.off > 0.2 && made.fit.off < 0.25 * plain.fit.off && made.fit.map, "one map of the two is off {:.3}, the picture {:.3}", plain.fit.off, made.fit.off);
