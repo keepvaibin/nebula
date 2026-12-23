@@ -236,20 +236,22 @@ struct TextureTable {
     std::vector<std::uint32_t> list_pairs;
     bool clamp_logged = false;  // a bound table drew fewer maps than the list names (told once)
     std::uint64_t key = 0u;
+    // The tables a draw binds where the programs read no array of every texture, their maps' SamplerFrameBias
+    // (gpu::DrawRoot::maps) and what they were made from.
     gpu::Table textures{};
     gpu::Table samplers{};
+    std::uint32_t map_bias = 0u;
+    BoundMarks bound{};
+    // What the list was made from (walk_list).
     std::uint64_t textures_revision = ~0ull;
     std::uint32_t samplers_generation = 0u;
-    std::uint32_t map_bias = 0u;  // a bound table's maps' SamplerFrameBias (gpu::DrawRoot::maps)
     bool has_target = false;
     std::uint64_t walk_stamp = 0u;
-    std::uint64_t pictures_moved = 0u;  // RenderCore::pictures_moved_ when its target's pictures were named
     // The last game frame (the walked list's serial) a walk named the table; a table idle for kTableIdleFrames gives up what
     // was built for it (retire_idle_tables) and is `retired` until a walk names it again. Game frames, not pictures: the
     // pictures a game frame is shown in vary with the rate (without bound at Unlimited).
     std::uint64_t last_frame = 0u;
     bool retired = false;
-    std::uint64_t touched_walk = 0u;  // the walk (RenderCore::walk_.serial) that last named its textures to the store (bound tables)
 };
 
 struct StaticSlot {

@@ -873,6 +873,8 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let (laid, m) = (art.laid, art.m);
     let slot = s.texture[0];
     let named = if slot & NO_TEXTURE == NO_TEXTURE { None } else { Some(*maps.get((slot & NO_TEXTURE) as usize)?) };
+    // One of the game's own pictures without its dither (`undither`): it is read as that picture.
+    let named = named.map(|n| (0..8u8).find(|&map| undithered(laid, m, map) == Some(n)).and_then(|map| map_hashes(art, map)).unwrap_or(n));
     // The art as the cook split it: a paint's picture keeps its painted reflection (art_split::split_under).
     let under = cooked.filter(|c| (art.split.under_read || art.split.sunk) && c.made.surface.metalness == 0.0);
     let under = under.and_then(|_| {
@@ -1030,6 +1032,11 @@ fn map_hashes(art: &Art, map: u8) -> Option<[u64; 2]> {
     let n = *art.m.textures.get(usize::from(map))? as usize;
     let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
     Some([long(record, 32), long(record, 40)])
+}
+
+/// The same for a map of the model's without its dither (undither.rs), as a record that shows it names it.
+fn undithered(laid: &Laid, m: &model_ir::MaterialIr, map: u8) -> Option<[u64; 2]> {
+    Some([laid.undithered(m, map)?.hash, finished::MADE_MARK | 1 << map])
 }
 
 /// A cooked surface, its maps still the model's own.
@@ -1481,10 +1488,6 @@ impl Gathered {
                 done.insert(one.material);
             }
         }
-        if !plain.is_empty() {
-            self.models.push((String::new(), key ^ PLAIN_KEY, plain));
-        }
-
         let mut tints = vec![Vec::new(); ir.shapes.len()];
         let mut done_again = BTreeSet::new();
         for (one, substance) in made.iter_mut().zip(&substances) {
@@ -1519,9 +1522,41 @@ impl Gathered {
             }
             done_again.insert(one.material);
         }
+        for one in made.iter_mut() {
+            let m = &ir.materials[one.material as usize];
+            plain.extend(self.undither(laid, m, one, written.moves(file, &m.name)));
+        }
+        if !plain.is_empty() {
+            self.models.push((String::new(), key ^ PLAIN_KEY, plain));
+        }
         let mine = self.unfinished.split_off(unfinished_from);
         self.unfinished.extend(mine.into_iter().filter(|u| !done_again.contains(&u.1)));
         (done, tints)
+    }
+
+    /// A record that shows one of the game's own pictures shows it without its dither from here on, where it has one
+    /// (undither.rs). What comes back is the record as it was, for a run whose packs change that picture. Only what gives a
+    /// surface its colour, and its light where that is laid by the same picture: a mask, a normal map and a height are
+    /// numbers and no colours, and are read as the disc has them. So is a picture that a clip swaps for another, and one
+    /// whose alpha cuts holes: the holes were cooked by the disc's own texels.
+    fn undither(&mut self, laid: &Laid, m: &model_ir::MaterialIr, one: &mut Made, moves: finished::Moves) -> Option<Made> {
+        let (slot, was) = (one.surface.texture[0], one.maps[0]?);
+        let map = u8::try_from(slot & NO_TEXTURE).ok().filter(|&map| map < 8 && moves.maps >> map & 1 == 0)?;
+        if was[1] & !0xFF == finished::MADE_MARK {
+            return None;
+        }
+        let clean = laid.undithered(m, map)?;
+        if one.surface.cover == 1 && clean.picture.texels.iter().any(|t| t[3] != 255) {
+            return None;
+        }
+        let as_it_was = one.clone();
+        self.pictures.entry(clean.hash).or_insert_with(|| clean.record.clone());
+        let named = undithered(laid, m, map);
+        if one.surface.texture[3] == slot && one.maps[3] == Some(was) {
+            one.maps[3] = named;
+        }
+        one.maps[0] = named;
+        Some(as_it_was)
     }
 }
 
@@ -2038,6 +2073,125 @@ pub(super) mod tests {
         let mut other = body.clone();
         other.maps[3] = Some([1, 2]);
         assert!(lines_record(&laid, &other).is_none());
+    }
+
+    /// A floor the disc holds dithered is shown without it, and its light with it where the same picture gives that; the
+    /// record as it was is kept for a run whose packs change the picture. What a mask or a normal map reads, a picture a
+    /// clip swaps, a cutout's holes and a flat floor are left as they are.
+    #[test]
+    fn a_dithered_floor_shows_its_clean_picture() {
+        // RGB565, 4 by 4 texels a tile: one texel in four a step of red up; its alpha is 1. RGB5A3 the same with holes.
+        let tiled = |of: &dyn Fn(usize, usize) -> u16| -> Vec<u8> {
+            (0..64).flat_map(|t| (0..16).map(move |n| (t % 8 * 4 + n % 4, t / 8 * 4 + n / 4))).flat_map(|(x, y)| of(x, y).to_be_bytes()).collect()
+        };
+        let dot = |x: usize, y: usize| u16::from(x % 2 == 0 && y % 2 == 0);
+        let cooked = |format, data: &[u8]| super::super::texture::cook(&super::super::texture::Image { format, width: 32, height: 32, levels: 1, data, palette: None }).unwrap();
+        use super::super::texture::Format;
+        let floor = cooked(Format::Rgb565, &tiled(&|x, y| (12 + dot(x, y)) << 11 | 24 << 5 | 12));
+        let holes = cooked(Format::Rgb5a3, &tiled(&|x, y| if x > 28 { 0 } else { 0x8000 | (12 + dot(x, y)) << 10 | 12 << 5 | 12 }));
+        let flat = cooked(Format::Rgb565, &tiled(&|_, _| 12 << 11 | 24 << 5 | 12));
+        let hashes = |r: &[u8]| Some([long(r, 32), long(r, 40)]);
+        let maps = [hashes(&floor), hashes(&holes), hashes(&flat)];
+        let texture = |record| {
+            let mut t = model_ir::plain_texture("floor".into(), 32, 32, 0);
+            (t.wrap_s, t.wrap_t, t.record) = (1, 1, record);
+            t
+        };
+        let ir = ModelIr { textures: vec![texture(0), texture(1), texture(2)], records: vec![floor, holes, flat], ..Default::default() };
+        let laid = Laid::new(&ir).unwrap();
+        let m = model_ir::MaterialIr { textures: vec![0, 1, 2], ..Default::default() };
+        let still = finished::Moves::default();
+        let made = |map: u8, light: bool, cover: u8| {
+            let slot = texture_slot(map.into(), 0, [1, 1]);
+            let texture = [slot, slot, NO_TEXTURE, if light { slot } else { NO_TEXTURE }];
+            let surface = materials_table::Surface { texture, cover, art: ArtColour::MAP, ..Default::default() };
+            let own = maps[usize::from(map)];
+            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false }
+        };
+
+        let mut gathered = Gathered::default();
+        let mut one = made(0, true, 0);
+        let was = gathered.undither(&laid, &m, &mut one, still).expect("the floor holds dither");
+        let named = undithered(&laid, &m, 0);
+        assert_eq!((one.maps[0], one.maps[3]), (named, named), "its colour and its light are the clean picture");
+        assert_eq!(one.maps[1], maps[0], "its mask reads the disc's own numbers");
+        assert_eq!(one.surface.texture, was.surface.texture, "laid as the game's own is");
+        assert_eq!(was.maps, [maps[0], maps[0], None, maps[0]], "and the record as it was, for a pack that changes the picture");
+        let [hash, mark] = named.unwrap();
+        assert_eq!(mark, finished::MADE_MARK | 1, "marked with the map that went in");
+        let texels = super::super::texture::record_level0(&gathered.pictures[&hash]).unwrap().2;
+        assert!(texels.iter().all(|t| t[0].abs_diff(texels[0][0]) <= 1 && t[3] == 255), "the picture in the store is flat");
+        assert!(gathered.undither(&laid, &m, &mut one, still).is_none(), "once");
+
+        let mut dark = made(0, false, 0);
+        assert!(gathered.undither(&laid, &m, &mut dark, still).is_some());
+        assert_eq!((dark.maps[0], dark.maps[3], dark.surface.texture[3]), (named, None, NO_TEXTURE), "a floor that gives no light gets none");
+        for (what, mut one, moves) in [
+            ("a picture its clip swaps", made(0, true, 0), finished::Moves { maps: 1, ..still }),
+            ("a cutout's holes", made(1, true, 1), still),
+            ("a flat floor", made(2, true, 0), still),
+        ] {
+            let (before, pictures) = (one.maps, gathered.pictures.len());
+            assert!(gathered.undither(&laid, &m, &mut one, moves).is_none() && one.maps == before && gathered.pictures.len() == pictures, "{what} is left as it is");
+        }
+        assert!(gathered.undither(&laid, &m, &mut made(1, true, 2), still).is_some(), "the same picture where its alpha only blends");
+    }
+
+    /// Every record of the game's models (NEBULA_MODELS) that shows a picture without its dither: it can still be read as the
+    /// surface it is, in the colour it had, and every picture it names is among those written.
+    #[test]
+    #[ignore = "NEBULA_MODELS names the models' folder"]
+    fn the_games_records_without_dither() {
+        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
+        files.sort();
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // Each such record by its name, with how far its colour moved; what cannot be read; the pictures and their bytes.
+        let told = std::sync::Mutex::new((Vec::new(), Vec::new(), BTreeMap::new(), 0usize));
+        std::thread::scope(|scope| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
+                    let Some(ir) = super::super::hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
+                    let (mut gathered, written) = (Gathered::default(), Written::default());
+                    if gathered.model(&format!("{model}.bdl"), 1, &ir, &tables, &written).is_none() {
+                        continue;
+                    }
+                    let (key, laid, mut pack) = (model_key(&model, 1), Laid::new(&ir).unwrap(), Pack::default());
+                    surfaces(&mut pack, &gathered.models, &mut Report::default());
+                    let gains = cooked_stops(&model, &laid, &tables, &written).unwrap_or_default();
+                    let record = |key: u64, i: usize| pack.uses.iter().find(|u| (u.model, u.material) == (key, i as u32)).map(|u| pack.records[u.record as usize].unpack());
+                    for (i, m) in ir.materials.iter().enumerate() {
+                        let (Some(shown), Some(plain)) = (record(key, i), record(key ^ PLAIN_KEY, i)) else { continue };
+                        let of = pack.maps[(shown.texture[0] & NO_TEXTURE) as usize];
+                        let own = (0..8u8).any(|map| undithered(&laid, m, map) == Some(of));
+                        let mut told = told.lock().unwrap();
+                        told.3 += usize::from(!own);
+                        if !own {
+                            continue;
+                        }
+                        let Ok(split) = art_split::split(m) else { continue };
+                        let art = Art { laid: &laid, m, split: &split };
+                        let share = super::super::pack_tables::debake_share(&model, &m.name);
+                        let colour = |s: &materials_table::Surface| finished_colour(&art, i, s, &pack.maps, s.emission == [0.0; 3], &gains, share);
+                        match (gathered.pictures.contains_key(&of[0]), colour(&shown), colour(&plain)) {
+                            (true, Some(now), Some(was)) => told.0.push(((0..3).map(|k| (now[k] - was[k]).abs()).fold(0.0, f64::max), format!("{model}/{} {was:.3?} -> {now:.3?}", m.name))),
+                            (_, _, None) => {} // the plain one cannot be read either
+                            (there, now, was) => told.1.push(format!("{model}/{}: picture {there}, read {now:?}, before {was:?}", m.name)),
+                        }
+                    }
+                    told.lock().unwrap().2.extend(gathered.pictures.iter().map(|(&h, r)| (h, r.len())));
+                });
+            }
+        });
+        let (mut read, lost, pictures, others) = told.into_inner().unwrap();
+        read.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("{} records show a clean picture, {others} a finished one; {} pictures in all, {:.1} MB", read.len(), pictures.len(), pictures.values().sum::<usize>() as f64 / 1e6);
+        read.iter().take(25).for_each(|r| println!("{:.4} {}", r.0, r.1));
+        assert!(lost.is_empty(), "{} records cannot be read: {lost:#?}", lost.len());
+        assert!(read.iter().any(|r| r.1.starts_with("ringbeamerrushplanet/floor1_v ")), "the Dreadnought's deck is not among them");
+        assert!(read[0].0 < 0.02, "a surface changed its colour: {}", read[0].1);
     }
 
     /// A ball of eight faces `r` units about, of one material that light wanders `scatter` units inside of.

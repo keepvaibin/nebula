@@ -4969,13 +4969,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 }
                             }
                         });
-                        const std::vector<float> link_lengths = core::rt_glow_chain_lengths(site_chain);
-                        for (std::size_t c = 0; c < site_chain.size(); ++c) {
-                            core::RtLamp lamp;
-                            lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
-                            core::rt_place_link(lamp, site_chain[c]);
+                        core::RtLamp lamp;
+                        if (const float length = core::rt_lay_strand(lamp, site_chain); length > 0.0f) {
+                            lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0u);
                             std::copy_n(glow_colour, 3u, lamp.colour);
-                            lamp.candela = per_metre * (link_lengths[c] / core::kRtUnitsPerMetre);
+                            lamp.candela = per_metre * (length / core::kRtUnitsPerMetre);
+                            lamp.bare = true;
                             lamp.slot = item.block;
                             rt_->frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
                         }
@@ -5313,7 +5312,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // A glowing body that lights as a lamp (not a lava sea, not a rail's chain): the rays that see meet it, the
             // sun's and the lamps' shadow rays pass it (kMaskGlow), so a Li'l Cinder over the sand throws its glow on
             // the ground and no black shadow under itself.
-            bool glow_body = false;
+            // A glowing line (a strand: a fence's beam, a ring) stands in no light's way, the sun's neither: kMaskOpaque alone.
+            bool glow_body = false, glow_line = false;
             if (look.glow[3] != 0.0f && !dome) {
                 ++rt_->frame_glow_draws;
                 std::array<float, 4> bound =
@@ -5560,16 +5560,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                  unsigned{mesh.site_stride}, chain.size(), mesh.panes.size(), coned ? "a cone" : rowed_spot ? (spot_flipped ? "its row's spot, out along -axis" : "its row's spot, out along +axis") : "no cone",
                                  hot_rock ? ", hot rock" : "");
                 }
-                // Each link's share of the part's length (rt_chain_lengths): a per-metre strength over the part once.
-                const std::vector<float> link_lengths = core::rt_glow_chain_lengths(chain);
-                for (std::size_t c = 0; c < chain.size(); ++c) {
-                    core::RtLamp lamp;
-                    lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
-                    core::rt_place_link(lamp, chain[c]);
+                // The chain is one light (rt_lay_strand): a per-metre strength over its length once, a luminance over the side it shows.
+                core::RtLamp strand;
+                if (const float length = core::rt_lay_strand(strand, chain); length > 0.0f) {
+                    core::RtLamp& lamp = strand;
+                    glow_line = !second && strength > 0.0f;  // a beam; a lit surface (a luminance) stands in the way as before
+                    rt_->frame_glow_unshadowed += glow_line ? 1u : 0u;
+                    lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0u);
                     std::copy_n(colour, 3u, lamp.colour);
-                    const float metres = std::max(chain[c].half, chain[c].radius) / core::kRtUnitsPerMetre;
-                    lamp.candela = strength > 0.0f ? strength * (link_lengths[c] / core::kRtUnitsPerMetre)
-                                                   : -strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    const float metres = length / core::kRtUnitsPerMetre;
+                    lamp.candela = strength > 0.0f ? strength * metres : -strength * metres * (2.0f * lamp.radius / core::kRtUnitsPerMetre) * kRtGlowShare;
                     lamp.slot = item.block;
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
@@ -5913,7 +5913,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 // A blended skinned body (a Boo, a ghost's veil) is posed as an opaque one is and joins the second layer a
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
-                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | (glow_body ? rt::kMaskGlow : rt::kMaskSolid);
+                skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | (glow_line ? 0u : glow_body ? rt::kMaskGlow : rt::kMaskSolid);
                 // Its faces as its material culls them, as a placed draw's below: a one-sided skinned leaf or cloth is
                 // met from its drawn side alone (101410: fluffleaf's cards folded back on themselves, both faces met).
                 skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
@@ -5948,6 +5948,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             }
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended
+                            : glow_line && !clipped ? rt::kMaskOpaque
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow
                                      : rt::kMaskOpaque | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
             instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
@@ -6295,7 +6296,8 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     if (traced_sun) {
         in.sun[3] = record ? std::tan(record->key.angular_radius) : stage.sun_size;
     }
-    const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
+    rt_room(list, in);  // what the game lights the place by: a closed room's air, and the least of an open sky
+    const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr, in.room);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sky, 3u, in.sky_light);
     in.sun_light[3] = rt_day_word(light);  // rt_frame.hlsli g_sun_light.w
@@ -6332,7 +6334,6 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     }
     in.sky_up[3] = light.held;  // rt_shade.hlsli rt_sky_lighting
     rt_set_fills(list, view_now, in);
-    rt_room(list, in);
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
     in.water_hue = stage.water_hue;

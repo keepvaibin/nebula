@@ -396,7 +396,7 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
 }
 
 // No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold_water): each of the walks for it alone asks first. A rough mirror's ray
-// walked all of the Observatory's glass for it, one ray more a leg.
+// walked all the glass of a dry stage for it, one ray more a leg.
 bool no_ray_looks_for_water_that_is_not_there() {
     const std::string shade = shader("rt_shade.hlsli");
     const auto asks_first = [](const std::string& walk) {
@@ -413,24 +413,62 @@ bool no_ray_looks_for_water_that_is_not_there() {
     return ok;
 }
 
-// A black hole turns a ray where the ray crosses the hole's plane. Started from the place the far light comes from instead, up
-// to the horizon's radius beside its own way, the ray missed what stands just behind that plane: Bowser's slide was
-// half see-through (row 341). A surface at the plane keeps its own pixel, and the bent picture is laid half over the pixel's
-// own only where the two are within a few pixels of each other: further apart, everything showed twice.
-bool a_bent_ray_starts_on_its_own_way() {
-    const std::string apply = shader("rt_apply.hlsl");
-    const auto on_its_way = [](const std::string& text) {
-        return holds(text, "const float3 crossing = t * dir;") && holds(text, "rt_mirror_seen(crossing, bent, ") &&
-               holds(text, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_ > 0.0f ? saturate((far_ - t) / far_) : 1.0f));");
-    };
-    // The planted faults: the ray started beside its way again, and a surface at the plane moved whole.
+// A hit off the screen that only lights something takes the sun's and the lamps' light from its cell of the light cache, and casts no ray for either:
+// the cell's second half is added to, held down and let go with the first, the sun is never laid on twice, and no thing that moves, glows or lets light
+// through takes it. A mirror takes it only where its lobe is wider there than the cell.
+bool a_cell_holds_the_direct_light() {
+    const std::string cache = shader("rt_sharc.hlsli"), passes = shader("rt_sharc.hlsl"), indirect = shader("rt_indirect.hlsl"), mirrors = shader("rt_reflect.hlsl"),
+                      shade = shader("rt_shade.hlsli");
     const auto changed = [](std::string text, const std::string& what, const char* to) {
         const std::size_t at = text.find(what);
         return at == std::string::npos ? text : text.replace(at, what.size(), to);
     };
-    return expect(on_its_way(apply) && !on_its_way(changed(apply, "rt_mirror_seen(crossing, bent, ", "rt_mirror_seen(source, bent, ")) &&
-                      !on_its_way(changed(apply, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_", "share = ease * (1.0f * (far_")),
-                  "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
+    const auto kept_together = [](const std::string& text) {
+        return holds(text, "g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(0u, 0u, 0u, 0u));") && holds(text, "direct = RT_SHARC_CELL_AT(id.x + kSharcCells).xyz;") &&
+               holds(text, "direct = uint3(float3(direct) * (float(most) / float(samples)) + 0.5f);") && holds(text, "g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(direct, 0u));");
+    };
+    bool ok = expect(kept_together(passes) && !kept_together(changed(passes, "direct = uint3(float3(direct) * (float(most) / float(samples)) + 0.5f);", "")),
+                     "the direct light is held to the cell's samples as its other light is");
+    ok &= expect(holds(cache, "const uint beside = at + kSharcCells * 16u;") && holds(cache, "RT_SHARC_CELL_AT(s_sharc_at + kSharcCells).xyz) / (kSharcScale * float(s_sharc_held));") &&
+                     holds(cache, "if (s_sharc_held < kSharcDirectLeast) {"),
+                 "it stands beside its cell, and speaks from eight samples on");
+    const auto whole = [](const std::string& text) {
+        const std::size_t refused = text.find("if (h.through > 0.0f || (h.item_flags & kItemDynamic) != 0u || h.glows || !rt_sharc_direct(d)) {");
+        const std::size_t sun = text.find("s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);");
+        return refused != std::string::npos && sun != std::string::npos && refused < sun;
+    };
+    ok &= expect(whole(shade) && !whole(changed(shade, "    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);", "")), "the sun within it is not laid on a second time");
+    ok &= expect(holds(indirect, "whole = !shown && rt_hit_direct_known(h, d);") && holds(indirect, "o, shown || whole, d, seed);"), "a bounce takes it off the screen");
+    const auto by_width = [](const std::string& text) {
+        return holds(text, "if (s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && rt_hit_direct_known(look_.h, lamps)) {") &&
+               holds(text, "s_rt_sun_seen = metal_hit ? sun_known : float4(0.0f, 0.0f, 0.0f, 0.0f);");
+    };
+    ok &= expect(by_width(mirrors) && !by_width(changed(mirrors, "s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && ", "")),
+                 "a mirror takes it only where its lobe is wide");
+    return ok;
+}
+
+// A black hole bends what stands far behind it. A solid close behind its plane is hardly moved by it and keeps its place, by its own
+// pixels and by a bent ray, which starts past it: bent, the end of Bowser's slide beside the hole was drawn where the game's own
+// depth holds the sky, and the hole's dust lay over it, half see-through, and its horizon bit a black piece out of it (row 341). The bent picture is laid half over the
+// pixel's own only where the two are within a few pixels of each other: further apart, everything showed twice.
+bool a_black_hole_leaves_near_solids_in_place() {
+    const std::string apply = shader("rt_apply.hlsl");
+    const auto right = [](const std::string& text) {
+        const std::size_t swallowed = text.find("if (b < r) {"), kept = text.find("if (far_ > 0.0f && far_ - t < kLensNear * r) {");
+        return kept != std::string::npos && swallowed != std::string::npos && kept < swallowed && holds(text, "const float3 crossing = t * dir + bent * (kLensNear * r);") &&
+               holds(text, "rt_mirror_seen(crossing, bent, ") &&
+               holds(text, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_ > 0.0f ? saturate((far_ - t) / far_) : 1.0f));");
+    };
+    // The planted faults: near solids bent again, a bent ray that meets them, and the two pictures laid over each other.
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? text : text.replace(at, what.size(), to);
+    };
+    return expect(right(apply) && !right(changed(apply, "far_ - t < kLensNear * r", "far_ < t")) &&
+                      !right(changed(apply, "t * dir + bent * (kLensNear * r)", "t * dir")) &&
+                      !right(changed(apply, "share = smoothstep(0.0f, kLensTurn, length(bent - dir) * (far_", "share = ease * (1.0f * (far_")),
+                  "rt_apply.hlsl: a solid close behind a black hole stands where it is, and only what is far behind it is bent");
 }
 
 // A lava's mirror is outshone by its melt (rt_item_look) in every pass that shades an item: one that takes the closure's share
@@ -977,8 +1015,15 @@ bool every_surface_takes_the_sun_it_faces() {
         }
     }
     ok &= expect(holds(body(frame, "float3 rt_sun_about(float3 n)"),
-                       "return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;"),
-                 "the one on the surface's side; with one sun, that one");
+                       "return rt_body_way(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n);"),
+                 "both suns, each by its part over the surface's horizon (rt_reference_tests.cpp: the sum itself); with one sun, that one");
+    // A body that fills a part of the sky: every shadow ray goes to the part of it that lights the surface, never over its flat disc.
+    for (const auto& [file, asked] : {std::pair{"rt_sun.hlsl", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(a.face, u) : within(a.way, g_sun.w, u);"},
+                                      {"rt_shade.hlsli", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(h.ns, u) :"},
+                                      {"rt_reference.hlsl", "rt_body_wide(g_sun.w) ? rt_sun_ray_about(s.smooth_, on_disc) :"},
+                                      {"rt_volume.hlsl", "rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) :"}}) {
+        ok &= expect(holds(shader(file), asked), (std::string(file) + ": a wide body's shadow ray goes to the part of it that lights the place").c_str());
+    }
     for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_clear.hlsl", "rt_reflect_out.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
                              "rt_shade.hlsli", "rt_surface.hlsl", "rt_transmit.hlsl"}) {
         const std::string text = shader(file);
@@ -1686,7 +1731,7 @@ bool a_lobes_way_is_drawn_once_for_all() {
 // What a solid lets by is `share`: none, or a flower bed's petals' (through_sheets), which rests on the caster and keeps its distance.
 bool two_sun_rays_are_one_whichever_is_first() {
     const std::string text = shader("rt_sun.hlsl");
-    bool ok = expect(holds(text, "float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);\n    const float3 toward") &&
+    bool ok = expect(holds(text, "float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);\n    const float2 u") &&
                          holds(text, "v = float4(share, share, share, min(occluder + clear, kFarthestOccluder));") &&
                          holds(text, "v = float4(tint, min(first + clear, kFarthestOccluder));") &&
                          holds(text, "v = float4(0.5f * (v.rgb + other.rgb), min(v.w, other.w));"),
@@ -2434,12 +2479,13 @@ int main(int argc, char** argv) {
     ok &= a_gathered_ray_reads_the_skys_picture();
     ok &= a_bounce_reads_the_sun_the_screen_shows();
     ok &= no_ray_looks_for_water_that_is_not_there();
+    ok &= a_cell_holds_the_direct_light();
     ok &= a_sea_of_lava_gives_bounded_light();
     ok &= no_pass_veils_lava();
     ok &= the_sky_has_no_record();
     ok &= a_gold_collectible_shows_its_own_colour();
     ok &= a_gem_takes_the_light_about_it();
-    ok &= a_bent_ray_starts_on_its_own_way();
+    ok &= a_black_hole_leaves_near_solids_in_place();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();

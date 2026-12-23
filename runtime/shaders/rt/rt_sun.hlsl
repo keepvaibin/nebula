@@ -54,7 +54,8 @@ struct SunAsk {
     bool thin;      // a sheet drawn from both sides
     bool on_water;  // water's surface on the second layer
     uint item;
-    float3 way;     // toward the sun's middle
+    float3 way;     // toward the sun's middle (a wide body's: rt_sun_about)
+    float3 face;    // the normal it is asked by
     float turned;   // its cosine to the surface the light falls on
     float through;  // a crown of leaves, a cloud: lit from its far side too
 };
@@ -75,6 +76,7 @@ SunAsk sun_ask(int2 pixel, float4 guide, RtSurface s) {
     // A sheet drawn from both sides (a leaf) is lit from either; its ray leaves from the side the sun is on. So is
     // water: its body takes the sun in whichever way its surface faces (the far side of a sphere of water lets it in).
     const float3 body_n = on_fall ? rt_unpack_normal(guide.a) : a.on_water ? s.normal : s.smooth_;
+    a.face = body_n;
     a.way = rt_sun_about(body_n);
     a.turned = dot(body_n, a.way);
     a.through = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;
@@ -99,7 +101,8 @@ float4 sun_ray(int2 pixel, bool second) {
     const SunAsk a = sun_ask(pixel, guide, s);
     const float2 centre = float2(pixel) + 0.5f;
     float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);
-    const float3 toward = within(a.way, g_sun.w, rt_sample(uint2(pixel), g_more.y, kSampleSun | (second ? kSampleSecond : 0u)));
+    const float2 u = rt_sample(uint2(pixel), g_more.y, kSampleSun | (second ? kSampleSecond : 0u));
+    const float3 toward = rt_body_wide(g_sun.w) ? rt_sun_ray_about(a.face, u) : within(a.way, g_sun.w, u);
     // From a place within the pixel: where the eye's ray through that place meets the surface's own plane, no
     // farther than the pixel's width at this distance, and on the pixel's own triangle (rt_on_triangle): half as far
     // where the whole way leaves it, none where that does too. Off a strip narrower than a pixel the ray started in

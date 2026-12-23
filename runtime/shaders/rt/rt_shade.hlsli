@@ -84,6 +84,7 @@ float rt_lum(float3 c) {
 }
 
 #include "rt_sampling.hlsli"
+#include "rt_strand_shine.hlsli"
 #if defined(NEBULA_RT_SHARC)
 #include "rt_sharc.hlsli"  // a thin sheet's far side's light (rt_rear_light)
 #endif
@@ -166,7 +167,7 @@ uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle
         }
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
-                       dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
+                       dome ? kMaskSky : kMaskSeen, item, triangle_, where_, far_)) {
             return dome ? 1u : 2u;
         }
     }
@@ -1235,7 +1236,8 @@ float3 rt_hit_sun_by(RtHit h, bool disc, float2 u, bool solid) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
-    const float3 toward = disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
+    // A wide body's ray always goes to one of its parts: by its middle a wall under it is lit or dark whole.
+    const float3 toward = rt_body_wide(g_sun.w) ? rt_sun_ray_about(h.ns, u) : disc ? rt_within(rt_sun_about(h.ns), g_sun.w, u) : rt_sun_about(h.ns);
     float3 from;
     uint self;
     rt_hit_sun_way(h, from, self);
@@ -1488,6 +1490,31 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
+    rt_in_frame(n, v, n, eye, foot);
+    const float3 up = float3(0.0f, 0.0f, 1.0f);
+    const float r = sqrt(r2);
+    [loop] for (uint k = 0u; k < count; ++k) {
+        const RtSeen seen = rt_segment_seen(first + k, at);
+        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
+        if (!(lit.share > 0.0f)) {
+            continue;
+        }
+        rt_in_frame(n, v, seen.foot, eye, foot);
+        rt_in_frame(n, v, seen.way, eye, way);
+        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
+        const uint pieces = rt_arc_pieces(across);
+        [loop] for (uint j = 0u; j < pieces; ++j) {
+            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        }
+    }
+    return sum;
+}
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
 // its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
 // one shadow ray to it, through the water on the way where the eye is under it (rt_lamp_water). By the sun's glint
@@ -1512,17 +1539,32 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
-        const float4 centre = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
-        const float3 to = centre.xyz - at;
+        float4 place = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
+        const uint kind_word = g_drops.Load(g_glow.x + index * 48u + 36u);
+        const bool line_ = (kind_word & 0xFFFFu) == kRtEmitterStrand;
+        float3 to = place.xyz - at, light, glint;
+        uint slot;
+        [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
+            to = place.xyz - at;
+            if (!(rt_lum(light) > 0.0f)) {
+                continue;
+            }
+            const float4 colour = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u + 16u));
+            const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
+            const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+            light = colour.rgb;
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+        }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
             continue;
         }
         const float3 l = to / far_;
-        float4 place;
-        uint slot;
-        float3 light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
-        const float3 glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        [branch] if (!line_) {
+            light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+            glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        }
         if (!(rt_lum(light * glint) > 0.0f)) {
             continue;
         }
@@ -1758,6 +1800,19 @@ float4 rt_sun_on_screen(Texture2D<float4> guide, Texture2D<float4> sun_v, RtHit 
     return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+#if defined(NEBULA_RT_SHARC)
+// Whether a hit takes the sun and the lamps from its cell of the light cache (rt_sharc_direct): a still surface that lets no light through. A thing that
+// moves carries its own shade along, and a leaf's far side is lit by a sun its cell knows nothing of. True: `d` is all of it, and no ray is cast for it.
+bool rt_hit_direct_known(RtHit h, out float3 d) {
+    d = float3(0.0f, 0.0f, 0.0f);
+    if (h.through > 0.0f || (h.item_flags & kItemDynamic) != 0u || h.glows || !rt_sharc_direct(d)) {
+        return false;
+    }
+    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);  // (it is within `d`)
+    return true;
+}
+#endif
+
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
     const bool lighting = (options & kRtShadeLighting) != 0u;
@@ -1774,7 +1829,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = s_rt_sun_seen.rgb;
             [branch] if (!(s_rt_sun_seen.a > 0.0f)) {
-                v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+                v = rt_hit_sun_by(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
             }
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
@@ -2109,7 +2164,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float t = kept_t;
         bool met = kept_met;
         if (!resumed) {
-            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
+            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSeen, item, triangle_, where_, t);
         }
         const bool in_water = g_look_under && !watered && !dome;
         const bool water_wanted = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces));

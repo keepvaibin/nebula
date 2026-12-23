@@ -32,6 +32,7 @@ void sharc_clear(uint3 id : SV_DispatchThreadID) {
     }
     g_sharc_hash_rw.Store2(id.x * 8u, uint2(0u, 0u));
     g_sharc_data_rw.Store4(id.x * 16u, uint4(0u, 0u, 0u, 0u));
+    g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(0u, 0u, 0u, 0u));
 }
 
 [numthreads(64, 1, 1)]
@@ -51,12 +52,15 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     const uint age = min((cell.w >> kSharcAgeAt) + (older ? 1u : 0u), 63u);
     uint2 kept_key = uint2(0u, 0u);
     uint4 kept = uint4(0u, 0u, 0u, 0u);
+    uint3 direct = uint3(0u, 0u, 0u);
     if (key.x != 0u && samples != 0u && age <= kSharcStaleFrames) {
         const uint most = uint(max(float(g_sharc.w) * rate, 1.0f) + 0.5f);
         uint3 light = cell.xyz;
+        direct = RT_SHARC_CELL_AT(id.x + kSharcCells).xyz;
         uint closed = cell.w >> kSharcClosedAt & kSharcClosedBits;
         if (samples > most) {
             light = uint3(float3(light) * (float(most) / float(samples)) + 0.5f);
+            direct = uint3(float3(direct) * (float(most) / float(samples)) + 0.5f);
             // Rounded by chance: a rounding to the nearest held a count of so few steps where it stood.
             uint seed = rt_seed(uint2(id.x, id.x >> 16u), g_more.y, 67u);
             closed = uint(float(closed) * (float(most) / float(samples)) + rt_random(seed));
@@ -67,15 +71,16 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     }
     g_sharc_hash_rw.Store2(id.x * 8u, kept_key);
     g_sharc_data_rw.Store4(id.x * 16u, kept);
+    g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(direct, 0u));
 }
 
-// What a surface of the path gives back along it of its direct light and its own, and `albedo`, what it gives back of the
+// What a surface of the path gives back along it of its direct light (`direct`, as it arrives) and its own, and `albedo`, what it gives back of the
 // light from every side: the closure's sum over all its shares (pbr_gather), its mirrors' by the light that reaches it, for
 // the cell's mean of many directions holds no highlight's place. A metal that gave back its diffuse light alone, none, stood
 // black in every bounce.
-float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
+float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo, out float3 direct) {
     const float3 none = float3(0.0f, 0.0f, 0.0f);
-    albedo = none;
+    albedo = direct = none;
     if ((h.item_flags & kItemSky) != 0u) {
         return rt_sky_lighting(rt_dome_light(h));
     }
@@ -88,10 +93,11 @@ float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
     const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     const float3 sun_way = rt_sun_about(h.ns);
     const float turned = dot(h.ns, sun_way);
-    const float3 v = rt_hit_facing(h) > 0.0f ? rt_hit_sun(h, false, float2(0.0f, 0.0f)) : none;
+    const float3 v = rt_hit_facing(h) > 0.0f ? rt_hit_sun(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f)) : none;
     const float3 sun = rt_sun_light() * v * rt_hit_sun_soft(h, sun_way);
     const float3 d = rt_grid_light(h.at, h.ns, rt_hit_self(h), true, seed);  // shadowed: no lamp through the ground
     const float3 front = sun * max(turned, 0.0f) + d, behind = sun * max(-turned, 0.0f);
+    direct = front;
     const float3 white = float3(1.0f, 1.0f, 1.0f);
     albedo = pbr_gather(s, look, white, white, white, white, white, none) - s.emission;
     return pbr_gather(s, look, front, behind, front, front, none, none);
@@ -146,6 +152,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     float3 normal[kSharcBounces];
     float3 own[kSharcBounces];     // what each gives back of its own light (its direct light, its glow)
     float3 albedo[kSharcBounces];  // what each gives back of the light that comes to it
+    float3 direct[kSharcBounces];  // the sun's and the lamps' light on each
     bool keeps[kSharcBounces];     // a static surface: the cache keeps its light
     float3 room[kSharcBounces];    // what a closed room's own light brings each along its way on (rt_room_light)
     bool left = false;             // the last way on met the sky
@@ -179,7 +186,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
             break;
         }
         float3 a;
-        own[k] = sharc_vertex(h, seed, a);
+        own[k] = sharc_vertex(h, seed, a, direct[k]);
         albedo[k] = a;
         at[k] = h.at;
         normal[k] = h.ns;
@@ -205,7 +212,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     [loop] for (int j = int(surfaces) - 1; j >= 0; --j) {
         coming += room[j];
         if (keeps[j]) {
-            rt_sharc_add(at[j], normal[j], coming, j + 1 < int(surfaces) ? 1.0f : left ? 0.0f : -1.0f, seed);
+            rt_sharc_add(at[j], normal[j], coming, j + 1 < int(surfaces) ? 1.0f : left ? 0.0f : -1.0f, direct[j], seed);
         }
         coming = own[j] + albedo[j] * coming;
     }

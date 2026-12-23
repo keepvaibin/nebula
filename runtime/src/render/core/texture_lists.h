@@ -344,4 +344,62 @@ bool walk_list(Table& table, Host& host, TextureLists& lists, TargetSlots& targe
     return true;
 }
 
+// What the tables a draw binds were made from, on a device whose draws read no array of every texture
+// (RenderCore::walk_bound_tables). Marks of their own, apart from the ones walk_list keeps for the list: the tracer walks
+// the list of a draw it leaves out of the raster, and the same draw then binds its tables in the water's and glass's
+// visibility pass. With one set of marks for both, the list's walk said of tables it had not written that they were of
+// this revision and this walk: they still held images given back since (Metal: a crash in setFragmentTextures at a stage's
+// first traced picture; Vulkan: a descriptor of a destroyed view) or a target's picture of an earlier frame.
+struct BoundMarks {
+    std::uint64_t textures_revision = ~0ull;   // TextureStore::revision
+    std::uint32_t samplers_generation = 0u;
+    bool has_target = false;                   // a target is among the maps bound: the table lives for one frame
+    std::uint64_t walk_stamp = ~0ull;          // of a table with a target: its walk, and the counts below at the time
+    std::uint64_t pictures_moved = 0u;
+    std::uint64_t views_changed = 0u;
+    std::uint64_t touched_walk = 0u;           // the walk that last named its textures to the store
+};
+
+// The same counts as they are now.
+struct BoundNow {
+    std::uint64_t textures_revision = 0u;
+    std::uint32_t samplers_generation = 0u;
+    std::uint64_t walk = 0u;
+    std::uint64_t pictures_moved = 0u;  // copies of the frame, and generated copies written
+    std::uint64_t views_changed = 0u;   // TextureStore::views_changed: a target's picture is in another image
+};
+
+// What of a table's bound tables is made again before a draw binds them. Table: core::TextureTable's bound fields.
+struct BoundNeed {
+    bool textures = false;  // none yet, or an image was made or given back since
+    bool pictures = false;  // it names a target: made in another walk, or a target's picture moved since
+    bool samplers = false;
+    [[nodiscard]] bool any() const noexcept { return textures || pictures || samplers; }
+};
+template <class Table>
+[[nodiscard]] BoundNeed bound_need(const Table& table, bool has_textures, bool has_samplers, const BoundNow& now) noexcept {
+    const BoundMarks& made = table.bound;
+    BoundNeed need;
+    need.textures = !has_textures || made.textures_revision != now.textures_revision;
+    need.pictures = made.has_target && (made.walk_stamp != now.walk || made.pictures_moved != now.pictures_moved ||
+                                        made.views_changed != now.views_changed);
+    need.samplers = !has_samplers || made.samplers_generation != now.samplers_generation;
+    return need;
+}
+
+// The bound tables of `table` were made: its maps, and its samplers, as of `now`.
+template <class Table>
+void note_bound_textures(Table& table, bool has_target, const BoundNow& now) noexcept {
+    BoundMarks& made = table.bound;
+    made.textures_revision = now.textures_revision;
+    made.has_target = has_target;
+    made.walk_stamp = now.walk;
+    made.pictures_moved = now.pictures_moved;
+    made.views_changed = now.views_changed;
+}
+template <class Table>
+void note_bound_samplers(Table& table, const BoundNow& now) noexcept {
+    table.bound.samplers_generation = now.samplers_generation;
+}
+
 }  // namespace galaxy::render::core

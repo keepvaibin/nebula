@@ -26,14 +26,13 @@ const RAMP_BRIGHT: f64 = 0.3;
 const TEXEL: u8 = 8;
 
 /// Whether a picture is a ramp: every line of it one colour, from black at one end to light at the other.
-pub fn is_ramp(p: &Picture) -> bool {
-    let (w, h) = (p.width, p.height);
-    if w == 0 || h < 2 || p.texels.len() < w * h {
+pub fn ramp_of(w: usize, h: usize, texels: &[[u8; 4]]) -> bool {
+    if w == 0 || h < 2 || texels.len() < w * h {
         return false;
     }
     let mut ends = [0.0f64; 2];
     let mut most = 0.0f64;
-    for (y, line) in p.texels.chunks_exact(w).take(h).enumerate() {
+    for (y, line) in texels.chunks_exact(w).take(h).enumerate() {
         let mean = [0, 1, 2].map(|k: usize| line.iter().map(|t| f64::from(t[k])).sum::<f64>() / (w as f64 * 255.0));
         if line.iter().any(|t| (0..3).any(|k| (f64::from(t[k]) / 255.0 - mean[k]).abs() > RAMP_ACROSS)) {
             return false;
@@ -87,13 +86,13 @@ fn added(art: &Art, map: u8, coord: u8) -> Option<[f64; 3]> {
 /// the stage that reads it, or a ramp that is only added whatever the stages between do to it.
 pub fn is_no_colour(art: &Art, picture: &Picture, f: Fetch) -> bool {
     art_split::is_light_by_the_place(art.m, f.map, f.coord)
-        || (art.m.coords.get(usize::from(f.coord)).is_some_and(|c| c.source == 0) && is_ramp(picture) && added(art, f.map, f.coord).is_some())
+        || (art.m.coords.get(usize::from(f.coord)).is_some_and(|c| c.source == 0) && picture.ramp && added(art, f.map, f.coord).is_some())
 }
 
 /// A material's light by the place: the ramp's map and how much of it is added, a channel each, 0 to 1.
 pub fn of(art: &Art) -> Option<(u8, [f64; 3])> {
     let (map, coord) = placed(art.m)?;
-    art.laid.picture(art.m, map).filter(|(p, _)| is_ramp(p))?;
+    art.laid.picture(art.m, map).filter(|(p, _)| p.ramp)?;
     added(art, map, coord).map(|w| (map, w.map(|v| v.clamp(0.0, 1.0))))
 }
 
@@ -168,6 +167,7 @@ mod tests {
 
     #[test]
     fn a_ramp_is_lines_of_one_colour_from_black_to_light() {
+        let is_ramp = |p: &Picture| p.ramp;
         assert!(is_ramp(&ramp()));
         let turned = Picture::new(4, 16, ramp().texels.iter().rev().copied().collect());
         assert!(is_ramp(&turned), "whichever end is dark");
@@ -175,6 +175,20 @@ mod tests {
         assert!(!is_ramp(&Picture::new(4, 4, vec![[255; 4]; 16])), "one colour");
         let grey = Picture::new(4, 16, ramp().texels.iter().map(|t| t.map(|v| v / 2 + 90)).collect());
         assert!(!is_ramp(&grey), "no dark end: it would light the whole thing");
+    }
+
+    /// The art asks at every point it is read at, a finished picture some hundred thousand times: the answer is the picture's, and its
+    /// texels are not read again for it. Read again each time, one game file did not end in forty minutes (Trial-fourteen, 12-22).
+    #[test]
+    fn a_ramp_is_found_once() {
+        let mut picture = ramp();
+        picture.texels = Vec::new();
+        let texture = TextureIr { name: "Any".into(), wrap_s: 1, wrap_t: 0, levels: 1, format: 0, width: 4, height: 16, mipmap: 0, anisotropy: 0, min_filter: 1, mag_filter: 1, min_lod: 0.0, max_lod: 0.0, lod_bias: 0.0, record: 0 };
+        let ir = ModelIr { textures: vec![texture.clone(), texture], materials: vec![stone([15, 8, 14, 0], 0, BY_PLACE)], ..Default::default() };
+        let laid = super::super::debake_map::Laid { ir: &ir, pictures: vec![Some(stripes()), Some(ramp())], meshes: Vec::new(), posed: Vec::new() };
+        let m = &ir.materials[0];
+        let split = art_split::split(m).unwrap();
+        assert!(is_no_colour(&Art { laid: &laid, m, split: &split }, &picture, Fetch { map: 1, coord: 1, warped: false, channel: 4 }));
     }
 
     /// The game's materials whose record's pictures lie by a later coordinate of the mesh (jumbodeathsandplanet's ridges, the pie
