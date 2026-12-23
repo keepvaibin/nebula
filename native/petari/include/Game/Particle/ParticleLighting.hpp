@@ -19,6 +19,7 @@ struct ParticleLight {
     f32 mAmbient[3];  // the light from all about, in linear light
     bool mFound;      // a light has been found since the emitter was made
     bool mBubbles;    // made of bubbles
+    bool mWhite;      // white smoke, steam or dust (ParticleSubstance::whiten)
     ZoneLightID mArea;
     AreaFindMemo mAreaFind;
 };

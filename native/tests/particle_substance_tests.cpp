@@ -76,6 +76,26 @@ int main() {
     expect(key[0] == 0.0f && about[0] == 0.0f, "no light gives none");
     ParticleSubstance::lightsOf({0, 0, 0}, {0, 138, 188}, {91, 91, 91}, key, about);
     expect(about[0] == about[1] && about[1] == about[2] && about[0] > ParticleSubstance::linear(91), "a blue fill light adds strength, not its hue");
+    // White dust is white by a blue night and by a grey hall, in the key light and out of it, and darker where it is darker. Planted: the light as it was found.
+    float last = 0.0f;
+    for (int place = 0; place < 4; place++) {
+        const float seen = place % 2 != 0 ? 1.0f : 0.0f;
+        if (place < 2) {
+            ParticleSubstance::lightsOf({60, 60, 60}, {0, 0, 0}, {90, 90, 90}, key, about);
+        } else {
+            ParticleSubstance::lightsOf({60, 90, 130}, {0, 0, 0}, {40, 100, 150}, key, about);
+        }
+        const auto white = [&] {
+            const float all[3] = {about[0] + seen * key[0], about[1] + seen * key[1], about[2] + seen * key[2]};
+            return std::min({all[0], all[1], all[2]}) > 0.45f && std::max({all[0], all[1], all[2]}) < 1.1f && all[0] > 0.5f * all[2];
+        };
+        expect(!white(), "the planted dyed or dark dust is refused");
+        ParticleSubstance::whiten(key, about, seen);
+        expect(white(), "white dust is white");
+        const float all = ParticleSubstance::brightOf(about) + seen * ParticleSubstance::brightOf(key);
+        expect(place % 2 == 0 || all > last, "it is lighter in the key light than out of it");
+        last = all;
+    }
     if (sFailures == 0) {
         printf("PASS\n");
     }
