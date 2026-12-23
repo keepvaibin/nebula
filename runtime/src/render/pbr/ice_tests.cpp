@@ -225,6 +225,60 @@ void what_is_in_it_is_seen_through_it() {
     expect(mean > 0.10f && mean < 0.55f && least < 0.08f && most > 0.6f, "clear here and white there (" + std::to_string(least) + " " + std::to_string(mean) + " " + std::to_string(most) + ")");
     expect(worst < 0.03f, "calm from far (" + std::to_string(worst) + ")");
 }
+// Its bubbles are round, hang at true depths and are gone before they are under two pixels; its scratches too.
+void what_is_fine_in_it_is_near_alone() {
+    std::mt19937 dice(33);
+    std::uniform_real_distribution<float> any(-9000.0f, 9000.0f);
+    float near_ = 0.0f, far_ = 0.0f, lines = 0.0f, far_lines = 0.0f;
+    for (int i = 0; i < 20000; ++i) {
+        const float3 at = float3(any(dice), any(dice), any(dice)), n = any_way(dice);
+        const IceWay w = ice_way(n, n);
+        const IceBubbles b = ice_bubbles(at, w, 0.5f, 1e6f);
+        expect(b.left > 0.1f && b.left <= 1.0f && b.lit.x >= 0.0f && b.lit.z <= 0.95f * (1.0f - b.left) + 1e-5f, "bubbles give back no more than they take");
+        near_ += 1.0f - b.left;
+        far_ = std::fmax(far_, 1.0f - ice_bubbles(at, w, 7.3f, 1e6f).left);
+        lines += ice_scratches(at, n, 0.6f, 0.5f);
+        far_lines = std::fmax(far_lines, ice_scratches(at, n, 2.0f * kIceScratch, 0.5f));
+    }
+    expect(near_ / 20000.0f > 0.002f && near_ / 20000.0f < 0.06f && far_ == 0.0f, "bubbles near the eye, none far (" + std::to_string(near_ / 20000.0f) + " " + std::to_string(far_) + ")");
+    expect(lines / 20000.0f > 0.001f && lines / 20000.0f < 0.05f && far_lines == 0.0f, "scratches near the eye, none far (" + std::to_string(lines / 20000.0f) + ")");
+    // A bubble stands where it is: from any side the look through its middle meets it.
+    int met = 0, seen = 0;
+    for (int i = 0; i < 200000 && seen < 300; ++i) {
+        const float3 at = float3(any(dice), any(dice), any(dice)), up = float3(0.0f, 1.0f, 0.0f);
+        const IceBubbles b = ice_bubbles(at, ice_way(up, up), 0.5f, 1e6f);
+        if (b.left > 0.45f) {
+            continue;
+        }
+        // At one of the three depths: the place there is held, the eye moves.
+        ++seen;
+        const float depths[3] = {5.0f, 17.0f, 40.0f};
+        const float3 beside = normalize(float3(0.5f, 1.0f, 0.2f));
+        const IceWay w = ice_way(beside, up);
+        bool any_met = false;
+        for (float d : depths) {
+            const float3 held = at - up * d;
+            any_met = any_met || ice_bubbles(held - w.dir * (d / w.down), w, 0.5f, 1e6f).left < 0.6f;
+        }
+        met += any_met ? 1 : 0;
+    }
+    expect(seen >= 100 && met >= seen - 2, "a bubble keeps its place as the eye moves (" + std::to_string(met) + " of " + std::to_string(seen) + ")");
+}
+// Two rows whose pictures say where the frost lies are one ice under it: the slide of Freezeflame and what lies at its top.
+void a_slide_and_its_top_are_one_ice() {
+    std::mt19937 dice(35);
+    std::uniform_real_distribution<float> any(-9000.0f, 9000.0f);
+    float apart = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        IcePlace p = place_at(float3(any(dice), any(dice), any(dice)), 2.0f, dice);
+        p.light = 0.4f;
+        const IceLook a = ice_look(kIceClear, p, true), b = ice_look(kIceWhite, p, true);
+        expect(a.colour.x == b.colour.x && a.colour.z == b.colour.z && a.rough == b.rough, "one body, one skin");
+        p.light = -1.0f;
+        apart += std::fabs(ice_look(kIceClear, p, true).colour.x - ice_look(kIceWhite, p, true).colour.x) / 300.0f;
+    }
+    expect(apart > 0.05f, "without a picture white ice is whiter (" + std::to_string(apart) + ")");
+}
 void only_ice_is_ice() {
     expect(ice_kind(0xFFFFu | kIceClear << 16u) == kIceClear && ice_kind(0xFFFFu | kIceWhite << 16u | 31u << 25u) == kIceWhite, "ice's words name ice");
     for (uint kind = 0u; kind < 16u; ++kind) {
@@ -245,6 +299,8 @@ void ice() {
     it_is_bright_and_never_more_than_white();
     it_is_quiet_from_far();
     what_is_in_it_is_seen_through_it();
+    what_is_fine_in_it_is_near_alone();
+    a_slide_and_its_top_are_one_ice();
     only_ice_is_ice();
 }
 
