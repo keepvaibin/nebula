@@ -80,7 +80,7 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // its own way: bent whole the thing inside broke into shreds across the facets).
 // A cut stone takes its item's tint of its hue (rt_records.h rt_gem; its cast's brightest channel whole) from what passes, once over its
 // way: whatever its size and however often the light turns inside.
-static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f;
+static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.15f;
 // A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
 // Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
@@ -756,9 +756,12 @@ static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 // stage lays on a white thing, half as much again through a facet that looks down and half as little through one that looks up: the light
 // comes in from above and leaves the stone below, so its upper facets are clear and its lower ones hold its hue.
 static const float kGemShine = 1.2f;
-float gem_shine(float3 n) {
-    const float up = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(n, normalize(g_up.xyz)) : 0.0f;
-    return kGemShine * (1.0f - 0.5f * up) * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f));
+// Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
+// every facet of one side was as bright as the next, and a crystal in a dark place stood as one even block (Star Festival's).
+float gem_shine(float3 n, float3 out_) {
+    const float3 above = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
+    const float up = dot(n, above);
+    return kGemShine * (1.0f - 0.5f * up) * (0.4f + 1.6f * smoothstep(-0.3f, 0.8f, dot(out_, above))) * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f));
 }
 float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;
@@ -1975,7 +1978,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
             const float3 own_art = crystal ? 0.9f * cast : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
-            const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (crystal ? gem_shine(n_eye) : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
+            const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (crystal ? gem_shine(n_eye, dir) : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
             // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
             // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the

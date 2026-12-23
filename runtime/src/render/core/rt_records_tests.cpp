@@ -1396,6 +1396,25 @@ void no_unasked_light_change(const std::string& golden) {
     expect(unread.empty(), "no light change stands in the table that the game never asks for: " + unread);
 }
 
+// A crystal cage as the game's file holds it (crystalcagem: 164 triangles a hull, its glass inside out, its sheen a hundredth smaller).
+void the_near_hull() {
+    const RtHull walls{{-223.0f, 0.0f, -228.0f}, {223.0f, 865.0f, 229.0f}, 492u, 2.4e7}, sheen{{-219.0f, 5.0f, -225.0f}, {220.0f, 849.0f, 225.0f}, 492u, -2.3e7};
+    expect(rt_near_hull(walls, sheen), "the sheen on a cage's near walls holds the stone's near walls");
+    expect(!rt_near_hull(sheen, walls), "and never the other way round: a stone's near walls stay");
+    RtHull other = sheen;
+    other.volume = 2.3e7;
+    expect(!rt_near_hull(walls, other), "one wound as the glass is lies on the same far walls");
+    other = sheen;
+    other.corners = 210u;
+    expect(!rt_near_hull(walls, other), "the sheen of the small stone beside it is another's");
+    other = sheen;
+    other.max[1] = 420.0f;
+    expect(!rt_near_hull(walls, other), "a layer over a part of the crystal is no hull of it");
+    other = sheen;
+    other.volume = 0.0;
+    expect(!rt_near_hull(walls, other), "a flat sheet has no near side");
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -1416,6 +1435,7 @@ int main(int count, char** arguments) {
     no_hand_floor(arguments[1]);
     the_star_festivals_night(arguments[1]);
     no_unasked_light_change(arguments[1]);
+    the_near_hull();
     the_live_colour();
     the_two_colour_blend();
     a_half_taken_off_for_the_reflections();

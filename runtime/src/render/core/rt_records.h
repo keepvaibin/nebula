@@ -182,11 +182,22 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 struct RtGemLaw {
     float tint, body;
 };
-inline constexpr RtGemLaw kRtGemClear{0.65f, 0.07f}, kRtGemDyed{0.95f, 0.55f};
+inline constexpr RtGemLaw kRtGemClear{0.65f, 0.09f}, kRtGemDyed{0.95f, 0.55f};
 inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
 // Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.
 [[nodiscard]] bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept;
+// A mesh as a hull: its box, its corners, and the volume its triangles enclose, under 0 where they are wound the other way round.
+struct RtHull {
+    float min[3], max[3];
+    std::uint32_t corners;
+    double volume;
+};
+// `sheen` holds the near walls of the crystal whose `walls` are the far ones. The game draws a coin's cage and an item's box in two hulls
+// of one shape: the glass turned inside out, so its far walls alone show, over a copy of the frame, and a sheen on its near walls, which
+// the tracer leaves out. The eye met the far walls first: no near facet mirrored or bent anything, and what the crystal holds stood
+// before it.
+[[nodiscard]] bool rt_near_hull(const RtHull& walls, const RtHull& sheen) noexcept;
 
 // A gem's item words 12 (its colour: the row's, or the hue the game gives this draw, in what its record lets through or in
 // its gain: a Star Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its
