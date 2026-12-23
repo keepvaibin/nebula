@@ -7,7 +7,8 @@
 # screen's counters and pointer star (class "mark, emote or screen"), the dust motes (smoke, steam or dust) and
 # every motion streak (a speed line, not a glow) are 0; the shell's search light (KouraSearchLight00) 50, a
 # headlight under water, not a searchlight's 600 (L-MTL-shell 2.11x).
-# Every effect named for a bubble says its shape: bubble (a sphere while tracing) or flat (a fizz of specks, a foam
+# Every effect named for a bubble says its shape: bubble (a sphere while tracing, but the sprite over a sea seen from
+# above), film (a soap bubble, never under water: a sphere always) or flat (a fizz of specks, a foam
 # card, a ripple, a fire in a bubble, a burst's light: the game's sprite).
 # The manta ray's splashes (SurfRay*Splash*) are water, no light: by the name "Ray" seven of them were beams of 600
 # and glowed about the surfer.
@@ -117,12 +118,12 @@ BegomanSuccessSpinBlur02	motion streak	0	streak
 BellRing00	glow or lamp	150	steady
 BellRing01	pick-up glow	100	flash
 BellRing02	pick-up glow	100	flash
-BigBubbleBreak00	water	0	steady	bubble
+BigBubbleBreak00	water	0	steady	film
 BigBubbleBreak01	water	0	steady	flat
-BigBubbleBreak02	water	0	steady	bubble
+BigBubbleBreak02	water	0	steady	film
 BigBubbleMerge00	glow or lamp	300	steady	flat
 BigBubbleMerge01	water	0	steady	flat
-BigBubbleMerge02	water	0	steady	bubble
+BigBubbleMerge02	water	0	steady	film
 BigBubblePushWind00	motion streak	0	steady	flat
 BigBubblePushWind01	motion streak	0	steady	flat
 BigBubblePushWind02	motion streak	0	steady	flat
@@ -1449,8 +1450,8 @@ MarioPunchRBlur00	motion streak	0	steady
 MarioPunchRBlur01	impact flash	120	flash
 MarioRipple00	water	0	steady
 MarioShellCatch00	motion streak	0	streak
-MarioSleepBubble00	water	0	steady	bubble
-MarioSleepLieBubble00	water	0	steady	bubble
+MarioSleepBubble00	water	0	steady	film
+MarioSleepLieBubble00	water	0	steady	film
 MarioSleepZ00	mark, emote or screen	0	steady
 MarioSleepZ01	mark, emote or screen	0	steady
 MarioSpaceCocoonStick00	water	0	steady
@@ -2845,9 +2846,9 @@ StrayTicoBlur00	motion streak	0	steady
 StrayTicoBlur01	beam or laser	600	steady		straytico
 StrayTicoBlur02	beam or laser	600	steady		straytico
 StrayTicoBlur03	beam or laser	600	steady		straytico
-StrayTicoBubbleBreak00	water	0	steady	bubble
+StrayTicoBubbleBreak00	water	0	steady	film
 StrayTicoBubbleBreak01	beam or laser	600	steady	flat	straytico
-StrayTicoBubbleBreak02	water	0	steady	bubble
+StrayTicoBubbleBreak02	water	0	steady	film
 StringSpiderEyeLight00	pick-up glow	100	flash
 StringSpiderEyeLight01	pick-up glow	100	flash
 SubmarineVolcano00	smoke, steam or dust	0	steady

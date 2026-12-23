@@ -455,6 +455,10 @@ void the_live_colour() {
     s.emission = {100.0f, 100.0f, 100.0f};
     s.texture[0] = 5u;
     const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    pbr::SurfaceRecord lava = cooked, slime = cooked, mapped = cooked;
+    lava.words[15] = 0x0008FFFFu, slime.words[15] = 0x0001FFFFu, mapped.words[15] = 0x00080007u;
+    expect(rt_record_is_lava(lava) && !rt_record_is_lava(slime) && !rt_record_is_lava(mapped) && !rt_record_is_lava(cooked),
+           "a lava's record is told by its height word, and no slime's, height map's or plain one's is");
     const float was[3] = {0.5f, 0.5f, 0.0f}, half[3] = {0.25f, 1.0f, 0.5f};
     expect(rt_record_live(cooked, was, was) == cooked, "the file's own colours: the record as it is");
     const float unknown[3] = {NAN, 0.5f, 0.5f};
@@ -1190,6 +1194,11 @@ void a_lamp_takes_its_cores_hue() {
         expect(red > 0.9 * blue, "the core's hue, not the rim's");
     }
     expect(rt_particle_seen(4u, prm[0], env[0], 0.5) < 0.6 * rt_particle_seen(4u, prm[2], env[2], 0.5), "the mean is the rim's blue");
+    double cool[3] = {0.2, 0.35, 1.0}, warm[3] = {1.0, 0.45, 0.1};
+    rt_pale_cool_flame(cool);
+    rt_pale_cool_flame(warm);
+    expect(cool[0] >= 0.75 && cool[1] >= 0.75 && cool[2] == 1.0, "a ghost candle's light is a pale blue-white");
+    expect(warm[1] == 0.45 && warm[2] == 0.1, "a warm fire keeps its orange");
 }
 
 void the_air_is_thin(const std::string& golden) {

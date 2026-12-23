@@ -2866,6 +2866,32 @@ bool the_guides_are_made_when_asked() {
     return ok;
 }
 
+// Raw signals hold no picture of the filters they go without: a pass that would read the frame before's finds an empty slot (its flag
+// says not to read it), and is recorded all the same. The pairs come back with the filters.
+bool raw_signals_hold_no_filters_history() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    constexpr RtRes kPairs[2] = {RtRes::SunAverage, RtRes::DiffuseOut};
+    for (const bool raw : {false, false, true, true, false}) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = raw;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && report.refused == 0u && report.guides == raw, "every pass is recorded, raw or filtered");
+        for (const RtRes pair : kPairs) {
+            ok &= expect((walk.image(pair) != rt::kNoImage) == !raw, "a filter's pair is held by the plan that filters alone");
+        }
+    }
+    walk.stop();
+    return ok;
+}
+
 // The signals' measure and views (--diagnostics rt-signals, rt-signal-*) cost nothing where nobody asked: no plan, real-time,
 // reference or path-traced, holds a pass of theirs. Asked: one a signal whose own passes run, after the composite they
 // may draw over; one shown alone plans itself alone.
@@ -4735,6 +4761,7 @@ int main(int argc, char** argv) {
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
+    ok &= raw_signals_hold_no_filters_history();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();

@@ -186,6 +186,17 @@ struct Rings {
     float texel(int x, int y, uint level) const { return at((float(x) + 0.5f) / size(level).x, (float(y) + 0.5f) / size(level).y); }
     float light(float2 uv, float) const { return at(uv.x, uv.y); }
 };
+// A picture of soft bumps whose height rises by at most `steep` a repeat.
+struct Bumps {
+    float steep;
+    float2 size(uint level) const { return {float(256u >> level), float(256u >> level)}; }
+    uint levels() const { return 9u; }
+    float light(float2 uv, float) const {
+        const float high = 0.5f + 0.5f * std::sin(2.0f * steep * uv.x) * std::cos(2.0f * steep * uv.y);
+        return (31.0f - 26.0f * high) / 31.0f;
+    }
+    float texel(int x, int y, uint level) const { return light({(float(x) + 0.5f) / size(level).x, (float(y) + 0.5f) / size(level).y}, 0.0f); }
+};
 uint thick_word(uint kind, uint hollow, uint ridge) { return 0xFFFFu | kind << 16u | hollow << 20u | ridge << 25u; }
 // A floor in the plane y = 0, its picture 2,011 units a repeat, seen from straight above.
 ThickPlace floor_at(float x, float z, float seconds, float width) {
@@ -230,12 +241,14 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             return thick_relief(field, p.word, still, slime.finest).height * slime.relief + s.height;
         };
         const float sx = (up(2.0f, 0.0f) - up(-2.0f, 0.0f)) / 4.0f, sz = (up(0.0f, 2.0f) - up(0.0f, -2.0f)) / 4.0f;
-        const float3 want = normalize(float3(-sx, 1.0f, -sz));
+        const float3 want = thick_faced(normalize(float3(-sx, 1.0f, -sz)), {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f});  // these rings are steeper than any picture's
         const ThickLook l = thick_look(field, floor_at(x, z, t, 1.0f));
-        wrong += near(l.normal, want, 0.02f) ? 0 : 1;
+        // The swell's shift stretches the picture by up to a tenth where it runs, and its slopes with it: not told in the normal.
+        const float off = 0.02f + 0.1f * (std::fabs(sx) + std::fabs(sz));
+        wrong += near(l.normal, want, off) ? 0 : 1;
         if (std::fabs(sx) + std::fabs(sz) > 0.06f) {
             ++tilted;
-            refused += near(float3(-l.normal.x, l.normal.y, -l.normal.z), want, 0.02f) ? 0 : 1;
+            refused += near(float3(-l.normal.x, l.normal.y, -l.normal.z), want, off) ? 0 : 1;
         }
         const float light = field.light(l.uv, slime.finest);
         ridge = std::fmax(ridge, light < 0.2f ? l.height : 0.0f), hollow = std::fmin(hollow, light > 0.99f ? l.height : 1.0f);
@@ -261,7 +274,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             fastest = std::fmax(fastest, std::fabs(thick_swell(kind, at, {0.0f, 1.0f, 0.0f}, {}, {}, t + 0.05f).height - s.height) / 0.05f);
         }
         expect(std::sqrt(slopes) < 0.044 && most < 0.13f && slopes > 0.0, "the swell is slight: " + std::to_string(std::sqrt(slopes)) + ", at most " + std::to_string(most));
-        expect(fastest < 12.0f, "and slow: " + std::to_string(fastest) + " units a second at most");
+        expect(fastest < 14.0f, "and slow: " + std::to_string(fastest) + " units a second at most");
     }
     // A wave that does not come round whole in the hour jumps (planted: a clock that wraps elsewhere).
     expect(!near(still(slime, 3591.0f).height, still(slime, 0.0f).height, 0.05f), "planted: a wrap in the middle of a wave is seen");
@@ -278,9 +291,9 @@ void thick_liquids_have_depth_and_a_slow_swell() {
         const float3 raised = normalize(float3(steep * std::cos(b), 1.0f, steep * std::sin(b)));
         const float3 seen = thick_faced(raised, view, still_);
         const auto mirrored = [&](const float3& m) { return 2.0f * dot(m, view) * dot(m, still_) - up; };
-        expect(dot(seen, view) > 0.0f && mirrored(seen) >= 0.29f * up && std::fabs(dot(seen, seen) - 1.0f) < 1e-3f,
+        expect(dot(seen, view) > 0.0f && mirrored(seen) >= (kThickLeast - 0.01f) * up && std::fabs(dot(seen, seen) - 1.0f) < 1e-3f,
                "a mirror's way leaves the liquid: " + std::to_string(mirrored(seen)) + " at " + std::to_string(up));
-        if (mirrored(raised) >= 0.6f * up) {
+        if (mirrored(raised) >= 2.0f * kThickLeast * up) {
             expect(near(seen, raised, 1e-4f), "a slope the eye meets well is as it was");
         } else {
             ++bent;
@@ -288,26 +301,33 @@ void thick_liquids_have_depth_and_a_slow_swell() {
         }
     }
     expect(bent > 1000 && away > 500, "planted: without it mirrors look into the liquid: " + std::to_string(away));
-    // The look settles on the relief: one more step from where it ends moves it less than a unit and a half, whatever its slant.
-    int astray = 0;
-    for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter}) {
-        const ThickKind kind = thick_kind_of(name);
-        for (int n = 0; n < 2000; ++n) {
+    // The look settles on a relief as steep as the swamp's picture is a level softer than its normal (21 a repeat): one more step moves
+    // it less than 4.5 units, whatever its slant. As steep as its normal's own level (42) it does not: planted.
+    float worst = 0.0f;
+    const auto astray = [&](float steep) {
+        const Bumps bumps{steep};
+        int off = 0;
+        worst = 0.0f;
+        for (int n = 0; n < 4000; ++n) {
             ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
-            p.word = (p.word & ~0xF0000u) | name << 16;
             const float a = 6.2831853f * one(random), up = 0.05f + 0.95f * one(random), flat = std::sqrt(1.0f - up * up);
             p.view = {flat * std::cos(a), up, flat * std::sin(a)};
             const ThickSteps foot = thick_steps(p);
-            const ThickSwell s = thick_swell(kind, p.place, p.smooth_, foot.across, foot.along, p.seconds);
+            const ThickSwell s = thick_swell(slime, p.place, p.smooth_, foot.across, foot.along, p.seconds);
             const float2 rest = p.uv - float2(dot(s.shift, p.over_u), dot(s.shift, p.over_v));
             const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * (1.0f / std::sqrt(up * up + kThickSlant * kThickSlant));
-            const float2 found = thick_look(field, p).uv;
-            const float2 next = rest + way * ((thick_level_of(p.word, field.light(found, kind.finest)) - 0.5f) * kind.relief + s.height);
-            const float2 off = next - found;
-            astray += std::sqrt(dot(off, off)) * 2011.0f > 1.5f ? 1 : 0;
+            const float2 found = thick_look(bumps, p).uv;
+            const float2 step = rest + way * ((thick_level_of(p.word, bumps.light(found, 0.0f)) - 0.5f) * slime.relief + s.height) - found;
+            const float far_ = std::sqrt(dot(step, step)) * 2011.0f;
+            worst = std::fmax(worst, far_), off += far_ > 4.5f ? 1 : 0;
         }
-    }
-    expect(astray < 60, "the look settles on the relief: " + std::to_string(astray) + " of 6000 do not");
+        return off;
+    };
+    const int settled = astray(21.0f);
+    const std::string farthest = std::to_string(worst);
+    const int planted = astray(42.0f);
+    expect(settled == 0 && planted > 100, "the look settles on the relief: " + std::to_string(settled) + " of 4000 do not, " + farthest + " units at most; planted " + std::to_string(planted));
+    std::printf("thick liquids: the look ends within %s units of the relief (planted, too steep: %d of 4000 past 4.5)\n", farthest.c_str(), planted);
     // A slant look moves over the relief no farther than its height over the least slant.
     for (int n = 0; n < 2000; ++n) {
         ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);

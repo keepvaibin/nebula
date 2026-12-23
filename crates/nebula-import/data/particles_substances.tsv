@@ -2873,15 +2873,15 @@ SuperSpinDriverShootSmoke01	smoke
 SuperSpinDriverShootSmoke02	smoke
 SurfRaySplash00	drops
 SurfRaySplash01	drops
-SurfRaySplash02	beam	own	600
-SurfRaySwimDashSplash00	beam	own	600
-SurfRaySwimDashSplash01	beam	own	600
-SurfRaySwimDashSplash02	beam	own	600
+SurfRaySplash02	drops
+SurfRaySwimDashSplash00	drops
+SurfRaySwimDashSplash01	drops
+SurfRaySwimDashSplash02	drops
 SurfRaySwimDashSplash03	drops
 SurfRaySwimSplash00	steam
-SurfRaySwimSplash01	beam	own	600
-SurfRaySwimSplash02	beam	own	600
-SurfRaySwimSplash03	beam	own	600
+SurfRaySwimSplash01	drops
+SurfRaySwimSplash02	drops
+SurfRaySwimSplash03	drops
 SurfRaySwimSplash04	drops
 SwimShellBubble00	drops
 SwimShellBubble01	steam
