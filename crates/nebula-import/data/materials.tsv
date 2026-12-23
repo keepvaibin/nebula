@@ -2289,7 +2289,7 @@ signature	only	substance	set	state	reason	seen on
 9ea7b748239e3078		luma	emission=40	verified		ticoshop/Body_v +8
 9eb2e78579a17c40		brick		verified		diskflowerplanet/StoneWall2Mat_v +3
 9ebb7afb616e16fb		eye		verified		homingkiller/lambert30_v
-9ebee28905581231		painted-metal		verified	its art is green and pale: a painted mine	spacemine/Body_Mat
+9ebee28905581231		painted-metal	under=0.08,0.12,0.06	verified	a painted mine, white-green: the game adds its light to the picture over again (RASC x a constant, doubled), so the picture alone read as a black speck against the sky	spacemine/Body_Mat
 9ec6f00f829f366f		plastic		verified		crossringopaqueplanetlow/Low_v
 9f014063ce9660a9		skin-smooth		verified		greencaterpillarbigbodylow/GreenCaterpillarBigBody1_v +1
 9f1fa02d2cf2a0f4		rock		verified		hipdroprock/HipDropRock_v +1
