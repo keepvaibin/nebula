@@ -114,8 +114,8 @@ struct FallPlace {
     bool jet;                // a fountain's column, not a fall
 };
 // A fall's sheet is thicker than kFallThinnest. Falling water on no fall of the stage's (kFallOffMost units off every one: they all
-// have their lip and foot, fluid.tsv) is a fountain's column: a clear tube of water that rises at kJetSpeed, whole, kJetAir of air.
-static const float kFallThinnest = 18.0f, kFallOffMost = 400.0f, kJetSpeed = 900.0f, kJetAir = 0.7f, kJetGrain = 9.0f;
+// have their lip and foot, fluid.tsv) is a fountain's column: a tube of water full of air that rises at kJetSpeed, whole, its rim torn foam.
+static const float kFallThinnest = 18.0f, kFallOffMost = 400.0f, kJetSpeed = 900.0f, kJetGrain = 9.0f;
 static const float kFallOffSpan = 4.0f;
 // How long ago the water `s` units below a lip left it at `v0`, seconds: it gathers speed as a body falls.
 float fall_time(float s, float v0) {
@@ -259,7 +259,8 @@ static const float kStreakLip = 0.57f, kStreakAir = 0.50f, kStreakFoot = 0.24f, 
 static const float kStreakHeart = 0.62f, kStreakEdge = 0.95f, kStreakBehind = 0.38f, kStreakSpread = 0.12f;
 static const float kFallSideWide = 40.0f;  // how far in from its sides a torn sheet frays, units
 static const float kStreakTall = 0.12f;  // of a fall's drop, at most, in place of half its width: a low fall's slow water lays blots, not streaks
-static const float kJetRimFrom = 0.4f, kJetRimTo = 0.8f;  // a jet's white edge, by its face's cosine to the eye
+static const float kJetRimFrom = 0.4f, kJetRimTo = 0.8f;  // a jet's foamed rim, by its face's cosine to the eye
+static const float kJetFrayFrom = 0.15f, kJetFrayTo = 0.6f;  // and where that rim frays, as a fall's sides do
 // sea_noise with its second axis closing on itself every `period` cells.
 float fall_strand_noise(float2 p, int period) {
     const float2 cell = floor(p);
@@ -334,17 +335,16 @@ FallWater fall_water_of(FallPlace f, float across, float pixel, float facing) {
     const float2 n = fall_streaks(x, f.launched, pixel / grain), behind = fall_streaks(1.3f * x + 41.7f, f.launched, pixel / grain);
     FallWater w;
     w.broken = saturate((s - tear) / max(f.breakup - tear, 1.0f));
-    w.air = f.jet ? kJetAir : 1.0f - exp(-s / max(f.aeration_length, 1.0f));
+    w.air = f.jet ? 1.0f : 1.0f - exp(-s / max(f.aeration_length, 1.0f));
     const float high = 2.0f * n.x * clamp(kFallImpactShare * f.drop, kFallImpactLeast, kFallImpactMost);
-    const float impact = f.jet ? 0.0f : smoothstep(f.drop - high, f.drop, s);
-    const float side = f.jet ? 0.0f : saturate(1.0f - (f.half_width - abs(f.at.x)) / min(kFallSideWide, 0.4f * max(f.half_width, 1.0f)));
+    const float impact = f.jet ? smoothstep(kJetRimTo, kJetRimFrom, facing) : smoothstep(f.drop - high, f.drop, s);
+    const float side = f.jet ? smoothstep(kJetFrayTo, kJetFrayFrom, facing) : saturate(1.0f - (f.half_width - abs(f.at.x)) / min(kFallSideWide, 0.4f * max(f.half_width, 1.0f)));
     const float edge = lerp(kStreakLip, kStreakAir, w.air) - kStreakFoot * impact + kStreakSide * side * side * w.air;
     const float soft = kStreakSoft + 0.25f * pixel / grain, over = n.x - edge;
     const float streak = smoothstep(-soft, soft, over);
     const float bright = smoothstep(0.35f, 0.75f, n.y) * (1.0f - 0.4f * smoothstep(0.05f, 0.2f, over));
     w.white = streak * max(lerp(kStreakHeart, kStreakEdge, bright), kStreakEdge * impact);
     w.white = max(w.white, kStreakBehind * smoothstep(-soft, 2.0f * soft, behind.x - edge) * (0.5f + behind.y));
-    w.white = max(w.white, f.jet ? kStreakEdge * smoothstep(kJetRimTo, kJetRimFrom, facing + 0.4f * (n.y - 0.5f)) : 0.0f);
     w.water = max(w.white, lerp(1.0f, kFallFilm * (1.0f - side), max(w.broken, side * w.air)));
     w.broken = max(w.broken, impact);
     w.way = max(f.thick * f.v0 / sqrt(f.v0 * f.v0 + 2.0f * kWaterGravity * s), kFallStrand);

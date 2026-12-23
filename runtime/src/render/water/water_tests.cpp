@@ -2090,7 +2090,7 @@ void test_shader_guard() {
         const std::string of = squash(function_body(waves, "FallWaterfall_water_of("));
         // White water is streaks that run down with the water, more the farther it has fallen, and foam where it strikes;
         // never a white laid over the whole sheet (an even curtain with straight sides, Honeyhive, 12-22).
-        check(of.find("w.air=f.jet?kJetAir:1.0f-exp(-s/max(f.aeration_length,1.0f));") != std::string::npos &&
+        check(of.find("w.air=f.jet?1.0f:1.0f-exp(-s/max(f.aeration_length,1.0f));") != std::string::npos &&
                   of.find("constfloatedge=lerp(kStreakLip,kStreakAir,w.air)-kStreakFoot*impact+kStreakSide*side*side*w.air;") != std::string::npos &&
                   of.find("w.white=streak*max(lerp(kStreakHeart,kStreakEdge,bright),kStreakEdge*impact);") != std::string::npos,
               "water: a fall's white is streaks, more the farther it has fallen, closing into foam at its foot");
