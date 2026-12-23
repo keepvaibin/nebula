@@ -1268,15 +1268,15 @@ signature	only	substance	set	state	reason	seen on
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
 5a4c1e43da3262b8		paint-matte		verified		teresamansionplanetb/Wall00_v +1
 5a5777cb62b8024c		not-drawn		verified		deathpromenade2dplanet/lambert4_v +9
-5a5777cb62b8024c	icecannonplanet/FaceMat	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icecannonplanet/FaceMat
-5a5777cb62b8024c	icemountainplanet/CIceFace01_v	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icemountainplanet/CIceFace01_v
-5a5777cb62b8024c	icemountainseesawslipa/DIceFace01_v	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icemountainseesawslipa/DIceFace01_v
-5a5777cb62b8024c	icemountainseesawslipb/DIceFace01_v	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icemountainseesawslipb/DIceFace01_v
-5a5777cb62b8024c	icemountainseesawslipc/DIceFace01_v	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icemountainseesawslipc/DIceFace01_v
-5a5777cb62b8024c	icemountainseesawslipd/DIceFace01_v	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icemountainseesawslipd/DIceFace01_v
-5a5777cb62b8024c	iceringfireplanet/Ice_03_v	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	iceringfireplanet/Ice_03_v
-5a5777cb62b8024c	iceringiceplanet/FaceMat	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	iceringiceplanet/FaceMat
-5a5777cb62b8024c	icesliproad/FaceMat	ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icesliproad/FaceMat
+5a5777cb62b8024c	icecannonplanet/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icecannonplanet/FaceMat
+5a5777cb62b8024c	icemountainplanet/CIceFace01_v	ice	thick=ice:0.13:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainplanet/CIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipa/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipa/DIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipb/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipb/DIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipc/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipc/DIceFace01_v
+5a5777cb62b8024c	icemountainseesawslipd/DIceFace01_v	ice	thick=ice:0.3:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icemountainseesawslipd/DIceFace01_v
+5a5777cb62b8024c	iceringfireplanet/Ice_03_v	ice	thick=ice:0.5:0.16:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	iceringfireplanet/Ice_03_v
+5a5777cb62b8024c	iceringiceplanet/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	iceringiceplanet/FaceMat
+5a5777cb62b8024c	icesliproad/FaceMat	ice	thick=ice:0.13:0.06:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icesliproad/FaceMat
 5a6b4664cba76ef2		eye		verified		unizoshoalbreak/Unizo_Eye_Mat +1
 5a701a7c82d93a02		ice		verified		assemblyblockpartsiceb/IceFaceMat_v +3
 5a7853d3e97cd31e		painted-metal		verified		cannonfortressrotatebreakstepc/aocylinder_v
@@ -1671,7 +1671,7 @@ signature	only	substance	set	state	reason	seen on
 7297b2e135ecef28		tile		verified		astrodomeentrancemachine/DoorDummyMat_v +1
 73199de69bf227b6		cotton		verified		luiginpc/Body1_v
 731cb4d9f0fe8521		rock		verified		honeyqueenplanet/rock01_v
-732dcb9487f8a2af		ice	thick=ice:0.16:0.74:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its milky light	icelavaislandicemovablestepa/Ice03_v
+732dcb9487f8a2af		ice	thick=ice:0.5:0.03:IceCrystal	verified	the clear skin of a slab of ice: the game bends its painted light by a picture of crystal facets, which here lean its real skin and hold its light	icelavaislandicemovablestepa/Ice03_v
 735775f5697edc87		chocolate		verified		holebeltconveyerpartsg/B_Cream07_v +1
 735b42b70735cf1a		wood		verified		twinfalllakeplanet/nennrin_v
 735e58d9199a3a77		grass	through=0,0,0	verified		diskflowerplanet/GrassMat_v +1

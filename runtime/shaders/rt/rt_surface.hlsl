@@ -376,7 +376,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                 paint.rough = rt_rough_with(own.rough, liquid.slope_lost);
             }
         }
-        // Ice (rt_ice.hlsli): drawn solid, its picture under its skin; looked through, its skin alone, and the milky light in it.
+        // Ice (rt_ice.hlsli): drawn solid, its picture under its skin; looked through, its skin alone, and the light in its facets.
         const bool skin = second && (w2.w & 255u) == kClassGlass && rt_is_ice_skin(at);
         float within = -1.0f;
         [branch] if (rt_is_ice(m) && !skin) {
@@ -463,7 +463,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             p.material.ga = waves_own;  // the crest's light and the white water (rt_clear.hlsl)
         }
         if (within >= 0.0f) {
-            p.material.a = within;  // the share of the look the light in ice's facets takes (rt_clear.hlsl)
+            p.material.a = within;  // whether ice has facets, and what they turn back (rt_clear.hlsl)
         }
 #endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the

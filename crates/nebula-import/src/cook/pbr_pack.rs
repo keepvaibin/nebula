@@ -1297,6 +1297,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
                 bail!("{model}/{}: thick= names {name:?}, and the model has no such picture or the surface gives light", m.name);
             };
             (s.texture[3], maps[3]) = (texture_slot(0, 0, [1, 1]), Some([long(picture, 32), long(picture, 40)]));
+            if let Some(own) = s.thick.filter(|t| t.is_ice()).and_then(|t| ice_register(m, t.kind)) {
+                s.art = ArtColour { gain: own, ..ArtColour::MAP };
+            }
         }
         // The heat about a rock's foot (place_light.rs): its light in place of an even glow over the whole of it. A thick liquid's light is
         // its own picture's.
@@ -1313,6 +1316,26 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+}
+
+/// The colour the game's own registers give a surface of ice, as its last stage combines them, encoded: a clear skin adds its
+/// facets' picture times the material's colour, by the stage's scale (half of it here: ART's ceiling; rt_ice.hlsli takes it
+/// twice); frosted ice shows its constant less a half where its painted sky is black, and goes to white with it.
+fn ice_register(m: &model_ir::MaterialIr, kind: materials_table::ThickKind) -> Option<[f32; 3]> {
+    const KONST: u8 = 14;
+    const ZERO: u8 = 15;
+    const LESS_HALF: u8 = 2;
+    let last = m.stages.last()?;
+    let scale = [1.0, 2.0, 4.0, 0.5][usize::from(last.color_scale & 3)];
+    let of = |c: [u8; 4]| [0, 1, 2].map(|k| f32::from(c[k]) / 255.0);
+    match kind {
+        materials_table::ThickKind::Ice if last.color_in[3] == ZERO => Some(of(m.material_color[0]).map(|v| (v * scale * 0.5).min(1.0))),
+        materials_table::ThickKind::IceWhite if last.color_in[3] == KONST && last.color_bias == LESS_HALF => {
+            let konst = m.constants.get(usize::from(last.color_constant.checked_sub(12)?))?;
+            Some(of(*konst).map(|v| ((v - 0.5) * scale).clamp(0.0, 1.0)))
+        }
+        _ => None,
+    }
 }
 
 /// `m` with the picture `mask` not bound: the art reads it white (materials.tsv open=), as the game shows the surface
@@ -2045,6 +2068,22 @@ pub(super) mod tests {
         let mut told = told.into_inner().unwrap();
         told.sort();
         println!("{} records\n{}", told.len(), told.join("\n"));
+    }
+
+    /// Freezeflame's lake (55 77 92, four times), its islands (40 38 122, twice) and its slide (202 253 254 less a half): each
+    /// ice its own colour, never one blue for all.
+    #[test]
+    fn ice_takes_its_colour_from_its_own_registers() {
+        use materials_table::ThickKind;
+        let of = |colour: [u8; 4], konst: [u8; 4], d: u8, bias: u8, scale: u8, kind| {
+            let stage = model_ir::StageIr { color_in: [15, 8, 10, d], color_bias: bias, color_scale: scale, color_constant: 15, ..Default::default() };
+            let m = model_ir::MaterialIr { material_color: [colour; 2], constants: [[255; 4], [255; 4], [255; 4], konst], stages: vec![stage], ..Default::default() };
+            ice_register(&m, kind).map(|c| c.map(|v| (v * 255.0).round()))
+        };
+        assert_eq!(of([55, 77, 92, 255], [255; 4], 15, 0, 2, ThickKind::Ice), Some([110.0, 154.0, 184.0]));
+        assert_eq!(of([40, 38, 122, 255], [255; 4], 15, 0, 1, ThickKind::Ice), Some([40.0, 38.0, 122.0]));
+        assert_eq!(of([204; 4], [202, 253, 254, 255], 14, 2, 0, ThickKind::IceWhite), Some([75.0, 126.0, 127.0]));
+        assert_eq!(of([0, 40, 65, 255], [136; 4], 14, 2, 1, ThickKind::Ice), None, "a far wall keeps its own");
     }
 
     /// A liquid whose lines lie on another layer gets them as a picture of its own: the game reads no picture its draw

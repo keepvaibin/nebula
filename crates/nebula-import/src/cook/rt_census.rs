@@ -188,26 +188,19 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
 /// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
 /// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
-pub const ICE_BODIES: [(&str, &str); 27] = [
-    ("iceringiceplanet", "BackFaceMat"),
-    ("icesliproad", "BackFaceMat"),
-    ("icecannonplanet", "BackFaceMat"),
+pub const ICE_BODIES: [(&str, &str); 20] = [
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
-    ("iceringfireplanet", "Ice_01_v"),
     ("iceball", "UraMat_v"),
     ("icecube", "lambert2"),
     ("icesliproad", "IceFlame_v"),
     ("icecannonplanet", "IceFlame_v"),
-    ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
     ("icemountainplanet", "marb01L_v"),
     ("icemountainplanet", "marb02L_v"),
-    ("icemountainseesawslip?", "BIceBack01_v"),
     ("icemountainseesawslip?", "Amarb01L_v"),
     ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
-    ("icelavaislandicemovablestepa", "Ice01_v"),
     ("icewaterupdownplanet", "Hyouga03_v"),
     ("icestep", "IceStep01_Mat"),
     ("icestepnoslip", "IceStepNoSlip_Mat"),
@@ -217,8 +210,20 @@ pub const ICE_BODIES: [(&str, &str); 27] = [
     ("miniicevolcanogalaxy", "Ice1_v"),
     ("driftwood", "wood011_v"),
 ];
-/// The clear face of a slab whose far wall is one of ICE_BODIES (the game winds that wall to face in, and adds this face over
-/// it as painted light): ice looked through, with the cracks, the frozen flames and the far wall in it where they stand. `body`:
+/// The far walls of the slabs of ICE_SKINS: solid to the game alone, which bends and tints a copy of the frame on them. Hidden while
+/// tracing: the look through the clear skin is bent by its facets and goes on to what really stands behind. Drawn, they were a
+/// painted blue between the eye and the sky under Freezeflame's lake (the owner, 12-22).
+pub const ICE_FAR_WALLS: [(&str, &str); 7] = [
+    ("iceringiceplanet", "BackFaceMat"),
+    ("icesliproad", "BackFaceMat"),
+    ("icecannonplanet", "BackFaceMat"),
+    ("iceringfireplanet", "Ice_01_v"),
+    ("icemountainplanet", "AIceBack01_v"),
+    ("icemountainseesawslip?", "BIceBack01_v"),
+    ("icelavaislandicemovablestepa", "Ice01_v"),
+];
+/// The clear face of a slab, whose far wall is one of ICE_FAR_WALLS or ICE_BODIES (the game winds that wall to face in, and adds
+/// this face over it as painted light): ice looked through, with the cracks and the frozen flames in it where they stand. `body`:
 /// under a being's (rt_ice.hlsli kIcePainted), so it is the slab's and has no paint of its own.
 pub const ICE_SKIN: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: None, body: Some(0.3) };
 pub const ICE_SKINS: [(&str, &str); 10] = [
@@ -234,8 +239,9 @@ pub const ICE_SKINS: [(&str, &str); 10] = [
     ("icecube", "lambert2(2)"),
 ];
 /// The skins and the far walls whose light the game bends by its picture of crystal facets: materials.tsv gives each that picture
-/// (thick=ice:HOLLOW:RIDGE:IceCrystal), for the lean of its facets and the milky light in them. Bare, Freezeflame's lake was one
-/// flat navy under a sheet of window glass (to 12-22).
+/// (thick=ice:BEND:EVEN:IceCrystal), for the lean of its facets and the light in them (rt_ice.hlsli ice_light_of): BEND, how far
+/// a facet's level moves the read, in fours of the picture; EVEN, the light its far wall adds everywhere. Bare, Freezeflame's
+/// lake was one flat navy under a sheet of window glass (to 12-22).
 pub const ICE_FACETS: &str = "IceCrystal";
 pub const ICE_FACETED: [(&str, &str); 14] = [
     ("iceringiceplanet", "FaceMat"),
