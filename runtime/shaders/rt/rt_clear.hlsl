@@ -347,7 +347,7 @@ void clear_pixel(uint3 id, bool lone) {
     // One the sea's own level still lies over meets the next wave and comes up off it: turned back over the still surface. Left
     // to go on (a ray does not meet the water it leaves), the far sides of the waves mirrored the bed.
     const uint ring = water ? rt_item_ring(at) : 0u;
-    const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : shape_eye;
+    const float3 still = ring != 0u ? ring_still(ring, s.at) : shape_eye;
     float c_still = c;
     if (water) {
         c_still = abs(dot(still, look));

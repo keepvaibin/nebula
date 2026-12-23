@@ -246,7 +246,7 @@ float3 ring_toward(float3 n, float3 view) {
 }
 float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out float variance, out float2 own) {
     const float3 eye_way = normalize(place);
-    const float3 still = rt_ring_normal(ring, place);
+    const float3 still = ring_still(ring, place);
     const float3 at_world = rt_wave_world(place), n_world = rt_world_dir(still);
     const float across = -place.z * abs(g_ray.x);
     const float stretch = 1.0f / max(abs(dot(still, eye_way)), 1.0f / kWaterStretch);
