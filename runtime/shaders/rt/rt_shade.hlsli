@@ -652,6 +652,10 @@ bool rt_is_thick(RtMaterial m) {
 bool rt_is_lava(RtMaterial m) {
     return rt_is_thick(m) && thick_is_lava(m.height);
 }
+// The game lays most of its lavas' picture on them twice (rt_thick.hlsli kThickTwice): one that repeats both ways can be.
+bool rt_lava_twice(RtMaterial m) {
+    return thick_kind(m.height) == kThickLava && all(pbr_texture_wraps(rt_thick_map(m)) == 1u);
+}
 // How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
 // (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
 // The normal comes back in the eye's space.
@@ -666,7 +670,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     rt_moved(at, face.uv, xy);
     rt_moved(at, face.uv, z);
     ThickPlace p;
-    p.word = m.height;
+    p.word = m.height | (whole && rt_lava_twice(m) ? kThickTwice : 0u);
     p.uv = uv;
     p.steps = steps;
     p.over_u = float3(xy.x, xy.z, z.x);
@@ -686,7 +690,11 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     return l;
 }
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
-void rt_paint_lava(RtMaterial m, ThickLook l, inout RtPaint p) {
+void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
+    if (rt_lava_twice(m)) {
+        const float4 second = rt_map(m.maps.w, thick_second(l.uv), thick_second_steps(steps), 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps);
+        p.emission = 0.5f * (p.emission + m.s.emission * pbr_srgb_decode(second.rgb));
+    }
     const LavaLook s = lava_look(l, m.s.emission, p.emission);
     p.colour = s.colour;
     p.emission = s.emission;
@@ -827,7 +835,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
             if (rt_is_lava(m)) {
-                rt_paint_lava(m, thick, p);
+                rt_paint_lava(m, thick, steps, kRtHitTaps, p);
                 h.glow_body = true;  // its crust takes light, its melt gives it
             } else {
                 const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
