@@ -2638,11 +2638,11 @@ bool two_steps_soften_as_the_square() {
 bool the_hot_passes_ask_for_less() {
     const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
-    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;") && holds(lights, "j < asked; ++j") &&
-                         holds(lights, "if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
-                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where High's own is long (one alone showed its grain, 12-19), "
+    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "j < 2u; ++j") &&
+                         holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
+                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    ok &= expect(holds(lights, "min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
+    ok &= expect(holds(lights, "min(lights, level >= 2u ? 8u : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
@@ -2671,16 +2671,16 @@ bool the_hot_passes_ask_for_less() {
                  "one lamp stands for all in water alone");
     // One neighbour below Ultra and two there, and the pixel's own sample asked again every fourth frame below it. Planted: no neighbour; never asked.
     const auto asks = [](const std::string& text) {
-        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame);") &&
+        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
     const auto stands = [](const std::string& text) {
         return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
     };
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
-    ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, slice_frame)", "own")) &&
+    ok &= expect(asks(indirect) && !asks(changed(indirect, "7u ? 0u : 1u;", "7u ? 0u : 0u;")) && !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
-                 "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
+                 "the bounce's one neighbour and the faint glints stay");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
     // Planted: from the pixel's own; from any surface.
     const auto shuffles = [](const std::string& text, const std::string& own) {

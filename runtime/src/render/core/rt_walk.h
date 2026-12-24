@@ -148,7 +148,7 @@ enum class RtCache : std::uint8_t { None, Write, Read };
 // How a pass's groups cover its picture: 8 x 8 pixels a group; 16 x 16 pixels a group ((size + 15) / 16 groups a
 // side: the sun's penumbra tiles, rays and filters); the noise image's 128 x 128
 // texels. Cells: 64 of the radiance cache's slots a group (rt::kSharcCells);
-// Sparse: 8 x 8 of one pixel in kRtSharcStride by kRtSharcStride (the cache's update rays).
+// Sparse: 8 x 8 of one pixel in a square of rt_sharc_stride a side (the cache's update rays).
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
 // ClearTiles: the tiles that hold any of the clear layer (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
 enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles };
@@ -159,13 +159,11 @@ inline constexpr std::uint32_t kRtTileKinds = static_cast<std::uint32_t>(RtClear
 inline constexpr std::uint32_t kRtTileBlocks = 16384u;  // the blocks of 64 x 64 pixels a picture may have (rt_primary_vis.hlsl block_words)
 // The light volume's cells across, down and in depth (rt_volume.hlsl, rt_scatter.hlsl kCells).
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
-inline constexpr unsigned kRtSharcStride = 4u;
 inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
 // The cache's update rays a frame: one pixel in a stride by stride block, by the sky and bounce light's level
-// (rt_sharc_stride, after the parts word's helpers): Ultra one pixel in 16 (kRtSharcStride), High and Medium one in 36
-// (kRtSharcWideStride, the nearest square stride to one in 32), Low one in 64 (kRtSharcLowStride). The cache's cells are
-// world-sized (by their distance from the eye, rt_sharc.hlsli), so the paths a frame set how fast each fills: High's 4K
-// traces 1440p's 230,400 paths a frame as before (Beach Bowl at a stride of 4: 0.86 ms).
+// (rt_sharc_stride, after the parts word's helpers): Medium to Ultra one pixel in 36 (kRtSharcWideStride, the nearest
+// square stride to one in 32), Low one in 64 (kRtSharcLowStride). The cache's cells are world-sized (by their distance
+// from the eye, rt_sharc.hlsli), so the paths a frame set how fast each fills.
 inline constexpr unsigned kRtSharcWideStride = 6u;
 inline constexpr unsigned kRtSharcLowStride = 8u;
 
@@ -747,19 +745,19 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //           bounce (no traced bounce); no volume;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
 //           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
-//   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
+//   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits; for the
+//           built-in denoiser the lamps and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
 //           disc), the reflections (a second ray where the average over time is short of frames: kRtPartsTwoRays,
-//           rt_reflect.hlsl second_ray_wanted) and the air (two sun rays). The lamps, the sky and bounce light and the clear
-//           layer run High's forms: at native 4K their Ultra forms cost 8 to 13 ms for nothing the eye finds (the audit's S1,
-//           12-23). Custom still offers each of those three at ultra.
+//           rt_reflect.hlsl second_ray_wanted), the air (two sun rays), and of the lamps, the bounce and the clear layer:
+//           twice High's pixels, but where a half is still a whole 2560 x 1440 or more (kRtHalfIsPlenty).
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
 inline constexpr std::uint32_t kRtPartsAllUltra = 0x3Fu << kRtPartUltraShift;
-// The parts the Ultra preset takes at their ultra level: the sun (0), the reflections (3), the air (5), as render_config.h's table.
-inline constexpr std::uint32_t kRtPartsOfUltra = 0x29u << kRtPartUltraShift;
-inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsOfUltra;
+inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsAllUltra;
+// A picture of as many pixels or more is still a whole 2560 x 1440 at half of them: Ultra too halves there.
+inline constexpr std::uint64_t kRtHalfIsPlenty = 2u * 2560u * 1440u;
 inline constexpr unsigned kRtPartCount = 6u;
 // The four presets are the only qualities (v2: no fifth, path-traced one). A quality past Ultra is no preset: it traces
 // no part (none is chosen for it in silence, Ultra or another), and the walk's request says it was refused.
@@ -810,47 +808,45 @@ struct RtPartsRequest {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
 }
-// The radiance cache's update stride (kRtSharcStride above) by the sky and bounce light's level (part 2): ultra 4, High
-// (the Ultra preset's too) and Medium 6, Low (and off: the cache then serves the reflections and the clear layer alone) 8.
+// The radiance cache's update stride by the sky and bounce light's level (part 2): Medium to Ultra 6, Low (and off: the
+// cache then serves the reflections and the clear layer alone) 8.
 [[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
-    const unsigned level = rt_part_level(parts, 2u);
-    return level >= 4u ? kRtSharcStride : level >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
+    return rt_part_level(parts, 2u) >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
-// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below its ultra level, where its rays
+// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light at every level, where its rays
 // cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part) noexcept {
     const unsigned level = rt_part_level(parts, part);
-    return level >= 1u && level <= (part == 2u ? 3u : 2u);
+    return level >= 1u && (part == 2u || level <= 2u);
 }
-// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): where they are halved and the picture's half is still a
-// whole 2560 x 1440 or more. Native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): at Medium and High, and at Ultra where a
+// half is plenty: native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
 [[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
-    return !raw && rt_half_rays(parts, 2u) && pixels >= 2u * 2560u * 1440u;
+    const unsigned level = rt_part_level(parts, 2u);
+    return !raw && level >= 2u && (level <= 3u || pixels >= kRtHalfIsPlenty);
 }
-// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): at Low, and at every level
-// where a half is still a whole 2560 x 1440 or more, but for the pixels whose highlights are sharp. `raw` as above; Low's own is the pass's at any size.
+// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
+// where a half is plenty, but for the pixels whose highlights are sharp. `raw` as above; Low's own is the pass's at any size.
 [[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, 1u);
-    return level == 1u || (level > 1u && !raw && pixels >= 2u * 2560u * 1440u);
+    return level == 1u || (level > 1u && !raw && (level <= 3u || pixels >= kRtHalfIsPlenty));
 }
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at High and Ultra, whose smooth mirrors have a ray at
 // every pixel.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 3u; }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
-// at Low or Medium the light through water, glass and crystals (the transmit and clear passes) is traced at half the
+// below Ultra the light through water, glass and crystals (the transmit and clear passes) is traced at half the
 // pixels, on a grid half the picture's width, alternating frame by frame, and its filter over time (clear-time) fills
-// the rest. At High so is a picture whose half is still a whole 2560 x 1440 or more (4K: its half 4.1 million pixels a
-// frame, 1440p's whole 3.7): the same rays a frame as 1440p's at every pixel, the cost of the layer's light at 4K
-// halved (Beach Bowl: 6.7 ms). 0: every pixel (High at 1440p and up to twice it, the part at ultra, the path-traced reference, or a
+// the rest. At Ultra so is a picture whose half is plenty (4K: its half 4.1 million pixels a frame, 1440p's whole 3.7).
+// 0: every pixel (Ultra at 1440p and up to twice it, the path-traced reference, or a
 // frame whose before did not run that filter, so a first frame, or one after the filter failed, is whole); else 1 or 2,
 // the phase, by the frame's parity.
-inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
 [[nodiscard]] constexpr std::uint32_t rt_clear_checker_phase(std::uint32_t parts, std::uint64_t pixels, bool paths,
                                                              bool filtered_before, std::uint64_t frame_index) noexcept {
     const unsigned level = rt_part_level(parts, 4u);
-    const bool checkered = level == 1u || level == 2u || (level == 3u && pixels >= 2u * kRtClearWholePixels);
+    const bool checkered = level != 0u && (level <= 3u || pixels >= kRtHalfIsPlenty);
     return checkered && !paths && filtered_before ? 1u + static_cast<std::uint32_t>(frame_index & 1u) : 0u;
 }
 

@@ -1815,91 +1815,57 @@ bool the_transient_images_share_memory_by_their_lives() {
 // The eye held: a view the same as the frame before's, its move made as rt_glue.cpp makes it (the view times the inverse
 // of the view before, in floats), is held at every distance from the world's origin; a real move or turn, however
 // small against the scene, is not.
-// The clear layer's checkerboard (rt_clear_checker_phase): WATER, GLASS AND CRYSTALS at Low and Medium trace half the
-// pixels a frame, the phase alternating frame by frame; High and Ultra every pixel; never the path-traced reference, nor
-// a frame whose before did not run the filter that fills the other half.
-bool the_clear_layer_is_checkered_below_high() {
+// The clear layer's checkerboard (rt_clear_checker_phase): WATER, GLASS AND CRYSTALS below Ultra trace half the pixels a frame,
+// the phase alternating frame by frame, and Ultra where a half is plenty; never the path-traced reference, nor a frame whose
+// before did not run the filter that fills the other half.
+bool the_clear_layer_is_checkered_below_ultra() {
     bool ok = true;
     // The pictures' pixels: 1440p, 4K, an ultrawide 1440p and a 4K window short of its title bar.
     constexpr std::uint64_t kQ = 2560u * 1440u, kK = 3840u * 2160u, kWide = 3440u * 1440u, kTall = 3840u * 2130u;
-    const auto parts_at = [](std::uint32_t clear_level, bool ultra) {
-        const std::uint32_t others = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 10u;  // the other parts at High
-        return others | clear_level << 8u | (ultra ? 1u << (kRtPartUltraShift + 4u) : 0u);
-    };
-    for (std::uint32_t clear_level = 0u; clear_level <= 3u; ++clear_level) {
-        for (int ultra = 0; ultra < 2; ++ultra) {
-            const std::uint32_t parts = parts_at(clear_level, ultra != 0);
-            const bool below_high = clear_level == 1u || clear_level == 2u;
-            for (std::uint64_t frame = 10u; frame < 14u; ++frame) {
-                const std::uint32_t phase = rt_clear_checker_phase(parts, kQ, false, true, frame);
-                ok &= expect(below_high ? phase == 1u + (frame & 1u) : phase == 0u,
-                             "Low and Medium alternate the checkerboard's phase each frame; off, High and Ultra trace every pixel");
-                ok &= expect(rt_clear_checker_phase(parts, kQ, true, true, frame) == 0u,
-                             "the path-traced reference traces every pixel of the clear layer");
-                ok &= expect(rt_clear_checker_phase(parts, kQ, false, false, frame) == 0u,
-                             "a frame whose before did not run the clear layer's filter traces every pixel");
+    for (unsigned level = 0u; level <= 4u; ++level) {
+        const unsigned levels[kRtPartCount] = {3u, 3u, 3u, 3u, level, 3u};  // the clear layer's level alone decides
+        const std::uint32_t parts = rt_parts_of_levels(levels);
+        for (std::uint64_t frame = 10u; frame < 14u; ++frame) {
+            for (const std::uint64_t pixels : {kQ, kWide, kK, kTall}) {
+                const bool half = level != 0u && (level < 4u || pixels == kK || pixels == kTall);
+                ok &= expect(rt_clear_checker_phase(parts, pixels, false, true, frame) == (half ? 1u + (frame & 1u) : 0u),
+                             "Low to High alternate the checkerboard's phase each frame, Ultra at 4K alone; off traces every pixel");
+                ok &= expect(rt_clear_checker_phase(parts, pixels, true, true, frame) == 0u &&
+                                 rt_clear_checker_phase(parts, pixels, false, false, frame) == 0u,
+                             "the path-traced reference and a frame with no filter before trace every pixel of the clear layer");
             }
         }
     }
-    // Only the clear layer's level decides: the others at Low leave it whole at High.
-    ok &= expect(rt_clear_checker_phase(1u | 1u << 2u | 1u << 4u | 1u << 6u | 3u << 8u | 1u << 10u, kQ, false, true, 7u) == 0u,
-                 "the other parts' levels do not checker the clear layer");
-    ok &= expect(rt_clear_checker_phase(3u | 3u << 2u | 3u << 4u | 3u << 6u | 1u << 8u | 3u << 10u, kQ, false, true, 7u) == 2u,
-                 "the clear layer at Low with the others at High is checkered");
-    // High: whole up to twice 1440p's pixels (its half there is still 1440p's whole); checkered from there (4K).
-    const std::uint32_t high = 3u | 3u << 2u | 3u << 4u | 3u << 6u | 3u << 8u | 3u << 10u;
-    ok &= expect(rt_clear_checker_phase(high, kQ, false, true, 8u) == 0u && rt_clear_checker_phase(high, kWide, false, true, 8u) == 0u,
-                 "High at 1440p and at an ultrawide 1440p traces every pixel of the clear layer");
-    ok &= expect(rt_clear_checker_phase(high, kK, false, true, 8u) == 1u && rt_clear_checker_phase(high, kK, false, true, 9u) == 2u &&
-                     rt_clear_checker_phase(high, kTall, false, true, 9u) == 2u,
-                 "High at 4K (and a 4K window short of its title bar) alternates the checkerboard's phase");
-    ok &= expect(rt_clear_checker_phase(high, 2u * kRtClearWholePixels - 1u, false, true, 8u) == 0u &&
-                     rt_clear_checker_phase(high, 2u * kRtClearWholePixels, false, true, 8u) == 1u,
-                 "High's line is twice 1440p's pixels");
-    ok &= expect(rt_clear_checker_phase(high | 1u << (kRtPartUltraShift + 4u), kK, false, true, 8u) == 0u,
-                 "the clear layer at ultra traces every pixel at 4K");
-    ok &= expect(rt_clear_checker_phase(kRtPartsUltra, kK, false, true, 8u) == 1u && rt_clear_checker_phase(kRtPartsUltra, kQ, false, true, 8u) == 0u,
-                 "the Ultra preset checkers the clear layer as High does");
-    ok &= expect(rt_clear_checker_phase(high, kK, true, true, 8u) == 0u && rt_clear_checker_phase(high, kK, false, false, 8u) == 0u,
-                 "at 4K the path-traced reference and a frame with no filter before trace every pixel");
+    ok &= expect(rt_clear_checker_phase(kRtPartsUltra, kRtHalfIsPlenty - 1u, false, true, 8u) == 0u &&
+                     rt_clear_checker_phase(kRtPartsUltra, kRtHalfIsPlenty, false, true, 8u) == 1u,
+                 "Ultra's line is twice 1440p's pixels");
     return ok;
 }
 
-// The cache's update paths a frame (rt_sharc_stride) by the presets: Ultra, High and Medium one pixel in 36 (the bounce at its
-// own ultra one in 16),
-// Low one in 64; High's 4K 1440p's 230,400 paths as before. And the near rays' checkerboard below High.
-bool the_cache_traces_1440ps_paths_at_4k() {
+// What each preset's rays start from: the cache's update paths (rt_sharc_stride), the bounce, the lamps and the reflections, at
+// 1440p and native 4K. High is lighter than Ultra by its pixels, for the built-in denoiser.
+bool the_presets_trace_from_fewer_pixels() {
     bool ok = true;
-    const auto paths = [](std::uint64_t width, std::uint64_t height, std::uint32_t parts) {
-        const std::uint64_t stride = rt_sharc_stride(parts);
-        return ((width + stride - 1u) / stride) * ((height + stride - 1u) / stride);
-    };
+    constexpr std::uint64_t kQ = 2560u * 1440u, kK = 3840u * 2160u;
     ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 6u &&
-                     rt_sharc_stride(kRtPartsLow) == 8u,
-                 "Ultra, High and Medium 1 in 36, Low 1 in 64");
-    ok &= expect(rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 8u, "no traced bounce: the cache at Low's rate");
-    unsigned levels[kRtPartCount] = {3u, 3u, 4u, 3u, 3u, 3u};
-    ok &= expect(rt_sharc_stride(rt_parts_of_levels(levels)) == 4u, "the bounce's own Ultra sets Ultra's rate");
-    ok &= expect(paths(3840u, 2160u, kRtPartsHigh) == 230400u, "High's 4K traces 1440p's 230,400 cache paths a frame, as before");
-    ok &= expect(paths(3840u, 2160u, rt_parts_of_levels(levels)) == 960u * 540u && paths(3840u, 2160u, kRtPartsLow) == 480u * 270u,
-                 "the bounce at ultra: at 4K a path in 16 pixels, Low's in 64");
-    // The bounce light's rays: half the pixels a frame below its ultra level, the reflections' below High, each by its own level.
-    for (const unsigned part : {2u, 3u}) {
-        ok &= expect(rt_half_rays(kRtPartsLow, part) && rt_half_rays(kRtPartsMedium, part) && rt_half_rays(kRtPartsHigh, part) == (part == 2u) &&
-                         rt_half_rays(kRtPartsUltra, part) == (part == 2u) && !rt_half_rays(rt_parts_of_levels(levels), 2u) &&
-                         !rt_half_rays(rt_parts_without(kRtPartsLow, part), part),
-                     "half the pixels: the bounce light at Low to High and at the Ultra preset, the reflections at Low and Medium, neither at its "
-                     "own ultra or off");
+                     rt_sharc_stride(kRtPartsLow) == 8u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 8u,
+                 "the cache: Medium to Ultra 1 in 36, Low and no traced bounce 1 in 64");
+    for (const std::uint32_t parts : {kRtPartsLow, kRtPartsMedium, kRtPartsHigh, kRtPartsUltra}) {
+        const bool below_high = parts == kRtPartsLow || parts == kRtPartsMedium;
+        ok &= expect(rt_half_rays(parts, 2u) && rt_half_rays(parts, 3u) == below_high && rt_half_wide_lobes(parts) == !below_high &&
+                         !rt_half_rays(rt_parts_without(parts, 2u), 2u) && !rt_half_wide_lobes(rt_parts_without(parts, 3u)),
+                     "half the pixels: the bounce everywhere, the reflections below High, their wide lobes alone from High; none of a part that is off");
     }
-    ok &= expect(rt_half_lamps(kRtPartsUltra, 3840u * 2160u, false) && !rt_half_lamps(kRtPartsUltra, 2560u * 1440u, false) &&
-                     !rt_half_lamps(kRtPartsUltra, 3840u * 2160u, true) && rt_half_lamps(kRtPartsLow, 1280u * 720u, false),
-                 "the lamps light every other pixel at Low and at native 4K, never for another denoiser there");
-    ok &= expect(rt_quarter_bounce(kRtPartsUltra, 3840u * 2160u, false) && !rt_quarter_bounce(kRtPartsUltra, 2560u * 1440u, false) &&
-                     !rt_quarter_bounce(kRtPartsUltra, 3840u * 2160u, true) && !rt_quarter_bounce(rt_parts_of_levels(levels), 3840u * 2160u, false),
-                 "the bounce light at a pixel in four: native 4K, for the built-in denoiser, not at its own ultra");
-    ok &= expect(rt_half_wide_lobes(kRtPartsUltra) && rt_half_wide_lobes(kRtPartsHigh) && !rt_half_wide_lobes(kRtPartsMedium) &&
-                     !rt_half_wide_lobes(kRtPartsLow) && !rt_half_wide_lobes(rt_parts_without(kRtPartsHigh, 3u)),
-                 "the reflections' wide lobes at half the pixels: High and Ultra (below High all lobes are)");
+    for (const std::uint64_t pixels : {kQ, kK}) {
+        ok &= expect(rt_quarter_bounce(kRtPartsMedium, pixels, false) && rt_quarter_bounce(kRtPartsHigh, pixels, false) &&
+                         rt_quarter_bounce(kRtPartsUltra, pixels, false) == (pixels == kK) && !rt_quarter_bounce(kRtPartsLow, pixels, false),
+                     "the bounce at a pixel in four: Medium, High, and Ultra at native 4K");
+        ok &= expect(rt_half_lamps(kRtPartsLow, pixels, false) && rt_half_lamps(kRtPartsMedium, pixels, false) &&
+                         rt_half_lamps(kRtPartsHigh, pixels, false) && rt_half_lamps(kRtPartsUltra, pixels, false) == (pixels == kK),
+                     "the lamps at every other pixel: Low to High, and Ultra at native 4K");
+        ok &= expect(!rt_quarter_bounce(kRtPartsHigh, pixels, true) && !rt_half_lamps(kRtPartsHigh, pixels, true) && rt_half_lamps(kRtPartsLow, pixels, true),
+                     "another denoiser takes the signals as they are");
+    }
     return ok;
 }
 
@@ -4183,9 +4149,9 @@ bool the_quality_presets_set_each_part() {
         all_high &= level(high, part) == 3u && level(ultra, part) == 3u;
     }
     ok &= expect(all_medium && all_high, "Medium every part at medium; High and Ultra every part at high");
-    ok &= expect(rt_part_level(ultra, 0u) == 4u && rt_part_level(ultra, 1u) == 3u && rt_part_level(ultra, 2u) == 3u && rt_part_level(ultra, 3u) == 4u &&
-                     rt_part_level(ultra, 4u) == 3u && rt_part_level(ultra, 5u) == 4u,
-                 "Ultra: the sun, the reflections and the air at ultra; the lights, the bounce and the clear layer at high");
+    for (unsigned part = 0u; part < kRtPartCount; ++part) {
+        ok &= expect(rt_part_level(ultra, part) == 4u && rt_part_level(high, part) == 3u, "Ultra every part at ultra, High none");
+    }
     ok &= expect((ultra & kRtPartsTwoRays) != 0u && (high & kRtPartsTwoRays) == 0u, "Ultra alone traces two reflection rays");
     ok &= expect(rt_parts_of_quality(4u) == 0u && rt_parts_of_quality(9u) == 0u && RtFrameInput{}.parts == high,
                  "past Ultra is no preset: no part traced (never Ultra in silence); a frame's own is High");
@@ -4204,8 +4170,8 @@ bool the_quality_presets_set_each_part() {
             ok &= expect(others, "a part taken off is off, the rest as they were");
         }
     }
-    ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsOfUltra && (high & kRtPartsAllUltra) == 0u,
-                 "Ultra sets the Ultra bits of the sun, the reflections and the air");
+    ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsAllUltra && (high & kRtPartsAllUltra) == 0u,
+                 "Ultra sets every part's Ultra bit");
     {
         const unsigned custom[6] = {0u, 4u, 1u, 9u, 2u, 3u};
         const std::uint32_t parts = rt_parts_of_levels(custom);
@@ -5169,8 +5135,8 @@ int main(int argc, char** argv) {
     ok &= expect(!the_sky_is_counted_about_one_axis(true), "counted about his up as it stands: refused");
     ok &= the_skys_axis_is_the_stages_start();
     ok &= the_histories_hold_their_seconds_at_any_rate();
-    ok &= the_clear_layer_is_checkered_below_high();
-    ok &= the_cache_traces_1440ps_paths_at_4k();
+    ok &= the_clear_layer_is_checkered_below_ultra();
+    ok &= the_presets_trace_from_fewer_pixels();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= a_surface_blended_for_its_fade_alone_is_a_solid();

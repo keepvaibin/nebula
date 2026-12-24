@@ -17,8 +17,7 @@
 //     the same surface (M up to 20) and one neighbour's within 24 pixels, each sharing with this frame's ray by
 //     what the two could have drawn and can see (rt_indirect_reuse.hlsli: a ray from here to theirs, one from there to
 //     ours); its own kept sample asked for again by every fourth of its rays, by squares of 8 x 8;
-//   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time);
-//     Ultra two neighbours, its own sample asked for in every frame, M up to 30.
+//   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time).
 // A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
 // Writes I raw (rgb the light, a the kept sample's way from the surface, kNoOccluder where nothing stands there), and the reservoirs: the
 // sample's place (float bits, eye space of this frame) with its normal and M in Rgba32ui, its radiance and W in Rgba16f.
@@ -45,7 +44,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u2);
 
 static const uint kModeSky = 0u, kModeMedium = 1u, kModeHigh = 2u;
 static const float kSkyReach = 800.0f;
-static const float kMostM = 20.0f, kMostQuarterM = 14.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most, at 60 pictures a second
+static const float kMostM = 20.0f, kMostQuarterM = 14.0f;  // what the frame before's reservoir counts as at most, at 60 pictures a second
 static const float kReuseRadius = 24.0f;    // pixels
 static const float kMostWeight = 60000.0f;  // W in a half float
 
@@ -59,7 +58,7 @@ uint gi_pack(float3 n, float m) {
 }
 
 float gi_most() {
-    return rt_lasts(g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : (g_pass.z & 32u) != 0u ? kMostQuarterM : kMostM, rt_history_scale());
+    return rt_lasts((g_pass.z & 32u) != 0u ? kMostQuarterM : kMostM, rt_history_scale());
 }
 
 GiReservoir gi_load(int2 at, float3x4 now_from_before) {
@@ -264,13 +263,12 @@ void indirect_at(int2 pixel, int2 size) {
         }
     }
 
-    // The frame before's: its reservoir of the same surface, then neighbours' around it, one below Ultra and two there (none in the developer's
+    // The frame before's: its reservoir of the same surface, then a neighbour's near it (none in the developer's
     // view 7: the new sample and the frame before's alone).
     GiSum sums = gi_none();
     if ((g_pass.z & 1u) != 0u) {
         const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
-        const bool ultra = mode == kModeHigh && rt_part_ultra(kPartIndirect);
-        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;
+        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;
         const float2 stood = float2(pixel) + 0.5f + motion.xy;
         const bool stands = motion.z > 0.0f && all(stood >= 0.0f) && all(stood < float2(size));
         const float2 centre = stands ? stood : float2(id) + 0.5f;
@@ -310,7 +308,7 @@ void indirect_at(int2 pixel, int2 size) {
             }
             o.r = gi_load(at, now_from_before);
             o.own = own;
-            o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame);  // at Ultra a ray asks every frame
+            o.sure = own && gi_sure(id.x, id.y, slice_frame);
             if (o.r.m > 0.0f) {
                 gi_add(sums, fresh, o, x, n, seed);
             }

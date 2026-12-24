@@ -139,9 +139,9 @@ bool lamp_reaches(float3 leaves, float4 place, uint slot, uint point_) {
 // ---- The group's lamps. A tile lists every lamp whose reach covers it in the picture, at any depth: hundreds in the Observatory, of which a few
 // reach the wall behind. The lamps near the eye's way were its four strongest and laid nothing there, and the one that lit the wall was tried
 // by chance. So the group's 64 threads hold each of them once against the ball about what its pixels show.
-static const uint kMostTries = 16u;
+static const uint kMostTries = 8u;
 uint lamp_tries(uint lights, uint level) {
-    return min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u);
+    return min(lights, level >= 2u ? 8u : 4u);
 }
 groupshared uint s_reach[16];  // a bit for each of the tile's lamps (kRtMostEmitters at most)
 groupshared uint s_nearest, s_farthest;  // the eye's distances of what the group shows, a float's bits
@@ -500,17 +500,16 @@ void lights_at(uint3 id, out float4 held) {
             const float3 before = rt_eye_ray(g_ray_before, was) * away_before;
             const float3 facing_before = float3(dot(g_before[0].xyz, s.smooth_), dot(g_before[1].xyz, s.smooth_), dot(g_before[2].xyz, s.smooth_));
             const float3 move = float3(g_before[0].w, g_before[1].w, g_before[2].w);
-            // The frame before's own reservoir and one beside it (two beside it at Ultra). Low too: with its own alone its few
+            // The frame before's own reservoir and one beside it. Low too: with its own alone its few
             // candidates (four a frame, half the pixels) reached a street of lamps one by one, and every stone flickered.
-            const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;
-            for (uint j = 0u; j < asked; ++j) {
-                // High's own memory is enough once it is long; the one beside it is for what has just come into sight. (Ultra asks both always.)
-                if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {
+            for (uint j = 0u; j < 2u; ++j) {
+                // Its own memory is enough once it is long; the one beside it is for what has just come into sight.
+                if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {
                     break;
                 }
                 float2 from_at = was;
                 if (j != 0u) {
-                    const float2 near_ = rt_sample(id.xy, s_lamps_frame, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
+                    const float2 near_ = rt_sample(id.xy, s_lamps_frame, kSampleLightNear);
                     const float turn = near_.x * 6.2831853f;
                     from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
                 }

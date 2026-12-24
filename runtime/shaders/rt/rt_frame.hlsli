@@ -266,10 +266,8 @@ float rt_short_of_light(float3 from, float3 dir, float far_, float4 place) {
     const float enter = h > 0.0f ? -b - sqrt(h) : far_ - max(place.w, 10.0f);
     return min(enter, far_ - 10.0f);
 }
-// The part at Ultra (high with its Ultra bit, core::kRtPartUltraShift): its finest steps. The sun two rays to its disc
-// (rt_sun.hlsl), the lights 16 candidates (rt_lights.hlsl), the bounce five neighbours (rt_indirect.hlsl), a clear
-// body four segments inside (rt_transmit.hlsl), the air two rays to the sun (rt_volume.hlsl); the reflections two
-// rays a pixel (core::kRtPartsTwoRays).
+// The part at Ultra (high with its Ultra bit, core::kRtPartUltraShift): the sun two rays to its disc (rt_sun.hlsl), the
+// air two rays to the sun (rt_volume.hlsl). How many pixels a part's rays start from is the walk's (core::rt_half_rays).
 bool rt_part_ultra(uint part) {
     return (g_more.w >> (16u + part) & 1u) != 0u;
 }

@@ -412,9 +412,9 @@ bool presets_and_custom() {
     };
     const auto check = [&passed](bool condition, const std::string& what) { passed &= expect(condition, what.c_str()); };
     // The one table.
-    check(kRtPresetTableVersion == 2u && kRtPresetLevels[0] == RtLevels{2, 1, 1, 1, 1, 0} && kRtPresetLevels[1] == RtLevels{2, 2, 2, 2, 2, 2} &&
-              kRtPresetLevels[2] == RtLevels{3, 3, 3, 3, 3, 3} && kRtPresetLevels[3] == RtLevels{4, 3, 3, 4, 3, 4},
-          "the preset table is version 2: Low 2,1,1,1,1,0, Medium all 2, High all 3, Ultra 4,3,3,4,3,4");
+    check(kRtPresetTableVersion == 3u && kRtPresetLevels[0] == RtLevels{2, 1, 1, 1, 1, 0} && kRtPresetLevels[1] == RtLevels{2, 2, 2, 2, 2, 2} &&
+              kRtPresetLevels[2] == RtLevels{3, 3, 3, 3, 3, 3} && kRtPresetLevels[3] == RtLevels{4, 4, 4, 4, 4, 4},
+          "the preset table is version 3: Low 2,1,1,1,1,0, Medium all 2, High all 3, Ultra all 4");
     check(rt_preset_levels(static_cast<RtPreset>(4)) == kRtPresetLevels[2] && rt_preset_levels(static_cast<RtPreset>(200)) == kRtPresetLevels[2],
           "a preset with no row of its own sets High's levels");
     // Each named one by name and id, written by name, the old key beside it the same.
