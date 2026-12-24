@@ -67,6 +67,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 // and the bounce's in one (DiffuseOut; LightSeen where another denoiser follows).
 Texture2D<float4> g_screen_guide : register(t15);
 Texture2D<float4> g_screen_light : register(t16);
+Texture2D<float4> g_screen_lately : register(t18);  // the denoiser's short memory of that light (DiffuseFast; g_pass.z bit 1)
 Texture2D<float2> g_shape : register(t12);  // the second layer's smooth normal whole (rt_surface.hlsl g_shape)
 #endif
 #if RT_TRANSMIT_REFERENCE
@@ -671,15 +672,17 @@ float3 fall_river(float3 at, float3 look, FallPlace f, float3 seen, float3 froth
 // What a thing met through the layer takes of the light around it: the screen's where the screen shows it (`screen`, and it was made
 // this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
 // sky's mean. `lit`: the lamps' light on it is in that.
+// The screen's light is held to the denoiser's short memory of it, or a lamp put out goes on shining through the water for half a second.
 float3 transmit_light(RtHit h, bool screen, out bool lit) {
-    float3 o;
     lit = false;
     if (rt_gem_solid(g_at.x + h.item * kItemBytes)) {
         return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
     }
-    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, o)) {
+    int3 p;
+    float4 seen;
+    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, p, seen)) {
         lit = true;
-        return o;
+        return (g_pass.z & 2u) != 0u ? rt_light_lately(seen.rgb, g_screen_lately.Load(p)) : seen.rgb;
     }
     return rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
 }

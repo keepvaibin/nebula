@@ -2839,6 +2839,10 @@ bool the_hot_passes_ask_for_less() {
                      !lately(changed(mirror, "(g_pass.z & 16u) != 0u && roughness <= kFineRough ? ", "false ? ")) &&
                      holds(shade, "return clamp(shown, lately.rgb - room, lately.rgb + room);"),
                  "rt_reflect.hlsl: a hit's light is not the light of half a second ago");
+    // The same of what stands behind water and glass, by this frame's two. Planted: the shown light as it is.
+    const auto through = [](const std::string& text) { return holds(text, "return (g_pass.z & 2u) != 0u ? rt_light_lately(seen.rgb, g_screen_lately.Load(p)) : seen.rgb;"); };
+    ok &= expect(through(transmit) && !through(changed(transmit, "(g_pass.z & 2u) != 0u ? rt_light_lately(seen.rgb, g_screen_lately.Load(p)) : seen.rgb", "seen.rgb")),
+                 "rt_transmit.hlsl: nor is the light of what is seen through the clear layer");
     // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
     // grey haze. Planted: all of it taken for the bounce.
     const auto apart = [](const std::string& text) { return holds(text, "o = min(o, known);\n                lamps = known - o;") && holds(text, "metal_hit && shown, lamps, seed);"); };

@@ -1802,16 +1802,16 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
 
 // The light a picture of this frame (`light`: DiffuseOut, or LightSeen where another denoiser takes the signals raw; `guide` its surface guide) holds
 // where the hit is on the screen and the screen shows that very thing and side: the lamps' and the bounce's in one (rt_transmit.hlsl). False: it
-// does not, or the picture has none there (a under 0), and the caller asks the light cache. A picture of the frame before is rt_screen_cache_before's.
-bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> light, RtHit h, out float3 lit) {
-    lit = float3(0.0f, 0.0f, 0.0f);
-    int3 p;
+// does not, or the picture has none there (a under 0), and the caller asks the light cache. `p` the pixel, for the caller that holds another picture
+// of it to this one (rt_light_lately). A picture of the frame before is rt_screen_cache_before's.
+bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> light, RtHit h, out int3 p, out float4 lit) {
+    lit = float4(0.0f, 0.0f, 0.0f, -1.0f);
     if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
         return false;
     }
-    const float4 seen = light.Load(p);
-    lit = max(seen.rgb, 0.0f);
-    return seen.a >= 0.0f;
+    lit = light.Load(p);
+    lit.rgb = max(lit.rgb, 0.0f);
+    return lit.a >= 0.0f;
 }
 
 // A surface's light as the denoiser shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`lately`: rgb, a how far

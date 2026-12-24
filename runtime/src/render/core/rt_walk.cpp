@@ -2801,8 +2801,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::Transmit) {
                 pc.pass[1] = checker;  // g_pass.y: the checkerboard's phase (rt_checker.hlsli)
                 // g_pass.z bit 0 the light on the opaque layer is there to read (t16): a hit through glass that the screen shows takes
-                // it (rt_transmit.hlsl transmit_light).
-                pc.pass[2] = takes(7u) ? 1u : 0u;
+                // it (rt_transmit.hlsl transmit_light); bit 1 the denoiser's short memory of it too (t18).
+                pc.pass[2] = (takes(7u) ? 1u : 0u) | (takes(9u) ? 2u : 0u);
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};

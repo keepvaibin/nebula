@@ -315,10 +315,11 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::ClearTiles, 1u, 0u, false, false, false, true},
     {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::ClearTiles, 2u, 1u, false, false, false, true},
     // T's last hit through glass takes the light on the opaque layer where the screen shows it (t15 the guide, t16 DiffuseOut where it was
-    // made this frame: rt_optional_read; LightSeen in the raw node), as a mirror's hit does. t17 the opaque layer's item
+    // made this frame: rt_optional_read; LightSeen in the raw node), as a mirror's hit does, held to the denoiser's short memory (t18). t17 the opaque layer's item
     // map: whether what stands behind the water moves.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap,
+      RtRes::DiffuseFast},
      {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     {RtShader::Transmit, "transmit-raw",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::LightSeen, RtRes::ItemMap},
@@ -448,7 +449,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
            ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::LightSeen) && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
-           (node.shader == RtShader::Transmit && (denoised || res == RtRes::LightSeen)) ||
+           (node.shader == RtShader::Transmit && (denoised || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||

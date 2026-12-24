@@ -332,7 +332,7 @@ bool the_indirect_light_plans_its_passes() {
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
-                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (picture || res == RtRes::LightSeen)) || (node.shader == RtShader::LightSeen && signal) ||
+                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (picture || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) || (node.shader == RtShader::LightSeen && signal) ||
                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
@@ -1935,10 +1935,11 @@ bool a_left_out_pixel_is_no_light() {
     };
     const std::string shade = text_of("rt_shade.hlsli"), seen = text_of("rt_light_seen.hlsl");
     const auto marked = [](const std::string& text) {
-        return text.find("return seen.a >= 0.0f;") != std::string::npos && text.find("return lit.a >= 0.0f;") != std::string::npos;
+        const std::size_t first = text.find("return lit.a >= 0.0f;");
+        return first != std::string::npos && text.find("return lit.a >= 0.0f;", first + 1u) != std::string::npos;
     };
     std::string planted = shade;
-    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return seen.a >= 0.0f;"), 22u, "return true;")), "a hit asks both pictures whether they have a light there");
+    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return lit.a >= 0.0f;"), 21u, "return true;")), "a hit asks both pictures whether they have a light there");
     const auto filled = [](const std::string& text) {
         return text.find("rt_same_surface_now(guide, g_guide.Load(int3(at, 0)))") != std::string::npos && text.find("if (ray.a >= 0.0f) {") != std::string::npos &&
                text.find("float4 seen = float4(0.0f, 0.0f, 0.0f, -1.0f);") != std::string::npos && text.find("if (lit && about) {") != std::string::npos;
@@ -4395,7 +4396,9 @@ bool every_mix_of_parts_plans_a_whole_graph() {
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
                         ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::Signals
                     : rt_res_base(res) == res && (res == RtRes::DiffusePre || res == RtRes::SpecularPre || (res >= RtRes::DiffuseSlow && res <= RtRes::SpecularBlur))
-                        ? rt_denoises(node) || node.shader == RtShader::Signals
+                        ? rt_denoises(node) || node.shader == RtShader::Signals ||
+                              // (The light through water and glass holds the shown light to the short memory: it shows none of that one's own.)
+                              (res == RtRes::DiffuseFast && node.shader == RtShader::Transmit && std::ranges::find(node.reads, RtRes::DiffuseOut) != std::ranges::end(node.reads))
                     : res == RtRes::Clear ? node.shader == RtShader::ClearTime
                                           : true;
                 if (!filtered) {
