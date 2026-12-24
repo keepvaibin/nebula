@@ -112,7 +112,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                         p.normal = s.smooth_;
                     }
                     int3 shown;
-                    kept = p.left > 1u && rt_is_finite(p.at) && dot(p.normal, p.way) > 0.0f && rt_screen_pixel(g_guide, p.at, s.slot, p.normal, shown) &&
+                    // Looked for where its surface is: a ray leaves a face whose normals bend from above its triangle (rt_surface), by more than a pixel or the
+                    // depth's room on a wide one, and no sample was ever kept there: Dreadnought's deck held its fire rods' light where they had been.
+                    kept = p.left > 1u && rt_is_finite(p.at) && dot(p.normal, p.way) > 0.0f && rt_screen_pixel(g_guide, p.at - s.normal * s.lift, s.slot, p.normal, shown) &&
                            all(abs(shown.xy - middle) <= kBlock);
                 }
             }

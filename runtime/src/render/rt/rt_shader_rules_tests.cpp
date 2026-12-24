@@ -3083,16 +3083,26 @@ bool the_hot_passes_ask_for_less() {
                holds(spec, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)") && !holds(body_, "g_lamps.Load(") && !holds(spec, "g_lights_spec.Load(");
     };
     const auto surface = [](const std::string& text) {
-        return holds(text, "if (!denoise_same_item(guide, theirs) || there.a < 0.0f") && holds(text, "facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off;");
+        return holds(text, "if (!denoise_same_item(guide, theirs) || there.a < 0.0f") && holds(text, "const float share = facing >= kRtSameFacing && off < 1.0f ? exp(");
     };
     ok &= expect(fed(apply, mirrored) && !fed(apply, changed(mirrored, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)", "true")) && surface(common) &&
-                     !surface(changed(common, "facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off", "facing - off")),
+                     !surface(changed(common, "facing >= kRtSameFacing && off < 1.0f ? exp(", "true ? exp(")),
                  "the raw signals another denoiser reads: of the pixel's own surface");
-    // One ray whole for a pixel with none, and no other asked where it has its own: a mean of those beside it makes a cross of each bright one.
-    ok &= expect(holds(common, "[branch] if (!found) {\n        const uint first = rt_side_asked(g_more.y);") &&
-                     holds(shader("rt_clear_time.hlsl"), "if (near.a <= 0.0f || (whole && weight > 0.0f)) {") &&
+    // One ray whole for a pixel with none, and no other asked where it has its own: a mean of those beside it makes a cross of each bright one. Drawn at each pixel
+    // for itself: the ray of one side for the whole picture moves half of it by a pixel the same way. Water and glass, whose ways are no lobe's, take the mean.
+    // Planted: one draw for all pixels.
+    const auto drawn = [](const std::string& text) { return holds(text, "uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);"); };
+    ok &= expect(holds(common, "[branch] if (!found) {\n") && drawn(body(common, "bool denoise_raw(")) &&
+                     !drawn(changed(common, "rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u)", "rt_hash(g_more.y)")) &&
+                     holds(body(shader("rt_clear_time.hlsl"), "float4 filled("), "return weight > 0.0f ? sum / weight") &&
                      holds(common, "light = there;\n                from = at;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
-                 "a pixel without a ray takes one beside it whole");
+                 "a pixel without a ray takes one about it whole, each its own");
+    // The samples that tell how the light changes are looked for on their surface, not where their ray leaves it: a face whose normals bend sends it from above its
+    // triangle (rt_surface: at + normal * lift), and there the picture shows no such surface. Planted: looked for where the ray leaves.
+    const std::string probes = shader("rt_denoise_gradient.hlsl");
+    const auto found = [](const std::string& text) { return holds(text, "p.at = s.origin;") && holds(text, "rt_screen_pixel(g_guide, p.at - s.normal * s.lift, s.slot, p.normal, shown)"); };
+    ok &= expect(holds(shader("rt_common.hlsli"), "const float3 smooth_at = s.at + s.normal * s.lift;") && found(probes) && !found(changed(probes, "p.at - s.normal * s.lift, s.slot", "p.at, s.slot")),
+                 "rt_denoise_gradient.hlsl: a sample is looked for on its surface");
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
     ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);") &&
                      holds(shader("rt_rr_guides.hlsl"), "denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)") &&

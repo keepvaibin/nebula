@@ -169,14 +169,12 @@ float4 sum_mean(Sum t) {
 }
 
 // The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl): a pixel's own ray as it is, and
-// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole, that of the pixel beside it on one side (rt_side_asked:
-// one tap of the filter picked by chance, its mean the filter's: Pharr, Wronski, Salvi, Fajardo,
-// "Filtering After Shading With Stochastic Texture Filtering", 2024). So a ray stands in two pixels: the mean of the four beside it made a cross of
-// every bright one, which the denoiser kept for a thing of the scene. Where that side is another surface the next is asked, by item, facing and plane:
-// by the item alone a body's round back, its strap and the arm before it were one; and where none is its own, the likest of its item.
-int2 denoise_side(uint way) {
-    return way < 2u ? int2(int(way) * 2 - 1, 0) : int2(0, int(way) * 2 - 5);
-}
+// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole of the twelve pixels within two of it that have one, drawn anew at
+// every pixel and frame by a filter a pixel wide (Pharr, Wronski, Salvi, Fajardo, "Filtering After Shading With Stochastic Texture Filtering", 2024): grain, which
+// that denoiser is made for. The mean of the four beside it made a cross of every bright ray, which it kept for a thing of the scene; and the ray of one side for
+// the whole picture moved half of its pixels by one the same way, which it followed: a comb in polished metal, and an image half a pixel off after a turn.
+// Only its own surface's count, by item, facing and plane: by the item alone a body's round back, its strap and the arm before it were one; and where none is
+// its own, the likest of its item.
 // False: no pixel about it has a ray. a: how far off what brings the light stands. `lobes`: a 0 there is a face whose lobe no ray was cast
 // for (R), and is no light to take; else it is a light of none. `sparks`: a ray over twice white and alone among the 5 x 5 about it on its surface is held
 // to them (rt_lone_left), which only a pixel with such a ray asks for; false on a mirror, whose small bright things are what it shows.
@@ -185,13 +183,13 @@ bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, fl
     light = raw.Load(int3(pixel, 0));
     bool found = light.a >= 0.0f;
     [branch] if (!found) {
-        const uint first = rt_side_asked(g_more.y);
         const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
         const float room = 0.003f * guide.r + 1.0f;
-        float likest = -1.0e9f;
-        [loop] for (uint k = 0u; k < 4u; ++k) {
-            const int2 at = pixel + denoise_side((first + k) & 3u);
-            if (any(at < 0) || any(at >= size)) {
+        uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);
+        float shares = 0.0f, likest = -1.0e9f;
+        [loop] for (int k = 0; k < 25; ++k) {
+            const int2 by = int2(k % 5 - 2, k / 5 - 2), at = pixel + by;
+            if (((by.x + by.y) & 1) == 0 || any(at < 0) || any(at >= size)) {
                 continue;
             }
             const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
@@ -199,9 +197,12 @@ bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, fl
                 continue;
             }
             const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
-            const float like = facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off;  // its own surface's before any other
-            if (like > likest) {
-                likest = like;
+            const float share = facing >= kRtSameFacing && off < 1.0f ? exp(-0.5f * float(dot(by, by))) : 0.0f;
+            shares += share;
+            seed = rt_hash(seed);
+            const bool takes = share > 0.0f ? float(seed >> 8u) * shares < share * 16777216.0f : shares == 0.0f && facing - off > likest;
+            likest = max(likest, facing - off);
+            if (takes) {
                 light = there;
                 from = at;
                 found = true;

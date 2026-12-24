@@ -83,12 +83,6 @@ float rt_lone_left(float light, float others, float first, float square, float c
     return light > most ? lerp(light, most, rt_lone(seen, first + seen, square + seen * seen, count + 1.0f)) : light;
 }
 
-// Of the four sides of a pixel a checkerboard left out, the one whose ray it takes first where another denoiser follows: the same for the whole picture and
-// another every two frames, for a pixel is left out every second one.
-uint rt_side_asked(uint frame) {
-    return (frame >> 1u) * 2654435769u >> 30u;  // the golden ratio's steps: all four as often
-}
-
 struct RtMemory {
     float3 slow, fast;
     float frames;  // behind the slow one; 0: nothing is remembered
@@ -402,13 +396,13 @@ float rt_moved_frames(float most, float moved, float rate) {
 // ---- A mirror image's place.
 // The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
 // and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
-// blots. A true mirror's ray is not random, so it needs no memory while it slides; a polished metal's is, and keeps kRtSlidingFew: by one alone the
-// Observatory's gold and red metal had each frame's grain, for what steadies it (rt_denoise_postblur.hlsl) holds as many; a wide one keeps a few more (NRD
-// and FidelityFX cap a mirror's memory alike). It falls smoothly with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
-static const float kRtSlidingMirror = 1.0f, kRtSlidingFew = 3.0f, kRtSlidingWide = 8.0f;
+// blots. So a mirror and a polished metal hold one while it slides, and the last pass steadies them by half of what was shown (rt_denoise_postblur.hlsl). By three
+// the grain in movement was the same (a mean of 1.28 levels of 255 against 1.31 on the tiles, 1.81 against 1.79 on the gold) and the gold trailed: 7.1 % of
+// the Observatory off by over 8 after a turn against 4.1 %. A wide one keeps a few more (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly
+// with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
+static const float kRtSlidingSmooth = 1.0f, kRtSlidingWide = 8.0f;
 float rt_frames_sliding(float frames, float slide, float rough, float rate) {
-    const float few = lerp(kRtSlidingMirror, kRtSlidingFew, smoothstep(0.03f, 0.08f, rough));
-    const float held = rt_lasts(lerp(few, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
+    const float held = rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
     return lerp(frames, min(frames, held), smoothstep(0.1f, 1.0f, slide * rate));
 }
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in
