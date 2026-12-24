@@ -7,6 +7,7 @@
 // would have left it.
 // The text it replaced put the image past the mirror's point on the ray to that point, which moves as the mirror does: it is
 // kept here and must be refused wherever the two differ.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -289,6 +290,27 @@ bool the_jitter_is_no_motion() {
     return ok;
 }
 
+// Water from straight above to along its face (Schlick, 1.333): its share of the guides starts at none, ends at all and never takes a step; a length goes over by how far
+// it moves its image, from the floor's own ray to none at all. The switch at a half it had is refused.
+bool a_clear_layer_comes_in_slowly() {
+    const float eye = 900.0f, none = 65504.0f, own = 120.0f;
+    const auto between = [&](float over) { return rr_parallax_way(eye, rr_parallax(eye, own, none) * (1.0f - over), none); };
+    float last = 0.0f, step = 0.0f, hard = 0.0f, motion = 1.0f / (eye + own), jump = 0.0f;
+    for (int i = 0; i <= 900; ++i) {
+        const float c = std::cos(static_cast<float>(i) * 0.1f * 3.14159265f / 180.0f);
+        const auto f = [](float cosine) { return 0.0204f + 0.9796f * std::pow(1.0f - cosine, 5.0f); };
+        const float over = rr_layer_share(f(c)), moves = 1.0f / (eye + between(over));
+        step = std::max(step, std::fabs(over - last));
+        jump = std::max(jump, std::fabs(moves - motion) * (eye + own));
+        hard = std::max(hard, std::fabs((f(c) >= 0.5f ? 1.0f : 0.0f) - (i > 0 && f(std::cos(static_cast<float>(i - 1) * 0.1f * 3.14159265f / 180.0f)) >= 0.5f ? 1.0f : 0.0f)));
+        last = over;
+        motion = moves;
+    }
+    bool ok = expect(rr_layer_share(0.0204f) == 0.0f && last == 1.0f && rr_layer_share(0.5f) == 0.5f, "none from above, all along the face");
+    ok &= expect(step < 0.03f && jump < 0.03f && hard == 1.0f, "a tenth of a degree changes the guides by three parts in a hundred at most");
+    return ok & expect(std::fabs(between(0.0f) - own) < 0.01f && between(1.0f) == none, "the floor's own length, and the sky's");
+}
+
 bool what_cannot_be_seen() {
     float2 was = {7.0f, 7.0f};
     bool ok = expect(!rr_seen_before(ray_terms(), {0.0f, 0.0f, 5.0f}, was) && was.x == 0.0f && was.y == 0.0f, "nothing is seen behind the eye");
@@ -305,8 +327,8 @@ int main() {
     using namespace galaxy::pbr;
     const bool steps = an_eye_that_steps(), moves = a_mirror_that_moves(), sky = the_open_sky(), lobe = the_lobe_widens(),
                unseen = what_cannot_be_seen(), rough = a_rough_face_does_not_flicker(),
-               still = the_jitter_is_no_motion();
-    const bool ok = steps && moves && sky && lobe && unseen && rough && still;
+               still = the_jitter_is_no_motion(), layer = a_clear_layer_comes_in_slowly();
+    const bool ok = steps && moves && sky && lobe && unseen && rough && still && layer;
     std::puts(ok ? "reflection motion tests passed" : "reflection motion tests FAILED");
     return ok ? 0 : 1;
 }

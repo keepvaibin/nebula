@@ -231,6 +231,9 @@ bool ray_reconstruction_takes_linear_light() {
     ok &= expect(holds(guides, "const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) : 0.0f;") &&
                      holds(guides, "specular_motion = rr_surface_motion(motion, at, centre);"),
                  "no ray or one of no length: the surface's own motion, never 0 (R3)");
+    ok &= expect(holds(guides, "over = guide.a == 0.0f ? 1.0f : rr_layer_share(f);") && holds(guides, "specular = specular * (1.0f - f) + f;") && !holds(guides, "f >= 0.5f"),
+                 "under a clear layer the guides go over from one surface to the other with no step");
+    ok &= expect(holds(guides, "g_normal_roughness[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);"), "the sky has no roughness");
     ok &= expect(holds(guides, "rr_surface_motion(g_motion2.Load(here), at2, centre)") && !holds(guides, "g_specular_motion[id.xy] = float2(0.0f, 0.0f);"),
                  "the clear layer's guides take its own motion, the sky's the camera's");
     // The sky, its dome's own draws and every surface that shows itself are finished pictures: the guides pass marks them, and the

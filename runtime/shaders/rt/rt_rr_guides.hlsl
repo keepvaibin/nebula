@@ -18,8 +18,8 @@
 //     rt_rr_motion.hlsli): DLSS-RR's specular motion vectors, so water and mirrors stay sharp.
 // Where the clear layer covers (water, glass, ice in front of the opaque surface: g_pass.w bit 3, its guide's a), the
 // picture the denoiser takes holds that layer drawn over the opaque one (RenderCore::rt_clear_over, before the
-// upscaler), so the guides there are the layer's: its shading normal (the waves') and roughness, its specular albedo
-// Fresnel's share at its index (Schlick, as rt_clear.hlsl weighs its mirror), the diffuse albedo the opaque surface's
+// upscaler), so the guides there are of both (R4). The layer's: its shading normal (the waves') and roughness, its specular albedo
+// Fresnel's share at its index (Schlick, as rt_clear.hlsl weighs its mirror), the opaque surface's albedos
 // seen through the rest, and its reflection's length unknown (rt_clear.hlsl keeps none): the sky's value, its
 // reflection's motion that of an image far off, so a calm sheet's mirror stays sharp as the camera turns. Over the
 // open sky (a bubble, a dome or a globe with nothing opaque behind it) the layer's guides stand alone, the diffuse
@@ -42,9 +42,8 @@
 //      about the pixel (rr_lobe_held), one ray's being chance. A ray that met something that moves (Mario) takes that thing's
 //      own motion in the mirror, which the reflections' pass worked out (rt_reflect.hlsl, t8 where g_pass.w bit 6). The
 //      upscaler's jitter is no part of it (rr_jitter_step), as in the picture's own motion;
-//   R4 under a clear layer the guides are the layer's that carries more of the light: the clear layer's where its
-//      mirror share (Fresnel at its index) is the larger, else the opaque surface's seen through it by the rest, with
-//      its own hit distance and motion;
+//   R4 under a clear layer the albedos are the sum of both, as the light is; what can only be of one (the normal, the roughness, the hit
+//      distances, the motion) goes over from the opaque surface's to the layer's as the layer's mirror share grows (rr_layer_share);
 //   R5 the bounce's hit distance is the pixel's own where it was traced; a pixel its checkerboard left out takes the neighbour's
 //      nearest in depth, and a half-size image is upsampled (bilinear over the four nearest half pixels that met something);
 //   R6 the albedos are half floats (RGBA16F, linear: the DLSS-RR Integration Guide 3.4.1-3.4.2), so a dark metal's
@@ -290,7 +289,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (sky && !layer) {
         g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);  // a 0: its own picture is put here (rt_light_boundary.hlsl)
         g_specular[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        g_normal_roughness[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        g_normal_roughness[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no roughness: as NVIDIA's own sample has its sky
         g_hit[id.xy] = kNoOccluder;  // the sky: FP16_MAX (DLSS-RR Integration Guide 3.4.9)
 #if RT_GUIDES_METALFX
         g_roughness[id.xy] = 1.0f;
@@ -367,27 +366,25 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float f0 = ((ior - 1.0f) / (ior + 1.0f)) * ((ior - 1.0f) / (ior + 1.0f));
         const float c = saturate(abs(dot(n2, look)));
         const float f = f0 + (1.0f - f0) * pow(1.0f - c, 5.0f);
-        // R4: the layer that carries more of the light gives the guides. Where the layer mirrors more than it lets
-        // through (f a half or more: a grazing look), or nothing opaque stands behind it, its own: its waves' normal and
-        // roughness, Fresnel's share as the specular albedo, what lies behind by the rest, its mirror's image far off.
-        // Else the opaque surface seen through it (clear water's floor at a steep look: what the eye sees there), each
-        // albedo by the share the layer lets through, with that surface's own hit distance and motion.
+        // R4: at a steep look what the eye sees is the opaque surface (clear water's floor), at a grazing one the layer's mirror: its waves' normal
+        // and roughness, its image far off. Where nothing opaque stands behind it the layer is alone.
+        const float over = guide.a == 0.0f ? 1.0f : rr_layer_share(f);
         diffuse *= 1.0f - f;
-        if (f >= 0.5f || guide.a == 0.0f) {
-            specular = float3(f, f, f);
-            guide_normal = normalize(float3(dot(g_pass_value[0].xyz, n2), dot(g_pass_value[1].xyz, n2), dot(g_pass_value[2].xyz, n2)));
-            guide_roughness = saturate(g_material2.Load(here).r);
-            hit = kNoOccluder;
-            diffuse_hit = kNoOccluder;
+        specular = specular * (1.0f - f) + f;
+        const float3 facing2 = normalize(float3(dot(g_pass_value[0].xyz, n2), dot(g_pass_value[1].xyz, n2), dot(g_pass_value[2].xyz, n2)));
+        const float3 between = lerp(guide_normal, facing2, over);
+        guide_normal = dot(between, between) > 1e-4f ? normalize(between) : facing2;
+        const float roughness2 = saturate(g_material2.Load(here).r);
+        guide_roughness = lerp(guide_roughness, roughness2, over);
+        // Both lengths by how far each moves its image (rr_parallax): the layer's meets nothing.
+        hit = rr_parallax_way(guide.r, rr_parallax(guide.r, hit, kNoOccluder) * (1.0f - over), kNoOccluder);
+        diffuse_hit = rr_parallax_way(guide.r, rr_parallax(guide.r, diffuse_hit, kNoOccluder) * (1.0f - over), kNoOccluder);
 #if !RT_GUIDES_METALFX
-            // The layer's own point and its own motion (a bubble, a lens, the sea), its image far off; nothing of what lies behind.
-            const float3 at2 = rt_eye_ray(g_ray, centre) * guide2.r;
-            specular_motion = lerp(rr_surface_motion(g_motion2.Load(here), at2, centre), rr_camera_motion(at2 + look * kRrFarImage, centre),
-                                   rr_mirror_share(guide_roughness));
+        // The layer's own point and its own motion (a bubble, a lens, the sea), its image far off.
+        const float3 at2 = rt_eye_ray(g_ray, centre) * guide2.r;
+        specular_motion = lerp(specular_motion, lerp(rr_surface_motion(g_motion2.Load(here), at2, centre),
+                                                     rr_camera_motion(at2 + look * kRrFarImage, centre), rr_mirror_share(roughness2)), over);
 #endif
-        } else {
-            specular *= 1.0f - f;
-        }
     }
     // In linear light, as the specular guide and the radiance they divide (S.base holds the colour encoded); half floats
     // (R6).

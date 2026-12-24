@@ -90,6 +90,12 @@ float rr_lobe_held(float roughness) {
 float rr_parallax(float eye, float way, float none) {
     return way >= none ? 0.0f : 1.0f / max(eye + way, 1e-3f);
 }
+// Where a clear layer lies over a surface the guides are of the one that carries more of the light, and go over from one to the other as the layer's share of it
+// (`f`, Fresnel's) grows: a step at a half drew a line across every sheet of water where the look grew steep enough.
+static const float kRrLayerLeast = 0.25f, kRrLayerWhole = 0.75f;
+float rr_layer_share(float f) {
+    return smoothstep(kRrLayerLeast, kRrLayerWhole, f);
+}
 // The length that moves as `parallax` says, at most `none`.
 float rr_parallax_way(float eye, float parallax, float none) {
     return parallax * (eye + none) <= 1.0f ? none : max(1.0f / parallax - eye, 0.0f);
