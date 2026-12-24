@@ -103,6 +103,12 @@ LineGrid line_grid(int2 pixel, uint frame, bool thin) {
     return grid;
 }
 
+// The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_rows), `top` the tree's. Where the walk before it on the same line
+// settled all pieces up to `piece` (`on`), every joint over it that began before it was looked at then, and settled nothing.
+uint line_row_from(bool on, uint piece, uint top) {
+    return on && piece != 0u ? min(top, firstbitlow(piece)) : top;
+}
+
 // How far off a segment's highlight is at most where it is taken from four pixels of a patch of 8 x 8 (rt_lines.hlsli line_own), over what the surface mirrors:
 // the half vector turns by no more than this over the patch (`turn` its normals', `room` its places' `eye` from the eye), and the lobe bends with the square of it.
 // `kLineSmooth`: of what the lines show there, all segments together: under it four pixels stand for the patch; `kLinePairs`: under it one of each 2 x 2 does.

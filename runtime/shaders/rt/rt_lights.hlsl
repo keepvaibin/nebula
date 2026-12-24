@@ -276,7 +276,7 @@ void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, 
         const LampLine line_ = lamp_line(line_of(pick));
         const RtSeen seen = rt_segment_seen(pick & 0xFFFFu, s.at);
         const float2 u = rt_sample(uint2(pixel), s_lamps_frame, kSampleLightDisc | kSampleSecond);
-        RtStrandDraw drawn = rt_strand_draw(u.y * line_lays(line_, pick & 0xFFFFu, s.at, s.smooth_).share);
+        RtStrandDraw drawn = rt_strand_draw(u.y * line_lays(line_, seen, s.smooth_).share);
         rt_strand_pass(drawn, seen, s.smooth_, line_.r2, line_.reach2);
         const float3 to = drawn.to;
         const float before = g_lamp_penumbra;

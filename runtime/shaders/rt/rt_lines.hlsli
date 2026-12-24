@@ -39,6 +39,16 @@ uint2 line_pack(float4 v) {
 float4 line_unpack(uint2 word) {
     return float4(f16tof32(word.x & 0xFFFFu), f16tof32(word.x >> 16u), f16tof32(word.y & 0xFFFFu), f16tof32(word.y >> 16u));
 }
+// A sum of light in halves (`over` what its rgb are to be taken times), `a` its brightness over how far off it is: kept as how far, the other may be too small for
+// a half.
+uint2 line_part(float4 sum, float3 over) {
+    const float bright = dot(sum.rgb * over, kLuminance);
+    return line_pack(float4(min(sum.rgb, 65000.0f), sum.a > 0.0f ? clamp(bright / sum.a, 1e-3f, 65000.0f) : 65000.0f));
+}
+float4 line_parted(uint2 part, float3 over) {
+    const float4 sum = line_unpack(part);
+    return float4(sum.rgb, dot(sum.rgb * over, kLuminance) / sum.a);
+}
 uint2 line_texel(uint2 tile, uint n) {
     return tile * 16u + uint2(n & 15u, n >> 4u);
 }
@@ -171,14 +181,14 @@ LampLine lamp_line(uint index) {
 uint line_self(uint item, uint slot) {
     return item == 0u || (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? slot : 0xFFFFFFFFu;
 }
-RtStrandLight line_lays(LampLine line_, uint piece, float3 at, float3 n) {
+RtStrandLight line_lays(LampLine line_, RtSeen seen, float3 n) {
     RtStrandLight lays = rt_strand_none();
-    rt_strand_lay(lays, rt_segment_seen(piece, at), n, line_.r2, line_.reach2);
+    rt_strand_lay(lays, seen, n, line_.r2, line_.reach2);
     return lays;
 }
 // The light a segment adds to a white face, through the water on its way; a its brightness over how far off it is.
-float4 line_adds(LampLine line_, uint piece, float3 at, float3 n) {
-    const RtStrandLight lays = line_lays(line_, piece, at, n);
+float4 line_adds(LampLine line_, RtSeen seen, float3 n) {
+    const RtStrandLight lays = line_lays(line_, seen, n);
     const float way = max(length(lays.to), 1.0f);
     return float4(line_.colour * lays.share * ((g_more.z & 4096u) != 0u ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)), dot(line_.colour, kLuminance) * lays.share / way);
 }

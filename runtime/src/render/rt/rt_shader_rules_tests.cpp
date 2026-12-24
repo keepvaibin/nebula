@@ -1505,7 +1505,7 @@ bool the_lines_loops_end() {
     const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
     return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
                       holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own = min(walk.level, walk.top);") &&
-                      holds(tiles, "const uint many = min(s_found, kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
+                      holds(tiles, "const uint many = min(s_found[cut != 0u ? 1u : 0u], kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 

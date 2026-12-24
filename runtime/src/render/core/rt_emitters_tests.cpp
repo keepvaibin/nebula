@@ -2147,6 +2147,84 @@ void test_few_pixels_of_a_patch() {
     expect(most(planted.light) > 0.1 && most(planted.shine) > 0.1, "without a limit four pixels would not do");
 }
 
+// The segments of a line take their rows from one walk down its tree (rt_lines.hlsl line_rows), a run of them at a time: the same joints settle it, each
+// summed by the same segment, as when each segment walks from the top by itself, in fewer looks. The list may hold joints, leave pieces out, and a run may
+// begin anywhere in it. Planted: a walk that goes on where the one before it did not end.
+void test_one_walk_for_a_line() {
+    using namespace galaxy::pbr;
+    AnyNumber any{61u};
+    long looks[2] = {};
+    int wrong = 0, planted = 0;
+    for (int trial = 0; trial < 20000; ++trial) {
+        const uint top = 1u + static_cast<uint>(trial) % 6u, count = 1u << top;
+        std::vector<int> settles(2u * count);  // by joint, `count` + its place in its row under the rows above: 0 not, 1 it shows nowhere, 2 it stands for its pieces
+        for (int& s : settles) {
+            const float u = any(0.0f, 1.0f);
+            s = u < 0.55f ? 0 : u < 0.7f ? 1 : 2;
+        }
+        const auto joint = [&](uint piece, uint level) { return static_cast<std::size_t>((count + piece) >> level); };
+        struct Listed {
+            uint piece, own;
+        };
+        std::vector<Listed> list;
+        for (uint piece = 0u; piece < count;) {
+            uint own = std::min(line_row_from(true, piece, top), static_cast<uint>(any(0.0f, 2.99f)));
+            if (any(0.0f, 1.0f) > 0.1f) {
+                list.push_back({piece, own});
+            }
+            piece += 1u << own;
+        }
+        // Each by itself: the row, and whether it is the one that sums it.
+        std::vector<std::pair<uint, bool>> alone, one, off;
+        for (const Listed& at : list) {
+            for (uint level = top;; --level) {
+                ++looks[0];
+                const int s = settles[joint(at.piece, level)];
+                if (s != 0 || level == at.own) {
+                    alone.emplace_back(level, s != 1 && (at.piece >> level << level) == at.piece);
+                    break;
+                }
+            }
+        }
+        for (int fault = 0; fault < 2; ++fault) {
+            auto& rows = fault == 0 ? one : off;
+            uint from = 0u, until = 0u;
+            const std::size_t cut = static_cast<std::size_t>(any(0.0f, static_cast<float>(list.size())));
+            for (std::size_t n = 0; n < list.size(); ++n) {
+                const Listed at = list[n];
+                const bool same = n != 0u && n != cut;  // (a second thread begins at `cut`)
+                if (same && at.piece >= from && at.piece < until) {
+                    rows.emplace_back(0u, false);
+                    continue;
+                }
+                for (uint level = line_row_from(same && (at.piece == until || fault != 0), at.piece, top);; --level) {
+                    looks[1] += fault == 0;
+                    const int s = settles[joint(at.piece, level)];
+                    if (s != 0 || level <= at.own) {
+                        from = at.piece >> level << level;
+                        until = from + (1u << level);
+                        rows.emplace_back(level, s != 1 && from == at.piece);
+                        break;
+                    }
+                }
+            }
+        }
+        const auto same_sums = [&](const auto& rows) {
+            for (std::size_t n = 0; n < list.size(); ++n) {
+                if (rows[n].second != alone[n].second || (alone[n].second && rows[n].first != alone[n].first)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        wrong += !same_sums(one);
+        planted += !same_sums(off);
+    }
+    std::printf("a line's rows by one walk: %ld looks for %ld, %d lines wrong (planted: %d)\n", looks[1], looks[0], wrong, planted);
+    expect(wrong == 0 && looks[1] * 10 < looks[0] * 7, "a line's segments take the same rows from one walk as each from its own");
+    expect(planted > 100, "planted: the walk goes on where the one before it did not end");
+}
+
 // The pixels the lines are worked out at where one of each 2 x 2 is (rt_line_fit.hlsli line_grid), and on the lamps' checkerboard half of those: exactly that many
 // in each frame, each pixel once in four frames or in eight, and the four about a pixel are such pixels and give light that runs straight as it is.
 // Planted: the last frame's grid asked for this one's.
@@ -2997,6 +3075,7 @@ int main() {
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
     test_highlight_joints_of_a_patch();
+    test_one_walk_for_a_line();
     test_the_lines_grid();
     test_few_pixels_of_a_patch();
     test_strand_in_the_air();

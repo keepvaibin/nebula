@@ -126,6 +126,13 @@ RtSeen rt_segment_seen(uint n, float3 at) {
     seen.share = segment.share;
     return seen;
 }
+// The same segment as it is seen from `by` further on.
+RtSeen rt_segment_moved(RtSeen seen, float3 by) {
+    const float along = dot(by, seen.way);
+    seen.s = seen.s - along;
+    seen.foot = seen.foot - (by - seen.way * along);
+    return seen;
+}
 // The way to its place `u` as a face that faces `facing` sees it: the middle of what stands over the face of its body there.
 float3 rt_segment_place(RtSeen seen, float3 facing, float u, float r) {
     const float3 to = seen.foot + seen.way * u;

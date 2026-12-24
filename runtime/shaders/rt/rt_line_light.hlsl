@@ -73,16 +73,6 @@ struct LineOn {
     float body;       // the light its body sends back
     float3 mirrored;  // what its faces mirror
 };
-// A sum of light in halves (`over` what its rgb are to be taken times), `a` its brightness over how far off it is: kept as how far, the other may be too small for
-// a half.
-uint2 line_part(float4 sum, float3 over) {
-    const float bright = dot(sum.rgb * over, kLuminance);
-    return line_pack(float4(min(sum.rgb, 65000.0f), sum.a > 0.0f ? clamp(bright / sum.a, 1e-3f, 65000.0f) : 65000.0f));
-}
-float4 line_parted(uint2 part, float3 over) {
-    const float4 sum = line_unpack(part);
-    return float4(sum.rgb, dot(sum.rgb * over, kLuminance) / sum.a);
-}
 
 // The set bits of a patch's mask that a thread takes: as many as each other of the pixel's threads, side by side, as a line's segments are.
 struct LineTake {
@@ -146,7 +136,7 @@ float4 lines_light(LineOn on, uint own, uint shared_) {
             last = line_of(word);
             line_ = lamp_line(last);
         }
-        sum += line_.slot == on.self ? float4(0.0f, 0.0f, 0.0f, 0.0f) : line_adds(line_, word & 0xFFFFu, on.at, on.face.n);
+        sum += line_.slot == on.self ? float4(0.0f, 0.0f, 0.0f, 0.0f) : line_adds(line_, rt_segment_seen(word & 0xFFFFu, on.at), on.face.n);
     }
     return sum;
 }
@@ -343,7 +333,7 @@ void line_try(LineOn on, uint many, uint seed, uint k, inout uint pick, inout fl
     const uint2 word = s_word[low];
     const float chance = float((word.y & kLineChances) - (low != 0u ? s_word[low - 1u].y & kLineChances : 0u));
     const LampLine line_ = lamp_line(line_of(word.x));
-    const float lays = line_.slot == on.self ? 0.0f : line_lays(line_, word.x & 0xFFFFu, on.at, on.face.n).share * dot(line_.colour, kLuminance);
+    const float lays = line_.slot == on.self ? 0.0f : line_lays(line_, rt_segment_seen(word.x & 0xFFFFu, on.at), on.face.n).share * dot(line_.colour, kLuminance);
     const float weight = chance > 0.0f ? lays / chance : 0.0f;
     sum += weight;
     if (rt_unit(rt_hash(seed)) * sum < weight) {
@@ -358,7 +348,7 @@ uint line_shaded(LineOn on, uint many, uint index, uint seed) {
     [loop] for (uint n = 0u; n < many; ++n) {
         const uint word = s_word[n].x;
         if (line_of(word) == index) {
-            const float lays = line_lays(line_, word & 0xFFFFu, on.at, on.face.n).share;
+            const float lays = line_lays(line_, rt_segment_seen(word & 0xFFFFu, on.at), on.face.n).share;
             sum += lays;
             seed = rt_hash(seed);
             if (rt_unit(seed) * sum < lays) {
