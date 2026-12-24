@@ -42,8 +42,9 @@ namespace {
     const f32 cSelectedEffectSpeedMin = 9.0f;
     const f32 cSelectedEffectSpeedMax = 15.0f;
     const s32 cSelectedEndAnimStartStep = NebulaFrameClock::stepsOfSeconds(1);
-    const s32 cSelectedFadeOutStartStep = NebulaFrameClock::stepsOfSeconds(3);
+    // The flight ends in white as soon as the galaxy is loaded, 1.2 s after the star was chosen at the earliest.
     const s32 cSelectedFadeOutFrame = 30;
+    const s32 cSelectedFadeOutLeastStep = NebulaFrameClock::stepsOfMilliseconds(1200) - cDecideFrame - cSelectedFadeOutFrame;
     const s32 cSelectedFadeInFrame = 180;
     const s32 cCancelFadeOutFrame = 90;
     const f32 cSkyScale = 10.0f;
@@ -228,6 +229,7 @@ void ScenarioSelectLayout::appear() {
 
     mSelectedScenarioNo = -1;
     mIsDecided = false;
+    mFadeOutStep = -1;
 
     setNerve(GET_NERVE(ScenarioSelectLayout, ScenarioSelectLayoutNrvAppearStar));
 }
@@ -289,7 +291,7 @@ s32 ScenarioSelectLayout::getSelectedScenarioNo() const {
 
 bool ScenarioSelectLayout::isReadyToDisappear() const {
     if (isNerve(GET_NERVE(ScenarioSelectLayout, ScenarioSelectLayoutNrvAfterScenarioSelected))) {
-        return MR::isGreaterStep(this, NebulaFrameClock::stepsOfMilliseconds(3500));
+        return mFadeOutStep >= 0 && MR::isGreaterStep(this, mFadeOutStep + ::cSelectedFadeOutFrame);
     }
 
     return false;
@@ -867,7 +869,8 @@ void ScenarioSelectLayout::exeAfterScenarioSelected() {
     MR::setEffectRate(this, "ScenarioSelectEffect", rate);
     MR::setEffectDirectionalSpeed(this, "ScenarioSelectEffect", directionalSpeed);
 
-    if (MR::isStep(this, ::cSelectedFadeOutStartStep)) {
+    if (mFadeOutStep < 0 && MR::isGreaterEqualStep(this, ::cSelectedFadeOutLeastStep) && MR::isInitializeStateEnd()) {
+        mFadeOutStep = getNerveStep();
         MR::stopStageBGM(::cSelectedFadeOutFrame);
         MR::closeSystemWipeWhiteFade(::cSelectedFadeOutFrame);
     }
