@@ -1449,8 +1449,6 @@ float rt_hit_facing(RtHit h) {
 // list (rt_grid_draw.hlsli: the strongest first), so a cell of no more lights than that has every one looked at once: with two drawn
 // anywhere in it, a lamp mirrored off the screen was found on some frames and not on others. Lights outside the grid (over 60 m away)
 // are not seen by bounce rays.
-// One loop over all the lights' segments, a glowing line having several (rt_strand.hlsli) and a lamp none: with a loop a line inside the lights', the rays of a
-// wave waited at every light for the longest line among them.
 static const uint kGridDrawn = 8u;
 // For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
 static const uint kGridDrawnBounce = 4u;
@@ -1473,59 +1471,26 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     if (run.y == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float sum = 0.0f, kept_target = 0.0f, stands = 0.0f, reach2 = 0.0f;
-    float3 kept = float3(0.0f, 0.0f, 0.0f), light = kept, colour = kept;
-    float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f), place = kept_place;
-    uint kept_slot = 0u, slot = 0u, k = 0u;
+    float sum = 0.0f, kept_target = 0.0f;
+    float3 kept = float3(0.0f, 0.0f, 0.0f);
+    float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    uint kept_slot = 0u;
     const uint drawn = min(run.y, most);
-    RtStrandWalk walk = rt_strand_walk(0u, 0u, n, kRtStrandDull, kRtStrandRayFine);  // the line in hand: none
-    RtStrandLight strand = rt_strand_none();
-    [loop] for (;;) {
-        if (walk.piece >= walk.count) {  // the next light
-            if (k == drawn) {
-                break;
-            }
-            const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
-            const uint nth = stretch > 1u ? min(uint(rt_random(seed) * float(stretch)), stretch - 1u) : 0u;
-            const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u), index = entry & 0xFFFFu;
-            stands = float(max(entry >> 16u, 1u) * stretch);
-            ++k;
-            [branch] if (index < g_grid.w) {
-                const uint record = g_glow.x + index * 48u;
-                place = asfloat(RT_WIDE(g_drops, record));
-                const float4 shown = asfloat(RT_WIDE(g_drops, record + 16u));
-                const uint3 words = g_drops.Load3(record + 32u);
-                const float3 middle = place.xyz - at;
-                slot = words.x;
-                if (dot(middle, middle) > (place.w + shown.w) * (place.w + shown.w) || (slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u)) {
-                    continue;
-                }
-                const float reach = max(shown.w - float(words.z >> 16u) * kRtStrandBoundStep, 0.0f);
-                reach2 = reach * reach;
-                colour = shown.rgb;
-                strand = rt_strand_none();
-                walk = rt_strand_walk(words.z & 0xFFFFu, rt_strand_count(words.y), n, kRtStrandDull, kRtStrandRayFine);
-            } else {
-                light = rt_emitter_light(index, at, n, self, place, slot);
-            }
-        }
-        [branch] if (walk.piece < walk.count) {
-            const RtSeen seen = rt_strand_next(walk, at, place.w * place.w, reach2);
-            rt_strand_lay(strand, seen, n, place.w * place.w, reach2);
-            if (walk.piece < walk.count) {
-                continue;
-            }
-            light = colour * strand.share;
-            place = float4(at + strand.to, rt_strand_thick(strand.to, n, place.w));
-        }
-        const float3 brings = light * rt_lamp_water(place.xyz - at) * stands;
-        const float target = rt_lum(brings);
+    [loop] for (uint k = 0u; k < drawn; ++k) {
+        const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
+        const uint nth = stretch > 1u ? min(uint(rt_random(seed) * float(stretch)), stretch - 1u) : 0u;
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u);
+        float4 place;
+        uint slot;
+        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u) * stretch);
+        light *= rt_lamp_water(place.xyz - at);
+        const float target = rt_lum(light);
         if (!(target > 0.0f)) {
             continue;
         }
         sum += target;
         if (rt_random(seed) * sum < target) {
-            kept = brings;
+            kept = light;
             kept_target = target;
             kept_place = place;
             kept_slot = slot;
