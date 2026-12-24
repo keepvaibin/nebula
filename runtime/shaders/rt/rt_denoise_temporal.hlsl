@@ -169,6 +169,9 @@ groupshared uint s_tapped[kTapsAll];                     // bit 0 the diffuse's 
 struct Change {
     float3 lately, kept;  // rt_widely_followed's
 };
+// Summed in two steps, eight threads a corner and then one: by one alone the rest of the group waited, a sixth of the pass.
+static const uint kParts = 8u;
+groupshared Wide s_part_d[kCorners * kParts], s_part_s[kCorners * kParts];
 groupshared Change s_change_d[kCorners], s_change_s[kCorners];
 uint2 corner_of(uint corner) {
     return uint2(corner % 3u, corner / 3u) * 8u;
@@ -211,16 +214,34 @@ Change wide_change(Wide w, float spread, float3 slow) {
     c.kept = rt_wide_change(w.fast, w.slow, w.off_kept, w.count, 0.0f, kRtWideSureKept);
     return c;
 }
-void wide_sum(uint2 group, uint which) {
+void wide_part(uint part) {
     Wide d = (Wide)0, s = (Wide)0;
-    [loop] for (uint k = 0u; k < kWideTaps; ++k) {
-        const uint from = which * kWideTaps + k;
+    [unroll] for (uint k = 0u; k < kWideTaps / kParts; ++k) {
+        const uint from = part * (kWideTaps / kParts) + k;
         if ((s_tapped[from] & 1u) != 0u) {
             wide_add(d, rt_light_of(s_tap_d[from].x), rt_light_of(s_tap_d[from].y), rt_light_of(s_tap_d[from].z));
         }
         if ((s_tapped[from] & 2u) != 0u) {
             wide_add(s, rt_light_of(s_tap_s[from].x), rt_light_of(s_tap_s[from].y), rt_light_of(s_tap_s[from].z));
         }
+    }
+    s_part_d[part] = d;
+    s_part_s[part] = s;
+}
+Wide wide_both(Wide a, Wide b) {
+    a.now += b.now;
+    a.fast += b.fast;
+    a.slow += b.slow;
+    a.off_now += b.off_now;
+    a.off_kept += b.off_kept;
+    a.count += b.count;
+    return a;
+}
+void wide_sum(uint2 group, uint which) {
+    Wide d = (Wide)0, s = (Wide)0;
+    [unroll] for (uint part = 0u; part < kParts; ++part) {
+        d = wide_both(d, s_part_d[which * kParts + part]);
+        s = wide_both(s, s_part_s[which * kParts + part]);
     }
     const int2 corner = int2(group * 16u + corner_of(which));
     const float2 middle = float2(corner) + 0.5f;
@@ -343,6 +364,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const bool kept = (g_pass.w & 1u) != 0u && g_kept.z != 0u;
     [loop] for (uint k = flat; k < kTapsAll; k += 256u) {
         s_tapped[k] = kept ? wide_tap(group.xy, k, int2(width, height)) : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (flat < kCorners * kParts) {
+        wide_part(flat);
     }
     GroupMemoryBarrierWithGroupSync();
     if (flat < kCorners) {
