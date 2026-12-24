@@ -47,6 +47,7 @@
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 #include "rt_sample.hlsli"
 // The waterline and the falls' aeration (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's water.
 #include "../water/water_meniscus.hlsli"
@@ -1112,35 +1113,33 @@ void water_under_faces(int2 px, uint at, float3 place, float3 look, float3 turns
 #if RT_TRANSMIT_PIXELS != 0
 static const uint kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;
 #endif
+static const uint kBuildTiles = RT_TRANSMIT_PIXELS == 0 ? kTilesAny : RT_TRANSMIT_PIXELS == 3 ? kTilesGlass : RT_TRANSMIT_PIXELS == 4 ? kTilesFall : kTilesWater;
 static const bool kMeetsGlass = RT_TRANSMIT_PIXELS == 0 || RT_TRANSMIT_PIXELS == 3;
-// What this build does at a pixel, read before anything is traced: nothing (off the picture, or another build's pixel:
-// left as that build writes it), T cleared (no clear surface of the classes refracted), or traced.
-static const uint kTransmitNone = 0u, kTransmitClear = 1u, kTransmitTraced = 2u;
-// One exit (each early return of an inlined function is another OpSwitch in its SPIR-V).
-uint transmit_kind(uint3 id) {
+// Whether this build traces a pixel, asked before anything is: its clear surface is of the build's class. (One exit: each early return of an
+// inlined function is another OpSwitch in its SPIR-V.)
+bool transmit_takes(uint3 id) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    uint kind = kTransmitNone;
+    bool takes = false;
     if (id.x < width && id.y < height) {
+#if RT_TRANSMIT_REFERENCE
+        g_t_mean[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
+#endif
         const int3 here = int3(id.xy, 0);
         const uint item = g_item_map.Load(here).x;
-        kind = RT_TRANSMIT_PIXELS > 1 ? kTransmitNone : kTransmitClear;  // T is cleared once, by the first
-        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {
+        if (g_guide.Load(here).a != 0.0f && item != 0u) {
             const uint klass = g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u;
-            const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #if RT_TRANSMIT_PIXELS == 0
-            const bool mine = true;
+            takes = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #else
-            const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;
-            const bool mine = klass == kBuildClass && from_under == (RT_TRANSMIT_PIXELS == 2);
+            takes = klass == kBuildClass;
 #endif
-            kind = !refracts ? kind : mine ? kTransmitTraced : kTransmitNone;
         }
     }
-    return kind;
+    return takes;
 }
 
-// A pixel transmit_kind gives as traced.
+// A pixel transmit_takes.
 void transmit_pixel(uint3 id, bool lone) {
     const int3 here = int3(id.xy, 0);
     const float4 guide = g_guide.Load(here);
@@ -1262,12 +1261,6 @@ void transmit_pixel(uint3 id, bool lone) {
         // About the sun the water and the sky glow (kUnderGlowWide: how far a wave's slope still finds it): by it every wave is seen from below.
         under += (under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden) + kUnderGlow * under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden + kUnderGlowWide)) *
                  (g_sun_light.rgb * under_sun);
-        rt_count(24u);
-        if ((g_more.z & 65536u) != 0u) {
-            // rt_dev transmit_why under water: green the window (out into the air), red total internal reflection.
-            g_out[id.xy] = float4(float3(4.0f * mirror_share, 4.0f * (1.0f - mirror_share), 0.0f), 1.0f);
-            return;
-        }
         rt_count_sum(52u, rt_is_finite(under) ? 0u : 1u);  // a light not finite, counted before rt_radiance hides it
         g_out[id.xy] = float4(rt_radiance(under, 64.0f), 1.0f);
         return;
@@ -1385,11 +1378,6 @@ void transmit_pixel(uint3 id, bool lone) {
     // The sun's visibility at the surface for the water's own light (g_more.z bit 0: the sun traced; else all of it,
     // as the light pass takes a stage without one).
     const float3 sun_v = (g_more.z & 1u) != 0u ? saturate(sun_on_surface(int2(id.xy))) : float3(1.0f, 1.0f, 1.0f);
-    // rt_dev transmit_why (g_more.z bit 16): water's way shown in place of T, by how its walk ended: green the bed met
-    // (darker by the way under water, e^(-way / the stage's water clear)), blue out through the body's own far face onto
-    // something, red out through it onto nothing (deep), yellow no face but the open sheet's own (deep), magenta no T.
-    const bool why = water && (g_more.z & 65536u) != 0u;
-    float3 why_colour = float3(1.0f, 0.0f, 1.0f);
     float foam_passed = 1.0f;  // a fall: what of the frame behind it T leaves to the frame (rt_clear.hlsl): none, T is whole
     const uint self = item - 1u;
     // Water: under the surface (the eye's ray refracted, at cosine cos_t to the normal), from `above` (a ray
@@ -1651,7 +1639,6 @@ void transmit_pixel(uint3 id, bool lone) {
                 // a bed ever farther down fades to. Asked first whether the sheet itself stood within a skin of the pixel's place, a
                 // place a skin off was left to what the game had drawn there: the Star Festival's moat was teal and starry navy by patches.
                 deep = true;
-                why_colour = float3(1.0f, 1.0f, 0.0f);
                 break;
             }
             // The step's look: the first step's for a solid thing before the face met (water's from above the
@@ -1804,7 +1791,6 @@ void transmit_pixel(uint3 id, bool lone) {
                 if (way_kind == kWayWater && first) {
                     bed = true;
                     way = shore ? shore_way : max(k.far_ - to_surface, 0.0f) + shelf_way;
-                    why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (kMeetsGlass && way_kind == kWayBody && solid) {
                     inside += k.far_;
                     before = gem_inside ? kGemBefore : 1.0f;
@@ -2075,9 +2061,6 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
         }
         if (way_kind == kWayWater) {
-            if (deep_test) {
-                why_colour = open_end ? float3(1.0f, 0.0f, 0.0f) * (0.5f + 0.5f * bottomless) : float3(0.0f, 0.0f, 1.0f);
-            }
             // The water's own optics alone (audit 03 §5.4; RT-AAA spec, Rule 0): what is seen through `way` units of it
             // by Beer-Lambert over its absorption and its particles' scattering, and the light the water itself sends
             // toward the eye over that way (water_glow); deep water (bottomless) the medium's own light over an endless
@@ -2242,27 +2225,6 @@ void transmit_pixel(uint3 id, bool lone) {
     if (foam) {
         t = fall_sum / float(kFallLooks);
     }
-    if (why) {
-        // Cyan: a water face stands on the eye's ray nearer than this layer's surface (another sheet is the one seen).
-        RayDesc eye;
-        eye.Origin = look * 1.0f;
-        eye.Direction = look;
-        eye.TMin = 0.0f;
-        eye.TMax = max(length(s.at) - 2.0f * s.skin - 1.0f, 0.0f);
-        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> nearer;
-        nearer.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, eye);
-        bool sheet_in_front = false;
-        while (nearer.Proceed()) {
-            const uint other = rt_hit_item(nearer.CandidateInstanceID());
-            if ((g_items.Load(g_at.x + other * kItemBytes + 44u) & 255u) == kClassWater) {
-                sheet_in_front = true;
-                nearer.Abort();
-            }
-        }
-        g_out[id.xy] = float4((sheet_in_front ? float3(0.0f, 1.0f, 1.0f) : why_colour) * 4.0f, 1.0f);
-        return;
-    }
-    rt_count(24u);  // refracted pixels (rt-inputs)
 #if RT_TRANSMIT_REFERENCE
     {
         // Summed while nothing moves (the reference's own restarts start it again), held at the most samples.
@@ -2288,37 +2250,24 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
 }
 
-// A pixel told apart before the loop: T cleared where nothing is traced (the reference's sums too); whether it is traced.
-bool transmit_take(uint3 px, uint width, uint height) {
-#if RT_TRANSMIT_REFERENCE
-    if (px.x < width && px.y < height) {
-        g_t_mean[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
-    }
-#endif
-    const uint kind = transmit_kind(px);
-    if (kind == kTransmitClear) {
-        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-    return kind == kTransmitTraced;
-}
-
 // The pixels a thread traces: its own, and on the checkerboard its row partner where the board left it out with no
 // traced pixel of its surface beside it (rt_checker_lone). One call in a loop: the body inlined once (twice, the SPIR-V
 // of rt_transmit.hlsl overflows its ids). Each pixel is told apart (transmit_kind) before the loop, which runs only for
 // the traced: told apart inside it, a pixel with no clear surface still paid the loop's set-up, and a stage with almost
 // none (Sand Clock) took 9.7 ms of transmit a frame on Apple's M6 at 2560x1440.
 [numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
-    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
+    // Every pixel of its tile, or this frame's half of the checkerboard (rt_checker.hlsli).
+    const uint3 id = rt_checker_pixel(clear_tile_thread(kBuildTiles, group.xy, within.xy, g_pass.y != 0u));
     uint width, height;
     g_out.GetDimensions(width, height);
     const uint3 partner = rt_checker_partner(id);
     const bool also = g_pass.y != 0u && partner.x < width && partner.y < height &&
                       rt_checker_lone(int2(partner.xy), g_guide, width, height);
-    const bool mine = transmit_take(id, width, height);
+    const bool mine = transmit_takes(id);
     bool theirs = false;
     if (also) {
-        theirs = transmit_take(partner, width, height);
+        theirs = transmit_takes(partner);
     }
     const uint traced = (mine ? 1u : 0u) | (theirs ? 2u : 0u);  // bit 0 its own pixel, bit 1 its partner
     [loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {

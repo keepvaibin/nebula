@@ -100,6 +100,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Guide Specular Motion", ImageFormat::Rg16f, RtSize::Guides, false},
     {"Nebula RT Guide Roughness", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Clear Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Clear Tiles", ImageFormat::R32ui, RtSize::ClearTiles, false},
     {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, true},
     {"clear-guide-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Normal", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -178,6 +179,10 @@ constexpr std::uint32_t transmit_level(std::uint32_t parts) noexcept { return pa
 // The light volume's part (rt_frame.hlsli kPartVolume): off, or the air traced (rt_volume.hlsl g_pass.y 2 Low, 0
 // Medium, 1 High).
 constexpr std::uint32_t kPartVolume = 5u;
+// Where a kind's groups lie in the clear tiles' counts, by what a group covers: 16 x 16 pixels (0), 16 x 8 (1), 8 x 8 (2).
+constexpr std::uint32_t tile_groups(RtClearTiles kind, std::uint32_t form) noexcept {
+    return static_cast<std::uint32_t>(kind) * kRtTileCountBytes + 4u + form * 12u;
+}
 constexpr std::uint32_t volume_level(std::uint32_t parts) noexcept { return parts >> (kPartVolume * 2u) & 3u; }
 constexpr std::uint32_t volume_preset(std::uint32_t level) noexcept { return level >= 3u ? 1u : level == 2u ? 0u : 2u; }
 
@@ -668,6 +673,7 @@ RtPlan RtWalk::layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept 
 bool rt_res_read_after_walk(RtRes res) noexcept {
     switch (rt_res_base(res)) {
     case RtRes::ItemMap: case RtRes::ItemMap2:  // every later pass binds them at t6, the reactive pass too
+    case RtRes::ClearTiles:                     // and the clear layer's passes its tiles at t19
     case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearShown:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
     case RtRes::RrSpecularMotion: case RtRes::RrRoughness:
@@ -866,7 +872,8 @@ bool RtWalk::start(gpu::Device* device, void* texture_layout) {
     if (!backend_.start(device, texture_layout)) {
         return false;
     }
-    if (!ensure_cache(true, 0u)) {
+    clear_counts_ = backend_.make_buffer(kRtTileKinds * kRtTileCountBytes, "clear-tiles");
+    if (!ensure_cache(true, 0u) || clear_counts_ == rt::kNoBuffer) {
         std::fprintf(stderr, "[rt] the device has no memory for the radiance cache (%.0f MB): ray tracing is off\n",
                      static_cast<double>(2u * (rt::kSharcHashBytes + rt::kSharcDataBytes)) / 1048576.0);
         stop();
@@ -919,7 +926,7 @@ void RtWalk::stop() noexcept {
     std::fill(std::begin(sharc_hash_), std::end(sharc_hash_), rt::kNoBuffer);
     std::fill(std::begin(sharc_data_), std::end(sharc_data_), rt::kNoBuffer);
     sharc_rest_ = 0u;
-    instance_buffer_ = rt::kNoBuffer;
+    clear_counts_ = instance_buffer_ = rt::kNoBuffer;
     instance_capacity_ = 0u;
     skin_buffer_ = rt::kNoBuffer;
     skin_capacity_ = 0u;
@@ -1058,11 +1065,12 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     const auto extent = [&](const RtResInfo& info, unsigned& w, unsigned& h, unsigned& d) {
         const bool froxel = info.size == RtSize::Froxel;
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
-                         : info.size == RtSize::Tiles ? ceil_div(width, 16u)
+                         : info.size == RtSize::Tiles || info.size == RtSize::ClearTiles ? ceil_div(width, 16u)
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
+                         : info.size == RtSize::ClearTiles ? kRtTileKinds * ceil_div(height, 16u)
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
         d = froxel ? kRtFroxels[2] : 1u;
@@ -2097,6 +2105,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
+    // What blends and is not for the eye's ray to find (kRtItemRinged).
+    const auto passed = [&in](std::uint32_t id, std::uint32_t mask) {
+        const std::size_t flags = std::size_t{id} * kRtItemWords + 1u;
+        return (mask & rt::kMaskBlended) != 0u && (flags >= in.items.size() || (in.items[flags] & kRtItemRinged) == 0u);
+    };
     for (std::size_t n = 0; n < in.instances.size(); ++n) {
         const RtInstanceIn& instance = in.instances[n];
         const std::uint8_t owner = water_items.instances[n];
@@ -2112,6 +2125,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : instance.mask, name, instance.faces,
                      instance.kind);
+        if (passed(instance.id, instance.mask)) {
+            scene_.mark_not_opaque();
+        }
         if (instance.mirror_view) {
             scene_.mark_mirror_view();
         }
@@ -2129,6 +2145,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
                              in.skins[i].kind);
+        if (passed(in.skins[i].id, in.skins[i].mask)) {
+            scene_.mark_not_opaque();
+        }
         if (in.skins[i].mirror_view) {
             scene_.mark_mirror_view();
         }
@@ -2140,7 +2159,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {
         const std::uint64_t name = geometry_.name(kParticlesKey);
         if (name != 0u) {
-            scene_.place_in_view(frame_particles_item, rt::kMaskParticles, name, rt::Faces::Both, rt::kKindCard);
+            scene_.place_in_view(frame_particles_item, rt::kMaskParticles, name, rt::Faces::Front, rt::kKindCard);
         } else {
             ++report.waiting;  // the quads' first build still to come
         }
@@ -2262,8 +2281,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     std::memset(items.cpu, 0, item_bytes);
-    frame_glass_ = rt_items_hold(in.items, kRtItemClassGlass);
-    frame_falls_ = rt_items_hold(in.items, kRtItemClassFall);
     if (!in.items.empty()) {
         std::memcpy(items.cpu, in.items.data(), in.items.size_bytes());
         // The water draws the rings take: named by no pixel of the clear layer (rt_water_vis.hlsli).
@@ -2597,6 +2614,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             binds.textures[1] = clear_items;  // t6: the clear layer's visibility buffer
         }
         if (node.shader == RtShader::PrimaryVis) {
+            backend_.buffer_for(clear_counts_, false);
+            binds.write_buffer = clear_counts_;
+        } else if (node.grid == RtGrid::ClearTiles) {
+            backend_.buffer_for(clear_counts_, true);
+            binds.reads[19u - 9u] = image(RtRes::ClearTiles);  // t19
+            binds.groups = clear_counts_;
+            binds.groups_at = tile_groups(node.shader == RtShader::Transmit ? RtClearTiles::Water : RtClearTiles::Any,
+                                          node.shader == RtShader::Sun ? 0u : checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear) ? 1u : 2u);
+        }
+        if (node.shader == RtShader::PrimaryVis) {
             // What the raster drew (t8) and the visibility table (t3, at g_pass.w): the lookup's inputs.
             binds.textures[3] = node.clear ? in.water_vis : in.vis;
             binds.buffers[2] = vis_table_view;
@@ -2623,7 +2650,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             pc.pass[0] = node.clear ? 1u : 0u;  // g_pass.x: the second layer (rt_frame.hlsli rt_second_layer)
             // g_pass.y: the step; primary-vis-clear's, 1 where the water's rings stand in the scene (rt_water_vis.hlsli).
             pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ || rt_items_ray_found(in.items) ? 1u : 0u) : step;
-            pc.pass[2] = node.last;
+            const bool clear_filtered = !plan.paths && (!plan.raw || in.guide_form.clear_apart);  // clear-time runs
+            pc.pass[2] = node.shader == RtShader::PrimaryVis && node.clear && !clear_filtered ? 1u : node.last;
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
             const bool scatter_ran = ran(RtRes::Scatter);
             const auto takes = [&](std::size_t read) { return node.reads[read] != RtRes::None && ran(node.reads[read]); };  // bound and written
@@ -2661,7 +2689,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // was in the walk before) and nothing else reads the surface under it: an outside denoiser's guides, the path-traced
                 // reference, a developer's view.
                 pc.pass[1] = plan.clear && clear_before_ && !plan.paths && !plan.reference && !plan.guides && in.view == 0u &&
-                                     written[static_cast<std::size_t>(RtRes::Guide2)] != 0u
+                                     written[static_cast<std::size_t>(RtRes::Material2)] != 0u
                                  ? 1u
                                  : 0u;
             } else if (node.shader == RtShader::PrimaryVis) {
@@ -2670,7 +2698,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[1] = checker;
                 // g_pass.z bit 1: the air's scatter is bound (t18); bit 3: its filter over time follows and takes light (not the
                 // path-traced reference's).
-                pc.pass[2] = (scatter_ran ? 2u : 0u) | (plan.paths || (plan.raw && !in.guide_form.clear_apart) ? 0u : 8u);
+                pc.pass[2] = (scatter_ran ? 2u : 0u) | (clear_filtered ? 8u : 0u);
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
                 pc.pass[2] = history && volume_before_ && (node.shader == RtShader::Volume || paths_history) ? 1u : 0u;
@@ -2716,7 +2744,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // world's turn from the eye's.
                 pc.pass[3] = (written[static_cast<std::size_t>(RtRes::ReflectRaw)] != 0u ? 1u : 0u) | 2u |
                              (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::Guide2)] != 0u ? 8u : 0u) | (in.guide_form.rec709 ? 16u : 0u) |
+                             (written[static_cast<std::size_t>(RtRes::Material2)] != 0u ? 8u : 0u) | (in.guide_form.rec709 ? 16u : 0u) |
                              (in.guide_form.clear_apart ? 32u : 0u) | (binds.textures[3].texture != nullptr ? 64u : 0u);
                 for (int row = 0; row < 3; ++row) {
                     for (int col = 0; col < 3; ++col) {
@@ -2741,8 +2769,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(wide, 8u), groups_y = ceil_div(high, 8u);
-            if ((checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) ||
-                (indirect_halved && node.shader == RtShader::Indirect) || ((reflect_halved || wide_halved) && node.shader == RtShader::Reflect)) {
+            if ((indirect_halved && node.shader == RtShader::Indirect) || ((reflect_halved || wide_halved) && node.shader == RtShader::Reflect)) {
                 groups_x = ceil_div(ceil_div(wide, indirect_quartered && node.shader == RtShader::Indirect ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
             } else if (node.shader == RtShader::Lights && !node.clear && lights_level(in.parts) == 1u) {
                 // Low's checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
@@ -2782,30 +2809,27 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (timing_ && !begun) {
                 backend_.time_mark(stretch, false);
             }
-            done = backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u), binds, staged.groups[0], staged.groups[1]);
+            done = backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u, in.under_water), binds, staged.groups[0], staged.groups[1]);
             if (done && node.shader == RtShader::SharcClear) {  // the cache's other table
                 rt::PassBinds second = binds;
                 second.sharc_hash_write = sharc_hash_[sharc_rest_ ^ 1u];
                 second.sharc_data_write = sharc_data_[sharc_rest_ ^ 1u];
                 done = backend_.dispatch(RtShader::SharcClear, second, staged.groups[0], staged.groups[1]);
             }
-            // Water seen from under it, glass and falls each have a build of transmit (rt_transmit.hlsl RT_TRANSMIT_PIXELS), with its
-            // binds and grid, on the frames that can hold them: a pass with none of its pixels on screen still costs .14 ms at native
-            // 4K. Each is timed apart (kRtTimedExtraNames). One refused, T is not written: half of it is not one the clear pass may read.
+            // Glass and falls each have a build of transmit (rt_transmit.hlsl RT_TRANSMIT_PIXELS), with its binds, on their own tiles, timed
+            // apart (kRtTimedExtraNames). One refused, T is not written: half of it is not one the clear pass may read.
             unsigned last_stretch = stretch;
-            const std::pair<RtShader, bool> further[] = {
-                {RtShader::TransmitUnder, in.under_water}, {RtShader::TransmitGlass, frame_glass_}, {RtShader::TransmitFall, frame_falls_}};
+            const std::pair<RtShader, RtClearTiles> further[] = {{RtShader::TransmitGlass, RtClearTiles::Glass}, {RtShader::TransmitFall, RtClearTiles::Fall}};
             for (std::size_t k = 0; done && node.shader == RtShader::Transmit && k < std::size(further); ++k) {
-                if (!further[k].second) {
-                    continue;
-                }
                 const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(kRtNodeCount + k);
                 if (timing_) {
                     backend_.time_mark(last_stretch, true);
                     backend_.time_mark(own, false);
                 }
                 last_stretch = own;
-                done = backend_.dispatch(further[k].first, binds, staged.groups[0], staged.groups[1]);
+                rt::PassBinds other = binds;
+                other.groups_at = tile_groups(further[k].second, checker != 0u ? 1u : 2u);
+                done = backend_.dispatch(further[k].first, other, staged.groups[0], staged.groups[1]);
             }
             if (timing_ && done) {
                 backend_.time_mark(last_stretch, true);

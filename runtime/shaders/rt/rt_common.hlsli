@@ -204,12 +204,7 @@ static const uint kMeshNone = 9u;
 Texture2D<float4> g_textures[] : register(t0, space1);
 SamplerState g_wrap : register(s0);
 #include "rt_counters.hlsli"
-// The sun's occluder bins after the counters (rt_backend.h kOccluderBins; g_more.z bit 15, rt_dev sun_occluders): a sun
-// ray's blocker by its item's index, the second layer's water first, then every other surface. The last six bins of
-// each run: kOccluderLayerTwo a second layer pixel the pass takes, kOccluderNoSurface one of them it leaves at 1 (no
-// surface in the guide, or no traced sun), kOccluderReached the ray reached the sun (blended things on it letting 5% or more through),
-// kOccluderTurned the surface turned from the sun (no ray), kOccluderBlended no solid blocker but the blended things on
-// the ray let through under 5%, kOccluderPast an item past the bins.
+// A diagnostic's bins after the counters (rt_backend.h kOccluderBins).
 static const uint kOccluderFirst = 64u, kOccluderBins = 4096u;
 // The census of items (g_more.z bit 20, rt_walk.h kRtCountItems; rt_apply.hlsl): three words an item from the bins'
 // first, the rows they hold.
@@ -229,20 +224,6 @@ static const uint kRtHasBubbles = 1u << 28u;
 static const uint kRtPassCounts = 1u << 29u;
 static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
-static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
-static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
-static const uint kOccluderBlended = kOccluderBins - 2u, kOccluderPast = kOccluderBins - 1u;
-// rt_dev sun_occluders 2 (g_more.z bit 17): the second layer's pixels binned by their own item instead.
-void rt_count_layer_item(bool water, uint item) {
-    if ((g_more.z & 131072u) != 0u) {
-        InterlockedAdd(g_counters[kOccluderFirst + (water ? 0u : kOccluderBins) + min(item, kOccluderPast)], 1u);
-    }
-}
-void rt_count_occluder(bool water, uint bin) {
-    if ((g_more.z & 32768u) != 0u) {
-        InterlockedAdd(g_counters[kOccluderFirst + (water ? 0u : kOccluderBins) + min(bin, kOccluderPast)], 1u);
-    }
-}
 
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 // sRGB's decode: rt_lin (rt_frame.hlsli).
@@ -696,7 +677,6 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
         if (clipped) {
             return true;
         }
-        rt_count(22u);
         return false;
     }
     const uint base = mesh_at(arena);
@@ -795,7 +775,6 @@ float occluder_at_but(float3 origin, float3 direction, float reach, uint mask, b
     float2 where_;
     float far_;
     const bool hit = nearest_on_ray(origin, direction, reach, mask, any, own, met, triangle_, where_, far_);
-    rt_count(17u);
     return hit ? far_ : -1.0f;
 }
 
@@ -1334,7 +1313,6 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
             query.Abort();
         }
     }
-    rt_count(17u);
     const bool stopped = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
     s_shadow_at = stopped ? query.CommittedRayT() : -1.0f;
     return stopped;

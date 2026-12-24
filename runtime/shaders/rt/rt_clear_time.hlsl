@@ -112,8 +112,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool skipped = rt_checker_skipped(id.xy) && !rt_checker_lone(pixel, g_guide, width, height);
     bool own = !skipped;  // what the pixel shows is its surface's own (traced, or a traced neighbour of it met)
     const float3 normal = rt_unpack_normal(guide.a);
-    const float4 raw = !skipped ? g_clear.Load(int3(pixel, 0)) : guide.a != 0.0f ? filled(pixel, guide, width, height, own)
-                                                                                 : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const float4 raw = guide.a == 0.0f ? float4(0.0f, 0.0f, 0.0f, 0.0f)  // no clear surface, and off the layer's tiles nothing written
+                       : !skipped      ? g_clear.Load(int3(pixel, 0)) : filled(pixel, guide, width, height, own);
     if ((raw.a <= 0.0f && !skipped) || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals
         put(id, guide, raw.rgb, 1.0f, raw.a);
         return;

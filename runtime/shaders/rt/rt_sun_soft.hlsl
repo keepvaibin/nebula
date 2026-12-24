@@ -7,6 +7,7 @@
 // Pass constants: g_pass.y the step, 1 along the rows, 2 down the columns.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_clear_tiles.hlsli"
 
 Texture2D<uint2> g_item_map : register(t6);
 Texture2D<float4> g_in : register(t9);     // step 1 the sun's V as traced (a the caster's distance); step 2 step 1's
@@ -18,7 +19,8 @@ static const int kSeek = 2, kSeekStep = 4;    // the caster sought on taps 4 pix
 static const float kDepth = 0.02f;            // the share of the eye distance a tap may differ by
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
+    const uint3 id = clear_tile_thread(kTilesAny, group.xy, within.xy, false);
     uint width, height;
     g_out.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {

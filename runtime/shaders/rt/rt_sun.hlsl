@@ -17,6 +17,7 @@
 #include "rt_sheets.hlsli"
 #include "rt_history.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -153,10 +154,6 @@ float4 sun_ray(int2 pixel, bool second) {
     g_ray_own_slot = 0xFFFFFFFFu;
     if (occluder >= 0.0f) {
         v = float4(share, share, share, min(occluder + clear, kFarthestOccluder));
-        if (!second) {
-            InterlockedAdd(g_counters[18], 1u);
-            rt_count_occluder(a.on_water, met);
-        }
     } else {
         float first;
         float3 tint = float3(1.0f, 1.0f, 1.0f);  // below high, blended things cast no shadow
@@ -167,12 +164,8 @@ float4 sun_ray(int2 pixel, bool second) {
             g_sun_even = true;  // the lines of the waves are laid on after the filters (rt_apply.hlsl sun_lines)
             tint = let_through_from(from, toward, 200000.0f, a.on_water, first);
         }
-        const bool dimmed = first >= 0.0f && dot(tint, float3(0.2126f, 0.7152f, 0.0722f)) < 0.05f;
         if (first >= 0.0f) {
             v = float4(tint, min(first + clear, kFarthestOccluder));
-        }
-        if (!second) {
-            rt_count_occluder(a.on_water, dimmed ? kOccluderBlended : kOccluderReached);
         }
     }
     return v;
@@ -222,7 +215,10 @@ bool sun_beside(uint place, uint item, out float4 v) {
 }
 
 [numthreads(16, 16, 1)]
-void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat : SV_GroupIndex) {
+    const bool layer_two = rt_second_layer();
+    const uint2 corner = (layer_two ? clear_tile(kTilesAny, group.y * kTileRow + group.x) : group.xy) * kGroupSide;
+    const uint3 id = uint3(corner + within.xy, 0u);
     uint width, height;
     g_sun_raw.GetDimensions(width, height);
     if (flat == 0u) {
@@ -233,24 +229,17 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     s_first[flat] = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 pixel = int2(id.xy);
-    const bool layer_two = rt_second_layer();
     const uint item = id.x < width && id.y < height ? g_item_map.Load(int3(pixel, 0)).x : 0u;
     bool asked = false, first = false, second = false;
     float was = -1.0f;  // its V in the walk before's average
     if (id.x < width && id.y < height && (!layer_two || item != 0u)) {
         const float4 guide = g_guide.Load(int3(pixel, 0));
         const bool none = guide.a == 0.0f || (g_more.z & 1u) == 0u || rt_part(kPartSun) == 0u;
-        if (layer_two) {
-            const bool layer_water = (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u) == kClassWater;
-            rt_count_occluder(layer_water, guide.a == 0.0f || (g_more.z & 1u) == 0u ? kOccluderNoSurface : kOccluderLayerTwo);
-            rt_count_layer_item(layer_water, item - 1u);
-        }
         float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);
         // (The sun's part off, where only the clear layer's pass runs: the sun unshadowed, no ray.)
         if (!none) {
             const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
             const SunAsk a = sun_ask(pixel, guide, s);
-            InterlockedAdd(g_counters[16], 1u);
             asked = a.asked;
             if (!asked) {
                 // Its V is no sample of the light beside it: told apart (kSunUnasked), or a turning body's shaded side took the 1 of the faces
@@ -258,7 +247,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
                 if (!layer_two) {
                     v.w = kSunUnasked;
                 }
-                rt_count_occluder(a.on_water, kOccluderTurned);
             }
         }
         if (asked) {
@@ -274,7 +262,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
             g_sun_raw[id.xy] = rt_finite(v);
         }
     }
-    const int2 corner = int2(group.xy * kGroupSide);
     float4 taken = float4(0.0f, 0.0f, 0.0f, 0.0f);
     bool own = first;  // it traces a ray of its own; else it has `taken`
     uint begun = 0u;
@@ -292,7 +279,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
         const uint rays = s_count;
         [loop] for (uint e = begun + flat; e < rays; e += kGroupThreads) {
             const uint ray = s_rays[e];
-            const float4 seen = sun_ray(corner + int2(ray & 15u, ray >> 4u & 15u), (ray & kRaySecond) != 0u);
+            const float4 seen = sun_ray(int2(corner) + int2(ray & 15u, ray >> 4u & 15u), (ray & kRaySecond) != 0u);
             s_seen[ray] = uint2(f32tof16(seen.r) | f32tof16(seen.g) << 16u, f32tof16(seen.b) | f32tof16(seen.a) << 16u);
             const uint shade = uint(255.0f * saturate(sun_mean(seen.rgb)));
             InterlockedMin(s_least, shade);

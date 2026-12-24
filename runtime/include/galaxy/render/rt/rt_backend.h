@@ -149,9 +149,8 @@ inline constexpr unsigned kPassSea = 4u, kPassSeaRegister = 32u, kPassSeaArrays 
 inline constexpr unsigned kPassMeshArenas = 8u, kPassMeshBuffers = kPassMeshArenas + 1u;
 // The counters a pass may add to (u8), read back a frame later: numbers for proofs and diagnostics.
 inline constexpr unsigned kCounters = 64u;
-// After them, a diagnostic's bins (rt_dev sun_occluders): each sun ray's blocker counted by its item, the item's index
-// in the frame's list (kOccluderBins - 1: past the bins); first for the second layer's water surfaces, then for every
-// other surface. Cleared and read back only while the diagnostic counts (Backend::count_occluders).
+// After them, a diagnostic's bins (--diagnostics rt-items, rt-signals), cleared and read back only while one counts
+// (Backend::count_occluders).
 inline constexpr unsigned kOccluderBins = 4096u;
 inline constexpr unsigned kCounterWords = kCounters + 2u * kOccluderBins;
 // The SHaRC radiance cache's registers (rt_bindings.hlsli): two buffers of the tracer's, each read as a ByteAddressBuffer
@@ -193,6 +192,8 @@ struct PassBinds {
     bool counters = false;                     // u8
     std::uint32_t write_buffer = kNoBuffer;    // u9: a buffer of the tracer's, whole (make_buffer)
     bool write_apart = false;                  // u9's dispatches so marked each write a range of their own: they run side by side
+    std::uint32_t groups = kNoBuffer;          // a buffer of the tracer's in read use whose three uint32 at byte `groups_at` are the
+    std::uint32_t groups_at = 0u;              // dispatch's groups, counted by a pass before it; none: the groups `dispatch` is given
     std::uint32_t sharc_hash_read = kNoBuffer;   // t30: a buffer of the tracer's, whole (make_buffer), in read use (buffer_for)
     std::uint32_t sharc_data_read = kNoBuffer;   // t31: the same
     std::uint32_t sharc_hash_write = kNoBuffer;  // u10: a buffer of the tracer's, whole, in write use

@@ -1576,7 +1576,11 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.set->pipelines[index]);
     const VkDescriptorSet sets[2] = {set, s.texture_set};
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.set->layout, 0u, 2u, sets, 0u, nullptr);
-    vkCmdDispatch(commands, groups_x, groups_y, 1u);
+    if (binds.groups < s.buffers.size()) {
+        vkCmdDispatchIndirect(commands, s.buffers[binds.groups].buffer, s.buffers[binds.groups].offset + binds.groups_at);
+    } else {
+        vkCmdDispatch(commands, groups_x, groups_y, 1u);
+    }
     return true;
 }
 
@@ -1720,7 +1724,8 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     buffer_info.size = bytes + kRangeAlign;
     buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
                         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-                        VK_BUFFER_USAGE_TRANSFER_DST_BIT;  // make_filled_buffer's copy
+                        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |  // PassBinds::groups
+                        VK_BUFFER_USAGE_TRANSFER_DST_BIT;      // make_filled_buffer's copy
     if (state_->micromaps) {
         buffer_info.usage |= VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT;  // a micromap's input
     }
@@ -1949,10 +1954,12 @@ void Backend::buffer_for(std::uint32_t buffer, bool builds) {
         return;
     }
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask = builds ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT;
-    barrier.dstAccessMask = builds ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_SHADER_WRITE_BIT;
-    // Read by the structures' builds, or by passes (the radiance cache's tables).
-    constexpr VkPipelineStageFlags kReaders = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    // Read by the structures' builds, by passes (the radiance cache's tables) or as a dispatch's groups.
+    constexpr VkPipelineStageFlags kReaders = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                              VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+    constexpr VkAccessFlags kReads = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    barrier.srcAccessMask = builds ? VK_ACCESS_SHADER_WRITE_BIT : kReads;
+    barrier.dstAccessMask = builds ? kReads : VK_ACCESS_SHADER_WRITE_BIT;
     vkCmdPipelineBarrier(state_->commands,
                          builds ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : kReaders,
                          builds ? kReaders : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u,
