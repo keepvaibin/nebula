@@ -179,15 +179,7 @@ RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3
     const float jump_room = 3.0f * error + 0.05f * max(there.x, before.x) + 5e-4f + 0.5f * spread.x;
     const float jump = saturate((step_ - jump_room) / jump_room);
     m.fast = lerp(was.fast, about, max(jump, 1.0f / min(was.frames + 1.0f, rt_lasts(kRtFastFrames, rate))));
-    // A lone bright ray: held to what the light here is known to do.
-    const float3 slow = rt_perceive(was.slow);
-    float3 fresh = now;
-    const float usual = max(mean.x + 2.5f * spread.x, slow.x + 6.0f * was.spread) + 0.01f;
-    const float has = rt_perceived(rt_ycocg_luma(now));
-    if (has > usual) {
-        fresh = now * ((exp2(usual) - 1.0f) / max(rt_ycocg_luma(now), 1e-6f));
-    }
-    const float3 fast = rt_perceive(m.fast);
+    const float3 slow = rt_perceive(was.slow), fast = rt_perceive(m.fast);
     const float room = error + 0.03f * max(fast.x, slow.x) + 3e-4f + 0.2f * spread.x;
     const float room_co = error + 0.06f * max(fast.x, slow.x) + 6e-4f + 0.4f * spread.y;
     const float room_cg = error + 0.06f * max(fast.x, slow.x) + 6e-4f + 0.4f * spread.z;
@@ -211,7 +203,7 @@ RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3
     // The age counts on to kRtYoungFrames where less is asked: a pixel of a steady light is not a new one (rt_denoise_history_fix.hlsl).
     const float asked = rt_frames_asked(spread, was.spread, mean.x, rate);
     m.frames = min(lerp(was.frames, min(was.frames, kRtFreshFrames), changed) + 1.0f, min(max(asked, kRtYoungFrames), most));
-    m.slow = lerp(kept, fresh, 1.0f / max(max(min(m.frames, asked), min(was.stands * (1.0f - changed) + 1.0f, most)), 1.0f));
+    m.slow = lerp(kept, now, 1.0f / max(max(min(m.frames, asked), min(was.stands * (1.0f - changed) + 1.0f, most)), 1.0f));
     m.stands = 0.0f;
     const float strays = min(abs(there.x - before.x), min(3.0f * error + 0.004f, rt_noise_most(spread, mean.x)));
     const float next = sqrt(max(lerp(was.spread * was.spread, strays * strays, 1.0f / min(was.frames + 1.0f, rt_lasts(kRtSpreadFrames, rate))), 0.0f));
@@ -308,12 +300,6 @@ float rt_noise_left(float spread, float frames, float held, float rate) {
 // grain there. (4 / 3: what a slope laid through nine takes of pure noise.)
 float rt_grain(float variance, float across, float down) {
     return sqrt(max(variance - (across * across + down * down) * (2.0f / 3.0f), 0.0f) * (4.0f / 3.0f));
-}
-// The same of a pixel whose average has just gone `moved` (perceived) to another light: it may be off by as much as a good part of that. The
-// pixels of one surface see a light change a frame or two apart, by chance; without this those that had and those that had not stood in
-// patches, each sure of its light, and the blur kept them so.
-float rt_noise_moved(float left, float moved, float changed) {
-    return max(left, 0.5f * moved * changed);
 }
 // Two ages (0 to 31 frames, whole) in one half float.
 float rt_ages(float one, float other) {

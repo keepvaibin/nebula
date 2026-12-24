@@ -350,8 +350,7 @@ void remember_pixel(uint2 id, uint2 local, int2 size) {
     const float moved_d = was_d.frames >= 1.0f ? rt_apart(rt_perceive(d.slow), rt_perceive(was_d.slow)) : 0.0f;
     const float moved_s = was_s.frames >= 1.0f ? rt_apart(rt_perceive(s.slow), rt_perceive(was_s.slow)) : 0.0f;
     const bool lit_d = changed_d > 0.5f && moved_d > 0.2f, lit_s = changed_s > 0.5f && moved_s > 0.2f;
-    g_noise[id] = rt_finite(float4(rt_noise_moved(rt_noise_left(stray_d, d.frames, kRtHeldDiffuse, rate), moved_d, changed_d),
-                                   rt_noise_moved(rt_noise_left(stray_s, s.frames, kRtHeldSpecular, rate), moved_s, changed_s), rt_ages(d.frames, s.frames), lit_d ? -1.0f : 1.0f));
+    g_noise[id] = rt_finite(float4(rt_noise_left(stray_d, d.frames, kRtHeldDiffuse, rate), rt_noise_left(stray_s, s.frames, kRtHeldSpecular, rate), rt_ages(d.frames, s.frames), lit_d ? -1.0f : 1.0f));
     g_specular_changed[id] = lit_s ? 1.0f : 0.0f;
 }
 
