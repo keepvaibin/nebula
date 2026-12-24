@@ -13,8 +13,8 @@ Texture2D<float4> g_base : register(t12);
 Texture2D<uint2> g_line_tiles : register(t13);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u0);  // rgb on a white body; a how far off they are, the nearer counting the more
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_shine : register(u1);  // rgb their highlight in the wide lobe, over what the surface mirrors; a how far off
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_fine : register(u2);   // the same in the sharp ones
-RT_FORMAT(rg32ui) RWTexture2D<uint2> g_pick : register(u3);     // x the segment to ask, from bit 16 its line; y the line the sharp highlight shows; kLineNone: none
+// x the segment to ask, from bit 16 its line; y the line the sharp highlight shows (kLineNone: none); zw that highlight as g_shine has the wide one, in halves
+RT_FORMAT(rgba32ui) RWTexture2D<uint4> g_pick : register(u2);
 
 uint2 line_word(int2 pixel, uint n) {
     return g_line_tiles.Load(int3(line_texel(uint2(pixel) >> 4u, n), 0));
@@ -32,22 +32,19 @@ struct LineOn {
     float body;
     float3 mirrored;
 };
-float4 line_halves(uint2 word) {
-    return float4(f16tof32(word.x & 0xFFFFu), f16tof32(word.x >> 16u), f16tof32(word.y & 0xFFFFu), f16tof32(word.y >> 16u));
-}
 // Their light there: the patch's of those far off, and each near one's.
 float4 lines_light(int2 pixel, LineOn on) {
     const uint patch_ = patch_at(pixel);
     const float2 across = asfloat(line_word(pixel, patch_)), far_ = asfloat(line_word(pixel, patch_ + 1u));
     const uint2 face = line_word(pixel, patch_ + 2u);
-    const float3 n = rt_unoct(line_halves(face).xy);
+    const float3 n = rt_unoct(line_unpack(face).xy);
     float3 t, b;
     rt_basis(n, t, b);
     const float3 place = (on.s.at - float3(across, far_.x)) / far_.y;
-    const float2 turn = float2(dot(on.s.smooth_, t), dot(on.s.smooth_, b)) / line_halves(face).z;
+    const float2 turn = float2(dot(on.s.smooth_, t), dot(on.s.smooth_, b)) / line_unpack(face).z;
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     [unroll] for (uint c = 0u; c < kLineCorners; ++c) {
-        sum += line_halves(line_word(pixel, patch_ + 3u + c)) * line_corner_share(c, place, turn);
+        sum += line_unpack(line_word(pixel, patch_ + 3u + c)) * line_corner_share(c, place, turn);
     }
     sum = max(sum, 0.0f);
     uint last = kLineNone;
@@ -187,13 +184,12 @@ uint line_asked(int2 pixel) {
     }
     return fine | (all(((pixel - line_turn()) & 1) == 0) || !lamps_left_out(pixel, g_guide, int2(width, height), material, item) ? 1u : 0u);
 }
-void line_light_at(uint2 id, uint asked) {
+void line_light_at(uint2 id, uint asked, uint many) {
     const int2 pixel = int2(id);
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    const uint many = line_word(pixel, kLineHead).x;
     float4 light = float4(0.0f, 0.0f, 0.0f, kNoOccluder), shine = light, fine = light;
     uint2 pick = uint2(kLineNone, kLineNone);
-    [branch] if (guide.a != 0.0f && many != 0u) {
+    [branch] if (guide.a != 0.0f) {
         const float4 material = g_material.Load(int3(pixel, 0));
         const uint item = g_item_map.Load(int3(pixel, 0)).x;
         LineOn on;
@@ -226,7 +222,7 @@ void line_light_at(uint2 id, uint asked) {
         // (By what the lines lay on its patch: the pixel's own may be another frame's to work out.)
         [branch] if ((asked & 2u) != 0u && line_sharp(material, item)) {
             float u = rt_sample(id, g_more.y, kSampleLightDisc | kSampleSecond).x;
-            fine = lines_shine(pixel, on, true, line_halves(line_word(pixel, patch_at(pixel) + 2u)).w, u, pick.y);
+            fine = lines_shine(pixel, on, true, line_unpack(line_word(pixel, patch_at(pixel) + 2u)).w, u, pick.y);
             fine.rgb = rt_radiance(fine.rgb * on.mirrored, 32.0f) / on.mirrored;
         }
     }
@@ -234,39 +230,36 @@ void line_light_at(uint2 id, uint asked) {
         g_light[id] = rt_finite(light);
         g_shine[id] = rt_finite(shine);
     }
-    g_fine[id] = rt_finite(fine);
-    g_pick[id] = pick;
+    g_pick[id] = uint4(pick, line_pack(rt_finite(fine)));
 }
 
+// A tile without a segment is left as it lies: the lamps' pass takes nothing from one.
 // On the checkerboard a group has 16 x 8 pixels: two patches' (rt_lines.hlsl). Its threads look which are asked for and share those out, one patch's after the
 // other's, so none waits on a pixel that has nothing to do and those side by side take the same segments.
 groupshared uint s_asked[128], s_many[2];
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
-    if (g_pass.y == 0u) {
-        const uint asked = line_asked(int2(thread.xy));
-        if (asked != 0u) {
-            line_light_at(thread.xy, asked);
-        }
-        return;
-    }
+    const bool half_ = g_pass.y != 0u;
+    const uint2 corner = group.xy * uint2(half_ ? 16u : 8u, 8u);
+    const uint many = line_word(int2(corner), kLineHead).x;
     if (flat < 2u) {
         s_many[flat] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint2 corner = group.xy * uint2(16u, 8u);
-    [unroll] for (uint k = 0u; k < 2u; ++k) {
-        const uint2 at = uint2(flat & 7u, flat >> 3u) + uint2(k * 8u, 0u);
-        const uint asked = line_asked(int2(corner + at));
-        if (asked != 0u) {
-            uint n;
-            InterlockedAdd(s_many[k], 1u, n);
-            s_asked[k == 0u ? n : 127u - n] = at.x | at.y << 4u | asked << 8u;
+    [branch] if (many != 0u) {
+        [loop] for (uint k = 0u; k < (half_ ? 2u : 1u); ++k) {
+            const uint2 at = uint2(flat & 7u, flat >> 3u) + uint2(k * 8u, 0u);
+            const uint asked = line_asked(int2(corner + at));
+            if (asked != 0u) {
+                uint n;
+                InterlockedAdd(s_many[k], 1u, n);
+                s_asked[k == 0u ? n : 127u - n] = at.x | at.y << 4u | asked << 8u;
+            }
         }
     }
     GroupMemoryBarrierWithGroupSync();
     [loop] for (uint n = flat; n < s_many[0] + s_many[1]; n += 64u) {
         const uint at = s_asked[n < s_many[0] ? n : 127u - (n - s_many[0])];
-        line_light_at(corner + uint2(at & 15u, at >> 4u & 15u), at >> 8u);
+        line_light_at(corner + uint2(at & 15u, at >> 4u & 15u), at >> 8u, many);
     }
 }

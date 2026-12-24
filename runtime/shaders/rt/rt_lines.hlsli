@@ -26,6 +26,12 @@ static const uint kLineNone = 0xFFFFFFFFu, kLineChances = 0xFFFFFu;
 uint line_of(uint word) {
     return word >> 16u & 511u;
 }
+uint2 line_pack(float4 v) {
+    return uint2(f32tof16(v.x) | f32tof16(v.y) << 16u, f32tof16(v.z) | f32tof16(v.w) << 16u);
+}
+float4 line_unpack(uint2 word) {
+    return float4(f16tof32(word.x & 0xFFFFu), f16tof32(word.x >> 16u), f16tof32(word.y & 0xFFFFu), f16tof32(word.y >> 16u));
+}
 uint2 line_texel(uint2 tile, uint n) {
     return tile * 16u + uint2(n & 15u, n >> 4u);
 }

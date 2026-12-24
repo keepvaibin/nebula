@@ -34,8 +34,8 @@ Texture2D<float4> g_material : register(t14);           // S.material: r roughne
 Texture2D<float4> g_base : register(t15);               // S.base: a metal's F0 colour
 Texture2D<float4> g_line_light : register(t16);         // what the glowing lines lay and show, and the segment to ask (rt_line_light.hlsl)
 Texture2D<float4> g_line_shine : register(t17);
-Texture2D<float4> g_line_fine : register(t18);
-Texture2D<uint2> g_line_pick : register(t19);
+Texture2D<uint4> g_line_pick : register(t18);
+Texture2D<uint2> g_line_tiles : register(t19);
 // rgb the light on the body; a how wide the light's shadows are, units (twice the lamp's radius: the denoiser blurs no wider;
 // kNoOccluder where none reaches), -1 where no ray was cast this frame (the checkerboard).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights : register(u0);
@@ -197,8 +197,15 @@ float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, fl
 
 // ---- The glowing lines (rt_lines.hlsli): all of them, as whole of them arrives as the one segment drawn finds open, at a point drawn by what it lays.
 static const float kLineAsks = 0.02f;  // of the pixel's other lamps' light and highlight: under it all lines together ask no ray
+// Whether the pixel's tile has any of them: where it has none nothing is written for it (rt_line_light.hlsl).
+bool lines_near(int2 pixel) {
+    return g_line_tiles.Load(int3(line_texel(uint2(pixel) >> 4u, kLineHead), 0)).x != 0u;
+}
 // `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
 void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, inout float wide) {
+    [branch] if (!lines_near(pixel)) {
+        return;
+    }
     float4 light = g_line_light.Load(int3(pixel, 0)), shine = g_line_shine.Load(int3(pixel, 0));
     uint pick = g_line_pick.Load(int3(pixel, 0)).x;
     const float4 material = g_material.Load(int3(pixel, 0));
@@ -214,7 +221,7 @@ void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, 
             pick = kLineNone;
             float u = rt_unit(rt_hash(seed + 36887u)), sum = 0.0f;
             [unroll] for (uint k = 0u; k < 4u; ++k) {
-                if (share[k] > 0.0f) {
+                if (share[k] > 0.0f && lines_near(from[k])) {
                     const float4 lays = g_line_light.Load(int3(from[k], 0)), shows = g_line_shine.Load(int3(from[k], 0));
                     light += share[k] * float4(lays.rgb, 1.0f / max(lays.a, 1.0f));
                     shine += share[k] * float4(shows.rgb, 1.0f / max(shows.a, 1.0f));
@@ -236,8 +243,9 @@ void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, 
     }
     // The sharp highlight, and whose shadow the one ray asks for: by what each shows the eye.
     [branch] if (line_sharp(material, item)) {
-        const float4 fine = g_line_fine.Load(int3(pixel, 0));
-        const uint shown_ = g_line_pick.Load(int3(pixel, 0)).y;
+        const uint4 sharp_ = g_line_pick.Load(int3(pixel, 0));
+        const float4 fine = line_unpack(sharp_.zw);
+        const uint shown_ = sharp_.y;
         [branch] if (shown_ != kLineNone) {
             const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), 0.0f);
             const PbrLook look = mirror_look(item, mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb), abs(dot(s.smooth_, normalize(s.at))), 0.0f, kRtFlat);
