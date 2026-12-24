@@ -1940,10 +1940,10 @@ void transmit_pixel(uint3 id, bool lone) {
                 // time averages which); through glass and crystal, which show its grain, every one (rt_grid_light_whole's walk). Then the
                 // sun. All of them turns of one loop, their rays by one textual shadow walk (each textual ray query is another copy of the
                 // walk in the pass: RTQA-051).
-                RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, true);
                 const bool one_lamp = way_kind == kWayWater;
-                const uint turns = lit ? 0u : one_lamp ? 1u : lamps.run.y;
                 const uint lamp_self = rt_hit_self(last.l.h);
+                RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, lamp_self, !one_lamp && !lit);
+                const uint turns = lit ? 0u : one_lamp ? 1u : lamps.run.y;
                 [loop] for (uint k = 0u; k <= turns; ++k) {
                     const bool sun_turn = k == turns;
                     float3 light = float3(0.0f, 0.0f, 0.0f), ray_from = sun_from, ray_dir = toward;

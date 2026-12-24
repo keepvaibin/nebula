@@ -1532,6 +1532,12 @@ static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by o
 // them, in their colour and at their distance: a cell of Star Bits beside one lamp lit as twelve Star Bits. The frame's
 // count of cells past kGridWhole is logged ("the lamp grid", rt_glue.cpp): Gearmo's Buoy Base 0 to 44 of them.
 static const uint kGridWhole = 8u;  // rt_emitters.h kRtGridWholeRays
+// Below High a light that lays less at the point than this share of the strongest one's takes no ray either, but the share of light the traced ones
+// found: at Medium a quarter, at Low all but the strongest. By the lights there alone, no chance in it, so as free of grain as every light its ray.
+float rt_grid_ray_least() {
+    const uint level = rt_part(kPartTransmit);
+    return level >= 3u ? 0.0f : level == 2u ? 0.25f : 0.99f;
+}
 // The walk over the cell's lights in pieces, so a caller can trace their shadow rays with its own in one textual
 // shadow walk (rt_transmit.hlsl's walk end: the lights and the sun; RTQA-051, each textual ray query is another copy of
 // the walk in the pass): rt_grid_whole_begin, then for each k < `count` rt_grid_whole_light (true: trace its ray, then
@@ -1542,10 +1548,17 @@ struct RtGridWhole {
     float3 at, n, from;
     float3 sum, rest;
     float open_, lit;  // the traced lights' luminance unshadowed and as their rays found it
+    float least;       // the luminance a light must lay there to have a ray of its own (rt_grid_ray_least)
     uint traced;
     bool shadowed;
 };
-RtGridWhole rt_grid_whole_begin(float3 at, float3 n, bool shadowed) {
+// Light k of the cell as it lies at the point, unshadowed (`self`: rt_emitter_light's).
+float3 rt_grid_lays(RtGridWhole g, uint k, uint self, out float4 place, out uint slot) {
+    const uint entry = g_tiles.Load(g_shade.grid.y + (g.run.x + k) * 4u);
+    const float3 light = rt_emitter_light(entry & 0xFFFFu, g.at, g.n, self, place, slot) * float(max(entry >> 16u, 1u));
+    return rt_lum(light) > 0.0f ? light * rt_lamp_water(place.xyz - g.at) : float3(0.0f, 0.0f, 0.0f);
+}
+RtGridWhole rt_grid_whole_begin(float3 at, float3 n, uint self, bool shadowed) {
     RtGridWhole g;
     g.run = uint2(0u, 0u);
     g.at = at;
@@ -1555,6 +1568,7 @@ RtGridWhole rt_grid_whole_begin(float3 at, float3 n, bool shadowed) {
     g.rest = g.sum;
     g.open_ = 0.0f;
     g.lit = 0.0f;
+    g.least = 0.0f;
     g.traced = 0u;
     g.shadowed = shadowed;
     if (g_shade.grid.z == 0u) {
@@ -1566,6 +1580,14 @@ RtGridWhole rt_grid_whole_begin(float3 at, float3 n, bool shadowed) {
         return g;
     }
     g.run = g_tiles.Load2(g_shade.grid.x + uint((cell.z * 16 + cell.y) * 32 + cell.x) * 8u);
+    const float share = shadowed && g.run.y > 1u ? rt_grid_ray_least() : 0.0f;
+    [branch] if (share > 0.0f) {
+        [loop] for (uint k = 0u; k < g.run.y; ++k) {
+            float4 place;
+            uint slot;
+            g.least = max(g.least, share * rt_lum(rt_grid_lays(g, k, self, place, slot)));
+        }
+    }
     return g;
 }
 // Light k (< g.run.y): true where its shadow ray is to be traced, from g.from along `dir` to `reach` (rt_through's:
@@ -1574,17 +1596,15 @@ bool rt_grid_whole_light(inout RtGridWhole g, uint k, uint self, out float3 ligh
                          out float4 place) {
     dir = float3(0.0f, 0.0f, 1.0f);
     reach = 0.0f;
-    const uint entry = g_tiles.Load(g_shade.grid.y + (g.run.x + k) * 4u);
-    light = rt_emitter_light(entry & 0xFFFFu, g.at, g.n, self, place, slot) * float(max(entry >> 16u, 1u));
+    light = rt_grid_lays(g, k, self, place, slot);
     if (!(rt_lum(light) > 0.0f)) {
         return false;
     }
-    light *= rt_lamp_water(place.xyz - g.at);
     if (!g.shadowed) {
         g.sum += light;
         return false;
     }
-    if (g.traced >= kGridWhole) {
+    if (g.traced >= kGridWhole || rt_lum(light) < g.least) {
         g.rest += light;
         return false;
     }
@@ -1610,7 +1630,7 @@ float3 rt_grid_whole_end(RtGridWhole g) {
 // rt_grid_whole_light's (from `from`; a reach of 1 or less asks none).
 bool rt_grid_one(float3 at, float3 n, uint self, inout uint seed, out float3 light, out float3 from, out float3 dir, out float reach, out uint slot,
                  out float4 place) {
-    const RtGridWhole g = rt_grid_whole_begin(at, n, true);
+    const RtGridWhole g = rt_grid_whole_begin(at, n, self, false);  // (its cell alone: the one drawn has its ray whatever it lays)
     light = float3(0.0f, 0.0f, 0.0f);
     from = g.from;
     dir = float3(0.0f, 0.0f, 1.0f);
@@ -1655,7 +1675,7 @@ float3 rt_grid_light_one(float3 at, float3 n, uint self, inout uint seed) {
     return reach > 1.0f ? light * rt_through(from, dir, reach, slot) : light;
 }
 float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
-    RtGridWhole g = rt_grid_whole_begin(at, n, shadowed);
+    RtGridWhole g = rt_grid_whole_begin(at, n, self, shadowed);
     [loop] for (uint k = 0u; k < g.run.y; ++k) {
         float3 light, dir;
         float reach;

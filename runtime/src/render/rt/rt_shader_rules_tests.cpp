@@ -2566,6 +2566,19 @@ bool one_light_stands_for_all() {
     ok &= expect(holds(body(shade, "bool rt_grid_one("), "light *= sum / rt_lum(light) * rt_lamp_water(place.xyz - at);") && holds(transmit, "lit = rt_grid_one(last.l.h.at,") &&
                      holds(transmit, "lit = rt_grid_whole_light(lamps, k, lamp_self,") && holds(transmit, "rt_grid_whole_took(lamps, light, through);"),
                  "rt_shade.hlsli rt_grid_one: the light drawn carries all of theirs");
+    // Behind glass every light of the cell counts at every level; from High up each of the first eight has its own ray, below it those that lay a share of
+    // the strongest one's light, which always has one. Planted: a level from High up that spares a ray; a cell whose lights all go without.
+    const auto spares = [](const std::string& text) {
+        return holds(body(text, "float rt_grid_ray_least()"), "return level >= 3u ? 0.0f : level == 2u ? 0.25f : 0.99f;") &&
+               holds(body(text, "bool rt_grid_whole_light("), "if (g.traced >= kGridWhole || rt_lum(light) < g.least) {") &&
+               holds(body(text, "RtGridWhole rt_grid_whole_begin("), "g.least = max(g.least, share * rt_lum(rt_grid_lays(g, k, self, place, slot)));");
+    };
+    const auto planted_in = [](std::string text, const std::string& from, const char* to) {
+        const std::size_t at = text.find(from);
+        return at == std::string::npos ? text : text.replace(at, from.size(), to);
+    };
+    ok &= expect(spares(shade) && !spares(planted_in(shade, "level >= 3u ? 0.0f", "level >= 4u ? 0.0f")) && !spares(planted_in(shade, "0.25f : 0.99f", "0.25f : 1.01f")),
+                 "rt_shade.hlsli: the lamps behind glass below High, the strongest by its ray");
     const double chance[3] = {1.0, 2.0, 1.5}, shows[3] = {1.0, 0.0, 2.5}, all = chance[0] + chance[1] + chance[2];
     double mean = 0.0, planted = 0.0;
     std::uint32_t seed = 11u;
