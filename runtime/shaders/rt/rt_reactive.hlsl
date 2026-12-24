@@ -11,9 +11,9 @@
 // least g_pass_value[0].x, as much as that denoiser asks, for its history holds waves that have no motion to follow.
 // Where the signals go out raw (g_more.z bit 2048) the mask is DLSS Ray Reconstruction's bias toward this frame's colour, and that
 // colour is one ray a pixel: where it is set the denoiser gives up its history and shows the noise. A lamp's or a reflection's
-// change is told there from raw rays, so chance alone set it, and a glow's soft light over a still wall is still. So it holds only
-// what moves and has no motion to follow, and never the whole of it: foam (kBiasFoam), a blended draw that hides what lies behind
-// it (kBiasCover: a puff, a spark's middle), and something that moves in a mirror and was outside the picture the frame before
+// change is told there from raw rays, so chance alone set it. So it holds only
+// what moves and has no motion to follow, and never the whole of it: foam (kBiasFoam), a blended draw by as much as it hides of what lies behind
+// it (kBiasCover: the rest is the ground's own noise; from no alpha up, or thin glitter kept a trail under a step at 0.6), and something that moves in a mirror and was outside the picture the frame before
 // (kBiasLost, t10 where g_pass.w bit 6: rt_reflect.hlsl). Metal's denoiser keeps the mask as the other upscalers have it.
 // Dispatched by the walk at the scene's end (core/rt_walk.h RtWalk::reactive, RenderCore::rt_reactive).
 #include "rt_bindings.hlsli"
@@ -29,7 +29,7 @@ Texture2D<uint2> g_told : register(t9);  // RtRes::DenoiseNoise
 #if !defined(NEBULA_METAL)
 Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z 1 where it moves itself; g_pass.w 64
 static const float kBiasFoam = 0.6f, kBiasCover = 0.5f, kBiasLost = 0.5f;  // of 1, no history at all
-static const float kCoverLeast = 0.6f, kCoverWhole = 0.9f;  // a blended draw's alpha (program.hlsli holds it to 0.9)
+static const float kCoverWhole = 0.9f;  // the most a blended draw's alpha comes to (program.hlsli)
 #endif
 RT_FORMAT(r16f) RWTexture2D<float> g_reactive : register(u7);  // the renderer's reactive mask (vk::kReactiveFormat on Vulkan)
 
@@ -50,7 +50,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #if !defined(NEBULA_METAL)
     if ((g_more.z & 2048u) != 0u) {
         // Read as well as written: only the adapters DLSS Ray Reconstruction runs on come here, and they read this format.
-        float bias = kBiasCover * smoothstep(kCoverLeast, kCoverWhole, g_reactive[id.xy]);
+        float bias = kBiasCover * saturate(g_reactive[id.xy] / kCoverWhole);
         const uint falls = (g_pass.w & 2u) != 0u ? g_item_map.Load(int3(id.xy, 0)).x : 0u;
         if (falls != 0u && reactive_falls(falls)) {
             bias = kBiasFoam;

@@ -207,6 +207,7 @@ bool ray_reconstruction_takes_linear_light() {
         ok &= expect(holds(rr, "guides.light") && holds(rr, "guides.light_out") && !holds(rr, "in.color") && !holds(rr, "in.output,"),
                      (std::string(file) + ": the denoiser takes and gives light, never the scene's own targets").c_str());
     }
+    ok &= expect(holds(shader("rt_reactive.hlsl"), "bias = kBiasCover * saturate(g_reactive[id.xy] / kCoverWhole);"), "the bias follows a blended draw from no alpha up");
     const std::string guides = shader("rt_rr_guides.hlsl");
     ok &= expect(holds(guides, "RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u0);") &&
                      holds(guides, "RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);"),
