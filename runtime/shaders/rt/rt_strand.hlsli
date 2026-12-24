@@ -258,6 +258,28 @@ RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, 
     }
     return sum;
 }
+// About what the strand lays there, by a few joints: a chance to draw one light of many by, never a light shown. Never none where rt_strand_light gives any:
+// a joint's pieces lie up to `stray` nearer, and higher over the face, than it does.
+static const float kRtStrandAboutFine = 0.4f;
+RtStrandLight rt_strand_about(uint first, uint count, float3 at, float3 facing, float r2, float reach2) {
+    RtStrandLight sum = rt_strand_none();
+    RtStrandWalk walk = rt_strand_walk(first, count, facing, kRtStrandDull, kRtStrandAboutFine);
+    const float r = sqrt(r2);
+    while (walk.piece < count) {
+        const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
+        const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, nearest = max(u0, min(u1, 0.0f)), p2 = dot(seen.foot, seen.foot);
+        const float far_ = max(sqrt(nearest * nearest + p2) - seen.stray, 0.0f), h = dot(facing, seen.foot), k = dot(facing, seen.way), slack = seen.stray + r;
+        const float end = k > 0.0f ? u1 : u0, m2 = p2 + r2 + seen.stray * seen.stray, m = sqrt(m2);
+        const float turned = max(saturate((h + k * nearest + slack) / (far_ + slack)), 0.5f * saturate((h + k * end + slack) / (sqrt(end * end + p2) + slack)));
+        const float mine = seen.share * turned * atan2(m * (u1 - u0), m2 + u0 * u1) * r2 / (m * 2.0f * seen.half_) * rt_reach_window(far_ * far_, reach2);
+        sum.share += mine;
+        if (mine > sum.most) {
+            sum.most = mine;
+            sum.to = seen.foot + seen.way * nearest;
+        }
+    }
+    return sum;
+}
 // Its light in the air, which faces no way: r^2 / (d^2 + r^2) averaged over the line. `to`: the way to its nearest place.
 RtStrandLight rt_strand_air(uint first, uint count, float3 at, float r2, float reach2) {
     RtStrandLight sum = rt_strand_none();

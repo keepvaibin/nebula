@@ -1319,8 +1319,8 @@ void rt_count_dome_directions(uint2 id) {
 // ---- Light.
 // Emitter `index` of the frame's list at a surface, unshadowed, as a share of the surface's own colour
 // (rt_common.hlsli emitter_light: its facing, n.l, no wrap).
-float3 rt_emitter_light(uint index, float3 at, float3 n, uint self, out float4 place, out uint slot) {
-    return emitter_light(g_glow.x + index * 48u, at, n, self, place, slot);
+float3 rt_emitter_light(uint index, float3 at, float3 n, uint self, out float4 place, out uint slot, bool about = false) {
+    return emitter_light(g_glow.x + index * 48u, at, n, self, place, slot, about);
 }
 // The slot whose lamps a hit takes none of (emitter_light's `self`), as the eye's pixel has it (rt_lights.hlsl): its own where
 // it glows; a being's other parts take its lamps but the one inside its body.
@@ -1449,6 +1449,7 @@ float rt_hit_facing(RtHit h) {
 // list (rt_grid_draw.hlsli: the strongest first), so a cell of no more lights than that has every one looked at once: with two drawn
 // anywhere in it, a lamp mirrored off the screen was found on some frames and not on others. Lights outside the grid (over 60 m away)
 // are not seen by bounce rays.
+// A glowing line is drawn by about what it lays (rt_strand_about) and only the one kept is worked out: whatever it was drawn by, the mean is the light's.
 static const uint kGridDrawn = 8u;
 // For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
 static const uint kGridDrawnBounce = 4u;
@@ -1474,7 +1475,8 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     float sum = 0.0f, kept_target = 0.0f;
     float3 kept = float3(0.0f, 0.0f, 0.0f);
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    uint kept_slot = 0u;
+    uint kept_slot = 0u, kept_index = 0u;
+    float kept_stands = 0.0f;
     const uint drawn = min(run.y, most);
     [loop] for (uint k = 0u; k < drawn; ++k) {
         const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
@@ -1482,8 +1484,8 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u);
         float4 place;
         uint slot;
-        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u) * stretch);
-        light *= rt_lamp_water(place.xyz - at);
+        const float stands = float(max(entry >> 16u, 1u) * stretch);
+        const float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot, true) * rt_lamp_water(place.xyz - at) * stands;
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
             continue;
@@ -1494,10 +1496,19 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
             kept_target = target;
             kept_place = place;
             kept_slot = slot;
+            kept_index = entry & 0xFFFFu;
+            kept_stands = stands;
         }
     }
     if (!(kept_target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
+    }
+    [branch] if (kept_index < g_grid.w) {
+        kept = rt_emitter_light(kept_index, at, n, self, kept_place, kept_slot) * kept_stands;
+        kept *= rt_lamp_water(kept_place.xyz - at);
+        if (!(rt_lum(kept) > 0.0f)) {
+            return float3(0.0f, 0.0f, 0.0f);
+        }
     }
     float3 estimate = kept * (sum / kept_target);
     if (shadowed) {

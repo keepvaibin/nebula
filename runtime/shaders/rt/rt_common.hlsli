@@ -1361,7 +1361,8 @@ RtSegment rt_segment(uint n) {  // after the emitters, 32 bytes each (rt_walk.cp
 // `self`: the slot whose lamps light nothing here (none: 0xFFFFFFFF). Its bit 31 set: the slot in its low bits is lit
 // by its lamps but those inside its body (shape bit 3 on a sphere, kRtShapeOwnBody: a being's own glow).
 static const uint kSelfOnlyOwnBody = 0x80000000u, kShapeOwnBody = 8u;
-float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
+// `about`: a line's by rt_strand_about, to draw by alone.
+float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot, bool about = false) {
     place = asfloat(RT_WIDE(g_drops, emitter));
     const float4 colour = asfloat(RT_WIDE(g_drops, emitter + 16u));
     // Out of reach from every point of its own body (its nearest is no nearer than its middle less its radius): nothing, its other
@@ -1381,7 +1382,13 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     [branch] if ((kind_word & 0xFFFFu) == kRtEmitterStrand) {
         const uint shape = g_drops.Load(emitter + 40u);
         const float reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
-        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, rt_strand_count(kind_word), at, facing, place.w * place.w, reach * reach, kRtStrandRayFine);
+        const uint first = shape & 0xFFFFu, count = rt_strand_count(kind_word);
+        RtStrandLight strand;
+        [branch] if (about) {
+            strand = rt_strand_about(first, count, at, facing, place.w * place.w, reach * reach);
+        } else {
+            strand = rt_strand_light(first, count, at, facing, place.w * place.w, reach * reach, kRtStrandRayFine);
+        }
         place = float4(at + strand.to, rt_strand_thick(strand.to, facing, place.w));
         const bool on_it = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
         return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * strand.share;
