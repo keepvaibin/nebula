@@ -109,11 +109,12 @@ void gather_pixel(uint2 id, int2 size) {
             } else if (!traced && mirror.a == 0.0f && around.a >= 0.0f) {
                 sum_add(r, around.rgb, around.a, lobe);
             }
-            // (The lamps give highlights from Medium up alone, where every pixel has its ray.)
-            if (lamps) {
-                const float4 shine = g_shine.Load(there);
-                sum_add(s, shine.rgb, shine.a > 0.0f ? shine.a : kFar, lobe);
-            }
+        }
+        // The lamps' highlights (a -1: left out this frame; such a pixel takes its item's, whatever they face, before none).
+        const float shown = own_d.a < 0.0f ? max(lobe, kStandIn) : lobe;
+        [branch] if (lamps && shown > 0.0f) {
+            const float4 shine = g_shine.Load(there);
+            sum_add(s, shine.rgb, shine.a > 0.0f ? shine.a : kFar, shine.a >= 0.0f ? shown : 0.0f);
         }
     }
     // The pixel's own: whole, or where it is alone (a finger, a blade of grass a pixel wide) one among its item's taps, whatever they face. By itself
