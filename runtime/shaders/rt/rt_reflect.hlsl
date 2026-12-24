@@ -36,6 +36,7 @@ Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_motion : register(t11);
 Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_shown_before : register(t13);  // the frame before's DiffuseOut: the light on what the screen showed
+Texture2D<float4> g_normals_before : register(t14);
 Texture2D<float4> g_base : register(t15);
 Texture2D<float4> g_guide_before : register(t18);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);
@@ -160,12 +161,8 @@ float4 hit_told(int2 pixel, float4 guide, float3 n, float roughness, RtHit h, fl
     }
     const float2 centre = float2(pixel) + 0.5f;
     float3 normal_before = rt_normal_before(n);
-    const int2 was = int2(floor(centre + motion.xy));
-    if (rt_surface_moves(pixel, guide.r, motion) && all(was >= 0) && all(was < size)) {
-        const float4 before = g_guide_before.Load(int3(was, 0));
-        if (denoise_same_item(guide, before)) {
-            normal_before = rt_unpack_normal(before.a);
-        }
+    if (rt_surface_moves(pixel, guide.r, motion)) {
+        normal_before = rt_faced_then(g_guide_before, g_normals_before, centre + motion.xy, size, guide, motion.z, normal_before);
     }
     bool own;
     const float3 seen = stood_before(h, dir, far_, own);
