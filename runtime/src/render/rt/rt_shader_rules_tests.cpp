@@ -801,9 +801,14 @@ bool the_clear_tiles_are_all_taken() {
                          holds(tiles, "kTileCountBytes = 40u;") && holds(tiles, "clear_tile(kind, group.y / parts.y * kTileRow + group.x / parts.x)") &&
                          holds(tiles, "(tile * parts + group % parts) * 8u + within"),
                      "the lists as the walk knows them (rt_walk.h RtClearTiles)");
-    ok &= expect(holds(vis, "if (at % kTileRow == 0u) {") && holds(vis, "uint4(0u, kTileRow, 0u, 1u)") && holds(vis, "uint3(kTileRow, 0u, 1u)") &&
-                     holds(vis, "uint3(2u * kTileRow, 0u, 1u)") && holds(vis, "counts + 8u, 1u") && holds(vis, "counts + 20u, 2u") && holds(vis, "counts + 32u, 2u"),
-                 "a tile that begins a row counts the row's groups");
+    // A block's tiles are listed together, by the last of them to tell what it holds: one atomic word a kind has both.
+    ok &= expect(constant(tiles, "kTileBlock") == 4.0 && holds(vis, "if (told >> 16u != held.x * held.y || listed == 0u) {") &&
+                     holds(vis, "held = min(tiles - block * kTileBlock, kTileBlock)") && holds(vis, "if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {") &&
+                     holds(vis, "g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));"),
+                 "every tile tells its block, and the block's last lists them");
+    ok &= expect(holds(vis, "rows = (at + listed + kTileRow - 1u) / kTileRow - (at + kTileRow - 1u) / kTileRow;") && holds(vis, "uint4(0u, kTileRow, 0u, 1u)") && holds(vis, "uint3(kTileRow, 0u, 1u)") &&
+                     holds(vis, "uint3(2u * kTileRow, 0u, 1u)") && holds(vis, "counts + 8u, rows") && holds(vis, "counts + 20u, 2u * rows") && holds(vis, "counts + 32u, 2u * rows"),
+                 "the tiles that begin a row count its groups");
     const auto taken = [](unsigned listed, unsigned across, unsigned down, bool late) {  // groups a tile
         std::vector<unsigned> parts(listed, 0u);
         const unsigned rows = late ? listed / 32u : (listed + 31u) / 32u;

@@ -33,7 +33,9 @@
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_tile_list : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_layer_guide : register(u2);
-RWByteAddressBuffer g_tile_counts : register(u9);  // kTileCountBytes a kind, started over by the opaque layer's pass: it runs first
+// kTileCountBytes a kind, then a word a kind for each block of tiles: a bit a tile that holds the kind, the tiles that told so from bit 16.
+// Started over by the opaque layer's pass: it runs first.
+RWByteAddressBuffer g_tile_counts : register(u9);
 // What the raster drew (vis_buffer.h kVisFormat; the clear layer: kWaterVisFormat, the same word).
 Texture2D<uint2> g_raster_vis : register(t8);
 uint table_items() { return g_drops.Load(g_pass.w); }
@@ -58,20 +60,32 @@ bool list_lookup(uint2 word, out uint item, out uint primitive) {
 // Whether the tracer can read item `item`'s triangles (item word 2: its arena, kMeshNone and over none).
 bool item_has_mesh(uint item) { return g_items.Load(g_at.x + item * kItemBytes + 8u) < kMeshNone; }
 
-void list_tile(uint2 tile, uint kinds) {
-    uint width, height;
-    g_tile_list.GetDimensions(width, height);
+uint block_words(uint2 block, uint width) {
+    return kTileKinds * (kTileCountBytes + 4u * (block.y * ((width + kTileBlock - 1u) / kTileBlock) + block.x));
+}
+// The last tile of a block to tell what it holds lists the block's.
+void list_tile(uint2 tile, uint kinds, uint2 tiles) {
+    const uint2 block = tile / kTileBlock, held = min(tiles - block * kTileBlock, kTileBlock), in_ = tile % kTileBlock;
     for (uint kind = 0u; kind < kTileKinds; ++kind) {
-        if ((kinds >> kind & 1u) != 0u) {
-            const uint counts = kind * kTileCountBytes;
-            uint at;
-            g_tile_counts.InterlockedAdd(counts, 1u, at);
-            g_tile_list[uint2(at % width, at / width + kind * (height / kTileKinds))] = tile.x | tile.y << 16u;
-            if (at % kTileRow == 0u) {  // a row of groups more
-                g_tile_counts.InterlockedAdd(counts + 8u, 1u);
-                g_tile_counts.InterlockedAdd(counts + 20u, 2u);
-                g_tile_counts.InterlockedAdd(counts + 32u, 2u);
-            }
+        uint told;
+        const uint tells = 1u << 16u | (kinds >> kind & 1u) << (in_.y * kTileBlock + in_.x);
+        g_tile_counts.InterlockedAdd(block_words(block, tiles.x) + kind * 4u, tells, told);
+        told += tells;
+        const uint counts = kind * kTileCountBytes, listed = countbits(told & 0xFFFFu);
+        if (told >> 16u != held.x * held.y || listed == 0u) {
+            continue;
+        }
+        uint at;
+        g_tile_counts.InterlockedAdd(counts, listed, at);
+        const uint rows = (at + listed + kTileRow - 1u) / kTileRow - (at + kTileRow - 1u) / kTileRow;  // of groups, that begin in it
+        g_tile_counts.InterlockedAdd(counts + 8u, rows);
+        g_tile_counts.InterlockedAdd(counts + 20u, 2u * rows);
+        g_tile_counts.InterlockedAdd(counts + 32u, 2u * rows);
+        for (uint left = told & 0xFFFFu; left != 0u; left &= left - 1u) {
+            const uint next = firstbitlow(left);
+            const uint2 named = block * kTileBlock + uint2(next % kTileBlock, next / kTileBlock);
+            g_tile_list[uint2(at % tiles.x, at / tiles.x + kind * tiles.y)] = named.x | named.y << 16u;
+            ++at;
         }
     }
 }
@@ -130,12 +144,18 @@ groupshared uint s_kinds;
 
 [numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
+    uint2 tiles;
+    g_vis.GetDimensions(tiles.x, tiles.y);
+    tiles = (tiles + kTileSide - 1u) / kTileSide;
     if (flat == 0u) {
         s_kinds = 0u;
         for (uint kind = 0u; g_pass.x == 0u && all(group.xy == 0u) && kind < kTileKinds; ++kind) {
             g_tile_counts.Store4(kind * kTileCountBytes, uint4(0u, kTileRow, 0u, 1u));
             g_tile_counts.Store3(kind * kTileCountBytes + 16u, uint3(kTileRow, 0u, 1u));
             g_tile_counts.Store3(kind * kTileCountBytes + 28u, uint3(2u * kTileRow, 0u, 1u));
+        }
+        if (g_pass.x == 0u && all(group.xy % kTileBlock == 0u)) {
+            g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -145,8 +165,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     }
     GroupMemoryBarrierWithGroupSync();
     // g_pass.z 1: the clear pass's picture is shown as it is, with no filter over time to empty it off the layer: it runs on every tile.
-    const uint listed = s_kinds | (g_pass.z != 0u ? 1u << kTilesAny : 0u);
-    if (flat == 0u && listed != 0u) {
-        list_tile(group.xy, listed);
+    if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {
+        list_tile(group.xy, s_kinds | (g_pass.z != 0u ? 1u << kTilesAny : 0u), tiles);
     }
 }

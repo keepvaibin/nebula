@@ -872,7 +872,7 @@ bool RtWalk::start(gpu::Device* device, void* texture_layout) {
     if (!backend_.start(device, texture_layout)) {
         return false;
     }
-    clear_counts_ = backend_.make_buffer(kRtTileKinds * kRtTileCountBytes, "clear-tiles");
+    clear_counts_ = backend_.make_buffer(kRtTileKinds * (kRtTileCountBytes + 4u * kRtTileBlocks), "clear-tiles");
     if (!ensure_cache(true, 0u) || clear_counts_ == rt::kNoBuffer) {
         std::fprintf(stderr, "[rt] the device has no memory for the radiance cache (%.0f MB): ray tracing is off\n",
                      static_cast<double>(2u * (rt::kSharcHashBytes + rt::kSharcDataBytes)) / 1048576.0);

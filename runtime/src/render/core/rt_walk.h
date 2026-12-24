@@ -154,6 +154,7 @@ enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels,
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
 inline constexpr std::uint32_t kRtTileKinds = static_cast<std::uint32_t>(RtClearTiles::Count), kRtTileCountBytes = 40u;
+inline constexpr std::uint32_t kRtTileBlocks = 16384u;  // the blocks of 64 x 64 pixels a picture may have (rt_primary_vis.hlsl block_words)
 // The light volume's cells across, down and in depth (rt_volume.hlsl, rt_scatter.hlsl kCells).
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr unsigned kRtSharcStride = 4u;
