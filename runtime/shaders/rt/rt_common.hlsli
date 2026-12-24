@@ -797,7 +797,7 @@ static const float kWaterClear = 6000.0f;
 // With the eye under water the stage's own (rt_stages.tsv water clear, g_look.w; default 1770) times kWaterClarity: how far a swimmer sees.
 static const float kWaterClarity = 7.0f;
 float rt_water_clear() {
-    return (g_more.z & 4096u) == 0u ? kWaterClear : (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
+    return !rt_eye_under() ? kWaterClear : (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
 // Water's absorption against green's: red's 1/e way 22 metres, green's 60, blue's 150 (kWaterClear), so its colour comes of the way through it alone: none
@@ -837,7 +837,7 @@ static const float kWaterLongestLook = 20000.0f;
 // A swimmer's eye is used to the light under water: of the red a beam loses on its way down he sees this share gone.
 static const float kUnderUsed = 0.3f;
 float3 rt_water_absorb(float way) {
-    return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));
+    return rt_water_taken(min(way, kWaterLongestWay) * (rt_eye_under() ? kUnderUsed : 1.0f));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
@@ -849,7 +849,7 @@ float rt_water_particle_ways() {
 }
 // What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
 float3 rt_water_view(float way) {
-    const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;
+    const float held = rt_eye_under() ? min(way, kWaterLongestLook) : way;
     return rt_water_taken(held) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
 }
 // What the water itself scatters back over `way` units of it (what it takes from the bed's picture is what it sends
@@ -892,9 +892,6 @@ float3 rt_water_scattered(float way, float3 v) {
 static const float kUnderBackscatter = 0.3f;
 static const float kUnderForward = 0.75f;
 static const float kUnderScatterWay = 0.5f;
-bool rt_eye_under() {
-    return (g_more.z & 4096u) != 0u;
-}
 float3 rt_under_scattered(float way, float3 v) {
     return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }

@@ -17,7 +17,7 @@
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
 //   title screen's far Earth;
 //   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
-//   transmit_kind): each pixel is written by one of transmit, transmit_under and transmit_glass, the loop runs for the
+//   transmit_kind): each pixel is written by one of transmit, transmit_under, transmit_glass and transmit_fall, the loop runs for the
 //   traced alone, and the glass build's class is a constant (its water and falls paths left out of it);
 //   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met);
 //   a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, E2E P1-4);
@@ -414,7 +414,7 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
                   "a bounce takes the sun of what the screen shows from its picture, where that faces the sun");
 }
 
-// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold_water): each of the walks for it alone asks first. A rough mirror's ray
+// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold): each of the walks for it alone asks first. A rough mirror's ray
 // walked all the glass of a dry stage for it, one ray more a leg.
 bool no_ray_looks_for_water_that_is_not_there() {
     const std::string shade = shader("rt_shade.hlsli");
@@ -766,26 +766,26 @@ bool no_ray_starts_past_its_end() {
 // The clear layer's refraction (rt_transmit.hlsl): which build writes a pixel is told apart (transmit_kind) before the
 // loop that traces it. Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame
 // over Sand Clock on Apple's M6 at 2560x1440. A twin of transmit_kind over every class, the eye above and under water:
-// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3), cleared where no class
+// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3, transmit_fall 4), cleared where no class
 // refracts, and a pixel of another build's left alone.
 bool transmit_tells_its_pixels_apart_first() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
     const std::string kind = body(text, "uint transmit_kind(uint3 id)");
-    ok &= expect(holds(kind, "kind = kTransmitClear;\n        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
-                 "no clear surface: T cleared");
+    ok &= expect(holds(kind, "kind = RT_TRANSMIT_PIXELS > 1 ? kTransmitNone : kTransmitClear;") &&
+                     holds(kind, "if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
+                 "no clear surface: T cleared, by the first build alone");
     ok &= expect(holds(kind, "const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;") &&
                      holds(kind, "const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;"),
                  "water, falls and glass refract; water seen from under it by the frame's flag");
-    ok &= expect(holds(kind, "#if RT_TRANSMIT_PIXELS == 3\n            kind = klass == kClassGlass ? kTransmitTraced : kTransmitNone;") &&
-                     holds(kind, "#elif RT_TRANSMIT_PIXELS == 2\n            kind = !refracts ? kTransmitClear : from_under ? kTransmitTraced : kTransmitNone;") &&
-                     holds(kind, "kind = klass == kClassGlass || from_under ? kTransmitNone : refracts ? kTransmitTraced : kTransmitClear;\n#else\n"
-                                 "            kind = refracts ? kTransmitTraced : kTransmitClear;"),
+    ok &= expect(holds(kind, "const bool mine = klass == kBuildClass && from_under == (RT_TRANSMIT_PIXELS == 2);") &&
+                     holds(kind, "kind = !refracts ? kind : mine ? kTransmitTraced : kTransmitNone;") &&
+                     holds(text, "kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;"),
                  "each build's pixels (the twin's rules below)");
     ok &= expect(kind.find("return ") == kind.rfind("return "), "one exit (each early return is another OpSwitch)");
     const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
-    ok &= expect(holds(pixel, "#if RT_TRANSMIT_PIXELS == 3\n    const uint klass = kClassGlass;"),
-                 "the glass build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
+    ok &= expect(holds(pixel, "#else\n    const uint klass = kBuildClass;"),
+                 "a build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
     ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
     ok &= expect(text.find("fall_place(rt_wave_world") == text.rfind("fall_place(rt_wave_world") &&
                      holds(pixel, "[branch] if (foam && !flecks) {") && holds(pixel, "sea's\n            fp = fall_place(rt_wave_world(s.at));"),
@@ -803,25 +803,16 @@ bool transmit_tells_its_pixels_apart_first() {
     // The twin: 0 none, 1 cleared, 2 traced.
     constexpr std::uint32_t kGlass = 3u, kWater = 9u, kFoam = 10u;
     const auto twin = [](int build, std::uint32_t klass, bool under) -> int {
-        if (build == 3 && klass != kGlass) {
-            return 0;
-        }
-        if (build == 1 && klass == kGlass) {
-            return 0;
-        }
         if (klass != kWater && klass != kFoam && klass != kGlass) {
-            return 1;
+            return build == 1 ? 1 : 0;
         }
         const bool from_under = klass == kWater && under;
-        if ((build == 2 && !from_under) || (build == 1 && from_under)) {
-            return 0;
-        }
-        return 2;
+        return klass == (build == 3 ? kGlass : build == 4 ? kFoam : kWater) && from_under == (build == 2) ? 2 : 0;
     };
     for (std::uint32_t klass = 0u; klass <= 12u; ++klass) {
         for (const bool under : {false, true}) {
             int traced = 0, cleared = 0;
-            for (const int build : {1, 2, 3}) {
+            for (const int build : {1, 2, 3, 4}) {
                 if (build == 2 && !under) {
                     continue;  // the walk dispatches transmit_under only with the eye under water
                 }
@@ -829,7 +820,7 @@ bool transmit_tells_its_pixels_apart_first() {
                 cleared += twin(build, klass, under) == 1 ? 1 : 0;
             }
             const bool refracts = klass == kWater || klass == kFoam || klass == kGlass;
-            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared >= 1,
+            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared == 1,
                          "each refracting pixel traced by one build, every other cleared");
         }
     }
@@ -2036,9 +2027,9 @@ bool a_pools_froth_is_beside_its_mirror() {
 bool the_seas_light_counts_a_shallows_way() {
     const std::string text = shader("rt_common.hlsli");
     bool ok = expect(holds(text, "static const float kWaterLongestWay = 1500.0f;") &&
-                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));") &&
+                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay) * (rt_eye_under() ? kUnderUsed : 1.0f));") &&
                          holds(text, "static const float kWaterLongestLook = 20000.0f;") &&
-                         holds(text, "const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;") &&
+                         holds(text, "const float held = rt_eye_under() ? min(way, kWaterLongestLook) : way;") &&
                          holds(text, "const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));"),
                      "rt_common.hlsli: the absorption holds its way, the cover takes the whole of it");
     // Beach Bowl's clear way (4000 x 7) and the sea's ratios: a bed's sun keeps over 7/10 of its red and 9/10 of green.
