@@ -50,6 +50,7 @@ struct Log {
     std::uint32_t shader_passes[static_cast<unsigned>(RtShader::Count)]{};  // the passes of each shader
     std::uint64_t shader_constants[static_cast<unsigned>(RtShader::Count)]{};  // where the frame constants of its last dispatch lie
     gpu::Address shader_pass_constants[static_cast<unsigned>(RtShader::Count)]{};  // the pass constants of each shader's last pass
+    unsigned shader_groups[static_cast<unsigned>(RtShader::Count)][2]{};  // the groups of each shader's last pass
     std::uint32_t shader_cache[static_cast<unsigned>(RtShader::Count)][4]{};  // the cache's buffers of its last pass: t30, t31, u10, u11
     unsigned refuse_shader = ~0u;  // a test's: the device refuses this shader's passes
     // What must stay zero: two builds between barriers sharing scratch, a build outside its pages, a refit or a copy of

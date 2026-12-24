@@ -37,12 +37,13 @@ namespace galaxy::render {
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
 // Lines finds the glowing lines' segments that light each tile, LineLight sums them at each pixel (rt_lines.hlsli).
 // LightSeen keeps the light on what the screen shows for the rays that meet it, where another denoiser takes the signals raw (rt_light_seen.hlsl).
+// ReflectTrace casts the mirrors' rays and HitOrder sorts what they met for the pass that lights it (rt_hit_record.hlsli).
 enum class RtShader : unsigned {
     Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
     SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Lines, LineLight,
-    LightSeen, Count
+    LightSeen, ReflectTrace, HitOrder, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -52,7 +53,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
     "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur",
-    "lines", "line_light", "light_seen"};
+    "lines", "line_light", "light_seen", "reflect_trace", "hit_order"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 

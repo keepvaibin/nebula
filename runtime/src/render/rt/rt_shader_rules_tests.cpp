@@ -150,8 +150,8 @@ bool the_world_cache_is_jittered() {
 
 // Metal in metal: the reflections trace one more mirror ray from a smooth metal they meet.
 bool metal_reflects_metal() {
-    const std::string text = shader("rt_reflect.hlsl");
-    bool ok = expect(!text.empty(), "rt_reflect.hlsl is read");
+    const std::string ray = shader("rt_reflect_ray.hlsli"), text = ray + shader("rt_reflect.hlsl");  // which rays there are, and what they meet lit
+    bool ok = expect(!ray.empty() && text.size() > ray.size(), "rt_reflect.hlsl and its rays are read");
     const double rough = constant(text, "kMetalInMetalRough");
     const double metal = constant(text, "kMetalInMetalMetal");
     ok &= expect(rough > 0.0 && rough <= 0.5, "metal in metal up to a roughness over 0");
@@ -161,11 +161,11 @@ bool metal_reflects_metal() {
     const std::string next = body(text, "bool rt_metal_next(");
     ok &= expect(holds(next, "reflect(") && holds(next, "offset_ray_toward(") && holds(next, "rt_closest("),
                  "the bounce is a mirror ray from the metal, started off its face");
-    const std::string main_ = body(text, "void reflect_at(uint2 px");
+    const std::string main_ = body(text, "void reflect_at(uint2 px"), way = body(text, "MirrorRay mirror_ray(uint2 px)");
     ok &= expect(holds(main_, "rt_metal_in_metal(") && holds(main_, "rt_metal_next("), "the pass asks for the bounce");
     // A lobe the body's own light stands for casts no ray: wide and mirroring next to nothing. Never a coat's, whose image is sharp.
     ok &= expect(constant(text, "kDullRough") == 0.65 && constant(text, "kDullLeast") == 0.02 &&
-                     holds(main_, "if (mirrors < kDullLeast && made.roughness > kDullRough && !(shares.coat > 0.0f)) {"),
+                     holds(way, "if (r.mirrors < kDullLeast && r.made.roughness > kDullRough && !(shares.coat > 0.0f)) {"),
                  "no ray for a dull wide lobe");
     // Below High a mirror ray's hit sends no ray on and asks no lamp's shadow, and a lobe is traced to 0.45 at Medium and 0.25 at Low, a metal's a tenth further.
     // Planted: Medium's lamps shadowed as High's; every surface held to the metals' limit.
@@ -1524,7 +1524,7 @@ bool each_light_is_counted_once() {
 // left out of the pattern, so half the pixels are never traced.
 bool a_checkerboard_reaches_every_pixel() {
     bool ok = true;
-    for (const char* file : {"rt_indirect.hlsl", "rt_reflect.hlsl"}) {
+    for (const char* file : {"rt_indirect.hlsl", "rt_reflect_ray.hlsli"}) {
         const std::string text = shader(file);
         ok &= expect(holds(text, "(g_pass.z & 8u) != 0u"), (std::string(file) + ": the checkerboard's bit").c_str());
     }
@@ -2097,11 +2097,53 @@ bool the_waters_ray_ends_past_what_is_shown() {
 // reflections and every path of the reference take it, so neither can drift from the closure, or from the other.
 bool a_lobes_way_is_drawn_once_for_all() {
     bool ok = true;
-    for (const char* const name : {"rt_reflect.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli"}) {
+    for (const char* const name : {"rt_reflect_ray.hlsli", "rt_reference.hlsl", "rt_reference_paths.hlsli"}) {
         const std::string text = shader(name);
         ok &= expect(holds(text, "rt_ggx_way") && !holds(text, "rt_ggx_reflect("), (std::string(name) + ": the lobe's way is rt_ggx_way's").c_str());
     }
     return ok;
+}
+
+// Rays apart from what they meet (rt_hit_record.hlsli): the pass that casts them reads no hit and lights nothing, the pass that lights them casts none of
+// them again, and both make the ray by one function. Planted: the light worked out where the ray is cast; the first way of the look cast twice; a ray
+// left out of the record, whose texel would hold what an older frame left there; the shading pass at its own thread's pixel, which the order gave another.
+bool rays_are_cast_apart_from_their_light() {
+    const std::string cast = shader("rt_reflect_trace.hlsl"), lit = shader("rt_reflect.hlsl"), shade = shader("rt_shade.hlsli"), order = shader("rt_hit_order.hlsl");
+    const auto count = [](const std::string& text, const std::string& what) {
+        std::size_t n = 0u;
+        for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1u)) {
+            ++n;
+        }
+        return n;
+    };
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? std::string() : text.replace(at, what.size(), to);
+    };
+    const auto casts = [&](const std::string& text) {
+        return count(text, "mirror_ray(") == 1u && count(text, "rt_closest(") == 1u && !holds(text, "rt_hit_read(") &&
+               !holds(text, "rt_hit_radiance") && !holds(text, "rt_look(") && count(text, "g_hits[") == 2u && holds(text, "g_hits[at] = rt_hit_pack(hit);") &&
+               holds(text, "g_hits[other] = rt_hit_pack(rt_ray_none(none ? kRayNone : kRayLeftOut));");
+    };
+    const auto takes = [&](const std::string& text) {
+        const std::size_t given = text.find("#define RT_LOOK_GIVEN 1"), read = text.find("#include \"rt_shade.hlsli\"");
+        return given != std::string::npos && given < read && count(text, "mirror_ray(") == 1u && count(text, "rt_look(") == 1u && holds(text, "g_look_first = hit;") &&
+               holds(text, "const uint2 px = order_ray(thread.xy, g_order.Load(int3(thread.xy, 0)));") && holds(text, "rt_hit_unpack(g_hits.Load(int3(px, 0)))");
+    };
+    const auto first = [](const std::string& text) {
+        return holds(text, "[branch] if (leg == 0u) {\n                met = g_look_first.kind == kRayThing;");
+    };
+    const auto sorts = [](const std::string& text) {
+        return holds(text, "g_order[corner + order_thread(turn, across)] = order_pack(order_thread(k, across));") && holds(text, "if (at.x < width && at.y < height) {") &&
+               holds(text, "InterlockedAdd(g_next[g_buckets[k]], 1u, turn);");
+    };
+    return expect(casts(cast) && !casts(cast + "rt_hit_radiance(") && !casts(changed(cast, "g_hits[other] = rt_hit_pack(rt_ray_none(none ? kRayNone : kRayLeftOut));", ";")),
+                  "rt_reflect_trace.hlsl: one ray a pixel, and a record for each") &
+           expect(takes(lit) && !takes(changed(lit, "#define RT_LOOK_GIVEN 1", "")) && !takes(changed(lit, "order_ray(thread.xy, g_order.Load(int3(thread.xy, 0)))", "thread.xy")),
+                  "rt_reflect.hlsl: what it lights was found before it, in the order it was put in") &
+           expect(first(shade) && !first(changed(shade, "[branch] if (leg == 0u) {\n                met = g_look_first", "[branch] if (false) {\n                met = g_look_first")),
+                  "rt_shade.hlsli: a look whose first way is known casts it no more") &
+           expect(sorts(order) && !sorts(changed(order, "if (at.x < width && at.y < height) {", "{")), "rt_hit_order.hlsl: each ray has its turn, and no place past the picture is read");
 }
 
 // Ultra's two sun rays (rt_sun.hlsl): their V's mean and the nearer of the two distances, a blended thing's as a solid's, the
@@ -2292,7 +2334,7 @@ bool every_history_forgets_by_one_rule() {
     const std::string bounce = shader("rt_indirect.hlsl"), lamps = shader("rt_lights.hlsl"), mirrors = shader("rt_reflect.hlsl");
     ok &= expect(holds(bounce, "fresh.light = rt_radiance(fresh.light, kMostWeight);") && holds(bounce, "rt_radiance(shown, kMostWeight)") &&
                      holds(bounce, "min(rt_finite(r.w), kMostWeight)") && holds(lamps, "min(rt_finite(kept.weight), 60000.0f)") &&
-                     holds(lamps, "rt_radiance(spec, 32.0f)") && holds(mirrors, "rt_radiance(lobe_weight * seen, 64.0f)"),
+                     holds(lamps, "rt_radiance(spec, 32.0f)") && holds(mirrors, "rt_radiance(ray.weight * seen, 64.0f)"),
                  "no light that is no number becomes the most there is");
     // Skin is lit by the light's own hue, on the screen, in a ray's hit, in the light cache and in the reference.
     for (const char* file : {"rt_apply.hlsl", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_reference_paths.hlsli", "../pbr/surface_closure.hlsli"}) {
@@ -3153,6 +3195,7 @@ int main(int argc, char** argv) {
     ok &= a_shadow_rays_start_is_the_hosts();
     ok &= a_turned_faces_ray_goes_by_its_body();
     ok &= a_lobes_way_is_drawn_once_for_all();
+    ok &= rays_are_cast_apart_from_their_light();
     ok &= two_sun_rays_are_one_whichever_is_first();
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     ok &= a_reliefs_shadow_is_on_its_highlight();

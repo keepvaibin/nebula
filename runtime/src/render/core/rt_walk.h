@@ -101,6 +101,8 @@ enum class RtRes : std::uint8_t {
     // ray met: xy how far its image moved on the picture, pixels, previous less current; z 1 where it moves by itself; w how surely the
     // image is that one point's, 0 to 1 (0: nothing met).
     ReflectRaw, ReflectHitInfo,
+    // What each mirror ray met first (rt_hit_record.hlsli), and the order that is lit in (rt_hit_order.hlsl).
+    ReflectHits, ReflectOrder,
     // The unified denoiser (rt_denoise_*.hlsl): the diffuse signal (the lamps' and the bounce's light in one) and the specular (the
     // reflections and the lamps' highlights in one), as its first pass leaves them; the specular image's move, the lobe's roughness and the
     // frames it may hold; the slow average (a its frames) and the fast (a the spread) of each; how far each strays (a -1 where the diffuse
@@ -154,7 +156,8 @@ enum class RtCache : std::uint8_t { None, Write, Read };
 // Sparse: 8 x 8 of one pixel in a square of rt_sharc_stride a side (the cache's update rays).
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
 // ClearTiles: the tiles that hold any of the clear layer (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles };
+// RaySquares: 32 x 32 of a pass's rays a group (rt_hit_order.hlsl).
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares };
 // The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
@@ -243,14 +246,18 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
     // (The light on what the frame before showed: the denoiser's short memory of it, DiffuseFast. The long one's lag went round again by every hit.)
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
-    // cache, which run for them whatever the sky and bounce light's part).
+    // cache, which run for them whatever the sky and bounce light's part). Three passes: the rays, the order of what they met, its light.
+    {RtShader::ReflectTrace, "reflect-trace",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::None, RtRes::None, RtRes::Base}, {RtRes::ReflectHits}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, false, false, true},
+    {RtShader::HitOrder, "reflect-order", {RtRes::ReflectHits}, {RtRes::ReflectOrder}, RtCache::None, RtGrid::RaySquares, 0u, 0u, false, false, true},
     {RtShader::Reflect, "reflect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseFastBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::DiffuseOutBefore,
-      RtRes::None, RtRes::GuideBefore},
+      RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     {RtShader::Reflect, "reflect-raw",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::LightSeenBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
-      RtRes::None, RtRes::GuideBefore},
+      RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true, false, false, false, true},
     // The light on what the screen shows, with the signals raw: for the next frame's rays, and this frame's through the clear layer.
     {RtShader::LightSeen, "light-seen", {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::Guide}, {RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,

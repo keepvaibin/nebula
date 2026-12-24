@@ -61,6 +61,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"light-seen-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Hit Info", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reflect Hits", ImageFormat::Rgba32ui, RtSize::Full, false},
+    {"Nebula RT Reflect Order", ImageFormat::R32ui, RtSize::Blocks, false},
     {"Nebula RT Diffuse Pre", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Specular Pre", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Denoise Move", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -612,6 +614,7 @@ bool casts_rays(RtShader shader) noexcept {
         case RtShader::Lights:
         case RtShader::SharcUpdate:
         case RtShader::Indirect:
+        case RtShader::ReflectTrace:
         case RtShader::Reflect:
         case RtShader::Volume:
         case RtShader::Transmit:
@@ -2761,7 +2764,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[2] = (indirect_history ? 1u : 0u) | (lit_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u) | (indirect_quartered ? 32u : 0u);
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
-            } else if (node.shader == RtShader::Reflect) {
+            } else if (node.shader == RtShader::Reflect || node.shader == RtShader::ReflectTrace) {
                 // g_pass.y 3 Ultra, 2 High, 1 below it; z bit 0 the light on what the walk before showed, 2 the lamps' highlights
                 // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 4 that light as the denoiser showed it too, 5 half the pixels of the wide lobes; w the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
@@ -2809,10 +2812,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // it (rt_transmit.hlsl transmit_light); bit 1 the denoiser's short memory of it too (t18).
                 pc.pass[2] = (takes(7u) ? 1u : 0u) | (takes(9u) ? 2u : 0u);
             }
-            std::memcpy(pass.cpu, &pc, sizeof(pc));
-            binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(wide, 8u), groups_y = ceil_div(high, 8u);
-            if ((indirect_halved && node.shader == RtShader::Indirect) || ((reflect_halved || wide_halved) && node.shader == RtShader::Reflect)) {
+            if ((indirect_halved && node.shader == RtShader::Indirect) || ((reflect_halved || wide_halved) && node.shader == RtShader::ReflectTrace)) {
                 groups_x = ceil_div(ceil_div(wide, indirect_quartered && node.shader == RtShader::Indirect ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
             } else if (lamps_halved && !node.clear && (node.shader == RtShader::Lights || node.shader == RtShader::LineLight)) {
                 // The lamps' checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
@@ -2835,7 +2836,15 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.grid == RtGrid::FroxelColumns) {
                 groups_x = ceil_div(kRtFroxels[0], 8u);
                 groups_y = ceil_div(kRtFroxels[1], 8u);
+            } else if (node.grid == RtGrid::RaySquares) {
+                // g_pass.y, z the threads of the pass that takes the rays in this order.
+                pc.pass[1] = groups_x * 8u;
+                pc.pass[2] = groups_y * 8u;
+                groups_x = ceil_div(groups_x, 4u);
+                groups_y = ceil_div(groups_y, 4u);
             }
+            std::memcpy(pass.cpu, &pc, sizeof(pc));
+            binds.pass_constants = {pass.gpu, 256u};
             staged.groups[0] = groups_x;
             staged.groups[1] = groups_y;
             staged.ready = true;

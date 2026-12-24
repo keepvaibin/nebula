@@ -3002,6 +3002,77 @@ bool low_has_no_radiance_cache() {
     return ok;
 }
 
+// What a mirror's ray meets is lit in a pass of its own, in the order a pass between them makes (rt_hit_record.hlsli): the three run one after another,
+// the order is over the very threads of the pass that takes it, whatever the picture's size (each thread it leaves out would show the ray of
+// another), and its image holds the threads past the picture's edge. The rays alone go by half the width where half the pixels have one.
+bool what_a_ray_meets_is_lit_apart() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    RtPlanInput all{true, true, true};
+    all.lamps = all.lines = all.indirect = all.reflect = all.clear = all.volume = true;
+    for (const bool guides : {false, true}) {
+        all.guides = guides;
+        const RtPlan plan = rt_plan(all);
+        const RtSchedule schedule = rt_schedule(plan);
+        const auto level = [&](RtShader shader, RtRes writes) {
+            for (std::uint32_t n = 0; n < schedule.count; ++n) {
+                if (kRtNodes[schedule.nodes[n]].shader == shader && kRtNodes[schedule.nodes[n]].writes[0] == writes) {
+                    return static_cast<int>(schedule.level[n]);
+                }
+            }
+            return -1;
+        };
+        const int cast = level(RtShader::ReflectTrace, RtRes::ReflectHits), sorted = level(RtShader::HitOrder, RtRes::ReflectOrder), lit = level(RtShader::Reflect, RtRes::ReflectRaw);
+        ok &= expect(cast >= 0 && cast < sorted && sorted < lit, "the mirrors' rays, their order, their light");
+    }
+    ok &= expect(rt_res_info(RtRes::ReflectHits).format == rt::ImageFormat::Rgba32ui && !rt_res_info(RtRes::ReflectHits).history &&
+                     rt_res_info(RtRes::ReflectOrder).format == rt::ImageFormat::R32ui && rt_res_info(RtRes::ReflectOrder).size == RtSize::Blocks,
+                 "four whole words a ray, and an order as wide as the groups are");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const unsigned sizes[][2] = {{640u, 360u}, {2560u, 1440u}, {1283u, 721u}, {9u, 7u}, {264u, 33u}};
+    for (const auto& size : sizes) {
+        for (const std::uint32_t parts : {kRtPartsLow, kRtPartsHigh, kRtPartsUltra}) {
+            ++world.frame_index;
+            RtFrameInput in = world.input();
+            in.width = size[0];
+            in.height = size[1];
+            in.parts = parts;
+            std::vector<RtUpload> uploads;
+            const RtAllocate inner = in.allocate;
+            in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+                uploads.push_back(inner(bytes, alignment));
+                return uploads.back();
+            };
+            const RtFrameReport report = walk.frame(in);
+            ok &= expect(report.refused == 0u, "every pass is recorded");
+            const auto groups = [](RtShader shader) { return rt::fake::log().shader_groups[static_cast<unsigned>(shader)]; };
+            const unsigned* lit = groups(RtShader::Reflect);
+            const unsigned* sorted = groups(RtShader::HitOrder);
+            const unsigned* cast = groups(RtShader::ReflectTrace);
+            ok &= expect(lit[0] == (size[0] + 7u) / 8u && lit[1] == (size[1] + 7u) / 8u, "a thread a pixel lights them");
+            ok &= expect(sorted[0] == (lit[0] + 3u) / 4u && sorted[1] == (lit[1] + 3u) / 4u, "a group sorts a square of 32");
+            const unsigned across = rt_half_rays(parts, 3u) || rt_half_wide_lobes(parts) ? (size[0] + 1u) / 2u : size[0];
+            ok &= expect(cast[0] == (across + 7u) / 8u && cast[1] == lit[1], "a thread a pixel, or a pair of them, casts them");
+            bool told = false;
+            for (const RtUpload& up : uploads) {
+                if (up.cpu != nullptr && up.gpu == rt::fake::log().shader_pass_constants[static_cast<unsigned>(RtShader::HitOrder)]) {
+                    RtPassConstants pc{};
+                    std::memcpy(&pc, up.cpu, sizeof(pc));
+                    told = pc.pass[1] == lit[0] * 8u && pc.pass[2] == lit[1] * 8u;
+                }
+            }
+            ok &= expect(told, "the order is told the threads it is for");
+        }
+    }
+    walk.stop();
+    return ok;
+}
+
 // Every reader of the walk before's light (the denoiser's own three passes that keep one, the gather and the reflections, which take what the
 // screen showed) is told it is there only where the walk before ran the denoiser to its end: never after a frame without it, whose images are
 // an older frame's. Planted by the walks below: a refused pass, raw signals, the references, a cut, a new size, a new device.
@@ -4642,10 +4713,10 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
         sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
         lines_level = name == "lines" ? static_cast<int>(schedule.level[n]) : lines_level;
         lines_at = name == "lines" ? static_cast<int>(n) : lines_at;
-        reflect_at = name == "reflect" ? static_cast<int>(n) : reflect_at;
+        reflect_at = name == "reflect-trace" ? static_cast<int>(n) : reflect_at;
     }
     ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
-    ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections, which cast rays, come before the lines, which cast none");
+    ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections' rays come before the lines, which cast none");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
     std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
 
@@ -5247,6 +5318,7 @@ int main(int argc, char** argv) {
     ok &= the_clear_layer_is_checkered_below_ultra();
     ok &= the_presets_trace_from_fewer_pixels();
     ok &= low_has_no_radiance_cache();
+    ok &= what_a_ray_meets_is_lit_apart();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= a_surface_blended_for_its_fade_alone_is_a_solid();

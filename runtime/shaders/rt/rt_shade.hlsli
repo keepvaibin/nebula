@@ -2291,6 +2291,14 @@ struct RtLook {
 };
 // RT_LOOK_SHAPE 1 (a pass that defines it before this file): rt_look reads the shape of what it meets and the caller reads
 // the hit it ends on whole once, where it shades it (rt_look_read; rt_look_shaded does). 0: each leg's hit read whole.
+// RT_LOOK_GIVEN 1 (likewise): what the look's first way meets was found by another pass and stands in g_look_first (rt_hit_record.hlsli).
+#ifndef RT_LOOK_GIVEN
+#define RT_LOOK_GIVEN 0
+#endif
+#if RT_LOOK_GIVEN
+#include "rt_hit_record.hlsli"
+static RtRayHit g_look_first;
+#endif
 #ifndef RT_LOOK_SHAPE
 #define RT_LOOK_SHAPE 0
 #endif
@@ -2369,7 +2377,19 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float t = kept_t;
         bool met = kept_met;
         if (!resumed) {
+#if RT_LOOK_GIVEN
+            [branch] if (leg == 0u) {
+                met = g_look_first.kind == kRayThing;
+                item = g_look_first.item;
+                triangle_ = g_look_first.triangle_;
+                where_ = g_look_first.where_;
+                t = g_look_first.far_;
+            } else {
+                met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSeen, item, triangle_, where_, t);
+            }
+#else
             met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSeen, item, triangle_, where_, t);
+#endif
         }
         const bool in_water = g_look_under && !watered && !dome;
         const bool water_wanted = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces));

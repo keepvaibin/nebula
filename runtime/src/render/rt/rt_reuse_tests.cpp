@@ -97,6 +97,7 @@ float rsqrt(float x) { return 1.0f / std::sqrt(x); }
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
 #include "../../../shaders/rt/rt_strong.hlsli"
+#include "../../../shaders/rt/rt_hit_record.hlsli"
 
 static const float3 kUp = {0.0f, 0.0f, 1.0f};
 static bool g_ok = true;
@@ -2340,10 +2341,91 @@ static void lamps_by_the_strongest() {
                 steps, jumps, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// What one pass's ray met is what the next one lights (rt_hit_record.hlsli): each word comes back, the place on a great triangle within a hair of a texel.
+// Planted: the weights in the sixteen bits a word has for each.
+static bool a_hit_comes_back(uint bits_for_a_weight) {
+    std::mt19937 random(7u);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const float steps = static_cast<float>((1u << bits_for_a_weight) - 1u);
+    float worst = 0.0f;
+    for (uint n = 0u; n < 20000u; ++n) {
+        RtRayHit h = rt_ray_none(n % 5u);
+        h.item = n < 2u ? n * 0x1FFFFFu : random() & 0x1FFFFFu;
+        h.triangle_ = (random() & 0x0FFFFFFFu) | (n % 3u == 0u ? 0x80000000u : 0u);
+        const float u = n < 4u ? static_cast<float>(n & 1u) : unit(random), v = n < 4u ? 1.0f - u : unit(random) * (1.0f - u);
+        h.where_ = float2(std::round(u * steps) / steps, std::round(v * steps) / steps);
+        h.far_ = unit(random) * 4000000.0f;
+        const RtRayHit back = rt_hit_unpack(rt_hit_pack(h));
+        if (back.kind != h.kind || back.item != h.item || back.triangle_ != h.triangle_ || back.far_ != h.far_) {
+            return false;
+        }
+        worst = std::max(worst, std::max(std::abs(back.where_.x - u), std::abs(back.where_.y - v)));
+    }
+    const uint4 nothing = rt_hit_pack(rt_ray_none(kRayNone));
+    return worst * 100000.0f < 0.05f && (nothing.x | nothing.y | nothing.z | nothing.w) == 0u;  // a kilometre's edge: a twentieth of a unit
+}
+
+// The order the hits are lit in (rt_hit_order.hlsl, its steps one after another here): every thread of the shading pass has one ray and every ray one
+// thread, in whole squares and in the narrow ones at the picture's edge, and like stands by like. Planted: an edge square laid out as a whole one.
+static bool an_order_holds_each_ray_once(uint groups_x, uint groups_y, bool whole) {
+    const uint2 grid(groups_x * 8u, groups_y * 8u);
+    std::mt19937 random(groups_x * 31u + groups_y);
+    std::vector<uint> rays(grid.x * grid.y, 0u), kept(grid.x * grid.y, ~0u), buckets(grid.x * grid.y);
+    for (uint& b : buckets) {
+        const uint kind = random() % 5u;
+        b = order_bucket(kind, random() % 4u, random() & 0x1FFFFFu);
+        if (b >= kOrderBuckets || (kind != kRayThing) != (b >= 4u * kHitObjects)) {
+            return false;
+        }
+    }
+    const auto at = [&](uint2 p) { return p.y * grid.x + p.x; };
+    for (uint cy = 0u; cy < grid.y; cy += kOrderSide) {
+        for (uint cx = 0u; cx < grid.x; cx += kOrderSide) {
+            const uint2 size = order_size(uint2(cx, cy), grid);
+            const uint across = whole ? kOrderSide / 8u : size.x / 8u, count = size.x * size.y;
+            std::vector<uint> next(kOrderBuckets + 1u, 0u);
+            const auto placed = [&](uint k) { const uint2 p = order_thread(k, across); return uint2(cx + p.x, cy + p.y); };
+            for (uint k = 0u; k < count; ++k) {
+                if (placed(k).x >= grid.x || placed(k).y >= grid.y) {
+                    return false;
+                }
+                ++next[buckets[at(placed(k))] + 1u];
+            }
+            for (uint b = 0u; b < kOrderBuckets; ++b) {
+                next[b + 1u] += next[b];
+            }
+            for (uint k = 0u; k < count; ++k) {
+                kept[at(placed(next[buckets[at(placed(k))]]++))] = order_pack(order_thread(k, across));
+            }
+            for (uint k = 0u, last = 0u; k < count; ++k) {
+                const uint2 ray = order_ray(placed(k), kept[at(placed(k))]);
+                if (ray.x >= grid.x || ray.y >= grid.y || buckets[at(ray)] < last) {
+                    return false;
+                }
+                last = buckets[at(ray)];
+                ++rays[at(ray)];
+            }
+        }
+    }
+    return std::all_of(rays.begin(), rays.end(), [](uint n) { return n == 1u; });
+}
+static void hits_lit_apart() {
+    const bool comes = a_hit_comes_back(21u) && !a_hit_comes_back(16u);
+    bool once = !an_order_holds_each_ray_once(5u, 9u, true);
+    for (uint x = 1u; x <= 9u; ++x) {
+        for (uint y = 1u; y <= 9u; ++y) {
+            once = once && an_order_holds_each_ray_once(x, y, false);
+        }
+    }
+    std::printf("a ray's hit as the next pass reads it: %s; the order its light is worked out in: %s\n", comes ? "whole" : "BROKEN", once ? "each ray once" : "BROKEN");
+    g_ok = g_ok && comes && once;
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
     using namespace galaxy::pbr;
+    hits_lit_apart();
     for (const bool fault : {false, true}) {
         g_blind = fault;
         if (fault) {
