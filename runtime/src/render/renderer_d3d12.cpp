@@ -6759,7 +6759,6 @@ void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, RtBlit
     if (pipeline == nullptr) {
         return;
     }
-    const GpuPassScope pass{*this, GpuPass::SceneAo};
     const DescriptorRing::Table table = srv_ring_.allocate(1);
     D3D12_SHADER_RESOURCE_VIEW_DESC view{};
     view.Format = texture->GetDesc().Format;

@@ -189,8 +189,8 @@ struct Backend::State {
     ComPtr<ID3D12CommandQueue> compute_queue;
     ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight];
     ComPtr<ID3D12GraphicsCommandList4> compute_list;
-    ComPtr<ID3D12Fence> compute_fence;
-    std::uint64_t compute_value = 0u;
+    ComPtr<ID3D12Fence> compute_fence, follows_fence;  // follows_fence: the graphics queue's, for async_follows alone
+    std::uint64_t compute_value = 0u, follows_value = 0u;
     std::uint64_t compute_slot_value[kFramesInFlight]{};
     unsigned compute_slot = 0u;
     bool compute_open = false;
@@ -262,7 +262,8 @@ struct Backend::State {
     std::vector<LayerScratch> layer_scratch;
     // What a root descriptor a dispatch does not give points at (a binding its entry point never reads): one buffer only
     // read (constants, buffers) and one only written, each 64 KiB.
-    ComPtr<ID3D12Resource> program_empty_read, program_empty_write;
+    ComPtr<ID3D12Resource> program_empty_read;
+    ComPtr<ID3D12Resource> program_empty_write[2];  // the graphics queue's and the async compute queue's: both may hold one at a time
     std::vector<std::string> program_refused;              // names refused, told once each
     const char* program_check_told = nullptr;  // the last refused dispatch's reason told (once until another)
     std::vector<D3D12_RESOURCE_BARRIER> program_barriers;  // a dispatch's, kept so a frame allocates nothing new
@@ -684,7 +685,8 @@ bool Backend::start(gpu::Device* device, void*) {
         D3D12_COMMAND_QUEUE_DESC compute_desc{};
         compute_desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
         bool made = SUCCEEDED(state->device->CreateCommandQueue(&compute_desc, IID_PPV_ARGS(&state->compute_queue))) &&
-                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence)));
+                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence))) &&
+                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->follows_fence)));
         for (unsigned slot = 0; made && slot < kFramesInFlight; ++slot) {
             made = SUCCEEDED(state->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE,
                                                                    IID_PPV_ARGS(&state->compute_allocators[slot])));
@@ -714,6 +716,7 @@ bool Backend::start(gpu::Device* device, void*) {
         } else {
             state->compute_queue.Reset();
             state->compute_fence.Reset();
+            state->follows_fence.Reset();
             state->compute_list.Reset();
             for (ComPtr<ID3D12CommandAllocator>& allocator : state->compute_allocators) {
                 allocator.Reset();
@@ -1351,6 +1354,14 @@ std::uint64_t Backend::end_async() {
     s.compute_slot_value[s.compute_slot] = s.compute_value;
     s.async_timed[s.compute_slot] = s.async_times != nullptr;
     return s.compute_value;
+}
+
+void Backend::async_follows(void* graphics_queue) {
+    State& s = *state_;
+    if (s.compute_open && graphics_queue != nullptr &&
+        SUCCEEDED(static_cast<ID3D12CommandQueue*>(graphics_queue)->Signal(s.follows_fence.Get(), s.follows_value + 1u))) {
+        s.compute_queue->Wait(s.follows_fence.Get(), ++s.follows_value);
+    }
 }
 
 void Backend::wait_async(void* graphics_queue, std::uint64_t value) {
@@ -2240,11 +2251,14 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
     if (s.program_empty_read == nullptr) {
         s.program_empty_read = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_NONE,
                                         L"Nebula RT Program Empty Read");
-        s.program_empty_write = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
-                                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Nebula RT Program Empty Write");
-        if (s.program_empty_read == nullptr || s.program_empty_write == nullptr) {
+        for (auto& empty : s.program_empty_write) {
+            empty = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
+                             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Nebula RT Program Empty Write");
+        }
+        if (s.program_empty_read == nullptr || s.program_empty_write[0] == nullptr || s.program_empty_write[1] == nullptr) {
             s.program_empty_read.Reset();
-            s.program_empty_write.Reset();
+            s.program_empty_write[0].Reset();
+            s.program_empty_write[1].Reset();
             return refuse("no memory for its empty views");
         }
     }
@@ -2527,6 +2541,7 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
     list->SetComputeRootSignature(program.root.Get());
     list->SetPipelineState(program.pipeline.Get());
     s.descriptors->bind(list);
+    ID3D12Resource* const empty_write = s.program_empty_write[list->GetType() == D3D12_COMMAND_LIST_TYPE_COMPUTE ? 1 : 0].Get();
     std::uint32_t constants = 0u;
     for (std::size_t i = 0; i < layout.size(); ++i) {
         const ProgramBinding& b = layout[i];
@@ -2546,7 +2561,7 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
         case ProgramBind::RwBuffer:
             list->SetComputeRootUnorderedAccessView(program.place[i], r.kind == ProgramRef::Kind::Buffer
                                                                           ? s.buffers[r.handle].buffer->GetGPUVirtualAddress()
-                                                                          : s.program_empty_write->GetGPUVirtualAddress());
+                                                                          : empty_write->GetGPUVirtualAddress());
             break;
         case ProgramBind::Texture:
         case ProgramBind::RwTexture:

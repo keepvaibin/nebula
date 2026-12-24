@@ -1840,6 +1840,7 @@ void Backend::alias(std::uint32_t) {
 bool Backend::async_compute() const noexcept { return false; }
 void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
+void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}
 void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
 void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
@@ -2269,6 +2270,7 @@ void Backend::alias(std::uint32_t) {}
 bool Backend::async_compute() const noexcept { return false; }
 void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
+void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}
 void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
 void* Backend::async_semaphore(std::uint64_t& value) const noexcept {

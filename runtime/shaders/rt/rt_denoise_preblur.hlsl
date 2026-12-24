@@ -27,6 +27,7 @@ Texture2D<float4> g_hit_info : register(t16);    // rt_reflect.hlsl ReflectHitIn
 Texture2D<float4> g_motion : register(t17);
 Texture2D<float4> g_guide_before : register(t18);
 Texture2D<float4> g_specular_before : register(t19);  // a: how far off the specular's image stood
+Texture2D<float4> g_normals_before : register(t20);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u0);   // rgb D + I, a its hit's way; -1 no sample
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);  // rgb R + S, a its image's way
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
@@ -139,18 +140,21 @@ void gather_pixel(uint2 id, int2 size) {
     float hit = clamp(rt_fused_hit(rt_ycocg_luma(max(seen, 0.0f)), max(all_r.a, 1.0f), rt_ycocg_luma(shine), max(all_s.a, 1.0f)), 1.0f, kFar);
     const float4 motion = g_motion.Load(here);
     const float2 centre = float2(pixel) + 0.5f;
-    float3 normal_before = rt_normal_before(normal);
+    const float3 look = normalize(place), smooth_ = rt_unoct(g_normals.Load(here).rg);
+    const bool faces = dot(smooth_, look) < 0.0f;
+    const float3 facing = faces ? smooth_ : normal;
+    float3 faced = rt_normal_before(facing);
     bool moves = false;
     float other = 0.0f;
     if (motion.z > 0.0f && g_kept.z != 0u) {
         const int2 was = int2(floor(centre + motion.xy));
         moves = rt_surface_moves(pixel, guide.r, motion);
+        if (moves && faces) {
+            faced = rt_faced_then(g_guide_before, g_normals_before, centre + motion.xy, size, guide, motion.z, faced);
+        }
         if (all(was >= 0) && all(was < size)) {
             const float4 before = g_guide_before.Load(int3(was, 0));
             if (denoise_same_item(guide, before) && abs(before.r - motion.z) < 0.02f * motion.z + 1.0f) {
-                if (moves) {
-                    normal_before = rt_unpack_normal(before.a);
-                }
                 const float held = (g_pass.w & 8u) != 0u ? g_specular_before.Load(int3(was, 0)).a : 0.0f;
                 if (held > 0.0f && rough >= 0.03f) {
                     other = have_r ? rt_other_image(rough, hit, held) : 0.0f;
@@ -166,14 +170,11 @@ void gather_pixel(uint2 id, int2 size) {
     // (A lobe that is not traced shows bounce light: that is the surface's own and goes with it.)
     [branch] if (motion.z > 0.0f && (traced || !mirrors)) {
         const float share = rr_mirror_share(smooth_as);
-        const float3 look = normalize(place);
-        const float3 smooth_ = rt_unoct(g_normals.Load(here).rg);
-        const float3 facing = dot(smooth_, look) < 0.0f ? smooth_ : normal;
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
         const float3 on_before = rt_eye_ray(g_ray_before, centre + motion.xy) * motion.z;
         // The image's own place, as in a flat mirror: still where the world moves with the eye alone, else across the surface where it stood then.
         const float3 seen_before = mul(to_before, float4(place + reflect(look, facing) * hit, 1.0f));
-        const float3 image_before = moves ? rt_mirrored(seen_before, on_before, normal_before, 0.0f) : mul(to_before, float4(place + look * hit, 1.0f));
+        const float3 image_before = moves ? rt_mirrored(seen_before, on_before, faced, 0.0f) : mul(to_before, float4(place + look * hit, 1.0f));
         float2 whole = motion.xy;
         if (image_before.z < -1e-3f) {
             whole = float2((image_before.x / -image_before.z - g_ray_before.y) / g_ray_before.x,
@@ -188,7 +189,7 @@ void gather_pixel(uint2 id, int2 size) {
         const float bulge = rt_bulge_of(rt_bulge(across * 4.0f, turn_across * 4.0f), rt_bulge(down * 4.0f, turn_down * 4.0f));
         [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
             const float3x3 turned = (float3x3)to_before;
-            const float3 faced = moves ? normal_before : mul(turned, facing), along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
+            const float3 along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
             const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
             whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, rt_lobe_tells(smooth_as, hit, most)) - flat;
         }

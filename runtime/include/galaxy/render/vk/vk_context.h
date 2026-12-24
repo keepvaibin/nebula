@@ -223,6 +223,11 @@ public:
     void wait_next_submit(VkSemaphore timeline, std::uint64_t value) noexcept;
     // Frame sync on one timeline semaphore (completed_value reads it, wait waits on it) rather than a fence per submission.
     [[nodiscard]] bool timeline_semaphores() const noexcept { return timeline_ != VK_NULL_HANDLE; }
+    // That semaphore, and the value of the last submission: another queue's work waits for all the graphics queue was given.
+    [[nodiscard]] VkSemaphore timeline(std::uint64_t& last) const noexcept {
+        last = submitted_.load(std::memory_order_acquire);
+        return timeline_;
+    }
     // A queue of a family that only transfers (no graphics or compute), when the device has one and timeline semaphores:
     // textures are copied there beside the frame (texture_backend_vk.cpp). Null otherwise.
     [[nodiscard]] VkQueue transfer_queue() const noexcept { return transfer_queue_; }
