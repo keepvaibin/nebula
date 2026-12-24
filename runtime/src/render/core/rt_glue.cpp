@@ -2981,7 +2981,7 @@ gpu::Pipeline* RenderCore::rt_fall_pipeline(std::uint32_t id, const core::Pipeli
     if (it->second >= registries_.pipeline_count()) {
         return nullptr;  // registered this list: the next takes it
     }
-    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
 }
 
 void RenderCore::RtCpuTimes::add(std::chrono::steady_clock::time_point items_from, std::chrono::steady_clock::time_point items_to,
