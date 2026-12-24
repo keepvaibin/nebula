@@ -2701,16 +2701,27 @@ bool the_hot_passes_ask_for_less() {
                  "one lamp stands for all in water alone");
     // One neighbour below Ultra and two there, and the pixel's own sample asked again every fourth frame below it. Planted: no neighbour; never asked.
     const auto asks = [](const std::string& text) {
-        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame);") &&
+        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame, (g_pass.z & 32u) != 0u);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
     const auto stands = [](const std::string& text) {
         return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
     };
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
-    ok &= expect(asks(indirect) && !asks(changed(indirect, "7u ? 0u : 1u;", "7u ? 0u : 0u;")) && !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame)", "own")) &&
+    ok &= expect(asks(indirect) && !asks(changed(indirect, "7u ? 0u : 1u;", "7u ? 0u : 0u;")) && !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, (g_pass.z & 32u) != 0u)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's one neighbour and the faint glints stay");
+    // A body that moves by itself takes its own samples along and not the floor's beside it; the lamps' light at a hit is shadowed from High up, and what the
+    // screen showed there is taken at Medium too. Planted: every neighbour goes along; shadowed at Medium; the screen's light at High alone.
+    const auto levels = [](const std::string& text) {
+        return holds(text, "const float3 along = own || (was.g == guide.g && was.b == guide.b) ? goes * gi_along(o.r.at, o.at) :") &&
+               holds(text, "kRtShadeSunRay | kRtShadeLighting | (mode == kModeHigh ? kRtShadeLightRay : 0u);") &&
+               holds(text, "if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, h, known)) {");
+    };
+    ok &= expect(levels(indirect) && !levels(changed(indirect, "own || (was.g == guide.g && was.b == guide.b) ? goes", "true ? goes")) &&
+                     !levels(changed(indirect, "(mode == kModeHigh ? kRtShadeLightRay : 0u)", "kRtShadeLightRay")) &&
+                     !levels(changed(indirect, "if ((g_pass.z & 2u) != 0u && rt_screen", "if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen")),
+                 "rt_indirect.hlsl: what stands stays, and what Medium spares is the lamps' shadow rays");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
     // Planted: from the pixel's own; from any surface.
     const auto shuffles = [](const std::string& text, const std::string& own) {

@@ -16,8 +16,9 @@
 //     (Ouyang et al. 2021, "ReSTIR GI: Path Resampling for Real-Time Path Tracing"): the frame before's reservoir of
 //     the same surface (M up to 20) and one neighbour's within 24 pixels, each sharing with this frame's ray by
 //     what the two could have drawn and can see (rt_indirect_reuse.hlsli: a ray from here to theirs, one from there to
-//     ours); its own kept sample asked for again by every fourth of its rays, by squares of 8 x 8;
-//   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time).
+//     ours); its own kept sample asked for again by every fourth of its rays (every second where g_pass.z bit 5), by squares of 8 x 8;
+//     what the screen showed at the hit where it did (more than one bounce over time), else its cell of the light cache;
+//   2 High: the same with the lamps' light shadowed at the hits neither knows.
 // A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
 // Writes I raw (rgb the light, a the kept sample's way from the surface, kNoOccluder where nothing stands there), and the reservoirs: the
 // sample's place (float bits, eye space of this frame) with its normal and M in Rgba32ui, its radiance and W in Rgba16f.
@@ -237,14 +238,14 @@ void indirect_at(int2 pixel, int2 size) {
                 fresh.light = rt_sky_lighting(rt_dome_light(h));  // against the dome's mean: rt_count_dome_directions
             } else {
                 fresh.n = h.ng;
-                const uint options = kRtShadeSunRay | kRtShadeLighting | kRtShadeLightRay;
+                const uint options = kRtShadeSunRay | kRtShadeLighting | (mode == kModeHigh ? kRtShadeLightRay : 0u);
                 // The light the hit takes: all of it, the lamps' too, where the screen showed that very surface (more than one
                 // bounce over time); else the radiance cache's or the open sky's, with the grid's lamps.
                 float3 o = rt_sky_about(h.ns);
                 float3 known;
                 bool shown = false, celled = false, whole = false;  // `whole`: the sun and the lamps are in `d`
                 float3 d = float3(0.0f, 0.0f, 0.0f);
-                if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, h, known)) {
+                if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, h, known)) {
                     o = known;
                     shown = true;
                 } else if (rt_sharc_find(h.at, h.ns, seed, known)) {
@@ -320,11 +321,12 @@ void indirect_at(int2 pixel, int2 size) {
                 continue;
             }
             o.r = gi_load(at, now_from_before);
-            const float3 along = goes * gi_along(o.r.at, o.at);
+            // (A neighbour goes along only as a part of the same moving thing: the floor beside a walking body stands.)
+            const float3 along = own || (was.g == guide.g && was.b == guide.b) ? goes * gi_along(o.r.at, o.at) : float3(0.0f, 0.0f, 0.0f);
             o.r.at += along;
             o.at += along;
             o.own = own;
-            o.sure = own && gi_sure(id.x, id.y, slice_frame);
+            o.sure = own && gi_sure(id.x, id.y, slice_frame, (g_pass.z & 32u) != 0u);
             if (o.r.m > 0.0f) {
                 gi_add(sums, fresh, o, x, n, seed);
             }

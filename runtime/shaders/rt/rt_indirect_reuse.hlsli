@@ -38,12 +38,12 @@ struct GiOther {
     bool sure;  // its sample was found in sight from here lately: no ray asks again this frame
 };
 
-// Whether a pixel takes its own kept sample for one still in sight this frame: three of its rays in four (below Ultra). A quarter of the squares of
-// eight ask in each `turn` of their pixels' rays, every one once in four: what comes to stand before a sample is found within as many. A whole square at
-// once, for the card walks its pixels together: one ray among them costs near what all of theirs do. By the frame a square's turn fell on the same half of
+// Whether a pixel takes its own kept sample for one still in sight this frame: three of its rays in four, and every second where a pixel has but one
+// ray in four pictures (`seldom`): what comes to stand before a sample is found within eight pictures there as on the checkerboard, not sixteen. The
+// squares of eight take turns to ask, by the `turn` of their pixels' rays. A whole square at once, for the card walks its pixels together: one ray among them costs near what all of theirs do. By the frame a square's turn fell on the same half of
 // the checkerboard's pixels every time, and the other half never asked: light from behind what had come between stood on them for as long as the sample was kept.
-bool gi_sure(uint x, uint y, uint turn) {
-    return (((x >> 3u) + (y >> 3u) * 2u + turn) & 3u) != 0u;
+bool gi_sure(uint x, uint y, uint turn, bool seldom) {
+    return (((x >> 3u) + (y >> 3u) * (seldom ? 1u : 2u) + turn) & (seldom ? 1u : 3u)) != 0u;
 }
 
 // Where a sample of the sky stands: along the ray that found it, as far as a gathered ray looks. The dome is drawn around the EYE and met by a ray of its own
@@ -80,6 +80,10 @@ float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
 // The nearest a shared sample may lie to either receiver, over how far that stands from the eye: some fifteen pixels. From nearer a step of a
 // fraction of a pixel changes what the sample weighs by half, frame after frame (ReSTIR PT's distance condition, Lin et al. 2022).
 static const float kReuseNear = 0.01f;
+// But never further than kReuseSteps times the way between the two: a pixel's own memory of a still surface under a still eye was drawn from the very
+// place that reads it, nothing is weighed anew, and a crease, a step's foot or a pipe's rim keeps its samples as open ground does. By a step as small
+// against the sample's distance as that a frame changes its weight by a five hundredth at most, where the count kept (gi_most) lets a twentieth go.
+static const float kReuseSteps = 1000.0f;
 // The sample seen from receiver `x` rather than from `q`: the Jacobian of the solid angle it covers, (|cos at the sample
 // toward x| / |toward q|) * (distance to q / distance to x)^2 (the reconnection shift's; ReSTIR course notes 2023 eq.
 // 6.15). Below 0 where it cannot be moved: degenerate, or outside 1 / kMostJacobian to kMostJacobian. The one rule for a sample either of them drew, so
@@ -87,7 +91,9 @@ static const float kReuseNear = 0.01f;
 float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     const float3 to_r = x - sample_at, to_q = q - sample_at;
     const float far_r = dot(to_r, to_r), far_q = dot(to_q, to_q);
-    if (!(min(far_r, far_q) > max(kReuseNear * kReuseNear * max(dot(x, x), dot(q, q)), 1e-6f))) {
+    const float3 between = x - q;
+    const float near2 = min(kReuseNear * kReuseNear * max(dot(x, x), dot(q, q)), kReuseSteps * kReuseSteps * dot(between, between));
+    if (!(min(far_r, far_q) > max(near2, 1e-6f))) {
         return -1.0f;
     }
     const float cos_r = abs(dot(sample_n, to_r)) / sqrt(far_r);
@@ -118,7 +124,6 @@ GiSum gi_none() {
 }
 void gi_add(RT_INOUT(GiSum) s, GiReservoir fresh, GiOther o, float3 x, float3 n, RT_INOUT(uint) seed) {
     s.count += 1.0f;
-    s.m += o.r.m;
     const float fresh_target = gi_target(fresh.light, fresh.at, x, n);
     const float moved = gi_jacobian(fresh.at, fresh.n, x, o.at);
     const float drawn = moved > 0.0f ? o.r.m * gi_target(fresh.light, fresh.at, o.at, o.n) / moved : 0.0f;  // had it looked for the new sample
@@ -136,6 +141,9 @@ void gi_add(RT_INOUT(GiSum) s, GiReservoir fresh, GiOther o, float3 x, float3 n,
             here_sees = first ? here_sees : sees;
         }
     }
+    // What it stands for is kept with what it says of this pixel, though that be darkness. One whose sample cannot be weighed here, or stands hidden,
+    // says nothing: its count, left with the one new ray, made that ray's light weigh twenty in the next frames, and it stood as a blotch.
+    s.m += jacobian > 0.0f && here_sees == brings ? o.r.m : 0.0f;
     s.shares += theirs_sees ? fresh.m * fresh_target / max(fresh.m * fresh_target + drawn, 1e-20f) : 1.0f;
     if (here_sees) {
         const float theirs = o.r.m * gi_target(o.r.light, o.r.at, o.at, o.n) / jacobian;

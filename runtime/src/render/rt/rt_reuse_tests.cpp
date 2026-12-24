@@ -265,7 +265,7 @@ static void room(int frames) {
                 others[count].at = {x[static_cast<size_t>(j)], 0.0f, 0.0f};
                 others[count].n = kUp;
                 others[count].own = k == 0u;
-                others[count].sure = k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f));
+                others[count].sure = k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f), false);
                 ++count;
             }
             float3 shown;
@@ -328,7 +328,7 @@ static void the_sky_through_a_hole(int frames) {
                 if (j < 0 || j >= kRow) {
                     continue;
                 }
-                others[count++] = {before[static_cast<size_t>(j)], place(j), kUp, k == 0u, k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f))};
+                others[count++] = {before[static_cast<size_t>(j)], place(j), kUp, k == 0u, k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f), false)};
             }
             float3 shown;
             now[static_cast<size_t>(i)] = gi_shared(fresh, others, count, at, kUp, 20.0f, shown, seed);
@@ -340,7 +340,7 @@ static void the_sky_through_a_hole(int frames) {
     }
     g_roof = false;
     g_blind = fault;
-    judge("the sky through a hole in a roof", x, got, truth, {0.0f, 32.0f, 64.0f, 96.0f, 128.0f}, 0.03);
+    judge("the sky through a hole in a roof", x, got, truth, {0.0f, 32.0f, 64.0f, 96.0f, 128.0f}, 0.02);
 }
 
 // Open ground under an even light as far off as a glowing body is looked for, each pixel sharing its sample with its own of the frame before and a neighbour's: the
@@ -505,6 +505,34 @@ static double colour_strays(uint around, uint one_in, float most, bool whole) {
     }
     return std::sqrt(square) / (static_cast<double>(warm.x - warm.z + (cold.z - cold.x) * even) * 0.5);
 }
+// What a kept sample stands for goes with what it says: twenty rays' sample that is seen from here counts twenty in the next frame, a dark one too; one hidden
+// behind the wall, or too near to be weighed here, leaves the new ray's count of one.
+static void a_count_goes_with_its_sample() {
+    const float3 sample = {-0.5f, 0.0f, kRoomHigh}, down = {0.0f, 0.0f, -1.0f};
+    const auto counted = [&](float x, float3 at, float light) {
+        GiReservoir fresh;
+        fresh.at = {x + 0.1f, 0.0f, kRoomHigh};
+        fresh.n = down;
+        fresh.light = {0.1f, 0.1f, 0.1f};
+        fresh.m = 1.0f;
+        fresh.w = 0.0f;
+        GiOther other = {fresh, {0.17f, 0.0f, 0.0f}, kUp, true, false};
+        other.r.at = at;
+        other.r.light = {light, light, light};
+        other.r.m = 19.0f;
+        other.r.w = light > 0.0f ? 1.0f : 0.0f;
+        g_pixel = other.at;
+        float3 shown;
+        uint seed = 5u;
+        return gi_shared(fresh, &other, 1u, {x, 0.0f, 0.0f}, kUp, 30.0f, shown, seed).m;
+    };
+    const float seen = counted(0.18f, sample, 1.0f), dark = counted(0.18f, sample, 0.0f), hidden = counted(0.16f, sample, 1.0f), near_ = counted(0.18f, {0.1799f, 0.0f, 0.0005f}, 1.0f);
+    const bool good = g_blind ? hidden == 20.0f : seen == 20.0f && dark == 20.0f && hidden == 1.0f && near_ == 1.0f;
+    g_ok = g_ok && good;
+    std::printf("a kept sample of nineteen and a new one: seen %.0f, dark %.0f, hidden %.0f, too near %.0f: %s\n", static_cast<double>(seen), static_cast<double>(dark), static_cast<double>(hidden),
+                static_cast<double>(near_), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 static void colours_shown() {
     const double ultra = colour_strays(2u, 1u, 30.0f, !g_blind), high = colour_strays(1u, 1u, 20.0f, !g_blind);
     const double now_and_then = colour_strays(1u, 4u, 20.0f, true), alone = colour_strays(0u, 1u, 20.0f, true);
@@ -1011,12 +1039,14 @@ static void over_time() {
     const float with = weighed(true), left = weighed(false);
     const bool stays = std::abs(with - 1.0f) < 0.01f && left > 4.0f && gi_along({0.0f, 0.0f, 500.0f}, {0.0f, 0.0f, 0.0f}) == 0.0f;
     g_ok = g_ok && stays;
-    // Nor is a sample shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is.
+    // Nor is a sample shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is. A place that
+    // stood still keeps its own from however near (kReuseSteps): by a step of a five hundredth of the sample's distance it is given up again.
     const float3 seen_at = {0.0f, 0.0f, 1000.0f}, back = {0.0f, 0.0f, -1.0f};
     const auto shared = [&](float mine, float its) { return gi_jacobian(seen_at, back, seen_at - float3{0.0f, 0.0f, mine}, seen_at - float3{0.0f, 0.0f, its}); };
-    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f;
+    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f &&
+                       std::abs(shared(0.5f, 0.5f) - 1.0f) < 1e-3f && shared(5.0f, 5.01f) < 0.0f;
     g_ok = g_ok && apart;
-    std::printf("a sample 5 units off, seen from 1000, is not shared; one 30 off is: %s\n", apart ? "ok" : "FAIL");
+    std::printf("a sample 5 units off, seen from 1000, is not shared but by a place that stands still; one 30 off is: %s\n", apart ? "ok" : "FAIL");
     std::printf("the light of a finger on the next after 8 frames of breathing: %.2f of what it was, left standing %.1f: %s\n", static_cast<double>(with), static_cast<double>(left), stays ? "ok" : "FAIL");
 }
 
@@ -1226,7 +1256,7 @@ static void a_kept_sample_moves_on() {
 }
 
 // The bounce's own sample is asked for by every pixel once in any four of its rays, by a quarter of them in each (gi_sure), where every pixel has a
-// ray, on the checkerboard and with a ray in four. The fault: the squares' turn by the frame alone, by which half of the checkerboard's pixels never asked.
+// ray and on the checkerboard, and by every second of its rays where it has one in four pictures: within eight pictures on either. The fault: the squares' turn by the frame alone, by which half of the checkerboard's pixels never asked.
 static void asked_and_sure() {
     bool sure = true;
     for (uint first = 0u; first < 9u; ++first) {
@@ -1235,10 +1265,10 @@ static void asked_and_sure() {
             const uint x = (k & 7u) * 8u + first % 8u, y = (k >> 3u) * 8u + first * 3u % 8u;
             uint asks = 0u;
             for (uint f = first; f < first + 4u; ++f) {
-                asks += gi_sure(x, y, f) ? 0u : 1u;
+                asks += gi_sure(x, y, f, false) ? 0u : 1u;
             }
-            now += gi_sure(x, y, first) ? 0u : 1u;
-            sure = sure && asks == 1u && gi_sure(x, y, first) == gi_sure(x & ~7u, y & ~7u, first);
+            now += gi_sure(x, y, first, false) ? 0u : 1u;
+            sure = sure && asks == 1u && gi_sure(x, y, first, false) == gi_sure(x & ~7u, y & ~7u, first, false);
         }
         sure = sure && now == 16u;
     }
@@ -1250,13 +1280,13 @@ static void asked_and_sure() {
         for (uint f = 0u; f < 32u; ++f) {
             if (shift == 1u ? ((x ^ y ^ f) & 1u) == 0u : ((kTurns[f & 3u] + 2u * y) & 3u) == (x & 3u)) {
                 ++rays;
-                asks += gi_sure(x, y, g_blind ? f : f >> shift) ? 0u : 1u;
+                asks += gi_sure(x, y, g_blind ? f : f >> shift, shift == 2u) ? 0u : 1u;
             }
         }
         never += asks == 0u ? 1u : 0u;
-        sure = sure && (g_blind || (rays == 32u >> shift && asks == rays / 4u));
+        sure = sure && (g_blind || (rays == 32u >> shift && asks == 4u));
     }
-    const bool good = g_blind ? never == 1280u : sure && never == 0u;
+    const bool good = g_blind ? never == 1024u : sure && never == 0u;
     g_ok = g_ok && good;
     std::printf("of 2048 pixels with a ray every second or fourth frame %u never ask for their kept sample: %s\n", never, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
@@ -2156,6 +2186,7 @@ int main() {
         a_kept_sample_moves_on();
         a_slope_is_no_grain();
         asked_and_sure();
+        a_count_goes_with_its_sample();
         colours_shown();
         a_place_is_one();
         colours_are_noise();
