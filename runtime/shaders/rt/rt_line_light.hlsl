@@ -32,26 +32,34 @@ struct LineOn {
     float body;
     float3 mirrored;
 };
-// Their light there: the patch's of those far off, and each near one's.
-float4 lines_light(int2 pixel, LineOn on) {
+// What one thread sums of a pixel: the threads that share it take every so manieth segment of a word (`mine`: which).
+struct LinePart {
+    float4 light, shine;  // a: their brightness over how far off they are
+    float bright;         // of the highlight, as it shows
+    uint shown;           // the line drawn by it
+};
+// Their light there: the patch's of those far off (`first`: one thread adds it), and each near one's.
+float4 lines_light(int2 pixel, LineOn on, bool first, uint mine) {
     const uint patch_ = patch_at(pixel);
-    const float2 across = asfloat(line_word(pixel, patch_)), far_ = asfloat(line_word(pixel, patch_ + 1u));
-    const uint2 face = line_word(pixel, patch_ + 2u);
-    const float3 n = rt_unoct(line_unpack(face).xy);
-    float3 t, b;
-    rt_basis(n, t, b);
-    const float3 place = (on.s.at - float3(across, far_.x)) / far_.y;
-    const float2 turn = float2(dot(on.s.smooth_, t), dot(on.s.smooth_, b)) / line_unpack(face).z;
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    [unroll] for (uint c = 0u; c < kLineCorners; ++c) {
-        sum += line_unpack(line_word(pixel, patch_ + 3u + c)) * line_corner_share(c, place, turn);
+    [branch] if (first) {
+        const float2 across = asfloat(line_word(pixel, patch_)), far_ = asfloat(line_word(pixel, patch_ + 1u));
+        const uint2 face = line_word(pixel, patch_ + 2u);
+        const float3 n = rt_unoct(line_unpack(face).xy);
+        float3 t, b;
+        rt_basis(n, t, b);
+        const float3 place = (on.s.at - float3(across, far_.x)) / far_.y;
+        const float2 turn = float2(dot(on.s.smooth_, t), dot(on.s.smooth_, b)) / line_unpack(face).z;
+        [unroll] for (uint c = 0u; c < kLineCorners; ++c) {
+            sum += line_unpack(line_word(pixel, patch_ + 3u + c)) * line_corner_share(c, place, turn);
+        }
+        sum = max(sum, 0.0f);
     }
-    sum = max(sum, 0.0f);
     uint last = kLineNone;
     LampLine line_ = (LampLine)0;  // (the list has a line's segments side by side: its record is read once)
     [loop] for (uint w = 0u; w < kLineWords; ++w) {
         const uint2 pair = line_word(pixel, patch_ + 9u + (w >> 1u));
-        uint bits = (w & 1u) != 0u ? pair.y : pair.x;
+        uint bits = ((w & 1u) != 0u ? pair.y : pair.x) & mine;
         [loop] while (bits != 0u) {
             const uint word = line_word(pixel, w * 32u + firstbitlow(bits)).x;
             bits &= bits - 1u;
@@ -62,15 +70,12 @@ float4 lines_light(int2 pixel, LineOn on) {
             sum += line_.slot == on.self ? float4(0.0f, 0.0f, 0.0f, 0.0f) : line_adds(line_, word & 0xFFFFu, on.s.at, on.s.smooth_);
         }
     }
-    return float4(sum.rgb, sum.a > 0.0f ? min(dot(sum.rgb, kLuminance) / sum.a, kNoOccluder) : kNoOccluder);
+    return sum;
 }
-// Their highlight in the face's wide lobe, or in its sharp ones (`fine`), and one of the lines drawn by it (`u` a number from 0 to 1, what is left of it
-// after). `laid`: what they lay there.
-float4 lines_shine(int2 pixel, LineOn on, bool fine, float laid, inout float u, out uint shown_) {
+// Their highlight in the face's wide lobe, or in its sharp ones (`fine`), and one of the lines drawn by it (`u` a number from 0 to 1).
+void lines_shine(int2 pixel, LineOn on, bool fine, uint mine, float u, inout LinePart part) {
+    const float laid = line_unpack(line_word(pixel, patch_at(pixel) + 2u)).w;  // what they lay on the patch
     const bool under = (g_more.z & 4096u) != 0u;
-    float3 shine = float3(0.0f, 0.0f, 0.0f);
-    float all = 0.0f, near_ = 0.0f;
-    shown_ = kLineNone;
     const float3 mirror = on.face.n * (2.0f * dot(on.face.n, on.face.to_eye)) - on.face.to_eye;
     const PbrSurface turned = pbr_lit_on(on.made, 0.0f, on.face.turn.by);
     const float2 alphas = pbr_alphas(turned.roughness, turned.anisotropy);
@@ -87,7 +92,7 @@ float4 lines_shine(int2 pixel, LineOn on, bool fine, float laid, inout float u, 
     float spread = -1.0f;  // the line's thickness over its way, as face.wide has it: worked out again where it has changed by a tenth
     [loop] for (uint word_ = 0u; word_ < kLineWords; ++word_) {
         const uint2 pair = line_word(pixel, patch_at(pixel) + (fine ? 15u : 12u) + (word_ >> 1u));
-        uint bits = (word_ & 1u) != 0u ? pair.y : pair.x;
+        uint bits = ((word_ & 1u) != 0u ? pair.y : pair.x) & mine;
         [loop] while (bits != 0u) {
             const uint2 word = line_word(pixel, word_ * 32u + firstbitlow(bits));
             bits &= bits - 1u;
@@ -116,15 +121,14 @@ float4 lines_shine(int2 pixel, LineOn on, bool fine, float laid, inout float u, 
                     spread = r / way;
                     face.wide = pbr_look_lit(pbr_lit_on(on.made, spread, face.turn.by), on.face.wide);
                 }
-                const float3 mine = rt_strand_shine_of(seen, face, line_.r2, line_.reach2, line_small(shines, least)) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)) / on.mirrored;
-                const float bright = dot(mine * on.mirrored, kLuminance);
+                const float3 adds = rt_strand_shine_of(seen, face, line_.r2, line_.reach2, line_small(shines, least)) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)) / on.mirrored;
+                const float bright = dot(adds * on.mirrored, kLuminance);
                 if (bright > 0.0f) {
-                    shine += mine;
-                    all += bright;
-                    near_ += bright / way;
-                    const float chance = bright / all;
+                    part.shine += float4(adds, bright / way);
+                    part.bright += bright;
+                    const float chance = bright / part.bright;
                     if (u < chance) {
-                        shown_ = line_of(word.x);
+                        part.shown = line_of(word.x);
                         u /= chance;
                     } else {
                         u = (u - chance) / max(1.0f - chance, 1e-6f);
@@ -133,7 +137,6 @@ float4 lines_shine(int2 pixel, LineOn on, bool fine, float laid, inout float u, 
             }
         }
     }
-    return float4(shine, near_ > 0.0f ? min(all / near_, kNoOccluder) : kNoOccluder);
 }
 // A segment by what it lays there: a few of the tile's, each by the tile's chance of it, and one of them by what it lays here over that chance.
 uint line_draw(int2 pixel, uint many, LineOn on, uint seed) {
@@ -165,102 +168,130 @@ uint line_draw(int2 pixel, uint many, LineOn on, uint seed) {
     return pick;
 }
 
-// What of a pixel is worked out this frame: bit 0 its light and its wide highlight (rt_lines.hlsli line_own), bit 1 its sharp ones.
+// What of a pixel is worked out this frame (rt_lines.hlsli line_own): bit 0 its light and its wide highlight, bit 1 its sharp one.
 uint line_asked(int2 pixel) {
     uint width, height;
     g_light.GetDimensions(width, height);
-    if (pixel.x >= int(width) || pixel.y >= int(height)) {
+    const int2 size = int2(width, height);
+    const float4 guide = all(pixel < size) ? g_guide.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (guide.a == 0.0f) {
         return 0u;
     }
-    const float4 guide = g_guide.Load(int3(pixel, 0));
-    if (guide.a == 0.0f || g_pass.y == 0u) {
-        return 3u;
-    }
     const float4 material = g_material.Load(int3(pixel, 0));
-    const uint item = g_item_map.Load(int3(pixel, 0)).x, fine = line_sharp(material, item) ? 2u : 0u;
+    const uint item = g_item_map.Load(int3(pixel, 0)).x;
     int2 from[4];
     float share[4];
-    if (!line_own(pixel, g_guide, g_material, int2(width, height), guide, material, from, share)) {
-        return fine;
-    }
-    return fine | (all(((pixel - line_turn()) & 1) == 0) || !lamps_left_out(pixel, g_guide, int2(width, height), material, item) ? 1u : 0u);
+    const bool fine = line_sharp(material, item) && line_own(pixel, 1u, g_line_tiles, g_guide, g_material, size, guide, material, from, share);
+    // (One the lamps' pass leaves out this frame asks for none, but for those the others take it from.)
+    const bool light = line_own(pixel, 0u, g_line_tiles, g_guide, g_material, size, guide, material, from, share) &&
+                       (line_rate(g_line_tiles, pixel, 0u) == 2u || all(((pixel - line_turn()) & 1) == 0) || !lamps_left_out(pixel, g_guide, size, material, item));
+    return (light ? 1u : 0u) | (fine ? 2u : 0u);
 }
-void line_light_at(uint2 id, uint asked, uint many) {
-    const int2 pixel = int2(id);
+LineOn line_on(int2 pixel, float4 material, uint item) {
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    float4 light = float4(0.0f, 0.0f, 0.0f, kNoOccluder), shine = light, fine = light;
-    uint2 pick = uint2(kLineNone, kLineNone);
-    [branch] if (guide.a != 0.0f) {
-        const float4 material = g_material.Load(int3(pixel, 0));
-        const uint item = g_item_map.Load(int3(pixel, 0)).x;
-        LineOn on;
-        on.s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), 0.0f);
-        on.made = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);
-        const float3 look = rt_safe_normalize(on.s.at, float3(0.0f, 0.0f, -1.0f));
-        const PbrLook shown = mirror_look(item, on.made, -dot(dot(on.s.smooth_, look) < 0.0f ? on.s.smooth_ : on.s.normal, look), 0.0f, kRtFlat);
-        on.face = rt_strand_face(on.s.smooth_, -look, on.made, shown, mirror_turn(g_guide, g_normals, pixel, guide, on.s.smooth_), float2(1.0f, 1.0f));
-        on.self = line_self(item, on.s.slot);
-        on.wide = material.r >= kHalfRough;
-        on.body = max(dot(shown.diffuse + shown.sheen, kLuminance), 0.02f);
-        on.mirrored = max(pbr_mirrors(shown), 1e-3f);
-        const uint seed = id.x + id.y * 8192u + g_more.y * 9781u;
-        [branch] if ((asked & 1u) != 0u) {
-            light = lines_light(pixel, on);
-            uint shown_ = kLineNone;
-            [branch] if (on.wide && line_mirrors(material)) {
-                float u = rt_unit(rt_hash(seed + 4099u));
-                shine = lines_shine(pixel, on, false, dot(light.rgb, kLuminance), u, shown_);
-                shine.rgb = rt_radiance(shine.rgb * on.mirrored, 32.0f) / on.mirrored;
-            }
-            const float body = dot(light.rgb, kLuminance) * on.body, faces = dot(shine.rgb * on.mirrored, kLuminance);
-            [branch] if (body > 0.0f && (shown_ == kLineNone || rt_unit(rt_hash(seed + 6151u)) * (body + faces) < body)) {
-                pick.x = line_draw(pixel, many, on, rt_hash(seed + 12289u));
-            }
-            if (pick.x == kLineNone && shown_ != kLineNone) {
-                pick.x = line_shade(shown_, on.s.at, on.s.smooth_, rt_hash(seed + 24593u));
-            }
-        }
-        // (By what the lines lay on its patch: the pixel's own may be another frame's to work out.)
-        [branch] if ((asked & 2u) != 0u && line_sharp(material, item)) {
-            float u = rt_sample(id, g_more.y, kSampleLightDisc | kSampleSecond).x;
-            fine = lines_shine(pixel, on, true, line_unpack(line_word(pixel, patch_at(pixel) + 2u)).w, u, pick.y);
-            fine.rgb = rt_radiance(fine.rgb * on.mirrored, 32.0f) / on.mirrored;
-        }
-    }
-    if ((asked & 1u) != 0u) {
-        g_light[id] = rt_finite(light);
-        g_shine[id] = rt_finite(shine);
-    }
-    g_pick[id] = uint4(pick, line_pack(rt_finite(fine)));
+    LineOn on;
+    on.s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), 0.0f);
+    on.made = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);
+    const float3 look = rt_safe_normalize(on.s.at, float3(0.0f, 0.0f, -1.0f));
+    const PbrLook shown = mirror_look(item, on.made, -dot(dot(on.s.smooth_, look) < 0.0f ? on.s.smooth_ : on.s.normal, look), 0.0f, kRtFlat);
+    on.face = rt_strand_face(on.s.smooth_, -look, on.made, shown, mirror_turn(g_guide, g_normals, pixel, guide, on.s.smooth_), float2(1.0f, 1.0f));
+    on.self = line_self(item, on.s.slot);
+    on.wide = material.r >= kHalfRough;
+    on.body = max(dot(shown.diffuse + shown.sheen, kLuminance), 0.02f);
+    on.mirrored = max(pbr_mirrors(shown), 1e-3f);
+    return on;
+}
+// A highlight as it is kept: rgb over what the surface mirrors, a how far off.
+float4 line_kept(LinePart part, float3 mirrored) {
+    return rt_finite(float4(rt_radiance(part.shine.rgb * mirrored, 32.0f) / mirrored, part.shine.a > 0.0f ? min(part.bright / part.shine.a, kNoOccluder) : kNoOccluder));
 }
 
-// A tile without a segment is left as it lies: the lamps' pass takes nothing from one.
-// On the checkerboard a group has 16 x 8 pixels: two patches' (rt_lines.hlsl). Its threads look which are asked for and share those out, one patch's after the
-// other's, so none waits on a pixel that has nothing to do and those side by side take the same segments.
-groupshared uint s_asked[128], s_many[2];
+// On the checkerboard a group has 16 x 8 pixels: two patches' (rt_lines.hlsl). Its threads look which are asked for, one patch's after the other's, so those
+// side by side take the same segments; first those asked for light, then those for a sharp highlight. Where they are few, up to 16 threads share a pixel's
+// segments and one sums what they found: with a thread a pixel, four pixels of a patch keep a whole wave as long as all of them do. A tile without a
+// segment is left as it lies: the lamps' pass takes nothing from one.
+groupshared uint s_asked[256], s_many[4], s_picked[128];
+groupshared LinePart s_part[64];
 [numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
+void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     const bool half_ = g_pass.y != 0u;
-    const uint2 corner = group.xy * uint2(half_ ? 16u : 8u, 8u);
-    const uint many = line_word(int2(corner), kLineHead).x;
-    if (flat < 2u) {
+    const int2 corner = int2(group.xy * uint2(half_ ? 16u : 8u, 8u));
+    const uint many = line_word(corner, kLineHead).x;
+    if (flat < 4u) {
         s_many[flat] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     [branch] if (many != 0u) {
         [loop] for (uint k = 0u; k < (half_ ? 2u : 1u); ++k) {
             const uint2 at = uint2(flat & 7u, flat >> 3u) + uint2(k * 8u, 0u);
-            const uint asked = line_asked(int2(corner + at));
-            if (asked != 0u) {
-                uint n;
-                InterlockedAdd(s_many[k], 1u, n);
-                s_asked[k == 0u ? n : 127u - n] = at.x | at.y << 4u | asked << 8u;
+            const uint asked = line_asked(corner + int2(at));
+            [unroll] for (uint fine = 0u; fine < 2u; ++fine) {
+                if ((asked >> fine & 1u) != 0u) {
+                    uint slot;
+                    InterlockedAdd(s_many[fine * 2u + k], 1u, slot);
+                    s_asked[fine * 128u + (k == 0u ? slot : 127u - slot)] = at.x | at.y << 4u | asked << 8u;
+                }
             }
         }
     }
-    GroupMemoryBarrierWithGroupSync();
-    [loop] for (uint n = flat; n < s_many[0] + s_many[1]; n += 64u) {
-        const uint at = s_asked[n < s_many[0] ? n : 127u - (n - s_many[0])];
-        line_light_at(corner + uint2(at & 15u, at >> 4u & 15u), at >> 8u, many);
+    [loop] for (uint step_ = 0u; step_ < 4u; ++step_) {
+        GroupMemoryBarrierWithGroupSync();
+        const uint list = step_ >> 1u, first = s_many[list * 2u], all_ = first + s_many[list * 2u + 1u];
+        const uint shared_ = all_ <= 4u ? 4u : all_ <= 8u ? 3u : all_ <= 16u ? 2u : all_ <= 32u ? 1u : 0u;  // the threads a pixel has: 1 << this
+        const uint n = (flat + (step_ & 1u) * 64u) >> shared_, own = flat & ((1u << shared_) - 1u);
+        const bool works = n < all_;
+        const uint at = works ? s_asked[list * 128u + (n < first ? n : 127u - (n - first))] : 0u, asked = at >> 8u;
+        const int2 pixel = corner + int2(at & 15u, at >> 4u & 15u);
+        const uint seed = uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u;
+        LineOn on = (LineOn)0;
+        LinePart part;
+        part.light = part.shine = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        part.bright = 0.0f;
+        part.shown = kLineNone;
+        [branch] if (works) {
+            const float4 material = g_material.Load(int3(pixel, 0));
+            on = line_on(pixel, material, g_item_map.Load(int3(pixel, 0)).x);
+            const uint every = shared_ == 4u ? 0x00010001u : shared_ == 3u ? 0x01010101u : shared_ == 2u ? 0x11111111u : shared_ == 1u ? 0x55555555u : 0xFFFFFFFFu;
+            if (list == 0u) {
+                part.light = lines_light(pixel, on, own == 0u, every << own);
+            }
+            [branch] if (list != 0u || (on.wide && line_mirrors(material))) {
+                const float u = list != 0u ? rt_sample(uint2(pixel), g_more.y, kSampleLightDisc | kSampleSecond).x : rt_unit(rt_hash(seed + 4099u));
+                lines_shine(pixel, on, list != 0u, every << own, u, part);
+            }
+        }
+        s_part[flat] = part;
+        GroupMemoryBarrierWithGroupSync();
+        [branch] if (works && own == 0u) {
+            uint draw = rt_hash(seed + 8191u);
+            [loop] for (uint other = 1u; other < 1u << shared_; ++other) {
+                const LinePart theirs = s_part[flat + other];
+                part.light += theirs.light;
+                part.shine += theirs.shine;
+                part.bright += theirs.bright;
+                draw = rt_hash(draw);
+                part.shown = rt_unit(draw) * part.bright < theirs.bright ? theirs.shown : part.shown;
+            }
+            const uint slot = (at & 15u) + (at >> 4u & 15u) * 16u;
+            const float4 shine = line_kept(part, on.mirrored);
+            [branch] if (list != 0u) {
+                g_pick[pixel] = uint4((asked & 1u) != 0u ? s_picked[slot] : kLineNone, part.shown, line_pack(shine));
+            } else {
+                const float laid = dot(part.light.rgb, kLuminance), body = laid * on.body, faces = dot(shine.rgb * on.mirrored, kLuminance);
+                uint pick = kLineNone;
+                [branch] if (body > 0.0f && (part.shown == kLineNone || rt_unit(rt_hash(seed + 6151u)) * (body + faces) < body)) {
+                    pick = line_draw(pixel, many, on, rt_hash(seed + 12289u));
+                }
+                if (pick == kLineNone && part.shown != kLineNone) {
+                    pick = line_shade(part.shown, on.s.at, on.s.smooth_, rt_hash(seed + 24593u));
+                }
+                g_light[pixel] = rt_finite(float4(part.light.rgb, part.light.a > 0.0f ? min(laid / part.light.a, kNoOccluder) : kNoOccluder));
+                g_shine[pixel] = shine;
+                s_picked[slot] = pick;
+                if ((asked & 2u) == 0u) {
+                    g_pick[pixel] = uint4(pick, kLineNone, line_pack(float4(0.0f, 0.0f, 0.0f, kNoOccluder)));
+                }
+            }
+        }
     }
 }

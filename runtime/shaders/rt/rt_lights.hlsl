@@ -201,51 +201,56 @@ static const float kLineAsks = 0.02f;  // of the pixel's other lamps' light and 
 bool lines_near(int2 pixel) {
     return g_line_tiles.Load(int3(line_texel(uint2(pixel) >> 4u, kLineHead), 0)).x != 0u;
 }
+// What they lay and show at a pixel, of one kind (line_own's `lobe`): its own, or taken from the four about it, and one of their picks by what each brings.
+void lines_taken(int2 pixel, uint lobe, float4 guide, float4 material, uint seed, out float4 light, out float4 shine, out uint pick) {
+    uint width, height;
+    g_lights.GetDimensions(width, height);
+    int2 from[4];
+    float share[4];
+    const bool own = line_own(pixel, lobe, g_line_tiles, g_guide, g_material, int2(width, height), guide, material, from, share);
+    light = shine = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    pick = kLineNone;
+    float u = rt_unit(seed), sum = 0.0f, about = 0.0f;
+    [loop] for (uint k = 0u; k < (own ? 1u : 4u); ++k) {
+        const int2 at = own ? pixel : from[k];
+        const float part = own ? 1.0f : share[k], over = max(part, 0.0f);  // (past the outer ones of a patch's four the line through them goes on)
+        if (part == 0.0f || !(own || lines_near(at))) {
+            continue;
+        }
+        const uint4 theirs = g_line_pick.Load(int3(at, 0));
+        const float4 lays = lobe == 0u ? g_line_light.Load(int3(at, 0)) : float4(0.0f, 0.0f, 0.0f, kNoOccluder);
+        const float4 shows = lobe == 0u ? g_line_shine.Load(int3(at, 0)) : line_unpack(theirs.zw);
+        light += float4(part * lays.rgb, over / max(lays.a, 1.0f));
+        shine += float4(part * shows.rgb, over / max(shows.a, 1.0f));
+        about += over;
+        const uint named = lobe == 0u ? theirs.x : theirs.y;
+        const float brings = named != kLineNone ? over * dot(lays.rgb + shows.rgb, kLuminance) : 0.0f;
+        sum += brings;
+        const float chance = brings / max(sum, 1e-20f);
+        if (u < chance) {
+            pick = named;
+            u /= chance;
+        } else {
+            u = (u - chance) / max(1.0f - chance, 1e-6f);
+        }
+    }
+    light = float4(max(light.rgb, 0.0f), light.a > 0.0f ? about / light.a : kNoOccluder);
+    shine = float4(max(shine.rgb, 0.0f), shine.a > 0.0f ? about / shine.a : kNoOccluder);
+}
 // `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
 void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, inout float wide) {
     [branch] if (!lines_near(pixel)) {
         return;
     }
-    float4 light = g_line_light.Load(int3(pixel, 0)), shine = g_line_shine.Load(int3(pixel, 0));
-    uint pick = g_line_pick.Load(int3(pixel, 0)).x;
     const float4 material = g_material.Load(int3(pixel, 0));
     const uint item = g_item_map.Load(int3(pixel, 0)).x, seed = uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u;
-    // One the lines' light was not worked out at takes it from those about it, and one of their segments by what each brings.
-    if (g_pass.y != 0u && !rt_second_layer()) {
-        uint width, height;
-        g_lights.GetDimensions(width, height);
-        int2 from[4];
-        float share[4];
-        if (!line_own(pixel, g_guide, g_material, int2(width, height), guide, material, from, share)) {
-            light = shine = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            pick = kLineNone;
-            float u = rt_unit(rt_hash(seed + 36887u)), sum = 0.0f;
-            [unroll] for (uint k = 0u; k < 4u; ++k) {
-                if (share[k] > 0.0f && lines_near(from[k])) {
-                    const float4 lays = g_line_light.Load(int3(from[k], 0)), shows = g_line_shine.Load(int3(from[k], 0));
-                    light += share[k] * float4(lays.rgb, 1.0f / max(lays.a, 1.0f));
-                    shine += share[k] * float4(shows.rgb, 1.0f / max(shows.a, 1.0f));
-                    const uint theirs = g_line_pick.Load(int3(from[k], 0)).x;
-                    const float brings = theirs != kLineNone ? share[k] * dot(lays.rgb + shows.rgb, kLuminance) : 0.0f;
-                    sum += brings;
-                    const float chance = brings / max(sum, 1e-20f);
-                    if (u < chance) {
-                        pick = theirs;
-                        u /= chance;
-                    } else {
-                        u = (u - chance) / max(1.0f - chance, 1e-6f);
-                    }
-                }
-            }
-            light.a = 1.0f / max(light.a, 1e-9f);
-            shine.a = 1.0f / max(shine.a, 1e-9f);
-        }
-    }
+    uint pick, shown_;
+    float4 light, shine;
+    lines_taken(pixel, 0u, guide, material, rt_hash(seed + 36887u), light, shine, pick);
     // The sharp highlight, and whose shadow the one ray asks for: by what each shows the eye.
     [branch] if (line_sharp(material, item)) {
-        const uint4 sharp_ = g_line_pick.Load(int3(pixel, 0));
-        const float4 fine = line_unpack(sharp_.zw);
-        const uint shown_ = sharp_.y;
+        float4 fine, none;
+        lines_taken(pixel, 1u, guide, material, rt_hash(seed + 61441u), none, fine, shown_);
         [branch] if (shown_ != kLineNone) {
             const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), 0.0f);
             const PbrLook look = mirror_look(item, mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb), abs(dot(s.smooth_, normalize(s.at))), 0.0f, kRtFlat);
