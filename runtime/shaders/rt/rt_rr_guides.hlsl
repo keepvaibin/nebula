@@ -37,7 +37,8 @@
 //      the camera's turn (kRrFarImage), never zero;
 //   R3 the reflection's motion is that of the image behind the mirror: the camera's whole move, its step too, for a mirror at
 //      rest; across the plane the mirror's triangle lay in then, for one that moved. (It once stood past the surface's point
-//      on the ray to that point, so it moved as the surface did and never over it.) Where no ray was traced or it has no
+//      on the ray to that point, so it moved as the surface did and never over it.) A face that bends shows its picture nearer, by the same steps as the
+//      built-in filters follow it (denoise_bent); a bevel or a line a few pixels wide keeps its picture with itself (rr_turn). Where no ray was traced or it has no
 //      length, the surface's own motion, and toward that as the lobe widens. On a rough face the length is that of the rays
 //      about the pixel (rr_lobe_held), one ray's being chance. A ray that met something that moves (Mario) takes that thing's
 //      own motion in the mirror, which the reflections' pass worked out (rt_reflect.hlsl, t8 where g_pass.w bit 6). The
@@ -140,12 +141,12 @@ bool rr_moved(float4 motion, float3 at, float2 pixel) {
 }
 
 // The motion of what the opaque surface mirrors: `at` its point, `look` the unit eye ray, `n` its shading normal, `image_at` the
-// length of the ray it sent off. A mirror at rest shows an image at rest; one that moved (a platform, a saucer, a tilting or
-// skinned plate) shows it across the plane its own triangle lay in then. What the mirror shows counts as at rest here; what
-// moves itself has its motion from the reflections' pass (rr_lobe).
-float2 rr_mirror_motion(int2 pixel, float4 motion, float3 at, float3 look, float3 n, float image_at) {
+// length of the ray it sent off, `rough` its roughness. A mirror at rest shows an image at rest; one that moved (a platform, a saucer, a tilting or
+// skinned plate) shows it across the plane its own triangle lay in then; the face's bend draws it nearer (denoise_bent). What the mirror shows counts as
+// at rest here; what moves itself has its motion from the reflections' pass (rr_lobe).
+float2 rr_mirror_motion(int2 pixel, int2 size, float4 guide, float4 motion, float3 at, float3 look, float3 n, float image_at, float rough) {
     const float2 centre = float2(pixel) + 0.5f;
-    const float3 image = at + look * image_at;
+    float3 on_then = rr_before(g_before[0], g_before[1], g_before[2], at), faced = rt_normal_before(n);
     const uint2 named = g_item_map.Load(int3(pixel, 0));
     [branch] if (named.x != 0u && named.y != kItemNoTriangle && rr_moved(motion, at, centre)) {
         const uint item = g_at.x + (named.x - 1u) * kItemBytes;
@@ -159,16 +160,28 @@ float2 rr_mirror_motion(int2 pixel, float4 motion, float3 at, float3 look, float
                 const float4 p = float4(c.own[k], 1.0f);
                 then_[k] = float3(dot(asfloat(g_rows.Load4(row)), p), dot(asfloat(g_rows.Load4(row + 16u)), p), dot(asfloat(g_rows.Load4(row + 32u)), p));
             }
-            const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], at + reflect(look, n) * image_at);
-            const float3 before = rr_image_before(c.place[0], c.place[1], c.place[2], then_[0], then_[1], then_[2], at, n, seen);
-            float2 was;
-            return rr_seen_before(g_ray_before, before, was) ? was - centre : motion.xy;
+            rr_mirror_before(c.place[0], c.place[1], c.place[2], then_[0], then_[1], then_[2], at, n, on_then, faced);
         }
     }
-    return rr_camera_motion(image, centre);
+    const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], at + reflect(look, n) * image_at);
+    const float2 bent = denoise_bent(g_guide, g_normals, pixel, guide, size, n, faced, on_then, seen, rt_lobe_tells(rough, image_at, kRtSlowFrames));
+    float2 was;
+    return rr_seen_before(g_ray_before, rr_image(seen, on_then, faced), was) ? was - centre + bent : rr_surface_motion(motion, at, centre);
 }
 
 #if !RT_GUIDES_METALFX
+// How far the surface turns within the pixel (denoise_turns); a whole radian where no neighbour two pixels off, on either side of it, is of its
+// thing: a line of gold, a rail, a rim seen edge on.
+float rr_turn(int2 pixel, int2 size, float4 guide) {
+    float turn = denoise_turns(g_guide, pixel, guide, size);
+    [unroll] for (int way = 0; way < 2; ++way) {
+        const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
+        const float4 a = g_guide.Load(int3(max(pixel - by, int2(0, 0)), 0)), b = g_guide.Load(int3(min(pixel + by, size - 1), 0));
+        turn = denoise_same_item(guide, a) || denoise_same_item(guide, b) ? turn : 1.0f;
+    }
+    return turn;
+}
+
 // What the reflection rays about a pixel met, taken together by `held` (rr_lobe_held; 0: the pixel's own ray alone).
 struct RrLobe {
     float way;      // the length of what stands still
@@ -338,8 +351,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         lobe.way = hit;
         lobe.moves = 0.0f;
         lobe.motion = float2(0.0f, 0.0f);
+        const int2 size = int2(int(width), int(height));
+        const float turn = lit ? rr_turn(int2(id.xy), size, guide) : 0.0f;
         if ((g_pass.w & 1u) != 0u) {
-            lobe = rr_lobe(int2(id.xy), int2(int(width), int(height)), guide, rr_lobe_held(guide_roughness));
+            // A bevel shows a whole room in a pixel, a wide lobe for all its polish: its ray is one of many too.
+            lobe = rr_lobe(int2(id.xy), size, guide, rr_lobe_held(rt_curved_rough(guide_roughness, turn)));
         }
         hit = lobe.way;
         // R2: a ray that met nothing (kNoOccluder) has an image at infinity, moving with the camera's turn.
@@ -349,12 +365,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 at = rt_eye_ray(g_ray, centre) * guide.r;
         const float4 motion = g_motion.Load(here);
         specular_motion = rr_surface_motion(motion, at, centre);
-        const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) : 0.0f;
+        const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) * rr_turn_share(turn) : 0.0f;
         if (share > 0.0f) {
-            const float2 still = rr_mirror_motion(int2(id.xy), motion, at, look, eye_normal, image_at);
+            const float3 facing = dot(eye_normal, look) < 0.0f ? eye_normal : rt_unpack_normal(guide.a);
+            const float2 still = rr_mirror_motion(int2(id.xy), size, guide, motion, at, look, facing, image_at, guide_roughness);
             specular_motion = lerp(specular_motion, lerp(still, lobe.motion, lobe.moves), share);
         }
-        diffuse_hit = (g_pass.w & 4u) != 0u ? rr_diffuse_hit(int2(id.xy), int2(int(width), int(height)), guide.r) : kNoOccluder;
+        diffuse_hit = (g_pass.w & 4u) != 0u ? rr_diffuse_hit(int2(id.xy), size, guide.r) : kNoOccluder;
 #endif
     }
     if (layer) {

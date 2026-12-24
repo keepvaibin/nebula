@@ -200,18 +200,7 @@ void gather_pixel(uint2 id, int2 size) {
             whole = float2((image_before.x / -image_before.z - g_ray_before.y) / g_ray_before.x,
                            (image_before.y / -image_before.z - g_ray_before.w) / g_ray_before.z) - centre;
         }
-        // What the surface's bend makes of that: the steps to where it showed the same thing, less those a flat one would ask.
-        float3 turn_across, turn_down;
-        denoise_bends(g_guide, g_normals, pixel, guide, size, turn_across, turn_down);
-        const float3 ray = place / guide.r;
-        const float square = dot(ray, facing), slope = abs(square) > 1e-3f ? 1.0f / square : 0.0f;
-        const float3 across = (float3(g_ray.x, 0.0f, 0.0f) - ray * (g_ray.x * facing.x * slope)) * guide.r, down = (float3(0.0f, g_ray.z, 0.0f) - ray * (g_ray.z * facing.y * slope)) * guide.r;
-        [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
-            const float3x3 turned = (float3x3)to_before;
-            const float3 along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
-            const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
-            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, rt_lobe_tells(smooth_as, hit, most)) - flat;
-        }
+        whole += denoise_bent(g_guide, g_normals, pixel, guide, size, facing, faced, on_before, seen_before, rt_lobe_tells(smooth_as, hit, most));
         // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
         // the other: at the mean of the two moves stood the image of neither.
         whole = met > 0.5f * asked ? bodies / met : whole;

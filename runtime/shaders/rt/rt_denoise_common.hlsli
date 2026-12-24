@@ -84,6 +84,26 @@ void denoise_bends(Texture2D<float4> guides, Texture2D<float4> normals, int2 pix
     down = ways[1];
 }
 
+// What the surface's bend adds to a flat mirror's motion (rt_image_steps): the steps to where it showed the same thing, less those a flat one would ask;
+// 0 on a flat. `facing` the pixel's normal, the rest in the frame before's eye space: `faced` that normal, `on_before` its point, `seen_before` what it
+// shows; `blurs` what its lobe hides (rt_lobe_tells).
+float2 denoise_bent(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size, float3 facing, float3 faced, float3 on_before, float3 seen_before,
+                    float blurs) {
+    float3 turn_across, turn_down;
+    denoise_bends(guides, normals, pixel, guide, size, turn_across, turn_down);
+    float2 steps = float2(0.0f, 0.0f);
+    [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
+        const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
+        const float square = dot(ray, facing), slope = abs(square) > 1e-3f ? 1.0f / square : 0.0f;
+        const float3 across = (float3(g_ray.x, 0.0f, 0.0f) - ray * (g_ray.x * facing.x * slope)) * guide.r, down = (float3(0.0f, g_ray.z, 0.0f) - ray * (g_ray.z * facing.y * slope)) * guide.r;
+        const float3x3 turned = float3x3(g_before[0].xyz, g_before[1].xyz, g_before[2].xyz);
+        const float3 along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
+        const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
+        steps = rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, blurs) - flat;
+    }
+    return steps;
+}
+
 // How far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last pixel
 // before its edge is flat). By the guide alone: with the bulge in one, held through a pass's taps, the pass took a tenth of a millisecond more.
 float denoise_turns(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {

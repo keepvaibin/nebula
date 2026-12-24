@@ -62,11 +62,20 @@ float3 rr_carried(float3 now0, float3 now1, float3 now2, float3 then0, float3 th
     return bx * dot(way, ax) + by * dot(way, ay) + bz * dot(way, az);
 }
 
-// Where the image stood in the frame before (its eye's space), for a mirror carried as its triangle was: `on` the mirror's point
-// and `normal` its facing now; `seen` what it shows, already in that frame's eye space.
-float3 rr_image_before(float3 now0, float3 now1, float3 now2, float3 then0, float3 then1, float3 then2, float3 on, float3 normal, float3 seen) {
-    const float3 on_then = then0 + rr_carried(now0, now1, now2, then0, then1, then2, on - now0);
-    return rr_image(seen, on_then, normalize(rr_carried(now0, now1, now2, then0, then1, then2, normal)));
+// Where a mirror's point stood in the frame before and how it faced (its eye's space), carried as its triangle was: `on` the point and `normal` its
+// facing now.
+void rr_mirror_before(float3 now0, float3 now1, float3 now2, float3 then0, float3 then1, float3 then2, float3 on, float3 normal, RT_OUT(float3) on_then, RT_OUT(float3) faced) {
+    on_then = then0 + rr_carried(now0, now1, now2, then0, then1, then2, on - now0);
+    faced = normalize(rr_carried(now0, now1, now2, then0, then1, then2, normal));
+}
+
+// How much of a mirror's picture can be followed over a face that turns by `turn` (radians) within the pixel. A round face draws the picture in to a
+// small near image that all but stays with it: where it turns by kRrTurnWhole a pixel that strays from the face by a fortieth of what a flat mirror's
+// does, half a pixel in a quick step. A line or a bevel no wider than a few pixels has no neighbours to tell its bend by, and past its own edge no picture
+// of its own: read as a flat mirror's it was looked for tens of pixels off. So it goes with its face whole (rt_rr_guides.hlsl rr_turn).
+static const float kRrTurnLeast = 0.01f, kRrTurnWhole = 0.03f;
+float rr_turn_share(float turn) {
+    return 1.0f - smoothstep(kRrTurnLeast, kRrTurnWhole, turn);
 }
 
 // How much of what a face mirrors still moves as a mirror's picture does, the rest staying with the face: 1 for a mirror, 0 for

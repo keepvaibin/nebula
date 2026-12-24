@@ -228,7 +228,7 @@ bool ray_reconstruction_takes_linear_light() {
                      holds(guides, "g_left_alone[id.xy] = layer && (g_pass.w & 32u) != 0u ? 1.0f : 0.0f;"),
                  "MetalFX's form marks the clear layer its denoiser leaves alone, where it is asked to");
     ok &= expect(holds(guides, "image_at = hit >= kNoOccluder ? kRrFarImage : hit;"), "a sky miss's image is far off, never motionless (R2)");
-    ok &= expect(holds(guides, "const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) : 0.0f;") &&
+    ok &= expect(holds(guides, "const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) * rr_turn_share(turn) : 0.0f;") &&
                      holds(guides, "specular_motion = rr_surface_motion(motion, at, centre);"),
                  "no ray or one of no length: the surface's own motion, never 0 (R3)");
     ok &= expect(holds(guides, "over = guide.a == 0.0f ? 1.0f : rr_layer_share(f);") && holds(guides, "specular = specular * (1.0f - f) + f;") && !holds(guides, "f >= 0.5f"),
@@ -1577,7 +1577,7 @@ bool a_reflections_history_goes_with_its_image() {
     std::string planted = time;
     const std::size_t at = planted.find("memory_at(1u, image, size, guide)");
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 33u, "memory_at(1u, b.stood, size, guide)")), "rt_denoise_temporal.hlsl: the specular where its image stood");
-    ok &= expect(holds(pre, "distance(whole, motion.xy), smooth_as, rate)") && holds(pre, "slides = mirrored ? 1.0f : shines / max(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)"),
+    ok &= expect(holds(pre, "distance(whole, motion.xy), smooth_as, rate)") && holds(pre, "slides = mirrored ? 1.0f : shines / max(") && holds(pre, "whole += denoise_bent(g_guide, g_normals, pixel, guide, size, facing, faced, on_before, seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)"),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by how far it slides, the lamps' highlights on rough metal too");
     // Rays not of one mind about what they met ask a wider square of their own surface. Planted: a pixel goes by its few alone.
     const auto votes = [](const std::string& text) {

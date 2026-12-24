@@ -133,7 +133,9 @@ Answer ask(const Case& c) {
                              c.then.from_world(c.mirror_then.corner + c.mirror_then.v)};
     const float3 seen = rr_before(b.row[0], b.row[1], b.row[2], at + reflect(look, eye_normal) * a.length);
     float2 was;
-    a.seen = rr_seen_before(terms, rr_image_before(now_[0], now_[1], now_[2], then_[0], then_[1], then_[2], at, eye_normal, seen), was);
+    float3 stood, faced;
+    rr_mirror_before(now_[0], now_[1], now_[2], then_[0], then_[1], then_[2], at, eye_normal, stood, faced);
+    a.seen = rr_seen_before(terms, rr_image(seen, stood, faced), was);
     a.text = was - here;
     // The text it replaced (RC11): past the point, on the frame before's ray to it.
     const float3 ray_before = at_then / -at_then.z;
@@ -311,6 +313,52 @@ bool a_clear_layer_comes_in_slowly() {
     return ok & expect(std::fabs(between(0.0f) - own) < 0.01f && between(1.0f) == none, "the floor's own length, and the sky's");
 }
 
+// A round rim's picture against a flat mirror's and the rim's own motion, worked out by the law of reflection: a round bar of any thickness, the eye going by it, a
+// thing across the room. How far the bar turns within a pixel says how near its picture keeps to it.
+bool a_narrow_rim_keeps_its_picture() {
+    const float eye = 600.0f, step = 20.0f, pixel = ray_terms().x;
+    const float2 thing = {500.0f, 700.0f};
+    bool ok = true;
+    float worst = 0.0f, least_flat = 1e9f;
+    for (const float turn : {0.01f, 0.02f, 0.03f, 0.06f, 0.2f}) {
+        float radius = 100.0f;
+        float where = 0.0f;
+        // Where the bar shows the thing to an eye at `x`: the ways to both as far from its normal, one on each side.
+        const auto shown = [&](float x) {
+            const float2 from = {x, eye};
+            float a = std::atan2(from.x, from.y), b = std::atan2(thing.x, thing.y);
+            for (int i = 0; i < 60; ++i) {
+                const float m = 0.5f * (a + b);
+                const float2 n = {std::sin(m), std::cos(m)}, on = n * radius, to = from - on, way = thing - on;
+                const float leans = (n.x * to.y - n.y * to.x) / std::sqrt(to.x * to.x + to.y * to.y) + (n.x * way.y - n.y * way.x) / std::sqrt(way.x * way.x + way.y * way.y);
+                (leans > 0.0f ? b : a) = m;
+            }
+            return 0.5f * (a + b);
+        };
+        for (int i = 0; i < 20; ++i) {  // as thick as makes it turn so far within a pixel there
+            where = shown(0.0f);
+            const float2 on = {std::sin(where) * radius, std::cos(where) * radius};
+            const float2 to = float2{0.0f, eye} - on;
+            const float away = std::sqrt(to.x * to.x + to.y * to.y), facing = (std::sin(where) * to.x + std::cos(where) * to.y) / away;
+            radius = pixel * away / (turn * facing);
+        }
+        const auto seen_at = [&](float x, float2 p) { return (p.x - x) / (eye - p.y) / pixel; };
+        const auto on_bar = [&](float m) { return float2{std::sin(m) * radius, std::cos(m) * radius}; };
+        const float2 on = on_bar(where), n = {std::sin(where), std::cos(where)};
+        const float here = seen_at(0.0f, on), truth = seen_at(step, on_bar(shown(step))) - here, face = seen_at(step, on) - here;
+        const float across = dot(float3(thing.x - on.x, thing.y - on.y, 0.0f), float3(n.x, n.y, 0.0f));
+        const float flat = seen_at(step, thing - n * (2.0f * across)) - here, share = rr_turn_share(turn);
+        const float by_face = std::fabs(truth - face), by_flat = std::fabs(truth - flat), told = std::fabs(truth - (face + (flat - face) * share));
+        std::printf("a rim turning by %.2f a pixel: its picture is %.2f pixels off the rim's own motion, %.1f off a flat mirror's, share %.2f\n", turn, by_face, by_flat, share);
+        if (turn >= 0.03f) {
+            worst = std::max(worst, told);
+            least_flat = std::min(least_flat, by_flat);
+        }
+        ok &= expect(by_face < 0.1f * by_flat, "a narrow rim's picture goes with the rim");
+    }
+    return ok & expect(worst < 0.6f && least_flat > 10.0f && rr_turn_share(0.01f) == 1.0f && rr_turn_share(1.0f) == 0.0f, "and is told so; as a flat mirror's it was looked for far off");
+}
+
 bool what_cannot_be_seen() {
     float2 was = {7.0f, 7.0f};
     bool ok = expect(!rr_seen_before(ray_terms(), {0.0f, 0.0f, 5.0f}, was) && was.x == 0.0f && was.y == 0.0f, "nothing is seen behind the eye");
@@ -327,8 +375,9 @@ int main() {
     using namespace galaxy::pbr;
     const bool steps = an_eye_that_steps(), moves = a_mirror_that_moves(), sky = the_open_sky(), lobe = the_lobe_widens(),
                unseen = what_cannot_be_seen(), rough = a_rough_face_does_not_flicker(),
-               still = the_jitter_is_no_motion(), layer = a_clear_layer_comes_in_slowly();
-    const bool ok = steps && moves && sky && lobe && unseen && rough && still && layer;
+               still = the_jitter_is_no_motion(), layer = a_clear_layer_comes_in_slowly(),
+               rim = a_narrow_rim_keeps_its_picture();
+    const bool ok = steps && moves && sky && lobe && unseen && rough && still && layer && rim;
     std::puts(ok ? "reflection motion tests passed" : "reflection motion tests FAILED");
     return ok ? 0 : 1;
 }
