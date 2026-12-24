@@ -451,6 +451,7 @@ constexpr std::uint32_t kRtRecordFlag = 1u << 31u;
 // colour map is warped, its warp map's coordinate's rows are there, its warp matrix's are, its program's other
 // coordinate's are (words 40-47), the rows of a light laid by the place are (words 48-55, rt_shade.hlsli rt_place_light).
 constexpr std::uint32_t kRtEnvironmentWords = 56u;
+constexpr std::uint32_t kRtMovedRowsAt = 16u;  // the first of the rows by which its pictures move over it (core::RtItemLook rows)
 constexpr std::uint32_t kRtCoordEnvironment = 1u, kRtCoordBase = 2u, kRtCoordWarp = 4u, kRtCoordWarpRows = 8u, kRtCoordWarpMatrix = 16u,
                         kRtCoordOtherRows = 32u, kRtCoordPlace = 64u;
 constexpr std::uint32_t kRtItemLit = 1u, kRtItemGround = 2u, kRtItemThin = 8u, kRtItemSky = 16u,
@@ -1922,6 +1923,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             rt_->moved_stage = stage_now;
             rt_->part_rows.clear();
             rt_->moved_parts.clear();
+            rt_->item_changes.clear();
         }
         if (stage_now != rt_->dome_stage) {
             rt_->dome_stage = stage_now;
@@ -4167,6 +4169,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     std::fill_n(rt_->frame_painted, 3u, 0u);
     rt_->frame_seen.clear();
     rt_->frame_seen_items.clear();
+    rt_->item_changes.begin(walk_.now->serial);
     rt_->frame_vis_items.assign(list.item_count, 0u);
     rt_->frame_water_slots.clear();
     rt_->frame_cutout_states = 0u;
@@ -4610,6 +4613,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         words[15] = core::rt_bubble_index(!rt_item_in_air(list, item) && !effect->film && (eye_under || rt_->frame_water_drawn));
                         words[20] = kRtNoMap;
                         words[23] = 255u;
+                        words[core::kRtItemChangesWord] = core::kRtItemChanges;  // its film runs
                         items.insert(items.end(), std::begin(words), std::end(words));
                         if (census) {
                             rt_->frame_item_names.emplace_back("traced bubbles (" + std::to_string(spheres) + " of an effect's particles)");
@@ -5000,6 +5004,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 words[1] |= rt_dark_bits(rt_->frame_dark_parts, item.slot, words[core::kRtItemClassWord] & 255u);
+                words[core::kRtItemChangesWord] = site_water || site_bubble ? core::kRtItemChanges : 0u;  // its waves, its film
                 items.insert(items.end(), std::begin(words), std::end(words));
                 rt_vis_name(*rt_, i, id, site_clear);
                 if (census) {
@@ -5844,6 +5849,21 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
             }
             words[1] |= rt_dark_bits(rt_->frame_dark_parts, item.slot, words[core::kRtItemClassWord] & 255u);
+            // Whether it changes by itself: by its values, its pictures and the rows they lie by; water always. Not the sky's dome: every mirror shows it, and what
+            // drifts there is behind all else.
+            if (!dome) {
+                const std::uint32_t* const given = live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : !record_live.empty() ? record_live.data() : nullptr;
+                core::RtItemLook shows;
+                if (given != nullptr) {
+                    std::copy_n(given, shows.values.size(), shows.values.begin());
+                }
+                shows.pictures = {cut.map, worn.words[11] & pbr::kNoTexture};
+                if (words[21] != 0u) {
+                    std::memcpy(shows.rows.data(), environments.data() + environments.size() - kRtEnvironmentWords + kRtMovedRowsAt, sizeof(shows.rows));
+                }
+                const std::uint64_t name = (std::uint64_t{item.slot} << 32u | item.mesh) * 0x9E3779B97F4A7C15ull ^ (std::uint64_t{block.generation} << 32u | item.matrix);
+                words[core::kRtItemChangesWord] = rt_->item_changes.told(name, shows) || rt_class_water(look_class) ? core::kRtItemChanges : 0u;
+            }
             items.insert(items.end(), std::begin(words), std::end(words));
             rt_vis_name(*rt_, i, id, clear_draw);
             rt_->frame_seen_items.emplace(seen_key, id);

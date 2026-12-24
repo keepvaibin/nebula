@@ -29,10 +29,10 @@ static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoa
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
 static const float kReactiveLight = 0.9f, kReactiveSea = 0.5f;
 
-Texture2D<uint2> g_told : register(t9);  // RtRes::DenoiseNoise
+Texture2D<uint> g_told : register(t9);  // RtRes::DenoiseNoise
 Texture2D<float4> g_clear_average : register(t11);  // a: the clear layer's memory, 2 n + cover (rt_clear_time.hlsl clear_pack)
 #if !defined(NEBULA_METAL)
-Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z 1 where it moves itself; g_pass.w 64
+Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z whether it moves itself (rt_met_moves); g_pass.w 64
 static const float kBiasFoam = 0.6f, kBiasCover = 0.5f, kBiasLost = 0.5f;  // of 1, no history at all
 static const float kCoverWhole = 0.9f;  // the most a blended draw's alpha comes to (program.hlsli)
 #endif
@@ -62,7 +62,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if ((g_pass.w & 64u) != 0u) {
             const float4 met = g_reflect_hit_info.Load(int3(id.xy, 0));
             const float2 was = float2(id.xy) + 0.5f + met.xy;
-            if (met.z > 0.5f && (any(was < g_viewport.xy) || any(was >= g_viewport.xy + g_viewport.zw))) {
+            if (rt_met_moves(met.z) && (any(was < g_viewport.xy) || any(was >= g_viewport.xy + g_viewport.zw))) {
                 bias = max(bias, kBiasLost * saturate(met.w));
             }
         }

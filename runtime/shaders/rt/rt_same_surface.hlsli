@@ -60,21 +60,32 @@ float3 rt_faced_then(Texture2D<float4> guides, Texture2D<float4> normals, float2
     return dot(sum, sum) > 1e-6f ? normalize(sum) : carried;
 }
 
+// A place on the picture before, pixels: within a 256th of a pixel's middle it is that middle, so a view that stands still asks one pixel and not the four about it.
+// (A memory of thirty frames lags by no more than an eighth of a pixel so.)
+float2 rt_on_pixels(float2 at) {
+    const float2 middle = floor(at) + 0.5f;
+    return all(abs(at - middle) < 1.0f / 256.0f) ? middle : at;
+}
+// Which of the four about such a place have a share in it: one where it is a pixel's middle.
+uint rt_wanted(float2 at) {
+    return all(at == floor(at) + 0.5f) ? 1u : 15u;
+}
+
 // The four pixels of the frame before about a place (`corner` and the three past it) that showed the pixel's surface, as bits: the
-// same item, at `away`, facing within `agree` of what the pixel faced then, each read once. `carried`: the pixel's normal turned as the
+// same item, at `away`, facing within `agree` of what the pixel faced then, each read once; only those of `wanted` are asked. `carried`: the pixel's normal turned as the
 // eye did. A surface that moves by itself (a skin bending, a thing turning: `moves`) faced another way then than `carried` says, and a
 // limb that swings lost its whole history every frame: where no pixel there faces so (kRtTurnTold: what the packed normal can say),
 // `then` is the normal of the one nearest to it, not past kRtTurnMost (a bevel beside it). A still surface's is `carried`, whole.
 static const float kRtTurnMost = 0.8f, kRtTurnTold = 0.9992f;
 uint rt_footprint(Texture2D<float4> guides, int2 corner, int2 size, float4 guide, float away, float3 carried, bool moves, float agree,
-                  out float3 then) {
+                  out float3 then, uint wanted = 15u) {
     float3 facing[4];
     float like[4];
     [unroll] for (int tap = 0; tap < 4; ++tap) {
         const int2 from = corner + int2(tap & 1, tap >> 1);
         facing[tap] = carried;
         like[tap] = -2.0f;  // no pixel of its surface
-        if (all(from >= 0) && all(from < size)) {
+        [branch] if ((wanted >> uint(tap) & 1u) != 0u && all(from >= 0) && all(from < size)) {
             const float4 before = guides.Load(int3(from, 0));
             if (before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f) {
                 facing[tap] = rt_unpack_normal(before.a);

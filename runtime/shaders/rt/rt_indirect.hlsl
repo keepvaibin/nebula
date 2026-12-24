@@ -31,7 +31,7 @@
 #include "rt_sharc.hlsli"
 #include "rt_indirect_ray.hlsli"
 
-Texture2D<uint2> g_lately_before : register(t15);  // the light on what the frame before showed, as it is lately (g_pass.z bit 1)
+Texture2D<uint> g_lately_before : register(t15);  // the light on what the frame before showed, as it is lately (g_pass.z bit 1)
 Texture2D<float4> g_sun_v : register(t17);  // this frame's V as traced, where g_pass.z bit 4 says a pass wrote it
 Texture2D<uint4> g_hits : register(t18);     // what each thread's ray met first (rt_indirect_trace.hlsl)
 Texture2D<uint> g_order : register(t19);     // the ray each thread takes (rt_hit_order.hlsl)
@@ -174,12 +174,11 @@ void indirect_at(int2 pixel, int2 size, RtRayHit hit) {
                 // bounce over time); else the radiance cache's or the open sky's, with the grid's lamps.
                 float3 o = rt_sky_about(h.ns);
                 float3 known;
-                float4 lately;
-                int3 there;
+                float3 lately;
                 bool shown = false, celled = false, whole = false;  // `whole`: the sun and the lamps are in `d`
                 float3 d = float3(0.0f, 0.0f, 0.0f);
-                if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, there, lately)) {
-                    o = lately.rgb;  // (the short memory as it is: its grain is little beside one ray's of the half of the world)
+                if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, lately)) {
+                    o = lately;  // (the short memory as it is: its grain is little beside one ray's of the half of the world)
                     shown = true;
                 } else if (rt_sharc_find(h.at, h.ns, seed, known)) {
                     o = known;

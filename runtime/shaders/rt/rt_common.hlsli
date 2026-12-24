@@ -34,7 +34,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
 // word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 the mesh's later coordinate its record's pictures lie by (rt_shade.hlsli rt_corners, 0: the first); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
-// (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
+// (rt_env_tint), rt_record.h; word 25 whether it changes by itself (rt_frame.hlsli kItemChangesAt); word
 // 26 its fog (rt_fog_of); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare: g_items, above.
 #if !defined(NEBULA_RT_DFG_BUFFER)
 ByteAddressBuffer g_items : register(t1);
@@ -47,6 +47,11 @@ static const float kRtFirstLevelBias = -15.0f;
 float rt_map_bias(uint at_item) {
     const float bias = asfloat(g_items.Load(at_item + 108u));
     return bias == kRtFirstLevelBias ? bias : bias == bias && bias > 0.0f && bias < 16.0f ? bias : 0.0f;
+}
+
+// Whether an item (from 0) changes by itself (rt_frame.hlsli kItemChangesAt).
+bool rt_item_changes(uint item) {
+    return (g_items.Load(g_at.x + item * kItemBytes + kItemChangesAt) & kItemChanges) != 0u;
 }
 
 // The game's fog over what a draw shows, in the display's values (item word 26: its block's byte in this buffer, 0 none;

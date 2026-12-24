@@ -9,6 +9,7 @@ X(DisplayFilterPs, annotate(display_filter_shader_source(), kUtilityBindings), F
 X(LayerMergePs, annotate(layer_merge_shader_source(), kLayerMergeBindings), Fragment, "main", {})
 X(DepthResolvePs, annotate(kDepthResolvePs, kUtilityBindings), Fragment, "main", {})
 X(DepthCopyPs, annotate(depth_copy_pixel_shader_source(), kUtilityBindings), Fragment, "main", {})
+X(TracedPs, annotate(traced_pixel_shader_source(), kUtilityBindings), Fragment, "main", {})
 X(ClearPs, annotate(clear_pixel_shader_source(), kUtilityBindings), Fragment, "main", {})
 X(ClearDepthPs, annotate(clear_depth_pixel_shader_source(), kUtilityBindings), Fragment, "main", {})
 X(AoDistanceCs, ao_source(), Compute, "DepthCS", {"AO_PASS_distance_cs=1"})

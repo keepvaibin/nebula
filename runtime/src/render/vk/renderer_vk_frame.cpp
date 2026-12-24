@@ -2442,8 +2442,8 @@ void RendererVk::rt_commands_end() {
     if (factor == nullptr) {
         return;
     }
-    // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour; then the lamps'
-    // light (rt_add) added.
+    // The tracer's factor (rt_apply), one pixel to one from the scene's corner, times the scene's colour; then the traced
+    // light (rt_add) added: a word a pixel each (renderer_common.cpp kTracedPs).
     rt_draw_over(*factor, SceneUtility::Multiply, rt_factor_width_, rt_factor_height_);
     if (added != nullptr) {
         rt_draw_over(*added, SceneUtility::Add, rt_factor_width_, rt_factor_height_);

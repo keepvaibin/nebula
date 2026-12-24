@@ -6,7 +6,7 @@
 //   diffuse albedo: what the body sends back (the closure's diffuse, sheen and through shares); white where the sky is and
 //     on a surface that shows itself;
 //   specular albedo: what its faces mirror, its own and its clear coat's (pbr_mirrors of rt_mirror.hlsli mirror_surface), in its
-//     paint's colour as far as the composite puts it so (rr_in_paint): the weight on R (rt_reflect_out.hlsl); 0 at the sky;
+//     paint's colour as far as the composite puts it so (rr_in_paint): the weight on R (rt_specular.hlsli); 0 at the sky;
 //   normal and roughness: the shading normal in the world (S.normal's, whole, where g_pass.w bit 1 says it is bound at
 //     t13; else the guide's packed one; rows of the eye-to-world turn in g_pass_value), the roughness of the faces that
 //     mirror (pbr_mirrors_rough) in w (Streamline's packed mode);
@@ -89,7 +89,7 @@ Texture2D<float4> g_motion : register(t19);       // S.motion: xy the point's mo
                                                   // distance there (0: not known)
 Texture2D<float4> g_motion2 : register(t20);      // the same of the clear layer's point, where g_pass.w bit 3
 
-// What the faces mirror, as the composite weighs it (rt_reflect_out.hlsl): under a clear coat in the paint's colour, as far as the paint's own light
+// What the faces mirror, as the composite weighs it (rt_specular.hlsli): under a clear coat in the paint's colour, as far as the paint's own light
 // covers it (mirror_in_paint). Given white there, a red pipe's red veil was no light its guides explain. How far is asked of all the rays about the pixel, each
 // the less the brighter it is: of its own ray alone the guide would hold that ray's noise. The sun's highlight is not in it.
 float3 rr_in_paint(int2 pixel, int2 size, float4 guide, PbrSurface made, PbrLook shares) {
@@ -194,7 +194,7 @@ RrLobe rr_lobe(int2 pixel, int2 size, float4 guide, float held) {
     const float4 met = told ? g_reflect_hit_info.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     RrLobe lobe;
     lobe.way = max(own, 0.0f);
-    lobe.moves = own > 0.0f && met.z > 0.5f ? 1.0f : 0.0f;
+    lobe.moves = own > 0.0f && rt_met_moves(met.z) ? 1.0f : 0.0f;
     lobe.motion = met.xy;
     held = own < 0.0f ? 1.0f : held;  // no ray of its own this frame: its neighbours'
     // One exit: each early return of an inlined function is another OpSwitch in the SPIR-V.
@@ -209,7 +209,7 @@ RrLobe rr_lobe(int2 pixel, int2 size, float4 guide, float held) {
             const float4 there = told ? g_reflect_hit_info.Load(int3(at, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const bool same = way > 0.0f && near_.a != 0.0f && abs(near_.r - guide.r) <= 0.02f * guide.r &&
                               dot(rt_unpack_normal(near_.a), facing) >= 0.9f;
-            if (same && there.z > 0.5f) {
+            if (same && rt_met_moves(there.z)) {
                 motion += there.xy;
                 moving += 1.0f;
             } else if (same) {
@@ -342,9 +342,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         guide_roughness = pbr_mirrors_rough(made, shares);
 #if RT_GUIDES_METALFX
         // A pixel the checkerboard left out: the length of the ray the composite takes for it.
-        float4 taken;
-        if ((g_pass.w & 1u) != 0u && denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)) {
-            hit = taken.a;
+        [branch] if ((g_pass.w & 1u) != 0u && g_reflect_raw.Load(here).a < 0.0f) {
+            uint have = 0u;
+            [loop] for (int k = 1; k < 25; k += 2) {
+                const int2 at = int2(id.xy) + denoise_beside(k);
+                const float way = all(at >= 0) && all(at < int2(int(width), int(height))) ? g_reflect_raw.Load(int3(at, 0)).a : 0.0f;
+                have |= way > 0.0f ? 1u << uint(k) : 0u;
+            }
+            int2 from;
+            hit = denoise_raw_from(have, g_guide, int2(id.xy), guide, from) ? g_reflect_raw.Load(int3(from, 0)).a : 0.0f;
         }
 #else
         RrLobe lobe;

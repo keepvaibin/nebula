@@ -80,11 +80,10 @@ FLEET = pathlib.Path(os.environ.get("NEBULA_FLEET", "D:/NebulaWork/v2-overhaul/b
 # thought of makes a new reference. reference_inputs() refuses an entry that a reference pass includes.
 CANDIDATE_ONLY = (
     "runtime/shaders/rt/rt_accumulate.hlsl", "runtime/shaders/rt/rt_clear_time.hlsl", "runtime/shaders/rt/rt_denoise_blur.hlsl",
-    "runtime/shaders/rt/rt_denoise_blur_last.hlsl", "runtime/shaders/rt/rt_denoise_gradient.hlsl", "runtime/shaders/rt/rt_denoise_confidence.hlsl",
-    "runtime/shaders/rt/rt_denoise_postblur.hlsl", "runtime/shaders/rt/rt_denoise_preblur.hlsl", "runtime/shaders/rt/rt_denoise_temporal.hlsl",
+    "runtime/shaders/rt/rt_denoise_blur_last.hlsl", "runtime/shaders/rt/rt_denoise_preblur.hlsl", "runtime/shaders/rt/rt_denoise_temporal.hlsl",
     "runtime/shaders/rt/rt_indirect.hlsl", "runtime/shaders/rt/rt_lights.hlsl", "runtime/shaders/rt/rt_metalfx_guides.hlsl",
     "runtime/shaders/rt/rt_reactive.hlsl", "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_rr_guides.hlsl",
-    "runtime/shaders/rt/rt_signals.hlsl", "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
+    "runtime/shaders/rt/rt_signals.hlsl", "runtime/shaders/rt/rt_signals_light.hlsl", "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
     "runtime/shaders/rt/rt_sun_time.hlsl", "runtime/shaders/rt/rt_tile.hlsli", "runtime/shaders/rt/rt_transmit_glass.hlsl",
     "runtime/shaders/rt/rt_transmit_fall.hlsl",
     "runtime/shaders/rt/rt_transmit_under.hlsl", "runtime/shaders/water/water_displace_clipmap.hlsl",
@@ -92,7 +91,7 @@ CANDIDATE_ONLY = (
 )
 REFERENCE_ENTRIES = (
     "runtime/shaders/rt/rt_primary_vis.hlsl", "runtime/shaders/rt/rt_surface.hlsl", "runtime/shaders/rt/rt_reference.hlsl",
-    "runtime/shaders/rt/rt_reference_out.hlsl", "runtime/shaders/rt/rt_reflect_out.hlsl", "runtime/shaders/rt/rt_apply.hlsl",
+    "runtime/shaders/rt/rt_reference_out.hlsl", "runtime/shaders/rt/rt_apply.hlsl",
     "runtime/shaders/rt/rt_sun.hlsl", "runtime/shaders/rt/rt_clear.hlsl", "runtime/shaders/rt/rt_clear_glass.hlsl", "runtime/shaders/rt/rt_clear_fall.hlsl", "runtime/shaders/rt/rt_transmit_ref.hlsl",
     "runtime/shaders/rt/rt_volume_ref.hlsl", "runtime/shaders/rt/rt_scatter.hlsl", "runtime/shaders/rt/rt_sharc.hlsl",
     "runtime/shaders/rt/rt_surface_clear.hlsl", "runtime/shaders/rt/rt_apply_lens.hlsl", "runtime/shaders/rt/rt_sun_soft.hlsl",

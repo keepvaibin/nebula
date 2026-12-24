@@ -159,9 +159,11 @@ bool the_build_holds_the_shaders() {
     for (const std::uint32_t asked : {0u, std::uint32_t{galaxy::kRtDiagnosePassTimes}, std::uint32_t{galaxy::kRtDiagnoseSignals},
                                       std::uint32_t{1u} << galaxy::kRtDiagnoseSignalShift}) {
         galaxy::g_launch_args.rt_diagnostics = asked;
-        ok &= expect(galaxy::render::rt_shader_made_at_start(RtShader::Signals, false) ==
-                         ((asked & (galaxy::kRtDiagnoseSignals | galaxy::kRtDiagnoseSignal)) != 0u),
-                     "the signals' measure is made at the start where the run asks for it, and only there");
+        for (const RtShader measure : {RtShader::Signals, RtShader::SignalsLight}) {
+            ok &= expect(galaxy::render::rt_shader_made_at_start(measure, false) ==
+                             ((asked & (galaxy::kRtDiagnoseSignals | galaxy::kRtDiagnoseSignal)) != 0u),
+                         "the signals' measure is made at the start where the run asks for it, and only there");
+        }
     }
     galaxy::g_launch_args.rt_diagnostics = 0u;
     // The hold's watch: a slow start that moves (a pass made every 20 s for 200 s) holds on; a frozen one (nothing made
