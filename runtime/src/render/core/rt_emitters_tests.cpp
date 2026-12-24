@@ -1501,7 +1501,7 @@ void test_line_face_is_the_closure() {
             const PbrSurface lit = pbr_lit_on(s, spread, turn.by);
             const PbrLook wide = pbr_look_lit(lit, look);
             const float3 v = pbr_turned(eye, turn), to = pbr_turned(l, turn);
-            const float3 truth = pbr_light_mirror(lit, wide, v, to) + pbr_light_coat(lit, wide, v, to);
+            const float3 truth = rt_in_its_colour(pbr_light_mirror(lit, wide, v, to), look.mirror) + pbr_light_coat(lit, wide, v, to);
             const auto by = [&](RtStrandFace& of) {
                 const float3 framed = rt_strand_framed(of, l);
                 return rt_lobe_light(of.body, of.v, framed, rt_lobe_alphas(of.body, rt_lobe_even(of.body, spread))) +
@@ -1519,6 +1519,46 @@ void test_line_face_is_the_closure() {
                 off / whole, most, off_kept / whole);
     expect(off < 0.002 * whole && most < 0.04, "a line's highlight is by the closure's own lobes");
     expect(off_kept > 5.0 * off, "planted: with boosts never worked out again it is not");
+}
+
+// A highlight over what the surface mirrors (rt_lights.hlsl, rt_line_light.hlsl): gold, red metal, a black one, each bare and under a clear coat, lights all about.
+// Each lobe in the colour it mirrors, no channel stands over more than the light the lobes see, and times the surface's share the highlight is as bright as the
+// closure's. Planted: each channel by itself (a dark one over five times as much), and a floor of 0.04 under the share (rough paint loses a part of its highlights).
+void test_a_highlight_is_in_the_mirrors_colour() {
+    using namespace galaxy::pbr;
+    AnyNumber any{71u};
+    const float3 metals[3] = {{0.95f, 0.64f, 0.04f}, {0.6f, 0.02f, 0.02f}, {0.03f, 0.03f, 0.035f}};
+    double over = 0.0, over_planted = 0.0, bright = 0.0, colour = 0.0, whole = 0.0, kept = 1.0;
+    for (int trial = 0; trial < 200000; ++trial) {
+        PbrSurface s = satin(any(0.08f, 0.9f), trial % 2 == 0 ? 1.0f : 0.0f, 0.0f);
+        s.metalness = trial % 4 < 3 ? 1.0f : 0.0f;
+        s.f0 = metals[trial % 3];
+        s.edge_tint = {1.0f, 1.0f, 1.0f};
+        const float across = any(0.05f, 1.45f), a = any(0.0f, 1.5f), b = any(0.0f, 6.28f);
+        const float3 eye = {std::sin(across), 0.0f, std::cos(across)}, l = {std::sin(a) * std::cos(b), std::sin(a) * std::sin(b), std::cos(a)};
+        const PbrLook look = pbr_look(s, eye.z, 0.0f, 1e6f);
+        const PbrSurface lit = pbr_lit_by(s, any(0.0f, 0.2f));
+        const PbrLook wide = pbr_look_lit(lit, look);
+        const float3 own = pbr_light_mirror(lit, wide, eye, l), coat = pbr_light_coat(lit, wide, eye, l), mirrors = pbr_mirrors(look), floor_ = max(mirrors, float3{1e-3f, 1e-3f, 1e-3f});
+        const float3 hued = rt_in_its_colour(own, look.mirror);
+        const float seen = std::max(pbr_luminance(own) / std::max(pbr_luminance(look.mirror), 1e-6f), look.coat > 0.0f ? coat.x / look.coat : 0.0f);
+        const auto most = [](float3 c) { return std::max({c.x, c.y, c.z}); };
+        if (seen > 1e-4f) {
+            over = std::max(over, double{most((hued + coat) / floor_) / seen});
+            over_planted = std::max(over_planted, double{most((own + coat) / floor_) / seen});
+        }
+        const float3 shown = (hued + coat) / floor_ * mirrors, truth = own + coat;
+        bright += std::fabs(double{pbr_luminance(shown)} - pbr_luminance(truth));
+        colour += std::fabs(double{shown.x} - truth.x) + std::fabs(double{shown.y} - truth.y) + std::fabs(double{shown.z} - truth.z);
+        whole += pbr_luminance(truth);
+        if (s.metalness == 0.0f && pbr_luminance(truth) > 1e-4f) {
+            kept = std::min(kept, double{pbr_luminance(truth / max(mirrors, float3{0.04f, 0.04f, 0.04f}) * mirrors) / pbr_luminance(truth)});
+        }
+    }
+    std::printf("highlights over what the surface mirrors: a channel stands over at most %.3f of the light its lobes see, each by itself (planted) %.1f; %.4f %% off in brightness, %.2f %% in colour; "
+                "over a floor of 0.04 (planted) rough paint keeps %.1f %% of its own\n", over, over_planted, 100.0 * bright / whole, 100.0 * colour / (3.0 * whole), 100.0 * kept);
+    expect(over < 1.001 && bright < 1e-4 * whole && colour < 0.06 * whole, "a highlight is in the colour the surface mirrors, as bright as it is");
+    expect(over_planted > 3.0 && kept < 0.9, "planted: a dark channel by itself, a floor under the share");
 }
 
 // The piece of a line as one light where it is nearest to the mirrored way, its share of the lobe by Karis's alpha / alpha' (2013, eq. 10 and 20): planted.
@@ -3066,6 +3106,7 @@ int main() {
     test_ring_mesh_lights_evenly();
     test_strand_is_the_integral();
     test_line_face_is_the_closure();
+    test_a_highlight_is_in_the_mirrors_colour();
     test_a_line_piece_bears_all();
     test_a_long_rail_in_the_floor();
     test_a_few_of_many_shine();

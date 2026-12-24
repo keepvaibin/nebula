@@ -1438,7 +1438,8 @@ bool no_neighbour_stands_in_for_the_pixel() {
 // beside it; a hit the screen shows takes that light and none of the grid's lamps after it. Planted: the lamps added again beside it.
 bool each_light_is_counted_once() {
     const std::string lights = shader("rt_lights.hlsl"), out = shader("rt_reflect_out.hlsl"), pre = shader("rt_denoise_preblur.hlsl"), apply = shader("rt_apply.hlsl");
-    bool ok = expect(holds(lights, "pbr_mirrors("), "rt_lights.hlsl: the highlight over what the surface mirrors");
+    bool ok = expect(holds(lights, "/ max(pbr_mirrors(on.look), 1e-3f),") && holds(lights, "rt_in_its_colour(pbr_light_mirror(lit, wide, v, l), on.look.mirror)"),
+                     "rt_lights.hlsl: the highlight over what the surface mirrors, each lobe in the colour it mirrors");
     std::size_t times = 0u;
     for (std::size_t at = out.find("mirrors * "); at != std::string::npos; at = out.find("mirrors * ", at + 1u)) {
         ++times;

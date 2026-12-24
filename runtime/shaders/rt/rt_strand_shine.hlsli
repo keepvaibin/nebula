@@ -125,13 +125,19 @@ void rt_lobe_boost(RT_INOUT(RtStrandLobe) lobe, float3 v, float nv, float spread
         lobe.boost = lobe.mirror / max(lobe.f0 * (d.x + d.y) + lobe.rise * d.y, float3(1e-4f, 1e-4f, 1e-4f));
     }
 }
-// What it sends to the eye of a light toward `l`, square to it, over pi (pbr_light_mirror); `a` its alphas with that light.
+// A lobe's highlight, as bright as it is (`shows`), in the colour the lobe mirrors at this look (`mirror`). The filters take highlights over what the surface
+// mirrors, a channel at a time: what a dark channel of gold or red metal gains at a flat angle to the light stood there over a hundredth, five times the
+// light its lobes see, and was laid on the pixels about it as coloured grain. By its brightness alone no channel is over that light.
+float3 rt_in_its_colour(float3 shows, float3 mirror) {
+    return mirror * (pbr_luminance(shows) / max(pbr_luminance(mirror), 1e-6f));
+}
+// What it sends to the eye of a light toward `l`, square to it, over pi (pbr_light_mirror, in its colour); `a` its alphas with that light.
 float3 rt_lobe_light(RtStrandLobe lobe, float3 v, float3 l, float2 a) {
     if (!(l.z > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float3 h = normalize(v + l);
-    return (lobe.f0 + lobe.rise * pbr_pow5(1.0f - saturate(dot(v, h)))) * lobe.boost *
+    return rt_in_its_colour((lobe.f0 + lobe.rise * pbr_pow5(1.0f - saturate(dot(v, h)))) * lobe.boost, lobe.mirror) *
            (pbr_ggx(h.z, h.x, h.y, a.x, a.y) * pbr_smith(v.z, v.x, v.y, l.z, l.x, l.y, a.x, a.y) * l.z);
 }
 

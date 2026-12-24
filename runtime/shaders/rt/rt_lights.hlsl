@@ -19,12 +19,14 @@
 // much, never which.
 // The kept light also gives its highlight on every lit surface (the surface's own lobes, its coat's too, widened by the
 // source's size as it is seen, Karis 2013), by the same weight: LightsSpec, over what the surface mirrors (pbr_mirrors), so it is
-// one signal with the reflections' R, and rt_reflect_out.hlsl multiplies both by that once.
+// one signal with the reflections' R, and rt_reflect_out.hlsl multiplies both by that once. By brightness, each lobe in the colour it
+// mirrors (rt_in_its_colour): a dark channel is over no more than the others.
 // The second layer (g_pass.x 1: the nearest blended surface a pixel) is done the same way, with its own reservoirs.
 #include "rt_common.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
 #include "rt_history.hlsli"  // rt_shuffled, rt_penumbra
 #include "rt_rr_motion.hlsli"  // rr_jitter_step
+#include "rt_strand_shine.hlsli"  // rt_in_its_colour
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -93,7 +95,7 @@ float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, fl
     if (whole) {
         wide = pbr_look_lit(lit, on.look);
     }
-    return (pbr_light_mirror(lit, wide, v, l) * shade_lamp_share(body, on.s.roughness) +
+    return (rt_in_its_colour(pbr_light_mirror(lit, wide, v, l), on.look.mirror) * shade_lamp_share(body, on.s.roughness) +
             pbr_light_coat(lit, wide, v, l) * shade_lamp_share(body, on.s.coat_roughness)) *
            (light * (kPbrPi / facing));
 }
@@ -496,6 +498,7 @@ void lights_at(uint3 id, out float4 held) {
             const float good = rough_ > 1e-6f ? clamp(dot(whole, kLuminance) / rough_, 0.5f, 2.0f) : 1.0f;
             const float3 spec = lerp(whole * kept.weight, all_shine * (arrives * good), all_shown);
             const float shine_way = shine_near > 0.0f ? dot(all_shine, kLuminance) / shine_near : kNoOccluder;
+            // (No floor of a visible size: rt_reflect_out.hlsl multiplies by the share itself, and what stands under a floor would be dimmed by it.)
             shown = rt_finite(float4(rt_radiance(spec, 32.0f) / max(pbr_mirrors(on.look), 1e-3f),
                                      clamp(lerp(length(kept.place.xyz - s.at), shine_way, all_shown), 1.0f, kNoOccluder)));
         }
