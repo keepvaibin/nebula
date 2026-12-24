@@ -12,7 +12,7 @@
 // that adds adds its light; the others lie over what the ray met by their weighted mean (their order along the ray is
 // not kept: few overlap in a mirror). The ray finds them in the scene's structure (kMaskParticles), where each is an
 // eight-sided body round its square turned every way (rt_pose_pass.h ParticleQuads): however many the frame has, a ray
-// reads only those it passes. It leaves each body by one face, the one whose way out goes with the ray.
+// reads only those it passes. It leaves each body by one face; those it comes in by are culled (Faces::Front, wound to be seen from inside).
 // The sprite's look word (z): its colour mode (bits 0-7), kSpriteAdds, kSpriteAlphaPrm (its alpha the prim colour's
 // alone, not the map's by it), kSpriteHasMask (a second map, TEX(3), masks it: particle.hlsl flags bit 2, c and a by
 // its colour and alpha) and that map's index in bits 12-31. Rosalina's aura is an opaque rainbow square in its first
@@ -71,14 +71,11 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
     ray.Direction = dir;
     ray.TMin = 0.0f;
     ray.TMax = reach + widest * (1.0f + kSpriteReach);  // a square before the reach may have its body's far side past it
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskParticles, ray);
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskParticles, ray);
     while (query.Proceed()) {
-        const uint primitive_ = query.CandidatePrimitiveIndex();
-        const uint i = primitive_ / kSpriteFaces, face = primitive_ % kSpriteFaces;
-        // The face's way out, along the eye's axes by its bits: the ray comes in by the faces against it.
-        const float3 out_ = float3((face & 1u) != 0u ? 1.0f : -1.0f, (face & 2u) != 0u ? 1.0f : -1.0f, (face & 4u) != 0u ? 1.0f : -1.0f);
-        if (i >= count || dot(out_, dir) <= 0.0f) {
+        const uint i = query.CandidatePrimitiveIndex() / kSpriteFaces;
+        if (i >= count) {
             continue;
         }
         const uint at = head + kSpriteHead + i * kSpriteBytes;

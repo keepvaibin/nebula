@@ -7,8 +7,8 @@
 // grid near the player and the sheet past it: a square seam about Mario, two layers where they crossed, flat water past
 // the grid, and water where the game's sheet runs on past the bowl.
 // Only the clear layer (rt_primary_vis.hlsl, g_pass.x 1) asks, and only on a frame with rings placed (g_pass.y 1). The
-// ray meets the blended mask alone, and of it the items marked kItemRinged alone (their own triangles are left to no
-// ray: the rings stand under them). Nothing opaque is met: the ray ends where the drawn opaque surface stands
+// ray meets the blended mask alone, and of it the rings and the items marked kItemRinged alone (their own triangles are left to no
+// ray: the rings stand under them): every other blended instance is not opaque to it (rt_walk.cpp) and culled. Nothing solid is met: the ray ends where the drawn opaque surface stands
 // (water_vis_reach), past which the clear layer's later test (rt_transmit.hlsl, kClearSlack) hides the water anyway. Without an
 // end every pixel of a hill, a wall or a character walked the whole sea behind it.
 #ifndef NEBULA_RT_WATER_VIS_HLSLI
@@ -33,29 +33,22 @@ bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out
     ray.Direction = rt_eye_ray(g_ray, centre);
     ray.TMin = 0.0f;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_CULL_NON_OPAQUE, kMaskBlended, ray);
+    query.Proceed();  // no candidate is left to judge: the walk ends on the nearest
     item = 0u;
     triangle_ = kItemNoTriangle;
     t = reach;
-    bool met = false;
-    while (query.Proceed()) {
-        const uint candidate = rt_hit_item(query.CandidateInstanceID());
-        if (candidate >= items || (g_items.Load(g_at.x + candidate * kItemBytes + 4u) & kItemRinged) == 0u) {
-            continue;
-        }
-        const float at_t = query.CandidateTriangleRayT();
-        if (at_t < t) {
-            t = at_t;
-            item = candidate;
-            met = true;
-            // No ring's: a bubble, or a water mesh whose own draw leaves holes in it (rt_walk.h rt_holed_flags).
-            const bool own = rt_item_ring(g_at.x + candidate * kItemBytes) == 0u;
-            triangle_ = own ? rt_hit_triangle(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex()) : kItemNoTriangle;
-            query.CommitNonOpaqueTriangleHit();  // the walk then offers nothing farther
-        }
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT || rt_hit_item(query.CommittedInstanceID()) >= items) {
+        return false;
     }
-    return met;
+    t = query.CommittedRayT();
+    item = rt_hit_item(query.CommittedInstanceID());
+    // No ring's: a bubble, or a water mesh whose own draw leaves holes in it (rt_walk.h rt_holed_flags).
+    if (rt_item_ring(g_at.x + item * kItemBytes) == 0u) {
+        triangle_ = rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex());
+    }
+    return true;
 }
 
 // How far along the eye's ray through `centre` the plane of item `item`'s triangle `triangle_` lies (rt_eye_ray's units),

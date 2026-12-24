@@ -32,8 +32,11 @@ Texture2D<float4> g_reservoirs_before : register(t12);  // the frame before's
 Texture2D<float4> g_guide_before : register(t13);       // and its guide: what surface each of those pixels was
 Texture2D<float4> g_material : register(t14);           // S.material: r roughness, g metal, b class and flags
 Texture2D<float4> g_base : register(t15);               // S.base: a metal's F0 colour
+Texture2D<float4> g_line_light : register(t16);         // what the glowing lines lay and show, and the segment to ask (rt_line_light.hlsl)
+Texture2D<float4> g_line_shine : register(t17);
+Texture2D<uint> g_line_pick : register(t18);
 // rgb the light on the body; a how wide the light's shadows are, units (twice the lamp's radius: the denoiser blurs no wider;
-// kNoOccluder where none reaches), -1 where no ray was cast this frame (Low's checkerboard).
+// kNoOccluder where none reaches), -1 where no ray was cast this frame (the checkerboard).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights : register(u0);
 // The pixel's reservoir: r, g the kept light's number in this frame's list, from 1, in two parts (each whole in a half
 // float; 0: none), g the point of its disc too (kLampPoints, times 8); b its weight (what its unshadowed light is
@@ -130,22 +133,16 @@ bool lamp_reaches(float3 leaves, float4 place, uint slot, uint point_) {
 }
 
 #include "rt_lights_reuse.hlsli"
-#include "rt_strand_shine.hlsli"
+#include "rt_lines.hlsli"
 
 // ---- The group's lamps. A tile lists every lamp whose reach covers it in the picture, at any depth: hundreds in the Observatory, of which a few
 // reach the wall behind. The lamps near the eye's way were its four strongest and laid nothing there, and the one that lit the wall was tried
-// by chance. So the group's 64 threads hold each of them once against the ball about what its pixels show, and the glowing lines too.
+// by chance. So the group's 64 threads hold each of them once against the ball about what its pixels show.
 static const uint kMostTries = 16u;
 uint lamp_tries(uint lights, uint level) {
     return min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u);
 }
 groupshared uint s_reach[16];  // a bit for each of the tile's lamps (kRtMostEmitters at most)
-groupshared uint s_lines[16];  // and for each glowing line (lines_at)
-// Each such line as finely as any pixel of the group needs it: its segments one after another in s_pieces, or the list's own where these are full
-// (kLineWhole). s_runs: the first and, from bit 16, how many.
-static const uint kLinePieces = 4096u, kLineWhole = 1u << 31u;
-groupshared uint s_pieces[kLinePieces], s_runs[512], s_full;  // s_full: how many of s_pieces are taken
-static const float kLineLeast = 0.0005f;  // of a white face's light: under it a line's light is none
 groupshared uint s_nearest, s_farthest;  // the eye's distances of what the group shows, a float's bits
 uint2 lamp_run(uint2 pixel) {
     const uint2 tile = pixel / max(g_grid.z, 1u);
@@ -158,41 +155,6 @@ void group_lamps(uint thread, uint2 first, uint2 across, uint lamps, uint2 run) 
     const float3 middle = 0.5f * (low + high) * (0.5f * (near_ + far_));
     const float room = max(length(high * far_ - middle), length(high * near_ - middle));
     const float ball = max(room, max(length(low * far_ - middle), length(low * near_ - middle))) * 1.02f + 0.01f * far_ + 4.0f;
-    [loop] for (uint n = thread; n < min(g_grid.w, 512u); n += 64u) {
-        const uint at = g_glow.x + n * 48u;
-        const float4 place = asfloat(RT_WIDE(g_drops, at)), colour = asfloat(RT_WIDE(g_drops, at + 16u));
-        const float way = length(place.xyz - middle) - ball, r2 = place.w * place.w;
-        const float clear_ = max(way - float(g_drops.Load(at + 40u) >> 16u) * kRtStrandBoundStep, 0.0f);
-        if (way < colour.w && dot(colour.rgb, kLuminance) * r2 > kLineLeast * (clear_ * clear_ + r2)) {
-            InterlockedOr(s_lines[n >> 5u], 1u << (n & 31u));
-            const uint4 words = RT_WIDE(g_drops, at + 32u);
-            const uint first = words.z & 0xFFFFu, count = rt_strand_count(words.y);
-            uint many = 0u, from = 0u;
-            const float reach = max(colour.w - float(words.z >> 16u) * kRtStrandBoundStep, 0.0f);
-            [loop] for (uint k = 0u; k < 2u; ++k) {  // counted, then laid down
-                RtStrandWalk walk = rt_strand_walk(first, count, middle, kRtStrandDull, kRtStrandFine);
-                walk.room = ball;
-                uint next = from;
-                [loop] while (walk.piece < count) {
-                    rt_strand_next(walk, middle, r2, reach * reach);
-                    if (k != 0u) {
-                        s_pieces[next++] = walk.at;
-                    } else {
-                        ++many;
-                    }
-                }
-                if (k == 0u) {
-                    InterlockedAdd(s_full, many, from);
-                    if (from + many > kLinePieces) {
-                        from = first;
-                        many = count | kLineWhole >> 16u;
-                        k = 1u;
-                    }
-                }
-            }
-            s_runs[n] = from | many << 16u;
-        }
-    }
     [loop] for (uint k = thread; k < min(lamps, 512u); k += 64u) {
         const uint at = g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u;
         const float4 place = asfloat(RT_WIDE(g_drops, at));
@@ -232,123 +194,23 @@ float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, fl
     return lays * shows;
 }
 
-// ---- The glowing lines (rt_strand.hlsli): the list's first g_grid.w emitters. No tile lists them and no reservoir holds one: each that reaches a
-// pixel is added whole, its light and its highlight in closed form, so nothing of a ring's light is a matter of chance but its shadow, the share
-// of all of it one ray finds open: to a line drawn by what it shows there and a point of it drawn by what it lays (rt_strand_point).
-static const float kLineAsks = 0.02f;     // of the pixel's other lamps' light: under it all lines together ask no ray
-struct LampLine {
-    uint first, count, slot;
-    uint pieces, many;  // the group's of it (s_pieces)
-    float3 colour;
-    float r2, reach2, bound;
-    bool reaches;  // near enough to light `at`
-    bool met;      // a mirror's ray meets its body
-};
-LampLine lamp_line(uint index, float3 at) {
-    const uint record = g_glow.x + index * 48u;
-    const float4 middle = asfloat(RT_WIDE(g_drops, record)), colour = asfloat(RT_WIDE(g_drops, record + 16u));
-    const float3 to = middle.xyz - at;
-    LampLine line_ = (LampLine)0;
-    line_.reaches = dot(to, to) < colour.w * colour.w;
-    [branch] if (line_.reaches) {
-        const uint4 words = RT_WIDE(g_drops, record + 32u);
-        line_.slot = words.x;
-        line_.count = rt_strand_count(words.y);
-        line_.met = (words.y & kRtStrandBare) == 0u;
-        line_.first = words.z & 0xFFFFu;
-        line_.pieces = s_runs[index];
-        line_.many = line_.pieces >> 16u & 0x7FFFu;
-        line_.bound = float(words.z >> 16u) * kRtStrandBoundStep;
-        line_.colour = colour.rgb;
-        line_.r2 = middle.w * middle.w;
-        const float reach = max(colour.w - line_.bound, 0.0f);
-        line_.reach2 = reach * reach;
-    }
-    return line_;
-}
-// Piece `k` of a line's `many`, its place in the list.
-uint line_piece(LampLine line_, uint k) {
-    const uint from = (line_.pieces & 0xFFFFu) + k;
-    return (line_.pieces & kLineWhole) != 0u ? from : s_pieces[from & (kLinePieces - 1u)];
-}
-bool lines_reach() {
-    uint any_ = 0u;
-    [unroll] for (uint word = 0u; word < 16u; ++word) {
-        any_ |= s_lines[word];
-    }
-    return any_ != 0u;
-}
-// What the lines add at a pixel: `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
-void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout float4 shown, inout float wide) {
-    const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
-    const uint here = g_item_map.Load(int3(pixel, 0)).x;
-    const uint self = here == 0u || (g_items.Load(g_at.x + (here - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? s.slot : 0xFFFFFFFFu;
-    const float4 material = g_material.Load(int3(pixel, 0));
-    LampSurface on;
-    on.s = mirror_surface(here, material, g_base.Load(int3(pixel, 0)).rgb);
-    const float3 look = rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f));
-    on.look = mirror_look(here, on.s, -dot(dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal, look), 0.0f, kRtFlat);
-    on.turn = mirror_turn(g_guide, g_normals, pixel, guide, s.smooth_);
-    on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);
-    on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
-    const bool under = (g_more.z & 4096u) != 0u;
-    float2 u = rt_sample(uint2(pixel), g_more.y, kSampleLightDisc | kSampleSecond);
-    float3 light = float3(0.0f, 0.0f, 0.0f), shine = light;
-    float sum = 0.0f, near_ = 0.0f, shine_near = 0.0f, kept_share = 0.0f;
-    uint kept = 0u;
-    [loop] for (uint word = 0u, bits = s_lines[0]; word < 16u; bits = ++word < 16u ? s_lines[word] : 0u)
-    [loop] while (bits != 0u) {
-        const uint n = word * 32u + firstbitlow(bits);
-        bits &= bits - 1u;
-        const LampLine line_ = lamp_line(n, s.at);
-        if (!line_.reaches || line_.slot == self) {  // (not on itself)
-            continue;
-        }
-        RtStrandLight lays = rt_strand_none();
-        [loop] for (uint k = 0u; k < line_.many; ++k) {
-            rt_strand_lay(lays, rt_segment_seen(line_piece(line_, k), s.at), s.smooth_, line_.r2, line_.reach2);
-        }
-        if (!(lays.share * dot(line_.colour, kLuminance) > kLineLeast)) {
-            continue;
-        }
-        const float way = max(length(lays.to), 1.0f);
-        const float3 colour = line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f));
-        float3 mirrors = float3(0.0f, 0.0f, 0.0f);
-        [branch] if (on.shines) {
-            const float2 shares = float2(shade_lamp_share(line_.met, on.s.roughness), shade_lamp_share(line_.met, on.s.coat_roughness));
-            const PbrLook lobes = pbr_look_lit(pbr_lit_on(on.s, sqrt(line_.r2) / way, on.turn.by), on.look);
-            const RtStrandFace face = rt_strand_face(s.smooth_, -look, on.s, lobes, on.turn, shares);
-            [loop] for (uint j = 0u; j < line_.many; ++j) {
-                mirrors += rt_strand_shine_under(line_.first, line_.count, line_piece(line_, j), s.at, face, line_.r2, line_.reach2);
-            }
-            mirrors *= colour;
-        }
-        const float body = dot(colour, kLuminance) * lays.share * on.body, faces = dot(mirrors, kLuminance), shows = body + faces;
-        light += colour * lays.share;
-        shine += mirrors;
-        near_ += shows / way;
-        shine_near += faces / way;
-        sum += shows;
-        // One of them by what it shows, with one number: what is left of it draws the next.
-        const float chance = shows / max(sum, 1e-20f);
-        if (u.x < chance) {
-            kept = n;
-            kept_share = lays.share;
-            u.x /= chance;
-        } else {
-            u.x = (u.x - chance) / max(1.0f - chance, 1e-6f);
-        }
-    }
-    if (!(sum > 0.0f)) {
+// ---- The glowing lines (rt_lines.hlsli): all of them, as whole of them arrives as the one segment drawn finds open, at a point drawn by what it lays.
+static const float kLineAsks = 0.02f;  // of the pixel's other lamps' light and highlight: under it all lines together ask no ray
+// `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
+void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, inout float wide) {
+    const float4 light = g_line_light.Load(int3(pixel, 0)), shine = g_line_shine.Load(int3(pixel, 0));
+    const uint pick = g_line_pick.Load(int3(pixel, 0));
+    if (pick == kLineNone) {
         return;
     }
     float open_ = 1.0f;
-    [branch] if (sum > kLineAsks * dot(added, kLuminance) * on.body) {
-        const LampLine line_ = lamp_line(kept, s.at);
-        RtStrandDraw drawn = rt_strand_draw(u.y * kept_share);
-        [loop] for (uint k = 0u; k < line_.many && drawn.left > 0.0f; ++k) {
-            rt_strand_pass(drawn, rt_segment_seen(line_piece(line_, k), s.at), s.smooth_, line_.r2, line_.reach2);
-        }
+    [branch] if (dot(light.rgb, kLuminance) > kLineAsks * dot(added, kLuminance) || dot(shine.rgb, kLuminance) > kLineAsks * dot(shown.rgb, kLuminance)) {
+        const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
+        const LampLine line_ = lamp_line(pick >> 16u);
+        const RtSeen seen = rt_segment_seen(pick & 0xFFFFu, s.at);
+        const float2 u = rt_sample(uint2(pixel), s_lamps_frame, kSampleLightDisc | kSampleSecond);
+        RtStrandDraw drawn = rt_strand_draw(u.y * line_lays(line_, pick & 0xFFFFu, s.at, s.smooth_).share);
+        rt_strand_pass(drawn, seen, s.smooth_, line_.r2, line_.reach2);
         const float3 to = drawn.to;
         const float before = g_lamp_penumbra;
         g_lamp_from = s.origin;
@@ -361,12 +223,11 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
         wide = reaches ? wide : min(wide, max(across / 0.3f, 1.0f));
         g_lamp_penumbra = before;
     }
-    wide = min(wide, clamp(sum / near_, 1.0f, kNoOccluder));
-    added = min(added + light * open_, float3(32.0f, 32.0f, 32.0f));
-    const float3 mine = rt_radiance(shine * open_, 32.0f) / max(pbr_mirrors(on.look), 1e-3f);
-    const float had = dot(shown.rgb, kLuminance), more = dot(mine, kLuminance);
-    if (more > 0.0f && shine_near > 0.0f) {
-        shown = rt_finite(float4(shown.rgb + mine, clamp((had + more) / (had / max(shown.a, 1.0f) + more * shine_near / max(dot(shine, kLuminance), 1e-20f)), 1.0f, kNoOccluder)));
+    wide = min(wide, light.a);
+    added = min(added + light.rgb * open_, float3(32.0f, 32.0f, 32.0f));
+    const float had = dot(shown.rgb, kLuminance), more = dot(shine.rgb, kLuminance) * open_;
+    if (more > 0.0f) {
+        shown = rt_finite(float4(shown.rgb + shine.rgb * open_, clamp((had + more) / (had / max(shown.a, 1.0f) + more / max(shine.a, 1.0f)), 1.0f, kNoOccluder)));
     }
 }
 
@@ -389,10 +250,11 @@ void lights_at(uint3 id, out float4 held) {
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, kNoOccluder);
         return;
     }
-    // Low (R-2): a checkerboard of rays on the opaque layer, the other half each frame. A pixel left out carries the frame
-    // before's reservoir at its point, its light renumbered into this frame's list, and marks its share (a -1): the
-    // denoiser's first pass takes its neighbours'.
-    if (level == 1u && !second && ((id.x + id.y + g_more.y) & 1u) != 0u) {
+    // The checkerboard on the opaque layer, the other half each frame. A pixel left out carries the frame before's reservoir at its point, its light
+    // renumbered into this frame's list, and marks its share (a -1): the denoiser's first pass takes its neighbours'.
+    s_lamps_frame = g_more.y;
+    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), g_material.Load(int3(pixel, 0)), g_item_map.Load(int3(pixel, 0)).x)) {
+        g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         if (rt_history()) {
             const float4 motion = g_motion.Load(int3(pixel, 0));
             uint across, high;
@@ -479,7 +341,7 @@ void lights_at(uint3 id, out float4 held) {
                     }
                     until[word] = all;
                 }
-                const float step_ = all / float(tries), first = lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
+                const float step_ = all / float(tries), first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
                 uint taken = 0u;
                 [loop] for (uint again = 0u; again < 16u && all > 0.0f && taken < tries; ++again) {
                     if (lamp_tried(until[again], step_, first, tries) <= taken) {
@@ -506,7 +368,7 @@ void lights_at(uint3 id, out float4 held) {
         float sum = 0.0f;
         LampSample canon;
         canon.index = 0xFFFFFFFFu;
-        canon.point_ = min(uint(rt_sample(id.xy, g_more.y, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
+        canon.point_ = min(uint(rt_sample(id.xy, s_lamps_frame, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
         canon.weight = canon.shows = 0.0f;
         canon.count = float(tries);
         canon.light = float3(0.0f, 0.0f, 0.0f);
@@ -581,7 +443,7 @@ void lights_at(uint3 id, out float4 held) {
                 }
                 float2 from_at = was;
                 if (j != 0u) {
-                    const float2 near_ = rt_sample(id.xy, g_more.y, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
+                    const float2 near_ = rt_sample(id.xy, s_lamps_frame, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
                     const float turn = near_.x * 6.2831853f;
                     from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
                 }
@@ -662,35 +524,33 @@ void lights_at(uint3 id, out float4 held) {
         held = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
         wide = g_lamp_penumbra > 0.0f ? min(wide, max(g_lamp_penumbra / 0.3f, 1.0f)) : wide;  // (rt_diffuse_radius then blurs by half of the penumbra)
     }
-    [branch] if (g_grid.w != 0u && guide.a != 0.0f && lines_reach()) {
-        lines_at(pixel, guide, level, added, shown, wide);
+    [branch] if (g_grid.w != 0u && guide.a != 0.0f) {
+        lines_at(pixel, guide, added, shown, wide);
     }
     g_lights_spec[id.xy] = shown;
     g_lights[id.xy] = rt_finite(float4(added, wide));
 }
 
-// Low's checkerboard (R-2, lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the board's
-// two colours (one traced, one that carries its reservoir from the frame before), on a grid half the width (the walk's
-// dispatch), so every wave traces whole; a thread a pixel left half of each wave's lanes waiting on the others' rays.
-// Every other level, and the second layer, a thread a pixel. (One call of lights_at either way: the pass's code once.)
+// The checkerboard (lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the one lit and then the one
+// that carries its reservoir from the frame before, on a grid half the width (the walk's dispatch), so every wave traces whole;
+// a thread a pixel left half of each wave's lanes waiting on the others' rays. Else, and on the second layer, a thread a pixel.
+// (One call of lights_at either way: the pass's code once.)
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
-    const bool pairs = rt_part(kPartLights) == 1u && !rt_second_layer();
+    const bool pairs = g_pass.y != 0u && !rt_second_layer();
     // The group's lamps, where the tile lists more than a pixel tries.
     if (flat < 16u) {
         s_reach[flat] = 0u;
-        s_lines[flat] = 0u;
     }
     if (flat == 0u) {
         s_nearest = 0x7F7FFFFFu;
         s_farthest = 0u;
-        s_full = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     const uint2 across = uint2(pairs ? 16u : 8u, 8u), first = thread.xy / 8u * across;
     const uint2 run = lamp_run(first);
     const bool crowded = run.y > lamp_tries(run.y, rt_part(kPartLights));
-    if (crowded || g_grid.w != 0u) {
+    if (crowded) {
         [loop] for (uint p = 0u; p < (pairs ? 2u : 1u); ++p) {
             const float4 shows = g_guide.Load(int3(pairs ? int2(thread.x * 2u + p, thread.y) : int2(thread.xy), 0));
             if (shows.a != 0.0f) {
@@ -700,14 +560,14 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if ((crowded || g_grid.w != 0u) && s_farthest >= s_nearest) {
-        group_lamps(flat, first, across, crowded ? run.y : 0u, run);
+    if (crowded && s_farthest >= s_nearest) {
+        group_lamps(flat, first, across, run.y, run);
     }
     GroupMemoryBarrierWithGroupSync();
     uint width, height;
     g_lights.GetDimensions(width, height);
     [loop] for (uint k = 0u; k < (pairs ? 2u : 1u); ++k) {
-        const uint2 at = pairs ? uint2(thread.x * 2u + k, thread.y) : thread.xy;
+        const uint2 at = pairs ? uint2(thread.x * 2u + (((thread.y ^ g_more.y) & 1u) ^ k), thread.y) : thread.xy;
         float4 held;
         lights_at(uint3(at, thread.z), held);
         if (at.x < width && at.y < height) {

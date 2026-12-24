@@ -57,7 +57,7 @@ inline constexpr float kRtSpotAngleStep = 90.0f / 255.0f;
 inline constexpr float kRtSpotInnerShare = 20.0f / 38.0f;
 
 // A strand: a glowing line (a ring, a rail, a fence's wires) as ONE light, a run of straight segments in the list's segments()
-// (rt_strand.hlsli). Its kind word's low 16 bits kRtEmitterStrand, bits 16-30 how many segments, bit 31 kRtStrandBare; its shape word's low 16 bits the first
+// (rt_strand.hlsli). Its kind word's low 16 bits kRtEmitterStrand, bits 16-29 how many segments, bits 30 and 31 kRtStrandFlame and kRtStrandBare; its shape word's low 16 bits the first
 // of them, bits 16-31 its bound (the farthest end from its centre) in steps of kRtStrandBoundStep. Its radius is its thickness, its
 // reach is from its centre: its bound past what its light reaches from its line. A list has its strands first (strands()): the lights
 // pass adds every one of them whole (rt_lights.hlsl), so no tile lists them.

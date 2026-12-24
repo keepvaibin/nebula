@@ -11,7 +11,8 @@
 // A pixel names nothing where nothing was drawn, outside the viewport, for a list item past the map or one the tracer
 // holds no item for, for an item past the frame's table (counted: never another item's) and for an item whose mesh the
 // tracer cannot read (no arena: its pixel keeps the frame's own light, as every surface the tracer does not hold).
-// The clear layer's (g_pass.x 1: core/rt_walk.h "primary-vis-clear"): its first interface as the raster drew it (t8,
+// The clear layer's (g_pass.x 1: core/rt_walk.h "primary-vis-clear") lists its tiles too, by what they hold (rt_clear_tiles.hlsli), and
+// says in its guide where it has no surface: its passes run on those tiles alone. It is its first interface as the raster drew it (t8,
 // RtFrameInput::water_vis, the same word: the clear draws' own programs in their vis form, the nearest by a depth of its
 // own, render_core's walk_water_vis), named through the same map.
 // Where the stage's traced rings take a body of water (g_pass.y 1: a frame with rings placed), the clear layer names them
@@ -26,8 +27,15 @@
 #include "rt_common.hlsli"
 #include "vis_buffer.hlsl"
 #include "rt_water_vis.hlsli"
+#define RT_CLEAR_TILES_WRITTEN
+#include "rt_clear_tiles.hlsli"
 
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_tile_list : register(u1);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_layer_guide : register(u2);
+// kTileCountBytes a kind, then a word a kind for each block of tiles: a bit a tile that holds the kind, the tiles that told so from bit 16.
+// Started over by the opaque layer's pass: it runs first.
+RWByteAddressBuffer g_tile_counts : register(u9);
 // What the raster drew (vis_buffer.h kVisFormat; the clear layer: kWaterVisFormat, the same word).
 Texture2D<uint2> g_raster_vis : register(t8);
 uint table_items() { return g_drops.Load(g_pass.w); }
@@ -52,12 +60,42 @@ bool list_lookup(uint2 word, out uint item, out uint primitive) {
 // Whether the tracer can read item `item`'s triangles (item word 2: its arena, kMeshNone and over none).
 bool item_has_mesh(uint item) { return g_items.Load(g_at.x + item * kItemBytes + 8u) < kMeshNone; }
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+uint block_words(uint2 block, uint width) {
+    return kTileKinds * (kTileCountBytes + 4u * (block.y * ((width + kTileBlock - 1u) / kTileBlock) + block.x));
+}
+// The last tile of a block to tell what it holds lists the block's.
+void list_tile(uint2 tile, uint kinds, uint2 tiles) {
+    const uint2 block = tile / kTileBlock, held = min(tiles - block * kTileBlock, kTileBlock), in_ = tile % kTileBlock;
+    for (uint kind = 0u; kind < kTileKinds; ++kind) {
+        uint told;
+        const uint tells = 1u << 16u | (kinds >> kind & 1u) << (in_.y * kTileBlock + in_.x);
+        g_tile_counts.InterlockedAdd(block_words(block, tiles.x) + kind * 4u, tells, told);
+        told += tells;
+        const uint counts = kind * kTileCountBytes, listed = countbits(told & 0xFFFFu);
+        if (told >> 16u != held.x * held.y || listed == 0u) {
+            continue;
+        }
+        uint at;
+        g_tile_counts.InterlockedAdd(counts, listed, at);
+        const uint rows = (at + listed + kTileRow - 1u) / kTileRow - (at + kTileRow - 1u) / kTileRow;  // of groups, that begin in it
+        g_tile_counts.InterlockedAdd(counts + 8u, rows);
+        g_tile_counts.InterlockedAdd(counts + 20u, 2u * rows);
+        g_tile_counts.InterlockedAdd(counts + 32u, 2u * rows);
+        for (uint left = told & 0xFFFFu; left != 0u; left &= left - 1u) {
+            const uint next = firstbitlow(left);
+            const uint2 named = block * kTileBlock + uint2(next % kTileBlock, next / kTileBlock);
+            g_tile_list[uint2(at % tiles.x, at / tiles.x + kind * tiles.y)] = named.x | named.y << 16u;
+            ++at;
+        }
+    }
+}
+
+// Names a pixel; what it holds of the clear layer, a bit a kind.
+uint vis_pixel(uint3 id) {
     uint width, height;
     g_vis.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
-        return;
+        return 0u;
     }
     const float2 centre = float2(id.xy) + 0.5f;
     const uint2 drawn = g_raster_vis.Load(int3(id.xy, 0));
@@ -91,4 +129,43 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
     }
     g_vis[id.xy] = word;
+    if (g_pass.x == 0u) {
+        return 0u;
+    }
+    if (word.x == 0u) {
+        g_layer_guide[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return 0u;
+    }
+    const uint klass = g_items.Load(g_at.x + (word.x - 1u) * kItemBytes + 44u) & 255u;
+    return 1u << kTilesAny | (klass == kClassWater ? 1u << kTilesWater : klass == kClassGlass ? 1u << kTilesGlass : klass == kClassWaterFoam ? 1u << kTilesFall : 0u);
+}
+
+groupshared uint s_kinds;
+
+[numthreads(16, 16, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
+    uint2 tiles;
+    g_vis.GetDimensions(tiles.x, tiles.y);
+    tiles = (tiles + kTileSide - 1u) / kTileSide;
+    if (flat == 0u) {
+        s_kinds = 0u;
+        for (uint kind = 0u; g_pass.x == 0u && all(group.xy == 0u) && kind < kTileKinds; ++kind) {
+            g_tile_counts.Store4(kind * kTileCountBytes, uint4(0u, kTileRow, 0u, 1u));
+            g_tile_counts.Store3(kind * kTileCountBytes + 16u, uint3(kTileRow, 0u, 1u));
+            g_tile_counts.Store3(kind * kTileCountBytes + 28u, uint3(2u * kTileRow, 0u, 1u));
+        }
+        if (g_pass.x == 0u && all(group.xy % kTileBlock == 0u)) {
+            g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint kinds = vis_pixel(id);
+    if (kinds != 0u) {
+        InterlockedOr(s_kinds, kinds);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // g_pass.z 1: the clear pass's picture is shown as it is, with no filter over time to empty it off the layer: it runs on every tile.
+    if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {
+        list_tile(group.xy, s_kinds | (g_pass.z != 0u ? 1u << kTilesAny : 0u), tiles);
+    }
 }

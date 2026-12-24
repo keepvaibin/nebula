@@ -17,7 +17,7 @@
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
 //   title screen's far Earth;
 //   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
-//   transmit_kind): each pixel is written by one of transmit, transmit_under, transmit_glass and transmit_fall, the loop runs for the
+//   transmit_takes): each pixel is written by one of transmit, transmit_under, transmit_glass and transmit_fall, the loop runs for the
 //   traced alone, and the glass build's class is a constant (its water and falls paths left out of it);
 //   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met);
 //   a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, E2E P1-4);
@@ -763,66 +763,68 @@ bool no_ray_starts_past_its_end() {
     return ok;
 }
 
-// The clear layer's refraction (rt_transmit.hlsl): which build writes a pixel is told apart (transmit_kind) before the
-// loop that traces it. Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame
-// over Sand Clock on Apple's M6 at 2560x1440. A twin of transmit_kind over every class, the eye above and under water:
-// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3, transmit_fall 4), cleared where no class
-// refracts, and a pixel of another build's left alone.
+// The clear layer's refraction (rt_transmit.hlsl): whether a build traces a pixel is asked (transmit_takes) before the loop that traces it.
+// Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame over Sand Clock on Apple's M6 at
+// 2560x1440. Each class has its build, and its tiles; rt_clear.hlsl reads no T of a class with none.
 bool transmit_tells_its_pixels_apart_first() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
-    const std::string kind = body(text, "uint transmit_kind(uint3 id)");
-    ok &= expect(holds(kind, "kind = RT_TRANSMIT_PIXELS > 1 ? kTransmitNone : kTransmitClear;") &&
-                     holds(kind, "if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
-                 "no clear surface: T cleared, by the first build alone");
-    ok &= expect(holds(kind, "const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;") &&
-                     holds(kind, "const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;"),
-                 "water, falls and glass refract; water seen from under it by the frame's flag");
-    ok &= expect(holds(kind, "const bool mine = klass == kBuildClass && from_under == (RT_TRANSMIT_PIXELS == 2);") &&
-                     holds(kind, "kind = !refracts ? kind : mine ? kTransmitTraced : kTransmitNone;") &&
-                     holds(text, "kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;"),
-                 "each build's pixels (the twin's rules below)");
-    ok &= expect(kind.find("return ") == kind.rfind("return "), "one exit (each early return is another OpSwitch)");
+    const std::string takes = body(text, "bool transmit_takes(uint3 id)");
+    ok &= expect(holds(takes, "if (g_guide.Load(here).a != 0.0f && item != 0u) {") && holds(takes, "takes = klass == kBuildClass;") &&
+                     holds(text, "kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;") &&
+                     holds(text, "kBuildTiles = RT_TRANSMIT_PIXELS == 0 ? kTilesAny : RT_TRANSMIT_PIXELS == 3 ? kTilesGlass : RT_TRANSMIT_PIXELS == 4 ? kTilesFall : kTilesWater;"),
+                 "each build's pixels and tiles: water, seen from over it or from under it, glass, falls");
+    ok &= expect(holds(shader("rt_clear.hlsl"), "|| !refracts || through.a == 0.0f) {"), "no T of another class is read");
+    ok &= expect(takes.find("return ") == takes.rfind("return "), "one exit (each early return is another OpSwitch)");
     const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
     ok &= expect(holds(pixel, "#else\n    const uint klass = kBuildClass;"),
                  "a build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
-    ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
     ok &= expect(text.find("fall_place(rt_wave_world") == text.rfind("fall_place(rt_wave_world") &&
                      holds(pixel, "[branch] if (foam && !flecks) {") && holds(pixel, "sea's\n            fp = fall_place(rt_wave_world(s.at));"),
                  "the stage's falls are gone through for a fall's pixels alone");
-    const std::string main_ = body(text, "void main(uint3 thread : SV_DispatchThreadID)");
-    const std::size_t told = main_.find("const bool mine = transmit_take(id, width, height);");
+    const std::string main_ = body(text, "void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)");
+    const std::size_t told = main_.find("const bool mine = transmit_takes(id);");
     const std::size_t loop = main_.find("[loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {");
-    ok &= expect(told != std::string::npos && loop != std::string::npos && told < loop, "told apart before the loop, which runs for the traced alone");
-    ok &= expect(holds(main_, "if (also) {\n        theirs = transmit_take(partner, width, height);") &&
-                     holds(body(text, "bool transmit_take(uint3 px, uint width, uint height)"),
-                           "const uint kind = transmit_kind(px);\n    if (kind == kTransmitClear) {\n        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);"),
-                 "a cleared pixel is written before the loop, its partner's where it is lone");
+    ok &= expect(told != std::string::npos && loop != std::string::npos && told < loop && holds(main_, "if (also) {\n        theirs = transmit_takes(partner);"),
+                 "told apart before the loop, which runs for the traced alone, a lone partner with them");
     ok &= expect(main_.find("transmit_pixel(") != std::string::npos && main_.find("transmit_pixel(") == main_.rfind("transmit_pixel("),
                  "one call: the body inlined once");
-    // The twin: 0 none, 1 cleared, 2 traced.
-    constexpr std::uint32_t kGlass = 3u, kWater = 9u, kFoam = 10u;
-    const auto twin = [](int build, std::uint32_t klass, bool under) -> int {
-        if (klass != kWater && klass != kFoam && klass != kGlass) {
-            return build == 1 ? 1 : 0;
-        }
-        const bool from_under = klass == kWater && under;
-        return klass == (build == 3 ? kGlass : build == 4 ? kFoam : kWater) && from_under == (build == 2) ? 2 : 0;
-    };
-    for (std::uint32_t klass = 0u; klass <= 12u; ++klass) {
-        for (const bool under : {false, true}) {
-            int traced = 0, cleared = 0;
-            for (const int build : {1, 2, 3, 4}) {
-                if (build == 2 && !under) {
-                    continue;  // the walk dispatches transmit_under only with the eye under water
+    return ok;
+}
+
+// The clear layer's passes run on the tiles rt_primary_vis.hlsl lists (rt_clear_tiles.hlsli): however many there are and whatever a group
+// covers, the rows of groups it counts take every listed tile's every pixel. A twin of the two, a row of tiles 32 long; planted: a row
+// counted only once it is full.
+bool the_clear_tiles_are_all_taken() {
+    const std::string tiles = shader("rt_clear_tiles.hlsli"), vis = shader("rt_primary_vis.hlsl");
+    bool ok = expect(holds(tiles, "kTileRow = 32u;") && holds(tiles, "kTilesAny = 0u, kTilesWater = 1u, kTilesGlass = 2u, kTilesFall = 3u, kTileKinds = 4u;") &&
+                         holds(tiles, "kTileCountBytes = 40u;") && holds(tiles, "clear_tile(kind, group.y / parts.y * kTileRow + group.x / parts.x)") &&
+                         holds(tiles, "(tile * parts + group % parts) * 8u + within"),
+                     "the lists as the walk knows them (rt_walk.h RtClearTiles)");
+    // A block's tiles are listed together, by the last of them to tell what it holds: one atomic word a kind has both.
+    ok &= expect(constant(tiles, "kTileBlock") == 4.0 && holds(vis, "if (told >> 16u != held.x * held.y || listed == 0u) {") &&
+                     holds(vis, "held = min(tiles - block * kTileBlock, kTileBlock)") && holds(vis, "if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {") &&
+                     holds(vis, "g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));"),
+                 "every tile tells its block, and the block's last lists them");
+    ok &= expect(holds(vis, "rows = (at + listed + kTileRow - 1u) / kTileRow - (at + kTileRow - 1u) / kTileRow;") && holds(vis, "uint4(0u, kTileRow, 0u, 1u)") && holds(vis, "uint3(kTileRow, 0u, 1u)") &&
+                     holds(vis, "uint3(2u * kTileRow, 0u, 1u)") && holds(vis, "counts + 8u, rows") && holds(vis, "counts + 20u, 2u * rows") && holds(vis, "counts + 32u, 2u * rows"),
+                 "the tiles that begin a row count its groups");
+    const auto taken = [](unsigned listed, unsigned across, unsigned down, bool late) {  // groups a tile
+        std::vector<unsigned> parts(listed, 0u);
+        const unsigned rows = late ? listed / 32u : (listed + 31u) / 32u;
+        for (unsigned y = 0u; y < rows * down; ++y) {
+            for (unsigned x = 0u; x < 32u * across; ++x) {
+                const unsigned at = y / down * 32u + x / across;
+                if (at < listed) {
+                    parts[at] |= 1u << (y % down * across + x % across);
                 }
-                traced += twin(build, klass, under) == 2 ? 1 : 0;
-                cleared += twin(build, klass, under) == 1 ? 1 : 0;
             }
-            const bool refracts = klass == kWater || klass == kFoam || klass == kGlass;
-            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared == 1,
-                         "each refracting pixel traced by one build, every other cleared");
         }
+        return std::all_of(parts.begin(), parts.end(), [&](unsigned got) { return got == (1u << across * down) - 1u; });
+    };
+    for (const unsigned listed : {0u, 1u, 31u, 32u, 33u, 32400u}) {
+        ok &= expect(taken(listed, 1u, 1u, false) && taken(listed, 1u, 2u, false) && taken(listed, 2u, 2u, false), "every listed tile is taken whole");
+        ok &= expect(listed % 32u == 0u || !taken(listed, 2u, 2u, true), "a last row left out is seen");
     }
     return ok;
 }
@@ -1292,7 +1294,8 @@ bool a_passes_groups_are_its_grids() {
             continue;
         }
         const std::string grid = walk.substr(grid_at + 8u, walk.find_first_of(",}", grid_at) - grid_at - 8u);
-        const int asked = grid == "Tiles" ? 16 : grid == "Pixels" ? 8 : 0;
+        const bool sun = walk.compare(at, 15u, "{RtShader::Sun,") == 0;  // the one pass over the clear tiles by 16 x 16 (rt_walk.cpp)
+        const int asked = grid == "Tiles" || (grid == "ClearTiles" && sun) ? 16 : grid == "Pixels" || grid == "ClearTiles" ? 8 : 0;
         if (asked == 0) {
             continue;
         }
@@ -1301,7 +1304,8 @@ bool a_passes_groups_are_its_grids() {
             file += c >= 'A' && c <= 'Z' ? std::string("_") + static_cast<char>(c - 'A' + 'a') : std::string(1u, c);
         }
         file = file == "rt_transmit_reference" ? "rt_transmit" : file;  // (the reference's is transmit's own main)
-        const int side = side_of(shader((file + ".hlsl").c_str()));
+        const std::string text = shader((file + ".hlsl").c_str());
+        const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u);") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
         ++nodes;
         wide += asked == 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;
@@ -1453,6 +1457,14 @@ bool a_checkerboard_reaches_every_pixel() {
         const std::string text = shader(file);
         ok &= expect(holds(text, "(g_pass.z & 8u) != 0u"), (std::string(file) + ": the checkerboard's bit").c_str());
     }
+    // The lamps' highlights: a pixel left out marks them (a -1), and the denoiser's first pass gives those no weight. Planted: weighed as black.
+    std::string blur = shader("rt_denoise_preblur.hlsl");
+    const std::string weight = "shine.a >= 0.0f ? shown : 0.0f";
+    const bool marked = holds(shader("rt_lights.hlsl"), "g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);") && holds(blur, weight.c_str()) &&
+                        holds(blur, "const float shown = own_d.a < 0.0f ? max(lobe, kStandIn) : lobe;");
+    blur.replace(std::min(blur.find(weight), blur.size()), weight.size(), "shown");
+    ok &= expect(marked && !holds(blur, weight.c_str()),
+                 "a pixel the lamps left out takes its neighbours' highlights, never black");
     const auto whole = [](bool by_frame) {
         constexpr int kWide = 34, kHigh = 7;
         std::vector<int> traced(kWide * kHigh, 0);
@@ -2138,6 +2150,14 @@ bool every_history_forgets_by_one_rule() {
     walk << walk_in.rdbuf();
     // A spike's limit: the clear layer's and the air's by a ray's own light, the denoiser's by its history (rt_followed). None before it, and
     // none by the sky's light: those took a night stage's bounce and a lamp's small bright core out of the picture.
+    // A clear pixel the checkerboard left out is hidden by the same test as a traced one, never by its history alone, and is never filled from
+    // a hidden one: else a body moving in front of water wears a dotted rim of the water that was there.
+    ok &= expect(holds(shader("rt_clear_time.hlsl"), "const bool hidden = skipped && guide.a != 0.0f && rt_clear_hidden(pixel, guide.r);") &&
+                     holds(shader("rt_clear_time.hlsl"), "if ((raw.a <= 0.0f && (!skipped || hidden)) || guide.a == 0.0f") &&
+                     holds(shader("rt_checker.hlsli"), "if (rt_checker_same_surface(guide, other) && !rt_clear_hidden(at, other.r)) {") &&
+                     holds(shader("rt_common.hlsli"), "away > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f") &&
+                     holds(shader("rt_transmit.hlsl"), "-s.at.z > drawn_z + slack * 1.001f"),
+                 "a left out clear pixel is hidden as a traced one is");
     ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_history.hlsli"), "if (has > usual) {"),
                  "each signal's one limit of a spike");
     for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_frame.hlsli"}) {
@@ -2592,14 +2612,14 @@ bool the_hot_passes_ask_for_less() {
                  "one lamp stands for all in water alone");
     // One neighbour below Ultra and two there, and the pixel's own sample asked again every fourth frame below it. Planted: no neighbour; never asked.
     const auto asks = [](const std::string& text) {
-        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame, false);") &&
+        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
     const auto stands = [](const std::string& text) {
         return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
     };
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
-    ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, slice_frame, false)", "own")) &&
+    ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, slice_frame)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
@@ -2628,16 +2648,16 @@ bool the_hot_passes_ask_for_less() {
     // they lay on its own surface (rt_reuse_tests.cpp has the light it gives). Planted: drawn evenly; from 256 places alone; drawn before the group is done.
     const auto weighed = [](const std::string& text) {
         const std::string pass = body(text, "void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {");
-        const std::size_t sorted = pass.find("group_lamps(flat, first, across, crowded ? run.y : 0u, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
+        const std::size_t sorted = pass.find("group_lamps(flat, first, across, run.y, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
         return sorted != std::string::npos && in_step != std::string::npos && drawn != std::string::npos && in_step < drawn && holds(text, "InterlockedOr(s_reach[k >> 5u], 1u << (k & 31u));") &&
                holds(text, "const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);") &&
-               text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, ") &&
+               text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, ") &&
                holds(text, "lamp_gloss(on.s.coat_roughness, ") &&
                holds(text, "const uint before = lamp_tried(so_far, step_, first, tries);") && holds(text, "stands_[picks] = float(before - taken) * step_ / w;");
     };
     ok &= expect(weighed(lights) && !weighed(changed(lights, "stands_[picks] = float(before - taken) * step_ / w;", "stands_[picks] = 1.0f;")) &&
-                     !weighed(changed(lights, "lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, g_more.y, kSampleLightTry).x")) &&
-                     !weighed(changed(lights, "        group_lamps(flat, first, across, crowded ? run.y : 0u, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, crowded ? run.y : 0u, run);\n    }")),
+                     !weighed(changed(lights, "lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x")) &&
+                     !weighed(changed(lights, "        group_lamps(flat, first, across, run.y, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run.y, run);\n    }")),
                  "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
     // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
     for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
@@ -2655,7 +2675,7 @@ bool the_hot_passes_ask_for_less() {
     // Where every hit stood is found for another denoiser, and for the built-in one where the thing moves by itself. Planted: never for the still.
     const auto told = [](const std::string& text) { return holds(text, "if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {"); };
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
-    ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u)"),
+    ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(plan.guides ? 16u : 0u) | (wide_halved ? 32u : 0u);"),
                  "rt_reflect.hlsl: every hit's place told where another denoiser reads it");
     ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
     // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
@@ -2875,6 +2895,7 @@ int main(int argc, char** argv) {
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
     ok &= transmit_tells_its_pixels_apart_first();
+    ok &= the_clear_tiles_are_all_taken();
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
     ok &= a_surface_that_fades_is_one_solid_for_both();

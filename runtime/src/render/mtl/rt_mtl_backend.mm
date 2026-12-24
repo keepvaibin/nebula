@@ -1593,8 +1593,12 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     }
     // The scene is never empty here (above).
     s.fill_empty(encoder, pipeline, buffers_bound, textures_bound, mtl_index::kBufferScene);
-    [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1u)
-            threadsPerThreadgroup:MTLSizeMake(pipeline.threads[0], pipeline.threads[1], pipeline.threads[2])];
+    const MTLSize threads = MTLSizeMake(pipeline.threads[0], pipeline.threads[1], pipeline.threads[2]);
+    if (binds.groups < s.buffers.size()) {
+        [encoder dispatchThreadgroupsWithIndirectBuffer:s.buffers[binds.groups] indirectBufferOffset:binds.groups_at threadsPerThreadgroup:threads];
+    } else {
+        [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1u) threadsPerThreadgroup:threads];
+    }
     return true;
 #else
     (void)binds;
@@ -1836,6 +1840,7 @@ void Backend::alias(std::uint32_t) {
 bool Backend::async_compute() const noexcept { return false; }
 void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
+void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}
 void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
 void* Backend::async_semaphore(std::uint64_t& value) const noexcept {
@@ -2265,6 +2270,7 @@ void Backend::alias(std::uint32_t) {}
 bool Backend::async_compute() const noexcept { return false; }
 void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
+void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}
 void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
 void* Backend::async_semaphore(std::uint64_t& value) const noexcept {

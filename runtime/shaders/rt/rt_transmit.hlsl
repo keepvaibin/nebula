@@ -47,6 +47,7 @@
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 #include "rt_sample.hlsli"
 // The waterline and the falls' aeration (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's water.
 #include "../water/water_meniscus.hlsli"
@@ -833,19 +834,7 @@ TransmitFace transmit_face(uint item, uint triangle_, float2 where_, float far_,
     return f;
 }
 
-// Where a crystal's way inside leaves it: the place, the way there and the face's normal (inside), the way so far, its first chord and its
-// placement's hue (transmit_pixel).
-struct GemWay {
-    float3 from, dir, ns, placement;
-    float inside, chord;
-};
-// Out of a stone by a colour's own index, by the middle one's where its own turns back at the edge of the critical angle.
-float3 gem_out(float3 dir, float3 ns, float middle, float own) {
-    const float3 out_ = refract(dir, ns, own);
-    return dot(out_, out_) > 0.0f ? out_ : refract(dir, ns, middle);
-}
-
-// The walks (one a pixel; a crystal's colours part at its way out), as steps: each step at most one query of the pixel's own instance
+// The walks (one a pixel; crystal one a colour), as steps: each step at most one query of the pixel's own instance
 // (own_face) and one look (transmit_look), then the walk's one shading of the look it ends on (transmit_shade). One
 // textual call of each, so the pass holds one copy of each walk's ray queries (each call of a function that traces is
 // inlined whole). kWalkSteps: the longest walk, a body's (kPanesHigh inside, then out).
@@ -1112,35 +1101,33 @@ void water_under_faces(int2 px, uint at, float3 place, float3 look, float3 turns
 #if RT_TRANSMIT_PIXELS != 0
 static const uint kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;
 #endif
+static const uint kBuildTiles = RT_TRANSMIT_PIXELS == 0 ? kTilesAny : RT_TRANSMIT_PIXELS == 3 ? kTilesGlass : RT_TRANSMIT_PIXELS == 4 ? kTilesFall : kTilesWater;
 static const bool kMeetsGlass = RT_TRANSMIT_PIXELS == 0 || RT_TRANSMIT_PIXELS == 3;
-// What this build does at a pixel, read before anything is traced: nothing (off the picture, or another build's pixel:
-// left as that build writes it), T cleared (no clear surface of the classes refracted), or traced.
-static const uint kTransmitNone = 0u, kTransmitClear = 1u, kTransmitTraced = 2u;
-// One exit (each early return of an inlined function is another OpSwitch in its SPIR-V).
-uint transmit_kind(uint3 id) {
+// Whether this build traces a pixel, asked before anything is: its clear surface is of the build's class. (One exit: each early return of an
+// inlined function is another OpSwitch in its SPIR-V.)
+bool transmit_takes(uint3 id) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    uint kind = kTransmitNone;
+    bool takes = false;
     if (id.x < width && id.y < height) {
+#if RT_TRANSMIT_REFERENCE
+        g_t_mean[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
+#endif
         const int3 here = int3(id.xy, 0);
         const uint item = g_item_map.Load(here).x;
-        kind = RT_TRANSMIT_PIXELS > 1 ? kTransmitNone : kTransmitClear;  // T is cleared once, by the first
-        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {
+        if (g_guide.Load(here).a != 0.0f && item != 0u) {
             const uint klass = g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u;
-            const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #if RT_TRANSMIT_PIXELS == 0
-            const bool mine = true;
+            takes = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #else
-            const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;
-            const bool mine = klass == kBuildClass && from_under == (RT_TRANSMIT_PIXELS == 2);
+            takes = klass == kBuildClass;
 #endif
-            kind = !refracts ? kind : mine ? kTransmitTraced : kTransmitNone;
         }
     }
-    return kind;
+    return takes;
 }
 
-// A pixel transmit_kind gives as traced.
+// A pixel transmit_takes.
 void transmit_pixel(uint3 id, bool lone) {
     const int3 here = int3(id.xy, 0);
     const float4 guide = g_guide.Load(here);
@@ -1262,12 +1249,6 @@ void transmit_pixel(uint3 id, bool lone) {
         // About the sun the water and the sky glow (kUnderGlowWide: how far a wave's slope still finds it): by it every wave is seen from below.
         under += (under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden) + kUnderGlow * under_sun_seen(eye_dir, sun_face, water_ior, sun_hidden + kUnderGlowWide)) *
                  (g_sun_light.rgb * under_sun);
-        rt_count(24u);
-        if ((g_more.z & 65536u) != 0u) {
-            // rt_dev transmit_why under water: green the window (out into the air), red total internal reflection.
-            g_out[id.xy] = float4(float3(4.0f * mirror_share, 4.0f * (1.0f - mirror_share), 0.0f), 1.0f);
-            return;
-        }
         rt_count_sum(52u, rt_is_finite(under) ? 0u : 1u);  // a light not finite, counted before rt_radiance hides it
         g_out[id.xy] = float4(rt_radiance(under, 64.0f), 1.0f);
         return;
@@ -1385,11 +1366,6 @@ void transmit_pixel(uint3 id, bool lone) {
     // The sun's visibility at the surface for the water's own light (g_more.z bit 0: the sun traced; else all of it,
     // as the light pass takes a stage without one).
     const float3 sun_v = (g_more.z & 1u) != 0u ? saturate(sun_on_surface(int2(id.xy))) : float3(1.0f, 1.0f, 1.0f);
-    // rt_dev transmit_why (g_more.z bit 16): water's way shown in place of T, by how its walk ended: green the bed met
-    // (darker by the way under water, e^(-way / the stage's water clear)), blue out through the body's own far face onto
-    // something, red out through it onto nothing (deep), yellow no face but the open sheet's own (deep), magenta no T.
-    const bool why = water && (g_more.z & 65536u) != 0u;
-    float3 why_colour = float3(1.0f, 0.0f, 1.0f);
     float foam_passed = 1.0f;  // a fall: what of the frame behind it T leaves to the frame (rt_clear.hlsl): none, T is whole
     const uint self = item - 1u;
     // Water: under the surface (the eye's ray refracted, at cosine cos_t to the normal), from `above` (a ray
@@ -1461,10 +1437,6 @@ void transmit_pixel(uint3 id, bool lone) {
         }
     }
     const uint looks = foam ? kFallLooks : colours;
-    // A crystal's three colours go one way inside (the middle index's) and part where it leaves the stone: the first walks it, the other
-    // two go on from there. Not parted (ended on what the stone holds, or trapped in it), it is every colour's.
-    bool parted = false;
-    GemWay gem_way = (GemWay)0;
     [loop] for (uint c = 0u; c < looks; ++c) {
         n = foam ? fall_side[c] : n_eye;
         // Glass bends by its index against the medium about it (rt_ior_seen); water by its own; a body of air met from
@@ -1523,15 +1495,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 // thickness turns nothing; its facets' edges no longer show).
                 dir = normalize(lerp(look, fall_refract(look, n, shape_eye, c_ior), fall_w.water));
             }
-        } else if (parted) {
-            from = gem_way.from;
-            out_normal = -gem_way.ns;
-            inside = gem_way.inside;
-            chord = gem_way.chord;
-            placement = gem_way.placement;
-            dir = gem_out(gem_way.dir, gem_way.ns, seen_ior, c_ior);
         } else {
-            // A globe (water_body) turns no way: a hollow shell (kGlobeIor).
+            // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
+            // globe (water_body) does not: a hollow shell (kGlobeIor).
             dir = gem_sheet ? look : refract(look, n, 1.0f / seen_ior);
             // In along the face's own (geometric) normal: by the smooth normal, tilted at a bevel, the refracted way
             // could point out of the face and the step past the skin land outside a convex corner.
@@ -1565,8 +1531,12 @@ void transmit_pixel(uint3 id, bool lone) {
             // Turned back whole at the face (air in water past the critical angle): nothing passes; the mirror is
             // rt_clear.hlsl's (its Fresnel share 1 there).
             if (dot(dir, dir) < 0.5f) {
-                t = float3(0.0f, 0.0f, 0.0f);
-                break;
+                if (colours == 3u) {
+                    t[c] = 0.0f;
+                } else {
+                    t = float3(0.0f, 0.0f, 0.0f);
+                }
+                continue;
             }
         }
         const float3 went_in = dir;
@@ -1594,7 +1564,7 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
         const uint walk_steps = foam ? 1u : inside_segments + 1u;
         g_look_bare = foam;
-        if (foam || gem_sheet || parted) {
+        if (foam || gem_sheet) {
             phase = kStepLast;
         }
         const bool open_sheet = way_kind == kWayWater && !rt_eye_under() && rt_item_ring(at) != 0u;
@@ -1651,7 +1621,6 @@ void transmit_pixel(uint3 id, bool lone) {
                 // a bed ever farther down fades to. Asked first whether the sheet itself stood within a skin of the pixel's place, a
                 // place a skin off was left to what the game had drawn there: the Star Festival's moat was teal and starry navy by patches.
                 deep = true;
-                why_colour = float3(1.0f, 1.0f, 0.0f);
                 break;
             }
             // The step's look: the first step's for a solid thing before the face met (water's from above the
@@ -1804,7 +1773,6 @@ void transmit_pixel(uint3 id, bool lone) {
                 if (way_kind == kWayWater && first) {
                     bed = true;
                     way = shore ? shore_way : max(k.far_ - to_surface, 0.0f) + shelf_way;
-                    why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (kMeetsGlass && way_kind == kWayBody && solid) {
                     inside += k.far_;
                     before = gem_inside ? kGemBefore : 1.0f;
@@ -1858,19 +1826,12 @@ void transmit_pixel(uint3 id, bool lone) {
                 out_normal = -h.ns;  // h.ns faces the ray, inside
                 // Whether the way leaves or turns back by the middle index, so a crystal's colours take one way inside
                 // (each by its own index, the walks met other faces and turned back at others: the stone torn into red,
-                // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire).
+                // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire), the middle's way
+                // where its own turns back at the edge of the critical angle.
                 const float3 bent = refract(dir, h.ns, seen_ior);
                 if (dot(bent, bent) > 0.0f) {
-                    if (crystal) {
-                        parted = true;
-                        gem_way.from = from;
-                        gem_way.dir = dir;
-                        gem_way.ns = h.ns;
-                        gem_way.placement = placement;
-                        gem_way.inside = inside;
-                        gem_way.chord = chord;
-                    }
-                    dir = gem_out(dir, h.ns, seen_ior, c_ior);
+                    const float3 own_bent = refract(dir, h.ns, c_ior);
+                    dir = dot(own_bent, own_bent) > 0.0f ? own_bent : bent;
                     phase = kStepLast;
                 } else if (crystal && !deep_stone && segment + 1u >= inside_segments && rt_optics(at).body < kGemClearMost) {
                     // A clear stone's last way goes out as it runs: its facets show what stands there. By the sky's mean they were
@@ -2075,9 +2036,6 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
         }
         if (way_kind == kWayWater) {
-            if (deep_test) {
-                why_colour = open_end ? float3(1.0f, 0.0f, 0.0f) * (0.5f + 0.5f * bottomless) : float3(0.0f, 0.0f, 1.0f);
-            }
             // The water's own optics alone (audit 03 §5.4; RT-AAA spec, Rule 0): what is seen through `way` units of it
             // by Beer-Lambert over its absorption and its particles' scattering, and the light the water itself sends
             // toward the eye over that way (water_glow); deep water (bottomless) the medium's own light over an endless
@@ -2231,38 +2189,17 @@ void transmit_pixel(uint3 id, bool lone) {
                 passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), (shown < 1.0f ? kGemOwnClear : lerp(kGemOwnHue, kGemOwnMost, against)) * held * tint_share);
                 passed += tint_share * min(rim, 1.0f) * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
-            if (!parted) {
+            if (colours == 3u) {
+                t[c] = passed[c];
+            } else {
                 t = passed;
-                break;
             }
-            t[c] = passed[c];
         }
     }
     n = n_eye;
     if (foam) {
         t = fall_sum / float(kFallLooks);
     }
-    if (why) {
-        // Cyan: a water face stands on the eye's ray nearer than this layer's surface (another sheet is the one seen).
-        RayDesc eye;
-        eye.Origin = look * 1.0f;
-        eye.Direction = look;
-        eye.TMin = 0.0f;
-        eye.TMax = max(length(s.at) - 2.0f * s.skin - 1.0f, 0.0f);
-        RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> nearer;
-        nearer.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, eye);
-        bool sheet_in_front = false;
-        while (nearer.Proceed()) {
-            const uint other = rt_hit_item(nearer.CandidateInstanceID());
-            if ((g_items.Load(g_at.x + other * kItemBytes + 44u) & 255u) == kClassWater) {
-                sheet_in_front = true;
-                nearer.Abort();
-            }
-        }
-        g_out[id.xy] = float4((sheet_in_front ? float3(0.0f, 1.0f, 1.0f) : why_colour) * 4.0f, 1.0f);
-        return;
-    }
-    rt_count(24u);  // refracted pixels (rt-inputs)
 #if RT_TRANSMIT_REFERENCE
     {
         // Summed while nothing moves (the reference's own restarts start it again), held at the most samples.
@@ -2288,37 +2225,24 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
 }
 
-// A pixel told apart before the loop: T cleared where nothing is traced (the reference's sums too); whether it is traced.
-bool transmit_take(uint3 px, uint width, uint height) {
-#if RT_TRANSMIT_REFERENCE
-    if (px.x < width && px.y < height) {
-        g_t_mean[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
-    }
-#endif
-    const uint kind = transmit_kind(px);
-    if (kind == kTransmitClear) {
-        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-    return kind == kTransmitTraced;
-}
-
 // The pixels a thread traces: its own, and on the checkerboard its row partner where the board left it out with no
 // traced pixel of its surface beside it (rt_checker_lone). One call in a loop: the body inlined once (twice, the SPIR-V
 // of rt_transmit.hlsl overflows its ids). Each pixel is told apart (transmit_kind) before the loop, which runs only for
 // the traced: told apart inside it, a pixel with no clear surface still paid the loop's set-up, and a stage with almost
 // none (Sand Clock) took 9.7 ms of transmit a frame on Apple's M6 at 2560x1440.
 [numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
-    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
+    // Every pixel of its tile, or this frame's half of the checkerboard (rt_checker.hlsli).
+    const uint3 id = rt_checker_pixel(clear_tile_thread(kBuildTiles, group.xy, within.xy, g_pass.y != 0u));
     uint width, height;
     g_out.GetDimensions(width, height);
     const uint3 partner = rt_checker_partner(id);
     const bool also = g_pass.y != 0u && partner.x < width && partner.y < height &&
                       rt_checker_lone(int2(partner.xy), g_guide, width, height);
-    const bool mine = transmit_take(id, width, height);
+    const bool mine = transmit_takes(id);
     bool theirs = false;
     if (also) {
-        theirs = transmit_take(partner, width, height);
+        theirs = transmit_takes(partner);
     }
     const uint traced = (mine ? 1u : 0u) | (theirs ? 2u : 0u);  // bit 0 its own pixel, bit 1 its partner
     [loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {

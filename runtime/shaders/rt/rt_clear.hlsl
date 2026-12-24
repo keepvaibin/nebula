@@ -19,8 +19,7 @@
 // Every clear surface is its optics alone: no picture the game paints over a copy of the frame, over a mirror's view or
 // as a painted reflection is laid over the traced view or the traced mirror (RT-AAA spec, Rule 0). Under
 // water the surface is seen from inside: T alone (rt_transmit.hlsl's Snell window and total internal reflection).
-// Where T was not traced the pixel is left to the opaque layer (a 0). In the developer's view 1 the pixel shows how T's walk
-// ended (rt_transmit.hlsl transmit_why); in view 2 (1 - F) T alone, in view 5 (the specular picture) F R and the glint
+// Where T was not traced the pixel is left to the opaque layer (a 0). In the developer's view 1 the pixel shows T; in view 2 (1 - F) T alone, in view 5 (the specular picture) F R and the glint
 // alone, in view 6 nothing (the opaque layer under it seen).
 // The air between the eye and the surface (a stage with air): its light added, the rest let through by its share.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z bit 1 the air's
@@ -35,6 +34,7 @@
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 #include "rt_sample.hlsli"
 // The waterline and the falls' white water (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's.
 #include "../water/water_meniscus.hlsli"
@@ -298,11 +298,13 @@ void clear_pixel(uint3 id, bool lone) {
     const float4 guide = g_guide.Load(here);
     const uint item = g_item_map.Load(here).x;
     const float4 through = g_through.Load(here);
-    if (g_pass.x == 0u || guide.a == 0.0f || item == 0u || through.a == 0.0f) {
+    const uint at = g_at.x + (max(item, 1u) - 1u) * kItemBytes;
+    const uint klass = g_items.Load(at + 44u) & 255u;
+    const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;  // (no other class has a T)
+    if (guide.a == 0.0f || item == 0u || !refracts || through.a == 0.0f) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
-    const uint at = g_at.x + (item - 1u) * kItemBytes;
     // The census of items (rt_apply.hlsl): the clear layer's item counts its pixels too, so the census names a glass, a
     // crystal or water over the opaque surface it shows.
     if ((g_more.z & kRtCountItems) != 0u && item < kRtItemCensusRows && !lone) {
@@ -312,7 +314,6 @@ void clear_pixel(uint3 id, bool lone) {
         InterlockedAdd(g_counters[census_at + 1u], (id.x >> 3u) * stands_for);
         InterlockedAdd(g_counters[census_at + 2u], (id.y >> 3u) * stands_for);
     }
-    const uint klass = g_items.Load(at + 44u) & 255u;
     const bool water = klass == kClassWater;
     const bool foam = klass == kClassWaterFoam;
     const bool sun_traced = (g_more.z & 1u) != 0u;
@@ -325,7 +326,7 @@ void clear_pixel(uint3 id, bool lone) {
         return;
     }
     if (view == 1u) {
-        g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T's walk (rt_transmit.hlsl transmit_why)
+        g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T alone
         return;
     }
     rt_shade_begin(g_pass.w);
@@ -711,8 +712,9 @@ void clear_pixel(uint3 id, bool lone) {
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
-    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
+    // Every pixel of its tile, or this frame's half of the checkerboard (rt_checker.hlsli).
+    const uint3 id = rt_checker_pixel(clear_tile_thread(kTilesAny, group.xy, within.xy, g_pass.y != 0u));
     uint width, height;
     g_out.GetDimensions(width, height);
     // Its row partner, left out with no traced pixel of its surface beside it, traced here too. One call in a loop: the

@@ -77,6 +77,7 @@ struct Log {
     std::uint32_t async_submits = 0u;
     std::uint64_t async_wait = 0u;
     std::uint32_t async_waits = 0u;
+    std::uint32_t async_follows = 0u;  // async commands that wait for the graphics queue first
     // A test's: the stand-in's timestamps (time_mark, the async submission's), each the count of passes and async
     // submissions so far in ticks of `tick_ms` milliseconds (0: the device has no timestamps, as before). With
     // `mark_tick`, each timestamp written also takes a tick of its own, as a GPU's write of one takes time.

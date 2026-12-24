@@ -8960,6 +8960,7 @@ int main(int argc, char** argv) {
     auto last_tick = Clock::now();
     galaxy::StallGap stall_gap;
     std::uint32_t stall_made = 0;  // rt_pipelines_made at the last tick, while a start's hold lasts
+    bool stall_held = false;       // whether a start's hold lasted at the last tick
     auto rebuild_since = Clock::time_point{};
     bool stall_dumped = false;
 #endif
@@ -9124,8 +9125,10 @@ int main(int argc, char** argv) {
         last_tick = tick;
         const bool held = start_held();
         const std::uint32_t made = held ? start_made() : 0u;
-        const bool hold_moved = held && made != stall_made;
+        // The hold's end is progress too: it and its last pipeline fall between two looks, and the wait then read as a stall.
+        const bool hold_moved = held ? made != stall_made : stall_held;
         stall_made = made;
+        stall_held = held;
 #if defined(NEBULA_HOST_RENDERER)
         const std::uint64_t prepared = galaxy::render::pipelines_prepared();
 #else

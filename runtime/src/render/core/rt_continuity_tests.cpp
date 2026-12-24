@@ -201,7 +201,7 @@ bool raw_signals_plan_no_filter() {
         ok &= expect(plan.raw && composites == 1u && suns == 1u, "raw signals: one sun pass and one specular picture");
         ok &= expect(clear_times == (apart ? 1u : 0u), "the clear layer's own filter only where the denoiser leaves that layer alone");
         // The guides' pass and the cache's clear (a new stage's alone) counted, the clear layer's own filter apart.
-        ok &= expect(plan.count - (apart ? 1u : 0u) <= 22u, "raw signals: at most 22 passes");
+        ok &= expect(plan.count - (apart ? 1u : 0u) <= 24u, "raw signals: at most 24 passes");
         for (const RtRes made : {RtRes::SunOut, RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::ReflectHitInfo,
                                  RtRes::Mirror}) {
             ok &= expect(written[static_cast<std::size_t>(made)], "raw signals: what the composite reads is made");

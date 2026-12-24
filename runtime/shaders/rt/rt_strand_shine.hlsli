@@ -16,8 +16,9 @@
 #include "rt_sampling.hlsli"  // rt_in_frame
 
 static const float kStrandPiece = 0.3f;  // the widest piece of an arc one fit stands for, radians
-// A segment further off the lobe's middle than so many of its widths, and smaller than so much of that way, is one light (rt_strand_shine_under).
-static const float kStrandOneOff = 4.0f, kStrandOneWide = 0.3f;
+// A segment is one light (rt_strand_shine_of) where the lobe hardly turns over it: its half is smaller than so much of the lobe's width, or it is further
+// off the lobe's middle than so many of those, and smaller than so much of that way.
+static const float kStrandOneSmall = 0.15f, kStrandOneCap = 0.3f, kStrandOneOff = 4.0f, kStrandOneWide = 0.3f;
 
 struct RtLobeFit {
     float a, b, c;
@@ -132,44 +133,36 @@ RtStrandFace rt_strand_face(float3 n, float3 to_eye, PbrSurface s, PbrLook wide,
     face.lobe = rt_strand_lobe(s);
     return face;
 }
-// What a segment of the list (a piece or a joint of the strand) brings, over the strand's colour.
-float3 rt_strand_shine_under(uint first, uint count, uint piece_, float3 at, RtStrandFace face, float r2, float reach2) {
-    const float3 n = face.n, to_eye = face.to_eye, v = face.v;
-    const PbrSurface s = face.s;
-    const PbrLook wide = face.wide;
-    const PbrTurn turn = face.turn;
-    const float2 shares = face.shares;
+// What one segment, as the place sees it, brings, over the strand's colour.
+float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2) {
+    const float3 n = face.n, to_eye = face.to_eye;
+    const float r = sqrt(r2);
     float3 sum = float3(0.0f, 0.0f, 0.0f), unused;
-    const float3 mirror = n * (2.0f * dot(n, to_eye)) - to_eye;
-    uint until;
-    RtStrandWalk walk = rt_strand_walk_under(first, count, piece_, mirror, face.lobe, kRtStrandFine, until);
-    while (walk.piece < until) {
-        const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
-        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
-        if (!(lit.share > 0.0f)) {
-            continue;
-        }
-        // Small and far off the lobe it is one light at the middle of what it lays: the lobe hardly turns over it.
-        const float3 one_ = rt_segment_place(seen, n, 0.5f * (lit.from + lit.to), sqrt(r2));
-        const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_;
-        const float off_ = length(one_ / far_ - mirror) - across_;
-        if (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_) {
-            float3 l;
-            rt_in_frame(n, to_eye, one_ / far_, unused, l);
-            l = pbr_turned(l, turn);
-            const PbrSurface by = pbr_lit_on(s, sqrt(r2) / far_, turn.by);
-            sum += (pbr_light_mirror(by, wide, v, l) * shares.x + pbr_light_coat(by, wide, v, l) * shares.y) * (lit.share * seen.share / max(l.z, 0.01f));
-            continue;
-        }
-        for (uint cut = 0u; cut < 2u; ++cut) {
-            const RtSeen piece = rt_segment_piece(seen, n, sqrt(r2), cut);
-            if (piece.half_ > 0.0f) {
-                float3 foot, way;
-                rt_in_frame(n, to_eye, piece.foot, unused, foot);
-                rt_in_frame(n, to_eye, piece.way, unused, way);
-                sum += rt_segment_shine(pbr_turned(foot, turn), pbr_turned(way, turn), piece.s - piece.half_, piece.s + piece.half_, v, s, wide, turn.by, shares, r2, reach2) *
-                       (seen.share * piece.half_ / seen.half_);
-            }
+    const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
+    if (!(lit.share > 0.0f)) {
+        return sum;
+    }
+    // Small and far off the lobe it is one light at the middle of what it lays: the lobe hardly turns over it.
+    const float3 one_ = rt_segment_place(seen, n, 0.5f * (lit.from + lit.to), r);
+    const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_;
+    const float off_ = length(one_ / far_ - (n * (2.0f * dot(n, to_eye)) - to_eye)) - across_;
+    if (across_ < kStrandOneSmall * min(face.lobe, kStrandOneCap) || (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_)) {
+        float3 l;
+        rt_in_frame(n, to_eye, one_ / far_, unused, l);
+        l = pbr_turned(l, face.turn);
+        const PbrSurface by = pbr_lit_on(face.s, r / far_, face.turn.by);
+        return (pbr_light_mirror(by, face.wide, face.v, l) * face.shares.x + pbr_light_coat(by, face.wide, face.v, l) * face.shares.y) *
+               (lit.share * seen.share / max(l.z, 0.01f) * kPbrPi);
+    }
+    for (uint cut = 0u; cut < 2u; ++cut) {
+        const RtSeen piece = rt_segment_piece(seen, n, r, cut);
+        if (piece.half_ > 0.0f) {
+            float3 foot, way;
+            rt_in_frame(n, to_eye, piece.foot, unused, foot);
+            rt_in_frame(n, to_eye, piece.way, unused, way);
+            sum += rt_segment_shine(pbr_turned(foot, face.turn), pbr_turned(way, face.turn), piece.s - piece.half_, piece.s + piece.half_, face.v, face.s, face.wide,
+                                    face.turn.by, face.shares, r2, reach2) *
+                   (seen.share * piece.half_ / seen.half_);
         }
     }
     return sum * kPbrPi;

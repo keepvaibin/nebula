@@ -2009,8 +2009,8 @@ void test_shader_guard() {
     const std::string t = squash(transmit);
     const std::string c = squash(clear);
     // The shading branches (white space taken out: found by their code, whatever its layout): the water's opens on its
-    // deep-water test, the fall's follows it, the walls' close it.
-    const std::string water_branch = between(t, "if(way_kind==kWayWater){if(deep_test){", "}elseif(foam){");
+    // medium, the fall's follows it, the walls' close it.
+    const std::string water_branch = between(t, "if(way_kind==kWayWater){constWaterMediummedium", "}elseif(foam){");
     const std::string foam_branch = between(t, "}elseif(foam){constWaterMediummedium", "}elseif(way_kind==kWayWalls){");
     // (Ice's branch follows the fall's: its rime and its cracks are its own colour. Ice is no water: rime and froth never meet.)
     const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(ice){");
@@ -2667,14 +2667,16 @@ void test_gpu_stage() {
 // also asked of the file with that rule taken out (the planted faults), which must fail it.
 // (function_body: the file's own, above.)
 struct VkAsyncRules {
-    bool chained = false, fresh = false, own_reads = false, graphics_join = false;
+    bool chained = false, follows = false, fresh = false, own_reads = false, graphics_join = false;
 };
 
 VkAsyncRules vk_async_rules(const std::string& backend) {
     VkAsyncRules r;
     const std::string end = function_body(backend, "std::uint64_t Backend::end_async() {");
-    r.chained = end.find("vk_async::chain(s.async_value)") != std::string::npos && end.find("timeline.pWaitSemaphoreValues = &step.wait;") != std::string::npos &&
-                end.find("submit.waitSemaphoreCount = 1u;") != std::string::npos && end.find("submit.pWaitSemaphores = &s.async_timeline;") != std::string::npos;
+    r.chained = end.find("vk_async::chain(s.async_value)") != std::string::npos && end.find("waits[wait_count] = s.async_timeline;") != std::string::npos &&
+                end.find("wait_values[wait_count++] = step.wait;") != std::string::npos && end.find("waitSemaphoreCount = wait_count;") != std::string::npos &&
+                end.find("submit.pWaitSemaphores = waits;") != std::string::npos;
+    r.follows = end.find("if (s.async_follows) {") != std::string::npos && end.find("wait_values[wait_count++] = last;") != std::string::npos;
     r.fresh = function_body(backend, "void* Backend::begin_async(unsigned frame_slot) {").find("s.program_written.begin_async();") != std::string::npos;
     const std::string reads = function_body(backend, "void Backend::program_reads(");
     r.own_reads = reads.find("s.program_written.depended();") != std::string::npos && reads.find("program_written =") == std::string::npos;
@@ -2689,6 +2691,7 @@ void test_vk_async_chain() {
     check(!backend.empty(), "vk async: rt_vk_backend.cpp is read");
     const VkAsyncRules r = vk_async_rules(backend);
     check(r.chained, "vk async: each async submission waits for the one before it on the async timeline");
+    check(r.follows, "vk async: after a frame that stepped the water on the graphics queue, for that queue's last submission too");
     check(r.fresh, "vk async: a new async submission starts its stream's write flag clean");
     check(r.own_reads, "vk async: program_reads clears its own stream's write flag only");
     check(r.graphics_join, "vk async: begin() names the stream, and the frame's join barrier is the graphics stream's");
@@ -2700,7 +2703,8 @@ void test_vk_async_chain() {
         }
         return planted;
     };
-    check(!vk_async_rules(without("submit.waitSemaphoreCount = 1u;")).chained, "vk async: planted: a submission with no wait is refused");
+    check(!vk_async_rules(without("timeline.waitSemaphoreValueCount = submit.waitSemaphoreCount = wait_count;")).chained, "vk async: planted: a submission with no wait is refused");
+    check(!vk_async_rules(without("wait_values[wait_count++] = last;")).follows, "vk async: planted: a submission that starts beside the graphics queue's water is refused");
     check(!vk_async_rules(without("s.program_written.begin_async();")).fresh, "vk async: planted: a submission that keeps the last one's flag is refused");
     std::string single = backend;
     const std::size_t at = single.find("s.program_written.depended();");
@@ -4076,6 +4080,7 @@ void test_rt_device() {
     check(log.async_submits == 1u && dev.stats().submits == 1u && dev.stats().waits == 1u && log.async_wait == 1u &&
               dev.stats().last_wait_before == GraphicsPhase::TlasBuild && log.filled_buffers + log.filled_program_images == fills2,
           "rt device: one submission at the signal, the graphics queue's wait for its value before the TLAS, nothing uploaded");
+    check(log.async_follows == 1u, "rt device: the first async work after a frame on the graphics queue waits for that queue: both step the same rows and counters");
     // The FFT's mip pass: mip 0 read, mips 1 up written of the same image, accepted by the back end.
     const auto mips = std::find_if(log.program_dispatches.begin() + static_cast<std::ptrdiff_t>(from2), log.program_dispatches.end(),
                                    [](const auto& d) { return d.name == "water_fft_mips"; });
@@ -4095,6 +4100,7 @@ void test_rt_device() {
     check(pass.record_async(dev, p3, s.bodies, s.input, s.geometry, s.state).empty() && log.async_fills > async_fills &&
               dev.stats().graphics_uploads == 0u && log.faults == 0u,
           "rt device: moved rings' streams are filled into the async commands, before the dispatches that read them");
+    check(log.async_follows == 1u, "rt device: async work after async work waits for no graphics work");
     end();
 
     // Frame 4: Direct3D 12's cut (RtWaterFrame::submit_so_far): at the graphics queue's wait the commands so far are sent,

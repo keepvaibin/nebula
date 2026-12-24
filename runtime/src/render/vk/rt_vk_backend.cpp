@@ -180,6 +180,7 @@ struct Backend::State {
     VkCommandBuffer async_commands[kFramesInFlight]{};
     VkSemaphore async_timeline = VK_NULL_HANDLE;
     std::uint64_t async_value = 0u;
+    bool async_follows = false;  // the open async commands wait for the graphics queue's submissions so far
     std::uint64_t async_slot_value[kFramesInFlight]{};
     std::uint64_t async_wait_value = 0u;  // wait_async's: the renderer's next graphics submission waits for it
     unsigned async_slot = 0u;
@@ -1575,7 +1576,11 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.set->pipelines[index]);
     const VkDescriptorSet sets[2] = {set, s.texture_set};
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.set->layout, 0u, 2u, sets, 0u, nullptr);
-    vkCmdDispatch(commands, groups_x, groups_y, 1u);
+    if (binds.groups < s.buffers.size()) {
+        vkCmdDispatchIndirect(commands, s.buffers[binds.groups].buffer, s.buffers[binds.groups].offset + binds.groups_at);
+    } else {
+        vkCmdDispatch(commands, groups_x, groups_y, 1u);
+    }
     return true;
 }
 
@@ -1719,7 +1724,8 @@ std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     buffer_info.size = bytes + kRangeAlign;
     buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
                         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-                        VK_BUFFER_USAGE_TRANSFER_DST_BIT;  // make_filled_buffer's copy
+                        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |  // PassBinds::groups
+                        VK_BUFFER_USAGE_TRANSFER_DST_BIT;      // make_filled_buffer's copy
     if (state_->micromaps) {
         buffer_info.usage |= VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT;  // a micromap's input
     }
@@ -1948,10 +1954,12 @@ void Backend::buffer_for(std::uint32_t buffer, bool builds) {
         return;
     }
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask = builds ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT;
-    barrier.dstAccessMask = builds ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_SHADER_WRITE_BIT;
-    // Read by the structures' builds, or by passes (the radiance cache's tables).
-    constexpr VkPipelineStageFlags kReaders = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    // Read by the structures' builds, by passes (the radiance cache's tables) or as a dispatch's groups.
+    constexpr VkPipelineStageFlags kReaders = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                              VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+    constexpr VkAccessFlags kReads = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    barrier.srcAccessMask = builds ? VK_ACCESS_SHADER_WRITE_BIT : kReads;
+    barrier.dstAccessMask = builds ? kReads : VK_ACCESS_SHADER_WRITE_BIT;
     vkCmdPipelineBarrier(state_->commands,
                          builds ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : kReaders,
                          builds ? kReaders : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u,
@@ -2206,6 +2214,7 @@ void* Backend::begin_async(unsigned frame_slot) {
     }
     s.async_slot = slot;
     s.async_open = true;
+    s.async_follows = false;
     s.program_written.begin_async();
     if (s.times != VK_NULL_HANDLE) {
         const std::uint32_t at = State::kAsyncTimesFirst + slot * 2u;
@@ -2233,19 +2242,30 @@ std::uint64_t Backend::end_async() {
     // covers only the work of the frame two back (the slot's), and the frame's first barrier was the graphics stream's.
     const vk_async::Step step = vk_async::chain(s.async_value);
     const std::uint64_t value = step.signal;
-    const VkPipelineStageFlags waits_in = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    constexpr VkPipelineStageFlags waits_in[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+    VkSemaphore waits[2] = {};
+    std::uint64_t wait_values[2] = {};
+    std::uint32_t wait_count = 0u;
+    if (step.wait != 0u) {
+        waits[wait_count] = s.async_timeline;
+        wait_values[wait_count++] = step.wait;
+    }
+    if (s.async_follows) {
+        std::uint64_t last = 0u;
+        if (const VkSemaphore graphics = vk::Context::get().timeline(last); graphics != VK_NULL_HANDLE && last != 0u) {
+            waits[wait_count] = graphics;
+            wait_values[wait_count++] = last;
+        }
+    }
     VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     timeline.signalSemaphoreValueCount = 1u;
     timeline.pSignalSemaphoreValues = &value;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.pNext = &timeline;
-    if (step.wait != 0u) {
-        timeline.waitSemaphoreValueCount = 1u;
-        timeline.pWaitSemaphoreValues = &step.wait;
-        submit.waitSemaphoreCount = 1u;
-        submit.pWaitSemaphores = &s.async_timeline;
-        submit.pWaitDstStageMask = &waits_in;
-    }
+    timeline.waitSemaphoreValueCount = submit.waitSemaphoreCount = wait_count;
+    timeline.pWaitSemaphoreValues = wait_values;
+    submit.pWaitSemaphores = waits;
+    submit.pWaitDstStageMask = waits_in;
     submit.commandBufferCount = 1u;
     submit.pCommandBuffers = &commands;
     submit.signalSemaphoreCount = 1u;
@@ -2258,6 +2278,8 @@ std::uint64_t Backend::end_async() {
     s.async_timed[s.async_slot] = s.times != VK_NULL_HANDLE;
     return value;
 }
+
+void Backend::async_follows(void*) { state_->async_follows = state_->async_open; }
 
 // Vulkan orders a wait only inside the submission that names it: the renderer adds async_semaphore() at this value to
 // the wait list of its next graphics submission (the one that holds the top-level build).

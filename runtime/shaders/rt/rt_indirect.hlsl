@@ -310,7 +310,7 @@ void indirect_at(int2 pixel, int2 size) {
             }
             o.r = gi_load(at, now_from_before);
             o.own = own;
-            o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame, false);  // at Ultra a ray asks every frame
+            o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame);  // at Ultra a ray asks every frame
             if (o.r.m > 0.0f) {
                 gi_add(sums, fresh, o, x, n, seed);
             }

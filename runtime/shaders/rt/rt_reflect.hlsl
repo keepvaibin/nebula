@@ -66,11 +66,8 @@ bool reflects(uint bits, float roughness, uint item) {
     return mirror_lit(bits) && (roughness <= traced_rough() || mirror_coated(item));
 }
 
-// A lobe this wide shows nothing a pixel wide, and the denoiser's first pass takes its light over a disc: a ray at every other pixel a frame says the
-// same. A clear coat's mirror is smooth whatever lies under it.
-static const float kHalfRough = 0.25f;
 bool half_enough(float roughness, uint item) {
-    return (g_pass.z & 8u) != 0u || ((g_pass.z & 32u) != 0u && roughness >= kHalfRough && !mirror_coated(item));
+    return (g_pass.z & 8u) != 0u || ((g_pass.z & 32u) != 0u && mirror_wide(roughness, item));
 }
 
 #include "rt_mirror_sprites.hlsli"  // mirror_sprites: the particles on a mirror ray's way
