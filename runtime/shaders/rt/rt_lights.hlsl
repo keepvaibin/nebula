@@ -169,24 +169,18 @@ void group_lamps(uint thread, uint2 first, uint2 across, uint lamps, uint2 run) 
 }
 // ---- The glowing lines (rt_lines.hlsli): all of them, as whole of them arrives as the one segment drawn finds open, at a point drawn by what it lays.
 static const float kLineAsks = 0.02f;  // of the pixel's other lamps' light and highlight: under it all lines together ask no ray
-// Whether the pixel's tile has any of them: where it has none nothing is written for it (rt_line_light.hlsl).
-bool lines_near(int2 pixel) {
-    return g_line_tiles.Load(int3(line_texel(uint2(pixel) >> 4u, kLineHead), 0)).x != 0u;
-}
 // What they lay and show at a pixel, of one kind (line_own's `lobe`): its own, or taken from the four about it, and one of their picks by what each brings.
-void lines_taken(int2 pixel, uint lobe, float4 guide, float4 material, uint seed, out float4 light, out float4 shine, out uint pick) {
-    uint width, height;
-    g_lights.GetDimensions(width, height);
+void lines_taken(int2 pixel, uint lobe, LineFour four, uint seed, out float4 light, out float4 shine, out uint pick) {
     int2 from[4];
     float share[4];
-    const bool own = line_own(pixel, lobe, g_line_tiles, g_guide, g_material, int2(width, height), guide, material, from, share);
+    const bool own = line_own(four, pixel, lobe, from, share);
     light = shine = float4(0.0f, 0.0f, 0.0f, 0.0f);
     pick = kLineNone;
     float u = rt_unit(seed), sum = 0.0f, about = 0.0f;
     [loop] for (uint k = 0u; k < (own ? 1u : 4u); ++k) {
         const int2 at = own ? pixel : from[k];
         const float part = own ? 1.0f : share[k], over = max(part, 0.0f);  // (past the outer ones of a patch's four the line through them goes on)
-        if (part == 0.0f || !(own || lines_near(at))) {
+        if (part == 0.0f) {
             continue;
         }
         const uint4 theirs = g_line_pick.Load(int3(at, 0));
@@ -210,19 +204,22 @@ void lines_taken(int2 pixel, uint lobe, float4 guide, float4 material, uint seed
     shine = float4(max(shine.rgb, 0.0f), shine.a > 0.0f ? about / shine.a : kNoOccluder);
 }
 // `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
-void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, inout float wide) {
-    [branch] if (!lines_near(pixel)) {
-        return;
+void lines_at(int2 pixel, float4 guide, float4 material, uint item, inout float3 added, inout float4 shown, inout float wide) {
+    const uint2 head = line_head(g_line_tiles, pixel);
+    [branch] if (head.x == 0u) {
+        return;  // (nothing is written for a tile that has none: rt_line_light.hlsl)
     }
-    const float4 material = g_material.Load(int3(pixel, 0));
-    const uint item = g_item_map.Load(int3(pixel, 0)).x, seed = uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u;
+    uint width, height;
+    g_lights.GetDimensions(width, height);
+    const LineFour four = line_four(pixel, head.y, g_line_tiles, g_guide, g_material, int2(width, height), guide, material);
+    const uint seed = uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u;
     uint pick, shown_, named = kLineNone;  // (`named`: the line whose highlight the ray asks for, its segment not yet drawn)
     float4 light, shine;
-    lines_taken(pixel, 0u, guide, material, rt_hash(seed + 36887u), light, shine, pick);
+    lines_taken(pixel, 0u, four, rt_hash(seed + 36887u), light, shine, pick);
     // The sharp highlight, and whose shadow the one ray asks for: by what each shows the eye.
-    [branch] if (line_sharp(material, item)) {
+    [branch] if (line_marked(head.y, kLineFine, line_quarter_of(pixel)) && line_sharp(material, item)) {
         float4 fine, none;
-        lines_taken(pixel, 1u, guide, material, rt_hash(seed + 61441u), none, fine, shown_);
+        lines_taken(pixel, 1u, four, rt_hash(seed + 61441u), none, fine, shown_);
         [branch] if (shown_ != kLineNone) {
             const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), 0.0f);
             const PbrLook look = mirror_look(item, mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb), abs(dot(s.smooth_, normalize(s.at))), 0.0f, kRtFlat);
@@ -336,7 +333,7 @@ void lights_at(uint3 id, out float4 held) {
     // The checkerboard on the opaque layer, the other half each frame. A pixel left out carries on the reservoir its point had a frame ago, its light
     // renumbered into this frame's list, and marks its share (a -1): the denoiser's first pass takes its neighbours'.
     s_lamps_frame = g_more.y;
-    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), material, here)) {
+    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), guide, material, here)) {
         g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         float4 there, theirs;
@@ -505,7 +502,7 @@ void lights_at(uint3 id, out float4 held) {
         wide = g_lamp_penumbra > 0.0f ? min(wide, max(g_lamp_penumbra / 0.3f, 1.0f)) : wide;  // (rt_diffuse_radius then blurs by half of the penumbra)
     }
     [branch] if (g_grid.w != 0u && guide.a != 0.0f) {
-        lines_at(pixel, guide, added, shown, wide);
+        lines_at(pixel, guide, material, here, added, shown, wide);
     }
     g_lights_spec[id.xy] = shown;
     g_lights[id.xy] = rt_finite(float4(added, wide));

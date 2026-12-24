@@ -2846,12 +2846,15 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const bool bounce_rays = node.indirect && !rt_keeps_cache(node);  // (its passes all go by the rays' threads, the mirrors' light by the pixel)
             if ((indirect_halved && bounce_rays) || ((reflect_halved || wide_halved) && node.shader == RtShader::ReflectTrace)) {
                 groups_x = ceil_div(ceil_div(wide, indirect_quartered && bounce_rays ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
-            } else if (lamps_halved && !node.clear && (node.shader == RtShader::Lights || node.shader == RtShader::LineLight)) {
+            } else if (lamps_halved && !node.clear && node.shader == RtShader::Lights) {
                 // The lamps' checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main), or, one in four, a block of 2 x 2.
                 groups_x = ceil_div(ceil_div(wide, 2u), 8u);
-                groups_y = lamps_quartered && node.shader == RtShader::Lights ? ceil_div(ceil_div(high, 2u), 8u) : groups_y;
+                groups_y = lamps_quartered ? ceil_div(ceil_div(high, 2u), 8u) : groups_y;
             } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(wide, 16u);
+                groups_y = ceil_div(high, 16u);
+            } else if (node.grid == RtGrid::TilePairs) {
+                groups_x = ceil_div(wide, 32u);
                 groups_y = ceil_div(high, 16u);
             } else if (node.grid == RtGrid::Thirds) {
                 groups_x = ceil_div(wide, 24u);

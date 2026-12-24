@@ -160,7 +160,8 @@ enum class RtCache : std::uint8_t { None, Write, Read, Add };
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
 // ClearTiles: the tiles that hold any of the clear layer or did the frame before (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
 // RaySquares: 32 x 32 of a pass's rays a group (rt_hit_order.hlsl). Thirds: 8 x 8 texels a group, each a block of 3 x 3 pixels (RtSize::Thirds).
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares, Thirds };
+// TilePairs: two tiles of 16 x 16 pixels side by side a group (rt_line_light.hlsl).
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares, Thirds, TilePairs };
 // The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
@@ -227,7 +228,7 @@ inline constexpr RtNode kRtNodes[] = {
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::LineLight, "line-light", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles},
-     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::TilePairs, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},

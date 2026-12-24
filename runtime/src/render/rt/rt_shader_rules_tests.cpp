@@ -1384,7 +1384,7 @@ bool a_passes_groups_are_its_grids() {
         }
         const std::string grid = walk.substr(grid_at + 8u, walk.find_first_of(",}", grid_at) - grid_at - 8u);
         const bool sun = walk.compare(at, 15u, "{RtShader::Sun,") == 0;  // the one pass over the clear tiles by 16 x 16 (rt_walk.cpp)
-        const int asked = grid == "Tiles" || (grid == "ClearTiles" && sun) ? 16 : grid == "Pixels" || grid == "ClearTiles" ? 8 : 0;
+        const int asked = grid == "TilePairs" ? 32 : grid == "Tiles" || (grid == "ClearTiles" && sun) ? 16 : grid == "Pixels" || grid == "ClearTiles" ? 8 : 0;
         if (asked == 0) {
             continue;
         }
@@ -1395,11 +1395,12 @@ bool a_passes_groups_are_its_grids() {
         // (The reference's is transmit's own main, and the short denoiser's last pass the blur's.)
         file = file == "rt_transmit_reference" ? "rt_transmit" : file == "rt_denoise_blur_last" ? "rt_denoise_blur" : file;
         const std::string text = shader((file + ".hlsl").c_str());
-        const int side = side_of(text) * (holds(text, "group.xy * 16u") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
+        // (rt_lines.hlsl: a thread has four pixels; rt_line_light.hlsl: one in each quarter of two tiles.)
+        const int side = side_of(text) * (holds(text, "group.xy * 16u") ? 2 : holds(text, "corner = group.xy * uint2(32u, 16u)") ? 4 : 1);
         ++nodes;
-        wide += asked == 16 ? 1 : 0;
+        wide += asked >= 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;
-        told += side != 24 - asked ? 1 : 0;
+        told += side != (asked == 8 ? 16 : 8) ? 1 : 0;
         if (side != asked) {
             std::printf("%s: groups of %d on a grid of %d\n", file.c_str(), side, asked);
         }
@@ -1597,7 +1598,8 @@ bool the_lines_loops_end() {
     const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
     return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
                       holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own_row = min(walk.level, walk.top);") &&
-                      holds(tiles, "const uint many = min(s_found[cut != 0u ? kLineCuts : 0u], kLineMost);") && holds(tiles, "[loop] while (starts != 0u && slot < kLineMost) {") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
+                      holds(tiles, "const uint many = min(s_found[cut != 0u ? kLineCuts : 0u], kLineMost);") && holds(tiles, "[loop] while (starts != 0u && slot < kLineMost) {") && holds(light, "const uint2 many = min(uint2(one.x, other.x), kLineMost);") &&
+                      holds(light, "[loop] while (quarter + 1u < kLineQuarters && k - first >= here) {") && holds(light, "min(k - first, kLineThreads - 1u)"),
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
@@ -1630,6 +1632,27 @@ bool the_lines_tiles_are_read_once() {
     return expect(once(tiles) && !once(again) && !once(all), "rt_lines.hlsl: each picture read at one place, an atomic a wave");
 }
 
+// A pixel's lines are one thread's from its surface to what is written (rt_line_light.hlsl): the group waits for its words and for the list of its pixels and never
+// again, a pixel's surface is made at one place and lies in no shared memory, and a wave asks for its places in the list at once. Planted: a third wait.
+bool a_pixels_lines_are_one_threads() {
+    const auto count = [](const std::string& text, const char* what) {
+        int many = 0;
+        for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1u)) {
+            ++many;
+        }
+        return many;
+    };
+    const auto alone = [&](const std::string& text) {
+        return count(text, "GroupMemoryBarrierWithGroupSync();") == 2 && count(text, "mirror_surface(") == 1 && count(text, "g_normals.Load(") == 1 && count(text, "g_base.Load(") == 1 &&
+               count(text, "groupshared") == 2 && holds(text, "groupshared uint2 s_word[2u * kLineMost], s_patch[kLineQuarters * kLinePatch];") &&
+               holds(text, "groupshared uint s_asked[kLineQuarters * kLineThreads], s_many[2];") && count(text, "Interlocked") == 2 && holds(text, "if (WaveIsFirstLane() && (sum.x | sum.y) != 0u) {");
+    };
+    const std::string light = shader("rt_line_light.hlsl"), last = "    [loop] for (uint k = flat; k < all_; k += kLineThreads) {\n";
+    std::string waits = light;
+    waits.insert(std::min(waits.find(last), waits.size()), "    GroupMemoryBarrierWithGroupSync();\n");
+    return expect(alone(light) && !alone(waits), "rt_line_light.hlsl: a thread has the whole of a pixel, and none waits for another");
+}
+
 // A line's highlight is one closed form a lobe and segment (rt_strand_shine.hlsli), and every segment that a patch lists is summed in every frame
 // (rt_line_light.hlsl): no loop over pieces, no arc's angle, no picture read, nothing of a frame before. Planted: a loop; the frame's number in the grid.
 bool the_lines_shine_in_closed_form() {
@@ -1639,7 +1662,7 @@ bool the_lines_shine_in_closed_form() {
                sums.find("pbr_dfg") == std::string::npos;
     };
     const auto whole = [](const std::string& text, const std::string& fit) {
-        return holds(text, "rt_strand_shine_of(seen, on.face, r / way, line_.r2, line_.reach2)") && text.rfind("before") == text.find("before. So a line") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
+        return holds(text, "rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2)") && text.rfind("before") == text.find("before. So a line") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
                body(fit, "LineGrid line_grid(").find("g_more") == std::string::npos;
     };
     const std::string shine = shader("rt_strand_shine.hlsli"), light = shader("rt_line_light.hlsl"), fit = shader("rt_line_fit.hlsli");
@@ -1655,13 +1678,14 @@ bool the_lines_pixels_take_turns() {
     // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
     const auto low_is_plain = [&](const std::string& text) {
         return holds(text, "return rt_part(kPartLights) >= 2u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
-               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "(line_mirrors(material) ? kLineIsShiny << 8u : 0u)");
+               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "wide = line_mirrors(material) && material.r >= kHalfRough, fine = (asked & kLineAskSharp) != 0u && line_sharp(material, item);");
     };
     std::string planted = list;
     const std::size_t at = planted.find("rt_part(kPartLights) >= 2u && ");
     return expect(low_is_plain(list) && !low_is_plain(planted.erase(std::min(at, planted.size()), 30u)), "rt_lines.hlsli: Low's lines light bodies alone") &
-           expect(holds(list, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "if (rate == 0u || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
-                      holds(light, "const bool stays = all(line_grid(pixel, g_pass.y != 0u).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
+           expect(holds(list, "four.grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;") && holds(list, "from[k] = line_from(four.grid, k);") &&
+                      holds(light, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(light, "if (even && line_beside(grid, pixel) >= kLineEnough) {") &&
+                      holds(light, "if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide, material, item)) {"),
                   "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
 }
 
@@ -3413,6 +3437,7 @@ int main(int argc, char** argv) {
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
     ok &= the_lines_tiles_are_read_once();
+    ok &= a_pixels_lines_are_one_threads();
     ok &= the_lines_shine_in_closed_form();
     ok &= the_lines_pixels_take_turns();
     ok &= the_lamps_take_turns_in_fours();

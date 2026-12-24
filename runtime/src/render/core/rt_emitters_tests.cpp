@@ -2258,11 +2258,12 @@ void test_one_walk_for_a_line() {
 }
 
 // The pixels the lines are worked out at where one of each 2 x 2 is (rt_line_fit.hlsli line_grid), and on the lamps' checkerboard half of those: exactly that many,
-// and the four about a pixel are such pixels, no more than three away, and give light that runs straight as it is. Planted: the grid one pixel on asked for them.
+// and the four about a pixel are such pixels, no more than three away, and give light that runs straight as it is. In a patch whose pixels are all alike, nearly all
+// find enough of the four in it (line_beside), so that no picture is read to know it. Planted: the grid one pixel on asked for them.
 void test_the_lines_grid() {
     using namespace galaxy::pbr;
     const auto right = [](bool thin, int beside) {
-        int many = 0;
+        int many = 0, looks = 0;
         bool ok = true;
         for (int n = 0; n < 32 * 32; ++n) {
             const int2 pixel = {n % 32, n / 32};
@@ -2270,19 +2271,20 @@ void test_the_lines_grid() {
             const bool mine = grid.part.x == 0.0f && grid.part.y == 0.0f;
             many += mine;
             ok = ok && (!mine || (grid.base.x == pixel.x && grid.base.y == pixel.y));
-            double light = 0.0, shares = 0.0;
-            for (int k = 0; k < 4; ++k) {
-                const int a = k & 1, b = k >> 1;
-                const int2 from = {grid.base.x + grid.along.x * a + grid.across.x * b, grid.base.y + grid.along.y * a + grid.across.y * b};
-                const double share = (a != 0 ? grid.part.x : 1.0f - grid.part.x) * double{b != 0 ? grid.part.y : 1.0f - grid.part.y};
+            double light = 0.0, shares = 0.0, own = 0.0;
+            for (uint k = 0u; k < 4u; ++k) {
+                const int2 from = line_from(grid, k);
+                const double share = double{line_share(grid, k)};
+                own += from.x >> 3 == pixel.x >> 3 && from.y >> 3 == pixel.y >> 3 ? share : 0.0;
                 const LineGrid theirs = line_grid({from.x + beside, from.y}, thin);
                 ok = ok && (share == 0.0 || (theirs.part.x == 0.0f && theirs.part.y == 0.0f && std::abs(from.x - pixel.x) <= 3 && std::abs(from.y - pixel.y) <= 3));
                 light += share * (3.0 * from.x - 5.0 * from.y);
                 shares += share;
             }
-            ok = ok && std::fabs(shares - 1.0) < 1e-9 && std::fabs(light - (3.0 * pixel.x - 5.0 * pixel.y)) < 1e-6;
+            looks += !mine && line_beside(grid, pixel) < kLineEnough;
+            ok = ok && std::fabs(shares - 1.0) < 1e-9 && std::fabs(own - double{line_beside(grid, pixel)}) < 1e-9 && std::fabs(light - (3.0 * pixel.x - 5.0 * pixel.y)) < 1e-6;
         }
-        return ok && many == 32 * 32 / (thin ? 8 : 4);
+        return ok && many == 32 * 32 / (thin ? 8 : 4) && looks <= 16 * (thin ? 4 : 1);
     };
     expect(right(false, 0) && right(true, 0), "the lines' pixels: a quarter of all, on the checkerboard an eighth, and straight between");
     expect(!right(false, 1) && !right(true, 1), "planted: the grid one pixel on");

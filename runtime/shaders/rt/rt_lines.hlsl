@@ -28,9 +28,9 @@ static const uint kLineThreads = 64u, kLineParts = 8u;  // of a group; how many 
 // What a quarter's pixels lie within, all of it as the most of a number that sorts as it does (the least of one: of its complement, so 0 is none yet):
 // from kOfPlace the box their places lie in and from kOfNormal the one their normals do, least then most; from kOfWay the box their mirrored ways lie in;
 // from kOfSharp the least width of its wide lobes and of its sharp ones, from kOfDull the most (0: it has none); from kOfSelf the slots of its own that light
-// nothing there; from kOfItem its items (0: the sky, or past the picture); kOfGloss the most it mirrors of all it shows; and from kOfRoom how far its places and
-// its normals lie from their middles, and its places from its plane.
-static const uint kOfPlace = 0u, kOfNormal = 6u, kOfWay = 12u, kOfSharp = 18u, kOfDull = 20u, kOfSelf = 22u, kOfItem = 24u, kOfGloss = 26u, kOfRoom = 28u, kOfAll = 32u;
+// nothing there; from kOfItem its items (0: the sky, or past the picture); kOfGloss the most it mirrors of all it shows; kOfPlain whether a pixel shows no
+// highlights; and from kOfRoom how far its places and its normals lie from their middles, and its places from its plane.
+static const uint kOfPlace = 0u, kOfNormal = 6u, kOfWay = 12u, kOfSharp = 18u, kOfDull = 20u, kOfSelf = 22u, kOfItem = 24u, kOfGloss = 26u, kOfPlain = 27u, kOfRoom = 28u, kOfAll = 32u;
 groupshared uint s_most[4u * kOfAll];
 groupshared uint s_lanes, s_lines;          // the threads whose wave has its place in the group; the lines that reach the tile
 groupshared uint s_found[kLineCuts + 1u];   // how many segments, by how many rows are left out; and how many the list without the rows that did not fit has
@@ -150,6 +150,8 @@ bool line_look(uint2 pixel, uint2 size, inout uint most[kOfRoom], out float3 pla
             most[kOfDull + 1u] = max(most[kOfDull + 1u], asuint(max(wide ? coat : max(coat, body.y), kPbrAlphaLeast)));
         }
         most[kOfGloss] = max(most[kOfGloss], asuint(line_gloss(dot(pbr_mirrors(shown), kLuminance), dot(shown.diffuse + shown.sheen, kLuminance), abs(dot(s.smooth_, look)))));
+    } else {
+        most[kOfPlain] = 1u;
     }
     place = s.at;
     facing = s.smooth_;
@@ -351,7 +353,7 @@ void line_weigh(uint own, uint many) {
     }
     [unroll] for (uint put = 0u; put < 4u; ++put) {
         if (put < 2u || lobe != 0u) {
-            s_far[(part * 4u + q) * kLineCorners + lobe * 2u + put] = line_part(sum[put], float3(1.0f, 1.0f, 1.0f));
+            s_far[(part * 4u + q) * kLineCorners + lobe * 2u + put] = line_part(sum[put]);
         }
     }
 }
@@ -374,21 +376,35 @@ uint line_bits(uint many, uint kind, uint q, uint first) {
     return bits;
 }
 
+// Whether a quarter is one item's all over, and as rough in its wide lobes (x) and in its sharp ones (y), those it has.
+bool2 line_alike(uint q) {
+    const uint item = ~patch_most(q, kOfItem);
+    const float2 dull = asfloat(uint2(patch_most(q, kOfDull), patch_most(q, kOfDull + 1u))), sharp = asfloat(~uint2(patch_most(q, kOfSharp), patch_most(q, kOfSharp + 1u)));
+    const bool shines = dull.x != 0.0f || dull.y != 0.0f;
+    const bool one = item == patch_most(q, kOfItem + 1u) && item != 0u && (dull.x == 0.0f || dull.y == 0.0f || mirror_coated(item)) && !(shines && patch_most(q, kOfPlain) != 0u);
+    return bool2(one && (dull.x == 0.0f || sharp.x >= 0.96f * dull.x), one && (dull.y == 0.0f || sharp.y >= 0.96f * dull.y));
+}
 // How densely a quarter's pixels are worked out (rt_lines.hlsli line_own): bits 0-1 for its light and its wide lobes, 2-3 for its sharp ones. Four pixels stand for
 // it where it is one item's, as rough all over, and what the lines show bends little over it; one of each 2 x 2 where it bends more. Where it bends more than
 // those can show, each pixel is worked out: at Ultra always, else for the sharp highlights alone, a wide lobe being smooth from pixel to pixel.
 uint line_rates(uint q) {
-    const uint item = ~patch_most(q, kOfItem);
-    const float2 dull = asfloat(uint2(patch_most(q, kOfDull), patch_most(q, kOfDull + 1u))), sharp = asfloat(~uint2(patch_most(q, kOfSharp), patch_most(q, kOfSharp + 1u)));
-    const bool one = item == patch_most(q, kOfItem + 1u) && item != 0u && (dull.x == 0.0f || dull.y == 0.0f || mirror_coated(item));
-    const bool even = one && (dull.x == 0.0f || sharp.x >= 0.96f * dull.x), fine = one && (dull.y == 0.0f || sharp.y >= 0.96f * dull.y);
+    const bool2 alike = line_alike(q);
     float2 bends = float2(0.0f, 0.0f);
     [unroll] for (uint part = 0u; part < kLineParts; ++part) {
         bends += float2(s_bends[part * 8u + q], s_bends[part * 8u + 4u + q]);
     }
     const uint level = line_level();
     const float smooth_ = kLineSmooth[level], pairs = kLinePairs[level];
-    return (even && bends.x <= smooth_ ? 2u : (even && bends.x <= pairs) || level != 0u ? 1u : 0u) | (fine && bends.y <= smooth_ ? 2u : (fine || level != 0u) && bends.y <= pairs ? 1u : 0u) << 2u;
+    return (alike.x && bends.x <= smooth_ ? 2u : (alike.x && bends.x <= pairs) || level != 0u ? 1u : 0u) |
+           (alike.y && bends.y <= smooth_ ? 2u : (alike.y || level != 0u) && bends.y <= pairs ? 1u : 0u) << 2u;
+}
+// What its pixels are (rt_lines.hlsli line_marked): whether each of them takes from any other (line_four's conditions, by the quarter's bounds), so that none has
+// to be looked at for it; whether one has a sharp lobe; whether there is a surface in it.
+uint line_marks(uint q) {
+    const bool2 alike = line_alike(q);
+    const LinePatch patch_ = patch_of(q);
+    const bool even = alike.x && alike.y && 2.0f * patch_.turn * patch_.turn < 1.0f - kLineAlike && 2.0f * patch_.room < 0.02f * (length(patch_.at) - patch_.room) + 1.0f;
+    return ((even ? 1u << kLineEven : 0u) | (patch_most(q, kOfDull + 1u) != 0u ? 1u << kLineFine : 0u) | (patch_there(q) ? 1u << kLineThere : 0u)) << q;
 }
 
 [numthreads(8, 8, 1)]
@@ -538,7 +554,14 @@ void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (own == kLineThreads - 1u) {  // (none of a tile without a segment is worked out, so no pixel beside it takes from one there: four stand for a quarter)
-        g_tiles_out[line_texel(group.xy, kLineHead)] = uint2(many, many != 0u ? line_rates(0u) | line_rates(1u) << 4u | line_rates(2u) << 8u | line_rates(3u) << 12u : 0xAAAAu);
+        uint head = 0xAAAAu;
+        [branch] if (many != 0u) {
+            head = 0u;
+            [unroll] for (uint q = 0u; q < 4u; ++q) {
+                head |= line_rates(q) << (q * 4u) | line_marks(q);
+            }
+        }
+        g_tiles_out[line_texel(group.xy, kLineHead)] = uint2(many, head);
     }
     [branch] if (many != 0u) {
         [loop] for (uint m = run.x; m < run.y; ++m) {
@@ -550,7 +573,7 @@ void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
         if (nth < kLineCorners) {
             float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
             [unroll] for (uint part = 0u; part < kLineParts; ++part) {
-                sum += line_parted(s_far[(part * 4u + q) * kLineCorners + nth], float3(1.0f, 1.0f, 1.0f));
+                sum += line_parted(s_far[(part * 4u + q) * kLineCorners + nth]);
             }
             g_tiles_out[line_texel(group.xy, to + 3u + nth)] = line_pack(sum);
         } else if (nth < kLineCorners + 9u) {

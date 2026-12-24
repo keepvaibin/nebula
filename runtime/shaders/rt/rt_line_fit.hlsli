@@ -135,6 +135,29 @@ LineGrid line_grid(int2 pixel, bool thin) {
     grid.part = float2(float(u & 3), float(v & 3)) * 0.25f;
     return grid;
 }
+// The four about it, and how much it takes of each where all are of its face.
+static const float kLineEnough = 0.45f;  // of those shares: a pixel that finds less is worked out itself
+int2 line_from(LineGrid grid, uint k) {
+    const int a = int(k & 1u), b = int(k >> 1u);
+    return int2(grid.base.x + grid.along.x * a + grid.across.x * b, grid.base.y + grid.along.y * a + grid.across.y * b);
+}
+float line_share(LineGrid grid, uint k) {
+    return ((k & 1u) != 0u ? grid.part.x : 1.0f - grid.part.x) * ((k >> 1u) != 0u ? grid.part.y : 1.0f - grid.part.y);
+}
+// How much of them lies in the pixel's own patch of 8 x 8.
+float line_beside(LineGrid grid, int2 pixel) {
+    float beside = 0.0f;
+    for (uint k = 0u; k < 4u; ++k) {
+        const int2 from = line_from(grid, k);
+        beside += (from.x >> 3) == (pixel.x >> 3) && (from.y >> 3) == (pixel.y >> 3) ? line_share(grid, k) : 0.0f;
+    }
+    return beside;
+}
+// The pixels of a patch that are worked out where four stand for it.
+bool line_stands(int2 pixel) {
+    const int x = pixel.x & 7, y = pixel.y & 7;
+    return (x == 1 || x == 6) && (y == 1 || y == 6);
+}
 
 // The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_rows), `top` the tree's. Where the walk before it on the same line
 // settled all pieces up to `piece` (`on`), every joint over it that began before it was looked at then, and settled nothing.
