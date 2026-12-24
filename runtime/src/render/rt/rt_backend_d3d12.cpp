@@ -11,6 +11,7 @@
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/rt/rt_transient_heap.h"
+#include "galaxy/render/rt/rt_water_device.h"
 #include "render/barriers_d3d12.h"
 #include "render/core/utility_pipeline_d3d12.h"
 #include "render/rt/rt_backend_d3d12.h"
@@ -128,6 +129,19 @@ bool shaders_load(gpu::Device* device) {
     return true;
 }
 
+// A program of its own layout (make_program): its root signature and pipeline, and where each binding goes: a root parameter (constants,
+// buffers, samplers) or a slot of the one texture table.
+struct OwnProgram {
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12PipelineState> pipeline;
+    std::vector<ProgramBinding> layout;
+    std::array<std::uint32_t, kProgramBindingsMost> place{};  // root parameter, or first slot in the table
+    std::uint32_t table = ~0u;                                // the table's root parameter (~0u: none)
+    std::uint32_t table_slots = 0u;
+};
+// Made through the driver cache the passes use; what refused it, or empty.
+[[nodiscard]] std::string_view make_own_program(ID3D12Device* device, std::string_view name, std::span<const ProgramBinding> layout, OwnProgram& out);
+
 // A start's passes: one root signature for every pass (rt_bindings.hlsli), a pipeline a shader, and the threads that make
 // them (RtMaking). Apart from the State, for ray tracing turned off while a pass still compiles leaves this alone behind
 // (leave_passes) and the State goes at once.
@@ -142,6 +156,11 @@ struct PassSet {
     ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
     bool refused[static_cast<unsigned>(RtShader::Count)]{};
     [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered)
+    // The water's programs, made by the same threads after the passes (numbered from RtShader::Count), so the first traced frame of a
+    // stage with water compiles none on the render thread. One refused, or not made yet, is make_program's.
+    std::array<OwnProgram, water::kWaterPrograms> water;
+    std::array<std::atomic<bool>, water::kWaterPrograms> water_made{};
+    void make_water(unsigned at);
     std::chrono::steady_clock::time_point making_since{};
     unsigned making_count = 0u, making_later = 0u;
     RtMaking maker;  // last: its threads write the rest, and it waits for them before the rest goes
@@ -232,16 +251,8 @@ struct Backend::State {
         bool apart = false;    // that pass wrote a range of its own (PassBinds::write_apart)
     };
     std::vector<OwnBuffer> buffers;
-    // Programs of their own layout (make_program): a root signature and pipeline each, and where each binding goes: a
-    // root parameter (constants, buffers) or a slot of the one texture table.
-    struct Program {
-        ComPtr<ID3D12RootSignature> root;
-        ComPtr<ID3D12PipelineState> pipeline;
-        std::vector<ProgramBinding> layout;
-        std::array<std::uint32_t, kProgramBindingsMost> place{};  // root parameter, or first slot in the table
-        std::uint32_t table = ~0u;                                // the table's root parameter (~0u: none)
-        std::uint32_t table_slots = 0u;
-    };
+    // Programs of their own layout (make_program).
+    using Program = OwnProgram;
     std::vector<Program> programs;
     // Their images: every mip's state (all its layers in one), whether a program wrote a mip since its last barrier.
     struct ProgramImage {
@@ -503,6 +514,13 @@ bool PassSet::make_pipeline(unsigned index) {
     return true;
 }
 
+void PassSet::make_water(unsigned at) {
+    const auto program = static_cast<water::WaterProgram>(at);
+    if (make_own_program(device.Get(), water::water_program(program).table_name, rt_water_layout(water::water_layout_of(program)), water[at]).empty()) {
+        water_made[at].store(true, std::memory_order_release);
+    }
+}
+
 namespace {
 
 // The passes of a start turned off while they were being made (Backend::stop): one set, the render thread's. It keeps what its
@@ -579,10 +597,20 @@ void Backend::State::make_start_passes() {
             passes.push_back(index);
         }
     }
+    constexpr unsigned kPassCount = static_cast<unsigned>(RtShader::Count);
+    for (unsigned at = 0; at < water::kWaterPrograms; ++at) {
+        passes.push_back(kPassCount + at);
+    }
     set->making_since = making;
     set->making_later = later;
     set->making_count = static_cast<unsigned>(passes.size());
-    set->maker.begin(std::move(passes), [of = set.get()](unsigned index) { return of->make_pipeline(index); });
+    set->maker.begin(std::move(passes), [of = set.get()](unsigned index) {
+        if (index < kPassCount) {
+            return of->make_pipeline(index);
+        }
+        of->make_water(index - kPassCount);
+        return true;  // (a refused one is make_program's to tell: the tracer runs without the water)
+    });
 }
 
 bool Backend::start(gpu::Device* device, void*) {
@@ -2134,50 +2162,21 @@ constexpr D3D12_RESOURCE_STATES kProgramWrite = D3D12_RESOURCE_STATE_UNORDERED_A
 
 }  // namespace
 
-// Mip `mip` of a program image (every layer) into `after`, the barriers appended to `out`; what programs wrote there
-// is ordered by the change. Nothing when it is in that state already.
-void Backend::State::program_mip_to(std::uint32_t handle, std::uint32_t mip, D3D12_RESOURCE_STATES after,
-                                    std::vector<D3D12_RESOURCE_BARRIER>& out) {
-    ProgramImage& image = program_images[handle];
-    image.written[mip] = false;
-    if (image.states[mip] == after) {
-        return;
-    }
-    const UINT layers = program_layers(image.desc);
-    for (UINT layer = 0; layer < layers; ++layer) {
-        out.push_back(transition_of(image.texture.Get(), mip + layer * image.desc.mips, image.states[mip], after));
-    }
-    image.states[mip] = after;
-}
-
-std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
-    if (state_ == nullptr) {
-        return kNoProgram;
-    }
-    State& s = *state_;
-    const std::string named(name);
-    if (std::find(s.program_refused.begin(), s.program_refused.end(), named) != s.program_refused.end()) {
-        return kNoProgram;
-    }
-    const auto refuse = [&](std::string_view why) {
-        std::fprintf(stderr, "[rt] program %s: %.*s\n", named.c_str(), static_cast<int>(why.size()), why.data());
-        s.program_refused.push_back(named);
-        return kNoProgram;
-    };
+std::string_view make_own_program(ID3D12Device* device, std::string_view name, std::span<const ProgramBinding> layout, OwnProgram& program) {
     const RtShaderBytes bytes = rt_extra_shader(name);
     if (bytes.size == 0u) {
-        return refuse("not in this build");
+        return "not in this build";
     }
     if (const std::string_view fault = program_layout_fault(layout); !fault.empty()) {
-        return refuse(fault);
+        return fault;
     }
-    State::Program program;
+    program = {};
     program.layout.assign(layout.begin(), layout.end());
     std::vector<D3D12_ROOT_PARAMETER> params;
-    std::vector<D3D12_DESCRIPTOR_RANGE> ranges;
-    std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
+    std::vector<D3D12_DESCRIPTOR_RANGE> ranges, sampler_ranges;
     params.reserve(layout.size() + 1u);
     ranges.reserve(layout.size());
+    sampler_ranges.reserve(layout.size());  // the parameters point into it
     for (std::size_t i = 0; i < layout.size(); ++i) {
         const ProgramBinding& b = layout[i];
         switch (b.kind) {
@@ -2209,20 +2208,21 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
             break;
         }
         case ProgramBind::Sampler: {
-            D3D12_STATIC_SAMPLER_DESC d{};
-            d.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-            const D3D12_TEXTURE_ADDRESS_MODE mode =
-                b.sampler == ProgramSampler::Wrap ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-            d.AddressU = d.AddressV = d.AddressW = mode;
-            d.MaxAnisotropy = 1u;
-            d.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
-            d.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
-            d.MaxLOD = D3D12_FLOAT32_MAX;
-            d.ShaderRegister = b.reg;
-            d.RegisterSpace = b.space;
-            d.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-            program.place[i] = static_cast<std::uint32_t>(samplers.size());
-            samplers.push_back(d);
+            // The heap's (DescriptorRing::wrap_sampler), never a static one, which a cached pipeline may not hold (make_root_signature).
+            if (b.sampler != ProgramSampler::Wrap) {
+                return "a sampler the heap has none of";
+            }
+            D3D12_DESCRIPTOR_RANGE& r = sampler_ranges.emplace_back();
+            r.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+            r.NumDescriptors = 1u;
+            r.BaseShaderRegister = b.reg;
+            r.RegisterSpace = b.space;
+            D3D12_ROOT_PARAMETER p{};
+            p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            p.DescriptorTable = {1u, &r};
+            p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            program.place[i] = static_cast<std::uint32_t>(params.size());
+            params.push_back(p);
             break;
         }
         }
@@ -2239,21 +2239,65 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = static_cast<UINT>(params.size());
     desc.pParameters = params.data();
-    desc.NumStaticSamplers = static_cast<UINT>(samplers.size());
-    desc.pStaticSamplers = samplers.empty() ? nullptr : samplers.data();
-    ComPtr<ID3DBlob> blob, errors;
-    if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) ||
-        FAILED(s.device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&program.root)))) {
-        return refuse("the root signature was refused");
+    if (FAILED(core::make_root_signature(device, desc, &program.root))) {
+        return "the root signature was refused";
     }
     D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc{};
     pipeline_desc.pRootSignature = program.root.Get();
     pipeline_desc.CS = {bytes.data, bytes.size};
-    if (FAILED(s.device->CreateComputePipelineState(&pipeline_desc, IID_PPV_ARGS(&program.pipeline)))) {
-        return refuse("the driver refused its pipeline");
+    const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);
+    if (FAILED(cold ? core::compile_pipeline(device, pipeline_desc, &program.pipeline) : core::utility_pipeline(device, pipeline_desc, &program.pipeline))) {
+        return "the driver refused its pipeline";
     }
-    const std::wstring wide(named.begin(), named.end());
+    const std::wstring wide(name.begin(), name.end());
     program.pipeline->SetName(wide.c_str());
+    return {};
+}
+
+// Mip `mip` of a program image (every layer) into `after`, the barriers appended to `out`; what programs wrote there
+// is ordered by the change. Nothing when it is in that state already.
+void Backend::State::program_mip_to(std::uint32_t handle, std::uint32_t mip, D3D12_RESOURCE_STATES after,
+                                    std::vector<D3D12_RESOURCE_BARRIER>& out) {
+    ProgramImage& image = program_images[handle];
+    image.written[mip] = false;
+    if (image.states[mip] == after) {
+        return;
+    }
+    const UINT layers = program_layers(image.desc);
+    for (UINT layer = 0; layer < layers; ++layer) {
+        out.push_back(transition_of(image.texture.Get(), mip + layer * image.desc.mips, image.states[mip], after));
+    }
+    image.states[mip] = after;
+}
+
+std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
+    if (state_ == nullptr) {
+        return kNoProgram;
+    }
+    State& s = *state_;
+    const std::string named(name);
+    if (std::find(s.program_refused.begin(), s.program_refused.end(), named) != s.program_refused.end()) {
+        return kNoProgram;
+    }
+    const auto refuse = [&](std::string_view why) {
+        std::fprintf(stderr, "[rt] program %s: %.*s\n", named.c_str(), static_cast<int>(why.size()), why.data());
+        s.program_refused.push_back(named);
+        return kNoProgram;
+    };
+    State::Program program;
+    bool ahead = false;
+    for (unsigned at = 0; at < water::kWaterPrograms && !ahead; ++at) {
+        if (s.set->water_made[at].load(std::memory_order_acquire) && name == water::water_program(static_cast<water::WaterProgram>(at)).table_name) {
+            program = s.set->water[at];  // the start's threads made it
+            ahead = true;
+        }
+    }
+    if (!ahead) {
+        if (const std::string_view why = make_own_program(s.device.Get(), name, layout, program); !why.empty()) {
+            return refuse(why);
+        }
+        g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);  // the driver cache's file is written again (Pipelines::follow_saves)
+    }
     // The empty views' buffers, made with the first program.
     if (s.program_empty_read == nullptr) {
         s.program_empty_read = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_NONE,
@@ -2570,9 +2614,9 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
                                                                           ? s.buffers[r.handle].buffer->GetGPUVirtualAddress()
                                                                           : empty_write->GetGPUVirtualAddress());
             break;
+        case ProgramBind::Sampler: list->SetComputeRootDescriptorTable(program.place[i], s.descriptors->wrap_sampler()); break;
         case ProgramBind::Texture:
-        case ProgramBind::RwTexture:
-        case ProgramBind::Sampler: break;
+        case ProgramBind::RwTexture: break;
         }
     }
     if (program.table != ~0u) {

@@ -95,8 +95,8 @@ bool save_pipelines_at_exit(std::uint32_t limit_ms);
 // from an earlier run (a load, not a compile), so nothing need wait for them.
 struct PipelineProgress {
     std::uint32_t done = 0u, left = 0u;
-    // Forms the start's set left for a load's wait (the narrow scene's motion forms, texture target forms no run has drawn):
-    // made only while a scene's load waits for its pipelines, which then waits for these too.
+    // Forms the start's set left out (the narrow scene's motion forms, texture target forms no run has drawn): made out of play, before
+    // the first scene's picture and beside what a scene's load waits for. No load waits for these: a draw that needs one first asks for it.
     std::uint32_t later = 0u;
     std::uint32_t traced = 0u;                     // of `left`: the forms the tracer alone draws, while it does not draw yet
     std::uint32_t passes_done = 0u, passes = 0u;  // the tracer's passes made, and being made
@@ -105,7 +105,7 @@ struct PipelineProgress {
     // What the first start's screen waits for: all of it, so the next start has nothing to compile.
     [[nodiscard]] constexpr std::uint32_t left_for_start() const noexcept { return passes + (warm ? 0u : left + later); }
     // What a loaded scene waits for: its raster's. The tracer starts when its own are made, the raster drawing until then.
-    [[nodiscard]] constexpr std::uint32_t left_for_load() const noexcept { return left - traced + later; }
+    [[nodiscard]] constexpr std::uint32_t left_for_load() const noexcept { return left - traced; }
     // How far it is, in 10,000ths. A pass counts as the pipelines a thread makes meanwhile (measured: 6 s against 23 ms).
     [[nodiscard]] constexpr std::uint32_t share() const noexcept {
         const std::uint64_t made = done + std::uint64_t{passes_done} * 256u;

@@ -91,7 +91,7 @@ public:
     };
     // Queues each entry for every target kind and aux set of the settings, for the background threads: with `motion`, the
     // aux a scene draw of its state can take (scene_aux; 4 for every other with `one_pass`, 3 only with `layer`), and while
-    // the wide variant is listed the narrow variant's left for a load's wait (defer). The jobs are made before
+    // the wide variant is listed the narrow variant's left out of the start's set (defer). The jobs are made before
     // the queue's lock is taken, and the queue takes them all at once.
     // The visibility forms (program_table.h aux 5 to 7, the motion pass's while the tracer reads the raster's visibility
     // buffer) are prepared beside the raster's own and behind them, so ray tracing goes on and off without a missing form.
@@ -103,7 +103,7 @@ public:
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                  bool one_pass);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
-    // The forms left for a load's wait (left_jobs_): queued, and taken by a worker that has not finished them yet.
+    // The forms the start's set left out (left_jobs_): queued, and taken by a worker that has not finished them yet.
     [[nodiscard]] std::uint32_t later() const noexcept { return later_.load(std::memory_order_acquire); }
     // Whether the cache the driver took holds the start's whole set, made by an earlier run of these programs at these
     // settings (the targets file, decide_warm): each of its pipelines is then a load from the cache, not a compile, and
@@ -116,8 +116,8 @@ public:
     // Pipelines a draw wanted before the workers had made them (missing): each form once, a timeline event each.
     [[nodiscard]] std::uint64_t misses() const noexcept { return misses_.load(std::memory_order_relaxed); }
     // While the game's load waits for its pipelines (the host's NEBULA_OPTION_SCENE_PIPELINES): the workers at the normal
-    // priority, not the lowest, and the forms left for a load (left_jobs_) taken, behind the queue; at no other time. Any
-    // thread. A worker that took a left form before the flag fell finishes it: the load waits for later() too.
+    // priority, not the lowest, and the forms left out of the start's set (left_jobs_) taken, behind the queue. Any thread. A worker that
+    // took a left form before the flag fell finishes it; the load does not wait for them (render_api.h left_for_load).
     void set_hurried(bool hurried) noexcept;
     // Runs of fixed steps (NEBULA_EXT_FIXED_STEPS): a draw whose pipeline is missing waits for the worker that makes it, so a
     // picture holds every draw whatever the workers' pace and two runs draw alike. The render thread, each frame.
@@ -180,14 +180,19 @@ private:
         std::shared_ptr<const PipelineEntry> entry;  // shared by the entry's jobs
         unsigned variant, aux;
         bool optimize = false;  // a draw's quickly linked pipeline, to be replaced by the optimised link
-        bool deferred = false;  // a form left out of the start's set, made while a load waits (defer)
+        bool deferred = false;  // a form left out of the start's set, made out of play (defer)
         bool urgent = false;    // a draw's miss: at the queue's front, built at the normal priority (missing)
         bool vis = false;       // a form the tracer alone draws, counted in vis_left_ (prepare)
     };
     // A form the start's set leaves out (a texture target form no run has drawn; any other kind a caller decides the same way):
-    // queued in left_jobs_, made by a worker while a load waits (hurried) once jobs_ is empty, or at the queue's front when a
+    // queued in left_jobs_, made by a worker out of play (left_taken) once jobs_ is empty, or at the queue's front when a
     // draw needs it first (missing; the deferred job then finds its cell filled). A deferred job is not deferred again.
     void defer(const Job& job) noexcept;
+    // Whether a worker may take a left form now: before the first picture with a scene, and while a load waits for its pipelines. In play
+    // none is begun, so no creation of theirs is in flight when a Present comes (present_gate.h).
+    [[nodiscard]] bool left_taken() const noexcept {
+        return hurried_.load(std::memory_order_relaxed) || !scene_shown_.load(std::memory_order_relaxed);
+    }
     // The first picture with a scene (picture_shown): scene_shown_, and the present gate's play (present_gate.h).
     void enter_play() noexcept;
     // A draw's pipeline that is not made: never built on the draw's thread. The first time a form is missed it is counted and
@@ -247,7 +252,7 @@ private:
     bool set_worker_priority(bool waited) noexcept;  // the calling worker's (pipelines.cpp)
 
     // The texture targets' forms (target_form). Every one prepared and published is in the driver cache, which a later run
-    // loads; a form no target pass has drawn is then left out of the start's set and made while a load waits
+    // loads; a form no target pass has drawn is then left out of the start's set and made out of play
     // (left_jobs_), or at the front of the queue when a draw needs it first, a load from the cache, not a compile. The file beside the cache keeps both sets and the hash of the cache data they go with: a cache
     // the driver refused, written by another run, or holding other programs names nothing, and every form is prepared.
     bool targets_open();
@@ -287,7 +292,7 @@ private:
     std::mutex lock_;
     std::condition_variable wake_;
     std::deque<Job> jobs_;
-    // The forms left for a load, taken by a worker only when jobs_ is empty and hurried_ is set (under lock_). Not counted
+    // The forms left out of the start's set, taken by a worker only when jobs_ is empty and out of play (left_taken; under lock_). Not counted
     // in pending_: the first drain (drained) is the start's set alone. later_: queued there or taken and not finished (raised
     // under lock_ with each push, lowered when a deferred job ends).
     std::deque<Job> left_jobs_;
