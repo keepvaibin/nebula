@@ -53,6 +53,13 @@ inline float3 rt_light_answered(float3 answer) {
     return max(pbr_rec709_to_rec2020(out_), float3(0.0f, 0.0f, 0.0f));
 }
 
+// How much of the light drawn over a pixel goes into its diffuse albedo, by `sends`, how much its surface sends back itself (rt_rr_guides.hlsl): whole over a black
+// wall, which has nothing to weigh a spark by, and over a finished picture (2); none where the surface sends back kRtLaidLeast or more.
+static const float kRtLaidLeast = 0.1f;
+inline float rt_laid_share(float sends) {
+    return sends > 1.0f ? 1.0f : 1.0f - smoothstep(0.0f, kRtLaidLeast, sends);
+}
+
 // A denoiser's answer may lie outside Rec.709: it mixes colours in Rec.2020, and rings about a bright edge.
 inline float3 rt_light_to_wide(float3 light) {
     return pow(pbr_display(rt_light_to_709(light), kPbrWidePeak), 1.0f / 2.2f);

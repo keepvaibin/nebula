@@ -20,8 +20,9 @@
 // under 1, as NVIDIA's own sample does for its sky (nvpro-samples/vk_denoise_dlssrr, "Sky"): made here, where all that is drawn over
 // it is in. The guides pass marks those pixels (rt_rr_guides.hlsl, an alpha of 0).
 // What is drawn over the traced picture (sparks, glows) is no light its surface sends back: over a black wall, an albedo of 0, the
-// denoiser took a whole shower of sparks for noise. So the picture less the traced one is in the albedo too, brought under 1 by it: less
-// it in the target's own encoding, where the raster adds. The difference of the two lights holds the traced one's noise, and the
+// denoiser took a whole shower of sparks for noise. So there the picture less the traced one is in the albedo too, brought under 1 by it. There
+// alone (rt_laid_share): over a ground that sends light back it is not needed, and glitter changed the albedo of ground that stood still. Less
+// the traced one in the target's own encoding, where the raster adds. The difference of the two lights holds the traced one's noise, and the
 // denoiser kept that as the surface's own detail: grit round every lamp in a turn.
 // And the light without it goes along (u2), DLSS-RR's Color Before Transparency, which tells it what is a spark and what the ground under it: the very
 // same half floats as the light wherever nothing is laid over, and where what lies under it is not the traced picture's (the sky behind a glass).
@@ -60,7 +61,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 given = rt_finite(float4(rec709 ? rt_light_given(light) : light, 1.0f));
         g_light[id.xy] = given;
         const float3 drawn = g_from.Load(int3(id.xy, 0)).rgb;
-        float mark = 1.0f;  // whose picture it is (rt_rr_guides.hlsl): 0 its own, 1 the tracer's, 2 the clear layer's alone
+        float mark = 1.0f;  // whose picture it is (rt_rr_guides.hlsl): 0 its own, up to 1 the tracer's by how much its surface sends back, 2 the clear layer's alone
         [branch] if ((g_pass.y & 8u) != 0u) {
             mark = g_albedo[id.xy].a;
             if (mark == 0.0f) {
@@ -69,13 +70,13 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // The target's own steps are no light laid over: a 4096th is let go.
                 const float3 over = max(drawn - traced, 0.0f);
                 const float3 glow = wide ? rt_wide_to_light(over) : pbr_scene_2020(min(over, 1.0f), 1.0f);
-                const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f);
+                const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f) * rt_laid_share(mark);
                 g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));
             }
         }
         [branch] if ((g_pass.y & 16u) != 0u) {
             // Smoke darkens, a glow lightens. A step of the target's own is neither.
-            const bool over = mark == 1.0f && any(abs(drawn - traced) > (1.0f + max(traced, 0.0f)) / 256.0f);
+            const bool over = mark > 0.0f && mark <= 1.0f && any(abs(drawn - traced) > (1.0f + max(traced, 0.0f)) / 256.0f);
             const float3 under = wide ? rt_wide_to_light(traced) : pbr_scene_2020(traced, 1.0f);
             g_light_before[id.xy] = over ? rt_finite(float4(rec709 ? rt_light_given(under) : under, 1.0f)) : given;
         }

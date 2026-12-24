@@ -143,13 +143,37 @@ bool the_light_in_rec709() {
     return ok & expect(none.x == 0.0f && none.y == 0.0f && none.z == 0.0f, "no light stays none");
 }
 
+// Glitter over ground: the albedo of a ground that sends back a tenth or more stays the same to the last bit however bright the glitter; a spark before a black wall
+// is all in the albedo, so the light over it is a light it explains. The rule before, everywhere alike, is refused by the ground.
+bool what_is_laid_over() {
+    const auto albedo = [](float ground, float laid, bool ruled) {
+        const float bare = laid * (ruled ? rt_laid_share(std::clamp(ground, 1.0f / 256.0f, 1.0f)) : 1.0f);
+        return (ground + bare) / (1.0f + bare);
+    };
+    bool ok = true;
+    float moved = 0.0f, was = 0.0f, last = 1.0f;
+    for (const float laid : {0.01f, 0.3f, 1.0f, 20.0f}) {
+        for (const float ground : {0.1f, 0.18f, 0.5f, 0.9f}) {
+            moved = std::max(moved, std::fabs(albedo(ground, laid, true) - ground));
+            was = std::max(was, std::fabs(albedo(ground, laid, false) - ground));
+        }
+        ok &= expect(albedo(0.0f, laid, true) > 0.99f * laid / (1.0f + laid), "a spark before a black wall is in the albedo");
+    }
+    for (int i = 1; i <= 100; ++i) {
+        const float share = rt_laid_share(static_cast<float>(i) / 100.0f);
+        ok &= expect(share <= last, "the less the more the ground sends back");
+        last = share;
+    }
+    return ok & expect(moved == 0.0f && was > 0.5f && rt_laid_share(2.0f) == 1.0f, "glitter leaves the albedo of the ground under it alone");
+}
+
 }  // namespace
 }  // namespace galaxy::pbr
 
 int main() {
     using namespace galaxy::pbr;
-    const bool still = a_still_picture(), added = what_is_added(), outside = outside_the_target(), narrow = the_light_in_rec709();
-    const bool ok = still && added && outside && narrow;
+    const bool still = a_still_picture(), added = what_is_added(), outside = outside_the_target(), narrow = the_light_in_rec709(), laid = what_is_laid_over();
+    const bool ok = still && added && outside && narrow && laid;
     std::puts(ok ? "wide light tests passed" : "wide light tests FAILED");
     return ok ? 0 : 1;
 }
