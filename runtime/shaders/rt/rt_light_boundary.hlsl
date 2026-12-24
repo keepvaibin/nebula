@@ -5,7 +5,7 @@
 // picture's and the raster's: all of it becomes light at once here, right before the denoiser, and its answer takes that
 // encoding once, right after. The picture without the denoiser goes through no pass of these and shows the same.
 // Light goes through in Rec.2020 (display_transform.hlsli), as the albedo guides do (rt_rr_guides.hlsl). A denoiser that asks
-// for Rec.709 (rt_denoiser.h GuideForm) gets both so; light outside it gives up saturation (rt_light_wide.hlsli).
+// for Rec.709 (rt_denoiser.h GuideForm) gets both so; a colour outside it is brought in, and taken out again of the answer (rt_light_wide.hlsli).
 // g_pass.x: 0 the target to light (u0), 1 the light to the output target (u7). g_pass.y: bit 0 the targets hold the wide
 // encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10); bit 2 the light is in Rec.709;
 // bit 3 the guides' diffuse albedo is bound (u1).
@@ -54,7 +54,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             c = min(c, max(traced, 1.0f));
         }
         const float3 light = wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f);
-        const float4 given = rt_finite(float4(rec709 ? rt_light_to_709(light) : light, 1.0f));
+        const float4 given = rt_finite(float4(rec709 ? rt_light_given(light) : light, 1.0f));
         g_light[id.xy] = given;
         [branch] if ((g_pass.y & 8u) != 0u) {
             if (g_albedo[id.xy].a == 0.0f) {
@@ -63,13 +63,13 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // The target's own steps are no light laid over: a 4096th is let go.
                 const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);
                 const float3 glow = wide ? rt_wide_to_light(over) : pbr_scene_2020(min(over, 1.0f), 1.0f);
-                const float3 laid = max((rec709 ? rt_light_to_709(glow) : glow) - 1.0f / 4096.0f, 0.0f);
+                const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f);
                 g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));
             }
         }
         return;
     }
-    const float3 light = rec709 ? pbr_rec709_to_rec2020(max(c, 0.0f)) : max(c, 0.0f);
+    const float3 light = rec709 ? rt_light_answered(c) : max(c, 0.0f);
     const float3 shown = wide ? rt_light_to_wide(light) : pbr_encode_sdr(pbr_display_2020(light, 1.0f));
     g_shown[id.xy] = rt_finite(float4(shown, 1.0f));
 }

@@ -202,6 +202,7 @@ bool ray_reconstruction_takes_linear_light() {
     };
     for (const char* file : {"/runtime/src/render/streamline_bridge.cpp", "/runtime/src/render/vk/streamline_vk.cpp"}) {
         const std::string rr = body(source(file), "bool evaluate_rr(");
+        ok &= expect(holds(source(file), "guide_form() const noexcept override { return rt::dlssd_guide_form(); }"), (std::string(file) + ": Ray Reconstruction in Rec.709").c_str());
         ok &= expect(holds(rr, "guides.light") && holds(rr, "guides.light_out") && !holds(rr, "in.color") && !holds(rr, "in.output,"),
                      (std::string(file) + ": the denoiser takes and gives light, never the scene's own targets").c_str());
     }
@@ -212,8 +213,9 @@ bool ray_reconstruction_takes_linear_light() {
     ok &= expect(!holds(body(guides, "void main(uint3 id"), "rt_tone("), "no guide is tone-mapped");
     // The albedos and the light in one set of primaries, whichever a denoiser asks for; Metal's own program in MetalFX's form.
     ok &= expect(holds(guides, "const bool rec709 = (g_pass.w & 16u) != 0u;") &&
-                     holds(guides, "rec709 ? specular : pbr_rec709_to_rec2020(specular)") &&
-                     holds(shader("rt_light_boundary.hlsl"), "const bool rec709 = (g_pass.y & 4u) != 0u;"),
+                     holds(guides, "rec709 ? rt_brought_in(specular) : pbr_rec709_to_rec2020(specular)") &&
+                     holds(shader("rt_light_boundary.hlsl"), "const bool rec709 = (g_pass.y & 4u) != 0u;") &&
+                     holds(boundary, "rec709 ? rt_light_given(light) : light, 1.0f)") && holds(boundary, "rec709 ? rt_light_answered(c) : max(c, 0.0f);"),
                  "the guides and the light change primaries together (GuideForm::rec709)");
     ok &= expect(holds(guides, "#if defined(NEBULA_METAL) && !defined(RT_GUIDES_METALFX)\n#define RT_GUIDES_METALFX 1"),
                  "Metal's guides are MetalFX's: the roughness apart");
@@ -230,13 +232,13 @@ bool ray_reconstruction_takes_linear_light() {
     // way to light, where all that is drawn over them is in the picture, puts that picture in as their albedo.
     ok &= expect(holds(guides, "sky = named != 0u && (g_items.Load(g_at.x + (named - 1u) * kItemBytes + 4u) & kItemSky) != 0u;") &&
                      holds(guides, "g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);") &&
-                     holds(guides, "g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));"),
+                     holds(guides, "g_diffuse[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(diffuse) : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));"),
                  "a finished picture is marked, a lit surface and a clear layer are not");
     ok &= expect(holds(boundary, "if (g_albedo[id.xy].a == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
                  "a marked pixel's albedo is its own light, brought under 1");
     // Over an albedo of 0 the denoiser takes sparks and glows for noise. The traced picture's own noise stays out of it.
     ok &= expect(holds(boundary, "const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);") &&
-                     holds(boundary, "const float3 laid = max((rec709 ? rt_light_to_709(glow) : glow) - 1.0f / 4096.0f, 0.0f);") &&
+                     holds(boundary, "const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f);") &&
                      holds(boundary, "g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));"),
                  "what is drawn over the traced picture is in the albedo, brought under 1");
     return ok;

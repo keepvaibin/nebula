@@ -140,7 +140,7 @@ struct DenoiseGuides {
                                        // two above are null: MetalFX takes neither
     void* left_alone = nullptr;        // R16F, with the roughness apart: 1 where the denoiser passes the pixel by (GuideForm
                                        // clear_apart), 0 elsewhere
-    // The whole picture as light (rt_light_boundary.hlsl, RGBA16F, linear Rec.2020): `light` at the render size, what the
+    // The whole picture as light (rt_light_boundary.hlsl, RGBA16F, linear, in the primaries of GuideForm): `light` at the render size, what the
     // denoiser takes for its colour, and `light_out` at the output size, in storage use, where its answer goes; the
     // renderer then shows that in its own target (LightBack). Both null: no such picture this frame, and the denoiser must
     // not run on the scene's target, which holds the display's values.
@@ -170,8 +170,8 @@ struct GuideForm {
     // whose history smooths the waves away, which have no motion to give. With roughness_apart only.
     bool clear_apart = false;
     float clear_reactive = 0.0f;  // with clear_apart: the least the reactive mask holds over that layer (rt_reactive.hlsl)
-    // Albedos and light in Rec.709, else in Rec.2020. The light of a saturated display colour lies outside Rec.709: brought
-    // into it, a bright cyan came back 90 of 255 codes off (rt_light_wide_tests.cpp). No denoiser here asks for it.
+    // Albedos and light in Rec.709, else in Rec.2020. Light may lie outside Rec.709: cut to it, or paled until it fits, a cyan lamp's comes
+    // back another colour. So the way in has an exact way out (rt_light_wide.hlsli rt_light_given, rt_light_answered). DLSS Ray Reconstruction asks for it.
     bool rec709 = false;
     friend bool operator==(const GuideForm&, const GuideForm&) = default;
 };

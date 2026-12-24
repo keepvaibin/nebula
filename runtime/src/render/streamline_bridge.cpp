@@ -625,6 +625,7 @@ public:
 
     // rt::Denoiser: DLSS Ray Reconstruction takes every signal raw and the guides of each frame.
     [[nodiscard]] std::uint32_t raw_signals() const noexcept override { return rr_ ? rt::kSignalAll : 0u; }
+    [[nodiscard]] rt::GuideForm guide_form() const noexcept override { return rt::dlssd_guide_form(); }
     void guides(const rt::DenoiseGuides& guides) noexcept override { guides_ = guides; }
     rt::DenoiseGuides pending_guides() const noexcept override { return guides_; }
     [[nodiscard]] rt::Denoiser* denoiser() noexcept override { return rr_ ? this : nullptr; }
