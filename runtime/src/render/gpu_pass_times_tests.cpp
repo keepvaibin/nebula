@@ -129,7 +129,7 @@ void test_overlapping_spans() {
 void test_tracer_buckets() {
     // Every pass the tracer times has a bucket (core/rt_walk.h kRtNodes): the variance passes of two filters since
     // replaced were missing, and every traced frame's table was refused for them.
-    const char* const tracer[] = {"denoise-preblur", "denoise-temporal", "denoise-blur", "denoise-postblur", "clear", "transmit",
+    const char* const tracer[] = {"denoise-preblur", "denoise-temporal", "denoise-blur", "clear", "transmit",
                                   "apply-raw",
                                   "sun-clear", "sun-soft-1", "sun-soft-2", "surface-clear", "primary-vis-clear", "clear-time",
                                   // transmit's and clear's further dispatches, timed apart (core/rt_walk.h kRtTimedExtraNames)
@@ -137,7 +137,7 @@ void test_tracer_buckets() {
     for (const char* name : tracer) {
         check(frame_bucket(name) != FrameBucket::Count, name);
     }
-    check(frame_bucket("denoise-preblur") == FrameBucket::Denoise && frame_bucket("denoise-postblur") == FrameBucket::Denoise,
+    check(frame_bucket("denoise-preblur") == FrameBucket::Denoise && frame_bucket("denoise-blur") == FrameBucket::Denoise,
           "the denoiser's passes are its bucket's");
     check(frame_bucket("no-such-pass") == FrameBucket::Count, "a name no table lists has no bucket");
 }

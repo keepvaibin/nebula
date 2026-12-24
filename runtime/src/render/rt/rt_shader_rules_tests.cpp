@@ -1431,17 +1431,17 @@ bool a_passes_groups_are_its_grids() {
     return expect(ok && taps_right(2) && !taps_right(1), "a filter over time reads each tap from its own pixel's element");
 }
 
-// The built-in denoiser is four passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
+// The built-in denoiser is three passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
 // and no node names them, and nothing is written for a second count of the lamps' light. Each of its texts leaves by one exit and has no
 // switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. And none of them casts a ray or reads the scene:
 // whether a light has changed its averages say (rt_history.hlsli rt_sure). Planted: a return, a switch, a ray.
-bool the_denoiser_is_one_of_four() {
+bool the_denoiser_is_one_of_three() {
     bool ok = true;
     const std::string table = shader("shaders.tsv");
     std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
     const std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space", "reflect_out", "denoise_gradient",
-                             "denoise_confidence"}) {
+                             "denoise_confidence", "denoise_postblur"}) {
         ok &= expect(shader((std::string("rt_") + name + ".hlsl").c_str()).empty() && !holds(table, ("\n" + std::string(name) + "\t").c_str()), name);
     }
     ok &= expect(!walk.empty() && !holds(walk, "LampsSeen") && !holds(shader("rt_apply.hlsl"), "g_lamps_seen"), "the lamps' light is written for the next frame once, in the denoised picture");
@@ -1453,7 +1453,7 @@ bool the_denoiser_is_one_of_four() {
     const auto casts = [](const std::string& text) {
         return holds(text, "rt_shade.hlsli") || holds(text, "rt_query") || holds(text, "g_scene") || holds(text, "rt_closest(") || holds(text, "RayQuery");
     };
-    for (const char* name : {"preblur", "temporal", "blur", "postblur"}) {
+    for (const char* name : {"preblur", "temporal", "blur"}) {
         const std::string file = std::string("rt_denoise_") + name + ".hlsl", text = shader(file.c_str());
         ok &= expect(one_exit(text) && !one_exit(text + "\nvoid f() { return; }") && !one_exit(text + "\nvoid f() { switch (1u) {} }"), (file + ": one exit, no switch").c_str());
         ok &= expect(!casts(text) && casts(text + "\n#include \"rt_shade.hlsli\"\n"), (file + ": casts no ray").c_str());
@@ -1490,7 +1490,7 @@ bool a_history_is_as_long_at_any_rate() {
     };
     bool ok = true;
     for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl",
-                             "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl", "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect_ray.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
+                             "rt_denoise_blur.hlsl", "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect_ray.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
     }
@@ -1506,23 +1506,23 @@ bool a_history_is_as_long_at_any_rate() {
 // own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). A pixel none of whose taps faces as it does is one
 // among its item's taps (a finger a pixel wide had one ray's light, and none where the checkerboard left it out). Planted: all three as they were.
 bool no_neighbour_stands_in_for_the_pixel() {
-    const std::string indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect_trace.hlsl") + shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
+    const std::string indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect_trace.hlsl") + shader("rt_indirect.hlsl"), last = shader("rt_denoise_blur.hlsl");
     const auto none = [](const std::string& text) {
         return holds(text, "kSurfaceEmissive) == 0u;\n    if (!r.lit) {") && holds(text, "RtRayHit hit = rt_ray_none(kRayNone);") && holds(text, "[branch] if (ray.lit) {") &&
                holds(text, "if (hit.kind == kRayNone) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);");
     };
     const auto fills = [](const std::string& text) {
-        const std::string pass = body(text, "void settle_pixel(");
-        return holds(pass, "near_d[fill] = others_d / others;") && holds(pass, "near_s[fill] = others_s / others;") && holds(pass, "if (fill != 4 && !there[fill])");
+        const std::string pass = body(text, "Signal signal_of(");
+        return holds(pass, "others = count > 0.5f ? others / count : own;") && holds(pass, "const float3 light = n == 4 || (there >> uint(n) & 1u) != 0u ? near[n] : others;");
     };
     std::string white = indirect, copies = last;
-    const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("near_d[fill] = others_d / others;");
+    const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("!= 0u ? near[n] : others;");
     bool ok = expect(at != std::string::npos && none(indirect) && !none(white.replace(at, 25u, "write_nothing(id, kNoOccluder);")), "rt_indirect.hlsl: a glowing pixel hands no light to those beside it");
     const auto shares = [](const std::string& text) { return holds(text, "w = max(w, kStandIn);") && holds(text, "const float own = alone ? kStandIn : 1.0f;"); };
     std::string whole = shader("rt_denoise_preblur.hlsl");
     const std::size_t own = whole.find("alone ? kStandIn : 1.0f");
     ok &= expect(own != std::string::npos && shares(whole) && !shares(whole.replace(own, 23u, "1.0f")), "rt_denoise_preblur.hlsl: a pixel with no neighbour that faces its way shares its item's rays");
-    return ok & expect(from != std::string::npos && fills(last) && !fills(copies.erase(from, 33u)), "rt_denoise_postblur.hlsl: at an edge a speck is measured against its own surface");
+    return ok & expect(from != std::string::npos && fills(last) && !fills(copies.replace(from, 25u, "!= 0u ? near[n] : own;")), "rt_denoise_blur.hlsl: at an edge a speck is measured against its own surface");
 }
 
 // Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_specular.hlsli
@@ -2543,7 +2543,7 @@ bool a_groups_memory_is_small() {
     const struct {
         const char* file;
         double most;
-    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}, {"rt_denoise_temporal.hlsl", 6000.0}, {"rt_denoise_postblur.hlsl", 6000.0}};
+    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}, {"rt_denoise_temporal.hlsl", 6000.0}, {"rt_denoise_blur.hlsl", 6000.0}};
     for (const auto& filter : filters) {
         const std::string text = shader(filter.file);  // with its header, the denoiser's
         const double bytes = bytes_of(holds(text, "rt_denoise_tile.hlsli") ? shader("rt_denoise_tile.hlsli") + text : text);
@@ -3012,10 +3012,10 @@ bool the_hot_passes_ask_for_less() {
         ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(g_more.y", "denoise_turn(id, g_more.y")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
         // And lies along a bend (denoise_lay), each signal across it by its own room. Planted: one of the two as round as on a flat face.
         const auto laid = [](const std::string& of) {
-            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, normal, "), d = of.find("across_d = rt_across_bend("), s = of.find("across_s = rt_across_bend(");
-            return lay != std::string::npos && d != std::string::npos && s != std::string::npos && lay < d && d < s && holds(of, ", curve, 0.4f, ") && holds(of, ", curve, 0.02f + 0.75f * rough * rough, ");
+            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, normal, "), across = of.find("s.across = rt_across_bend(s.radius * pixel_wide, curve, made == 0u ? 0.4f : 0.02f + 0.75f * rough * rough, pixel_wide);");
+            return lay != std::string::npos && across != std::string::npos && lay < across;
         };
-        ok &= expect(laid(text) && !laid(changed(text, "across_s = rt_across_bend(", "across_s = (")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
+        ok &= expect(laid(text) && !laid(changed(text, "made == 0u ? 0.4f : 0.02f + 0.75f * rough * rough", "0.4f")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
                      (std::string(file) + ": its disc lies along a bend").c_str());
     }
     // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, rt_met_moves), whose
@@ -3036,9 +3036,7 @@ bool the_hot_passes_ask_for_less() {
     const std::string held = shader("rt_denoise_common.hlsli");
     ok &= expect(lately(held) && !lately(changed(held, "clamp(shown, lately - room, lately + room)", "shown")) && !lately(changed(held, "clamp(shown, lately - room, lately + room)", "lately")),
                  "rt_denoise_common.hlsli: a hit's light is not the light of half a second ago");
-    for (const char* const last : {"rt_denoise_postblur.hlsl", "rt_denoise_blur.hlsl"}) {
-        ok &= expect(holds(shader(last), "denoise_seen_light("), (std::string(last) + ": writes it").c_str());
-    }
+    ok &= expect(holds(body(shader("rt_denoise_blur.hlsl"), "void blur_pixel("), "g_seen[id] = denoise_seen_light(lit,"), "rt_denoise_blur.hlsl: writes it");
     // It is taken where the frame before showed the hit, by a mirror's ray and by what stands behind water and glass. Planted: this frame's pixel in it.
     const auto then = [](const std::string& text, const char* hit) { return holds(text, (std::string("rt_screen_cache_before(g_guide_before, g_seen_before, ") + hit).c_str()); };
     ok &= expect(then(mirror, "look_.h, known)") && then(transmit, "h, seen)") &&
@@ -3331,7 +3329,7 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
     ok &= the_reference_has_the_suns_sheets();
-    ok &= the_denoiser_is_one_of_four();
+    ok &= the_denoiser_is_one_of_three();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= a_highlight_is_no_speck();

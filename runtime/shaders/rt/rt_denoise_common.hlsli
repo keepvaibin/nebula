@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// What the four passes of the unified denoiser share (rt_denoise_preblur, _temporal, _blur, _postblur.hlsl). They filter two
+// What the three passes of the unified denoiser share (rt_denoise_preblur, _temporal, _blur.hlsl). They filter two
 // signals of light alone, the surface's colours divided out:
 //   diffuse   the lamps' light D and the sky and bounce light I in one (rt_lights.hlsl, rt_indirect.hlsl);
 //   specular  what the lobe sees, R, and the lamps' highlights over what the surface mirrors (rt_reflect.hlsl, rt_lights.hlsl).

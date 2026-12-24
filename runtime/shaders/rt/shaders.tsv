@@ -44,7 +44,6 @@ sun_soft	rt_sun_soft.hlsl	main	table
 denoise_preblur	rt_denoise_preblur.hlsl	main	table
 denoise_temporal	rt_denoise_temporal.hlsl	main	table
 denoise_blur	rt_denoise_blur.hlsl	main	table
-denoise_postblur	rt_denoise_postblur.hlsl	main	table
 denoise_blur_last	rt_denoise_blur_last.hlsl	main	table
 lines	rt_lines.hlsl	main	table
 line_light	rt_line_light.hlsl	main	table

@@ -109,11 +109,11 @@ enum class RtRes : std::uint8_t {
     // The unified denoiser (rt_denoise_*.hlsl): two signals, the diffuse (the lamps' and the bounce's light in one) and the specular (the reflections and the
     // lamps' highlights in one), 32 bits a signal and image, nowhere more (rt_denoise_packed.hlsli). As its first pass leaves them (Signals*: a light each in one
     // texel); what that pass tells of a pixel: how far off the specular's image stands, its lobe's roughness, how wide the diffuse's disc goes, the frames it may
-    // hold; the specular image's move; the slow averages, the fast ones, both signals' ages and strays; what the later passes and the reactive mask are told;
-    // after the blur; and the two as the composite takes them.
+    // hold; the specular image's move; the slow averages, the fast ones, both signals' ages and strays; what the last pass and the reactive mask are told;
+    // and the two as the composite takes them.
     SignalsPre, SignalsHit, SignalsHitBefore, DenoiseMove,
     SignalsSlow, SignalsSlowBefore, DiffuseFast, DiffuseFastBefore, SpecularFast, SpecularFastBefore, SignalsAge, SignalsAgeBefore, DenoiseNoise,
-    SignalsBlur, DiffuseOut, DiffuseOutBefore, SpecularOut, SpecularOutBefore,
+    DiffuseOut, DiffuseOutBefore, SpecularOut, SpecularOutBefore,
     BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
     // What the renderer multiplies the scene's colour by, and what it then adds: the traced colour. A packed colour each (rt_denoise_packed.hlsli).
     Factor, Added,
@@ -272,7 +272,7 @@ inline constexpr RtNode kRtNodes[] = {
     // after the lamps, and nothing waits for them.
     {RtShader::SharcUpdate, "sharc-update", {RtRes::SunRaw, RtRes::LightsRaw}, {}, RtCache::Add, RtGrid::Sparse, 0u, 0u, false, true},
     {RtShader::SharcUpdate, "sharc-update-raw", {RtRes::SunOut, RtRes::LightsRaw}, {}, RtCache::Add, RtGrid::Sparse, 0u, 0u, false, true, false, false, false, false, true},
-    // The built-in denoiser (rt::BuiltInDenoiser): both signals together, four passes, wherever a part of them was traced and no outside
+    // The built-in denoiser (rt::BuiltInDenoiser): both signals together, three passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
      {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::LightsSpec, RtRes::Guide, RtRes::Material, RtRes::Normals,
@@ -283,12 +283,10 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::SpecularFastBefore, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore, RtRes::SignalsHit, RtRes::SignalsAgeBefore},
      {RtRes::SignalsSlow, RtRes::DiffuseFast, RtRes::SpecularFast, RtRes::SignalsAge, RtRes::DenoiseNoise}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoiseBlur, "denoise-blur",
-     {RtRes::SignalsSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseNoise, RtRes::SignalsHit}, {RtRes::SignalsBlur}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::DenoisePostblur, "denoise-postblur",
-     {RtRes::SignalsBlur, RtRes::Guide, RtRes::Motion, RtRes::DenoiseMove, RtRes::DenoiseNoise, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore,
-      RtRes::DiffuseFast, RtRes::SignalsAge},
-     {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 1u},
-    // The short denoiser's blur, its last pass (rt_short_denoiser), in place of the two above.
+     {RtRes::SignalsSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseNoise, RtRes::SignalsHit, RtRes::DiffuseFast, RtRes::SignalsAge, RtRes::Motion,
+      RtRes::DenoiseMove, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore},
+     {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // The short denoiser's (rt_short_denoiser) in its place: the same, steadied by nothing the frame before showed.
     {RtShader::DenoiseBlurLast, "denoise-blur-last",
      {RtRes::SignalsSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseNoise, RtRes::SignalsHit, RtRes::DiffuseFast, RtRes::SignalsAge},
      {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
@@ -429,17 +427,15 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
 // Whether a node is the built-in denoiser's.
 [[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
     return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseBlur ||
-           node.shader == RtShader::DenoisePostblur || node.shader == RtShader::DenoiseBlurLast;
+           node.shader == RtShader::DenoiseBlurLast;
 }
 // Whether a node measures or shows one signal alone (rt_signals.hlsl).
 [[nodiscard]] constexpr bool rt_shows_signal(const RtNode& node) noexcept {
     return node.shader == RtShader::Signals || node.shader == RtShader::SignalsLight;
 }
-// Whether it runs in this form of the denoiser: the short one (rt_short_denoiser) has one blur.
+// Whether it runs in this form of the denoiser: the short one (rt_short_denoiser) has a last pass of its own.
 [[nodiscard]] constexpr bool rt_denoises_so(const RtNode& node, bool short_form) noexcept {
-    return node.shader == RtShader::DenoiseBlurLast ? short_form
-           : short_form                             ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal
-                                                    : rt_denoises(node);
+    return node.shader == RtShader::DenoiseBlurLast ? short_form : node.shader == RtShader::DenoiseBlur ? !short_form : rt_denoises(node);
 }
 // Whether a node takes or makes the built-in denoiser's pictures: none of them is planned where an outside denoiser takes the signals raw
 // (RtPlan::guides); the composite's raw nodes run in their place.
@@ -928,7 +924,7 @@ struct RtPartsRequest {
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 4u; }
 
 // Whether the built-in denoiser takes its short form (rt_denoises_so): where every signal it filters, the lamps', the bounce light and the reflections, is at
-// medium, low or off: below High. At native 4K the samples traced again and the second blur are 1.7 ms, and on a run's end the picture has a tenth more grain.
+// medium, low or off: below High. Its last pass then reads nothing of what the frame before showed, and its disc stands still.
 [[nodiscard]] constexpr bool rt_short_denoiser(std::uint32_t parts) noexcept {
     return rt_part_level(parts, 1u) <= 2u && rt_part_level(parts, 2u) <= 2u && rt_part_level(parts, 3u) <= 2u;
 }

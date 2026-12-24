@@ -420,7 +420,7 @@ float rt_moved_frames(float most, float moved, float rate) {
 // ---- A mirror image's place.
 // The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
 // and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
-// blots. So a mirror and a polished metal hold one while it slides, and the last pass steadies them by half of what was shown (rt_denoise_postblur.hlsl). By three
+// blots. So a mirror and a polished metal hold one while it slides, and the last pass steadies them by half of what was shown (rt_denoise_blur.hlsl). By three
 // the grain in movement was the same (a mean of 1.28 levels of 255 against 1.31 on the tiles, 1.81 against 1.79 on the gold) and the gold trailed: 7.1 % of
 // the Observatory off by over 8 after a turn against 4.1 %. A wide one keeps a few more (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly
 // with the slide: no place where one history is dropped for another. `rate` as rt_lasts.

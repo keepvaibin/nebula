@@ -80,7 +80,6 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Signals Age", ImageFormat::R32ui, RtSize::Full, true},
     {"signals-age-before", ImageFormat::R32ui, RtSize::Full, false},
     {"Nebula RT Denoise Noise", ImageFormat::R32ui, RtSize::Full, false},
-    {"Nebula RT Signals Blur", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Diffuse Out", ImageFormat::R32ui, RtSize::Full, true},
     {"diffuse-out-before", ImageFormat::R32ui, RtSize::Full, false},
     {"Nebula RT Specular Out", ImageFormat::R32ui, RtSize::Full, true},

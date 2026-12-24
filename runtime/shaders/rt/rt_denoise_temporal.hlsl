@@ -24,7 +24,7 @@ Texture2D<float2> g_move : register(t13);         // the specular image's move, 
 Texture2D<uint2> g_slow_before : register(t14);
 Texture2D<uint> g_diffuse_fast_before : register(t15);
 Texture2D<uint> g_specular_fast_before : register(t16);
-Texture2D<uint> g_diffuse_shown_before : register(t17);  // what the frame before showed of the two (rt_denoise_postblur.hlsl)
+Texture2D<uint> g_diffuse_shown_before : register(t17);  // what the frame before showed of the two (rt_denoise_blur.hlsl)
 Texture2D<uint> g_specular_shown_before : register(t18);
 Texture2D<uint> g_traits : register(t19);                // denoise_traits
 Texture2D<uint> g_ages_before : register(t20);           // denoise_age

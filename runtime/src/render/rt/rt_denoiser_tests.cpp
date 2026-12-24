@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The denoiser plumbing (galaxy/render/rt/rt_denoiser.h and rt_denoiser_dlssd.h): which tier a run uses from the caps it
 // has, the options Streamline's Ray Reconstruction is given (the latest transformer preset on every mode, linear HDR colour,
-// packed normals), the built-in denoiser's four passes, its histories starting over once a shot
+// packed normals), the built-in denoiser's three passes, its histories starting over once a shot
 // (ShotContinuityTracker), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
@@ -140,15 +140,14 @@ bool the_dlssd_options_pin_the_latest_model() {
     return ok;
 }
 
-// The built-in denoiser: four passes over the two signals, in their order, each its own shader and node, each writing light past a display's range.
+// The built-in denoiser: three passes over the two signals, in their order, each its own shader and node, each writing light past a display's range.
 // Planted: a pass out of its place, a pass that writes bytes.
-bool the_builtin_denoiser_has_four_passes() {
-    bool ok = expect(kBuiltInPassCount == 4u, "four passes");
+bool the_builtin_denoiser_has_three_passes() {
+    bool ok = expect(kBuiltInPassCount == 3u, "three passes");
     const BuiltInPass* p = builtin_denoiser_passes();
     const BuiltInPass want[] = {{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
                                 {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
-                                {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
-                                {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::R32ui, "denoise-postblur"}};
+                                {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::R32ui, "denoise-blur"}};
     const auto right = [&want](const BuiltInPass* passes) {
         for (std::size_t i = 0; i < kBuiltInPassCount; ++i) {
             if (passes[i].step != want[i].step || passes[i].shader != want[i].shader || !holds_light(passes[i].writes) || passes[i].node == nullptr ||
@@ -158,7 +157,7 @@ bool the_builtin_denoiser_has_four_passes() {
         }
         return true;
     };
-    ok &= expect(right(p), "before time, over time, the blur with its young pixels, the last: each its shader and node, in light");
+    ok &= expect(right(p), "before time, over time, over space: each its shader and node, in light");
     BuiltInPass planted[kBuiltInPassCount];
     std::copy(p, p + kBuiltInPassCount, planted);
     std::swap(planted[1], planted[2]);
@@ -331,7 +330,7 @@ int main(int argc, char** argv) {
     ok &= metal_has_its_own_tiers();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();
-    ok &= the_builtin_denoiser_has_four_passes();
+    ok &= the_builtin_denoiser_has_three_passes();
     ok &= the_histories_start_over_once_a_shot();
     ok &= the_retired_tier_is_gone(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();

@@ -5,7 +5,7 @@
 // lit form) over the truth of each signal and differs from a preset's by its estimates alone:
 //   SunOut       rgb V, the sun's visibility (rt_sun_blur's last step's), 1 where no surface is;
 //   DiffuseOut   rgb D + I, every local light shadowed with the sky and bounce light, the open sky where no surface is;
-//   SpecularOut  rgb the radiance the pixel's lobe sees; where it has none, I (rt_denoise_postblur.hlsl's two).
+//   SpecularOut  rgb the radiance the pixel's lobe sees; where it has none, I (rt_denoise_blur.hlsl's two).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_denoise_packed.hlsli"
