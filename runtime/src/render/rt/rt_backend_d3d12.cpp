@@ -261,7 +261,8 @@ struct Backend::State {
     std::vector<LayerScratch> layer_scratch;
     // What a root descriptor a dispatch does not give points at (a binding its entry point never reads): one buffer only
     // read (constants, buffers) and one only written, each 64 KiB.
-    ComPtr<ID3D12Resource> program_empty_read, program_empty_write;
+    ComPtr<ID3D12Resource> program_empty_read;
+    ComPtr<ID3D12Resource> program_empty_write[2];  // the graphics queue's and the async compute queue's: both may hold one at a time
     std::vector<std::string> program_refused;              // names refused, told once each
     const char* program_check_told = nullptr;  // the last refused dispatch's reason told (once until another)
     std::vector<D3D12_RESOURCE_BARRIER> program_barriers;  // a dispatch's, kept so a frame allocates nothing new
@@ -2229,11 +2230,14 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
     if (s.program_empty_read == nullptr) {
         s.program_empty_read = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_NONE,
                                         L"Nebula RT Program Empty Read");
-        s.program_empty_write = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
-                                         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Nebula RT Program Empty Write");
-        if (s.program_empty_read == nullptr || s.program_empty_write == nullptr) {
+        for (auto& empty : s.program_empty_write) {
+            empty = s.buffer(65536u, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
+                             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Nebula RT Program Empty Write");
+        }
+        if (s.program_empty_read == nullptr || s.program_empty_write[0] == nullptr || s.program_empty_write[1] == nullptr) {
             s.program_empty_read.Reset();
-            s.program_empty_write.Reset();
+            s.program_empty_write[0].Reset();
+            s.program_empty_write[1].Reset();
             return refuse("no memory for its empty views");
         }
     }
@@ -2516,6 +2520,7 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
     list->SetComputeRootSignature(program.root.Get());
     list->SetPipelineState(program.pipeline.Get());
     s.descriptors->bind(list);
+    ID3D12Resource* const empty_write = s.program_empty_write[list->GetType() == D3D12_COMMAND_LIST_TYPE_COMPUTE ? 1 : 0].Get();
     std::uint32_t constants = 0u;
     for (std::size_t i = 0; i < layout.size(); ++i) {
         const ProgramBinding& b = layout[i];
@@ -2535,7 +2540,7 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
         case ProgramBind::RwBuffer:
             list->SetComputeRootUnorderedAccessView(program.place[i], r.kind == ProgramRef::Kind::Buffer
                                                                           ? s.buffers[r.handle].buffer->GetGPUVirtualAddress()
-                                                                          : s.program_empty_write->GetGPUVirtualAddress());
+                                                                          : empty_write->GetGPUVirtualAddress());
             break;
         case ProgramBind::Texture:
         case ProgramBind::RwTexture:
