@@ -40,6 +40,11 @@ static std::vector<Lamp> g_lamps;
 constexpr float kPlateHigh = 1.0f, kPlateEnd = 0.0f;  // the plate: z 1, from x -20 to 0
 constexpr uint kPoints = 256u;
 
+// What the pixels are made of: what the body shows of the light on it, what the face mirrors, how rough it is. The eye stands to the left, over the floor.
+struct Stuff {
+    float body = 1.0f, mirror = 0.0f, rough = 1.0f;
+};
+static Stuff g_stuff;
 float lamp_shows(uint index, float3 at, float3 n, float3& light, float4& place, uint& slot) {
     const Lamp& l = g_lamps[index];
     const float3 to = l.at - at;
@@ -48,7 +53,12 @@ float lamp_shows(uint index, float3 at, float3 n, float3& light, float4& place, 
     light = {lays, lays, lays};
     place = {l.at.x, l.at.y, l.at.z, l.radius};
     slot = index;
-    return lays;
+    if (!(g_stuff.mirror > 0.0f)) {
+        return lays * g_stuff.body;
+    }
+    const float3 eye = {-3.0f, 0.0f, 1.5f}, v = normalize(eye - at), h = normalize(to / std::sqrt(far2) + v);
+    const float alpha = std::min(g_stuff.rough * g_stuff.rough + 0.5f * l.radius / std::sqrt(far2), 1.0f), a2 = alpha * alpha, nh = saturate(dot(n, h)), d = nh * nh * (a2 - 1.0f) + 1.0f;
+    return lays * (g_stuff.body + g_stuff.mirror * 0.25f * a2 / (d * d));
 }
 static bool lamp_clear(float3 from, float4 place, uint point_) {
     const float x = place.x + (2.0f * (static_cast<float>(point_) + 0.5f) / static_cast<float>(kPoints) - 1.0f) * place.w;
@@ -1490,6 +1500,96 @@ static void a_thin_thing_keeps_its_lamp() {
     std::printf("a thin thing's lamp: drawn in %.1f %% of the frames, %.1f %% off in one: %s\n", least * 100.0, stray * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// What a pixel takes over from a neighbour of the frame before (rt_lights_reuse.hlsli lamp_same_stuff): floors that meet without a step, twelve lamps, each
+// pixel beside one of another stuff that kept its lamp by what IT shows. Handed over, a polished metal flashes by many times its light with the lamp of the
+// matt paint beside it. As far apart as the test lets by, a reservoir stays near the pixel's light. The fault: all of them handed over, as they were.
+static void a_neighbour_is_of_the_same_stuff() {
+    constexpr uint kFrames = 60000u;
+    uint seed = 311u;
+    g_lamps.clear();
+    for (uint k = 0u; k < 12u; ++k) {
+        const float x = rt_random(seed) * 6.0f - 3.0f, z = 1.0f + rt_random(seed) * 3.0f;
+        g_lamps.push_back({{x, 0.0f, z}, 0.06f, std::exp(rt_random(seed) * 2.5f)});
+    }
+    // Its metal and roughness, and the stuff they make: a metal shows light on its mirror, paint on its body.
+    struct Made {
+        float rough, metal;
+    };
+    const auto of = [](Made m) { return Stuff{0.02f + 0.5f * (1.0f - m.metal), 0.04f + 0.8f * m.metal, m.rough}; };
+    const Made pairs[][2] = {{{0.2f, 1.0f}, {0.6f, 0.0f}}, {{0.6f, 0.0f}, {0.2f, 1.0f}}, {{0.2f, 1.0f}, {0.2f, 0.0f}}, {{0.4f, 1.0f}, {0.8f, 1.0f}}, {{0.1f, 1.0f}, {0.3f, 1.0f}},
+                             {{0.2f, 1.0f}, {0.24f, 1.0f}}, {{0.4f, 1.0f}, {0.48f, 1.0f}}, {{0.3f, 1.0f}, {0.3f, 0.94f}}, {{0.5f, 0.0f}, {0.6f, 0.05f}}, {{0.7f, 0.5f}, {0.65f, 0.5f}}};
+    double flash = 0.0, grain = 0.0, mean = 0.0;
+    uint handed = 0u;
+    for (const auto& [mine, theirs] : pairs) {
+        double square = 0.0, whole = 0.0;
+        const bool takes = g_blind || lamp_same_stuff(lamp_stuff(mine.rough, mine.metal), lamp_stuff(theirs.rough, theirs.metal));
+        handed += takes ? 1u : 0u;
+        for (uint f = 0u; f < kFrames; ++f) {
+            const float3 at = {rt_random(seed) * 4.0f - 2.0f, 0.0f, 0.0f}, there = {at.x + rt_random(seed) * 0.4f - 0.2f, 0.0f, 0.0f};
+            LampSample two[2];
+            float all[2] = {0.0f, 0.0f};
+            for (uint who = 0u; who < 2u; ++who) {
+                g_stuff = of(who == 0u ? mine : theirs);
+                two[who] = {0xFFFFFFFFu, 0u, 0.0f, who == 0u ? 8.0f : 20.0f, 0.0f, {}, {}, 0u};
+                float u = rt_random(seed);
+                for (uint k = 0u; k < 12u; ++k) {
+                    float3 light;
+                    float4 place;
+                    uint slot;
+                    const float shows = lamp_shows(k, who == 0u ? at : there, kUp, light, place, slot);
+                    if (shows > 0.0f && lamp_drawn(shows, all[who], u)) {
+                        two[who] = {k, 0u, 0.0f, two[who].count, shows, light, place, slot};
+                    }
+                }
+                two[who].weight = all[who] / two[who].shows;
+            }
+            g_stuff = of(mine);
+            g_pixel = {1.0e9f, 0.0f, 0.0f};  // (nothing is hidden here)
+            const bool blind = g_blind;
+            g_blind = true;
+            LampOther others[kLampOthers] = {};
+            others[0] = {two[1].index, 0u, two[1].weight, two[1].count, there, kUp, there, false};
+            const LampSample r = lamp_share(two[0], true, others, takes ? 1u : 0u, at, kUp, at, kMostLightM, seed);
+            g_blind = blind;
+            const double shown = static_cast<double>(r.weight * r.shows / all[0]);
+            whole += shown / kFrames;
+            square += (shown - 1.0) * (shown - 1.0) / kFrames;
+            flash = std::max(flash, shown);
+        }
+        grain = std::max(grain, std::sqrt(square));
+        mean = std::max(mean, std::abs(whole - 1.0));
+    }
+    g_stuff = Stuff{};
+    const bool good = g_blind ? flash > 10.0 && grain > 1.0 : handed == 5u && flash < 5.0 && grain < 0.3 && mean < 0.01;
+    g_ok = g_ok && good;
+    std::printf("a neighbour's lamp: %u of 10 stuffs handed over, %.0f %% off in a frame, %.1f times the light at the most, %.2f %% off on average: %s\n", handed, grain * 100.0, flash, mean * 100.0,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+// A reservoir's count and stuff come back from a half float as they went in, every one of them, and none reads as no reservoir. The fault: a half's number is
+// read as if it had a float's room.
+static void a_reservoir_comes_back_whole() {
+    uint lost = 0u;
+    for (uint count = 0u; count <= kLampCountMost; ++count) {
+        for (uint stuff = 0u; stuff < 256u; ++stuff) {
+            const uint bits = lamp_packed(static_cast<float>(count), stuff) + (g_blind ? 1024u * 2u : 0u);
+            const uint exponent = bits >> 10u & 31u;
+            float back;
+            uint made;
+            lamp_unpacked(bits, back, made);
+            // (A normal number of a half float: its exponent neither 0 nor 31, its sign plain.)
+            lost += bits >> 15u != 0u || exponent == 0u || exponent == 31u || back != static_cast<float>(count) || made != stuff ? 1u : 0u;
+        }
+    }
+    float none;
+    uint of_none;
+    lamp_unpacked(0u, none, of_none);
+    const bool fine = lamp_stuff(0.0f, 0.0f) == 0u && lamp_stuff(1.0f, 1.0f) == 255u && lamp_same_stuff(lamp_stuff(0.30f, 1.0f), lamp_stuff(0.33f, 1.0f)) &&
+                      !lamp_same_stuff(lamp_stuff(0.30f, 1.0f), lamp_stuff(0.45f, 1.0f)) && !lamp_same_stuff(lamp_stuff(0.30f, 1.0f), lamp_stuff(0.30f, 0.7f));
+    const bool good = g_blind ? lost > 1000u : lost == 0u && none == 0.0f && fine;
+    g_ok = g_ok && good;
+    std::printf("a reservoir kept in half floats: %u of %u do not come back: %s\n", lost, (kLampCountMost + 1u) * 256u, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // The walk that draws (rt_lights_reuse.hlsli lamp_drawn): out of one lamp or the 512 of a full list, alike or a thousand times apart, the strongest first,
 // last or anywhere, each is drawn as often as its share of what they show, and their sum is theirs. The fault: the walk's number is not made even again
 // after an answer.
@@ -2185,6 +2285,8 @@ int main() {
         a_thin_thing_keeps_its_lamp();
         a_lamp_that_brings_nothing_is_not_drawn();
         a_walk_draws_each_by_its_share();
+        a_neighbour_is_of_the_same_stuff();
+        a_reservoir_comes_back_whole();
         a_seldom_lamp_is_not_lost();
         a_memory_lasts_as_long_at_any_rate();
         a_quiet_light_is_shown_as_it_comes();

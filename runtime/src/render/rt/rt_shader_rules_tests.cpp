@@ -2641,7 +2641,7 @@ bool two_steps_soften_as_the_square() {
 bool the_hot_passes_ask_for_less() {
     const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
-    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "j < 2u; ++j") &&
+    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "j < kLampOthers; ++j") && constant(shader("rt_lights_reuse.hlsli"), "kLampOthers") == 2.0 &&
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
@@ -2687,14 +2687,30 @@ bool the_hot_passes_ask_for_less() {
                  "the bounce's one neighbour and the faint glints stay");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
     // Planted: from the pixel's own; from any surface.
-    const auto shuffles = [](const std::string& text, const std::string& own) {
-        return holds(text, ("if (" + own + " && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled").c_str()) && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
+    const auto shuffles = [](const std::string& text) {
+        return holds(text, "if (own && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
                holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
     };
-    for (const auto& [text, own] : {std::pair<std::string, std::string>{lights, "j == 0u"}, std::pair<std::string, std::string>{indirect, "own"}}) {
-        ok &= expect(shuffles(text, own) && !shuffles(changed(text, own + " && (g_more.z & 2048u) != 0u", "false"), own) && !shuffles(changed(text, "rt_same_piece(dot(", "(0.0f < dot("), own),
-                     "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
-    }
+    const auto lamps_shuffle = [](const std::string& text) {
+        return holds(text, "if (j == 0u && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled") && holds(text, "ours = lamp_was_here(then, beside, there, theirs);");
+    };
+    ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "own && (g_more.z & 2048u) != 0u", "false")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
+                     lamps_shuffle(lights) && !lamps_shuffle(changed(lights, "j == 0u && (g_more.z & 2048u) != 0u", "false")) && !lamps_shuffle(changed(lights, "ours = lamp_was_here(then, beside, there, theirs);", "ours = true;")),
+                 "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
+    // A lamp's reservoir is taken over from the pixel's own surface alone, by one test and in one place: its item, its plane, its facing, its stuff; by the
+    // own point, the one beside it and the pixel the checkerboard leaves out. Planted: each of the four not asked; the pixel left out asks nothing.
+    const auto one_surface = [](const std::string& text) {
+        const std::string test = body(text, "bool lamp_was_here(LampThen then, int2 from, out float4 there, out float4 kept) {");
+        const std::size_t first = text.find("g_reservoirs_before.Load("), left_out = text.find("if (!second && lamps_left_out(");
+        return holds(test, "there.g != then.guide.g || there.b != then.guide.b || dot(then.n, rt_unpack_normal(there.a)) < 0.85f ||") && holds(test, "there.r - then.at)) > 0.02f * then.away + 2.0f") &&
+               holds(test, "lamp_same_stuff(then.stuff, bits & 255u)") && first != std::string::npos && text.find("g_reservoirs_before.Load(", first + 1u) == std::string::npos &&
+               left_out != std::string::npos && text.find("if (lamp_was_here(then, int2(floor(then.was)), there, theirs)) {", left_out) != std::string::npos &&
+               holds(text, "if (!ours && !lamp_was_here(then, from, there, theirs)) {") && holds(text, "lamp_packed(kept.count, then.stuff)");
+    };
+    ok &= expect(one_surface(lights) && !one_surface(changed(lights, "there.g != then.guide.g || ", "")) && !one_surface(changed(lights, "dot(then.n, rt_unpack_normal(there.a)) < 0.85f ||", "")) &&
+                     !one_surface(changed(lights, "> 0.02f * then.away + 2.0f", "> 1.0e9f")) && !one_surface(changed(lights, "&& lamp_same_stuff(then.stuff, bits & 255u)", "")) &&
+                     !one_surface(changed(lights, "if (lamp_was_here(then, int2(floor(then.was)), there, theirs)) {", "{")),
+                 "rt_lights.hlsl: a reservoir is taken over from the pixel's own surface alone");
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&

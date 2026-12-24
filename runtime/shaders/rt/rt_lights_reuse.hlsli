@@ -16,7 +16,7 @@
 
 #include "rt_sampling.hlsli"
 
-static const uint kLampOthers = 3u;
+static const uint kLampOthers = 2u;
 // The candidates a reservoir carries at most, at 60 pictures a second (rt_lasts: the same time at any rate): with more, a light drawn by a bad
 // chance stayed for as long.
 static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a memory that needs no neighbour's (High)
@@ -45,6 +45,25 @@ float lamp_first(float drawn, uint number) {
 // by as much as arrives. Where a lamp is hidden the kept one is shown, or the shadow would take the hidden one's colour.
 float lamp_all_shown(float arrives) {
     return 1.0f - smoothstep(0.06f, 0.16f, abs(arrives - 1.0f));
+}
+
+// What a reservoir is kept with beside its light: how many candidates stand behind it, and what the surface that kept it is made of, its roughness by
+// steps of a tenth of itself and its metal by sevenths. What a polished metal and the matt paint beside it would show of one lamp is tens of times apart:
+// handed over between them it was a flash of up to hundreds of times the pixel's light. Alike as RTXDI asks of a neighbour's material
+// (RAB_AreMaterialsSimilar), but nearer: a metal's roughness within half of the other's leaves twice the grain. 15 bits: a half float's normal numbers.
+uint lamp_stuff(float roughness, float metal) {
+    return uint((1.0f + log2(clamp(roughness, 0.05f, 1.0f)) / log2(20.0f)) * 31.0f + 0.5f) | uint(saturate(metal) * 7.0f + 0.5f) << 5u;
+}
+bool lamp_same_stuff(uint a, uint b) {
+    return max(a & 31u, b & 31u) - min(a & 31u, b & 31u) <= 2u && a >> 5u == b >> 5u;
+}
+static const uint kLampCountMost = 119u;
+uint lamp_packed(float count, uint stuff) {  // the half float's bits; 0: no reservoir
+    return 1024u + min(uint(max(count, 0.0f) + 0.5f), kLampCountMost) * 256u + stuff;
+}
+void lamp_unpacked(uint bits, RT_OUT(float) count, RT_OUT(uint) stuff) {
+    count = bits < 1024u ? 0.0f : float((bits - 1024u) >> 8u);
+    stuff = bits & 255u;
 }
 
 struct LampSample {
