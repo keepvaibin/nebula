@@ -1469,7 +1469,7 @@ bool a_history_is_as_long_at_any_rate() {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
     }
-    ok &= expect(holds(shader("rt_volume.hlsl"), "1.0f / rt_history_scale()") && holds(shader("rt_sharc.hlsl"), "float(g_sharc.w) * rate"), "the air's and the radiance cache's too");
+    ok &= expect(holds(shader("rt_volume.hlsl"), "float(turns) / rt_history_scale()") && holds(shader("rt_sharc.hlsl"), "float(g_sharc.w) * rate"), "the air's and the radiance cache's too");
     const std::string history = shader("rt_history.hlsli");
     return ok & expect(constant(history, "kRtSlowFrames") == 30.0 && constant(history, "kRtFastFrames") == 5.0 && constant(history, "kRtSunFrames") == 20.0 &&
                            constant(shader("rt_lights_reuse.hlsli"), "kMostLightM") == 20.0,
@@ -2761,6 +2761,17 @@ bool the_hot_passes_ask_for_less() {
                      !ladder(shade, changed(transmit, "!held && rt_sun_traced()", "rt_sun_traced()"), clear) &&
                      !ladder(shade, transmit, changed(clear, "rt_clear_lamp_rays(glass) ? kRtShadeLightRay : 0u", "kRtShadeLightRay")),
                  "the lamps' rays of the clear layer are its preset's");
+    // The air below High: every second froxel casts its rays a frame, the other keeps what the frame before held there, and only where it held something; the history then
+    // takes two frames' share at once. The reference casts all. Planted: the half left out with nothing before it; the share of one frame.
+    const auto in_turn = [](const std::string& text) {
+        return holds(text, "return g_pass.y != 1u ? 2u : 1u;") && holds(text, "#if defined(RT_VOLUME_REFERENCE)\n    return 1u;") &&
+               holds(text, "const bool known = volume_before(froxel, kept, kept_lamps);") &&
+               holds(text, "if (known && (froxel.x + froxel.y + froxel.z + g_more.y) % turns != 0u) {\n        g_volume[froxel] = kept;\n        g_lights[froxel] = kept_lamps;\n        return;") &&
+               holds(text, "0.92f), float(turns) / rt_history_scale())");
+    };
+    const std::string air = shader("rt_volume.hlsl");
+    ok &= expect(in_turn(air) && !in_turn(changed(air, "known && (froxel.x", "(froxel.x")) && !in_turn(changed(air, "float(turns) / rt_history", "1.0f / rt_history")),
+                 "rt_volume.hlsl: half of the air's rays below High, and no froxel without light");
     // One neighbour, but in the turn all pixels look at their own kept samples again (rt_reuse_tests.cpp a_light_that_changes); between, the pixel's own is asked
     // for its sight by gi_sure. Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change.
     const auto asks = [](const std::string& text) {
