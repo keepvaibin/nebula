@@ -252,11 +252,14 @@ int main() {
     std::vector<LivePad> pads = {pad(scheme, 0u, 0.0f), pad(scheme, 1u, 0.5f)};
     (void)pointer_after(pads, 1u, config);  // player 2 begins (the clock's first step)
     float x = 0.0f;
+    // Counted as the pointer's own clock counts: from sample to sample, a stall (a busy build machine's) as 0.1 s at most.
     double seconds = 0.0;
+    auto last = std::chrono::steady_clock::now();
     for (int i = 0; i < 10; ++i) {
-        const auto begin = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+        const auto now = std::chrono::steady_clock::now();
+        seconds += std::min(std::chrono::duration<double>(now - last).count(), 0.1);
+        last = now;
         x = pointer_after(pads, 1u, config);
     }
     const in::LogicalInput logic = in::evaluate_pad_bindings(config.table(scheme), pads[1].sample,
