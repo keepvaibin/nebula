@@ -4558,13 +4558,16 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     all.lamps = all.indirect = all.reflect = all.clear = all.volume = true;
     const RtPlan plan = rt_plan(all);
     const RtSchedule schedule = rt_schedule(plan);
-    int sun_level = -1, lines_level = -1;
+    int sun_level = -1, lines_level = -1, lines_at = -1, reflect_at = -1;
     for (std::uint32_t n = 0; n < schedule.count; ++n) {
         const std::string_view name = kRtNodes[schedule.nodes[n]].name;
         sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
         lines_level = name == "lines" ? static_cast<int>(schedule.level[n]) : lines_level;
+        lines_at = name == "lines" ? static_cast<int>(n) : lines_at;
+        reflect_at = name == "reflect" ? static_cast<int>(n) : reflect_at;
     }
     ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
+    ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections, which cast rays, come before the lines, which cast none");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
     std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
 
