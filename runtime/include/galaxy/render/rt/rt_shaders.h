@@ -43,7 +43,7 @@ enum class RtShader : unsigned {
     Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
-    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseGradient, DenoiseConfidence, DenoiseTemporal, DenoiseBlur, DenoisePostblur, DenoiseBlurLast, Lines, LineLight,
+    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseBlur, DenoisePostblur, DenoiseBlurLast, Lines, LineLight,
     LightSeen, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
 };
 
@@ -53,7 +53,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
-    "apply_lens", "sun_soft", "denoise_preblur", "denoise_gradient", "denoise_confidence", "denoise_temporal", "denoise_blur", "denoise_postblur", "denoise_blur_last",
+    "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_blur", "denoise_postblur", "denoise_blur_last",
     "lines", "line_light", "light_seen", "reflect_trace", "hit_order",
     "indirect_trace", "indirect_sky"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),

@@ -150,22 +150,6 @@ float rt_frames_asked(float3 grain, float spread, float light, float rate) {
     return max(strays * strays, kRtAskedLeast) * rate;
 }
 
-// ---- How sure the memories are of the light there is now: the history confidence of A-SVGF (Schied, Peters, Dachsbacher 2018) and of NRD. One sample in each 3 x 3
-// pixels is traced again as the frame before traced it (rt_denoise_gradient.hlsl); `change` is what it brings now less what it brought then and `light` the larger
-// of the two, each a mean over the samples about, the changes with their signs. Counted by the time a change takes: the same fade is a quarter of it a frame at 240
-// pictures a second. Under kRtGradientLeast nothing changes as far as a memory can tell; from kRtGradientWhole on (the light is gone in 50 frames, half of them
-// the lag of a memory of thirty) the memory holds kRtMovingFrames, and kRtSlowFrames where nothing changes, in between as far as it is sure.
-static const float kRtGradientLeast = 0.002f, kRtGradientWhole = 0.02f, kRtGradientDark = 1e-4f;
-static const float kRtMovingFrames = 5.0f, kRtSureFrames = 5.0f;
-static const float kRtProbeFrames = 8.0f;  // how long a sample is kept, on average
-static const float kRtShortSure = 0.5f;    // for every pixel where nothing is traced again (the short denoiser): 17 frames, a quarter of a second
-float rt_sure(float change, float light, float rate) {
-    return 1.0f - saturate((abs(change) / (max(light, 0.0f) + kRtGradientDark) * rate - kRtGradientLeast) / (kRtGradientWhole - kRtGradientLeast));
-}
-float rt_frames_sure(float most, float sure, float rate) {
-    return lerp(min(most, rt_lasts(kRtMovingFrames, rate)), most, saturate(sure));
-}
-
 // `now` the pixel's light this frame; `about` the mean light of the 3 x 3 of its surface; `mean` theirs, perceived, and `spread` their grain, the slope
 // through them taken out (rt_grain); `most` the frames the slow average may hold here, at this `rate`. `changed`: how sure the light is another, 0 to 1.
 RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3 spread, float most, float rate, RT_OUT(float) changed) {
@@ -326,6 +310,42 @@ float rt_lobes_alike(float rough, float other) {
 float rt_light_weight(float apart, float left, float light) {
     const float t = apart / (3.0f * left + 0.02f * light + 1e-4f);
     return exp(-t * t);
+}
+
+// ---- Whether the light has changed, told without a ray (rt_denoise_temporal.hlsl): how sure the memory is, 0 to 1, by what its two averages say.
+// Over the pixels of the 3 x 3 on the pixel's own surface (its item, its facing, its plane) the mean of the fast averages stands against the mean of the slow
+// ones. The same pixels are in both, so an edge, a corner or the picture's border parts them by nothing; under kRtChangeVotes of them nothing has changed.
+// What noise parts them by is known: `strays`, how far such a mean strays from frame to frame, by what is left of it after the frames behind each
+// (rt_noise_left). Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not. rt_followed answers a step past the noise in the
+// frame it comes, and holds the slow average within its own room of the fast one: this tells the smaller change of a quiet light, which stays inside that
+// room for as long as the memory is. Sure, the memory holds all of its frames, else no more than kRtMovingFrames.
+static const float kRtMovingFrames = 5.0f, kRtChangeVotes = 5.0f;
+static const float kRtChangeLeast = 1.7f, kRtChangeWhole = 2.7f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f;
+float rt_sure(float3 fast, float3 slow, float votes, float strays, float frames, float held, float rate) {
+    const float3 lately = rt_perceive(fast), long_ = rt_perceive(slow);
+    const float quick = rt_noise_left(strays, min(frames, rt_lasts(kRtFastFrames, rate)), held, rate), settled = rt_noise_left(strays, frames, held, rate);
+    const float room = sqrt(quick * quick + settled * settled) + kRtChangeLight * max(lately.x, long_.x) + kRtChangeDark;
+    return votes < kRtChangeVotes ? 1.0f : 1.0f - saturate((rt_apart(lately, long_) / room - kRtChangeLeast) / (kRtChangeWhole - kRtChangeLeast));
+}
+float rt_frames_sure(float most, float sure, float rate) {
+    return lerp(min(most, rt_lasts(kRtMovingFrames, rate)), most, saturate(sure));
+}
+// ---- A thing that changes by itself (rt_frame.hlsli kItemChanges: a lamp that pulses, a picture that runs over its surface): its light is another in every
+// frame, and no test of the averages tells that from noise in time. What it shows, and what a mirror shows of it, is remembered for this many frames.
+static const float kRtChangingFrames = 7.0f;
+// By how many of the rays about the pixel met such a thing (`share`): whole from a quarter of them on.
+float rt_frames_changing(float most, float share, float rate) {
+    return lerp(most, min(most, rt_lasts(kRtChangingFrames, rate)), saturate(4.0f * share));
+}
+// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 where it changes by itself, 3 both.
+float rt_met_told(bool moves, bool changes) {
+    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f);
+}
+bool rt_met_moves(float told) {
+    return (uint(told + 0.5f) & 1u) != 0u;
+}
+bool rt_met_changes(float told) {
+    return told > 1.5f;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.

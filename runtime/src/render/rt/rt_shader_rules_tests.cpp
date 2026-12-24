@@ -1432,15 +1432,17 @@ bool a_passes_groups_are_its_grids() {
     return expect(ok && taps_right(2) && !taps_right(1), "a filter over time reads each tap from its own pixel's element");
 }
 
-// The built-in denoiser is six passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
+// The built-in denoiser is four passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
 // and no node names them, and nothing is written for a second count of the lamps' light. Each of its texts leaves by one exit and has no
-// switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. Planted: a return, a switch.
-bool the_denoiser_is_one_of_six() {
+// switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. And none of them casts a ray or reads the scene:
+// whether a light has changed its averages say (rt_history.hlsli rt_sure). Planted: a return, a switch, a ray.
+bool the_denoiser_is_one_of_four() {
     bool ok = true;
     const std::string table = shader("shaders.tsv");
     std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
     const std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space"}) {
+    for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space", "denoise_gradient",
+                             "denoise_confidence"}) {
         ok &= expect(shader((std::string("rt_") + name + ".hlsl").c_str()).empty() && !holds(table, ("\n" + std::string(name) + "\t").c_str()), name);
     }
     ok &= expect(!walk.empty() && !holds(walk, "LampsSeen") && !holds(shader("rt_apply.hlsl"), "g_lamps_seen"), "the lamps' light is written for the next frame once, in the denoised picture");
@@ -1449,9 +1451,13 @@ bool the_denoiser_is_one_of_six() {
         bool early = main_.empty() || holds(text, "return;") || holds(text, "switch (") || holds(text, "switch(");
         return !early;
     };
-    for (const char* name : {"preblur", "gradient", "confidence", "temporal", "blur", "postblur"}) {
+    const auto casts = [](const std::string& text) {
+        return holds(text, "rt_shade.hlsli") || holds(text, "rt_query") || holds(text, "g_scene") || holds(text, "rt_closest(") || holds(text, "RayQuery");
+    };
+    for (const char* name : {"preblur", "temporal", "blur", "postblur"}) {
         const std::string file = std::string("rt_denoise_") + name + ".hlsl", text = shader(file.c_str());
         ok &= expect(one_exit(text) && !one_exit(text + "\nvoid f() { return; }") && !one_exit(text + "\nvoid f() { switch (1u) {} }"), (file + ": one exit, no switch").c_str());
+        ok &= expect(!casts(text) && casts(text + "\n#include \"rt_shade.hlsli\"\n"), (file + ": casts no ray").c_str());
         ok &= expect(holds(table, ("\ndenoise_" + std::string(name) + "\t" + file + "\tmain\ttable\n").c_str()), (file + ": in the shader table").c_str());
     }
     return ok;
@@ -1463,7 +1469,7 @@ bool the_denoiser_is_one_of_six() {
 // Planted: a bare count.
 bool a_history_is_as_long_at_any_rate() {
     const char* const lengths[] = {"kRtSlowFrames", "kRtFastFrames", "kRtSpreadFrames", "kRtSunFrames", "kRtMovedFrames", "kMostLightM", "kLampsSure", "kSteadyFrames", "kMostUltraM",
-                                   "kRtMovingFrames", "kRtSureFrames", "kRtProbeFrames"};
+                                   "kRtMovingFrames", "kRtChangingFrames"};
     const auto in_time = [&](const std::string& text) {
         std::string code;  // without its comments
         for (std::size_t at = 0; at < text.size();) {
@@ -1484,7 +1490,7 @@ bool a_history_is_as_long_at_any_rate() {
         return !text.empty();
     };
     bool ok = true;
-    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_gradient.hlsl", "rt_denoise_confidence.hlsl", "rt_denoise_temporal.hlsl",
+    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl",
                              "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl", "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect_ray.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
@@ -3081,15 +3087,15 @@ bool the_hot_passes_ask_for_less() {
         ok &= expect(laid(text) && !laid(changed(text, "across_s = rt_across_bend(", "across_s = (")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
                      (std::string(file) + ": its disc lies along a bend").c_str());
     }
-    // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, 1 where it moves), whose
+    // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, rt_met_moves), whose
     // image a denoiser follows by the ray's length. Planted: found for every hit; a reader that asks no z.
-    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {\n                g_hit_info[px] = "); };
+    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {\n                told = "); };
     ok &= expect(told(mirror) && !told(changed(mirror, "look_.met && (look_.h.item_flags & kItemDynamic) != 0u", "look_.met")), "rt_reflect.hlsl: a hit's place then, of what moves by itself");
     const std::string guides = shader("rt_rr_guides.hlsl");
     const auto by_moves = [](const std::string& text) {
-        return holds(text, "lobe.moves = own > 0.0f && met.z > 0.5f ? 1.0f : 0.0f;") && holds(text, "if (same && there.z > 0.5f) {\n                motion += there.xy;");
+        return holds(text, "lobe.moves = own > 0.0f && rt_met_moves(met.z) ? 1.0f : 0.0f;") && holds(text, "if (same && rt_met_moves(there.z)) {\n                motion += there.xy;");
     };
-    ok &= expect(by_moves(guides) && !by_moves(changed(guides, "if (same && there.z > 0.5f) {", "if (same) {")), "rt_rr_guides.hlsl: a still thing's image goes by the ray's length");
+    ok &= expect(by_moves(guides) && !by_moves(changed(guides, "if (same && rt_met_moves(there.z)) {", "if (same) {")), "rt_rr_guides.hlsl: a still thing's image goes by the ray's length");
     ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
     // What a mirror's hit takes from the frame before is the shown light held to the denoiser's short memory.
     // Planted: the shown light as it is, half a second old; the short memory's grain in a mirror.
@@ -3135,12 +3141,21 @@ bool the_hot_passes_ask_for_less() {
                      holds(body(shader("rt_clear_time.hlsl"), "float4 filled("), "return weight > 0.0f ? sum / weight") &&
                      holds(common, "light = there;\n                from = at;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
                  "a pixel without a ray takes one about it whole, each its own");
-    // The samples that tell how the light changes are looked for on their surface, not where their ray leaves it: a face whose normals bend sends it from above its
-    // triangle (rt_surface: at + normal * lift), and there the picture shows no such surface. Planted: looked for where the ray leaves.
-    const std::string probes = shader("rt_denoise_gradient.hlsl");
-    const auto found = [](const std::string& text) { return holds(text, "p.at = s.origin;") && holds(text, "rt_screen_pixel(g_guide, p.at - s.normal * s.lift, s.slot, p.normal, shown)"); };
-    ok &= expect(holds(shader("rt_common.hlsli"), "const float3 smooth_at = s.at + s.normal * s.lift;") && found(probes) && !found(changed(probes, "p.at - s.normal * s.lift, s.slot", "p.at, s.slot")),
-                 "rt_denoise_gradient.hlsl: a sample is looked for on its surface");
+    // Whether a light has changed is asked of the two averages over the same pixels, those of the pixel's own surface on its own plane (rt_denoise_temporal.hlsl): an edge or a corner
+    // parts them by nothing. And what changes by itself is told by the ray that met it, once, where the pixel's ray ends, and holds the memory short.
+    // Planted: a neighbour off the plane counted; what the ray met not told.
+    const std::string time = shader("rt_denoise_temporal.hlsl"), first_pass = shader("rt_denoise_preblur.hlsl");
+    const auto own_alone = [](const std::string& text) {
+        return holds(text, "if (at == middle || tile_on_plane(at, pixel, int2(x, y), place, normal)) {\n                        averages_add(both_d, fast.x, s_slow[at].x);") &&
+               holds(text, "if (fast != kNoLight && slow != kNoLight) {") && holds(text, "most = rt_frames_sure(most, rt_sure(both.fast / votes, both.slow / votes, both.count, ");
+    };
+    ok &= expect(own_alone(time) && !own_alone(changed(time, "if (at == middle || tile_on_plane(at, pixel, int2(x, y), place, normal)) {", "{")), "rt_denoise_temporal.hlsl: a change is told over the pixel's own surface alone");
+    const auto tells = [](const std::string& text) {
+        return holds(text, "#define RT_LOOK_CHANGES 1") && holds(text, "bool changes = look_.changes;") && holds(text, "told.z = rt_met_told(told.z > 0.5f, changes);\n    g_hit_info[px] = rt_finite(told);");
+    };
+    ok &= expect(tells(mirror) && !tells(changed(mirror, "told.z = rt_met_told(told.z > 0.5f, changes);", "")) && holds(shade, "l.changes = l.changes || rt_item_changes(read_item);") &&
+                     holds(first_pass, "rt_frames_changing(") && holds(first_pass, "rt_met_changes(") && holds(time, "rt_frames_changing(most, move.w < 0.0f ? 1.0f : 0.0f, rate)"),
+                 "what changes by itself is told, and held for a few frames");
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
     ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);") &&
                      holds(shader("rt_rr_guides.hlsl"), "denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)") &&
@@ -3387,7 +3402,7 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
     ok &= the_reference_has_the_suns_sheets();
-    ok &= the_denoiser_is_one_of_six();
+    ok &= the_denoiser_is_one_of_four();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= a_highlight_is_no_speck();

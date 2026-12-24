@@ -195,6 +195,8 @@ static const uint kItemSetCharacter = 1u << 28u, kItemSetPlanet = 1u << 29u;
 // such draw of their body; a ray that meets them names that item and a triangle of a ring, not of the item's mesh.
 // A glass item marked so is an effect's bubbles: no raster draws them, the eye's ray finds their own triangles.
 static const uint kItemRinged = 1u << 25u;
+// An item's word 25, its byte in the row (rt_item_changes.h): bit 0 where it changes by itself, a lamp that pulses, a picture that runs over it, water.
+static const uint kItemChangesAt = 100u, kItemChanges = 1u;
 // The clear layer's visibility word (rt_primary_vis.hlsl) for a pixel the eye's ray meets a body's rings on: its y bit
 // 31, its other bits the ray's distance (rt_eye_ray's units, a float's bits: never negative, never all ones) in place
 // of a triangle, which the rings' are not of the item's mesh (rt_surface.hlsl surface_ring_pixel).

@@ -10,6 +10,7 @@
 //   Where the specular's image stood a frame ago: a traced hit on a moving body by that body's own move (ReflectHitInfo), else by its
 //   distance, held over time so one ray that meets a near rim does not send its pixel elsewhere; toward the surface's own move as the lobe
 //   widens (rr_mirror_share). One place, smooth in all it is made of.
+//   And how many frames the specular may be held: fewer where the image slides, and kRtChangingFrames where what it shows changes by itself.
 // Pass constants: g_pass.w bit 0 the lamps ran (t9, their highlights t12), bit 1 the bounce light (t10), bit 2 the reflections (t11,
 // t16), bit 3 the frame before's specular is this image's own (t19).
 #include "rt_denoise_common.hlsli"
@@ -31,7 +32,7 @@ Texture2D<float4> g_specular_before : register(t19);  // a: how far off the spec
 Texture2D<float4> g_normals_before : register(t20);
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals : register(u0);     // x D + I, y (R + S) denoise_dims (rt_denoise_packed.hlsli)
 RT_FORMAT(rg16f) RWTexture2D<float2> g_hits : register(u1);        // how far off what brings the diffuse stands, and the specular's image; 0: no sample
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold (under 0: the pixel's own thing changes by itself)
 
 static const uint kTaps = 7u;  // the pixel and six about it
 static const float kStandIn = 1e-4f;  // the weight of a tap that faces another way: next to nothing beside one that does not
@@ -58,7 +59,7 @@ void gather_pixel(uint2 id, int2 size) {
     const float reach = rt_first_reach(rough, guide.r, max(own_r.a, 0.0f), abs(g_ray.x));
     Sum d = (Sum)0, i = (Sum)0, r = (Sum)0, s = (Sum)0;
     float2 bodies = float2(0.0f, 0.0f);
-    float met = 0.0f, asked = 0.0f;
+    float met = 0.0f, changing = 0.0f, asked = 0.0f;
     bool alone = true;  // no tap faces as the pixel does
     // One disc for both signals: the specular takes the taps its lobe reaches. (k 0: the pixel's own, the diffuse's taken below.)
     const bool fill = fill_diffuse || fill_specular;
@@ -100,11 +101,12 @@ void gather_pixel(uint2 id, int2 size) {
             const float4 mirror = k == 0u || !mirrors ? own_r : g_mirror.Load(there);
             if (traced && mirror.a > 0.0f) {
                 sum_add(r, mirror.rgb, mirror.a, lobe);
-                // How many of the rays about the pixel met a body that moves by itself, and how those bodies move.
+                // How many of the rays about the pixel met a body that moves by itself, and how those bodies move; and how many a thing that changes by itself.
                 const float4 info = g_hit_info.Load(there);
-                const float body = info.z > 0.5f && info.w > 0.0f ? lobe : 0.0f;
+                const float body = rt_met_moves(info.z) && info.w > 0.0f ? lobe : 0.0f;
                 bodies += info.xy * body;
                 met += body;
+                changing += rt_met_changes(info.z) ? lobe : 0.0f;
                 asked += lobe;
             } else if (!traced && mirror.a == 0.0f && around.a >= 0.0f) {
                 sum_add(r, around.rgb, around.a, lobe);
@@ -117,6 +119,7 @@ void gather_pixel(uint2 id, int2 size) {
             sum_add(s, shine.rgb, shine.a > 0.0f ? shine.a : kFar, shine.a >= 0.0f ? shown : 0.0f);
         }
     }
+    const float changed = changing / max(asked, 1e-6f);
     // The few rays about the pixel not of one mind: those of its surface in a wider square vote too, so that neighbours follow the same picture. By a few
     // rays alone each went another way from frame to frame: grain on the Observatory's gold rings.
     const int apart = int(2.5f * smoothstep(0.03f, 0.3f, rough) + 0.5f);
@@ -128,7 +131,7 @@ void gather_pixel(uint2 id, int2 size) {
             }
             const float4 theirs = g_guide.Load(there), info = g_hit_info.Load(there);
             const float lobe = denoise_same_item(guide, theirs) && g_mirror.Load(there).a > 0.0f ? rt_specular_facing(dot(rt_unpack_normal(theirs.a), normal), rough) : 0.0f;
-            const float body = info.z > 0.5f && info.w > 0.0f ? lobe : 0.0f;
+            const float body = rt_met_moves(info.z) && info.w > 0.0f ? lobe : 0.0f;
             bodies += info.xy * body;
             met += body;
             asked += lobe;
@@ -209,7 +212,10 @@ void gather_pixel(uint2 id, int2 size) {
     } else if (motion.z <= 0.0f) {
         most = 0.0f;
     }
-    g_move[id] = rt_finite(float4(clamp(move, -30000.0f, 30000.0f), rough, most));
+    // What changes by itself is held for a few frames: what the rays met, and the pixel's own thing, whose turning normals turn all of its light.
+    const bool own_changes = rt_lobe_changes(pixel);
+    most = rt_frames_changing(most, own_changes ? 1.0f : changed, rate);
+    g_move[id] = rt_finite(float4(clamp(move, -30000.0f, 30000.0f), rough, own_changes ? -most : most));
 }
 
 [numthreads(8, 8, 1)]

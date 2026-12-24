@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The denoiser plumbing (galaxy/render/rt/rt_denoiser.h and rt_denoiser_dlssd.h): which tier a run uses from the caps it
 // has, the options Streamline's Ray Reconstruction is given (the latest transformer preset on every mode, linear HDR colour,
-// packed normals), the built-in denoiser's six passes, its histories starting over once a shot
+// packed normals), the built-in denoiser's four passes, its histories starting over once a shot
 // (ShotContinuityTracker), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
@@ -140,14 +140,12 @@ bool the_dlssd_options_pin_the_latest_model() {
     return ok;
 }
 
-// The built-in denoiser: six passes over the two signals, in their order, each its own shader and node, each writing light past a display's range.
+// The built-in denoiser: four passes over the two signals, in their order, each its own shader and node, each writing light past a display's range.
 // Planted: a pass out of its place, a pass that writes bytes.
-bool the_builtin_denoiser_has_six_passes() {
-    bool ok = expect(kBuiltInPassCount == 6u, "six passes");
+bool the_builtin_denoiser_has_four_passes() {
+    bool ok = expect(kBuiltInPassCount == 4u, "four passes");
     const BuiltInPass* p = builtin_denoiser_passes();
     const BuiltInPass want[] = {{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
-                                {BuiltInStep::Gradient, RtShader::DenoiseGradient, ImageFormat::Rgba16f, "denoise-gradient"},
-                                {BuiltInStep::Confidence, RtShader::DenoiseConfidence, ImageFormat::Rg16f, "denoise-confidence"},
                                 {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
                                 {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
                                 {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"}};
@@ -160,13 +158,13 @@ bool the_builtin_denoiser_has_six_passes() {
         }
         return true;
     };
-    ok &= expect(right(p), "before time, the samples traced again, how sure the memories are, over time, the blur with its young pixels, the last: each its shader and node, in light");
+    ok &= expect(right(p), "before time, over time, the blur with its young pixels, the last: each its shader and node, in light");
     BuiltInPass planted[kBuiltInPassCount];
     std::copy(p, p + kBuiltInPassCount, planted);
     std::swap(planted[1], planted[2]);
     ok &= expect(!right(planted), "a pass out of its place is told");
     std::swap(planted[1], planted[2]);
-    planted[4].writes = ImageFormat::Rgba8;
+    planted[2].writes = ImageFormat::Rgba8;
     ok &= expect(!right(planted), "a pass that writes bytes is told");
     ok &= expect(!holds_light(ImageFormat::Rgba8) && !holds_light(ImageFormat::Rgb10a2), "the check refuses other formats");
     ok &= expect(kRtSameFacing == 0.96f, "a history or tap keeps its facing within 0.96");
@@ -333,7 +331,7 @@ int main(int argc, char** argv) {
     ok &= metal_has_its_own_tiers();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();
-    ok &= the_builtin_denoiser_has_six_passes();
+    ok &= the_builtin_denoiser_has_four_passes();
     ok &= the_histories_start_over_once_a_shot();
     ok &= the_retired_tier_is_gone(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();

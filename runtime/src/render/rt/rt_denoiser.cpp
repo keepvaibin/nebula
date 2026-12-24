@@ -29,11 +29,9 @@ const char* denoiser_tier_name(DenoiserTier tier) noexcept {
 
 namespace {
 
-// The built-in denoiser's six passes, in order: rt_walk.h kRtNodes holds them in this order.
+// The built-in denoiser's four passes, in order: rt_walk.h kRtNodes holds them in this order.
 constexpr BuiltInPass kBuiltIn[kBuiltInPassCount] = {
     {BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
-    {BuiltInStep::Gradient, RtShader::DenoiseGradient, ImageFormat::Rgba16f, "denoise-gradient"},
-    {BuiltInStep::Confidence, RtShader::DenoiseConfidence, ImageFormat::Rg16f, "denoise-confidence"},
     {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
     {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
     {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"},

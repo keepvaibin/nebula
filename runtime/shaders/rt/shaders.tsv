@@ -42,8 +42,6 @@ surface_clear	rt_surface_clear.hlsl	main	table
 apply_lens	rt_apply_lens.hlsl	main	table
 sun_soft	rt_sun_soft.hlsl	main	table
 denoise_preblur	rt_denoise_preblur.hlsl	main	table
-denoise_gradient	rt_denoise_gradient.hlsl	main	table
-denoise_confidence	rt_denoise_confidence.hlsl	main	table
 denoise_temporal	rt_denoise_temporal.hlsl	main	table
 denoise_blur	rt_denoise_blur.hlsl	main	table
 denoise_postblur	rt_denoise_postblur.hlsl	main	table

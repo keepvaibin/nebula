@@ -80,7 +80,7 @@ FLEET = pathlib.Path(os.environ.get("NEBULA_FLEET", "D:/NebulaWork/v2-overhaul/b
 # thought of makes a new reference. reference_inputs() refuses an entry that a reference pass includes.
 CANDIDATE_ONLY = (
     "runtime/shaders/rt/rt_accumulate.hlsl", "runtime/shaders/rt/rt_clear_time.hlsl", "runtime/shaders/rt/rt_denoise_blur.hlsl",
-    "runtime/shaders/rt/rt_denoise_blur_last.hlsl", "runtime/shaders/rt/rt_denoise_gradient.hlsl", "runtime/shaders/rt/rt_denoise_confidence.hlsl",
+    "runtime/shaders/rt/rt_denoise_blur_last.hlsl",
     "runtime/shaders/rt/rt_denoise_postblur.hlsl", "runtime/shaders/rt/rt_denoise_preblur.hlsl", "runtime/shaders/rt/rt_denoise_temporal.hlsl",
     "runtime/shaders/rt/rt_indirect.hlsl", "runtime/shaders/rt/rt_lights.hlsl", "runtime/shaders/rt/rt_metalfx_guides.hlsl",
     "runtime/shaders/rt/rt_reactive.hlsl", "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_rr_guides.hlsl",

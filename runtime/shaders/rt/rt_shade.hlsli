@@ -2025,11 +2025,8 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     }
     return sent;
 }
-float3 rt_hit_radiance(RtHit h, uint options, float3 o, inout uint seed) {
-    return rt_hit_radiance_with(h, options, o, false, float3(0.0f, 0.0f, 0.0f), seed);
-}
 
-// As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water, which
+// As rt_hit_radiance_with, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water, which
 // the sun reaches along its way refracted into the water (rt_transmit.hlsl bed_sun), not along its way in air. `d` the
 // local lights at the hit (rt_grid_light_as's), given: a caller that traced their shadow rays with its own.
 float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, float3 v, float3 d, inout uint seed) {
@@ -2266,6 +2263,9 @@ struct RtLook {
     uint faces;    // clear faces passed
     float far_;    // the way to the first thing met (`reach` where none)
     RtHit h;
+#if RT_LOOK_CHANGES
+    bool changes;  // a thing on its way, or the one it ended on, changes by itself (rt_frame.hlsli kItemChanges)
+#endif
 #if RT_LOOK_SHAPE
     // Where its shape alone was read (rt_hit_read_shape): the hit it ended on to be read whole (rt_look_read), as the
     // hit it shades (`hit`) or the dome it shows (`pending_dome`: l.shown from it).
@@ -2278,7 +2278,11 @@ struct RtLook {
 };
 // RT_LOOK_SHAPE 1 (a pass that defines it before this file): rt_look reads the shape of what it meets and the caller reads
 // the hit it ends on whole once, where it shades it (rt_look_read; rt_look_shaded does). 0: each leg's hit read whole.
+// RT_LOOK_CHANGES 1 (likewise): the look says whether what it shows changes by itself.
 // RT_LOOK_GIVEN 1 (likewise): what the look's first way meets was found by another pass and stands in g_look_first (rt_hit_record.hlsli).
+#ifndef RT_LOOK_CHANGES
+#define RT_LOOK_CHANGES 0
+#endif
 #ifndef RT_LOOK_GIVEN
 #define RT_LOOK_GIVEN 0
 #endif
@@ -2312,6 +2316,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     l.eye = g_look_eye;
     l.faces = 0u;
     l.far_ = -1.0f;
+#if RT_LOOK_CHANGES
+    l.changes = false;
+#endif
 #if RT_LOOK_SHAPE
     l.pending = false;
     l.pending_dome = false;
@@ -2445,6 +2452,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         rt_hit_read_shape(read_item, read_triangle, read_where, read_t, origin, dir, h);
 #else
         rt_hit_read(read_item, read_triangle, read_where, read_t, origin, dir, cone, h);
+#endif
+#if RT_LOOK_CHANGES
+        l.changes = l.changes || rt_item_changes(read_item);
 #endif
         if (reading_shell) {
 #if RT_LOOK_PAINT

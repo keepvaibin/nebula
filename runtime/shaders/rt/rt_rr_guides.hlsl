@@ -194,7 +194,7 @@ RrLobe rr_lobe(int2 pixel, int2 size, float4 guide, float held) {
     const float4 met = told ? g_reflect_hit_info.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     RrLobe lobe;
     lobe.way = max(own, 0.0f);
-    lobe.moves = own > 0.0f && met.z > 0.5f ? 1.0f : 0.0f;
+    lobe.moves = own > 0.0f && rt_met_moves(met.z) ? 1.0f : 0.0f;
     lobe.motion = met.xy;
     held = own < 0.0f ? 1.0f : held;  // no ray of its own this frame: its neighbours'
     // One exit: each early return of an inlined function is another OpSwitch in the SPIR-V.
@@ -209,7 +209,7 @@ RrLobe rr_lobe(int2 pixel, int2 size, float4 guide, float held) {
             const float4 there = told ? g_reflect_hit_info.Load(int3(at, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const bool same = way > 0.0f && near_.a != 0.0f && abs(near_.r - guide.r) <= 0.02f * guide.r &&
                               dot(rt_unpack_normal(near_.a), facing) >= 0.9f;
-            if (same && there.z > 0.5f) {
+            if (same && rt_met_moves(there.z)) {
                 motion += there.xy;
                 moving += 1.0f;
             } else if (same) {

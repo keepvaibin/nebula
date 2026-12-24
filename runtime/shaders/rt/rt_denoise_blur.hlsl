@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The unified denoiser's fifth pass: each signal over space, by a disc of eight taps laid in the surface's plane and turned every
+// The unified denoiser's third pass: each signal over space, by a disc of eight taps laid in the surface's plane and turned every
 // frame (denoise_turn_wide). Its radius is what the light allows: the diffuse's by how far off its source stands, 4 pixels at a contact and 40 for a
 // far bounce (rt_diffuse_radius); the specular's by its lobe's footprint on the image it shows, under two pixels on a mirror and up to 28
 // on a brushed metal (rt_specular_radius); each drawn in as its noise is averaged away. A tap counts by its plane, its facing (round a ring or

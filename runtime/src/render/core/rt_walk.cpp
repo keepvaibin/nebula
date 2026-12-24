@@ -70,13 +70,6 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Signals Pre", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Signals Hit", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Denoise Move", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Probe Place", ImageFormat::Rgba32ui, RtSize::Thirds, true},
-    {"probe-place-before", ImageFormat::Rgba32ui, RtSize::Thirds, false},
-    {"Nebula RT Probe Sample", ImageFormat::Rgba32ui, RtSize::Thirds, true},
-    {"probe-sample-before", ImageFormat::Rgba32ui, RtSize::Thirds, false},
-    {"Nebula RT Signals Gradient", ImageFormat::Rgba16f, RtSize::Thirds, false},
-    {"Nebula RT Signals Sure", ImageFormat::Rg16f, RtSize::Thirds, true},
-    {"signals-sure-before", ImageFormat::Rg16f, RtSize::Thirds, false},
     {"Nebula RT Signals Slow", ImageFormat::Rg32ui, RtSize::Full, true},
     {"signals-slow-before", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Diffuse Fast", ImageFormat::Rg32ui, RtSize::Full, true},
@@ -628,7 +621,6 @@ bool casts_rays(RtShader shader) noexcept {
         case RtShader::Indirect:
         case RtShader::ReflectTrace:
         case RtShader::Reflect:
-        case RtShader::DenoiseGradient:
         case RtShader::Volume:
         case RtShader::Transmit:
         case RtShader::Clear:
@@ -1119,14 +1111,12 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                          : info.size == RtSize::Tiles || info.size == RtSize::ClearTiles ? ceil_div(width, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(width, 16u) * 16u
                          : info.size == RtSize::Half   ? ceil_div(width, 2u)
-                         : info.size == RtSize::Thirds ? ceil_div(width, 3u)
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(height, 16u) * 16u
                          : info.size == RtSize::Half   ? ceil_div(height, 2u)
-                         : info.size == RtSize::Thirds ? ceil_div(height, 3u)
                          : info.size == RtSize::ClearTiles ? kRtTileKinds * ceil_div(height, 16u)
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
@@ -2668,7 +2658,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // frame in t4.
         if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::IndirectSky || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ||
             node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.volume || node.shader == RtShader::Reference ||
-            node.shader == RtShader::TransmitReference || node.shader == RtShader::DenoiseGradient) {
+            node.shader == RtShader::TransmitReference) {
             ready = ready && shading_frame;
         }
         binds = common;
@@ -2803,17 +2793,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::DenoisePreblur) {
                 // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's specular is its own.
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);
-            } else if (node.shader == RtShader::DenoiseGradient) {
-                // g_pass.y the bounce light's mode; z bit 0 the walk before's samples, 1 the lamps, 2 the bounce, 3 the reflections are on; w the shading frame; the
-                // values this frame's eye from the frame before's.
-                pc.pass[1] = indirect_mode;
-                pc.pass[2] = (history && probes_before_ ? 1u : 0u) | (plan.lamps ? 2u : 0u) | (plan.indirect ? 4u : 0u) | (plan.reflect ? 8u : 0u);
-                pc.pass[3] = shade_at;
-                std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
-            } else if (node.shader == RtShader::DenoiseConfidence) {
-                pc.pass[3] = (denoised_history && sure_before_ ? 1u : 0u) | (takes(0u) ? 2u : 0u);
             } else if (node.shader == RtShader::DenoiseTemporal) {
-                pc.pass[3] = (denoised_history ? 1u : 0u) | (takes(8u) ? 2u : 0u);
+                pc.pass[3] = denoised_history ? 1u : 0u;  // the walk before's averages are its own
             } else if (node.shader == RtShader::ClearTime) {
                 pc.pass[1] = checker;  // the pixels the checkerboard left out, which it fills
                 pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
@@ -2860,9 +2841,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(wide, 16u);
                 groups_y = ceil_div(high, 16u);
-            } else if (node.grid == RtGrid::Thirds) {
-                groups_x = ceil_div(wide, 24u);
-                groups_y = ceil_div(high, 24u);
             } else if (node.grid == RtGrid::Noise) {
                 groups_x = groups_y = kRtBlueNoiseSize / 8u;
             } else if (node.grid == RtGrid::Cells) {
@@ -3153,8 +3131,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;
-    probes_before_ = written[static_cast<std::size_t>(RtRes::ProbePlace)] != 0u;
-    sure_before_ = written[static_cast<std::size_t>(RtRes::SignalsSure)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;
     // The reactive pass's reads, for the scene's end (reactive()): what changed this frame, where it ran.
