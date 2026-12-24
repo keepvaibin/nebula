@@ -2106,7 +2106,6 @@ struct RtPlanInput {
     bool paths = false;  // the path-traced reference (over `reference`)
     bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
     bool roughness_apart = false;  // rt::GuideForm::roughness_apart
-    bool clear_apart = false;      // rt::GuideForm::clear_apart: the clear layer's own filter runs with raw signals too
     bool signals = false;      // the signals' measure: every signal whose passes run (--diagnostics rt-signals)
     std::uint32_t signal = 0u;  // one signal shown alone (rt-signal-*), 0 none
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights pass

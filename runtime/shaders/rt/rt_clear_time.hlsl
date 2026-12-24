@@ -17,6 +17,8 @@
 // blended in), and then averaged with its history as a traced one is; with those at a cover of 0 (its surface hidden
 // there: the ground in front), the history alone holds it, or it stays uncovered. A pixel left out with no traced
 // neighbour of its surface is traced as well (rt_checker_lone): it is never filled from another surface.
+// Where another denoiser takes the layer too (g_more.z bit 2048) nothing is averaged here: it is handed this frame's rays, a pixel left out that of
+// one neighbour whole.
 #include "rt_common.hlsli"
 #include "rt_tone.hlsli"
 #include "rt_same_surface.hlsli"
@@ -76,11 +78,13 @@ bool same_item(float4 guide, float4 other) {
 // surface (a pixel left out with none is traced: rt_checker_lone).
 float4 filled(int2 pixel, float4 guide, uint width, uint height, out bool own) {
     own = false;
+    const bool whole = (g_more.z & 2048u) != 0u;
+    const int first = whole ? int(rt_side_asked(g_more.y)) : 0;
     const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float weight = 0.0f;
     for (int i = 0; i < 4; ++i) {
-        const int2 at = pixel + sides[i];
+        const int2 at = pixel + sides[(first + i) & 3];
         if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
             continue;
         }
@@ -90,7 +94,7 @@ float4 filled(int2 pixel, float4 guide, uint width, uint height, out bool own) {
         }
         own = true;
         const float4 near = g_clear.Load(int3(at, 0));
-        if (near.a <= 0.0f) {
+        if (near.a <= 0.0f || (whole && weight > 0.0f)) {
             continue;
         }
         const float w = 1.0f / (1.0f + abs(other.r - guide.r));

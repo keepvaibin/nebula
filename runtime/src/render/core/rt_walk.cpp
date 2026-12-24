@@ -223,15 +223,14 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
 }
 // A node a plan with raw signals leaves out (RtPlan::raw) besides the denoiser's own and what reads its pictures
 // (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce that
-// reads that filter's first image (indirect-raw reads the last), and the clear layer's where the outside denoiser takes that layer too.
-constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
+// reads that filter's first image (indirect-raw reads the last). The clear layer's runs: it fills what the checkerboard left out.
+constexpr bool raw_drops(const RtNode& node) noexcept {
     if (node.guides) {
         return false;
     }
     switch (node.shader) {
     case RtShader::Sun: return !node.clear;
     case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: return true;
-    case RtShader::ClearTime: return !clear_apart;
     default: return false;
     }
 }
@@ -563,7 +562,7 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
             continue;
         }
         if (kRtNodes[i].paths || (kRtNodes[i].guides && !plan.guides) ||
-            (plan.raw && raw_drops(kRtNodes[i], in.clear_apart))) {
+            (plan.raw && raw_drops(kRtNodes[i]))) {
             continue;
         }
         if (kRtNodes[i].shader == RtShader::Signals && ((!in.signals && in.signal != kRtNodes[i].step) || !signal_made(kRtNodes[i], plan))) {
@@ -1992,7 +1991,6 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.scene = plan_in.depth = plan_in.rows = true;
     plan_in.guides = in.guides;
     plan_in.roughness_apart = in.guide_form.roughness_apart;
-    plan_in.clear_apart = in.guide_form.clear_apart;
     plan_in.lamps = plan_in.lines = in.lamps && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     plan_in.indirect = indirect_level(in.parts) != 0u;
@@ -2256,7 +2254,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.paths = in.paths;
     plan_in.guides = in.guides;
     plan_in.roughness_apart = in.guide_form.roughness_apart;
-    plan_in.clear_apart = in.guide_form.clear_apart;
     plan_in.signals = in.signals;
     plan_in.signal = in.signal;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
@@ -2685,7 +2682,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             pc.pass[0] = node.clear ? 1u : 0u;  // g_pass.x: the second layer (rt_frame.hlsli rt_second_layer)
             // g_pass.y: the step; primary-vis-clear's, 1 where the water's rings stand in the scene (rt_water_vis.hlsli).
             pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ || rt_items_ray_found(in.items) ? 1u : 0u) : step;
-            const bool clear_filtered = !plan.paths && (!plan.raw || in.guide_form.clear_apart);  // clear-time runs
+            const bool clear_filtered = !plan.paths;  // clear-time runs
             // primary-vis-clear: 1 where the layer's picture may hold anything off its tiles.
             pc.pass[2] = node.shader == RtShader::PrimaryVis && node.clear && !(clear_filtered && history && clear_before_) ? 1u : node.last;
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
@@ -2937,7 +2934,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             lamp_constants = {fresh.gpu, kRtFrameConstantBytes};
         }
     }
-    // The clear layer's filter runs where the outside denoiser leaves that layer alone (rt::GuideForm::clear_apart).
+    // The clear layer's filter averages where the outside denoiser leaves that layer alone (rt::GuideForm::clear_apart).
     auto clear_constants = common.constants;
     if (plan.guides && plan.roughness_apart && in.guide_form.clear_apart && plan.clear) {
         const RtUpload filtered = in.allocate(kRtFrameConstantBytes, 256u);

@@ -79,6 +79,12 @@ float rt_lone_left(float light, float others, float first, float square, float c
     return light > most ? lerp(light, most, rt_lone(seen, first + seen, square + seen * seen, count + 1.0f)) : light;
 }
 
+// Of the four sides of a pixel a checkerboard left out, the one whose ray it takes first where another denoiser follows: the same for the whole picture and
+// another every two frames, for a pixel is left out every second one.
+uint rt_side_asked(uint frame) {
+    return (frame >> 1u) * 2654435769u >> 30u;  // the golden ratio's steps: all four as often
+}
+
 struct RtMemory {
     float3 slow, fast;
     float frames;  // behind the slow one; 0: nothing is remembered

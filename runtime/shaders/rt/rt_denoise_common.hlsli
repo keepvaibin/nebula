@@ -149,8 +149,8 @@ float4 sum_mean(Sum t) {
 }
 
 // The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl): a pixel's own ray as it is, and
-// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole, that of the pixel beside it on one side, the same side
-// for the whole picture and another every two frames (one tap of the filter picked by chance, its mean the filter's: Pharr, Wronski, Salvi, Fajardo,
+// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole, that of the pixel beside it on one side (rt_side_asked:
+// one tap of the filter picked by chance, its mean the filter's: Pharr, Wronski, Salvi, Fajardo,
 // "Filtering After Shading With Stochastic Texture Filtering", 2024). So a ray stands in two pixels: the mean of the four beside it made a cross of
 // every bright one, which the denoiser kept for a thing of the scene. Where that side is another surface the next is asked, by item, facing and plane:
 // by the item alone a body's round back, its strap and the arm before it were one; and where none is its own, the likest of its item.
@@ -165,7 +165,7 @@ bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, fl
     light = raw.Load(int3(pixel, 0));
     bool found = light.a >= 0.0f;
     [branch] if (!found) {
-        const uint first = uint(4.0f * frac(0.61803399f * float(g_more.y >> 1u & 1023u)));  // a pixel is left out every second frame
+        const uint first = rt_side_asked(g_more.y);
         const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
         const float room = 0.003f * guide.r + 1.0f;
         float likest = -1.0e9f;

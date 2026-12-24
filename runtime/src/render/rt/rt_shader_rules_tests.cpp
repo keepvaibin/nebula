@@ -2799,7 +2799,8 @@ bool the_hot_passes_ask_for_less() {
                      !surface(changed(common, "facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off", "facing - off")),
                  "the raw signals another denoiser reads: of the pixel's own surface");
     // One ray whole for a pixel with none, and no other asked where it has its own: a mean of those beside it makes a cross of each bright one.
-    ok &= expect(holds(common, "[branch] if (!found) {\n        const uint first = uint(4.0f * frac(0.61803399f * float(g_more.y >> 1u & 1023u)));") &&
+    ok &= expect(holds(common, "[branch] if (!found) {\n        const uint first = rt_side_asked(g_more.y);") &&
+                     holds(shader("rt_clear_time.hlsl"), "if (near.a <= 0.0f || (whole && weight > 0.0f)) {") &&
                      holds(common, "light = there;\n                from = at;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
                  "a pixel without a ray takes one beside it whole");
     ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);") &&

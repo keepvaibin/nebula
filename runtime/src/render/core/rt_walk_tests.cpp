@@ -3324,11 +3324,8 @@ bool the_signals_go_raw_only_with_the_guides() {
         return false;
     };
     ok &= expect(!raw_to(RtShader::ClearTime, false, false), "no denoiser: the water's filter runs");
-    // One that takes every pixel: the water's filter is not planned at all.
-    const std::uint32_t water_filters = rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::ClearTime)];
-    ok &= expect(raw_to(RtShader::Reflect, true, false) &&
-                     rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::ClearTime)] == water_filters,
-                 "one that takes every pixel: the water goes raw");
+    // One that takes every pixel: the water's filter runs on raw constants, so it fills what the checkerboard left out and averages nothing.
+    ok &= expect(raw_to(RtShader::Reflect, true, false) && raw_to(RtShader::ClearTime, true, false), "one that takes every pixel: the water goes raw");
     ok &= expect(!raw_to(RtShader::ClearTime, true, true), "one that leaves the water alone: its filter runs");
     ok &= expect(raw_to(RtShader::Reflect, true, true), "and the opaque picture's signals still go raw");
     // The sun both ways (rt_frame.hlsli rt_sun_about): the frame says so only of a sun it traces.
