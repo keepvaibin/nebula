@@ -18,6 +18,7 @@
 
 #include "rt_strand_shine.hlsli"
 #include "rt_line_fit.hlsli"
+#include "rt_same_surface.hlsli"
 
 static const uint kLineMost = 192u, kLineWords = kLineMost / 32u, kLinePatches = 192u, kLinePatch = 15u, kLineHead = 255u;
 static const uint kLineNone = 0xFFFFFFFFu, kLineChances = 0xFFFFFu;
@@ -30,13 +31,27 @@ struct LinePatch {
     float room, turn;
 };
 
-// The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. One whose highlights are sharp never is.
+// The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. Never one whose highlights are sharp, nor one
+// with no lit pixel of its own face beside it for the denoiser to fill it from (a sliver a pixel wide would blink).
 // s_lamps_frame: the number its blue noise goes by, of the frames it is lit on.
 static uint s_lamps_frame = 0u;
-bool lamps_left_out(uint2 pixel, float4 material, uint item) {
+bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 material, uint item) {
     const bool half_ = g_pass.y != 0u && (rt_part(kPartLights) < 2u || !mirror_lit(uint(material.b * 255.0f + 0.5f)) || mirror_wide(material.r, item));
     s_lamps_frame = half_ ? g_more.y >> 1u : g_more.y;
-    return half_ && ((pixel.x + pixel.y + g_more.y) & 1u) != 0u;
+    if (!half_ || ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u) {
+        return false;
+    }
+    const float4 guide = guides.Load(int3(pixel, 0));
+    static const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    bool lone = guide.a != 0.0f;
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        const int2 at = pixel + sides[k];
+        lone = lone && !(all(at >= 0) && all(at < size) && rt_same_surface_now(guide, guides.Load(int3(at, 0))));
+    }
+    if (lone) {
+        s_lamps_frame = g_more.y;
+    }
+    return !lone;
 }
 
 struct LampLine {

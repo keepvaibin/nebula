@@ -253,7 +253,7 @@ void lights_at(uint3 id, out float4 held) {
     // The checkerboard on the opaque layer, the other half each frame. A pixel left out carries the frame before's reservoir at its point, its light
     // renumbered into this frame's list, and marks its share (a -1): the denoiser's first pass takes its neighbours'.
     s_lamps_frame = g_more.y;
-    if (!second && lamps_left_out(id.xy, g_material.Load(int3(pixel, 0)), g_item_map.Load(int3(pixel, 0)).x)) {
+    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), g_material.Load(int3(pixel, 0)), g_item_map.Load(int3(pixel, 0)).x)) {
         g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         if (rt_history()) {
             const float4 motion = g_motion.Load(int3(pixel, 0));

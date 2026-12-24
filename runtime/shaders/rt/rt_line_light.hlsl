@@ -49,13 +49,18 @@ float4 lines_light(int2 pixel, LineOn on) {
         sum += line_halves(line_word(pixel, patch_ + 3u + c)) * line_corner_share(c, place, turn);
     }
     sum = max(sum, 0.0f);
+    uint last = kLineNone;
+    LampLine line_ = (LampLine)0;  // (the list has a line's segments side by side: its record is read once)
     [loop] for (uint w = 0u; w < kLineWords; ++w) {
         const uint2 pair = line_word(pixel, patch_ + 9u + (w >> 1u));
         uint bits = (w & 1u) != 0u ? pair.y : pair.x;
         [loop] while (bits != 0u) {
             const uint word = line_word(pixel, w * 32u + firstbitlow(bits)).x;
             bits &= bits - 1u;
-            const LampLine line_ = lamp_line(word >> 16u);
+            if (word >> 16u != last) {
+                last = word >> 16u;
+                line_ = lamp_line(last);
+            }
             sum += line_.slot == on.self ? float4(0.0f, 0.0f, 0.0f, 0.0f) : line_adds(line_, word & 0xFFFFu, on.s.at, on.s.smooth_);
         }
     }
@@ -74,19 +79,25 @@ float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint sh
     const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
     const float gloss = line_gloss(dot(on.mirrored, kLuminance), on.body, abs(dot(on.face.n, on.face.to_eye)));
     const uint quarter = (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
+    uint last = kLineNone;
+    LampLine line_ = (LampLine)0;
+    RtStrandFace face = on.face;
+    float spread = -1.0f;  // the line's thickness over its way, as face.wide has it: worked out again where it has changed by a tenth
     [loop] for (uint word_ = 0u; word_ < kLineWords; ++word_) {
         const uint2 pair = line_word(pixel, patch_at(pixel) + 12u + (word_ >> 1u));
         uint bits = (word_ & 1u) != 0u ? pair.y : pair.x;
         [loop] while (bits != 0u) {
             const uint2 word = line_word(pixel, word_ * 32u + firstbitlow(bits));
             bits &= bits - 1u;
-            const LampLine line_ = lamp_line(word.x >> 16u);
+            if (word.x >> 16u != last) {
+                last = word.x >> 16u;
+                line_ = lamp_line(last);
+                face.shares = float2(shade_lamp_share(line_.met, on.made.roughness), shade_lamp_share(line_.met, on.made.coat_roughness));
+            }
             if (line_.slot == on.self) {
                 continue;
             }
             const float r = sqrt(line_.r2), least = laid / max(dot(line_.colour, kLuminance) * gloss, 1e-20f);
-            RtStrandFace face = on.face;
-            face.shares = float2(shade_lamp_share(line_.met, on.made.roughness), shade_lamp_share(line_.met, on.made.coat_roughness));
             // (The patch says how finely: every pixel of it takes the same segments, so its threads stay together.)
             RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, word.x & 0xFFFFu);
             const uint row = word.y >> (20u + quarter * 3u) & 7u, until = min(walk.piece + (1u << max(walk.level, row)), line_.count);
@@ -97,7 +108,10 @@ float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint sh
                     continue;
                 }
                 const float way = max(length(seen.foot + seen.way * max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f))), 1.0f);
-                face.wide = pbr_look_lit(pbr_lit_on(on.made, r / way, face.turn.by), on.face.wide);
+                if (abs(r / way - spread) > 0.1f * spread) {
+                    spread = r / way;
+                    face.wide = pbr_look_lit(pbr_lit_on(on.made, spread, face.turn.by), on.face.wide);
+                }
                 const float3 mine = rt_strand_shine_of(seen, face, line_.r2, line_.reach2) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)) / on.mirrored;
                 const float bright = dot(mine * on.mirrored, kLuminance);
                 if (bright > 0.0f) {
@@ -176,7 +190,7 @@ void line_light_at(uint2 id) {
     const uint many = line_word(pixel, kLineHead).x;
     const float4 material = g_material.Load(int3(pixel, 0));
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
-    if (lamps_left_out(id, material, item)) {
+    if (lamps_left_out(pixel, g_guide, int2(width, height), material, item)) {
         return;  // (the lamps' pass reads none there)
     }
     float4 light = float4(0.0f, 0.0f, 0.0f, kNoOccluder), shine = light;
