@@ -107,6 +107,49 @@ float rsqrt(float x) { return 1.0f / std::sqrt(x); }
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
 
+// ---- The radiance cache's table while threads write into it: one step on it is one load or one exchange of a word. A thread stands still between two steps
+// for as long as others take: it is run again from its start with the answers it had, does one step more, and what it says after that is not heard.
+struct SharcThread {
+    std::vector<uint> had;
+    bool other_first = false;  // the two halves of a load read the other way round (nothing promises their order)
+};
+struct SharcWords {
+    std::vector<uint> words;
+    SharcThread* runs = nullptr;
+    std::size_t at = 0u;
+    bool stepped = false, stopped = false;
+    template <class Step>
+    uint next(const Step& step) {
+        if (at < runs->had.size()) {
+            return runs->had[at++];
+        }
+        if (stepped) {
+            stopped = true;
+            return 0u;
+        }
+        stepped = true;
+        runs->had.push_back(step());
+        return runs->had[at++];
+    }
+    uint2 Load2(uint byte) {
+        const uint one = next([&] { return words[byte / 4u + (runs->other_first ? 1u : 0u)]; }), two = next([&] { return words[byte / 4u + (runs->other_first ? 0u : 1u)]; });
+        uint2 held = runs->other_first ? uint2{two, one} : uint2{one, two};
+        held.y = g_blind && held.x != 0u && held.y == 0u ? 0xFFFFFFFFu : held.y;  // the fault: a slot half taken is another key's
+        return held;
+    }
+    void InterlockedCompareExchange(uint byte, uint against, uint value, uint& was) {
+        was = next([&] {
+            const uint stood = words[byte / 4u];
+            words[byte / 4u] = stood == against ? value : stood;
+            return stood;
+        });
+    }
+};
+static SharcWords g_sharc_hash_rw;
+static const uint kSharcCells = 16u;
+#define NEBULA_RT_SHARC_WRITE 1
+#include "../../../shaders/rt/rt_sharc_take.hlsli"
+
 static const float3 kUp = {0.0f, 0.0f, 1.0f};
 static bool g_ok = true;
 
@@ -1643,6 +1686,73 @@ static void a_walk_draws_each_by_its_share() {
     std::printf("a walk over up to 512 lamps: each part drawn within %.2f %% of its share, their sum within %.4f %%: %s\n", worst * 100.0, summed * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// A new cell of the radiance cache (rt_sharc_take.hlsli): up to four threads at once, a step at a time in any order, with keys that share their first slot, some their
+// first half, in tables from empty to full where slots have come free before a key's own. Every thread gets a cell of its own key while one is free, all of
+// one key the same, and no key has two. The fault: a slot whose second half is not written yet is passed over as another key's.
+static void a_key_has_one_cell() {
+    constexpr uint kOrders = 120000u;
+    uint seed = 211u, twice = 0u, wrong = 0u, refused = 0u, longest = 0u;
+    for (uint order = 0u; order < kOrders; ++order) {
+        SharcWords& table = g_sharc_hash_rw;
+        table.words.assign(2u * kSharcCells, 0u);
+        const uint first = 1u + static_cast<uint>(rt_random(seed) * 15.99f), full = static_cast<uint>(rt_random(seed) * 9.99f);
+        // Four keys of one run of slots: two whose first halves are the same, two others.
+        const uint2 keys[4] = {{first, 7u}, {first, 9u}, {first + 16u, 7u}, {first + 32u, 5u}};
+        for (uint p = 0u; p < kSharcProbes; ++p) {  // what stood there before: other keys' cells, and one of these, with free slots before it
+            const uint slot = rt_sharc_slot(keys[0], p);
+            if (rt_random(seed) * 8.0f < static_cast<float>(full)) {
+                table.words[2u * slot] = first + 16u * (3u + p), table.words[2u * slot + 1u] = 100u + p;
+            }
+        }
+        if (rt_random(seed) < 0.4f) {
+            const uint slot = rt_sharc_slot(keys[0], static_cast<uint>(rt_random(seed) * 7.99f)), which = static_cast<uint>(rt_random(seed) * 3.99f);
+            table.words[2u * slot] = keys[which].x, table.words[2u * slot + 1u] = keys[which].y;
+        }
+        const uint threads = 2u + static_cast<uint>(rt_random(seed) * 2.99f), kinds = 1u + static_cast<uint>(rt_random(seed) * 3.99f);
+        SharcThread each[4];
+        uint2 key[4];
+        uint cell[4] = {};
+        bool ended[4] = {}, took[4] = {};
+        for (uint t = 0u; t < threads; ++t) {
+            key[t] = keys[static_cast<uint>(rt_random(seed) * static_cast<float>(kinds) * 0.999f)];
+            each[t].other_first = rt_random(seed) < 0.5f;
+        }
+        uint left = threads, turn = 0u;
+        while (left != 0u) {
+            // (A thread goes on for some steps, then another: one step each in turn alone would leave out a thread that stands still for long.)
+            turn = rt_random(seed) < 0.4f || ended[turn] ? static_cast<uint>(rt_random(seed) * static_cast<float>(threads) * 0.999f) : turn;
+            if (ended[turn]) {
+                continue;
+            }
+            table.runs = &each[turn], table.at = 0u, table.stepped = table.stopped = false;
+            took[turn] = rt_sharc_take(key[turn], cell[turn]);
+            ended[turn] = !table.stopped;
+            left -= ended[turn] ? 1u : 0u;
+        }
+        uint empty = 0u;
+        for (uint p = 0u; p < kSharcProbes; ++p) {
+            empty += table.words[2u * rt_sharc_slot(keys[0], p)] == 0u ? 1u : 0u;
+        }
+        for (uint t = 0u; t < threads; ++t) {
+            uint cells = 0u;
+            for (uint slot = 0u; slot < kSharcCells; ++slot) {
+                cells += table.words[2u * slot] == key[t].x && table.words[2u * slot + 1u] == key[t].y ? 1u : 0u;
+            }
+            twice += cells > 1u ? 1u : 0u;
+            wrong += took[t] ? (table.words[2u * cell[t]] != key[t].x || table.words[2u * cell[t] + 1u] != key[t].y ? 1u : 0u) : (cells != 0u || empty != 0u ? 1u : 0u);
+            refused += took[t] ? 0u : 1u;
+            longest = std::max(longest, static_cast<uint>(each[t].had.size()));
+        }
+        for (uint slot = 0u; slot < kSharcCells; ++slot) {
+            wrong += (table.words[2u * slot] == 0u) != (table.words[2u * slot + 1u] == 0u) ? 1u : 0u;  // none is left half taken
+        }
+    }
+    const bool good = longest <= 4u * kSharcProbes && (g_blind ? twice > 100u : twice == 0u && wrong == 0u && refused > 100u);
+    g_ok = g_ok && good;
+    std::printf("the radiance cache's table, %u orders of up to four threads, %u steps a thread at most: %u found two cells of their key, %u a wrong one, %u none in a full run: %s\n", kOrders, longest, twice, wrong,
+                refused, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // A lamp that shows a two thousandth of what the pixel does: drawn as seldom as that, and shown for all of it then. The fault: the draw starts at the blue
 // noise's 256 numbers alone, and the lamp is drawn in no frame.
 static void a_seldom_lamp_is_not_lost() {
@@ -2293,6 +2403,7 @@ int main() {
         a_thin_thing_keeps_its_lamp();
         a_lamp_that_brings_nothing_is_not_drawn();
         a_walk_draws_each_by_its_share();
+        a_key_has_one_cell();
         a_neighbour_is_of_the_same_stuff();
         a_reservoir_comes_back_whole();
         a_seldom_lamp_is_not_lost();

@@ -46,8 +46,8 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_wide.hlsli"
+#include "rt_sharc_take.hlsli"
 
-static const uint kSharcProbes = 8u;          // slots a key may take, from its first hash on
 static const float kSharcScale = 1024.0f;     // fixed point: a unit of light
 static const float kSharcLightMost = 256.0f;  // one sample's most light (a firefly does not fill a cell)
 static const float kSharcLevelReach = 800.0f; // units: the near cells' reach from the camera
@@ -148,10 +148,6 @@ uint2 rt_sharc_key(float3 eye_at, float3 eye_n, float2 u, uint coarser) {
     return rt_sharc_key_cell(int3(floor(rt_sharc_jittered(w, wn, size, u) / size)), rt_sharc_side(wn) | (level << 4u));
 }
 
-uint rt_sharc_slot(uint2 key, uint probe) {
-    return (key.x + probe) & (kSharcCells - 1u);
-}
-
 float3 rt_sharc_mean(uint4 cell) {
     const uint samples = cell.w & kSharcSampleBits;
     return samples == 0u ? float3(0.0f, 0.0f, 0.0f) : float3(cell.xyz) / (kSharcScale * float(samples));
@@ -163,39 +159,6 @@ float rt_sharc_closed(uint word) {
 }
 
 #if defined(NEBULA_RT_SHARC_WRITE)
-// The cell of `key`, taken where it is not yet anywhere (the first empty slot of its probes); false where every probe
-// holds another key (the light is not kept: the table is full there).
-bool rt_sharc_take(uint2 key, out uint slot) {
-    slot = 0u;
-    uint empty = 0xFFFFFFFFu;
-    for (uint p = 0u; p < kSharcProbes; ++p) {
-        const uint at = rt_sharc_slot(key, p);
-        const uint2 held = g_sharc_hash_rw.Load2(at * 8u);
-        if (held.x == key.x && held.y == key.y) {
-            slot = at;
-            return true;
-        }
-        if (held.x == 0u && empty == 0xFFFFFFFFu) {
-            empty = p;
-        }
-    }
-    for (uint q = empty; q < kSharcProbes; ++q) {
-        const uint at = rt_sharc_slot(key, q);
-        uint was;
-        g_sharc_hash_rw.InterlockedCompareExchange(at * 8u, 0u, key.x, was);
-        if (was == 0u || was == key.x) {
-            // Ours, or a twin's that is writing the same first half: the second half settles it.
-            uint second;
-            g_sharc_hash_rw.InterlockedCompareExchange(at * 8u + 4u, 0u, key.y, second);
-            if (second == 0u || second == key.y) {
-                slot = at;
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 // A sample of the indirect light at a static surface, into the cell its jittered point falls in. `closed`: 1 the way on from it
 // met a thing, 0 the sky. `direct`: the sun's and the lamps' light on it.
 void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, float3 direct, inout uint seed) {
