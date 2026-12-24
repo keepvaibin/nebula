@@ -77,13 +77,6 @@ bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
     return shines.bent <= max(kLineBends * least, kLineOwn * shines.most) && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2;
 }
 
-// How much of the lobe's width a segment may be as one light (rt_strand_shine_of's `small_`): the less it brings, the more, for its middle is off by the
-// square of that.
-static const float kLineOnes = 0.005f;  // of what the lines show there
-float line_small(LineShines shines, float least) {
-    return clamp(sqrt(kLineOnes * least / max(shines.most, 1e-20f)), kStrandOneSmall, 1.0f);
-}
-
 // How far off a segment's highlight is at most where it is taken from four pixels of a patch of 8 x 8 (rt_lines.hlsli line_own), over what the surface mirrors:
 // the half vector turns by no more than this over the patch (`turn` its normals', `room` its places' `eye` from the eye), and the lobe bends with the square of it.
 // `kLineSmooth`: of what the lines show there, all segments together: under it four pixels stand for the patch; `kLinePairs`: under it one of each 2 x 2 does.

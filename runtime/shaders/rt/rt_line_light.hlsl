@@ -141,7 +141,6 @@ float4 lines_shine(LineOn on, bool fine, uint own, uint shared_, float u, out ui
     bool lit = false;
     LampLine line_ = (LampLine)0;
     RtStrandWalk walk = (RtStrandWalk)0;
-    on.face.lobe = 2.0f * sharp;
     shown = kLineNone;
     LineTake take = line_take(on.patch_ + (fine ? 15u : 12u), own, shared_);
     [loop] while (take.left != 0u || walk.piece < until) {
@@ -173,7 +172,7 @@ float4 lines_shine(LineOn on, bool fine, uint own, uint shared_, float u, out ui
         }
         const float way = max(length(seen.foot + seen.way * max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f))), 1.0f);
         rt_strand_lit(on.face, r / way);
-        const float3 adds = rt_strand_shine_of(seen, on.face, line_.r2, line_.reach2, line_small(shines, least)) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f));
+        const float3 adds = rt_strand_shine_of(seen, on.face, line_.r2, line_.reach2) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f));
         const float more = dot(adds, kLuminance);
         if (more > 0.0f) {
             sum += float4(adds / on.mirrored, more / way);
@@ -287,7 +286,6 @@ LineOn line_on(LineKept kept, int2 corner) {
     rt_strand_frame(on.face, rt_unoct(frame.xy), on.to_eye, normalize(frame.zw));
     on.face.nv = f0.w;
     on.face.shares = float2(1.0f, 1.0f);
-    on.face.lobe = 0.0f;
     on.face.body.f0 = f0.rgb;
     on.face.body.rise = rise.rgb;
     on.face.body.mirror = mirror.rgb;

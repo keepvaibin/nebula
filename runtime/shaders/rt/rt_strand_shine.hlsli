@@ -1,78 +1,93 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The highlight of a glowing line (rt_strand.hlsli) on a face: the face's own lobes (surface_closure.hlsli: GGX, its shares, its coat)
-// integrated along every segment in closed form, so a satin floor shows a ring as one soft unbroken ring.
-// Seen from the face, a segment is an arc: its direction l(x) = e cos x + w sin x, x the angle from the foot of the perpendicular. With
-// h = l + v left as long as it is, GGX is |h|^4 / (pi ax ay g^2), g = (h.x / ax)^2 + (h.y / ay)^2 + h.z^2: only g turns fast. About its least
-// place on a piece of the arc g is a x^2 + 2 b x + c, and the integral of 1 / g^2 is one arc tangent; all the rest (Fresnel, the bumps'
-// shadow, n.l, the falloff) turns slowly and is taken where the lobe's weight lies. Linearly transformed cosines (Heitz et al. 2016; for lines
-// Heitz and Hill, "Real-Time Line- and Disk-Light Shading", SIGGRAPH 2017; Peters, "BRDF Importance Sampling for Linear Lights", HPG 2021)
-// put another lobe, fitted in a table, in GGX's place; this one is the very lobe every other light has here, needs no table, and holds
-// to its integral within half a hundredth on a ring (rt_emitters_tests.cpp).
+// The highlight of a glowing line (rt_strand.hlsli) on a face, by the face's own lobes (surface_closure.hlsli: GGX, its shares, its coat): one light
+// for each straight piece of the line. Two published methods in one:
+//   where it stands: the representative point (Picott 1992; Karis, "Real Shading in Unreal Engine 4", SIGGRAPH 2013, eq. 18), the piece's place
+//     nearest to the way the face mirrors, and from there on to the middle of the light the lobe takes from the piece;
+//   how much it brings: the line integral of a linearly transformed cosine (Heitz, Dupuy, Hill and Neubelt 2016; Heitz and Hill, "Real-Time Line-
+//     and Disk-Light Shading", SIGGRAPH 2017). Karis's own normalisation (eq. 20) left a quarter to a third of a ring's highlight wrong.
+// The transform is not fitted beforehand and kept in a table, which is for round lobes alone: GGX goes by 1 / g^2, g = |N h|^2 with h = l + v and N one over
+// the lobe's widths, and along the line the transform takes g's own value, slope and bend at the representative point. So a brushed lobe and a
+// turning one are no harder than a round one, and it is the lobe every other light has here (rt_emitters_tests.cpp: against the sum over
+// points of the line).
 #ifndef NEBULA_RT_STRAND_SHINE_HLSLI
 #define NEBULA_RT_STRAND_SHINE_HLSLI
 
 #include "rt_strand.hlsli"
 #include "rt_sampling.hlsli"  // rt_in_frame
 
-static const float kStrandPiece = 0.3f;  // the widest piece of an arc one fit stands for, radians
-// A segment is one light (rt_strand_shine_of) where the lobe hardly turns over it: its half is smaller than so much of the lobe's width, or it is further
-// off the lobe's middle than so many of those, and smaller than so much of that way.
-static const float kStrandOneSmall = 0.15f, kStrandOneCap = 0.3f, kStrandOneOff = 4.0f, kStrandOneWide = 0.3f;
-
-struct RtLobeFit {
-    float a, b, c;
+// A straight piece of a line as a face sees it: an arc about the origin, by the place of it nearest to the way the face mirrors.
+static const float kLineArc = 1.0f;  // the widest one light stands for, radians: past it the face's n.l and the falloff turn too much
+struct RtLineArc {
+    float3 l, turn;  // the way to that place, and the way it turns along the line, square to it
+    float2 a, b;     // the cosine and sine of the angle from it to either end
+    float2 at;       // the cosine and sine of its own angle from the foot of the perpendicular
+    float p;         // how far off the line is
 };
-float3 rt_arc(float3 e, float3 w, float x) {
-    return e * cos(x) + w * sin(x);
+// `e` the way to the foot of the perpendicular, `w` the line's, `p` how far off it is; from the angle `low` over `wide`; `v` to the eye; in the face's frame.
+RtLineArc rt_line_arc(float3 e, float3 w, float p, float low, float wide, float3 v) {
+    RtLineArc arc;
+    arc.p = p;
+    const float2 a = float2(cos(low), sin(low)), b = float2(cos(low + wide), sin(low + wide));
+    const float3 mirrored = float3(-v.x, -v.y, v.z);
+    const float2 m = float2(dot(mirrored, e), dot(mirrored, w));
+    const bool level = dot(m, m) < 1e-6f;  // the face mirrors square to the line's plane: no place of it is nearer
+    const bool within = a.x * m.y - a.y * m.x >= 0.0f && m.x * b.y - m.y * b.x >= 0.0f;
+    arc.at = level ? normalize(a + b) : within ? normalize(m) : dot(m, a) > dot(m, b) ? a : b;
+    arc.l = e * arc.at.x + w * arc.at.y;
+    arc.turn = w * arc.at.x - e * arc.at.y;
+    arc.a = float2(dot(a, arc.at), arc.at.x * a.y - arc.at.y * a.x);
+    arc.b = float2(dot(b, arc.at), arc.at.x * b.y - arc.at.y * b.x);
+    return arc;
 }
-// g(x + d) = a d^2 + 2 b d + c, near x. `narrow`: one over each of the lobe's widths squared, and 1.
-RtLobeFit rt_lobe_fit(float3 e, float3 w, float3 v, float3 narrow, float x) {
-    const float3 l = rt_arc(e, w, x), turn = w * cos(x) - e * sin(x), h = l + v;
-    RtLobeFit fit;
-    fit.a = dot(turn * turn, narrow) - dot(h * l, narrow);
-    fit.b = dot(h * turn, narrow);
-    fit.c = dot(h * h, narrow);
-    return fit;
+// How far off the line is, the way that turns from the arc's by the angle of cosine and sine `y`.
+float rt_line_far(RtLineArc arc, float2 y) {
+    return arc.p / max(arc.at.x * y.x - arc.at.y * y.y, 1e-4f);
 }
-// The integral of 1 / g^2 from `low` over `wide` radians (x), and where its weight lies (y).
-float2 rt_lobe_over(float3 e, float3 w, float3 v, float3 narrow, float low, float wide) {
-    const float middle = low + 0.5f * wide;
-    RtLobeFit fit = rt_lobe_fit(e, w, v, narrow, middle);
-    const float x = middle + (fit.a > 0.0f ? clamp(-fit.b / fit.a, -0.5f * wide, 0.5f * wide) : (fit.b > 0.0f ? -0.5f : 0.5f) * wide);
-    fit = rt_lobe_fit(e, w, v, narrow, x);
-    const float d0 = low - x, d1 = d0 + wide, apart = fit.a * fit.c - fit.b * fit.b;
-    if (fit.a > 0.0f && apart > 1e-3f * fit.a * fit.c) {
-        const float s0 = fit.a * d0 + fit.b, s1 = fit.a * d1 + fit.b, root = sqrt(apart);
-        const float g0 = (fit.a * d0 + 2.0f * fit.b) * d0 + fit.c, g1 = (fit.a * d1 + 2.0f * fit.b) * d1 + fit.c;
-        const float all = (s1 / g1 - s0 / g0) / (2.0f * apart) + fit.a / (2.0f * apart * root) * atan2(root * fit.a * wide, apart + s0 * s1);
-        const float at = ((1.0f / g0 - 1.0f / g1) / (2.0f * fit.a) - fit.b / fit.a * all) / max(all, 1e-30f);
-        return float2(max(all, 0.0f), x + clamp(at, d0, d1));
-    }
-    // Far from the lobe g is no parabola with a least place: Simpson's rule.
-    const float q0 = rt_lobe_fit(e, w, v, narrow, low).c, q1 = rt_lobe_fit(e, w, v, narrow, middle).c, q2 = rt_lobe_fit(e, w, v, narrow, low + wide).c;
-    const float i0 = 1.0f / (q0 * q0), i1 = 4.0f / (q1 * q1), i2 = 1.0f / (q2 * q2), sum = i0 + i1 + i2;
-    return float2(sum * wide / 6.0f, middle + 0.5f * wide * (i2 - i0) / sum);
-}
-
-// One piece of an arc as one light: its way, and what the lobe there is times (over the strand's colour and its length).
+// The piece as one light: its way, and what the lobe there is times (over the line's colour and its length).
 struct RtPiece {
     float3 l;
     float weight;
 };
-RtPiece rt_arc_piece(float3 e, float3 w, float p, float3 v, float2 alphas, float low, float wide, float r2, float reach2) {
-    const float3 narrow = float3(1.0f / (alphas.x * alphas.x), 1.0f / (alphas.y * alphas.y), 1.0f);
-    const float2 over = rt_lobe_over(e, w, v, narrow, low, wide);
+// With M the transform, |M l|^2 = hh cos^2 + 2 hw cos sin + ww sin^2, of the angle from the arc's place. In the space of M l the lobe is a cosine's: over the arc's
+// angle there, which one arc tangent gives, 1 / |M l|^2 is a constant and one wave, so the integral of 1 / |M l|^4 along the line and the middle
+// of its weight are closed.
+float rt_line_bent(float hh, float hw, float ww, float2 p, float2 q) {
+    return hh * p.x * q.x + hw * (p.x * q.y + p.y * q.x) + ww * p.y * q.y;
+}
+RtPiece rt_line_piece(RtLineArc arc, float3 v, float2 alphas, float r2, float reach2) {
+    const float3 narrow = float3(1.0f / alphas.x, 1.0f / alphas.y, 1.0f);
+    const float3 h = (arc.l + v) * narrow, w = arc.turn * narrow, off = cross(h, w);
+    // (Far off the lobe g may bend the other way: no more of that than leaves the transform one.)
+    const float hh = dot(h, h), hw = dot(h, w), flat_ = dot(w, w), bend = max(dot(h, v * narrow), -0.5f * dot(off, off) / hh), ww = flat_ + bend;
+    const float a2 = max(rt_line_bent(hh, hw, ww, arc.a, arc.a), 1e-6f * hh), b2 = max(rt_line_bent(hh, hw, ww, arc.b, arc.b), 1e-6f * hh), ab = rt_line_bent(hh, hw, ww, arc.a, arc.b);
+    const float area = sqrt(max(dot(off, off) + hh * bend, 1e-12f * hh * flat_));
+    const float across = max(arc.a.x * arc.b.y - arc.a.y * arc.b.x, 0.0f), over = 1.0f / sqrt(a2 * b2);
+    const float s = area * across * over, c = ab * over, angle = atan2(s, c);
+    // 1 / |M l|^2 = mean + even cos 2t + odd sin 2t, t the angle there from the first end.
+    const float mean = 0.5f * (hh + ww) / (area * area), even = 1.0f / a2 - mean;
+    const float odd = across > 1e-6f ? (dot(arc.a, arc.b) * a2 - ab) / (a2 * area * across) : 0.0f;
+    const float bow = angle < 0.2f ? angle * angle * angle * (2.0f / 3.0f - angle * angle * (2.0f / 15.0f)) : angle - s * c;  // angle - sin cos
+    const float all = max(mean * bow + s * c / a2 + odd * s * s, 0.0f) / area;
+    // The middle of its weight, as so much of either end.
+    const float third = s / (1.0f + c + 1e-6f), cubes = 1.0f + c + c * c;
+    const float first = mean * s + even * s * (1.0f - s * s * (2.0f / 3.0f)) + odd * s * third * cubes * (2.0f / 3.0f);
+    const float next = third * (mean - even + even * cubes * (2.0f / 3.0f)) + odd * s * s * (2.0f / 3.0f);  // (over s)
+    const float of_a = max(first - next * c, 0.0f) / sqrt(a2), of_b = max(next, 0.0f) / sqrt(b2);
+    const float2 y = of_a + of_b > 0.0f ? normalize(arc.a * of_a + arc.b * of_b) : normalize(arc.a + arc.b);
+    const float g = rt_line_bent(hh, hw, ww, y, y), d = rt_line_far(arc, y), d2 = d * d;
     RtPiece piece;
-    piece.l = rt_arc(e, w, over.y);
-    const float3 h = piece.l + v;
-    const float g = dot(h * h, narrow), d = p / max(cos(over.y), 1e-3f), d2 = d * d;
-    // (The lobe there times g^2 is all of it that turns slowly. A body the face cuts shows by its height there over its thickness.)
-    piece.weight = over.x * g * g * d2 / (p * (d2 + r2)) * rt_reach_window(d2, reach2) * saturate(piece.l.z * d / max(sqrt(r2), 1e-3f));
+    piece.l = arc.l * y.x + arc.turn * y.y;
+    // (A body the face cuts shows by its height there over its thickness.)
+    piece.weight = all * g * g * d2 / (arc.p * (d2 + r2)) * rt_reach_window(d2, reach2) * saturate(piece.l.z * d / max(sqrt(r2), 1e-3f));
     return piece;
 }
+// How many lights stand for an arc `wide` radians across: four at most.
 uint rt_arc_pieces(float wide) {
-    return min(uint(wide / kStrandPiece) + 1u, 11u);
+    return min(uint(wide / kLineArc) + 1u, 4u);
+}
+RtPiece rt_arc_piece(float3 e, float3 w, float p, float3 v, float2 alphas, float low, float wide, float r2, float reach2) {
+    return rt_line_piece(rt_line_arc(e, w, p, low, wide, v), v, alphas, r2, reach2);
 }
 
 // ---- The face as the lines' highlights take it: what the closure's lobes come to at one look (surface_closure.hlsli pbr_lit_on, pbr_look_lit, pbr_brushed and
@@ -90,7 +105,6 @@ struct RtStrandFace {
     float nv;
     RtStrandLobe body, coat;
     float2 shares;          // how much of each of the two the lamps bring (shade_lamp_share)
-    float lobe;             // how wide the narrowest is
 };
 static const float kStrandBoostStep = 0.02f;  // the boost is worked out again where the alpha has changed by more
 float2 rt_lobe_alphas(RtStrandLobe lobe, float even) {
@@ -152,9 +166,6 @@ RtStrandFace rt_strand_face(float3 n, float3 to_eye, PbrSurface s, PbrLook look,
     face.body = rt_strand_lobe(look.mirror_f0, look.mirror_f90, look.mirror, s.roughness, s.anisotropy, turn.by);
     face.coat = rt_strand_lobe(one * pbr_f0_of(s.coat_ior), one, one * look.coat, s.coat_roughness, 0.0f, float2(0.0f, 0.0f));
     face.shares = float2(shares.x, s.coat > 0.0f ? shares.y : 0.0f);
-    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
-    const float narrow = min(alphas.x, alphas.y);
-    face.lobe = 2.0f * (s.coat > 0.0f ? min(narrow, s.coat_roughness * s.coat_roughness) : narrow);
     return face;
 }
 // Its boosts for a segment whose nearest place is a light `spread` wide: before rt_strand_shine_of.
@@ -170,62 +181,36 @@ float3 rt_strand_framed(RtStrandFace face, float3 way) {
     return float3(dot(way, face.x), dot(way, face.y), dot(way, face.n));
 }
 
-// One segment's highlight over its lit piece, over the strand's colour and pi. `foot`, `way` in the face's frame, `u0` to `u1` the piece.
-float3 rt_segment_shine(float3 foot, float3 way, float u0, float u1, RtStrandFace face, float r2, float reach2) {
+// What one segment, as the place sees it, brings, over the strand's colour: what of it stands clear of the face, and what the face cuts, raised to the
+// middle of what shows of its body (rt_segment_piece; as one straight piece a long rail that dips into a floor lost or gained a quarter of its highlight).
+float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2) {
     float3 sum = float3(0.0f, 0.0f, 0.0f);
-    const float r = sqrt(r2), p = max(length(foot), 0.03f * r);
-    const float3 e = foot / p;
-    const float x0 = atan2(u0, p), x1 = atan2(u1, p);
-    const uint pieces = rt_arc_pieces(x1 - x0);
-    const float across = (x1 - x0) / float(pieces);
-    for (uint k = 0u; k < pieces; ++k) {
-        // As wide a light as the line is thick, from where this piece lies (pbr_lit_on: the lobe and the light's face folded together).
-        const float low = x0 + across * float(k), spread = r * cos(low + 0.5f * across) / p;
-        if (face.shares.x > 0.0f) {
-            const float2 a = rt_lobe_alphas(face.body, rt_lobe_even(face.body, spread));
-            const RtPiece piece = rt_arc_piece(e, way, p, face.v, a, low, across, r2, reach2);
-            sum += rt_lobe_light(face.body, face.v, piece.l, a) * (face.shares.x * piece.weight);
-        }
-        if (face.shares.y > 0.0f) {
-            const float2 a = rt_lobe_alphas(face.coat, rt_lobe_even(face.coat, spread));
-            const RtPiece piece = rt_arc_piece(e, way, p, face.v, a, low, across, r2, reach2);
-            sum += rt_lobe_light(face.coat, face.v, piece.l, a) * (face.shares.y * piece.weight);
-        }
-    }
-    return sum * (r2 / max(u1 - u0, 1e-6f));
-}
-// What one segment, as the place sees it, brings, over the strand's colour. `small_`: how much of the lobe's width its half may be as one light.
-float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2, float small_ = kStrandOneSmall) {
-    const float3 up = float3(0.0f, 0.0f, 1.0f);
-    const float r = sqrt(r2);
     seen.foot = rt_strand_framed(face, seen.foot);
     seen.way = rt_strand_framed(face, seen.way);
-    float3 sum = float3(0.0f, 0.0f, 0.0f);
-    const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), seen.foot.z, seen.way.z, seen.s, seen.half_, r2, reach2);
-    if (!(lit.share > 0.0f)) {
-        return sum;
-    }
-    // Small and far off the lobe it is one light at the middle of what it lays: the lobe hardly turns over it.
-    const float3 one_ = rt_segment_place(seen, up, 0.5f * (lit.from + lit.to), r);
-    const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_, spread = r / far_;
-    const float3 l = one_ / far_;
-    const float off_ = length(l - float3(-face.v.x, -face.v.y, face.v.z)) - across_;
-    if (across_ < small_ * min(face.lobe, kStrandOneCap) || (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_)) {
-        if (face.shares.x > 0.0f) {
-            sum += rt_lobe_light(face.body, face.v, l, rt_lobe_alphas(face.body, rt_lobe_even(face.body, spread))) * face.shares.x;
-        }
-        if (face.shares.y > 0.0f) {
-            sum += rt_lobe_light(face.coat, face.v, l, rt_lobe_alphas(face.coat, rt_lobe_even(face.coat, spread))) * face.shares.y;
-        }
-        return sum * (lit.share * seen.share / max(l.z, 0.01f) * kPbrPi);
-    }
+    const float r = sqrt(r2);
     for (uint cut = 0u; cut < 2u; ++cut) {
-        const RtSeen piece = rt_segment_piece(seen, up, r, cut);
-        if (piece.half_ > 0.0f) {
-            sum += rt_segment_shine(piece.foot, piece.way, piece.s - piece.half_, piece.s + piece.half_, face, r2, reach2) * (seen.share * piece.half_ / seen.half_);
+        const RtSeen part = rt_segment_piece(seen, float3(0.0f, 0.0f, 1.0f), r, cut);
+        if (!(part.half_ > 0.0f)) {
+            continue;
+        }
+        const float p = max(length(part.foot), 0.03f * r), low = atan2(part.s - part.half_, p), wide = atan2(part.s + part.half_, p) - low;
+        const uint pieces = rt_arc_pieces(wide);
+        for (uint n = 0u; n < pieces; ++n) {
+            const RtLineArc arc = rt_line_arc(part.foot / p, part.way, p, low + wide * float(n) / float(pieces), wide / float(pieces), face.v);
+            const float spread = r / rt_line_far(arc, float2(1.0f, 0.0f));  // as wide a light as the line is thick from there (pbr_lit_on)
+            if (face.shares.x > 0.0f) {
+                const float2 alphas = rt_lobe_alphas(face.body, rt_lobe_even(face.body, spread));
+                const RtPiece piece = rt_line_piece(arc, face.v, alphas, r2, reach2);
+                sum += rt_lobe_light(face.body, face.v, piece.l, alphas) * (face.shares.x * piece.weight);
+            }
+            if (face.shares.y > 0.0f) {
+                const float2 alphas = rt_lobe_alphas(face.coat, rt_lobe_even(face.coat, spread));
+                const RtPiece piece = rt_line_piece(arc, face.v, alphas, r2, reach2);
+                sum += rt_lobe_light(face.coat, face.v, piece.l, alphas) * (face.shares.y * piece.weight);
+            }
         }
     }
-    return sum * kPbrPi;
+    return sum * (kPbrPi * r2 * seen.share / (2.0f * seen.half_));
 }
 
 #endif  // NEBULA_RT_STRAND_SHINE_HLSLI
