@@ -42,8 +42,8 @@ struct RtSegmentLight {
     float from, to;   // the lit piece, along the line from its nearest point
     float brightest;  // the place on it that lights the face most
 };
-// The integral of (a + b u) over (u^2 + m^2) s, from u0 to u1.
-float rt_strand_over(float u0, float u1, float a, float b, float p2, float r2) {
+// The integral of (a + b u) over (u^2 + m^2) s, from u0 to u1, is a times x and b times y of this: the line's own, whichever way the face looks.
+float2 rt_strand_spans(float u0, float u1, float p2, float r2) {
     // (The atanh's part alone holds p to a thirtieth of the thickness, so it stays off 1.)
     const float q2 = max(p2, 0.001f * r2), m2 = q2 + r2, r = sqrt(r2), m = sqrt(m2);
     const float x0 = r * u0 / (m * sqrt(u0 * u0 + q2)), x1 = r * u1 / (m * sqrt(u1 * u1 + q2));
@@ -51,7 +51,16 @@ float rt_strand_over(float u0, float u1, float a, float b, float p2, float r2) {
     // atan(s1 / r) - atan(s0 / r), with s1 - s0 by the squares: no difference of two near numbers far off.
     const float s0 = sqrt(u0 * u0 + p2), s1 = sqrt(u1 * u1 + p2);
     const float along = atan(r * (u1 - u0) * (u1 + u0) / max((s0 + s1) * (r2 + s0 * s1), 1e-6f));
-    return max(a * across / (r * m) + b * along / r, 0.0f);
+    return float2(across / (r * m), along / r);
+}
+float rt_strand_over(float u0, float u1, float a, float b, float p2, float r2) {
+    const float2 spans = rt_strand_spans(u0, u1, p2, r2);
+    return max(a * spans.x + b * spans.y, 0.0f);
+}
+// The place of a line that lights a face most, from u0 to u1, by its height over the face, or near its nearest where the face cuts it.
+float rt_strand_brightest(float u0, float u1, float nearest, float h, float k, float p2, float r2) {
+    const float r = sqrt(r2), m2 = p2 + r2, high = h + k * nearest < r ? max(h, 0.0f) + r : h;
+    return max(u0, min(u1, 2.0f * k * m2 / max(3.0f * high + sqrt(9.0f * high * high + 8.0f * k * k * m2), 1e-6f)));
 }
 // The piece of a line from u0 to u1 (x, y) that stands between `low` and `high` over the face; none: y is not over x.
 float2 rt_strand_between(float u0, float u1, float h, float k, float low, float high) {
@@ -99,12 +108,9 @@ RtSegmentLight rt_segment_light(float p2, float h, float k, float s, float half_
         u1 = shows.y;
     }
     lit.share = min(sum * r2 / (2.0f * half_), 1.0f) * rt_reach_window(far2, reach2);  // (inside its body no more than a lamp's at its middle)
-    // The brightest place, by its height over the face, or near its nearest where the face cuts it.
-    const float m2 = p2 + r2, high = h + k * nearest < r ? max(h, 0.0f) + r : h;
-    const float best = 2.0f * k * m2 / max(3.0f * high + sqrt(9.0f * high * high + 8.0f * k * k * m2), 1e-6f);
     lit.from = u0;
     lit.to = u1;
-    lit.brightest = max(u0, min(u1, best));
+    lit.brightest = rt_strand_brightest(u0, u1, nearest, h, k, p2, r2);
     return lit;
 }
 

@@ -1395,7 +1395,7 @@ bool a_passes_groups_are_its_grids() {
         // (The reference's is transmit's own main, and the short denoiser's last pass the blur's.)
         file = file == "rt_transmit_reference" ? "rt_transmit" : file == "rt_denoise_blur_last" ? "rt_denoise_blur" : file;
         const std::string text = shader((file + ".hlsl").c_str());
-        const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u);") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
+        const int side = side_of(text) * (holds(text, "group.xy * 16u") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
         ++nodes;
         wide += asked == 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;
@@ -1596,9 +1596,38 @@ bool a_checkerboard_reaches_every_pixel() {
 bool the_lines_loops_end() {
     const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
     return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
-                      holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own = min(walk.level, walk.top);") &&
-                      holds(tiles, "const uint many = min(s_found[cut != 0u ? 1u : 0u], kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
+                      holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own_row = min(walk.level, walk.top);") &&
+                      holds(tiles, "const uint many = min(s_found[cut != 0u ? kLineCuts : 0u], kLineMost);") && holds(tiles, "[loop] while (starts != 0u && slot < kLineMost) {") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
                   "the glowing lines' passes: every loop has a limit that no image can move");
+}
+
+// The tiles' pass (rt_lines.hlsl) reads each picture at one place in it, for all it needs of a pixel; goes to the shared memory once a wave, never once a thread;
+// and adds the chances up by the waves' own sums. Planted: a second reading; an atomic of every thread's.
+bool the_lines_tiles_are_read_once() {
+    const auto once = [](const std::string& text) {
+        for (const char* image : {"g_guide.Load(", "g_normals.Load(", "g_material.Load(", "g_base.Load(", "g_item_map.Load("}) {
+            const std::size_t at = text.find(image);
+            if (at == std::string::npos || text.find(image, at + 1u) != std::string::npos) {
+                return false;
+            }
+        }
+        std::size_t atomics = 0u;
+        for (std::size_t at = text.find("Interlocked"); at != std::string::npos; at = text.find("Interlocked", at + 1u)) {
+            const std::size_t first = text.rfind("WaveIsFirstLane()", at), closed = text.rfind("\n}", at);
+            if (first == std::string::npos || at - first > 200u || (closed != std::string::npos && closed > first)) {
+                return false;
+            }
+            ++atomics;
+        }
+        return atomics == 6u && holds(text, "up_to = WavePrefixSum(mine);") && holds(text, "up_to += WaveActiveSum(before);");
+    };
+    const std::string tiles = shader("rt_lines.hlsl");
+    std::string again = tiles, all = tiles;
+    const std::string place = "    const uint quarter = own >> 4u";
+    const std::size_t at = std::min(tiles.find(place), tiles.size());
+    again.insert(at, "    const float4 first = g_guide.Load(int3(group.xy * 16u, 0));\n");
+    all.insert(at, "    InterlockedAdd(s_lines, countbits(reach));\n");
+    return expect(once(tiles) && !once(again) && !once(all), "rt_lines.hlsl: each picture read at one place, an atomic a wave");
 }
 
 // A line's highlight is one closed form a lobe and segment (rt_strand_shine.hlsli), and every segment that a patch lists is summed in every frame
@@ -3383,6 +3412,7 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
+    ok &= the_lines_tiles_are_read_once();
     ok &= the_lines_shine_in_closed_form();
     ok &= the_lines_pixels_take_turns();
     ok &= the_lamps_take_turns_in_fours();

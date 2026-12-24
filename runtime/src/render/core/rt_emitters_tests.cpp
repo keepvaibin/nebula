@@ -20,8 +20,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <numeric>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The lamps' falloff, the shaders' own text (runtime/shaders/rt/rt_falloff.hlsli), run here.
@@ -1866,7 +1868,7 @@ void test_strand_walk_from_a_higher_row() {
 void test_line_light_on_a_patch() {
     using namespace galaxy::pbr;
     AnyNumber any{47u};
-    double off = 0.0, off_planted = 0.0, all = 0.0, near_ones = 0.0, segments = 0.0;
+    double off = 0.0, off_planted = 0.0, all = 0.0, near_ones = 0.0, segments = 0.0, at_places = 0.0, at_places_planted = 0.0, at_places_all = 0.0;
     std::vector<double> worst;
     for (int trial = 0; trial < 3000; ++trial) {
         const float size = any(300.0f, 1600.0f), r = any(8.0f, 30.0f), room = any(1.0f, 20.0f), turn = trial % 3 == 0 ? 1e-3f : any(0.001f, 0.2f), rise = turn * room;
@@ -1898,6 +1900,13 @@ void test_line_light_on_a_patch() {
                 const float light = lays(k, middle + corner.place * room, faces(corner.turn.x, corner.turn.y));
                 corners[c] += close[k] ? 0.0f : light;
                 planted[c] += light;
+                // (As the pass has it: four places, the last three points at one of them, whose integrals serve three ways to look.)
+                const auto once = [&](uint from) {
+                    return line_around_lays(line_around(rt_segment_moved(seen, line_corner(from).place * room), r * r, 1.6e7f), faces(corner.turn.x, corner.turn.y), r * r, 1.6e7f);
+                };
+                at_places += std::fabs(once(std::min(c, 3u)) - light);
+                at_places_planted += std::fabs(once(std::min(c, 2u)) - light);
+                at_places_all += light;
             }
         }
         for (int pixel = 0; pixel < 8; ++pixel) {
@@ -1927,6 +1936,56 @@ void test_line_light_on_a_patch() {
                 worst[worst.size() * 99u / 100u], worst.back(), near_ones / (segments / 64.0), 64.0, off_planted / all);
     expect(off < 0.002 * all && worst[worst.size() * 99u / 100u] < 0.015, "the light on a patch by its six points is every segment's");
     expect(off_planted > 5.0 * off, "planted: with every segment by the six points it is not");
+    std::printf("its light at the six points out of four places: off %.6f of it (from three places, planted: %.4f)\n", at_places / at_places_all, at_places_planted / at_places_all);
+    expect(at_places < 1e-3 * at_places_all && at_places_planted > 2e-3 * at_places_all, "a segment's integrals at one place serve every face there");
+}
+
+// The tile's chances add up in three steps (rt_lines.hlsl): over a thread's run of the list, over the wave's lanes before it, over the waves before its own, each
+// wave with its place in the group by the one atomic it asks, in whatever order the waves come and the lanes lie. Planted: a thread's place in the group taken for
+// its place in the list.
+void test_the_chances_add_up() {
+    AnyNumber any{103u};
+    int wrong = 0, planted = 0;
+    for (int trial = 0; trial < 3000; ++trial) {
+        const std::size_t many = 1u + static_cast<std::size_t>(any(0.0f, 175.99f));
+        std::vector<std::uint32_t> chance(many), sums(many);
+        for (std::uint32_t& c : chance) {
+            c = 1u + static_cast<std::uint32_t>(any(0.0f, 16777215.0f));
+        }
+        std::partial_sum(chance.begin(), chance.end(), sums.begin());
+        std::vector<std::uint32_t> threads(64u);  // which thread each wave's lanes are, the waves one after the other as they come
+        std::iota(threads.begin(), threads.end(), 0u);
+        const std::size_t wide = std::size_t{4u} << trial % 5;  // 4 to 64 lanes, the waves in any order, the lanes too
+        for (std::size_t n = threads.size() - 1u; trial % 2 != 0 && n > 0u; --n) {
+            std::swap(threads[n], threads[static_cast<std::size_t>(any(0.0f, static_cast<float>(n) + 0.99f))]);
+        }
+        for (int fault = 0; fault < 2; ++fault) {
+            std::vector<std::uint32_t> waves(64u), got(many);
+            const auto run = [&](std::size_t at) {  // (`at` a lane's place among all the lanes)
+                const std::size_t own = fault == 0 ? at : threads[at];
+                return std::pair{many * own / 64u, many * (own + 1u) / 64u};
+            };
+            const auto mine = [&](std::size_t at) { return std::accumulate(chance.begin() + static_cast<std::ptrdiff_t>(run(at).first), chance.begin() + static_cast<std::ptrdiff_t>(run(at).second), 0u); };
+            for (std::size_t at = 0; at < 64u; ++at) {
+                waves[at / wide * wide] += mine(at);
+            }
+            for (std::size_t at = 0; at < 64u; ++at) {
+                std::uint32_t up_to = 0u;
+                for (std::size_t before = at / wide * wide; before < at; ++before) {
+                    up_to += mine(before);
+                }
+                for (std::size_t wave = 0; wave < at / wide * wide; ++wave) {
+                    up_to += waves[wave];
+                }
+                for (std::size_t m = run(at).first; m < run(at).second; ++m) {
+                    got[m] = up_to += chance[m];
+                }
+            }
+            (fault == 0 ? wrong : planted) += got != sums;
+        }
+    }
+    std::printf("the chances of a tile's segments in three steps: %d of 3000 lists wrong (planted: %d)\n", wrong, planted);
+    expect(wrong == 0 && planted > 1000, "a list's chances add up in its own order whatever the waves are");
 }
 
 // A strand's walk takes joints: against every piece of it one by one, its light and its highlight are the same, for a fraction of the segments.
@@ -2115,13 +2174,15 @@ void test_few_pixels_of_a_patch() {
 
 // The segments of a line take their rows from one walk down its tree (rt_lines.hlsl line_rows), a run of them at a time: the same joints settle it, each
 // summed by the same segment, as when each segment walks from the top by itself, in fewer looks. The list may hold joints, leave pieces out, and a run may
-// begin anywhere in it. Planted: a walk that goes on where the one before it did not end.
+// begin anywhere in it; and a line's four quarters, found by a thread each, may stand in it in any order. Planted: a walk that goes on where the one before it did
+// not end; a joint's own first segment left out where another under it came before it.
 void test_one_walk_for_a_line() {
     using namespace galaxy::pbr;
     AnyNumber any{61u};
     long looks[2] = {};
-    int wrong = 0, planted = 0;
+    int wrong = 0, planted[2] = {};
     for (int trial = 0; trial < 20000; ++trial) {
+        const bool mixed = trial / 6 % 2 != 0;
         const uint top = 1u + static_cast<uint>(trial) % 6u, count = 1u << top;
         std::vector<int> settles(2u * count);  // by joint, `count` + its place in its row under the rows above: 0 not, 1 it shows nowhere, 2 it stands for its pieces
         for (int& s : settles) {
@@ -2140,11 +2201,15 @@ void test_one_walk_for_a_line() {
             }
             piece += 1u << own;
         }
+        if (mixed) {
+            const uint rows = top - std::min(top, 2u), turned = 1u + static_cast<uint>(any(0.0f, 2.99f));
+            std::ranges::stable_sort(list, {}, [&](const Listed& at) { return ((at.piece >> rows) + turned) & 3u; });
+        }
         // Each by itself: the row, and whether it is the one that sums it.
-        std::vector<std::pair<uint, bool>> alone, one, off;
+        std::vector<std::pair<uint, bool>> alone, one, off[2];
         for (const Listed& at : list) {
             for (uint level = top;; --level) {
-                ++looks[0];
+                looks[0] += !mixed;
                 const int s = settles[joint(at.piece, level)];
                 if (s != 0 || level == at.own) {
                     alone.emplace_back(level, s != 1 && (at.piece >> level << level) == at.piece);
@@ -2152,19 +2217,19 @@ void test_one_walk_for_a_line() {
                 }
             }
         }
-        for (int fault = 0; fault < 2; ++fault) {
-            auto& rows = fault == 0 ? one : off;
+        for (int fault = 0; fault < 3; ++fault) {
+            auto& rows = fault == 0 ? one : off[fault - 1];
             uint from = 0u, until = 0u;
             const std::size_t cut = static_cast<std::size_t>(any(0.0f, static_cast<float>(list.size())));
             for (std::size_t n = 0; n < list.size(); ++n) {
                 const Listed at = list[n];
                 const bool same = n != 0u && n != cut;  // (a second thread begins at `cut`)
-                if (same && at.piece >= from && at.piece < until) {
+                if (same && (at.piece > from || (fault == 2 && at.piece == from)) && at.piece < until) {
                     rows.emplace_back(0u, false);
                     continue;
                 }
-                for (uint level = line_row_from(same && (at.piece == until || fault != 0), at.piece, top);; --level) {
-                    looks[1] += fault == 0;
+                for (uint level = line_row_from(same && (at.piece == until || fault == 1), at.piece, top);; --level) {
+                    looks[1] += fault == 0 && !mixed;
                     const int s = settles[joint(at.piece, level)];
                     if (s != 0 || level <= at.own) {
                         from = at.piece >> level << level;
@@ -2184,11 +2249,12 @@ void test_one_walk_for_a_line() {
             return true;
         };
         wrong += !same_sums(one);
-        planted += !same_sums(off);
+        planted[0] += !same_sums(off[0]);
+        planted[1] += !same_sums(off[1]);
     }
-    std::printf("a line's rows by one walk: %ld looks for %ld, %d lines wrong (planted: %d)\n", looks[1], looks[0], wrong, planted);
+    std::printf("a line's rows by one walk: %ld looks for %ld, %d lines wrong (planted: %d, %d)\n", looks[1], looks[0], wrong, planted[0], planted[1]);
     expect(wrong == 0 && looks[1] * 10 < looks[0] * 7, "a line's segments take the same rows from one walk as each from its own");
-    expect(planted > 100, "planted: the walk goes on where the one before it did not end");
+    expect(planted[0] > 100 && planted[1] > 100, "planted: the walk goes on where the one before it did not end; a joint's first segment comes late");
 }
 
 // The pixels the lines are worked out at where one of each 2 x 2 is (rt_line_fit.hlsli line_grid), and on the lamps' checkerboard half of those: exactly that many,
@@ -3069,6 +3135,7 @@ int main() {
     test_strand_paths();
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
+    test_the_chances_add_up();
     test_highlight_joints_of_a_patch();
     test_one_walk_for_a_line();
     test_the_lines_grid();
