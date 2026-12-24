@@ -16,8 +16,9 @@
 #include "rt_sampling.hlsli"  // rt_in_frame
 
 static const float kStrandPiece = 0.3f;  // the widest piece of an arc one fit stands for, radians
-// A segment further off the lobe's middle than so many of its widths, and smaller than so much of that way, is one light (rt_strand_shine_of).
-static const float kStrandOneOff = 4.0f, kStrandOneWide = 0.3f;
+// A segment is one light (rt_strand_shine_of) where the lobe hardly turns over it: its half is smaller than so much of the lobe's width, or it is further
+// off the lobe's middle than so many of those, and smaller than so much of that way.
+static const float kStrandOneSmall = 0.15f, kStrandOneCap = 0.3f, kStrandOneOff = 4.0f, kStrandOneWide = 0.3f;
 
 struct RtLobeFit {
     float a, b, c;
@@ -145,7 +146,7 @@ float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2
     const float3 one_ = rt_segment_place(seen, n, 0.5f * (lit.from + lit.to), r);
     const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_;
     const float off_ = length(one_ / far_ - (n * (2.0f * dot(n, to_eye)) - to_eye)) - across_;
-    if (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_) {
+    if (across_ < kStrandOneSmall * min(face.lobe, kStrandOneCap) || (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_)) {
         float3 l;
         rt_in_frame(n, to_eye, one_ / far_, unused, l);
         l = pbr_turned(l, face.turn);

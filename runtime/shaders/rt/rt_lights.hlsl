@@ -36,7 +36,7 @@ Texture2D<float4> g_line_light : register(t16);         // what the glowing line
 Texture2D<float4> g_line_shine : register(t17);
 Texture2D<uint> g_line_pick : register(t18);
 // rgb the light on the body; a how wide the light's shadows are, units (twice the lamp's radius: the denoiser blurs no wider;
-// kNoOccluder where none reaches), -1 where no ray was cast this frame (Low's checkerboard).
+// kNoOccluder where none reaches), -1 where no ray was cast this frame (the checkerboard).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights : register(u0);
 // The pixel's reservoir: r, g the kept light's number in this frame's list, from 1, in two parts (each whole in a half
 // float; 0: none), g the point of its disc too (kLampPoints, times 8); b its weight (what its unshadowed light is
@@ -208,7 +208,7 @@ void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, 
         const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
         const LampLine line_ = lamp_line(pick >> 16u);
         const RtSeen seen = rt_segment_seen(pick & 0xFFFFu, s.at);
-        const float2 u = rt_sample(uint2(pixel), g_more.y, kSampleLightDisc | kSampleSecond);
+        const float2 u = rt_sample(uint2(pixel), s_lamps_frame, kSampleLightDisc | kSampleSecond);
         RtStrandDraw drawn = rt_strand_draw(u.y * line_lays(line_, pick & 0xFFFFu, s.at, s.smooth_).share);
         rt_strand_pass(drawn, seen, s.smooth_, line_.r2, line_.reach2);
         const float3 to = drawn.to;
@@ -250,10 +250,11 @@ void lights_at(uint3 id, out float4 held) {
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, kNoOccluder);
         return;
     }
-    // Low (R-2): a checkerboard of rays on the opaque layer, the other half each frame. A pixel left out carries the frame
-    // before's reservoir at its point, its light renumbered into this frame's list, and marks its share (a -1): the
-    // denoiser's first pass takes its neighbours'.
-    if (level == 1u && !second && ((id.x + id.y + g_more.y) & 1u) != 0u) {
+    // The checkerboard on the opaque layer, the other half each frame. A pixel left out carries the frame before's reservoir at its point, its light
+    // renumbered into this frame's list, and marks its share (a -1): the denoiser's first pass takes its neighbours'.
+    s_lamps_frame = g_more.y;
+    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), g_material.Load(int3(pixel, 0)), g_item_map.Load(int3(pixel, 0)).x)) {
+        g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         if (rt_history()) {
             const float4 motion = g_motion.Load(int3(pixel, 0));
             uint across, high;
@@ -340,7 +341,7 @@ void lights_at(uint3 id, out float4 held) {
                     }
                     until[word] = all;
                 }
-                const float step_ = all / float(tries), first = lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
+                const float step_ = all / float(tries), first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
                 uint taken = 0u;
                 [loop] for (uint again = 0u; again < 16u && all > 0.0f && taken < tries; ++again) {
                     if (lamp_tried(until[again], step_, first, tries) <= taken) {
@@ -367,7 +368,7 @@ void lights_at(uint3 id, out float4 held) {
         float sum = 0.0f;
         LampSample canon;
         canon.index = 0xFFFFFFFFu;
-        canon.point_ = min(uint(rt_sample(id.xy, g_more.y, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
+        canon.point_ = min(uint(rt_sample(id.xy, s_lamps_frame, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
         canon.weight = canon.shows = 0.0f;
         canon.count = float(tries);
         canon.light = float3(0.0f, 0.0f, 0.0f);
@@ -442,7 +443,7 @@ void lights_at(uint3 id, out float4 held) {
                 }
                 float2 from_at = was;
                 if (j != 0u) {
-                    const float2 near_ = rt_sample(id.xy, g_more.y, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
+                    const float2 near_ = rt_sample(id.xy, s_lamps_frame, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
                     const float turn = near_.x * 6.2831853f;
                     from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
                 }
@@ -530,13 +531,13 @@ void lights_at(uint3 id, out float4 held) {
     g_lights[id.xy] = rt_finite(float4(added, wide));
 }
 
-// Low's checkerboard (R-2, lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the board's
-// two colours (one traced, one that carries its reservoir from the frame before), on a grid half the width (the walk's
-// dispatch), so every wave traces whole; a thread a pixel left half of each wave's lanes waiting on the others' rays.
-// Every other level, and the second layer, a thread a pixel. (One call of lights_at either way: the pass's code once.)
+// The checkerboard (lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the one lit and then the one
+// that carries its reservoir from the frame before, on a grid half the width (the walk's dispatch), so every wave traces whole;
+// a thread a pixel left half of each wave's lanes waiting on the others' rays. Else, and on the second layer, a thread a pixel.
+// (One call of lights_at either way: the pass's code once.)
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
-    const bool pairs = rt_part(kPartLights) == 1u && !rt_second_layer();
+    const bool pairs = g_pass.y != 0u && !rt_second_layer();
     // The group's lamps, where the tile lists more than a pixel tries.
     if (flat < 16u) {
         s_reach[flat] = 0u;
@@ -566,7 +567,7 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_lights.GetDimensions(width, height);
     [loop] for (uint k = 0u; k < (pairs ? 2u : 1u); ++k) {
-        const uint2 at = pairs ? uint2(thread.x * 2u + k, thread.y) : thread.xy;
+        const uint2 at = pairs ? uint2(thread.x * 2u + (((thread.y ^ g_more.y) & 1u) ^ k), thread.y) : thread.xy;
         float4 held;
         lights_at(uint3(at, thread.z), held);
         if (at.x < width && at.y < height) {
