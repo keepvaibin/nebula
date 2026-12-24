@@ -2926,8 +2926,18 @@ bool the_hot_passes_ask_for_less() {
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a lamp's shadow by the one walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    ok &= expect(holds(lights, "for (uint word = 0u; word < min((lights + 31u) >> 5u, 16u); ++word) {") && holds(lights, "canon.count = min(float(lights), kLampsStand);"),
-                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19)");
+    // Every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19); at Medium four of them, by its preset, and there
+    // no pixel shows a sum that was only guessed at. Planted: four at every preset; the four's sum taken for all of them; four that stand for four.
+    const auto candidates = [&](const std::string& text) {
+        return holds(text, "const uint words = min((lights + 31u) >> 5u, 16u);") && holds(text, "reaching += countbits(s_reach[w]);") && holds(text, "const bool some = level == 2u && reaching > kLampTries;") &&
+               holds(text, "const uint tries = some ? kLampTries : reaching;") && holds(text, "canon.count = min(float(some ? tries : lights), kLampsStand);") &&
+               holds(text, "if (some && passed++ != lamp_tried(tried, tries, reaching, start)) {") && holds(text, "sum *= some ? float(reaching) / float(tries) : 1.0f;") &&
+               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);") && constant(shader("rt_lights_reuse.hlsli"), "kLampTries") == 4.0;
+    };
+    const auto without = [](std::string text, const std::string& from, const std::string& to) { return text.replace(std::min(text.find(from), text.size()), from.size(), to); };
+    ok &= expect(candidates(lights) && !candidates(without(lights, "level == 2u && reaching", "reaching")) && !candidates(without(lights, "some ? 0.0f : lamp_all_shown(arrives)", "lamp_all_shown(arrives)")) &&
+                     !candidates(without(lights, "some ? float(reaching) / float(tries) : 1.0f", "1.0f")),
+                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, four of them at Medium");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
@@ -3044,9 +3054,9 @@ bool the_hot_passes_ask_for_less() {
     // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
     const auto all_shown = [](const std::string& text) {
         return holds(text, "lerp(kept.light * kept.weight, all_light * arrives, all_shown)") && holds(text, "lerp(whole * kept.weight, all_shine * (arrives * good), all_shown)") &&
-               holds(text, "all_shown = lamp_all_shown(arrives);");
+               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);");
     };
-    ok &= expect(all_shown(lights) && !all_shown(changed(lights, "lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
+    ok &= expect(all_shown(lights) && !all_shown(changed(lights, "some ? 0.0f : lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
     // The lamps: where a tile lists many the group's threads sort out those that reach what it shows, in step, before any pixel draws; and each pixel weighs
     // each of those once, by what it shows there, and draws one in the same walk (rt_reuse_tests.cpp has the light it gives). Planted: drawn before the
     // group is done; a short list not marked; from the blue noise's 256 places alone; the weight of one of many.

@@ -1992,6 +1992,44 @@ static void a_walk_draws_each_by_its_share() {
     std::printf("a walk over up to 512 lamps: each part drawn within %.2f %% of its share, their sum within %.4f %%: %s\n", worst * 100.0, summed * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// Medium's four candidates (rt_lights_reuse.hlsli lamp_tried) out of up to the 512 lamps of a full list, from the blue noise's 256 numbers: each lamp is tried
+// as often as any other, none twice in a pixel, all of them in the list; and what they show, each for its part, is on average what all of them do. The
+// fault: the 256 numbers alone.
+static void four_are_tried_for_all() {
+    constexpr uint kWithin = 512u;
+    double worst = 0.0, summed = 0.0;
+    bool apart = true;
+    uint seed = 131u;
+    for (const uint reaching : {5u, 6u, 9u, 23u, 64u, 293u, 512u}) {
+        std::vector<double> tried(reaching);
+        std::vector<float> shows(reaching);
+        double truth = 0.0, got = 0.0;
+        for (float& show : shows) {
+            show = std::pow(100.0f, rt_random(seed));
+            truth += static_cast<double>(show);
+        }
+        for (uint d = 0u; d < 256u * kWithin; ++d) {
+            const float drawn = (static_cast<float>(d >> 9u) + 0.5f) / 256.0f, u = g_blind ? drawn : lamp_first(drawn, ((d & 511u) << 23u) + (1u << 22u));
+            uint last = 0xFFFFFFFFu;
+            for (uint k = 0u; k < kLampTries; ++k) {
+                const uint at = lamp_tried(k, kLampTries, reaching, u);
+                apart = apart && at < reaching && (k == 0u || at > last);
+                last = at;
+                tried[std::min(at, reaching - 1u)] += static_cast<double>(reaching) / (4.0 * 256.0 * kWithin);
+                got += static_cast<double>(shows[std::min(at, reaching - 1u)]) * static_cast<double>(reaching) / (4.0 * 256.0 * kWithin);
+            }
+        }
+        for (const double often : tried) {
+            worst = std::max(worst, std::abs(often - 1.0));
+        }
+        summed = std::max(summed, std::abs(got / truth - 1.0));
+    }
+    const bool good = apart && (g_blind ? worst > 0.05 : worst < 0.01 && summed < 0.002);
+    g_ok = g_ok && good;
+    std::printf("four lamps tried of up to 512: each as often as any other within %.2f %%, what they show within %.3f %%, none twice: %s\n", worst * 100.0, summed * 100.0,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // A new cell of the radiance cache (rt_sharc_take.hlsli): up to four threads at once, a step at a time in any order, with keys that share their first slot, some their
 // first half, in tables from empty to full where slots have come free before a key's own. Every thread gets a cell of its own key while one is free, all of
 // one key the same, and no key has two. The fault: a slot whose second half is not written yet is passed over as another key's.
@@ -2885,6 +2923,7 @@ int main() {
         a_thin_thing_keeps_its_lamp();
         a_lamp_that_brings_nothing_is_not_drawn();
         a_walk_draws_each_by_its_share();
+        four_are_tried_for_all();
         a_key_has_one_cell();
         a_neighbour_is_of_the_same_stuff();
         a_reservoir_comes_back_whole();

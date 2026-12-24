@@ -5,7 +5,7 @@
 // sampling: Talbot et al. 2005). A pixel keeps ONE light, chosen in proportion to what each would add here unshadowed,
 // out of:
 //   this frame's candidates: every light of the tile's that reaches what its 8 x 8 pixels show (group_lamps), each weighed once and one drawn in
-//   the same walk (lamp_drawn), so the sum of them all, unshadowed, is known without noise;
+//   the same walk (lamp_drawn), so the sum of them all, unshadowed, is known without noise; at Medium four of them (lamp_tried);
 //   the reservoirs of the frame before at the pixel's own point (found by its motion) and at one near it, where the surface
 //   there is the pixel's own (lamp_was_here: its item, plane, facing and stuff): each stands for all the candidates it
 //   was itself chosen among, so a pixel sees what hundreds of tries would find.
@@ -374,20 +374,35 @@ void lights_at(uint3 id, out float4 held) {
         canon.index = 0xFFFFFFFFu;
         canon.point_ = min(uint(rt_sample(id.xy, s_lamps_frame, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
         canon.weight = canon.shows = 0.0f;
-        canon.count = min(float(lights), kLampsStand);
+        // How many of the group's lamps are candidates: all of them, but at Medium four.
+        const uint words = min((lights + 31u) >> 5u, 16u);
+        uint reaching = 0u;
+        [loop] for (uint w = 0u; w < words; ++w) {
+            reaching += countbits(s_reach[w]);
+        }
+        const bool some = level == 2u && reaching > kLampTries;
+        const uint tries = some ? kLampTries : reaching;
+        canon.count = min(float(some ? tries : lights), kLampsStand);
         canon.light = float3(0.0f, 0.0f, 0.0f);
         canon.place = float4(0.0f, 0.0f, 0.0f, 0.0f);
         canon.slot = 0u;
         g_lamp_on = on;
-        // What all the lamps would lay on the body and show on the faces, unshadowed (lamp_all_shown); the highlight's way by nearness.
+        // What the candidates would lay on the body and show on the faces, unshadowed (lamp_all_shown); the highlight's way by nearness.
         const bool under = (g_more.z & 4096u) != 0u;
         float3 all_light = float3(0.0f, 0.0f, 0.0f), all_shine = float3(0.0f, 0.0f, 0.0f);
         float shine_near = 0.0f;
-        [loop] for (uint word = 0u; word < min((lights + 31u) >> 5u, 16u); ++word) {
+        const float start = some ? lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).y, rt_hash(seed ^ 0x7F4A7C15u)) : 0.0f;
+        uint passed = 0u, tried = 0u;
+        [loop] for (uint word = 0u; word < words; ++word) {
             uint bits = s_reach[word];
-            [loop] while (bits != 0u) {
-                const uint index = g_tiles.Load(g_glow.z + (run.x + word * 32u + firstbitlow(bits)) * 4u);
+            [loop] while (bits != 0u && tried < tries) {
+                const uint bit = firstbitlow(bits);
                 bits &= bits - 1u;
+                if (some && passed++ != lamp_tried(tried, tries, reaching, start)) {
+                    continue;
+                }
+                ++tried;
+                const uint index = g_tiles.Load(g_glow.z + (run.x + word * 32u + bit) * 4u);
                 float4 place;
                 uint slot;
                 float3 light;
@@ -409,6 +424,7 @@ void lights_at(uint3 id, out float4 held) {
                 }
             }
         }
+        sum *= some ? float(reaching) / float(tries) : 1.0f;  // (each stands for as many)
         canon.weight = canon.index != 0xFFFFFFFFu ? sum / canon.shows : 0.0f;
         // The frame before's reservoirs at the pixel's point and near it, where the surface there is the pixel's own: each its light (this frame's
         // number; none where it kept none, its light is gone, or it found it in shadow), its contribution weight, its confidence (the candidates
@@ -474,7 +490,7 @@ void lights_at(uint3 id, out float4 held) {
             if (under) {
                 kept.light *= rt_water_absorb(length(kept.place.xyz - s.at));
             }
-            const float arrives = kept.weight * kept.shows / max(sum, 1e-20f), all_shown = lamp_all_shown(arrives);
+            const float arrives = kept.weight * kept.shows / max(sum, 1e-20f), all_shown = some ? 0.0f : lamp_all_shown(arrives);
             // Far over what a picture shows is cut.
             added = min(lerp(kept.light * kept.weight, all_light * arrives, all_shown), float3(32.0f, 32.0f, 32.0f));
             wide = clamp(length(kept.place.xyz - s.at), 1.0f, kNoOccluder);
