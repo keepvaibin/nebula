@@ -3047,26 +3047,18 @@ bool the_hot_passes_ask_for_less() {
                      !levels(changed(indirect, "(mode == kModeHigh ? kRtShadeLightRay : 0u)", "kRtShadeLightRay")) &&
                      !levels(changed(indirect, "if ((g_pass.z & 2u) != 0u && rt_screen", "if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen")),
                  "rt_indirect.hlsl: what stands stays, and what Medium spares is the lamps' shadow rays");
-    // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
-    // Neither the lamps' nor the bounce's where the point stands in the picture. Planted: from the pixel's own; from any surface; where it stands too; the jitter taken for a move.
-    const auto shuffles = [](const std::string& text) {
-        return holds(text, "if ((g_more.z & 2048u) != 0u && !still) {") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
-               holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
+    // A kept sample is handed on from the pixel's own place whatever denoiser follows, the lamps' and the bounce's: neither pass takes one over from another pixel of a square
+    // for the raw signals (g_more.z 2048) of Ray Reconstruction, which drew such an exchange as specks. Planted: an own one taken from beside.
+    const auto own_place = [](const std::string& ray, const std::string& shades, const std::string& lamps) {
+        return holds(ray, "const int2 at = int2(floor(r.stood));\n        GiOther o;\n        r.again = gi_other(at, g_guide_before.Load(int3(at, 0)), true") &&
+               holds(shades, "const int2 at = int2(floor(centre + offset));") && holds(shades, "if (!gi_other(at, g_guide_before.Load(int3(at, 0)), own") &&
+               holds(lamps, "float2 from_at = then.was;\n            if (j != 0u) {") && holds(lamps, "const int2 from = int2(floor(from_at));\n            float4 there, theirs;\n            if (!lamp_was_here(then, from, there, theirs)) {") &&
+               !holds(ray, "2048u") && !holds(shades, "2048u") && !holds(lamps, "2048u");
     };
-    const auto lamps_shuffle = [](const std::string& text) {
-        return holds(text, "if (j == 0u && (g_more.z & 2048u) != 0u && !then.stands) {") && holds(text, "ours = lamp_was_here(then, beside, there, theirs);") &&
-               holds(text, "then.stands = then.away > 0.0f && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
-    };
-    ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "(g_more.z & 2048u) != 0u && !still", "false")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
-                     lamps_shuffle(lights) && !lamps_shuffle(changed(lights, "j == 0u && (g_more.z & 2048u) != 0u", "false")) && !lamps_shuffle(changed(lights, "ours = lamp_was_here(then, beside, there, theirs);", "ours = true;")) &&
-                     !lamps_shuffle(changed(lights, " && !then.stands", "")) && !lamps_shuffle(changed(lights, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
-                 "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
-    const auto still_kept = [](const std::string& text) {
-        return holds(text, "(g_more.z & 2048u) != 0u && !still) {") &&
-               holds(text, "const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
-    };
-    ok &= expect(still_kept(indirect) && !still_kept(changed(indirect, " && !still)", ")")) && !still_kept(changed(indirect, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
-                 "rt_indirect.hlsl: a point that is still in the picture keeps its own sample");
+    const std::string casts = shader("rt_indirect_ray.hlsli"), shades = shader("rt_indirect.hlsl");
+    ok &= expect(own_place(casts, shades, lights) && !own_place(changed(casts, "int2(floor(r.stood))", "int2(floor(r.stood)) ^ 3"), shades, lights) &&
+                     !own_place(casts, shades, changed(lights, "const int2 from = int2(floor(from_at));", "const int2 from = (g_more.z & 2048u) != 0u ? int2(floor(from_at)) ^ 3 : int2(floor(from_at));")),
+                 "a kept sample is the pixel's own, with Ray Reconstruction too");
     // A lamp's reservoir is taken over from the pixel's own surface alone, by one test and in one place: its item, its plane, its facing, its stuff; by the
     // own point, the one beside it and the pixel the checkerboard leaves out. Planted: each of the four not asked; the pixel left out asks nothing.
     const auto one_surface = [](const std::string& text) {

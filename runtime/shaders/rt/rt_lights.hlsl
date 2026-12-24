@@ -24,8 +24,7 @@
 // The second layer (g_pass.x 1: the nearest blended surface a pixel) is done the same way, with its own reservoirs.
 #include "rt_common.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
-#include "rt_history.hlsli"  // rt_shuffled, rt_penumbra
-#include "rt_rr_motion.hlsli"  // rr_jitter_step
+#include "rt_history.hlsli"  // rt_penumbra
 #include "rt_strand_shine.hlsli"  // rt_in_its_colour
 
 Texture2D<float4> g_guide : register(t9);
@@ -274,7 +273,6 @@ struct LampThen {
     float2 was;    // its place in that picture
     float3 at, n;  // from that frame's eye
     float away;    // 0: not seen then
-    bool stands;   // the point has moved by less than a quarter of a pixel in the picture, the upscaler's jitter aside
     float4 guide;
     uint stuff;
     int2 size;
@@ -283,7 +281,6 @@ LampThen lamp_then(int2 pixel, float4 guide, float4 motion, float4 material) {
     LampThen then;
     then.was = float2(pixel) + 0.5f + motion.xy;
     then.away = guide.a != 0.0f && rt_history() && motion.z > 1.0f ? motion.z : 0.0f;
-    then.stands = then.away > 0.0f && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);
     then.at = rt_eye_ray(g_ray_before, then.was) * then.away;
     then.n = guide.a != 0.0f ? rt_normal_before(rt_unpack_normal(guide.a)) : float3(0.0f, 0.0f, 1.0f);
     then.guide = guide;
@@ -440,16 +437,9 @@ void lights_at(uint3 id, out float4 held) {
                 const float turn = near_.x * 6.2831853f;
                 from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
             }
-            int2 from = int2(floor(from_at));
+            const int2 from = int2(floor(from_at));
             float4 there, theirs;
-            bool ours = false;
-            // Raw signals: rt_shuffled. Not where the point stands: there the exchange is all that changes, and the other denoiser shows it as a shimmer.
-            [branch] if (j == 0u && (g_more.z & 2048u) != 0u && !then.stands) {
-                const int2 beside = clamp(rt_shuffled(from, rt_hash(g_more.y)), int2(0, 0), then.size - 1);
-                ours = lamp_was_here(then, beside, there, theirs);
-                from = ours ? beside : from;
-            }
-            if (!ours && !lamp_was_here(then, from, there, theirs)) {
+            if (!lamp_was_here(then, from, there, theirs)) {
                 continue;
             }
             float behind;

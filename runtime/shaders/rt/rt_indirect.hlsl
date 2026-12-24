@@ -226,18 +226,12 @@ void indirect_at(int2 pixel, int2 size, RtRayHit hit) {
                 const float2 u = rt_random2(seed);
                 offset = sqrt(u.x) * kReuseRadius * float2(cos(2.0f * kRtPi * u.y), sin(2.0f * kRtPi * u.y));
             }
-            int2 at = int2(floor(centre + offset));
+            const int2 at = int2(floor(centre + offset));
             if (any(at < int2(0, 0)) || any(at >= size)) {
                 continue;
             }
-            float4 was;
-            [branch] if (own) {
-                at = gi_own_from(at, size, motion, was);
-            } else {
-                was = g_guide_before.Load(int3(at, 0));
-            }
             GiOther o;
-            if (!gi_other(at, was, own, guide, motion, x, n, s.away, goes, now_from_before, o)) {
+            if (!gi_other(at, g_guide_before.Load(int3(at, 0)), own, guide, motion, x, n, s.away, goes, now_from_before, o)) {
                 continue;
             }
             if (own && again) {
