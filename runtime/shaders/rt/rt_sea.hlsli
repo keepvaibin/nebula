@@ -203,7 +203,6 @@ float sea_drawn_angle() { return max(abs(g_ray.x), 2.0f * abs(g_ray.w) / kWaveLi
 // The slopes read by a quadratic B-spline (a texel's box over the bilinear tent, the box by two-point Gauss: four reads 1 / (2 sqrt 3) of a
 // texel off), not by straight lines between the texels alone, whose kinks a mirror and a bent look draw as a lattice of small squares.
 static bool g_sea_smooth = false;
-static bool g_sea_rough = false;  // the slopes between the texels are good enough: what no picture shows
 // The share of the ripples (a swimmer's, a fall's foot) a read takes: whole, but where the look is bent (rt_transmit.hlsl).
 static float g_sea_ripples_kept = 1.0f;
 
@@ -224,7 +223,7 @@ float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, f
         float2 s = float2(0.0f, 0.0f);
         [loop] for (float t = 0.0f; t < taps; t += 1.0f) {
             const float2 on = place.at + way * (((t + 0.5f) / taps - 0.5f) * along);
-            [branch] if (g_sea_smooth && !g_sea_rough) {
+            [branch] if (g_sea_smooth) {
                 const float fine = max(lod - 0.5f, 0.0f), off = 0.28867513f * texel * exp2(fine);
                 s += 0.25f * (sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(off, off), fine) +
                               sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(-off, off), fine) +
@@ -634,7 +633,6 @@ float3 sea_rise_pair(SeaWater w, float3 at, float3 n, float3 look, float width, 
         const float across = max((k == 0u ? width : wide) * kSeaFootprint, 1e-3f);
         const float3 way = k == 0u ? look : float3(0.0f, 0.0f, 0.0f);
         const float long_ = k == 0u ? stretch : 1.0f;
-        g_sea_rough = k != 0u;
         float unseen;
         SeaMeta seen;
         [branch] if (level) {
@@ -651,7 +649,6 @@ float3 sea_rise_pair(SeaWater w, float3 at, float3 n, float3 look, float width, 
             meta = seen;
         }
     }
-    g_sea_rough = false;
     whole = rises[1];
     return rises[0];
 }
