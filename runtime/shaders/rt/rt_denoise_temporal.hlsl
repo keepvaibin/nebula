@@ -13,9 +13,10 @@
 // The memories, the averages and what is kept are rt_denoise_time.hlsli's, the short form's too (rt_denoise_short.hlsl).
 // Writes the averages, and for the blurs how far each signal strays from frame to frame and pixel to pixel, both together: the variance
 // about the pixel is never dropped, however old its history.
-// Pass constants: g_pass.w bit 0 the frame before's averages are there.
+// Pass constants: g_pass.w bit 0 the frame before's averages are there; g_pass.y: rt_surface_groups.hlsli.
 #include "rt_denoise_common.hlsli"
 #include "rt_denoise_tile.hlsli"
+#include "rt_surface_groups.hlsli"
 
 Texture2D<uint2> g_signals : register(t9);
 Texture2D<float4> g_guide : register(t10);
@@ -47,25 +48,28 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     g_slow.GetDimensions(width, height);
     const int2 size = int2(width, height), pixel = int2(id.xy);
     const int middle = tile_at(int2(local.xy));
-    const bool kept = (g_pass.w & 1u) != 0u && g_kept.z != 0u;
-    tile_read(group.xy, flat, size, g_guide, g_signals);
-    [loop] for (uint e = flat; e < uint(kLitSide * kLitSide); e += uint(kTileGroup * kTileGroup)) {
-        s_eye[e] = eye_of(s_light[e]);
-    }
-    const bool inside = all(pixel < size);
-    const float4 guide = inside ? g_guide.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool kept = (g_pass.w & 1u) != 0u && g_kept.z != 0u, live = surface_group(group.xy);
+    const bool inside = live && all(pixel < size);
+    float4 guide = float4(0.0f, 0.0f, 0.0f, 0.0f);
     Before was = (Before)0;
-    [branch] if (kept && guide.a != 0.0f) {
-        was = before_of(pixel, guide, size, g_move.Load(int3(pixel, 0)));
-    }
-    s_averages[middle] = averages_own(was);
-    if (int(flat) < kRing) {
-        const int2 at = ring_at(int(flat));
-        uint4 averages = uint4(kNoLight, kNoLight, kNoLight, kNoLight);
-        [branch] if (kept) {
-            averages = averages_round(int2(group.xy) * kTileGroup + at, at, size);
+    [branch] if (live) {
+        tile_read(group.xy, flat, size, g_guide, g_signals);
+        [loop] for (uint e = flat; e < uint(kLitSide * kLitSide); e += uint(kTileGroup * kTileGroup)) {
+            s_eye[e] = eye_of(s_light[e]);
         }
-        s_averages[tile_at(at)] = averages;
+        guide = inside ? g_guide.Load(int3(pixel, 0)) : guide;
+        [branch] if (kept && guide.a != 0.0f) {
+            was = before_of(pixel, guide, size, g_move.Load(int3(pixel, 0)));
+        }
+        s_averages[middle] = averages_own(was);
+        if (int(flat) < kRing) {
+            const int2 at = ring_at(int(flat));
+            uint4 averages = uint4(kNoLight, kNoLight, kNoLight, kNoLight);
+            [branch] if (kept) {
+                averages = averages_round(int2(group.xy) * kTileGroup + at, at, size);
+            }
+            s_averages[tile_at(at)] = averages;
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     [branch] if (guide.a != 0.0f) {

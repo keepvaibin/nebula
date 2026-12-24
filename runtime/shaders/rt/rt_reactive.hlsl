@@ -8,7 +8,8 @@
 // kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. A sea whose waves move takes up to kReactiveSea (0.5), as far as its own memory
 // was cut short for them (rt_clear_time.hlsl, t11 where g_pass.w bit 4): the renderer's motion there is the still sheet's, and with no mark the upscaler
 // smeared each wave along it; calm water takes none. g_pass.w bit 1: the
-// second layer's item map is bound at t6 (and the items at t1); bit 2: what the denoiser tells (t9);
+// second layer's item map is bound at t6 (and the items at t1); bit 2: what the denoiser tells (t9), of the
+// groups it worked at (g_pass.y: rt_surface_groups.hlsli);
 // bit 3: the outside denoiser leaves the clear layer alone (rt_denoiser.h GuideForm clear_apart): its water and glass take at
 // least g_pass_value[0].x, as much as that denoiser asks, for its history holds waves that have no motion to follow.
 // Where the signals go out raw (g_more.z bit 2048) the mask is DLSS Ray Reconstruction's bias toward this frame's colour, and that
@@ -22,6 +23,7 @@
 #include "rt_frame.hlsli"
 #include "rt_denoise_packed.hlsli"
 #include "rt_history.hlsli"
+#include "rt_surface_groups.hlsli"
 
 ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's)
 Texture2D<uint2> g_item_map : register(t6);    // the second layer's items, from 1
@@ -70,7 +72,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
 #endif
-    float own = (g_pass.w & 4u) != 0u ? kReactiveLight * told_went(g_told.Load(int3(id.xy, 0))) : 0.0f;
+    float own = 0.0f;
+    [branch] if ((g_pass.w & 4u) != 0u && surface_group(id.xy / 8u)) {
+        own = kReactiveLight * told_went(g_told.Load(int3(id.xy, 0)));
+    }
     const uint item = (g_pass.w & 2u) != 0u ? g_item_map.Load(int3(id.xy, 0)).x : 0u;
     if (item != 0u) {
         own = max(own, reactive_falls(item) ? kReactiveFoam : (g_pass.w & 8u) != 0u ? g_pass_value[0].x : 0.0f);

@@ -16,10 +16,11 @@
 //   Of this the disc is this file's, what is made of the rays it gathers rt_denoise_rays.hlsli's: the short form's too (rt_denoise_short.hlsl).
 //   All that the next passes ask of a pixel beside its light is one word (rt_denoise_packed.hlsli denoise_traits), kept a frame for the distance held.
 // Pass constants: g_pass.w bit 0 the lamps ran (t9, their highlights t12), bit 1 the bounce light (t10), bit 2 the reflections (t11,
-// t16), bit 3 the frame before's word is this image's own (t19).
+// t16), bit 3 the frame before's word is this image's own (t19). g_pass.y: rt_surface_groups.hlsli.
 #include "rt_denoise_common.hlsli"
 #include "rt_lobe.hlsli"
 #include "rt_rr_motion.hlsli"  // rr_mirror_share
+#include "rt_surface_groups.hlsli"
 
 Texture2D<float4> g_lamps : register(t9);        // rgb D, a how wide its shadows are (-1: no ray)
 Texture2D<float4> g_bounce : register(t10);      // rgb I, a the sample's way (-1: no ray)
@@ -141,10 +142,10 @@ void gather_pixel(uint2 id, int2 size) {
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
     uint width, height;
     g_signals.GetDimensions(width, height);
-    if (id.x < width && id.y < height) {
+    [branch] if (surface_group(group.xy) && id.x < width && id.y < height) {
         if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
             gather_pixel(id.xy, int2(width, height));
         } else {

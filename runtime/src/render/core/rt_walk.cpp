@@ -38,6 +38,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Motion", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Material", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Base", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Surface Groups", ImageFormat::R32ui, RtSize::Groups, false},
     {"Nebula RT Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Sun Tiles", ImageFormat::R8, RtSize::Tiles, false},
     {"Nebula RT Sun Average", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -406,6 +407,7 @@ bool RtWalk::reactive(const RtReactiveInput& in) {
         return false;
     }
     RtPassConstants pc{};
+    pc.pass[1] = groups_left_ ? 1u : 0u;  // as the denoiser was told (rt_surface_groups.hlsli)
     pc.pass[3] = reactive_bits_;
     pc.value[0][0] = reactive_clear_;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -807,7 +809,7 @@ bool rt_res_read_after_walk(RtRes res) noexcept {
     case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearShown:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
     case RtRes::RrSpecularMotion: case RtRes::RrRoughness:
-    case RtRes::DenoiseNoise:    // the reactive pass (reactive())
+    case RtRes::DenoiseNoise: case RtRes::SurfaceGroups:  // the reactive pass (reactive())
     case RtRes::ReflectHitInfo:  // that pass, and the guides' at t8, which has no read left to name it by
         return true;
     default:
@@ -815,7 +817,7 @@ bool rt_res_read_after_walk(RtRes res) noexcept {
     }
 }
 
-bool rt_res_kept(RtRes res) noexcept { return res == RtRes::BlueNoise || res == RtRes::ClearShown; }
+bool rt_res_kept(RtRes res) noexcept { return res == RtRes::BlueNoise || res == RtRes::ClearShown || res == RtRes::SurfaceGroups; }
 
 std::vector<RtImageLife> rt_image_lives(const RtPlan& plan) {
     std::vector<RtImageLife> lives;
@@ -1229,11 +1231,13 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     const auto extent = [&](const RtResInfo& info, unsigned& w, unsigned& h, unsigned& d) {
         const bool froxel = info.size == RtSize::Froxel;
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
+                         : info.size == RtSize::Groups ? ceil_div(width, 8u)
                          : info.size == RtSize::Tiles || info.size == RtSize::ClearTiles ? ceil_div(width, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(width, 16u) * 16u
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
+                         : info.size == RtSize::Groups ? ceil_div(height, 8u)
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(height, 16u) * 16u
                          : info.size == RtSize::ClearTiles ? kRtTileKinds * ceil_div(height, 16u)
@@ -2757,6 +2761,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool indirect_history = history && indirect_before_;
     const bool denoised_history = history && denoised_before_;  // the denoiser's histories, and the light its picture had
     const bool lit_history = history && seen_before_;  // the light on what the frame before showed
+    groups_left_ = whole_walks_ == 0u && emptied_walks_ >= 2u && emptied_by_ == (plan.guides ? 2u : 1u);  // (rt_surface_groups.hlsli)
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
@@ -2841,6 +2846,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const bool clear_filtered = !plan.paths;  // clear-time runs
             // primary-vis-clear: 1 where the layer's picture may hold anything off its tiles.
             pc.pass[2] = node.shader == RtShader::PrimaryVis && node.clear && !(clear_filtered && history && clear_before_) ? 1u : node.last;
+            if (rt_denoises(node) || node.shader == RtShader::RawHold) {
+                pc.pass[1] = groups_left_ ? 1u : 0u;  // g_pass.y: the groups that show no surface may be left as they are (rt_surface_groups.hlsli)
+            }
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
             const bool scatter_ran = ran(RtRes::Scatter);
             const auto takes = [&](std::size_t read) { return node.reads[read] != RtRes::None && ran(node.reads[read]); };  // bound and written
@@ -3352,6 +3360,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // Its last pass writes all its pictures or none; the path tracer's stand in two of their images too, but are no history of it.
     denoised_before_ = !plan.paths && written[static_cast<std::size_t>(RtRes::DiffuseOut)] != 0u;
     seen_before_ = written[static_cast<std::size_t>(RtRes::LightSeen)] != 0u;
+    const std::uint32_t emptied_by = denoised_before_ ? 1u : seen_before_ ? 2u : 0u;
+    emptied_walks_ = emptied_by == 0u ? 0u : emptied_by == emptied_by_ ? std::min(emptied_walks_ + 1u, 2u) : 1u;
+    emptied_by_ = emptied_by;
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;
@@ -3366,6 +3377,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         reactive_binds_.buffers[0] = common.buffers[0];
         if (written[static_cast<std::size_t>(RtRes::DenoiseNoise)] != 0u) {
             reactive_binds_.reads[0] = image(RtRes::DenoiseNoise);
+            reactive_binds_.reads[rt::kPassReads] = image(RtRes::SurfaceGroups);  // t36: of the groups the denoiser worked at (rt_reactive.hlsl)
             reactive_bits_ |= 4u;
         }
         if (plan.raw && written[static_cast<std::size_t>(RtRes::ReflectHitInfo)] != 0u) {

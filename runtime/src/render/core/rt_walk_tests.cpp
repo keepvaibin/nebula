@@ -3440,6 +3440,88 @@ bool on_low_the_denoiser_is_short() {
     return ok;
 }
 
+// The sky's and the background's groups cost the denoiser one read (rt_surface_groups.hlsli): the surface pass says of each 8 x 8 pixels when they last showed a
+// surface, in an image that outlives the frame, and every pass of the denoiser, in both its forms, and the one that holds the raw signals read it at t36. They may
+// leave a group only once that same denoiser ran in the two walks before, in these images: each image of a pair then holds what an empty pixel has. Planted by the
+// walks below: the first ones, another denoiser, a refused pass, a new size.
+bool the_denoiser_leaves_the_skys_groups() {
+    bool ok = true;
+    unsigned readers = 0u;
+    for (const RtNode& node : kRtNodes) {
+        const bool reads = node.reads[rt::kPassReads] == RtRes::SurfaceGroups, asked = rt_denoises(node) || node.shader == RtShader::RawHold;
+        const bool writes = std::count(std::begin(node.writes), std::end(node.writes), RtRes::SurfaceGroups) != 0;
+        readers += reads ? 1u : 0u;
+        ok &= expect(reads == asked && !(reads && rt_optional_read(node, RtRes::SurfaceGroups)), node.name);
+        ok &= expect(writes == (node.shader == RtShader::Surface && !node.clear), "the opaque surfaces' pass says which groups show one");
+    }
+    ok &= expect(readers == rt::kBuiltInPassCount + rt::kBuiltInShortCount + 1u, "all five passes of the denoiser's two forms, and the raw signals' own");
+    const RtResInfo& info = rt_res_info(RtRes::SurfaceGroups);
+    ok &= expect(info.size == RtSize::Groups && info.format == rt::ImageFormat::R32ui && !info.history && rt_res_kept(RtRes::SurfaceGroups), "a word a group, kept from frame to frame");
+
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    constexpr RtShader kPasses[] = {RtShader::DenoisePreblur, RtShader::DenoiseTemporal, RtShader::DenoiseBlur, RtShader::DenoiseShort, RtShader::DenoiseBlurLast, RtShader::RawHold};
+    // The passes that ran in the next frame, a bit each, and those told that they may leave a group (g_pass.y).
+    const auto frame = [&](std::uint32_t parts, bool raw, unsigned less = 0u) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.parts = parts;
+        in.guides = raw;
+        in.width -= less;
+        std::vector<RtUpload> uploads;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        std::uint32_t before[std::size(kPasses)];
+        for (std::size_t p = 0; p < std::size(kPasses); ++p) {
+            before[p] = rt::fake::log().shader_passes[static_cast<unsigned>(kPasses[p])];
+        }
+        (void)walk.frame(in);
+        std::pair<std::uint32_t, std::uint32_t> ran{0u, 0u};
+        for (std::size_t p = 0; p < std::size(kPasses); ++p) {
+            const unsigned index = static_cast<unsigned>(kPasses[p]);
+            if (rt::fake::log().shader_passes[index] != before[p] + 1u) {
+                continue;
+            }
+            ran.first |= 1u << p;
+            for (const RtUpload& up : uploads) {
+                if (up.cpu != nullptr && up.gpu == rt::fake::log().shader_pass_constants[index]) {
+                    RtPassConstants pc{};
+                    std::memcpy(&pc, up.cpu, sizeof(pc));
+                    ran.second |= pc.pass[1] == 1u ? 1u << p : 0u;
+                }
+            }
+        }
+        return ran;
+    };
+    using Ran = std::pair<std::uint32_t, std::uint32_t>;
+    constexpr std::uint32_t kLong = 7u, kShort = 24u, kRaw = 32u;
+    const auto twice_then = [&](std::uint32_t parts, bool raw, std::uint32_t passes, const char* why) {
+        const Ran first = frame(parts, raw), second = frame(parts, raw), third = frame(parts, raw);
+        return expect(first == Ran{passes, 0u} && second == Ran{passes, 0u} && third == Ran{passes, passes}, why);
+    };
+    ok &= twice_then(kRtPartsHigh, false, kLong, "the first two frames empty both images of each pair; from the third on the groups are left");
+    ok &= twice_then(kRtPartsHigh, true, kRaw, "another denoiser's raw signals: the same, for the light the pass that holds them keeps");
+    ok &= twice_then(kRtPartsHigh, false, kLong, "and back");
+    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::DenoiseTemporal);
+    (void)frame(kRtPartsHigh, false);
+    rt::fake::log().refuse_shader = ~0u;
+    ok &= twice_then(kRtPartsHigh, false, kLong, "a frame without one of its passes emptied nothing");
+    ok &= expect(frame(kRtPartsHigh, false, 8u) == Ran{kLong, 0u} && frame(kRtPartsHigh, false, 8u) == Ran{kLong, 0u} && frame(kRtPartsHigh, false, 8u) == Ran{kLong, kLong},
+                 "a new size of the picture: two whole frames first");
+    (void)twice_then(kRtPartsLow, false, kShort, "");  // (whose sky light has images of its own to make)
+    ok &= expect(frame(kRtPartsLow, false) == Ran{kShort, kShort}, "and Low's two passes leave them too");
+    walk.stop();
+    return ok;
+}
+
 // Raw signals (RtPlan::guides, kRtRawSignals): none of the denoiser's three passes, nor any pass that reads or writes one of its pictures; the
 // raw nodes stand in for the composite's, one for one; and the whole plan with every part on is at most twenty-four passes (the mirrors one and the
 // bounce one, whose rays and their order have passes of their own: rt_hit_record.hlsli) but for the ones the
@@ -5908,6 +5990,7 @@ int main(int argc, char** argv) {
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= on_low_the_denoiser_is_short();
+    ok &= the_denoiser_leaves_the_skys_groups();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
     ok &= the_open_sky_is_its_own_albedo();

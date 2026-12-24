@@ -38,6 +38,8 @@ RT_FORMAT(rg16f) RWTexture2D<float2> g_layer_item : register(u5);
 // The second layer's smooth normal whole (octahedral: rt_walk.h Shape2), which the guide carries packed to 1.5 degree
 // steps. Bound on that layer only.
 RT_FORMAT(rg16f) RWTexture2D<float2> g_shape : register(u6);
+// The opaque layer's groups of 8 x 8 pixels that show a surface, this frame's number each (rt_surface_groups.hlsli). Bound on that layer only.
+RT_FORMAT(r32ui) RWTexture2D<uint> g_surface_groups : register(u7);
 
 // The most reads along a pixel's footprint on a map (rt_shade.hlsli rt_map): a floor seen at a grazing look keeps its detail.
 static const uint kSurfaceTaps = 8u;
@@ -584,6 +586,11 @@ void main(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 wi
         g_normals[id.xy] = rt_finite(p.normals);
         if (second) {
             g_shape[id.xy] = rt_finite(p.shape);
+        }
+        [branch] if (!second && p.guide.a != 0.0f) {
+            if (WaveIsFirstLane()) {  // (a wave's pixels are one group's: once is enough)
+                g_surface_groups[id.xy / 8u] = g_more.y;
+            }
         }
         g_motion[id.xy] = rt_finite(p.motion);
         g_material[id.xy] = saturate(rt_finite(p.material));

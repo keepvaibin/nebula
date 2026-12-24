@@ -7,12 +7,14 @@
 //   Every ray counts whole, as in the long form's first pass; what a lone one far over the others may do is the memory's to say (rt_followed).
 //   All that is made of the rays is rt_denoise_rays.hlsli's, all that is kept over time rt_denoise_time.hlsli's, both the long form's own code.
 // The two signals and the specular image's move stay in the group: no image holds them. 5.9 KB a group.
-// Pass constants: g_pass.w bit 0 the lamps ran, bit 1 the bounce light, bit 2 the reflections, bit 3 the frame before's memories are there.
+// Pass constants: g_pass.w bit 0 the lamps ran, bit 1 the bounce light, bit 2 the reflections, bit 3 the frame before's memories are there; g_pass.y:
+// rt_surface_groups.hlsli.
 #define NEBULA_RT_DENOISE_SHORT 1
 #include "rt_denoise_common.hlsli"
 #include "rt_denoise_tile.hlsli"
 #include "rt_lobe.hlsli"
 #include "rt_rr_motion.hlsli"  // rr_mirror_share
+#include "rt_surface_groups.hlsli"
 
 Texture2D<float4> g_lamps : register(t9);        // rgb D, a how wide its shadows are (-1: no ray)
 Texture2D<float4> g_bounce : register(t10);      // rgb I, a the sample's way (-1: no ray)
@@ -26,12 +28,12 @@ Texture2D<float4> g_motion : register(t17);
 Texture2D<float4> g_guide_before : register(t18);
 Texture2D<uint> g_traits_before : register(t19);  // how far off the specular's image stood
 Texture2D<float4> g_normals_before : register(t20);
-Texture2D<uint2> g_slow_before : register(t36);
-Texture2D<uint> g_diffuse_fast_before : register(t37);
-Texture2D<uint> g_specular_fast_before : register(t38);
-Texture2D<uint> g_diffuse_shown_before : register(t39);  // what the frame before showed of the two (rt_denoise_blur.hlsl)
-Texture2D<uint> g_specular_shown_before : register(t40);
-Texture2D<uint> g_ages_before : register(t41);           // denoise_age
+Texture2D<uint2> g_slow_before : register(t37);
+Texture2D<uint> g_diffuse_fast_before : register(t38);
+Texture2D<uint> g_specular_fast_before : register(t39);
+Texture2D<uint> g_diffuse_shown_before : register(t40);  // what the frame before showed of the two (rt_denoise_blur.hlsl)
+Texture2D<uint> g_specular_shown_before : register(t41);
+Texture2D<uint> g_ages_before : register(t42);           // denoise_age
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_slow : register(u0);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_diffuse_fast : register(u1);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_specular_fast : register(u2);
@@ -189,10 +191,12 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const int2 size = int2(width, height), pixel = int2(id.xy);
     const int2 round_ = ring_at(int(min(flat, uint(kRing - 1))));  // one of the pixels round the group, the first kRing threads' second
     const int middle = tile_at(int2(local.xy));
-    const bool kept = (g_pass.w & 8u) != 0u && g_kept.z != 0u, rounds = int(flat) < kRing;
-    rays_read(group.xy, flat, size);
+    const bool live = surface_group(group.xy), kept = (g_pass.w & 8u) != 0u && g_kept.z != 0u, rounds = live && int(flat) < kRing;
+    [branch] if (live) {
+        rays_read(group.xy, flat, size);
+    }
     GroupMemoryBarrierWithGroupSync();
-    const bool inside = all(pixel < size), shows = s_facing[middle] != 0u;
+    const bool inside = live && all(pixel < size), shows = live && s_facing[middle] != 0u;
     First first;
     first.light = uint2(kNoLight, kNoLight);
     first.traits = denoise_traits(0.0f, 1.0f, 0.0f, false, 0.0f);
@@ -200,7 +204,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     [branch] if (shows) {
         first = rays_about(pixel, middle, size, true);
     }
-    light_put(lit_at(int2(local.xy)), first.light);
+    [branch] if (live) {
+        light_put(lit_at(int2(local.xy)), first.light);
+    }
     [branch] if (rounds) {
         uint2 light = uint2(kNoLight, kNoLight);
         [branch] if (s_facing[tile_at(round_)] != 0u) {
@@ -214,8 +220,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     [branch] if (kept && shows) {
         was = before_of(pixel, guide, size, first.move);
     }
-    s_averages[middle] = averages_own(was);
-    s_aside[flat] = rt_halves(first.move.x, first.move.y);
+    [branch] if (live) {
+        s_averages[middle] = averages_own(was);
+        s_aside[flat] = rt_halves(first.move.x, first.move.y);
+    }
     GroupMemoryBarrierWithGroupSync();
     [branch] if (rounds) {
         uint4 averages = uint4(kNoLight, kNoLight, kNoLight, kNoLight);

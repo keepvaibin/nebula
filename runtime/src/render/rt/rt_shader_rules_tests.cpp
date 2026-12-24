@@ -1472,6 +1472,42 @@ bool the_denoiser_is_one_of_three() {
     return ok;
 }
 
+// The sky and the background are culled by groups in every pass of the denoiser (rt_surface_groups.hlsli): each reads the group's word before anything else of the picture,
+// and does all its work, the tile's reads too, behind it; the surface pass writes the word where a pixel shows a surface; and the one reader of an image that a left
+// group has not written, the reactive mask, asks the word first. Planted: the tile read first; the mask that does not ask.
+bool the_sky_costs_the_denoiser_one_read() {
+    bool ok = true;
+    const auto culls = [](const std::string& text) {
+        const std::string pass = body(text, "void main(uint3 id");
+        const std::size_t asks = pass.find("surface_group(group.xy)");
+        std::size_t reads = std::string::npos;
+        for (const char* read : {".Load(", "tile_read(", "rays_read("}) {
+            reads = std::min(reads, pass.find(read));
+        }
+        // (The barriers stand outside every branch: at the main's own depth.)
+        int depth = 0;
+        bool level = true;
+        for (std::size_t at = 0; at < pass.size(); ++at) {
+            depth += pass[at] == '{' ? 1 : pass[at] == '}' ? -1 : 0;
+            level = level && (pass.compare(at, 32u, "GroupMemoryBarrierWithGroupSync(") != 0 || depth == 1);
+        }
+        return holds(text, "#include \"rt_surface_groups.hlsli\"") && asks != std::string::npos && asks < reads && level;
+    };
+    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_short.hlsl", "rt_raw_hold.hlsl"}) {
+        const std::string text = shader(file);
+        std::string late = text;
+        const std::size_t asks = late.find("surface_group(group.xy)");
+        ok &= expect(asks != std::string::npos && culls(text) && !culls(late.replace(asks, 23u, "(g_guide.Load(int3(id.xy, 0)).a != 0.0f && surface_group(group.xy))")), (std::string(file) + ": a group without a surface is left at its first read").c_str());
+    }
+    const std::string surface = body(shader("rt_surface.hlsl"), "void main(uint3 thread"), word = shader("rt_surface_groups.hlsli"), mask = shader("rt_reactive.hlsl");
+    ok &= expect(holds(surface, "[branch] if (!second && p.guide.a != 0.0f) {") && holds(surface, "g_surface_groups[id.xy / 8u] = g_more.y;"), "rt_surface.hlsl: a group with a surface is told so");
+    ok &= expect(holds(word, "return !rt_group_left(g_more.y, g_surface_groups.Load(int3(int2(group), 0)), g_pass.y != 0u);"), "rt_surface_groups.hlsli: one word a group");
+    const auto asked = [](const std::string& text) { return holds(text, "[branch] if ((g_pass.w & 4u) != 0u && surface_group(id.xy / 8u)) {\n        own = kReactiveLight * told_went(g_told.Load("); };
+    std::string blind = mask;
+    const std::size_t asks = blind.find(" && surface_group(id.xy / 8u)");
+    return ok & expect(asks != std::string::npos && asked(mask) && !asked(blind.replace(asks, 29u, "")), "rt_reactive.hlsl: of a left group nothing is read");
+}
+
 // Low's short denoiser is two passes, the first of them the long form's first and second in one (rt_denoise_short.hlsl), by the same code and no copy of it: what is made of
 // the rays and what is kept over time stand once each. It gathers the raw rays out of its group's tile, each tap by its item, plane and facing, and a skipped pixel from the
 // traced ones about it. Planted: a second copy; a tap weighed by nothing.
@@ -3414,6 +3450,7 @@ int main(int argc, char** argv) {
     ok &= the_reference_has_the_suns_sheets();
     ok &= the_denoiser_is_one_of_three();
     ok &= the_short_form_is_the_long_ones_code();
+    ok &= the_sky_costs_the_denoiser_one_read();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= a_highlight_is_no_speck();

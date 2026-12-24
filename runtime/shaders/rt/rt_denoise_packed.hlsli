@@ -23,6 +23,13 @@ float3 denoise_light(uint packed) {
     return packed >= kNoLobe ? float3(0.0f, 0.0f, 0.0f) : rt_light_of(packed);
 }
 
+// Whether the denoiser leaves a group of 8 x 8 pixels as it is in frame `now` (rt_surface_groups.hlsli): `shown` the last frame in which it showed a surface, `told` that
+// the denoiser ran in the two frames before. The two after `shown` it still works at the group, whose pixels it writes empty in one image of each pair and then in the other.
+static const uint kRtGroupEmptied = 2u;
+bool rt_group_left(uint now, uint shown, bool told) {
+    return told && now - shown > kRtGroupEmptied;
+}
+
 // What the first pass tells of a pixel (RtRes::SignalsHit): `hit` how far off the specular's image stands, a half float (0: no specular sample); `rough` the
 // lobe's roughness, finer toward a mirror's; `wide` how wide the diffuse's disc may go (rt_diffuse_share); whether the pixel's own thing `changes` by itself; and
 // `most`, the share of a whole memory's frames the specular may hold, finer toward none.

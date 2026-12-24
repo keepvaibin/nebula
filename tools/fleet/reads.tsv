@@ -122,6 +122,7 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_pose.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_primary_vis.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_probe.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_query.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_raw_hold.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_reactive.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_reference.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_reference_out.hlsl
@@ -149,6 +150,7 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_tiles.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface_clear.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface_groups.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_tile.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_tone.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit.hlsl

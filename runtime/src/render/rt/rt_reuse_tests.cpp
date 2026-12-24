@@ -1283,6 +1283,40 @@ static void numbers_in_words() {
     g_ok = g_ok && good;
     std::printf("the denoiser's words: a light off by %.5f of its brightest, the numbers beside it by %.4f of what is asked: %s\n", static_cast<double>(light), static_cast<double>(others), good ? "ok" : "FAIL");
 }
+// A group of 8 x 8 pixels that shows no surface is left by the denoiser (rt_group_left), and what a surface finds that moves into it is the frame before's nothing: one
+// word of a pair of images, whichever of the two is this frame's, through surfaces that come and go for one to seven frames each, in images that begin with another
+// picture's light. The fault: a group left a frame sooner, when one image of the pair still holds the light of what stood there.
+static void a_left_group_holds_nothing() {
+    uint seed = 11u, stale = 0u, left = 0u, comes = 0u;
+    for (int run = 0; run < 400; ++run) {
+        uint pair[2] = {denoise_packed(float3{0.7f, 0.6f, 0.5f}), denoise_packed(float3{0.2f, 0.3f, 0.4f})};  // (made anew: whatever stood there)
+        const uint first = run % 3 == 0 ? 0xFFFFFFF0u : 5u + static_cast<uint>(run);                          // (the count of the frames may come round)
+        uint shown = run % 2 == 0 ? 0u : first + 3u;                                                          // of the group's word too
+        bool there = false, was = false;
+        int stays = 0;
+        for (uint n = 0u; n < 200u; ++n) {
+            const uint now = first + n;
+            if (stays-- == 0) {
+                there = !there;
+                stays = static_cast<int>((seed = rt_hash(seed + 0x9E3779B9u)) >> 8u) % 7;
+            }
+            shown = there ? now : shown;
+            if (there && !was && n >= 1u) {  // its place then showed no surface: a reader that looks finds none
+                ++comes;
+                stale += pair[(now - 1u) & 1u] != kNoLight ? 1u : 0u;
+            }
+            if (g_blind ? n >= 2u && now - shown > kRtGroupEmptied - 1u : rt_group_left(now, shown, n >= 2u)) {
+                ++left;
+            } else {
+                pair[now & 1u] = there ? denoise_packed(float3{0.5f, 0.5f, 0.5f}) : kNoLight;
+            }
+            was = there;
+        }
+    }
+    const bool good = comes > 5000u && left > 5000u && (stale == 0u) != g_blind;
+    g_ok = g_ok && good;
+    std::printf("a group that shows no surface: left %u times, %u surfaces came into one, %u found another's light: %s\n", left, comes, stale, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
 // A memory of thirty frames kept in such a word every frame, its light risen and fallen by a fiftieth: near black, in a stage's usual light, near white and far over
 // it. Rounded by a toss it comes to the new light over 256 pixels (no creep), each within a step of it (no band). The fault: rounded to the nearest it stops
 // short wherever a frame's part of the way is under half a step.
@@ -3109,6 +3143,7 @@ int main() {
         over_time();
         numbers_in_words();
         a_memory_in_a_word_reaches_its_light();
+        a_left_group_holds_nothing();
         spikes();
         mirrors();
         bent_mirrors();
