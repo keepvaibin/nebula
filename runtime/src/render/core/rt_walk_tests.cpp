@@ -4596,7 +4596,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
         ok &= expect(needs_kept, "a node is recorded a level past every node it needs");
         ok &= expect(level_free, "no node of a level needs another of the same level");
         ok &= expect(reads_written, "every image is written before a node of the schedule reads it");
-        // (One part's rays, the denoiser's four and the composite are a chain, each reading the one before: a second part runs beside the first.)
+        // (One part's rays, the denoiser's passes and the composite are a chain, each reading the one before: a second part runs beside the first.)
         const bool several = std::popcount(mix & 63u) >= 2;
         ok &= expect(!several || schedule.levels < plan.count, "a plan of several parts takes fewer levels than passes");
         if (mix == 127u) {

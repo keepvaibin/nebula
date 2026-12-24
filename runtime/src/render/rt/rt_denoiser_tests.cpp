@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The denoiser plumbing (galaxy/render/rt/rt_denoiser.h and rt_denoiser_dlssd.h): which tier a run uses from the caps it
 // has, the options Streamline's Ray Reconstruction is given (the latest transformer preset on every mode, linear HDR colour,
-// packed normals), the built-in denoiser's four half-float passes, its histories starting over once a shot
+// packed normals), the built-in denoiser's six passes, its histories starting over once a shot
 // (ShotContinuityTracker), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
