@@ -1879,8 +1879,9 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
         binds.sharc_data_write = sharc_data_[to];
     }
     if (node.cache == RtCache::Read || node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve) {
-        const bool resolved = node.shader == RtShader::SharcResolve || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect;
-        const std::uint32_t from = resolved ? other : rest;
+        // (A pass before the update, by its place among the nodes: the table the last resolve wrote.)
+        const bool before = node.shader != RtShader::SharcUpdate && &node <= &kRtNodes[kNodeSharcResolve];
+        const std::uint32_t from = before ? other : rest;
         binds.sharc_hash_read = sharc_hash_[from];
         binds.sharc_data_read = sharc_data_[from];
     }
