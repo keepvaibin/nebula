@@ -1488,6 +1488,41 @@ bool a_checkerboard_reaches_every_pixel() {
     return ok & expect(whole(true) && !whole(false), "each pixel is traced one frame of two, with traced ones beside it");
 }
 
+// The glowing lines at one pixel of four (rt_lines.hlsli line_own): over four frames each pixel is worked out once, and between them the four about a pixel
+// give light that runs straight as it is. Planted: the turn left out of where they lie.
+bool the_lines_pixels_take_turns() {
+    const std::string text = shader("rt_lines.hlsli");
+    bool ok = expect(holds(text, "return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));") && holds(text, "const int2 off = pixel - line_turn(), base = pixel - (off & 1);") &&
+                         holds(text, "const float2 part = 0.5f * float2(off & 1);"),
+                     "rt_lines.hlsli: the turn and the four about a pixel");
+    const auto straight = [](bool by_turn) {
+        int own[4] = {};
+        bool right = true;
+        for (int frame = 0; frame < 4; ++frame) {
+            const int turn[2] = {frame & 1, (frame >> 1) ^ (frame & 1)};
+            for (int p = 0; p < 64; ++p) {
+                const int at[2] = {8 + p % 8, 8 + p / 8};
+                double light = 0.0;
+                for (int k = 0; k < 4; ++k) {
+                    double share = 1.0;
+                    int from[2] = {};
+                    for (int c = 0; c < 2; ++c) {
+                        const int off = (at[c] - turn[c]) & 1, step = (k >> c) & 1;
+                        from[c] = at[c] - (by_turn ? off : at[c] & 1) + 2 * step;
+                        share *= step != 0 ? 0.5 * off : 1.0 - 0.5 * off;
+                    }
+                    right = right && (share == 0.0 || (((from[0] - turn[0]) | (from[1] - turn[1])) & 1) == 0);
+                    light += share * (3.0 * from[0] - 5.0 * from[1]);
+                }
+                right = right && std::abs(light - (3.0 * at[0] - 5.0 * at[1])) < 1e-9;
+            }
+            ++own[turn[1] * 2 + turn[0]];
+        }
+        return right && std::all_of(own, own + 4, [](int n) { return n == 1; });
+    };
+    return ok & expect(straight(true) && !straight(false), "each pixel's lines are worked out one frame of four, and lie straight between");
+}
+
 // A reflection's history is read where its image stood (rt_denoise_temporal.hlsl): the specular by the image's own move, on a point of the
 // surface's plane there; the diffuse by the surface's. What was read where the surface stood instead counts for few frames. A moving body's
 // image goes by that body's own move (rt_reflect.hlsl ReflectHitInfo). Planted: the specular read by the surface's move.
@@ -2926,6 +2961,7 @@ int main(int argc, char** argv) {
     ok &= a_highlight_is_no_speck();
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
+    ok &= the_lines_pixels_take_turns();
     ok &= a_reflections_history_goes_with_its_image();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();

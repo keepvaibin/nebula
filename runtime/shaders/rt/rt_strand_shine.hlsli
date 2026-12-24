@@ -133,8 +133,8 @@ RtStrandFace rt_strand_face(float3 n, float3 to_eye, PbrSurface s, PbrLook wide,
     face.lobe = rt_strand_lobe(s);
     return face;
 }
-// What one segment, as the place sees it, brings, over the strand's colour.
-float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2) {
+// What one segment, as the place sees it, brings, over the strand's colour. `small_`: how much of the lobe's width its half may be as one light.
+float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2, float small_ = kStrandOneSmall) {
     const float3 n = face.n, to_eye = face.to_eye;
     const float r = sqrt(r2);
     float3 sum = float3(0.0f, 0.0f, 0.0f), unused;
@@ -146,13 +146,18 @@ float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2
     const float3 one_ = rt_segment_place(seen, n, 0.5f * (lit.from + lit.to), r);
     const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_;
     const float off_ = length(one_ / far_ - (n * (2.0f * dot(n, to_eye)) - to_eye)) - across_;
-    if (across_ < kStrandOneSmall * min(face.lobe, kStrandOneCap) || (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_)) {
+    if (across_ < small_ * min(face.lobe, kStrandOneCap) || (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_)) {
         float3 l;
         rt_in_frame(n, to_eye, one_ / far_, unused, l);
         l = pbr_turned(l, face.turn);
         const PbrSurface by = pbr_lit_on(face.s, r / far_, face.turn.by);
-        return (pbr_light_mirror(by, face.wide, face.v, l) * face.shares.x + pbr_light_coat(by, face.wide, face.v, l) * face.shares.y) *
-               (lit.share * seen.share / max(l.z, 0.01f) * kPbrPi);
+        if (face.shares.x > 0.0f) {
+            sum += pbr_light_mirror(by, face.wide, face.v, l) * face.shares.x;
+        }
+        if (face.shares.y > 0.0f) {
+            sum += pbr_light_coat(by, face.wide, face.v, l) * face.shares.y;
+        }
+        return sum * (lit.share * seen.share / max(l.z, 0.01f) * kPbrPi);
     }
     for (uint cut = 0u; cut < 2u; ++cut) {
         const RtSeen piece = rt_segment_piece(seen, n, r, cut);

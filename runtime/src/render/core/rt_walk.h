@@ -90,7 +90,7 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
-    LineTiles, LineLight, LineShine, LinePick,
+    LineTiles, LineLight, LineShine, LineFine, LinePick,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
@@ -218,10 +218,10 @@ inline constexpr RtNode kRtNodes[] = {
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::LineLight, "line-light",
-     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles}, {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles}, {RtRes::LineLight, RtRes::LineShine, RtRes::LineFine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
-      RtRes::LineShine, RtRes::LinePick},
+      RtRes::LineShine, RtRes::LineFine, RtRes::LinePick},
      {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather reads it.
@@ -438,7 +438,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
            (node.shader == RtShader::DenoisePreblur && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::Transmit && (raw || denoised)) ||
-           (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick)) ||
+           (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LineFine || res == RtRes::LinePick)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem ||

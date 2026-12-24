@@ -19,14 +19,14 @@ static const uint kLineCuts = 4u;         // how many rows of the trees a tile p
 
 // Of each quarter: the box its places lie in and the one its normals do, and how far from their middles; the slots of its own that light nothing there.
 groupshared uint s_place_low[12], s_place_high[12], s_normal_low[12], s_normal_high[12], s_room[4], s_turn[4], s_rise[4], s_self_low[4], s_self_high[4];
-// The box its mirrored ways lie in, the least and the most width of its lobes, the most it mirrors over what its body shows.
-groupshared uint s_low[12], s_high[12], s_sharp[4], s_dull[4], s_gloss[4];
+// The box its mirrored ways lie in; the least and the most width of its wide lobes, then of its sharp ones (none: a most of 0); the most it mirrors of all it shows.
+groupshared uint s_low[12], s_high[12], s_sharp[8], s_dull[8], s_gloss[4];
 groupshared uint s_all[kLineCuts];  // how many segments, by how many rows are left out
 groupshared uint s_found;           // how many stand in s_word
 groupshared uint s_word[kLineMost];
 groupshared float s_chance[kLineMost];
-groupshared uint s_lays[4], s_close[4u * kLineWords], s_show[4u * kLineWords];  // what they lay on each quarter, in 65536ths; which are near, which show
-groupshared uint s_rows[kLineMost];  // the row of the tree a highlight is summed from, 3 bits a quarter
+groupshared uint s_lays[4], s_close[4u * kLineWords], s_show[8u * kLineWords];  // what they lay on each quarter, in 65536ths; which are near, which show (as s_sharp has them)
+groupshared uint s_rows[kLineMost];  // the rows of the tree their highlights are summed from: 3 bits a quarter, then 3 for the sharp lobes
 groupshared float4 s_sum[48];
 
 // A float as a number that sorts as it does, and back.
@@ -63,7 +63,7 @@ void line_look(uint2 pixel, uint q) {
     const RtSurface s = rt_surface(int2(pixel), guide, g_normals.Load(int3(pixel, 0)), 0.0f);
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
     const float4 material = g_material.Load(int3(pixel, 0));
-    const bool shines = rt_part(kPartLights) >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
+    const bool shines = line_mirrors(material);
     const float3 look = normalize(s.at), way = look - s.smooth_ * (2.0f * dot(s.smooth_, look));
     const uint self = line_self(item, s.slot);
     if (self != kLineNone) {
@@ -84,9 +84,17 @@ void line_look(uint2 pixel, uint q) {
         const PbrSurface made = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);
         const PbrLook shown = mirror_look(item, made, abs(dot(s.smooth_, look)), 0.0f, kRtFlat);
         const float2 alphas = pbr_alphas(made.roughness, made.anisotropy);
-        const float coat = made.coat > 0.0f ? made.coat_roughness * made.coat_roughness : alphas.x;
-        InterlockedMin(s_sharp[q], asuint(max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast)));
-        InterlockedMax(s_dull[q], asuint(max(coat, max(alphas.x, alphas.y))));
+        const float2 body = float2(min(alphas.x, alphas.y), max(alphas.x, alphas.y));
+        const bool wide = material.r >= kHalfRough;
+        if (wide) {
+            InterlockedMin(s_sharp[q], asuint(max(body.x, kPbrAlphaLeast)));
+            InterlockedMax(s_dull[q], asuint(body.y));
+        }
+        if (!wide || made.coat > 0.0f) {
+            const float coat = made.coat > 0.0f ? made.coat_roughness * made.coat_roughness : body.x;
+            InterlockedMin(s_sharp[q + 4u], asuint(max(wide ? coat : min(coat, body.x), kPbrAlphaLeast)));
+            InterlockedMax(s_dull[q + 4u], asuint(max(wide ? coat : max(coat, body.y), kPbrAlphaLeast)));
+        }
         InterlockedMax(s_gloss[q], asuint(line_gloss(dot(pbr_mirrors(shown), kLuminance), dot(shown.diffuse + shown.sheen, kLuminance), abs(dot(s.smooth_, look)))));
     }
 }
@@ -147,18 +155,19 @@ void line_find(uint thread, float4 ball, uint cut) {
         }
     }
 }
-// The row of the tree a quarter takes segment `at` from in a highlight: the highest joint over it that stands for its pieces wherever in the quarter, or shows
-// nowhere in it; else a row under it, as fine as the lobe asks. x the row; y whether it is to be summed, by this segment (a joint's first: the same joint is
-// found from all under it).
-uint2 line_row(uint q, LampLine line_, uint at, LinePatch patch_, float least) {
+// The row of the tree a quarter takes segment `at` from in a highlight (`lobe` 0 its wide lobes', 4 its sharp ones'): the highest joint over it that stands for
+// its pieces wherever in the quarter, or shows nowhere in it; else a row under it, as fine as the lobe asks. x the row; y whether it is to be summed, by this
+// segment (a joint's first: the same joint is found from all under it). In a sharp lobe no joint over it is taken: its one row then serves all four quarters.
+uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, float least) {
     const float3 low = float3(s_low[q * 3u], s_low[q * 3u + 1u], s_low[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float3 high = float3(s_high[q * 3u], s_high[q * 3u + 1u], s_high[q * 3u + 2u]) / 32767.0f - 1.0f;
+    const float sharp = asfloat(s_sharp[q + lobe]), dull = max(asfloat(s_dull[q + lobe]), sharp);
     RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, at);
     const uint piece = walk.piece, own = walk.level;
-    [loop] for (walk.level = walk.top;; --walk.level) {
+    [loop] for (walk.level = lobe == 0u ? walk.top : own;; --walk.level) {
         walk.piece = piece >> walk.level << walk.level;
         RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
-        LineShines shines = line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), asfloat(s_sharp[q]), asfloat(s_dull[q]), patch_.room, sqrt(line_.r2));
+        LineShines shines = line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), sharp, dull, patch_.room, sqrt(line_.r2));
         const bool shows = shines.most > kLineShows * least;
         if (!shows || walk.level == own || line_whole(seen, shines, least, line_.reach2)) {
             uint row = walk.level;
@@ -179,7 +188,14 @@ uint2 line_halves(float4 v) {
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     if (flat < 4u * kLineWords) {
-        s_close[flat] = s_show[flat] = 0u;
+        s_close[flat] = 0u;
+    }
+    if (flat < 8u * kLineWords) {
+        s_show[flat] = 0u;
+    }
+    if (flat < 8u) {
+        s_sharp[flat] = 0x3F800000u;
+        s_dull[flat] = 0u;
     }
     if (flat < 12u) {
         s_low[flat] = s_normal_low[flat] = 0xFFFFu;
@@ -188,8 +204,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     }
     if (flat < 4u) {
         s_self_low[flat] = 0xFFFFFFFFu;
-        s_sharp[flat] = 0x3F800000u;
-        s_self_high[flat] = s_dull[flat] = s_gloss[flat] = s_lays[flat] = s_all[flat] = s_room[flat] = s_turn[flat] = s_rise[flat] = 0u;
+        s_self_high[flat] = s_gloss[flat] = s_lays[flat] = s_all[flat] = s_room[flat] = s_turn[flat] = s_rise[flat] = 0u;
     }
     if (flat == 0u) {
         s_found = 0u;
@@ -258,7 +273,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     [loop] for (uint k = flat; k < many; k += 64u) {
         const LampLine line_ = lamp_line(s_word[k] >> 16u);
         const float r = sqrt(line_.r2), power = dot(line_.colour, kLuminance);
-        uint rows = 0u;
+        uint rows = 0u, fine = 7u;
         [unroll] for (uint q = 0u; q < 4u; ++q) {
             if (patch_there(q)) {
                 const RtSeen seen = rt_segment_seen(s_word[k] & 0xFFFFu, patches[q].at);
@@ -267,14 +282,23 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 if (own || faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) > kLineShows * laid) {
                     InterlockedOr(s_close[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
                 }
-                const uint2 start = s_dull[q] != 0u ? line_row(q, line_, s_word[k] & 0xFFFFu, patches[q], laid / max(power * asfloat(s_gloss[q]), 1e-20f)) : uint2(0u, 0u);
-                rows |= start.x << (q * 3u);
-                if (start.y != 0u) {
-                    InterlockedOr(s_show[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
+                const float least = laid / max(power * asfloat(s_gloss[q]), 1e-20f);
+                [unroll] for (uint lobe = 0u; lobe < 8u; lobe += 4u) {
+                    if (s_dull[q + lobe] != 0u) {
+                        const uint2 start = line_row(q, lobe, line_, s_word[k] & 0xFFFFu, patches[q], least);
+                        if (lobe == 0u) {
+                            rows |= start.x << (q * 3u);
+                        } else if (start.y != 0u) {
+                            fine = min(fine, start.x);
+                        }
+                        if (start.y != 0u) {
+                            InterlockedOr(s_show[(q + lobe) * kLineWords + (k >> 5u)], 1u << (k & 31u));
+                        }
+                    }
                 }
             }
         }
-        s_rows[k] = rows;
+        s_rows[k] = rows | fine << 12u;
     }
     GroupMemoryBarrierWithGroupSync();
     // What is far, at the six points of each quarter: a thread one point and every second segment.
@@ -300,7 +324,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     [loop] for (uint e = 0u; e < many; ++e) {
         up_to += s_chance[e];
         if ((e & 63u) == flat) {
-            g_tiles_out[line_texel(group.xy, e)] = uint2(s_word[e], s_rows[e] << 20u | uint(min(up_to / max(all, 1e-20f), 1.0f) * float(kLineChances)));
+            g_tiles_out[line_texel(group.xy, e)] = uint2(s_word[e] | (s_rows[e] >> 12u) << 25u, (s_rows[e] & 0xFFFu) << 20u | uint(min(up_to / max(all, 1e-20f), 1.0f) * float(kLineChances)));
         }
     }
     if (flat < 4u) {
@@ -308,10 +332,11 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
         const LinePatch patch_ = patches[flat];
         g_tiles_out[line_texel(group.xy, to)] = asuint(patch_.at.xy);
         g_tiles_out[line_texel(group.xy, to + 1u)] = asuint(float2(patch_.at.z, patch_.room));
-        g_tiles_out[line_texel(group.xy, to + 2u)] = uint2(line_halves(float4(rt_oct(patch_.n), 0.0f, 0.0f)).x, asuint(patch_.turn));
+        g_tiles_out[line_texel(group.xy, to + 2u)] = line_halves(float4(rt_oct(patch_.n), patch_.turn, float(s_lays[flat]) / 65536.0f));
         [unroll] for (uint w = 0u; w < kLineWords; w += 2u) {
             g_tiles_out[line_texel(group.xy, to + 9u + (w >> 1u))] = uint2(s_close[flat * kLineWords + w], s_close[flat * kLineWords + w + 1u]);
             g_tiles_out[line_texel(group.xy, to + 12u + (w >> 1u))] = uint2(s_show[flat * kLineWords + w], s_show[flat * kLineWords + w + 1u]);
+            g_tiles_out[line_texel(group.xy, to + 15u + (w >> 1u))] = uint2(s_show[(flat + 4u) * kLineWords + w], s_show[(flat + 4u) * kLineWords + w + 1u]);
         }
     }
     if (flat < 48u && (flat & 1u) == 0u) {

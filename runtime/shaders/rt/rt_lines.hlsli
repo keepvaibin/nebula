@@ -4,14 +4,15 @@
 // shows at a pixel is added whole, in closed form, so nothing of a ring's light is a matter of chance but its shadow. Three passes:
 //   rt_lines.hlsl       a tile of 16 x 16 pixels: the segments that light it, as finely as any place in it needs them (the walk of the lines' trees, once for
 //                       256 pixels). For each quarter of it, a patch of 8 x 8: the light of all segments far off at six points (rt_line_fit.hlsli), which
-//                       segments are near, and which can show their highlight there;
-//   rt_line_light.hlsl  a pixel: the patch's light, the near segments' and the highlights;
+//                       segments are near, and which can show their highlight there, in a wide lobe and in a sharp one;
+//   rt_line_light.hlsl  a pixel: the patch's light, the near segments' and the highlights. A face's wide lobe and its sharp one (a clear coat's, a polished
+//                       metal's) are apart: the wide one takes many segments and hardly turns from pixel to pixel, the sharp one few;
 //   rt_lights.hlsl      the shadow ray, to one segment drawn by what it shows.
 // A tile's 256 texels of RtRes::LineTiles:
-//   from 0        a segment each: x its place in the list, from bit 16 its line; y the tile's chance to draw it, added up to it, of kLineChances; from bit 20
-//                 the row of the line's tree its highlight is summed from, 3 bits a quarter
-//   kLinePatches  kLinePatch a quarter: its middle and room, its normal, how far that turns; the six points; a bit for each segment that is near, then for each
-//                 whose highlight can show
+//   from 0        a segment each: x its place in the list, from bit 16 its line, from bit 25 the row of the line's tree a sharp highlight is summed from;
+//                 y the tile's chance to draw it, added up to it, of kLineChances; from bit 20 the row a wide highlight is summed from, 3 bits a quarter
+//   kLinePatches  kLinePatch a quarter: its middle and room, its normal, how far that turns and what the lines lay there; the six points; a bit for each
+//                 segment that is near, for each whose highlight can show in a wide lobe, and for each in a sharp one
 //   kLineHead     x how many segments
 #ifndef NEBULA_RT_LINES_HLSLI
 #define NEBULA_RT_LINES_HLSLI
@@ -20,8 +21,11 @@
 #include "rt_line_fit.hlsli"
 #include "rt_same_surface.hlsli"
 
-static const uint kLineMost = 192u, kLineWords = kLineMost / 32u, kLinePatches = 192u, kLinePatch = 15u, kLineHead = 255u;
+static const uint kLineMost = 176u, kLineWords = 6u, kLinePatches = kLineMost, kLinePatch = 18u, kLineHead = 255u;
 static const uint kLineNone = 0xFFFFFFFFu, kLineChances = 0xFFFFFu;
+uint line_of(uint word) {
+    return word >> 16u & 511u;
+}
 uint2 line_texel(uint2 tile, uint n) {
     return tile * 16u + uint2(n & 15u, n >> 4u);
 }
@@ -31,12 +35,19 @@ struct LinePatch {
     float room, turn;
 };
 
+// Whether a pixel shows highlights; whether one of its lobes is sharp.
+bool line_mirrors(float4 material) {
+    return rt_part(kPartLights) >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
+}
+bool line_sharp(float4 material, uint item) {
+    return line_mirrors(material) && !mirror_wide(material.r, item);
+}
 // The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. Never one whose highlights are sharp, nor one
 // with no lit pixel of its own face beside it for the denoiser to fill it from (a sliver a pixel wide would blink).
 // s_lamps_frame: the number its blue noise goes by, of the frames it is lit on.
 static uint s_lamps_frame = 0u;
 bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 material, uint item) {
-    const bool half_ = g_pass.y != 0u && (rt_part(kPartLights) < 2u || !mirror_lit(uint(material.b * 255.0f + 0.5f)) || mirror_wide(material.r, item));
+    const bool half_ = g_pass.y != 0u && (!line_mirrors(material) || mirror_wide(material.r, item));
     s_lamps_frame = half_ ? g_more.y >> 1u : g_more.y;
     if (!half_ || ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u) {
         return false;
@@ -52,6 +63,37 @@ bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 mate
         s_lamps_frame = g_more.y;
     }
     return !lone;
+}
+// Where the checkerboard stands the lines' light and wide highlight are worked out at one pixel of each 2 x 2, another each frame: they are integrals,
+// without noise, and over two pixels of one face they run straight. The others take them from the four about them (`from`, by `share`) that face as they do
+// and are as rough. One with too little of its own about it is worked out itself (true).
+static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
+int2 line_turn() {
+    const uint turn = g_more.y & 3u;
+    return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));
+}
+bool line_own(int2 pixel, Texture2D<float4> guides, Texture2D<float4> materials, int2 size, float4 guide, float4 material, out int2 from[4], out float share[4]) {
+    const int2 off = pixel - line_turn(), base = pixel - (off & 1);
+    const float2 part = 0.5f * float2(off & 1);
+    const float3 n = rt_unpack_normal(guide.a);
+    float all_ = 0.0f;
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        const int2 step_ = int2(k & 1u, k >> 1u);
+        from[k] = base + step_ * 2;
+        const float2 near_ = lerp(1.0f - part, part, float2(step_));
+        share[k] = near_.x * near_.y;
+        if (share[k] > 0.0f) {
+            const float4 theirs = all(from[k] >= 0) && all(from[k] < size) ? guides.Load(int3(from[k], 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+            const bool alike = theirs.a != 0.0f && theirs.g == guide.g && theirs.b == guide.b && dot(rt_unpack_normal(theirs.a), n) >= kLineAlike &&
+                               abs(theirs.r - guide.r) < 0.02f * guide.r + 1.0f && abs(materials.Load(int3(from[k], 0)).r - material.r) < kLineAsRough;
+            share[k] = alike ? share[k] : 0.0f;
+            all_ += share[k];
+        }
+    }
+    [unroll] for (uint j = 0u; j < 4u; ++j) {
+        share[j] /= max(all_, 1e-6f);
+    }
+    return g_pass.y == 0u || all((off & 1) == 0) || all_ < 0.45f;
 }
 
 struct LampLine {
@@ -92,6 +134,25 @@ float4 line_adds(LampLine line_, uint piece, float3 at, float3 n) {
     const RtStrandLight lays = line_lays(line_, piece, at, n);
     const float way = max(length(lays.to), 1.0f);
     return float4(line_.colour * lays.share * ((g_more.z & 4096u) != 0u ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)), dot(line_.colour, kLuminance) * lays.share / way);
+}
+
+// The segment of line `index` a highlight's shadow ray goes to: one by what it lays there, as for its light, so a line has one shadow.
+uint line_shade(uint index, float3 at, float3 n, uint seed) {
+    const LampLine line_ = lamp_line(index);
+    RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, n, kRtStrandDull, kRtStrandRayFine);
+    uint pick = kLineNone;
+    float sum = 0.0f;
+    [loop] while (walk.piece < line_.count) {
+        const RtSeen seen = rt_strand_next(walk, at, line_.r2, line_.reach2);
+        RtStrandLight lays = rt_strand_none();
+        rt_strand_lay(lays, seen, n, line_.r2, line_.reach2);
+        sum += lays.share;
+        seed = rt_hash(seed);
+        if (rt_unit(seed) * sum < lays.share) {
+            pick = walk.at | index << 16u;
+        }
+    }
+    return pick;
 }
 
 #endif
