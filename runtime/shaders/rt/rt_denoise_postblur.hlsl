@@ -61,18 +61,18 @@ bool shown_at(Texture2D<float4> image, float2 centre, uint taken, out float3 lig
 // One signal: its speck drawn in, then steadied. `keep` how much of what was shown may stay.
 float3 settled(float3 own, float3 near[9], float3 shown, float keep) {
     float lumas[9];
-    float3 first = float3(0.0f, 0.0f, 0.0f), square = float3(0.0f, 0.0f, 0.0f), about = float3(0.0f, 0.0f, 0.0f);
+    float first = 0.0f, square = 0.0f;  // of the perceived lumas
+    float3 about = float3(0.0f, 0.0f, 0.0f), squares = about;
     [unroll] for (uint k = 0u; k < 9u; ++k) {
-        const float3 v = rt_perceive(near[k]);
-        lumas[k] = v.x;
+        lumas[k] = rt_perceived(rt_ycocg_luma(near[k]));
         about += near[k];
-        first += v;
-        square += v * v;
+        squares += near[k] * near[k];
+        first += lumas[k];
+        square += lumas[k] * lumas[k];
     }
-    const float3 mean = first / 9.0f, spread = sqrt(max(square / 9.0f - mean * mean, 0.0f));
     const float middle = median9(lumas), has = rt_perceived(rt_ycocg_luma(own));
     // The others' spread: the pixel's own share of it taken out, or a speck would make its own room.
-    const float rest = (first.x - has) / 8.0f, others = sqrt(max((square.x - has * has) / 8.0f - rest * rest, 0.0f));
+    const float rest = (first - has) / 8.0f, others = sqrt(max((square - has * has) / 8.0f - rest * rest, 0.0f));
     const float room = 2.0f * others + 0.06f * middle + 1e-3f;
     float3 light = own;
     if (abs(has - middle) > room) {
@@ -81,9 +81,9 @@ float3 settled(float3 own, float3 near[9], float3 shown, float keep) {
         light = hue * ((exp2(aim) - 1.0f) / max(rt_ycocg_luma(hue), 1e-6f));
     }
     if (keep > 0.0f) {
-        const float3 v = rt_perceive(shown), wide = 1.25f * spread + 0.01f * mean.x + 5e-4f;
-        const float3 held = clamp(v, mean - wide, mean + wide);
-        light = lerp(light, rt_apart(held, v) > 1e-5f ? rt_unperceive(held) : shown, keep);
+        // As light, not perceived: there the few bright of the nine stand nearer to the rest, and what was shown was drawn to the dark side.
+        const float3 mean = about / 9.0f, wide = 1.25f * sqrt(max(squares / 9.0f - mean * mean, 0.0f)) + 0.01f * mean + 5e-4f;
+        light = lerp(light, clamp(shown, mean - wide, mean + wide), keep);
     }
     return light;
 }
