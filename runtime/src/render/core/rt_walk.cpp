@@ -52,6 +52,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Line Light", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Shine", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Pick", ImageFormat::Rgba32ui, RtSize::Full, false},
+    {"Nebula RT Line Ratios", ImageFormat::Rgba16f, RtSize::Half, true},
+    {"line-ratios-before", ImageFormat::Rgba16f, RtSize::Half, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Full, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Full, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -1094,11 +1096,13 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles || info.size == RtSize::ClearTiles ? ceil_div(width, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(width, 16u) * 16u
+                         : info.size == RtSize::Half   ? ceil_div(width, 2u)
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(height, 16u) * 16u
+                         : info.size == RtSize::Half   ? ceil_div(height, 2u)
                          : info.size == RtSize::ClearTiles ? kRtTileKinds * ceil_div(height, 16u)
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
@@ -2745,6 +2749,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight) {
                 pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
             }
+            if (node.shader == RtShader::LineLight) {
+                pc.pass[2] = history && lines_before_ ? 1u : 0u;  // g_pass.z bit 0: the ratios of the walk before are there
+            }
             if (node.shader == RtShader::Indirect) {
                 // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 its light on the screen (DiffuseOut), 2 the dome's counts,
                 // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
@@ -3085,6 +3092,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     guides_before_ = plan.guides;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::Reservoirs)] != 0u;
+    lines_before_ = written[static_cast<std::size_t>(RtRes::LineRatios)] != 0u;
     // Its last pass writes both pictures or none; the path tracer's stand in their images too, but are no history of it.
     denoised_before_ = !plan.paths && written[static_cast<std::size_t>(RtRes::DiffuseOut)] != 0u;
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;

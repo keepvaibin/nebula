@@ -213,4 +213,40 @@ float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2
     return sum * (kPbrPi * r2 * seen.share / (2.0f * seen.half_));
 }
 
+// About what a segment shows, the lobes' own brightness in it, over its line's colour: what a few of many are drawn by (rt_line_light.hlsl lines_shine). The
+// lobe as it is at three places of what stands over the face: nearest to the way the face mirrors, nearest to the face, and in the middle. Never nothing where
+// a piece it stands for shows some. GGX with Hammon's masking (GDC 2017) and no more than its own width of a piece that is longer.
+float rt_lobe_about(RtStrandLobe lobe, float3 v, float3 l, float spread, float turn) {
+    const float2 a = rt_lobe_alphas(lobe, rt_lobe_even(lobe, spread));
+    const float3 h = normalize(v + l);
+    const float x = h.x / a.x, y = h.y / a.y, q = x * x + y * y + h.z * h.z, all = a.x * a.y;
+    return pbr_luminance(lobe.mirror) * l.z / (2.0f * all * q * q * lerp(2.0f * l.z * v.z, l.z + v.z, 0.5f * (a.x + a.y)) * (1.0f + 0.5f * turn / sqrt(q * all)));
+}
+float rt_strand_shine_about(RtSeen seen, RtStrandFace face, float r2, float reach2) {
+    const float3 foot = rt_strand_framed(face, seen.foot), way = rt_strand_framed(face, seen.way), mirrored = float3(-face.v.x, -face.v.y, face.v.z);
+    const float r = sqrt(r2), p2 = dot(foot, foot), along = dot(mirrored, way), up = dot(mirrored, foot);
+    const float2 over = rt_strand_between(seen.s - seen.half_, seen.s + seen.half_, foot.z, way.z, -0.75f * r - seen.stray, 1e9f);
+    if (!(over.y > over.x)) {
+        return 0.0f;
+    }
+    const float nearest = up > 0.0f ? p2 * along / up : along > 0.0f ? over.y : over.x;
+    float sum = 0.0f;
+    for (uint n = 0u; n < 3u; ++n) {
+        float3 to = foot + way * (n == 0u ? clamp(nearest, over.x, over.y) : n == 1u ? clamp(0.0f, over.x, over.y) : 0.5f * (over.x + over.y));
+        to.z = max(to.z + rt_strand_raised(to.z, r), 0.125f * r);
+        const float far2 = dot(to, to) + 0.25f * seen.stray * seen.stray, far_ = sqrt(far2), spread = (r + seen.stray) / far_;
+        const float turn = (over.y - over.x) * sqrt(p2 + r2) / (far2 + r2);
+        const float3 l = to / far_;
+        float lobes = 0.0f;
+        if (face.shares.x > 0.0f) {
+            lobes += face.shares.x * rt_lobe_about(face.body, face.v, l, spread, turn);
+        }
+        if (face.shares.y > 0.0f) {
+            lobes += face.shares.y * rt_lobe_about(face.coat, face.v, l, spread, turn);
+        }
+        sum += lobes * saturate((to.z + seen.stray) / r) * rt_reach_window(far2, reach2) / (far2 + r2);
+    }
+    return sum * r2 * seen.share * (over.y - over.x) / max(6.0f * seen.half_, 1e-3f);
+}
+
 #endif  // NEBULA_RT_STRAND_SHINE_HLSLI

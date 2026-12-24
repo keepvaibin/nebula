@@ -272,6 +272,15 @@ float rt_strand_about(RtSeen seen, float3 facing, float r2, float reach2) {
 uint rt_strand_top(uint first, uint count) {
     return count > 1u ? first + count : first;
 }
+// Of a joint's two halves, that bring about `a` and `b`, the second (true) or the first, by `u`: what is left of it is as even again; `drawn` the chance so far.
+bool rt_strand_half(float a, float b, RT_INOUT(float) u, RT_INOUT(float) drawn) {
+    const float take = b > 0.0f ? (a > 0.0f ? clamp(a / (a + b), kRtStrandPathLeast, 1.0f - kRtStrandPathLeast) : 0.0f) : 1.0f;
+    const bool second = u >= take && b > 0.0f;
+    const float share = second ? 1.0f - take : take;
+    u = saturate((second ? u - take : u) / share);
+    drawn *= share;
+    return second;
+}
 RtStrandLight rt_strand_path(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float u) {
     RtStrandLight sum = rt_strand_none();
     if (count == 0u) {
@@ -292,14 +301,7 @@ RtStrandLight rt_strand_path(uint first, uint count, float3 at, float3 facing, f
         seen = rt_segment_seen(half_at, at);
         if (((joint + 1u) << level) - (1u << top) < count) {  // (the last joints of a row stand for one half alone)
             const RtSeen other = rt_segment_seen(half_at + 1u, at);
-            const float a = rt_strand_about(seen, facing, r2, reach2), b = rt_strand_about(other, facing, r2, reach2);
-            const float take = b > 0.0f ? (a > 0.0f ? clamp(a / (a + b), kRtStrandPathLeast, 1.0f - kRtStrandPathLeast) : 0.0f) : 1.0f;
-            if (u < take || !(b > 0.0f)) {
-                u /= take;
-                drawn *= take;
-            } else {
-                u = (u - take) / (1.0f - take);
-                drawn *= 1.0f - take;
+            if (rt_strand_half(rt_strand_about(seen, facing, r2, reach2), rt_strand_about(other, facing, r2, reach2), u, drawn)) {
                 seen = other;
                 ++joint;
             }

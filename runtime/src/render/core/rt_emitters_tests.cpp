@@ -1575,6 +1575,75 @@ void test_a_line_piece_bears_all() {
     expect(small_off < 0.03, "a small piece is the light at its middle");
 }
 
+// A highlight of many segments by a few of them (rt_line_light.hlsl lines_ratio): drawn by about what each shows, down the joints to their pieces. Of every
+// strand all of it is drawn, and four draws are a fair answer; by what each lays on the body: planted.
+void test_a_few_of_many_shine() {
+    using namespace galaxy::pbr;
+    AnyNumber any{47u};
+    const float3 up = {0.0f, 0.0f, 1.0f};
+    const float r = 12.0f;
+    double all = 0.0, noise[2] = {}, unseen = 0.0, sums = 0.0;
+    for (int trial = 0; trial < 600; ++trial) {
+        const float size = any(120.0f, 900.0f);
+        lay_out(ring_strand(size, any(-60.0f, 500.0f), 64 - trial % 40, any(0.0f, 1.0f)));
+        const float3 at = {any(-1.6f, 1.6f) * size, any(-1.6f, 1.6f) * size, 0.0f};
+        const float across = any(0.15f, 1.4f), round = any(0.0f, 6.2831853f);
+        const float3 eye = {std::sin(across) * std::cos(round), std::sin(across) * std::sin(round), std::cos(across)};
+        PbrTurn still{};
+        still.way = {1.0f, 0.0f};
+        const PbrSurface s = satin(any(0.12f, 0.9f), trial % 5 == 0 ? 0.6f : 0.0f, trial % 4 == 0 ? 1.0f : 0.0f);
+        RtStrandFace face = rt_strand_face(up, eye, s, pbr_look(s, eye.z, 0.0f, 1e6f), still, {1.0f, 1.0f});
+        // The joints two rows up stand for the list a tile gives; each is drawn, then one of its halves, then one of theirs.
+        const uint count = g_pieces, top = firstbithigh(count - 1u) + 1u;
+        double whole = 0.0, weights[2] = {}, squares[2] = {};
+        const auto weigh = [&](const RtSeen& seen, int by) { return by == 0 ? rt_strand_shine_about(seen, face, r * r, 1.6e7f) : rt_strand_about(seen, up, r * r, 1.6e7f); };
+        for (uint joint = 0u; joint < count; joint += 4u) {
+            RtStrandWalk walk = rt_strand_walk_from(0u, count, count + ((1u << top) + joint >> 2u) - 1u);
+            for (int by = 0; by < 2; ++by) {
+                weights[by] += weigh(rt_segment_seen(rt_strand_at(walk), at), by);
+            }
+        }
+        for (uint piece = 0u; piece < count; ++piece) {
+            const RtSeen seen = rt_segment_seen(piece, at);
+            rt_strand_lit(face, r / std::max(length(seen.foot), 1.0f));
+            const double shows = rt_strand_shine_of(seen, face, r * r, 1.6e7f).x;
+            whole += shows;
+            for (int by = 0; by < 2; ++by) {
+                RtStrandWalk walk = rt_strand_walk_from(0u, count, count + ((1u << top) + (piece & ~3u) >> 2u) - 1u);
+                float chance = weigh(rt_segment_seen(rt_strand_at(walk), at), by);
+                while (walk.level > 0u) {
+                    --walk.level;
+                    RtStrandWalk next = walk;
+                    next.piece += 1u << walk.level;
+                    if (next.piece < count) {
+                        const float a = weigh(rt_segment_seen(rt_strand_at(walk), at), by), b = weigh(rt_segment_seen(rt_strand_at(next), at), by);
+                        const bool second = piece >= next.piece;
+                        float u = second ? 1.0f : 0.0f;
+                        if (rt_strand_half(a, b, u, chance) != second) {
+                            chance = 0.0f;  // (that half is never drawn)
+                        }
+                        walk = second ? next : walk;
+                    }
+                }
+                if (chance > 0.0f) {
+                    squares[by] += shows * shows / double{chance};
+                    sums += by == 0 ? shows : 0.0;
+                } else {
+                    unseen += by == 0 ? shows : 0.0;
+                }
+            }
+        }
+        all += whole;
+        for (int by = 0; by < 2; ++by) {
+            noise[by] += std::sqrt(std::max(squares[by] * weights[by] - whole * whole, 0.0) / 4.0);
+        }
+    }
+    std::printf("a ring's highlight by four of its segments: noise %.3f of it, %.5f never drawn; drawn by the body's light (planted) %.3f\n", noise[0] / all, unseen / all, noise[1] / all);
+    expect(unseen < 1e-4 * all && std::fabs(sums + unseen - all) < 1e-6 * all, "every segment that shows can be drawn");
+    expect(noise[0] < 0.35 * all, "four segments are a fair answer");
+    expect(noise[1] > 3.0 * noise[0], "planted: drawn by the light on the body they are not");
+}
+
 // A long rail that dips into a floor: what stands clear and what the floor cuts are a piece each. As one piece from end to end: planted.
 void test_a_long_rail_in_the_floor() {
     using namespace galaxy::pbr;
@@ -2883,6 +2952,7 @@ int main() {
     test_line_face_is_the_closure();
     test_a_line_piece_bears_all();
     test_a_long_rail_in_the_floor();
+    test_a_few_of_many_shine();
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
     test_strand_paths();

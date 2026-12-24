@@ -1509,6 +1509,34 @@ bool the_lines_loops_end() {
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
+// The held ratios of a highlight of many lines (rt_line_light.hlsl line_cell): one texel sums up to four pixels in one word, so no part of it may run into the
+// next; the texel is their mean (their most, planted, ran up by a quarter in five frames where all four are worked out); and every texel is written always.
+bool the_lines_ratios_fit() {
+    const std::string text = shader("rt_line_light.hlsl");
+    const bool ok = expect(holds(text, "kLineRatioFrames = 16.0f, kLineRatioMost = 63.0f;") && holds(text, "return uint(held.x * 4096.0f + 0.5f) | uint(min(held.y, 31.0f)) << 20u | 1u << 27u;") &&
+                               4u * (63u * 4096u + 1u) < 1u << 20u && 4u * 31u < 1u << 7u && 4u < 1u << 5u,
+                           "rt_line_light.hlsl: four pixels' ratios, frames and number each stay in their bits");
+    const auto held = [](bool mean) {  // four pixels draw a ratio about 1 each frame and hold it with their texel's
+        double texel = 0.0, all = 0.0;
+        std::uint32_t seed = 7u;
+        for (int frame = 0; frame < 2000; ++frame) {
+            const double frames = std::min(frame, 15);
+            double sum = 0.0, most = 0.0;
+            for (int pixel = 0; pixel < 4; ++pixel) {
+                seed = seed * 1664525u + 1013904223u;
+                const double own = texel + (2.0 * (seed >> 8u) / 16777216.0 - texel) / (frames + 1.0);
+                sum += own;
+                most = std::max(most, own);
+            }
+            texel = mean ? sum / 4.0 : most;
+            all += texel;
+        }
+        return all / 2000.0;
+    };
+    const bool straight = expect(std::fabs(held(true) - 1.0) < 0.03 && held(false) > 1.2, "a texel's ratio is the mean of its pixels', which drifts nowhere");
+    return ok && straight && expect(holds(text, "sum & 0xFFFFFu) / 4096.0f") && holds(text, "g_ratios[texel] = float4(line_celled(held.x), line_celled(held.y));"), "rt_line_light.hlsl: a texel is read back as it was summed");
+}
+
 // The glowing lines at one pixel of four (rt_lines.hlsli line_own): over four frames each pixel is worked out once, and between them the four about a pixel
 // give light that runs straight as it is. Planted: the turn left out of where they lie.
 bool the_lines_pixels_take_turns() {
@@ -2991,6 +3019,7 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
+    ok &= the_lines_ratios_fit();
     ok &= the_lines_pixels_take_turns();
     ok &= a_reflections_history_goes_with_its_image();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
