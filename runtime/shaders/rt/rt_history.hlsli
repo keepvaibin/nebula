@@ -82,7 +82,7 @@ float rt_lasts(float frames, float rate) {
 }
 
 // How much of a young average (`frames` behind it) is what the picture showed there and not its own few rays' mean: all of it up to kRtYoungFrames,
-// while the picture shows the older averages about it (rt_denoise_history_fix.hlsl), none from kRtShownFrames on. Kept beside the memory and never in it,
+// while the picture shows the older averages about it (rt_denoise_blur.hlsl), none from kRtShownFrames on. Kept beside the memory and never in it,
 // the smooth patch gave way to four rays' grain on its fifth frame. What was shown stands for kRtShownFrames of them (RtMemory's `stands`).
 static const float kRtYoungFrames = 4.0f, kRtShownFrames = 8.0f;
 // Only as far as it agrees with the fast average: a light that has just changed is young too, and what was shown still holds the old one.
@@ -228,7 +228,7 @@ RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3
         }
     }
     kept = lerp(kept, m.fast, changed);
-    // The age counts on to kRtYoungFrames where less is asked: a pixel of a steady light is not a new one (rt_denoise_history_fix.hlsl).
+    // The age counts on to kRtYoungFrames where less is asked: a pixel of a steady light is not a new one (rt_denoise_blur.hlsl).
     const float asked = rt_frames_asked(spread, was.spread, mean.x, rate);
     m.frames = min(lerp(was.frames, min(was.frames, kRtFreshFrames), changed) + 1.0f, min(max(asked, kRtYoungFrames), most));
     m.slow = lerp(kept, now, 1.0f / max(max(min(m.frames, asked), min(was.stands * (1.0f - changed) + 1.0f, most)), 1.0f));

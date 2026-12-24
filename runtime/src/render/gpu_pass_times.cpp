@@ -86,8 +86,7 @@ constexpr BucketName kBucketOf[] = {
     {"sun-blur-last", FrameBucket::Denoise},
     {"clear-time", FrameBucket::Denoise},
     {"denoise-preblur", FrameBucket::Denoise}, {"denoise-temporal", FrameBucket::Denoise},
-    {"denoise-history-fix", FrameBucket::Denoise}, {"denoise-blur", FrameBucket::Denoise},
-    {"denoise-postblur", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
+    {"denoise-blur", FrameBucket::Denoise}, {"denoise-postblur", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
     {"sun-raw", FrameBucket::DirectLight},
     // A developer's measure of the signals (--diagnostics rt-signals, rt-signal-*), never in play.
     {"signal-sun", FrameBucket::Finish}, {"signal-lamps", FrameBucket::Finish}, {"signal-highlights", FrameBucket::Finish},

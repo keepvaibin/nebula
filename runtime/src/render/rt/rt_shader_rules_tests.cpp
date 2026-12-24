@@ -1349,10 +1349,10 @@ bool a_passes_groups_are_its_grids() {
     return expect(ok && taps_right(2) && !taps_right(1), "a filter over time reads each tap from its own pixel's element");
 }
 
-// The built-in denoiser is five passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
+// The built-in denoiser is four passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
 // and no node names them, and nothing is written for a second count of the lamps' light. Each of its texts leaves by one exit and has no
 // switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. Planted: a return, a switch.
-bool the_denoiser_is_one_of_five() {
+bool the_denoiser_is_one_of_four() {
     bool ok = true;
     const std::string table = shader("shaders.tsv");
     std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
@@ -1366,7 +1366,7 @@ bool the_denoiser_is_one_of_five() {
         bool early = main_.empty() || holds(text, "return;") || holds(text, "switch (") || holds(text, "switch(");
         return !early;
     };
-    for (const char* name : {"preblur", "temporal", "history_fix", "blur", "postblur"}) {
+    for (const char* name : {"preblur", "temporal", "blur", "postblur"}) {
         const std::string file = std::string("rt_denoise_") + name + ".hlsl", text = shader(file.c_str());
         ok &= expect(one_exit(text) && !one_exit(text + "\nvoid f() { return; }") && !one_exit(text + "\nvoid f() { switch (1u) {} }"), (file + ": one exit, no switch").c_str());
         ok &= expect(holds(table, ("\ndenoise_" + std::string(name) + "\t" + file + "\tmain\ttable\n").c_str()), (file + ": in the shader table").c_str());
@@ -1400,7 +1400,7 @@ bool a_history_is_as_long_at_any_rate() {
         return !text.empty();
     };
     bool ok = true;
-    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_history_fix.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl",
+    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl",
                              "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
@@ -2718,8 +2718,9 @@ bool the_hot_passes_ask_for_less() {
                      !weighed(changed(lights, "lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x")) &&
                      !weighed(changed(lights, "        group_lamps(flat, first, across, run.y, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run.y, run);\n    }")),
                  "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
-    // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
-    for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
+    // The wide disc turns once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
+    {
+        const char* const file = "rt_denoise_blur.hlsl";
         const std::string text = shader(file);
         const auto as_one = [](const std::string& of) { return holds(of, "turn = denoise_turn_wide(g_more.y") && !holds(of, "denoise_turn(id"); };
         ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(g_more.y", "denoise_turn(id, g_more.y")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
@@ -2984,7 +2985,7 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
     ok &= the_reference_has_the_suns_sheets();
-    ok &= the_denoiser_is_one_of_five();
+    ok &= the_denoiser_is_one_of_four();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= a_highlight_is_no_speck();

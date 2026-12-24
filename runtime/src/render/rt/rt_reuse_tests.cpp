@@ -889,7 +889,7 @@ static void a_pixel_alone_keeps_its_memory() {
     std::printf("a pixel alone on its surface holds %.1f frames and shows %.0f %% of grain: %s\n", frames, grain * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
-// A patch just uncovered: its first frames are shown filled from the older light about it (rt_denoise_history_fix.hlsl), and its memory goes on from
+// A patch just uncovered: its first frames are shown filled from the older light about it (rt_denoise_blur.hlsl), and its memory goes on from
 // what was shown (rt_shown_for). The grain it shows on its fifth to twelfth frame over a settled one's; and a light that has just changed is not held
 // back by what was shown of the old one. The fault: the memory is its own few rays' mean.
 static void an_uncovered_patch_stays_smooth() {
@@ -931,7 +931,7 @@ static void an_uncovered_patch_stays_smooth() {
     std::printf("an uncovered patch: grain %.3f on its fifth frame, %.3f on its eighth, %.3f settled; the old light shown counts %.2f after a change: %s\n", fifth, eighth, settled, static_cast<double>(old),
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
-// What fills a young pixel (rt_denoise_history_fix.hlsl): eight older taps of its surface, each by its light against what one frame strays by there
+// What fills a young pixel (rt_denoise_blur.hlsl): sixteen older taps of its surface, each by its light against what one frame strays by there
 // (rt_noise_root). A wall that few rays light keeps its light though most pixels' first frame is dark; on a metal whose rays agree next to nothing of another
 // image, four times as bright, runs in. The fault: the taps count whatever their light.
 static void a_young_pixel_is_filled_with_its_own_light() {
@@ -948,10 +948,10 @@ static void a_young_pixel_is_filled_with_its_own_light() {
                 return v;
             };
             const float own = ray(), light = rt_perceived(own), grain = rt_perceived(0.5f) * (chance == 1.0f ? 0.05f : 0.6f), left = rt_noise_left(grain, 30.0f, kRtHeldDiffuse, 1.0f);
-            float weight = 0.25f + 1.0f, all = own * weight;
-            for (int k = 0; k < 8; ++k) {
+            float weight = (0.25f + 1.0f) / kRtYoungFrames, all = own * weight;
+            for (int k = 0; k < 16; ++k) {
                 const float there = (rt_random(seed) < share ? other : 1.0f) * (0.5f + 0.1f * (rt_random(seed) - 0.5f));
-                const float by = 4.0f * (g_blind ? 1.0f : rt_light_weight(std::abs(rt_perceived(there) - light), left * rt_noise_root(30.0f, kRtHeldDiffuse, 1.0f), light));
+                const float by = (1.0f - 0.6f * static_cast<float>(k) / 16.0f) * (g_blind ? 1.0f : rt_light_weight(std::abs(rt_perceived(there) - light), left * rt_noise_root(30.0f, kRtHeldDiffuse, 1.0f), light));
                 all += there * by;
                 weight += by;
             }

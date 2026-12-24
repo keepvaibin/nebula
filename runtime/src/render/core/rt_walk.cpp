@@ -72,8 +72,6 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"specular-fast-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Denoise Noise", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Specular Moved", ImageFormat::R16f, RtSize::Full, false},
-    {"Nebula RT Diffuse Fix", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Specular Fix", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Diffuse Blur", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Specular Blur", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Diffuse Out", ImageFormat::Rgba16f, RtSize::Full, true},

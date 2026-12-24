@@ -236,7 +236,7 @@ std::pair<std::uint32_t, std::uint32_t> planned(const RtPlan& plan, Of of) {
     return {count, at};
 }
 
-// A frame with the game's lamps plans their one pass; one without them does not, nor does the reference. The denoiser's five passes are
+// A frame with the game's lamps plans their one pass; one without them does not, nor does the reference. The denoiser's four passes are
 // planned once whichever of the lamps, the bounce light and the reflections ran, in their order, between the rays and the composite, and not
 // at all where none did.
 bool the_lamps_plan_their_passes() {
@@ -245,7 +245,7 @@ bool the_lamps_plan_their_passes() {
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
     const auto is_lamps = [](const RtNode& node) { return node.shader == RtShader::Lights; };
-    const std::vector<std::string_view> five{"denoise-preblur", "denoise-temporal", "denoise-history-fix", "denoise-blur", "denoise-postblur"};
+    const std::vector<std::string_view> four{"denoise-preblur", "denoise-temporal", "denoise-blur", "denoise-postblur"};
     for (unsigned mix = 0u; mix < 8u; ++mix) {
         RtPlanInput in{true, true, true};
         in.lamps = (mix & 1u) != 0u;
@@ -271,7 +271,7 @@ bool the_lamps_plan_their_passes() {
         const auto [out, at_out] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::ReflectOut; });
         const auto [applies, at_apply] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::Apply; });
         ok &= expect(out == 1u && applies == 1u && at_out < at_apply && at_apply == plan.count - 1u, "one specular picture, one composite, last");
-        ok &= expect(mix == 0u ? names.empty() : names == five && rays < first && first + 4u < at_out,
+        ok &= expect(mix == 0u ? names.empty() : names == four && rays < first && first + 3u < at_out,
                      mix == 0u ? "no signal, no denoiser" : "one denoiser for every mix of the signals, after their rays, before the composite");
     }
     RtPlanInput reference{true, true, true};
@@ -2980,7 +2980,7 @@ bool the_denoiser_reads_only_its_own_history() {
     ok &= expect(first_raw.history == 0u && second_raw.history == 0u, "and with no picture of the denoiser's kept, none is read: the radiance cache answers");
     ok &= expect(none(frame(plain)) && there(frame(plain)), "the denoiser after raw signals starts again, once");
     // Any of its passes refused, every other pass as before (so the walk keeps its history): its pictures are an older frame's.
-    for (const RtShader refused : {RtShader::DenoisePreblur, RtShader::DenoiseTemporal, RtShader::DenoiseHistoryFix, RtShader::DenoiseBlur, RtShader::DenoisePostblur}) {
+    for (const RtShader refused : {RtShader::DenoisePreblur, RtShader::DenoiseTemporal, RtShader::DenoiseBlur, RtShader::DenoisePostblur}) {
         rt::fake::log().refuse_shader = static_cast<unsigned>(refused);
         (void)frame(plain);
         ok &= expect((frame(plain).history & kRays) == 0u, "a refused pass leaves the next frame's rays no picture to read");
@@ -3011,7 +3011,7 @@ bool the_denoiser_reads_only_its_own_history() {
     return ok;
 }
 
-// Raw signals (RtPlan::guides, kRtRawSignals): none of the denoiser's five passes, nor any pass that reads or writes one of its pictures; the
+// Raw signals (RtPlan::guides, kRtRawSignals): none of the denoiser's four passes, nor any pass that reads or writes one of its pictures; the
 // raw nodes stand in for the composite's, one for one; and the whole plan with every part on is at most twenty-four passes but for the ones the
 // opaque picture's sun and the clear layer's filter have (what those cost under raw signals is not the denoiser's: they are counted apart
 // here so that the count holds whether or not the plan leaves them out). Planted: the same plan without raw signals.
@@ -3063,8 +3063,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 5u && with.count + 8u == without.count && at_out < at_guides,
-                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it and the composite, and none of the denoiser's five or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 5u && with.count + 7u == without.count && at_out < at_guides,
+                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it and the composite, and none of the denoiser's four or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }
@@ -4502,7 +4502,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
         ok &= expect(needs_kept, "a node is recorded a level past every node it needs");
         ok &= expect(level_free, "no node of a level needs another of the same level");
         ok &= expect(reads_written, "every image is written before a node of the schedule reads it");
-        // (One part's rays, the denoiser's five and the composite are a chain, each reading the one before: a second part runs beside the first.)
+        // (One part's rays, the denoiser's four and the composite are a chain, each reading the one before: a second part runs beside the first.)
         const bool several = std::popcount(mix & 63u) >= 2;
         ok &= expect(!several || schedule.levels < plan.count, "a plan of several parts takes fewer levels than passes");
         if (mix == 127u) {

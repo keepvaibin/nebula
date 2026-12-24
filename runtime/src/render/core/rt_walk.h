@@ -101,10 +101,10 @@ enum class RtRes : std::uint8_t {
     // The unified denoiser (rt_denoise_*.hlsl): the diffuse signal (the lamps' and the bounce's light in one) and the specular (the
     // reflections and the lamps' highlights in one), as its first pass leaves them; the specular image's move, the lobe's roughness and the
     // frames it may hold; the slow average (a its frames) and the fast (a the spread) of each; how far each strays (a -1 where the diffuse
-    // changed) and where the specular changed, both read by the reactive mask; the young pixels filled; after the blur; and the two as
+    // changed) and where the specular changed, both read by the reactive mask; after the blur; and the two as
     // the composite and the next frame's rays take them (DiffuseOut a the frames, SpecularOut a how far off its image stands).
     DiffusePre, SpecularPre, DenoiseMove, DiffuseSlow, DiffuseSlowBefore, DiffuseFast, DiffuseFastBefore, SpecularSlow, SpecularSlowBefore,
-    SpecularFast, SpecularFastBefore, DenoiseNoise, SpecularMoved, DiffuseFix, SpecularFix, DiffuseBlur, SpecularBlur, DiffuseOut,
+    SpecularFast, SpecularFastBefore, DenoiseNoise, SpecularMoved, DiffuseBlur, SpecularBlur, DiffuseOut,
     DiffuseOutBefore, SpecularOut, SpecularOutBefore,
     // The opaque layer's specular picture (rgb) and its diffuse share (a), which the apply composes.
     Mirror,
@@ -243,7 +243,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseOutBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
       RtRes::None, RtRes::GuideBefore},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
-    // The built-in denoiser (rt::BuiltInDenoiser): both signals together, five passes, wherever a part of them was traced and no outside
+    // The built-in denoiser (rt::BuiltInDenoiser): both signals together, four passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
      {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::LightsSpec, RtRes::Guide, RtRes::Material, RtRes::Normals,
@@ -254,10 +254,8 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::DiffuseFastBefore, RtRes::SpecularSlowBefore, RtRes::SpecularFastBefore, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore},
      {RtRes::DiffuseSlow, RtRes::DiffuseFast, RtRes::SpecularSlow, RtRes::SpecularFast, RtRes::DenoiseNoise, RtRes::SpecularMoved}, RtCache::None,
      RtGrid::Tiles, 0u, 0u},
-    {RtShader::DenoiseHistoryFix, "denoise-history-fix", {RtRes::DiffuseSlow, RtRes::SpecularSlow, RtRes::Guide, RtRes::DenoiseMove, RtRes::DenoiseNoise},
-     {RtRes::DiffuseFix, RtRes::SpecularFix}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoiseBlur, "denoise-blur",
-     {RtRes::DiffuseFix, RtRes::SpecularFix, RtRes::Guide, RtRes::Normals, RtRes::DenoiseMove, RtRes::DenoiseNoise, RtRes::DiffusePre,
+     {RtRes::DiffuseSlow, RtRes::SpecularSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseMove, RtRes::DenoiseNoise, RtRes::DiffusePre,
       RtRes::SpecularPre},
      {RtRes::DiffuseBlur, RtRes::SpecularBlur}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoisePostblur, "denoise-postblur",
@@ -409,8 +407,8 @@ inline constexpr const char* kRtBuildsName = "builds";
 inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raster"};
 // Whether a node is the built-in denoiser's.
 [[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
-    return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseHistoryFix ||
-           node.shader == RtShader::DenoiseBlur || node.shader == RtShader::DenoisePostblur;
+    return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseBlur ||
+           node.shader == RtShader::DenoisePostblur;
 }
 // Whether a node takes or makes the built-in denoiser's pictures: none of them is planned where an outside denoiser takes the signals raw
 // (RtPlan::guides); the composite's raw nodes run in their place.
