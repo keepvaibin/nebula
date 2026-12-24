@@ -49,8 +49,8 @@ inline constexpr const char* kRtShaderNames[] = {
     "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
-    "apply_lens", "sun_soft", "denoise_preblur",
-    "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur", "lines", "line_light"};
+    "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur",
+    "lines", "line_light"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 

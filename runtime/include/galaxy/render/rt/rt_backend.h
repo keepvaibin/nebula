@@ -191,7 +191,8 @@ struct PassBinds {
     BufferView pass_constants{};               // b1: the same
     bool counters = false;                     // u8
     std::uint32_t write_buffer = kNoBuffer;    // u9: a buffer of the tracer's, whole (make_buffer)
-    bool write_apart = false;                  // u9's dispatches so marked each write a range of their own: they run side by side
+    bool write_apart = false;                  // the dispatches so marked each write a part of their own of u9 and of the images: they run
+                                               // side by side, and beside the one before them
     std::uint32_t groups = kNoBuffer;          // a buffer of the tracer's in read use whose three uint32 at byte `groups_at` are the
     std::uint32_t groups_at = 0u;              // dispatch's groups, counted by a pass before it; none: the groups `dispatch` is given
     std::uint32_t sharc_hash_read = kNoBuffer;   // t30: a buffer of the tracer's, whole (make_buffer), in read use (buffer_for)
