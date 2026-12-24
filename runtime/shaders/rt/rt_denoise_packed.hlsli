@@ -37,6 +37,8 @@ uint denoise_traits(float hit, float rough, float wide, bool changes, float most
     return (f32tof16(clamp(rt_finite(hit), 0.0f, kHalfMost)) & 0x7FFFu) | (rt_root_code(rt_finite(rough), 127.0f) << 15u) | (uint(15.0f * saturate(rt_finite(wide)) + 0.5f) << 22u) |
            ((changes ? 1u : 0u) << 26u) | (rt_root_code(rt_finite(most), 31.0f) << 27u);
 }
+// The word of a pixel that takes no traced light (rt_takes_none, or none is there). An image as near as its hit is no pixel's, so that no other pixel has the word.
+static const uint kTraitsNone = 1u | 127u << 15u;
 float traits_hit(uint traits) {
     return f16tof32(traits & 0x7FFFu);
 }

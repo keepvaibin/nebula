@@ -51,14 +51,18 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const bool kept = (g_pass.w & 1u) != 0u && g_kept.z != 0u, live = surface_group(group.xy);
     const bool inside = live && all(pixel < size);
     float4 guide = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    uint traits = kTraitsNone;
     Before was = (Before)0;
     [branch] if (live) {
         tile_read(group.xy, flat, size, g_guide, g_signals);
         [loop] for (uint e = flat; e < uint(kLitSide * kLitSide); e += uint(kTileGroup * kTileGroup)) {
             s_eye[e] = eye_of(s_light[e]);
         }
-        guide = inside ? g_guide.Load(int3(pixel, 0)) : guide;
-        [branch] if (kept && guide.a != 0.0f) {
+        [branch] if (inside) {
+            guide = g_guide.Load(int3(pixel, 0));
+            traits = g_traits.Load(int3(pixel, 0));
+        }
+        [branch] if (kept && traits != kTraitsNone) {
             was = before_of(pixel, guide, size, g_move.Load(int3(pixel, 0)));
         }
         s_averages[middle] = averages_own(was);
@@ -72,8 +76,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    [branch] if (guide.a != 0.0f) {
-        keep_pixel(pixel, guide, middle, lit_at(int2(local.xy)), g_traits.Load(int3(pixel, 0)), was);
+    [branch] if (traits != kTraitsNone) {
+        keep_pixel(pixel, guide, middle, lit_at(int2(local.xy)), traits, was);
     } else if (inside) {
         keep_nothing(pixel);
     }

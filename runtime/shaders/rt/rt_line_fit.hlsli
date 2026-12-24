@@ -82,8 +82,10 @@ float line_faced(RtSeen seen, float r2, float room) {
 // segment's place nearest to that way (`spread`: the way is any within so much of it), as wide (`sharp` to `dull`, GGX's alphas) as makes it brightest.
 // `bent`: how much of that a joint, straight where its pieces stray from it, may have wrong: how far they stray over how far off the lobe's scale is there, from the nearest
 // place of the patch (over the edge of a body `room` is wide, and all its pixels take the joints its nearest needs).
-static const float kLineShows[3] = {0.0005f, 0.002f, 0.006f};  // of what the lines show there, by line_level: a segment whose `most` is under it is left out
-static const float kLineBends = 0.02f;    // the same, for `bent` (line_whole)
+static const float kLineShows[3] = {0.0005f, 0.002f, 0.006f};  // of what the lines lay on a patch, by line_level: a segment that may be off by more is a near one
+// Of what the lines show at a pixel, by line_level: a joint whose `most` is under kShineShows is left out; one whose `bent` is under kShineBends of it, or under
+// kShineOwn of its own `most`, stands for its pieces (line_whole).
+static const float kShineShows[3] = {0.002f, 0.002f, 0.002f}, kShineBends[3] = {0.02f, 0.05f, 0.1f}, kShineOwn[3] = {0.06f, 0.1f, 0.15f};
 struct LineShines {
     float most, bent;
     float over;  // `most` over the square of the lobe's scale there: how fast it turns with the way (line_bends)
@@ -107,9 +109,8 @@ float line_gloss(float mirrors, float body, float facing) {
 }
 // Whether a joint stands for its pieces in a highlight: what it may have wrong is under what an eye can tell, or a small part of what it brings itself.
 // `least`: what the lines show there, over this line's own light and line_gloss.
-static const float kLineOwn = 0.06f;  // (of its own: a hundredth of the light, by the joints' own integral)
-bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
-    return shines.bent <= max(kLineBends * least, kLineOwn * shines.most) && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2;
+bool line_whole(RtSeen seen, LineShines shines, float least, float reach2, uint level) {
+    return shines.bent <= max(kShineBends[level] * least, kShineOwn[level] * shines.most) && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2;
 }
 
 // The pixels that are worked out where one of each 2 x 2 is, about `pixel`: `base` and those a step `along` and `across` from it, the pixel `part` of a step from

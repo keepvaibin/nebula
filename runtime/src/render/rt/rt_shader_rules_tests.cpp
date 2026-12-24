@@ -1740,7 +1740,8 @@ bool the_lines_shine_in_closed_form() {
                sums.find("pbr_dfg") == std::string::npos;
     };
     const auto whole = [](const std::string& text, const std::string& fit) {
-        return holds(text, "rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2)") && text.rfind("before") == text.find("before. So a line") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
+        return holds(text, "rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2)") && holds(text, "rt_strand_walk(line_.first, line_.count, face.mirror, kRtStrandDull, kRtStrandFine)") &&
+               text.rfind("before") == text.find("before. A highlight takes") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
                body(fit, "LineGrid line_grid(").find("g_more") == std::string::npos;
     };
     const std::string shine = shader("rt_strand_shine.hlsli"), light = shader("rt_line_light.hlsl"), fit = shader("rt_line_fit.hlsli");
@@ -2659,7 +2660,7 @@ bool a_hard_shadows_edge_stays_dark() {
     // A leaf or a cloud lit from behind keeps its penumbra; skin turned from the sun has none; under two suns every face is toward its own.
     ok &= expect(holds(blur, "float nl_sun = dot(n, rt_sun_about(n));") && holds(blur, "if (nl_sun < 0.0f && lit_through(pixel)) {") && holds(blur, "nl_sun = -nl_sun;") &&
                      holds(body(blur, "bool lit_through("), "& kTwoSided) != 0u") && holds(body(blur, "bool lit_through("), "kItemBytes + 56u) >> 26u != 0u") &&
-                     constant(blur, "kTwoSided") == 128.0 && holds(shader("rt_common.hlsli"), "kSurfaceTwoSided = 128u") &&
+                     constant(blur, "kTwoSided") == 128.0 && holds(shader("rt_frame.hlsli"), "kSurfaceTwoSided = 128u") &&
                      holds(shader("rt_sun.hlsl"), "a.through = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;"),
                  "rt_sun_blur.hlsl: the sheets lit through are rt_sun.hlsl's");
     const auto wide = [](double nl, bool sheet) {

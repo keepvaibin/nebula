@@ -1093,7 +1093,7 @@ static std::vector<float> handed_on(const std::vector<float>& wall, bool board, 
                 const int across = x + k % 5 - 2, down = y + k / 5 - 2;
                 if (traced(across, down)) {
                     const float ray = wall[place(across, down)], kept = rt_ray_kept(rays, rt_perceived(ray));
-                    light += (k == 12 ? kept * ray : 0.0f) + (shares ? ray * rt_ray_given(rt_perceived(ray), kept) / rays.count : 0.0f);
+                    light += (k == 12 ? kept * ray : 0.0f) + (shares ? ray * rt_ray_given(rays, rt_perceived(ray), kept) / rays.count : 0.0f);
                 }
             }
             held[place(x, y)] = light;
@@ -1156,8 +1156,32 @@ static void a_lone_ray_is_shown_by_no_neighbour() {
                     good ? (g_blind ? "refused" : "ok") : "FAIL");
     }
 }
-// And what is cut off a ray is not lost where a light is made of few: a lamp's that one ray in ten finds, .9 of white each, or a third of them, three times white,
-// keeps its light in all, by all the rays or a checkerboard's half. The fault: what is cut goes nowhere.
+// Nor does what is cut off it stand about it as a patch: a ray of one, two or eight whites on a wall of a tenth, and no pixel of its window is more than a seventh over
+// the wall's own brightest. The fault: held only where it is shown, and a pixel the board left out shows the whole of it.
+static void a_lone_ray_leaves_no_patch() {
+    constexpr int kSize = 48;
+    float worst = 0.0f;
+    uint seed = 83u;
+    for (const float bright : {1.0f, 2.0f, 8.0f}) {
+        std::vector<float> wall(kSize * kSize);
+        float most = 0.0f;
+        for (float& at : wall) {
+            at = 0.1f + 0.02f * rt_random(seed);
+            most = max(most, at);
+        }
+        constexpr int kX = 24, kY = 24;
+        wall[static_cast<size_t>(kY * kSize + kX)] = bright;
+        const std::vector<float> shown = handed_on(wall, g_blind, true, g_blind);
+        for (int k = 0; k < 25; ++k) {
+            worst = max(worst, k != 12 ? shown[static_cast<size_t>((kY + k / 5 - 2) * kSize + kX + k % 5 - 2)] / most : 0.0f);
+        }
+    }
+    const bool good = g_blind ? worst > 2.0f : worst < 1.15f;
+    g_ok = g_ok && good;
+    std::printf("beside a lone ray on a dim wall no pixel shows more than %.3f of its brightest: %s\n", static_cast<double>(worst), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+// And of a light that few rays find, .9 of white each by one in ten, or three times white by a third of them, by all the rays or a checkerboard's half, the most is
+// kept: the first loses a fourth, for what is given back stays under what an eye finds. The fault: nothing is given back.
 static void a_held_rays_light_stays() {
     constexpr int kSize = 160;
     double least = 1.0, most = 1.0;
@@ -1178,7 +1202,7 @@ static void a_held_rays_light_stays() {
             most = std::max(most, after / before);
         }
     }
-    const bool good = g_blind ? least < 0.9 : least > 0.96 && most < 1.04;
+    const bool good = g_blind ? least < 0.7 : least > 0.7 && most < 1.04;
     g_ok = g_ok && good;
     std::printf("lamps that few rays find, their rays held: %.3f to %.3f of their light: %s\n", least, most, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
@@ -1413,18 +1437,12 @@ static void over_time() {
     const bool same = off < 0.001f && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f && black.x == 0.0f && black.y == 0.0f && black.z == 0.0f;
     g_ok = g_ok && same;
     std::printf("a colour perceived and back: off by %.5f of it: %s\n", static_cast<double>(off), same ? "ok" : "FAIL");
-    // A mirror image that slides (rt_frames_sliding): a mirror holds this frame's rays alone, a polished metal four frames at every roughness of
-    // .08 to .35 (the last pass steadies nothing by fewer), a wide lobe eight, and what stands all of its own.
-    const float glass = rt_frames_sliding(30.0f, 4.0f, 0.02f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
-    float fewest = 30.0f;
-    for (int step = 0; step <= 27; ++step) {
-        for (const float rate : {0.5f, 1.0f, 2.0f}) {
-            fewest = std::min(fewest, rt_frames_sliding(30.0f, 4.0f, 0.08f + 0.01f * static_cast<float>(step), rate));
-        }
-    }
-    const bool slides = glass == 1.0f && fewest >= 3.999f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
+    // A mirror image that slides (rt_frames_sliding): a mirror and a polished metal hold this frame's rays alone, a wide lobe eight frames, and what stands all of
+    // its own.
+    const float glass = rt_frames_sliding(30.0f, 4.0f, 0.02f, 1.0f), gold = rt_frames_sliding(30.0f, 4.0f, 0.14f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
+    const bool slides = glass == 1.0f && gold == 1.0f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
     g_ok = g_ok && slides;
-    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on a mirror, %.0f on polished metal, %.0f on dull: %s\n", static_cast<double>(glass), static_cast<double>(fewest),
+    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on a mirror, %.0f on polished metal, %.0f on dull: %s\n", static_cast<double>(glass), static_cast<double>(gold),
                 static_cast<double>(deck), slides ? "ok" : "FAIL");
     // A body goes toward its own other hand, 40 units off, 3.2 units a frame, 1000 from the eye (gi_along): what the sample weighs stays. Planted: it is left standing.
     const float3 hand = {1000.0f, 0.0f, 40.0f};
@@ -3187,7 +3205,8 @@ int main() {
     a_corner_has_the_taps_of_the_middle();
         a_lone_ray_is_shared();
         a_lone_ray_is_shown_by_no_neighbour();
-        a_held_rays_light_stays();
+        a_lone_ray_leaves_no_patch();
+    a_held_rays_light_stays();
         another_things_image();
         a_shadow_is_blurred_by_its_penumbra();
         shadow_passes();

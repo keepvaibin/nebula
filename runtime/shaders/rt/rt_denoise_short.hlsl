@@ -84,13 +84,14 @@ void rays_read(uint2 group, uint flat, int2 size) {
         const float4 guide = there ? g_guide.Load(at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         uint4 rays = uint4(kNoLight, kNoLight, kNoLight, kNoLight);
         uint away = 0u;
-        [branch] if (guide.a != 0.0f) {
+        const bool takes = guide.a != 0.0f && !rt_takes_none(g_material.Load(at).b);
+        [branch] if (takes) {
             const float4 lamp = lamps_at(at), bounce = bounce_at(at), mirror = mirror_at(at), shine = shine_at(at);
             rays = uint4(ray_word(lamp), ray_word(bounce), mirror.a == 0.0f ? kNoLobe : ray_word(mirror), ray_word(shine));
             away = rt_far_code(lamp.a) | rt_far_code(bounce.a) << 8u | rt_far_code(mirror.a) << 16u | rt_far_code(shine.a) << 24u;
         }
         s_slot[e] = rt_halves(guide.g, guide.b);
-        s_facing[e] = guide.a != 0.0f ? rt_halves(guide.a, guide.r) : 0u;
+        s_facing[e] = takes ? rt_halves(guide.a, guide.r) : 0u;
         s_averages[e] = rays;
         s_aside[e] = away;
     }
@@ -199,7 +200,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const bool inside = live && all(pixel < size), shows = live && s_facing[middle] != 0u;
     First first;
     first.light = uint2(kNoLight, kNoLight);
-    first.traits = denoise_traits(0.0f, 1.0f, 0.0f, false, 0.0f);
+    first.traits = kTraitsNone;
     first.move = float2(0.0f, 0.0f);
     [branch] if (shows) {
         first = rays_about(pixel, middle, size, true);

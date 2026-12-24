@@ -224,6 +224,14 @@ static const uint kOwnWhole = 0x80000000u;
 // Material classes (nebula_model.h NEBULA_HIT_*).
 static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEmissive = 6u, kClassPainted = 7u, kClassTranslucent = 8u,
                   kClassWater = 9u, kClassWaterFoam = 10u;
+// What S.material's b says of a pixel beside its class (rt_common.hlsli).
+static const uint kSurfaceLit = 16u, kSurfaceEmissive = 32u, kSurfaceEnvironment = 64u, kSurfaceTwoSided = 128u;
+// Whether a pixel of a surface takes no traced light, by that b: a thing that shows itself, whose light is the game's picture's own; under a clear coat it still mirrors.
+// The lamps, the lines and the denoiser leave it out.
+bool rt_takes_none(float material) {
+    const uint bits = uint(material * 255.0f + 0.5f);
+    return (bits & kSurfaceEmissive) != 0u && (bits & 15u) != kClassGloss;
+}
 
 // What V raw's distance says where nothing stood on the sun's ray: the largest half float.
 static const float kSunUnasked = -1.0f;  // the sun pass's distance on an opaque surface turned from the sun: no ray, its V no sample (rt_sun.hlsl)

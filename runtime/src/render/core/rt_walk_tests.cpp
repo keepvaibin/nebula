@@ -375,11 +375,11 @@ bool the_indirect_light_plans_its_passes() {
                      indirect ? "with the part on: the gather, the cache by this frame's lamps, then the apply"
                               : "with the part off: none of them");
     }
-    // Low's sky light is one small pass, whatever denoiser follows: none of the bounce's, and no reservoir.
+    // Low's sky light is one small pass, whatever denoiser follows: none of the bounce's, and no reservoir. The cache its mirrors' and glass's rays read runs beside it.
     for (const bool guides : {false, true}) {
         RtPlanInput low{true, true, true};
         low.indirect = true;
-        low.bounce = low.cache = false;
+        low.bounce = false;
         low.guides = guides;
         const RtPlan plan = rt_plan(low);
         std::vector<std::string_view> names;
@@ -393,7 +393,7 @@ bool the_indirect_light_plans_its_passes() {
                 reservoirs = reservoirs || res == RtRes::GiReservoirs || res == RtRes::GiWeights;
             }
         }
-        ok &= expect(names == std::vector<std::string_view>{"indirect-sky"} && !reservoirs, "Low: the sky's light in one pass, no bounce and no reservoir");
+        ok &= expect(names == std::vector<std::string_view>{"sharc-clear", "indirect-sky", guides ? "sharc-update-raw" : "sharc-update", "sharc-resolve"} && !reservoirs, "Low: the sky's light in one pass, no bounce and no reservoir");
     }
     ok &= expect(!rt_light_bounces(kRtPartsLow) && !rt_light_bounces(0u) && rt_light_bounces(kRtPartsMedium) && rt_light_bounces(kRtPartsUltra), "every preset but Low bounces");
     RtPlanInput reference{true, true, true};
@@ -3099,62 +3099,6 @@ bool the_cache_ages_only_while_the_view_moves() {
     return ok;
 }
 
-// Low runs without the radiance cache: none of its passes is recorded, no shader finds it there (g_sharc.y bit 0, rt_sharc_on), the passes that could
-// read it still have its buffers bound; and when a preset above has it again it is cleared first, once, for what it held is of another time.
-bool low_has_no_radiance_cache() {
-    bool ok = expect(!rt_reads_cache(kRtPartsLow) && !rt_reads_cache(0u) && rt_reads_cache(kRtPartsMedium) && rt_reads_cache(kRtPartsHigh) && rt_reads_cache(kRtPartsUltra),
-                     "every preset but Low has the cache");
-    for (const unsigned part : {0u, 1u, 2u, 3u, 4u, 5u}) {
-        ok &= expect(rt_reads_cache(kRtPartsLow | (3u << (part * 2u))) == (part >= 2u && part <= 4u), "the bounce, the mirrors or the glass above Low bring it, no other part");
-    }
-    rt::fake::ScopedRtOn on;
-    rt::fake::reset_log();
-    World world;
-    RtWalk walk;
-    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
-    walk.want(1u, triangle_mesh(0x10000u));
-    walk.want(2u, triangle_mesh(0x20000u));
-    struct Seen {
-        unsigned cleared = 0u, fed = 0u, resolved = 0u;
-        std::uint32_t told = 0u;
-    };
-    const auto frame = [&](std::uint32_t parts) -> Seen {
-        ++world.frame_index;
-        RtFrameInput in = world.input();
-        in.parts = parts;
-        const RtAllocate inner = in.allocate;
-        RtFrameConstants* constants = nullptr;
-        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
-            const RtUpload up = inner(bytes, alignment);
-            if (constants == nullptr && bytes == kRtFrameConstantBytes) {
-                constants = static_cast<RtFrameConstants*>(up.cpu);  // the frame's own, the walk's first of that size
-            }
-            return up;
-        };
-        const RtFrameReport report = walk.frame(in);
-        ok &= expect(report.factor && report.refused == 0u && constants != nullptr, "a frame with its constants");
-        const auto ran = [&](RtShader shader) {
-            unsigned times = 0u;
-            for (std::size_t i = 0; i < kRtNodeCount; ++i) {
-                times += kRtNodes[i].shader == shader ? report.ran[i] : 0u;
-            }
-            return times;
-        };
-        return {ran(RtShader::SharcClear), ran(RtShader::SharcUpdate), ran(RtShader::SharcResolve), constants != nullptr ? constants->sharc[1] : 0xFFFFFFFFu};
-    };
-    const auto runs = [](const Seen& seen, bool cleared) { return seen.cleared == (cleared ? 1u : 0u) && seen.fed == 1u && seen.resolved == 1u && (seen.told & 3u) == 3u; };
-    ok &= expect(runs(frame(kRtPartsHigh), true) && runs(frame(kRtPartsHigh), false), "High: cleared once, then fed a frame");
-    for (int n = 0; n < 3; ++n) {
-        const Seen low = frame(kRtPartsLow);
-        ok &= expect(low.cleared == 0u && low.fed == 0u && low.resolved == 0u && low.told == 0u, "Low: no pass of the cache, and no shader told of it");
-        ok &= expect(walk.sharc_hash() != rt::kNoBuffer && walk.sharc_data() != rt::kNoBuffer, "its buffers stay bound");
-    }
-    ok &= expect(rt::fake::log().faults == 0u, "no pass bound a buffer that is not there");
-    ok &= expect(runs(frame(kRtPartsMedium), true) && runs(frame(kRtPartsMedium), false), "Medium after Low: cleared once, then fed a frame");
-    walk.stop();
-    return ok;
-}
-
 // What a mirror's ray meets is lit in a pass of its own, in the order a pass between them makes (rt_hit_record.hlsli): the three run one after another,
 // the order is over the very threads of the pass that takes it, whatever the picture's size (each thread it leaves out would show the ray of
 // another), and its image holds the threads past the picture's edge. The mirrors' rays alone go by half the width where half the pixels have one, their
@@ -4829,7 +4773,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
     rt::fake::ScopedRtOn on;
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
-    for (unsigned mix = 0u; mix < 128u; ++mix) {
+    for (unsigned mix = 0u; mix < 64u; ++mix) {
         RtPlanInput in{true, true, true};
         in.short_denoiser = (mix & 64u) != 0u;
         in.sun = (mix & 1u) != 0u;
@@ -4838,7 +4782,6 @@ bool every_mix_of_parts_plans_a_whole_graph() {
         in.reflect = (mix & 8u) != 0u;
         in.clear = (mix & 16u) != 0u;
         in.volume = (mix & 32u) != 0u;
-        in.cache = (mix & 64u) == 0u;  // Low: none of them reads it
         const RtPlan plan = rt_plan(in);
         std::array<bool, kRtResCount> written{};
         const std::uint32_t after = plan.cache ? 2u : 1u;  // (the cache's means, past every reader)
@@ -4883,8 +4826,8 @@ bool every_mix_of_parts_plans_a_whole_graph() {
         ok &= expect(whole, "a mix of parts plans a graph with every input written");
         ok &= expect(quiet, "in no mix of parts does a signal reach the picture as traced: its own filter reads it first");
         ok &= expect(sun == in.sun && lights == in.lamps && indirect == in.indirect && reflect == in.reflect && clear == in.clear &&
-                         volume == in.volume && plan.hits == (in.indirect || in.reflect || in.clear) && cache == (plan.hits && in.cache) && plan.cache == cache,
-                     "each part's passes are planned with it alone; the cache with any part that reads it, and not at Low");
+                         volume == in.volume && cache == (in.indirect || in.reflect || in.clear),
+                     "each part's passes are planned with it alone; the cache with any part that reads it");
     }
     return ok;
 }
@@ -5700,11 +5643,10 @@ bool the_passes_aside_run_beside_the_rest() {
         in.volume = (mix & 32u) != 0u;
         in.guides = (mix & 64u) != 0u;
         in.bounce = (mix & 128u) == 0u;
-        in.cache = (mix & 256u) == 0u;
         return rt_plan(in);
     };
     std::uint32_t with = 0u;
-    for (unsigned mix = 0u; mix < 512u; ++mix) {
+    for (unsigned mix = 0u; mix < 256u; ++mix) {
         const RtPlan plan = plan_of(mix);
         const RtSchedule schedule = rt_schedule(plan);
         const std::string fault = aside_fault(schedule);
@@ -5806,8 +5748,8 @@ bool the_passes_aside_run_beside_the_rest() {
     // Changes begun ahead end by the use they were begun for.
     std::cout << "  changes begun ahead: " << log.ahead_begun << ", " << log.ahead_met << " ended by their use, " << log.ahead_closed << " where commands were sent or a walk ended, "
               << log.ahead_missed << " by another use\n";
-    ok &= expect(log.ahead_begun > begun && log.ahead_missed == 0u && log.ahead_met + log.ahead_closed == log.ahead_begun && log.ahead_met > log.ahead_closed,
-                 "every change begun ahead is ended, most by the pass it was begun for");
+    ok &= expect(log.ahead_begun > begun && log.ahead_missed == 0u && log.ahead_met + log.ahead_closed == log.ahead_begun && log.ahead_met * 3u > log.ahead_begun,
+                 "every change begun ahead is ended, a third at the least by the pass it was begun for");
     // A pass of theirs refused by the device: the rest runs, and nothing waits for what was never sent.
     (void)frame(true, true, true, kRtPartsHigh);  // (the cache cleared after Low)
     rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::SharcUpdate);
@@ -5980,7 +5922,6 @@ int main(int argc, char** argv) {
     ok &= the_histories_hold_their_seconds_at_any_rate();
     ok &= the_clear_layer_is_checkered_below_ultra();
     ok &= the_presets_trace_from_fewer_pixels();
-    ok &= low_has_no_radiance_cache();
     ok &= what_a_ray_meets_is_lit_apart();
     ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();

@@ -177,7 +177,7 @@ inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
 // The cache's update rays a frame: one pixel in a stride by stride block, by the sky and bounce light's level
 // (rt_sharc_stride, after the parts word's helpers): High and Ultra one pixel in 36 (kRtSharcWideStride, the nearest
-// square stride to one in 32), Medium one in 64, one in 144 where only the reflections or the clear layer read it; Low has none (rt_reads_cache). The cache's cells are world-sized (by their distance
+// square stride to one in 32), Medium one in 64, Low one in 144. The cache's cells are world-sized (by their distance
 // from the eye, rt_sharc.hlsli), so the paths a frame set how fast each fills.
 inline constexpr unsigned kRtSharcWideStride = 6u;
 inline constexpr unsigned kRtSharcMediumStride = 8u;
@@ -930,11 +930,6 @@ struct RtPartsRequest {
 [[nodiscard]] constexpr std::uint32_t rt_parts_without(std::uint32_t parts, unsigned part) noexcept {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
-}
-// Whether the radiance cache runs: with the bounce light, the reflections or the clear layer above Low (parts 2, 3 and 4). At Low none of them
-// is worth its rays: what they meet takes the open sky's light and the lamps of the grid.
-[[nodiscard]] constexpr bool rt_reads_cache(std::uint32_t parts) noexcept {
-    return rt_part_level(parts, 2u) >= 2u || rt_part_level(parts, 3u) >= 2u || rt_part_level(parts, 4u) >= 2u;
 }
 // Whether the sky and bounce light's part bounces: Low's rays look for the open sky alone (rt_indirect_sky.hlsl).
 [[nodiscard]] constexpr bool rt_light_bounces(std::uint32_t parts) noexcept { return rt_part_level(parts, 2u) >= 2u; }
@@ -2271,9 +2266,8 @@ struct RtPlanInput {
     bool volume = false;    // the frame has air, water about the eye or a beam, and the volume's part is on
     // The sun's part is on: its rays and filter over the opaque layer. Off, the apply and the specular picture take the
     // sun unshadowed and the passes are not planned. Each part plans its own passes alone:
-    // the shading frame runs wherever any part that shades hits does (RtPlan::hits), the radiance cache where `cache` lets it too (RtPlan::cache).
+    // the radiance cache and the shading frame run wherever any part that shades hits does (RtPlan::cache).
     bool sun = true;
-    bool cache = true;  // a part above Low reads the radiance cache (rt_reads_cache)
     bool short_denoiser = false;  // rt_short_denoiser
 };
 struct RtPlan {
@@ -2293,8 +2287,7 @@ struct RtPlan {
     bool clear = false;
     bool volume = false;
     bool sun = false;    // the sun's rays and filter over the opaque layer
-    bool hits = false;   // the gather, the reflections or the clear layer run: passes that shade what their rays meet
-    bool cache = false;  // the radiance cache's passes (cleared, updated, resolved): one of those reads it (RtPlanInput::cache)
+    bool cache = false;  // the radiance cache's passes (cleared, updated, resolved): the gather, the reflections or the clear layer read it
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

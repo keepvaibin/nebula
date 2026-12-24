@@ -1494,8 +1494,6 @@ float3 emitter_light_in_air(uint emitter, float3 at, out float3 toward, out floa
 //           reflection, 128 drawn from both sides), a how far its own relief (a height map) shades it from the sun
 // S.base    rgb the surface's colour under full light (the record's colour by its first map), a its alpha
 
-static const uint kSurfaceLit = 16u, kSurfaceEmissive = 32u, kSurfaceEnvironment = 64u, kSurfaceTwoSided = 128u;
-
 // A pixel's surface as the surface pass left it.
 struct RtSurface {
     float away;        // eye distance
