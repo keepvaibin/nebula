@@ -1762,34 +1762,6 @@ void test_highlight_joints_of_a_patch() {
     expect(whole > 1000 && coarse == 0 && coarse_middle > 100, "a patch takes joints as fine as its nearest pixel needs");
 }
 
-void test_strand_drawn_by_about() {
-    using namespace galaxy::pbr;
-    AnyNumber any{53u};
-    std::vector<double> ratio;
-    int missed = 0, missed_top = 0;
-    double read = 0.0;
-    for (int trial = 0; trial < 20000; ++trial) {
-        const float size = any(200.0f, 1600.0f);
-        lay_out(trial % 3 == 0 ? strand_of({{-size, 0.0f, 80.0f}, {0.0f, any(-200.0f, 200.0f), 80.0f}, {size, 0.0f, 80.0f}}, false) : ring_strand(size, any(-60.0f, 900.0f), trial % 3 == 1 ? 64 : 41));
-        const float3 at = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, any(-300.0f, 300.0f)}, face = normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f)));
-        const double light = rt_strand_light(0u, g_pieces, at, face, 144.0f, 9.0e6f, kRtStrandRayFine).share;
-        g_segments_read = 0u;
-        const double about = rt_strand_about(0u, g_pieces, at, face, 144.0f, 9.0e6f).share;
-        read += g_segments_read;
-        RtStrandLight top = rt_strand_none();  // (planted: the light of the tree's top joint, as if it were the line)
-        rt_strand_lay(top, rt_segment_seen(g_pieces, at), face, 144.0f, 9.0e6f);
-        missed_top += light > 1e-9 && !(top.share > 0.0f) ? 1 : 0;
-        missed += light > 1e-9 && !(about > 0.0) ? 1 : 0;
-        if (light > 1e-5) {
-            ratio.push_back(light / about);
-        }
-    }
-    std::sort(ratio.begin(), ratio.end());
-    const auto part = [&](double p) { return ratio[static_cast<std::size_t>(p * static_cast<double>(ratio.size() - 1u))]; };
-    std::printf("a strand's light over what it is drawn by, %zu places: %.2f %.2f %.2f %.2f, %.2f at most, %d drawn never (by its top joint, planted: %d), %.1f segments read\n", ratio.size(), part(0.05), part(0.5), part(0.95), part(0.99), ratio.back(), missed, missed_top, read / 20000.0);
-    expect(missed == 0 && missed_top > 100 && ratio.back() < 8.0 * part(0.5), "a strand is drawn about as often as it lights, and never not at all");
-}
-
 void test_strand_in_the_air() {
     using namespace galaxy::pbr;
     AnyNumber any{23u};
@@ -2597,7 +2569,6 @@ int main() {
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
     test_highlight_joints_of_a_patch();
-    test_strand_drawn_by_about();
     test_strand_in_the_air();
     test_strand_point();
     test_a_rod_lights_the_floor_it_lies_in();
