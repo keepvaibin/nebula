@@ -4392,36 +4392,39 @@ bool scene_textures_wait() {
     return false;
 }
 
-// NEBULA_OPTION_SCENE_PIPELINES: a loaded scene waits for every pipeline the game has registered so far (its materials')
-// and for the forms the start's set left for a load (PipelineProgress::later, made at no other time), the workers raised
-// to the normal priority meanwhile, for as long as they keep being made (load_wait.h). The loading screen steps
-// meanwhile; play then starts with no creation in flight, so no Present waits for one (present_gate.h). In deterministic
-// mode the frames waited would be the machine's: the game never waits, and the render thread makes them before its next
-// picture instead (drain_pipelines).
+// A wait for the pipelines, the workers raised to the normal priority meanwhile, for as long as they keep being made
+// (load_wait.h). `start` (NEBULA_OPTION_PREPARATION): the first start's behind its preparing screen, and the one after the
+// programs, the driver or the settings changed, for everything the settings need. Else a loaded scene's
+// (NEBULA_OPTION_SCENE_PIPELINES), for its raster's; none before the start's, whose screen the game makes after its first load.
+// The screen steps meanwhile; play then starts with no creation in flight that a Present waits for (present_gate.h). In
+// deterministic mode the frames waited would be the machine's: the game never waits, and the render thread makes them before
+// its next picture instead (drain_pipelines).
 galaxy::LoadWait gScenePipelinesWait;
 
-bool scene_pipelines_wait() {
+bool pipelines_wait(bool start) {
     if (deterministic_mode()) {
         galaxy::render::drain_pipelines();
         gScenePipelinesWait = {};
         return false;
     }
+    if (!start && !gPipelinesPrepared) {
+        return false;
+    }
     const galaxy::render::PipelineProgress progress = galaxy::render::pipeline_progress();
-    const uint32_t left = progress.left + progress.later;
-    // The tracer's passes are counted by themselves (rt_shaders.h g_rt_pipelines_made).
-    const uint32_t made = progress.done + galaxy::render::rt::rt_pipelines_made();
-    if (gScenePipelinesWait.waits(left, made, std::chrono::steady_clock::now())) {
+    const uint32_t left = start ? progress.left_for_start() : progress.left_for_load();
+    if (gScenePipelinesWait.waits(left, progress.done + progress.passes_done, std::chrono::steady_clock::now())) {
         galaxy::render::set_pipelines_hurried(true);
         return true;
     }
     galaxy::render::set_pipelines_hurried(false);
     const int64_t waited = gScenePipelinesWait.waited().count();
+    const std::string who = start ? "the start" : "the scene";
     if (left != 0u) {
-        const std::string text = "the scene starts with " + std::to_string(left) + " pipelines still to make (" +
+        const std::string text = who + " goes on with " + std::to_string(left) + " pipelines still to make (" +
                                  std::to_string(waited) + " ms)";
         log_line("pipelines:", text.c_str());
     } else if (waited >= 100) {
-        const std::string text = "the scene waited " + std::to_string(waited) + " ms for its pipelines";
+        const std::string text = who + " waited " + std::to_string(waited) + " ms for its pipelines";
         log_line("pipelines:", text.c_str());
     }
     return false;
@@ -4520,15 +4523,7 @@ uint32_t svc_option(void*, uint32_t what) {
             return mods;
         }
 #if defined(NEBULA_HOST_RENDERER)
-        // The title waits once for the pipeline list, the first run and after the programs, the driver or the settings
-        // changed; what a later settings change adds prepares behind the game. Not when the driver's cache from an earlier
-        // run holds the whole list (warm): each is then a load, made behind the title, and the first scene's load waits for
-        // what is left (NEBULA_OPTION_SCENE_PIPELINES). Deterministic test mode doesn't: how long the workers take is the
-        // machine's, so the frames waited would differ run to run, and a draw waits for its own pipeline's worker instead.
-        if (!gPipelinesPrepared) {
-            const galaxy::render::PipelineProgress progress = galaxy::render::pipeline_progress();
-            gPipelinesPrepared = deterministic_mode() || progress.left == 0u || progress.warm;
-        }
+        gPipelinesPrepared = gPipelinesPrepared || !pipelines_wait(true);
         return gPipelinesPrepared ? 0u : 2u;
 #else
         return 0u;
@@ -4537,9 +4532,7 @@ uint32_t svc_option(void*, uint32_t what) {
     case NEBULA_OPTION_PREPARE_PROGRESS: {
         if (gModsPreparing.load(std::memory_order_acquire) == 0u) {
 #if defined(NEBULA_HOST_RENDERER)
-            const galaxy::render::PipelineProgress progress = galaxy::render::pipeline_progress();
-            const uint64_t all = uint64_t{progress.done} + progress.left;
-            return all != 0u ? static_cast<uint32_t>(progress.done * uint64_t{10000u} / all) : 0u;
+            return galaxy::render::pipeline_progress().share();
 #else
             return 0u;
 #endif
@@ -4591,7 +4584,7 @@ uint32_t svc_option(void*, uint32_t what) {
 #endif
     case NEBULA_OPTION_SCENE_PIPELINES:
 #if defined(NEBULA_HOST_RENDERER)
-        return scene_pipelines_wait() ? 1u : 0u;
+        return pipelines_wait(false) ? 1u : 0u;
 #else
         return 0u;
 #endif

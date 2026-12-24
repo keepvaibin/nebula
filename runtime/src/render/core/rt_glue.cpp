@@ -1139,21 +1139,17 @@ void RenderCore::rt_follow_setting() {
             renderer_.rt_wait_idle();  // nothing the GPU still reads goes before it has finished
             rt_stop();
             rt_gave_up_ = wanted;
-            rt_forms_wait_ = false;
             rt_waiting_told_ = 0u;
             rt::note_rt_readiness({});
             return;
         }
         rt::note_rt_readiness({true, rt_ready_, rt_ready_ ? 0u : rt_waiting_told_,
-                               rt_ready_ ? 0u
-                                         : g_rt_pipelines_making.load(std::memory_order_acquire) +
-                                               g_rt_pipelines_later.load(std::memory_order_acquire) + pipelines_.vis_left()});
+                               rt_ready_ ? 0u : g_rt_pipelines_making.load(std::memory_order_acquire) + pipelines_.vis_left()});
         return;
     }
     if (!wanted) {
         rt_gave_up_ = false;
         rt_refusal_told_ = false;
-        rt_prepare_ahead();  // out of play: ray tracing turned on later in play then makes no pass
         rt::note_rt_readiness({});
         return;
     }
@@ -1205,9 +1201,6 @@ void RenderCore::rt_start() {
     // time, a cold Vulkan cache held rt-arrival's start 14.1 s at frame 9, read as NEB-N05 (TO-PEER 33).
     rt_ready_ = false;
     rt_hold_start_ = ::galaxy::launch_args().started_hidden && (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
-    // Turned on in play, it warms before it draws (rt_warming.h): said before its back end is first polled, which starts it. A run
-    // of fixed steps does not (its pictures are by the frame), nor a start out of play, whose first traced frame is a load's.
-    rt::set_rt_warming(!rt_hold_start_ && core::gPresentGate.in_play());
     rt_ready_told();
     if (!rt_ready_) {
         std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");
@@ -1237,9 +1230,6 @@ void RenderCore::rt_hold_for_start() {
     if (made) {
         std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines (%u made)\n", held,
                      static_cast<unsigned>(rt::rt_pipelines_made()));
-    } else if (const unsigned later = rt_->backend().passes_left_for_later(); later != 0u) {
-        std::fprintf(stderr, "[rt] the hidden start ends its wait after %.1f s: %u passes are left for the next scene load (nothing "
-                     "is compiled in play); the raster draws until then\n", held, later);
     } else {
         std::fprintf(stderr, "[rt] the hidden start gave up its wait after %.1f s: no pipeline made for %lld s (%u made); the game goes "
                      "on, the tracer once its passes are\n",
@@ -1254,36 +1244,22 @@ void RenderCore::rt_hold_for_start() {
 // The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.
 // The readiness of a start: ray tracing asked for, the raster's complete look shown until the tracer's passes are made
 // and the raster's visibility forms queued for it are too; then the tracer draws from one frame's start, never a frame
-// with some of it. On Direct3D 12 nothing is compiled in play (rt_backend_d3d12.cpp): a pass the cache does not hold is
-// made at the next scene load, and the raster is shown until then; the log and rt_readiness say what is waited for.
+// with some of it. The log and rt_readiness say what is waited for.
 void RenderCore::rt_ready_told() {
     if (rt_ready_ || rt_ == nullptr) {
         return;
     }
-    // The raster's visibility forms first (draw_walker.cpp follow_vis_forms): not yet on (a start in play is made before
-    // the chunk's queueing turns them on), or queued and not all made. The back end is not polled meanwhile: its poll
-    // marks it started (rt_active), and from then the renderer draws the visibility pass, whose draws would miss them
-    // (rtp-fix-plain, 12-18: the tracer started at once on passes made ahead, its draws missed the forms queued after).
-    std::uint32_t waiting = 0u;
-    if (renderer_.draws_vis() && !pipelines_.vis_forms()) {
-        waiting |= rt::kRtWaitForms;
-    } else if (rt_forms_wait_ && pipelines_.pending() != 0u) {
-        waiting |= rt::kRtWaitForms;
-    } else if (rt_forms_wait_ && pipelines_.vis_left() != 0u) {
-        // A few the cache lacks are made now; more are the next scene load's.
-        pipelines_.make_few_vis_left();
-        waiting |= rt::kRtWaitForms | (pipelines_.vis_left() > core::kVisFormsInPlayMost ? rt::kRtWaitPassesLater : 0u);
-    } else {
-        rt_forms_wait_ = false;
+    // The raster's visibility forms first: not yet on (a start comes before the chunk's follow_vis_forms), or not all made. The
+    // back end is not polled meanwhile: its poll marks it started (rt_active), and from then the renderer draws the visibility
+    // pass, whose draws would miss them (rtp-fix-plain, 12-18). In a run of fixed steps each draw waits for its own.
+    const bool fixed_steps = (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
+    const bool forms = !renderer_.draws_vis() || (pipelines_.vis_forms() && (fixed_steps || pipelines_.vis_left() == 0u));
+    // Begun in play, it warms before it draws (rt_warming.h): said before the back end is first polled. A run of fixed steps
+    // does not (its pictures are by the frame), nor a start out of play, whose first traced frame is a load's.
+    if (rt_->warming().state() == core::RtWarming::State::Off) {
+        rt::set_rt_warming(!fixed_steps && core::gPresentGate.in_play());
     }
-    const unsigned later = rt_->backend().passes_left_for_later();
-    const bool made = waiting == 0u && rt_->ready();  // ready() also begins passes left for later once out of play
-    if (later != 0u) {
-        waiting |= rt::kRtWaitPassesLater;
-    } else if (waiting == 0u && !made) {
-        waiting |= rt::kRtWaitPasses;
-    }
-    if (made && waiting == 0u) {
+    if (forms && rt_->ready()) {
         if (rt::rt_warming()) {
             const core::RtWarming& warming = rt_->warming();
             if (warming.state() == core::RtWarming::State::Off) {
@@ -1310,16 +1286,11 @@ void RenderCore::rt_ready_told() {
         std::fprintf(stderr, "[rt] ray tracing started\n");
         return;
     }
-    if (waiting != rt_waiting_told_) {
+    if (const std::uint32_t waiting = forms ? rt::kRtWaitPasses : rt::kRtWaitForms; waiting != rt_waiting_told_) {
         rt_waiting_told_ = waiting;
-        std::fprintf(stderr, "[rt] ray tracing asked for; the raster is shown until%s%s%s\n",
-                     (waiting & rt::kRtWaitForms) != 0u ? " the raster's visibility forms are made" : "",
-                     (waiting & rt::kRtWaitPasses) != 0u ? " the tracer's passes are made" : "",
-                     (waiting & rt::kRtWaitPassesLater) != 0u ? " the next scene load makes what the cache does not hold "
-                                                                "(nothing is compiled in play)"
-                                                              : "");
-        std::fprintf(stderr, "[rt] waiting for: %u forms queued, %u the cache lacks, %u passes\n", pipelines_.pending(), pipelines_.vis_left(),
-                     later);
+        std::fprintf(stderr, "[rt] ray tracing asked for; the raster is shown until %s are made (%u forms, %u passes left)\n",
+                     forms ? "the tracer's passes" : "the raster's visibility forms", pipelines_.vis_left(),
+                     g_rt_pipelines_making.load(std::memory_order_acquire));
     }
 }
 
@@ -1341,38 +1312,16 @@ std::uint32_t RenderCore::rt_requested_parts() {
     return request.parts;
 }
 
-void RenderCore::rt_prepare_ahead() {
-    if (rt_prepared_ || !rt::rt_prepares_ahead() || core::gPresentGate.in_play() || !rt_capable(rt_caps())) {
-        return;
-    }
-    // Once the raster's own are made: begun beside them on a cold driver cache, its 36 compiles held the start's set
-    // back from 0.7 to 6.2 s and a stage's first draws missed their pipelines (rtp-fix-plain, 12-18). Out of play still
-    // (a title, a menu, a load): a load waits for them (RenderCore::pipeline_progress), loads from the pipeline cache
-    // alone (rt_prepare): with the look not ray traced nothing is compiled, and a pass the cache lacks is made once the
-    // player asks for ray tracing (TO-PEER 49).
-    const galaxy::render::PipelineProgress progress = pipeline_progress();  // registered, not queued yet: left
-    if (progress.done == 0u || progress.left != 0u || progress.later != 0u) {
-        return;
-    }
-    rt_prepared_ = rt::rt_prepare(renderer_.device());
-}
-
-void RenderCore::rt_forget_prepared() noexcept {
-    rt::rt_release_prepared();
-    rt_prepared_ = false;
-}
-
-bool RenderCore::rt_spare_vis_forms() const noexcept {
-    return rt::rt_prepares_ahead() && rt_capable(rt_caps());
-}
-
-void RenderCore::rt_stop() noexcept {
+void RenderCore::rt_stop(bool device_lost) noexcept {
     rt::set_rt_warming(false);
     rt_hold_start_ = false;
     if (rt_ != nullptr) {
         rt_->stop();
         delete rt_;
         rt_ = nullptr;
+    }
+    if (device_lost) {
+        rt::rt_release_left();
     }
 }
 
@@ -1462,9 +1411,6 @@ void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned wi
     in.width = width;
     in.height = height;
     in.parts = rt_requested_parts();
-    if (!rt_->clear_ready()) {
-        in.parts = core::rt_parts_without(in.parts, 4u);
-    }
     in.guides = renderer_.rt_denoiser_ahead();
 #if defined(__APPLE__)
     in.guide_form.roughness_apart = in.guides;  // MetalFX's
@@ -2100,11 +2046,6 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 }
             }
         }
-        // A start whose clear layer's passes are still being made (a cold driver cache, RTQA-051): the tracer runs
-        // with WATER, GLASS AND CRYSTALS off, the raster drawing them, until they are (the parts' line names it).
-        if (!rt_->clear_ready()) {
-            in.parts = core::rt_parts_without(in.parts, 4u);
-        }
         if (in.parts != rt_->parts_told) {
             // The preset and every part's level, named at the start and when they change (a capture says what drew it).
             rt_->parts_told = in.parts;
@@ -2670,8 +2611,7 @@ void RenderCore::rt_review_hidden() {
     // The reference traces no clear layer (RtPlan::clear): its stand-ins stay the game's there, as with Clear off.
     // OCEAN_SPHERE_ENV was left out whatever the setting: with Clear off, on the toggle's first frames and under
     // the reference, a water sphere showed no water at all (C5).
-    const bool clear_traced = core::rt_part_level(parts, 4u) != 0u && rt_->clear_ready() &&  // (made: RTQA-051)
-                              !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
+    const bool clear_traced = core::rt_part_level(parts, 4u) != 0u && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
     {
         const bool under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
         // The tracer's point: draws before it are in the depth it reads.
@@ -3018,7 +2958,7 @@ gpu::Pipeline* RenderCore::rt_zero_pipeline(std::uint32_t id, const core::Pipeli
     if (it->second >= registries_.pipeline_count()) {
         return nullptr;  // registered this list: the next takes it
     }
-    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
 }
 
 bool RenderCore::rt_fall_depth(std::uint32_t draw) const noexcept {
@@ -3102,7 +3042,7 @@ gpu::Pipeline* RenderCore::rt_fill_pipeline(std::uint32_t id, const core::Pipeli
             it->second = registries_.pipeline_register(desc, entry.inputs.data());
         }
         if (it->second < registries_.pipeline_count()) {
-            forms[held] = pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+            forms[held] = pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
         }
     }
     if (rt_overlay_walk_) {
@@ -3130,7 +3070,7 @@ RenderCore::RtFurForm RenderCore::rt_fur_pipeline(std::uint32_t id, const core::
     if (it->second >= registries_.pipeline_count()) {
         return {true, nullptr};  // registered this list: the next takes it
     }
-    return {true, pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux)};
+    return {true, pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true)};
 }
 
 bool RenderCore::rt_holds_overlay(std::uint32_t draw) const noexcept {
@@ -3283,7 +3223,7 @@ gpu::Pipeline* RenderCore::rt_solid_pipeline(std::uint32_t id, const core::Pipel
     if (it->second >= registries_.pipeline_count()) {
         return nullptr;  // registered this list: the next takes it
     }
-    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
 }
 
 bool RenderCore::rt_hides_clear(std::uint32_t draw) const noexcept {
@@ -5415,12 +5355,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             words[14] = look.through;
             words[15] = look.index;
             // Water the game draws unblended (Beach Bowl's falls, ExFallMatSplash_v; a shore's shallows), the clear layer's,
-            // where that layer is untraced (Water, Glass and Crystals off, its first frames, the reference): nothing traces its
+            // where that layer is untraced (Water, Glass and Crystals off, the reference): nothing traces its
             // body, so it shows itself, the game's own draw of it at its place (rt_surface.hlsl rt_shows_itself), as the
             // title's far Earth does. Lit as a surface by its first map alone, a fall was a smooth dark band with none of
             // the running foam its second map and warp lay over it (gold6 playtest; the original and enhanced looks' art).
             if (second && (state & kRtBlendBits) == 0u && rt_class_water(look_class) &&
-                !(core::rt_part_level(rt_requested_parts(), 4u) != 0u && rt_->clear_ready() &&
+                !(core::rt_part_level(rt_requested_parts(), 4u) != 0u &&
                   !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference))) {
                 words[15] |= core::kRtLookShowsItself;
             }

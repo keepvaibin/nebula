@@ -83,8 +83,7 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // (rt-reference, rt-paths: `reference_drawn`). Made at their first dispatch they held the frame for their compile, past
 // any start's hold: gold-ref3's frame 163 14.4 s and gold-ref-q1's 20.6 s for the reference pass, then 13.5 s for its
 // transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest. The signals'
-// measure is made with them too where this run asks for it: in play a pass the pipeline cache does not hold is left out
-// (rt_backend_d3d12.cpp make_pipeline), so at its first dispatch it was refused in every frame and the run measured nothing.
+// measure is made with them too where this run asks for it.
 [[nodiscard]] inline bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
     return reference_drawn || !rt_shader_made_on_first_use(shader) ||
            (shader == RtShader::Signals && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals | ::galaxy::kRtDiagnoseSignal));
@@ -99,14 +98,9 @@ inline std::atomic<std::uint32_t> g_rt_pipelines_made{0u};
 // (RB-32). Both 0 while the tracer holds no images.
 inline std::atomic<std::uint64_t> g_rt_scaled_bytes{0u};
 inline std::atomic<std::uint64_t> g_rt_scaled_pixels{0u};
-// Every pass a start's thread (RtMaking) has been asked for and not yet finished (made or refused), this process: what a
-// scene's load still waits for (RenderCore::pipeline_progress, NEBULA_OPTION_SCENE_PIPELINES), so play begins with no
-// pass in flight. On Direct3D 12 a pass's creation holds the frame's Present (core/present_gate.h): transmit's 16 s
-// compile on a cold driver cache held rt-arrival's at frame 9 in play's first seconds, read as NEB-N05 (TO-PEER 33).
+// Every pass a start's thread (RtMaking) has been asked for and not yet finished (made or refused), this process: what the
+// preparing screen still waits for (RenderCore::pipeline_progress).
 inline std::atomic<std::uint32_t> g_rt_pipelines_making{0u};
-// Passes a start in play left for the next time out of play (Direct3D 12: not in the pipeline cache, and nothing is compiled
-// in play: rt_backend_d3d12.cpp): a scene's load waits for them as for those being made, and makes them.
-inline std::atomic<std::uint32_t> g_rt_pipelines_later{0u};
 
 // A start's hold for its passes (RenderCore::rt_hold_for_start) ends when no pass has been made for kRtStartStillMost:
 // a compile that froze, never a slow one (the slowest seen, a cold reference pass, 20.6 s). The game then goes on and
@@ -129,9 +123,8 @@ struct RtHoldWatch {
 
 // The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water and falls, through glass, crystals and
 // bubbles, its under-water part, the layer's colour and its filter over time). Transmit is three builds of one file
-// (rt_transmit.hlsl RT_TRANSMIT_PIXELS), as one it compiled 19.7 s cold on Direct3D 12 at 382 kB of DXIL. A start runs
-// the tracer once the others are made, the clear layer the raster's until its passes are too (RtMaking::core_made,
-// RTQA-051).
+// (rt_transmit.hlsl RT_TRANSMIT_PIXELS), as one it compiled 19.7 s cold on Direct3D 12 at 382 kB of DXIL: the slowest, so
+// a start begins them first.
 [[nodiscard]] constexpr bool rt_shader_clear_layer(RtShader shader) noexcept {
     return shader == RtShader::Transmit || shader == RtShader::TransmitUnder || shader == RtShader::TransmitGlass || shader == RtShader::Clear ||
            shader == RtShader::ClearTime;
@@ -169,8 +162,7 @@ template <typename Make>
 
 // A start's pipelines made on a thread of their own (rt_make_each there) while the frames go on: a player's start,
 // where a cold driver cache held the game 19 to 21 s at the tracer's first frame; the raster draws until they are all
-// made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making. `core_made`: every pass asked but
-// the clear layer's (rt_shader_clear_layer) made, those begun first, so the tracer runs while they are still being made.
+// made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making.
 // `wait`: until the thread is done, before anything it writes goes or where a start waits for it (a test's).
 // `let_go`: ray tracing turned off while passes are being made. A compile cannot be cut short, so those begun go on and the
 // rest are left out, neither made nor refused; nobody waits (waiting held the render thread 28 s for transmit, TO-PEER 55).
@@ -208,18 +200,6 @@ public:
         return true;
     }
     [[nodiscard]] int result() const noexcept { return result_.load(std::memory_order_acquire); }
-    [[nodiscard]] bool core_made() const noexcept {
-        if (result() != 0) {
-            return result() > 0;
-        }
-        for (unsigned p = 0; p < kPasses; ++p) {
-            if (asked_[p].load(std::memory_order_relaxed) && !rt_shader_clear_layer(static_cast<RtShader>(p)) &&
-                !made_[p].load(std::memory_order_acquire)) {
-                return false;
-            }
-        }
-        return true;
-    }
     void wait() noexcept {
         do {
             join();
@@ -237,15 +217,8 @@ private:
         result_.store(0, std::memory_order_relaxed);
         busy_.store(true, std::memory_order_relaxed);
         left_out_.store(0u, std::memory_order_relaxed);
-        for (unsigned p = 0; p < kPasses; ++p) {
-            asked_[p].store(false, std::memory_order_relaxed);
-            out_[p].store(false, std::memory_order_relaxed);
-            made_[p].store(false, std::memory_order_relaxed);
-        }
-        for (const unsigned p : passes) {
-            if (p < kPasses) {
-                asked_[p].store(true, std::memory_order_relaxed);
-            }
+        for (std::atomic<bool>& out : out_) {
+            out.store(false, std::memory_order_relaxed);
         }
         // The clear layer's first: the slowest begin at once, beside the rest.
         std::stable_partition(passes.begin(), passes.end(),
@@ -260,8 +233,7 @@ private:
                 if (out) {
                     out_[p].store(true, std::memory_order_relaxed);
                     left_out_.fetch_add(1u, std::memory_order_acq_rel);
-                } else if (made && p < kPasses) {
-                    made_[p].store(true, std::memory_order_release);
+                } else if (made) {
                     g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
                 }
                 finished.fetch_add(1u, std::memory_order_relaxed);
@@ -283,8 +255,6 @@ private:
     std::atomic<unsigned> left_out_{0u};
     std::thread thread_;
     std::atomic<int> result_{1};
-    std::array<std::atomic<bool>, kPasses> asked_{};
-    std::array<std::atomic<bool>, kPasses> made_{};
     std::array<std::atomic<bool>, kPasses> out_{};  // left out by the last run
 };
 

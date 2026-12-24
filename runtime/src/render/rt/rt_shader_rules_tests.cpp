@@ -1509,23 +1509,6 @@ bool a_reflections_history_goes_with_its_image() {
     return ok & expect(holds(mirror, "rt_mirrored(") && holds(mirror, "kItemDynamic") && holds(mirror, "rr_mirror_share("), "rt_reflect.hlsl: a moving body's image by its own move");
 }
 
-// With ray tracing off nothing of it is compiled (TO-PEER 49): rt_backend_d3d12.cpp's passes made ahead are loaded from
-// the pipeline cache alone (make_pass's last argument, cached_only, true), a pass not yet begun is not loaded once the set
-// is let go, and the cold-pass diagnostic loads none ahead. Compiling them held a cold driver's boot 20.2 s (NEB-N05).
-bool ray_tracing_off_compiles_nothing() {
-    std::ifstream in(g_root + "/runtime/src/render/rt/rt_backend_d3d12.cpp", std::ios::binary);
-    std::ostringstream read;
-    read << in.rdbuf();
-    const std::string text = body(read.str(), "bool rt_prepare(gpu::Device* device) {");
-    const size_t cold = text.find("kRtDiagnoseColdPipelines"), begin = text.find("p.maker.begin("),
-                 cancelled = text.find("if (!p.cancelled.load(std::memory_order_acquire)) {", begin),
-                 load = text.find("D3D12_PIPELINE_STATE_FLAG_NONE, index, p.pipelines[index], true);", begin);
-    return expect(cold != std::string::npos && cold < begin && begin != std::string::npos && cancelled != std::string::npos &&
-                      load != std::string::npos && cancelled < load &&
-                      text.find("p.pipelines[index], false)") == std::string::npos,
-                  "rt_backend_d3d12.cpp: rt_prepare loads its passes from the cache alone, none once let go, none for the cold diagnostic");
-}
-
 // A silvered pane's two shares (rt_clear.hlsl): what its face and its silver send back, and the view through by the rest,
 // once. Over no silver, a part of it and the most, met head on to grazing, the rest is (1 - F)(1 - s) / (1 - F s): never the
 // light twice taken, never more than came.
@@ -2914,7 +2897,6 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= a_reflections_history_goes_with_its_image();
-    ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
     ok &= every_surfaces_corner_gains_are_applied();

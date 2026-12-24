@@ -4291,11 +4291,11 @@ bool every_custom_vector_is_its_own_word() {
 // back, the passes left held at 65,535, and an empty readiness is ray tracing not asked for.
 bool the_readiness_reads_back() {
     bool ok = true;
-    rt::note_rt_readiness({true, false, rt::kRtWaitPassesLater | rt::kRtWaitForms, 36u});
+    rt::note_rt_readiness({true, false, rt::kRtWaitPasses | rt::kRtWaitForms, 36u});
     const rt::RtReadiness waiting = rt::rt_readiness();
-    ok &= expect(waiting.requested && !waiting.active && waiting.waiting_for == (rt::kRtWaitPassesLater | rt::kRtWaitForms) &&
+    ok &= expect(waiting.requested && !waiting.active && waiting.waiting_for == (rt::kRtWaitPasses | rt::kRtWaitForms) &&
                      waiting.passes_left == 36u,
-                 "a start waiting for passes left for a load and for the forms: each field as noted");
+                 "a start waiting for its passes and for the forms: each field as noted");
     rt::note_rt_readiness({true, false, rt::kRtWaitPasses, 100000u});
     ok &= expect(rt::rt_readiness().passes_left == 0xFFFFu, "the passes left held at 65,535");
     rt::note_rt_readiness({true, true, 0u, 0u});
