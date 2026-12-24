@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 
 namespace galaxy::render::rt {
 
@@ -76,20 +77,22 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 //                                              or the lobe's footprint allows, drawn in as the noise goes, stopped by plane, facing and light; a pixel
 //                                              under four frames old filled from its surface's older ones by a wider one of sixteen; a third of this
 //                                              frame over what was shown.
-// None of them casts a ray. Low has a short form (core/rt_walk.h rt_short_denoiser): the third steadies nothing over what was shown
-// (rt_denoise_blur_last.hlsl), its disc turned one way for good.
+// None of them casts a ray. Low has a short form of two (core/rt_walk.h rt_short_denoiser):
+//   1 Short       rt_denoise_short.hlsl        the first and the second in one: the two signals made of the rays in the group's own tile, then the long form's
+//                                              own pass over time;
+//   2 Blur        rt_denoise_blur_last.hlsl    the third, steadied by nothing the frame before showed, its disc turned one way for good.
 // The sun's visibility keeps its own filter (rt_sun_time, rt_sun_blur: a penumbra as wide as its caster's distance).
 // While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these is planned (rt_walk.cpp rt_plan):
 // never both denoisers in one frame.
-enum class BuiltInStep : std::uint8_t { PreBlur, Temporal, Blur };
+enum class BuiltInStep : std::uint8_t { PreBlur, Temporal, Blur, Short };
 struct BuiltInPass {
     BuiltInStep step;
     RtShader shader;
     ImageFormat writes;  // the images it writes of the signals
     const char* node;    // its node in rt_walk.h kRtNodes
 };
-inline constexpr std::size_t kBuiltInPassCount = 3u;
-[[nodiscard]] const BuiltInPass* builtin_denoiser_passes() noexcept;  // kBuiltInPassCount of them, in order
+inline constexpr std::size_t kBuiltInPassCount = 3u, kBuiltInShortCount = 2u;
+[[nodiscard]] std::span<const BuiltInPass> builtin_denoiser_passes(bool short_form = false) noexcept;  // in order
 // Whether an image format holds light past a display's range: a half float, or a packed light or two.
 [[nodiscard]] constexpr bool holds_light(ImageFormat format) noexcept {
     return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f || format == ImageFormat::Rg32ui || format == ImageFormat::R32ui;

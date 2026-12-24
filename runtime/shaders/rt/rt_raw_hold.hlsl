@@ -14,9 +14,11 @@
 // that picture (denoise_seen_light). Of this frame alone, no mean over frames: the denoiser that follows averages over time, and light it has met before is a
 // pattern to it, not grain. A pixel left out takes the mean of those beside it on its own surface; kNoLight where there is none (the sky, a surface that shows
 // itself, no ray about): a hit there asks the light cache.
-// Pass constants: g_pass.w bit 0 the lamps' rays ran, bit 1 the bounce's (else the open sky's mean stands for it, as on the picture), bit 2 the reflections'.
+// Pass constants: g_pass.w bit 0 the lamps' rays ran, bit 1 the bounce's (else the open sky's mean stands for it, as on the picture), bit 2 the reflections'; g_pass.y:
+// rt_surface_groups.hlsli.
 #include "rt_denoise_common.hlsli"
 #include "rt_tile.hlsli"
+#include "rt_surface_groups.hlsli"
 
 Texture2D<float4> g_lamps : register(t9);      // rgb D, a its way; -1 no ray this frame, in each
 Texture2D<float4> g_shine : register(t10);     // rgb the lamps' highlights
@@ -113,9 +115,12 @@ uint held_ray(uint signal, int middle, uint own, uint item, out float4 about) {
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_seen.GetDimensions(width, height);
-    tile_read(group.xy, flat, int2(width, height));
+    const bool live = surface_group(group.xy);
+    [branch] if (live) {
+        tile_read(group.xy, flat, int2(width, height));
+    }
     GroupMemoryBarrierWithGroupSync();
-    if (id.x < width && id.y < height) {
+    [branch] if (live && id.x < width && id.y < height) {
         const int middle = (int(local.y) + 2) * kTileSide + int(local.x) + 2;
         uint4 held = uint4(kNoLight, kNoLight, kNoLight, kNoLight);
         uint seen = kNoLight;

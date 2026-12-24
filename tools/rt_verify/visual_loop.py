@@ -81,6 +81,8 @@ FLEET = pathlib.Path(os.environ.get("NEBULA_FLEET", "D:/NebulaWork/v2-overhaul/b
 CANDIDATE_ONLY = (
     "runtime/shaders/rt/rt_accumulate.hlsl", "runtime/shaders/rt/rt_clear_time.hlsl", "runtime/shaders/rt/rt_denoise_blur.hlsl",
     "runtime/shaders/rt/rt_denoise_blur_last.hlsl", "runtime/shaders/rt/rt_denoise_preblur.hlsl", "runtime/shaders/rt/rt_denoise_temporal.hlsl",
+    "runtime/shaders/rt/rt_denoise_short.hlsl", "runtime/shaders/rt/rt_denoise_rays.hlsli", "runtime/shaders/rt/rt_denoise_time.hlsli",
+    "runtime/shaders/rt/rt_denoise_tile.hlsli", "runtime/shaders/rt/rt_raw_hold.hlsl", "runtime/shaders/rt/rt_surface_groups.hlsli",
     "runtime/shaders/rt/rt_indirect.hlsl", "runtime/shaders/rt/rt_lights.hlsl", "runtime/shaders/rt/rt_metalfx_guides.hlsl",
     "runtime/shaders/rt/rt_reactive.hlsl", "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_rr_guides.hlsl",
     "runtime/shaders/rt/rt_signals.hlsl", "runtime/shaders/rt/rt_signals_light.hlsl", "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",

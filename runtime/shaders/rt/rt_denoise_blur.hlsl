@@ -22,6 +22,7 @@
 // NEBULA_RT_BLUR_LAST: the short denoiser's (rt_denoise_blur_last.hlsl), which steadies nothing: there the disc stands still.
 #include "rt_denoise_common.hlsli"
 #include "rt_denoise_tile.hlsli"
+#include "rt_surface_groups.hlsli"
 
 Texture2D<uint2> g_slow : register(t9);     // the two averages (rt_denoise_packed.hlsli)
 Texture2D<float4> g_guide : register(t10);
@@ -285,10 +286,13 @@ void blur_pixel(uint2 id, int middle, int2 size) {
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_diffuse_out.GetDimensions(width, height);
-    tile_read(group.xy, flat, int2(width, height), g_guide, g_slow);
+    const bool live = surface_group(group.xy);
+    [branch] if (live) {
+        tile_read(group.xy, flat, int2(width, height), g_guide, g_slow);
+    }
     GroupMemoryBarrierWithGroupSync();
-    if (id.x < width && id.y < height) {
-        const int middle = tile_at(local.xy);
+    [branch] if (live && id.x < width && id.y < height) {
+        const int middle = tile_at(int2(local.xy));
         if (s_facing[middle] != 0u) {
             blur_pixel(id.xy, middle, int2(width, height));
         } else {

@@ -185,7 +185,7 @@ std::string spirv_to_msl(std::span<const std::uint32_t> spirv, MslStage stage, c
             // Set 0 at rt_mtl_indices.h's numbers (a binding names a buffer or a texture by what the module declares there).
             // The register of rt_bindings.hlsli is its binding within its kind: t at its number, s at 100, u at 200, b at 300
             // (the scheme rt_vk_backend.cpp's layout makes). The counts are rt_backend.h's kPassBuffers, kPassTextures,
-            // kPassReads, kPassMeshBuffers and kPassWrites; rt_bindings_tests.cpp checks the indices against that header.
+            // kPassReads, kPassMeshBuffers, kPassWrites and kPassMore; rt_bindings_tests.cpp checks the indices against that header.
             namespace idx = ::galaxy::render::rt::mtl_index;
             const auto place = [&](std::uint32_t binding, std::uint32_t buffer, std::uint32_t texture) {
                 spirv_cross::MSLResourceBinding resource;
@@ -212,6 +212,9 @@ std::string spirv_to_msl(std::span<const std::uint32_t> spirv, MslStage stage, c
             }
             for (std::uint32_t i = 0; i < 4u; ++i) {
                 place(32u + i, 0u, idx::kTextureSea + i);
+            }
+            for (std::uint32_t i = 0; i < 7u; ++i) {
+                place(36u + i, 0u, idx::kTextureMore + i);
             }
             place(208u, idx::kBufferCounters, 0u);
             place(209u, idx::kBufferWritten, 0u);
