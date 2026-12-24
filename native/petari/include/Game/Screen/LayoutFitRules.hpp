@@ -71,6 +71,16 @@ namespace LayoutFit {
         {"GameOver", "Color", FitWidth | FitHeight},
         {"HitPointMeter", "MoveMeter", FitRight | FitTop | FitHud},
         {"LuigiLetter", "BG", FitWidth | FitHeight},
+        // LumaKit's corners for a mod's texts, counters and meters (kit.hud): they stand under, over and between the game's
+        // own corner displays, and so go where those go.
+        {"LumaKitHud", "CTL", FitLeft | FitTop | FitHud},
+        {"LumaKitHud", "CT", FitTop | FitHud},
+        {"LumaKitHud", "CTR", FitRight | FitTop | FitHud},
+        {"LumaKitHud", "CL", FitLeft | FitHud},
+        {"LumaKitHud", "CR", FitRight | FitHud},
+        {"LumaKitHud", "CBL", FitLeft | FitBottom | FitHud},
+        {"LumaKitHud", "CB", FitBottom | FitHud},
+        {"LumaKitHud", "CBR", FitRight | FitBottom | FitHud},
         {"MapButton", "MapList", FitRight | FitBottom},
         {"MapGalaxyBg", "PicSmoke", FitCover},
         {"MapGalaxyBg", "PicStar", FitCover},

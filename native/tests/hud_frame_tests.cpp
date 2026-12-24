@@ -94,6 +94,24 @@ namespace {
         }
         expect(koopa, "Bowser's wipe covers the canvas at every picture shape");
         expect(hud >= 17, "the corner displays take the player's size");
+        // LumaKit's corners stand beside the game's own displays: one with other edges leaves them on a wide picture or a
+        // safe area (a mod's counter stood on the star count).
+        const char* const kitPanes[] = {"CTL", "CTR", "CBL", "CBR"};
+        const char* const ownLayouts[] = {"StarCounter", "HitPointMeter", "PlayerLeft", "CoinCounter"};
+        const char* const ownPanes[] = {"StarCounter", "MoveMeter", "PlayerLeft", "CoinCounter"};
+        for (u32 c = 0; c < 4; c++) {
+            u32 kit = 0;
+            u32 own = 1;
+            for (const FitRule& rule : cFitRules) {
+                if (std::strcmp(rule.mLayout, "LumaKitHud") == 0 && std::strcmp(rule.mPane, kitPanes[c]) == 0) {
+                    kit = rule.mFit;
+                }
+                if (std::strcmp(rule.mLayout, ownLayouts[c]) == 0 && std::strcmp(rule.mPane, ownPanes[c]) == 0) {
+                    own = rule.mFit;
+                }
+            }
+            expect(kit == own, "LumaKit's corner goes where the game's display beside it goes");
+        }
     }
 
     bool inside(const WipeHole::Rect& r, f32 x, f32 y) {
