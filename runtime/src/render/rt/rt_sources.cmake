@@ -5,9 +5,9 @@
 # time (galaxy/render/rt/rt_active.h) and no RT source is built into those renderers.
 #
 # The tracer's shader bytes are made here, at build (tools/dev/compile_rt_shaders.py, every shader under -WX): the
-# DXIL by the dxc that compiles the programs (GALAXY_DXC), the SPIR-V by a dxc with SPIR-V code generation
-# (galaxy_rt_spirv_dxc below). A build that names a folder of its own (GALAXY_RT_SHADER_DIR_DXIL / _SPIRV, holding
-# rt_shaders_dxil.h / rt_shaders_spirv.h) uses that instead. Without the bytes rt_shaders.cpp holds none and no back end
+# DXIL by the dxc that compiles the programs (GALAXY_DXC), the DXIL of shader model 6.9 and the SPIR-V by a dxc that can write each
+# (galaxy_rt_sm69_dxc and galaxy_rt_spirv_dxc below). A build that names a folder of its own (GALAXY_RT_SHADER_DIR_DXIL / _SPIRV, holding
+# rt_shaders_dxil.h, rt_shaders_dxil69.h if it has one / rt_shaders_spirv.h) uses that instead. Without the bytes rt_shaders.cpp holds none and no back end
 # starts: the Vulkan renderer once shipped so, every pass refused on the device while its test passed, so a Vulkan build
 # with no SPIR-V compiler now warns at configure and galaxy_rt_vk_context_tests fails on any ray-tracing device.
 
@@ -17,19 +17,45 @@ set(galaxy_rt_render_dir "${galaxy_rt_dir}/..")
 # The dxc that writes SPIR-V: GALAXY_DXC_SPIRV when given; on a Windows host the pinned release's (checked by
 # SHA-256, as cmake/vulkan_deps.cmake pins its archives); elsewhere one on the PATH or in the Vulkan SDK. Each is kept
 # only when it compiles a compute shader to SPIR-V (the Windows SDK's dxc has no SPIR-V code generation).
-function(galaxy_rt_dxc_writes_spirv dxc out_var)
+function(galaxy_rt_dxc_writes dxc out_var source)
     set(probe_dir "${CMAKE_BINARY_DIR}/generated/rt_shaders/probe")
     file(MAKE_DIRECTORY "${probe_dir}")
-    file(WRITE "${probe_dir}/probe.hlsl" "RWByteAddressBuffer o : register(u0);\n[numthreads(1, 1, 1)] void main() { o.Store(0, 1u); }\n")
-    execute_process(COMMAND "${dxc}" -T cs_6_6 -E main -spirv -fspv-target-env=vulkan1.2 -Fo "${probe_dir}/probe.spv"
-                            "${probe_dir}/probe.hlsl"
+    file(WRITE "${probe_dir}/probe.hlsl" "${source}")
+    execute_process(COMMAND "${dxc}" -E main ${ARGN} -Fo "${probe_dir}/probe.out" "${probe_dir}/probe.hlsl"
                     RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
-    if(result EQUAL 0 AND EXISTS "${probe_dir}/probe.spv")
+    if(result EQUAL 0 AND EXISTS "${probe_dir}/probe.out")
         set(${out_var} TRUE PARENT_SCOPE)
     else()
         set(${out_var} FALSE PARENT_SCOPE)
     endif()
-    file(REMOVE "${probe_dir}/probe.spv")
+    file(REMOVE "${probe_dir}/probe.out")
+endfunction()
+function(galaxy_rt_dxc_writes_spirv dxc out_var)
+    galaxy_rt_dxc_writes("${dxc}" writes "RWByteAddressBuffer o : register(u0);\n[numthreads(1, 1, 1)] void main() { o.Store(0, 1u); }\n"
+        -T cs_6_6 -spirv -fspv-target-env=vulkan1.2)
+    set(${out_var} "${writes}" PARENT_SCOPE)
+endfunction()
+# Shader model 6.9: a ray query that meets opacity micromaps, as rt_query.hlsli has it.
+function(galaxy_rt_dxc_writes_sm69 dxc out_var)
+    galaxy_rt_dxc_writes("${dxc}" writes "RaytracingAccelerationStructure s : register(t0);\nRWByteAddressBuffer o : register(u0);\n\
+[numthreads(1, 1, 1)] void main() {\n    RayDesc r = (RayDesc)0;\n    RayQuery<RAY_FLAG_NONE, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS> q;\n\
+    q.TraceRayInline(s, RAY_FLAG_NONE, 0xFFu, r);\n    o.Store(0, q.Proceed() ? 1u : 0u);\n}\n"
+        -T cs_6_9)
+    set(${out_var} "${writes}" PARENT_SCOPE)
+endfunction()
+# The pinned release's dxc on a Windows host, fetched the first time it is asked for.
+function(galaxy_rt_pinned_dxc out_var)
+    include(FetchContent)
+    FetchContent_Declare(nebula_dxc
+        URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip
+        URL_HASH SHA256=ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR "nebula-no-cmake")
+    FetchContent_MakeAvailable(nebula_dxc)
+    if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set(${out_var} "${nebula_dxc_SOURCE_DIR}/bin/arm64/dxc.exe" PARENT_SCOPE)
+    else()
+        set(${out_var} "${nebula_dxc_SOURCE_DIR}/bin/x64/dxc.exe" PARENT_SCOPE)
+    endif()
 endfunction()
 
 set(galaxy_rt_spirv_dxc "")
@@ -39,17 +65,8 @@ if(TARGET galaxy_render_vk AND NOT GALAXY_RT_SHADER_DIR_SPIRV)
     if(GALAXY_DXC_SPIRV)
         list(APPEND galaxy_rt_spirv_candidates "${GALAXY_DXC_SPIRV}")
     elseif(CMAKE_HOST_WIN32)
-        include(FetchContent)
-        FetchContent_Declare(nebula_dxc
-            URL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip
-            URL_HASH SHA256=ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
-            DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR "nebula-no-cmake")
-        FetchContent_MakeAvailable(nebula_dxc)
-        if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
-            list(APPEND galaxy_rt_spirv_candidates "${nebula_dxc_SOURCE_DIR}/bin/arm64/dxc.exe")
-        else()
-            list(APPEND galaxy_rt_spirv_candidates "${nebula_dxc_SOURCE_DIR}/bin/x64/dxc.exe")
-        endif()
+        galaxy_rt_pinned_dxc(galaxy_rt_fetched_dxc)
+        list(APPEND galaxy_rt_spirv_candidates "${galaxy_rt_fetched_dxc}")
     else()
         find_program(galaxy_rt_path_dxc NAMES dxc dxc-3 HINTS "$ENV{VULKAN_SDK}/bin" "$ENV{VULKAN_SDK}/Bin")
         if(galaxy_rt_path_dxc)
@@ -67,6 +84,34 @@ if(TARGET galaxy_render_vk AND NOT GALAXY_RT_SHADER_DIR_SPIRV)
     if(NOT galaxy_rt_spirv_dxc)
         message(WARNING "No dxc with SPIR-V code generation (GALAXY_DXC_SPIRV): the Vulkan renderer holds no tracer shaders, "
                         "ray tracing will not start on Vulkan and galaxy_rt_vk_context_tests fails on a ray-tracing device")
+    endif()
+endif()
+
+# The dxc that writes shader model 6.9, for the table whose ray queries meet opacity micromaps: GALAXY_DXC_SM69 when given, else
+# the first of the programs' own, the SPIR-V's and the pinned release's that compiles such a query. None: the build has the 6.6 table alone, and
+# Direct3D 12 traces without micromaps.
+set(galaxy_rt_sm69_dxc "")
+if(TARGET galaxy_render AND NOT GALAXY_RT_SHADER_DIR_DXIL AND GALAXY_DXC)
+    set(GALAXY_DXC_SM69 "" CACHE FILEPATH "A dxc that writes shader model 6.9, for the tracer's Direct3D 12 shaders")
+    foreach(candidate IN ITEMS "${GALAXY_DXC_SM69}" "${GALAXY_DXC}" "${galaxy_rt_spirv_dxc}" "pinned")
+        if(galaxy_rt_sm69_dxc OR candidate STREQUAL "" OR (GALAXY_DXC_SM69 AND NOT candidate STREQUAL GALAXY_DXC_SM69))
+            continue()
+        endif()
+        if(candidate STREQUAL "pinned")
+            if(NOT CMAKE_HOST_WIN32)
+                continue()
+            endif()
+            galaxy_rt_pinned_dxc(candidate)
+        endif()
+        if(EXISTS "${candidate}")
+            galaxy_rt_dxc_writes_sm69("${candidate}" galaxy_rt_candidate_writes)
+            if(galaxy_rt_candidate_writes)
+                set(galaxy_rt_sm69_dxc "${candidate}")
+            endif()
+        endif()
+    endforeach()
+    if(NOT galaxy_rt_sm69_dxc)
+        message(WARNING "No dxc that writes shader model 6.9 (GALAXY_DXC_SM69): the Direct3D 12 renderer traces without opacity micromaps")
     endif()
 endif()
 
@@ -93,6 +138,10 @@ set(galaxy_rt_made_dxil FALSE)
 set(galaxy_rt_made_spirv FALSE)
 if(TARGET galaxy_render AND NOT GALAXY_RT_SHADER_DIR_DXIL AND GALAXY_DXC)
     galaxy_rt_shader_header(dxil "${GALAXY_DXC}")
+    if(galaxy_rt_sm69_dxc)
+        galaxy_rt_shader_header(dxil69 "${galaxy_rt_sm69_dxc}")
+        add_dependencies(galaxy_rt_shaders_dxil galaxy_rt_shaders_dxil69)
+    endif()
     set(GALAXY_RT_SHADER_DIR_DXIL "${galaxy_rt_generated}")
     set(galaxy_rt_made_dxil TRUE)
 endif()
@@ -101,6 +150,18 @@ if(TARGET galaxy_render_vk AND NOT GALAXY_RT_SHADER_DIR_SPIRV AND galaxy_rt_spir
     set(GALAXY_RT_SHADER_DIR_SPIRV "${galaxy_rt_generated}")
     set(galaxy_rt_made_spirv TRUE)
 endif()
+
+# What a target that takes the DXIL is told of it: the folder, that it has the table, and whether it has the 6.9 one too.
+function(galaxy_rt_takes_dxil target)
+    target_include_directories(${target} PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
+    target_compile_definitions(${target} PRIVATE GALAXY_RT_DXIL=1)
+    if(galaxy_rt_made_dxil)
+        add_dependencies(${target} galaxy_rt_shaders_dxil)
+    endif()
+    if(TARGET galaxy_rt_shaders_dxil69 OR (NOT galaxy_rt_made_dxil AND EXISTS "${GALAXY_RT_SHADER_DIR_DXIL}/rt_shaders_dxil69.h"))
+        target_compile_definitions(${target} PRIVATE GALAXY_RT_DXIL69=1)
+    endif()
+endfunction()
 
 # What every API's build has: the capability record, the gate, the denoiser choice, the shader table, the scene and its
 # geometry. The backends (rt_backend.h) follow per API.
@@ -129,11 +190,7 @@ if(TARGET galaxy_render)
     target_link_libraries(galaxy_render PRIVATE galaxy_pbr)  # the surfaces and suns (pbr/pbr_sources.cmake)
     target_link_libraries(galaxy_render PRIVATE galaxy_water)  # the water's GPU pass (rt_water_device.h)
     if(GALAXY_RT_SHADER_DIR_DXIL)
-        target_include_directories(galaxy_render PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
-        target_compile_definitions(galaxy_render PRIVATE GALAXY_RT_DXIL=1)
-        if(galaxy_rt_made_dxil)
-            add_dependencies(galaxy_render galaxy_rt_shaders_dxil)
-        endif()
+        galaxy_rt_takes_dxil(galaxy_render)
     endif()
 endif()
 
@@ -156,14 +213,10 @@ endif()
 set(galaxy_rt_test_includes "${CMAKE_CURRENT_SOURCE_DIR}/runtime/src")
 galaxy_test(galaxy_rt_caps_tests SOURCES "${galaxy_rt_dir}/rt_caps_tests.cpp" "${galaxy_rt_dir}/rt_caps.cpp"
     "${galaxy_rt_dir}/rt_shaders.cpp")
-# A build with the tracer's shaders tests the table the game links (rt_caps_tests: a DXIL container, and every pass the
-# start makes under kRtStartPassBytesMost); one without, the empty table.
+# A build with the tracer's shaders tests the tables the game links (rt_caps_tests: a DXIL container, every pass the
+# start makes under kRtStartPassBytesMost, the 6.9 table whole); one without, the empty table.
 if(GALAXY_RT_SHADER_DIR_DXIL)
-    target_include_directories(galaxy_rt_caps_tests PRIVATE "${GALAXY_RT_SHADER_DIR_DXIL}")
-    target_compile_definitions(galaxy_rt_caps_tests PRIVATE GALAXY_RT_DXIL=1)
-    if(galaxy_rt_made_dxil)
-        add_dependencies(galaxy_rt_caps_tests galaxy_rt_shaders_dxil)
-    endif()
+    galaxy_rt_takes_dxil(galaxy_rt_caps_tests)
 endif()
 galaxy_test(galaxy_rt_geometry_tests SOURCES "${galaxy_rt_dir}/rt_geometry_tests.cpp" "${galaxy_rt_dir}/rt_geometry.cpp"
     "${galaxy_rt_dir}/rt_omm_upload.cpp" "${galaxy_rt_dir}/rt_pose_pass.cpp" "${galaxy_rt_dir}/vis_buffer.cpp" "${galaxy_rt_render_dir}/affine.cpp"

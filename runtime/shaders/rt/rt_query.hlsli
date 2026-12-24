@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The one form of every ray query of the tracer's passes, for every back end, from one source (audit 02 §11.6, G-14):
-//  - DXIL, shader model 6.6 (dxc -T cs_6_6), the Direct3D 12 back end's: every cutout candidate asked;
-//  - DXIL, shader model 6.9 (dxc -T cs_6_9 -D NEBULA_SM69): RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS, by which a structure built over an opacity
-//    micromap decides in the hardware. No build makes it (slower as a whole: rt_backend_d3d12.cpp's head); the checks keep it compiling;
+//  - DXIL, shader model 6.9 (dxc -T cs_6_9 -D NEBULA_SM69): RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS, so a structure
+//    built over an opacity micromap (rt_backend_d3d12.cpp, D3D12_RAYTRACING_TIER_1_2) decides its opaque and its
+//    transparent micro-triangles in the hardware and asks only where the micromap says it cannot tell;
+//  - DXIL, shader model 6.6 (dxc -T cs_6_6, today's profile): the same query without the flag. A device under 6.9
+//    traces the same structures with every cutout candidate asked;
 //  - SPIR-V (dxc -T cs_6_6 -spirv -fspv-target-env=vulkan1.2): Vulkan takes a micromap from the structure's build
 //    (VK_EXT_opacity_micromap) and wants no flag in the shader, so the form is 6.6's whatever NEBULA_SM69 says;
 //  - MSL: SPIRV-Cross's translation of that SPIR-V (intersection_query, Proceed as next()). Metal has no micromaps;
