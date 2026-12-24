@@ -2747,16 +2747,21 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(keeps_colour(shade) && !keeps_colour(changed(shade, "(g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u", "kRtShadeSunSolid")), "a scene with water keeps its colour in the mirrored sun");
     ok &= expect(whole_in_glass(transmit) && !whole_in_glass(changed(transmit, "one_lamp = way_kind == kWayWater", "one_lamp = true")) && holds(clear, "(water ? kRtShadeLightOne : kRtShadeLightWhole)"),
                  "one lamp stands for all in water alone");
-    // One neighbour below Ultra and two there, and the pixel's own sample asked again every fourth frame below it. Planted: no neighbour; never asked.
+    // One neighbour, but in the turn all pixels look at their own kept samples again (rt_reuse_tests.cpp a_light_that_changes); between, the pixel's own is asked
+    // for its sight by gi_sure. Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change.
     const auto asks = [](const std::string& text) {
-        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame, (g_pass.z & 32u) != 0u);") &&
-               holds(text, "gi_add(sums, fresh, o, x, n, seed);");
+        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u || again ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame, every);") &&
+               holds(text, "gi_add(sums, fresh, o, x, n, seed);") && holds(text, "if (stands && gi_looks_again(slice_frame)) {") &&
+               holds(text, "dir = again ? normalize(o.r.at - x) : dir;") && holds(text, "fresh = gi_again(o, fresh, steady, x, n, gi_most(), given);") &&
+               holds(text, "steady = shown || whole;") && holds(text, "gi_end(sums, fresh, given, x, n, gi_most(), shown, seed);");
     };
     const auto stands = [](const std::string& text) {
         return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
     };
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
-    ok &= expect(asks(indirect) && !asks(changed(indirect, "7u ? 0u : 1u;", "7u ? 0u : 0u;")) && !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, (g_pass.z & 32u) != 0u)", "own")) &&
+    ok &= expect(asks(indirect) && !asks(changed(indirect, "|| again ? 0u : 1u;", "|| again ? 0u : 0u;")) && !asks(changed(indirect, "7u || again ?", "7u ?")) &&
+                     !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, every)", "own")) && !asks(changed(indirect, "stands && gi_looks_again(slice_frame)", "false")) &&
+                     !asks(changed(indirect, "steady = shown || whole;", "")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's one neighbour and the faint glints stay");
     // A body that moves by itself takes its own samples along and not the floor's beside it; the lamps' light at a hit is shadowed from High up, and what the
@@ -2777,13 +2782,13 @@ bool the_hot_passes_ask_for_less() {
                holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
     };
     for (const auto& [text, own] : {std::pair<std::string, std::string>{lights, "j == 0u && (g_more.z & 2048u) != 0u"},
-                                   std::pair<std::string, std::string>{indirect, "own && (g_more.z & 2048u) != 0u && !still"}}) {
+                                   std::pair<std::string, std::string>{indirect, "(g_more.z & 2048u) != 0u && !still"}}) {
         ok &= expect(shuffles(text, own) && !shuffles(changed(text, own, "false"), own) && !shuffles(changed(text, "rt_same_piece(dot(", "(0.0f < dot("), own),
                      "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
     }
     const auto still_kept = [](const std::string& text) {
         return holds(text, "(g_more.z & 2048u) != 0u && !still) {") &&
-               holds(text, "const bool still = stands && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
+               holds(text, "const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
     };
     ok &= expect(still_kept(indirect) && !still_kept(changed(indirect, " && !still)", ")")) && !still_kept(changed(indirect, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
                  "rt_indirect.hlsl: a point that is still in the picture keeps its own sample");

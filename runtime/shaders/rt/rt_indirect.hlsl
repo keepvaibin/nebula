@@ -16,7 +16,7 @@
 //     (Ouyang et al. 2021, "ReSTIR GI: Path Resampling for Real-Time Path Tracing"): the frame before's reservoir of
 //     the same surface (M up to 20) and one neighbour's within 24 pixels, each sharing with this frame's ray by
 //     what the two could have drawn and can see (rt_indirect_reuse.hlsli: a ray from here to theirs, one from there to
-//     ours); its own kept sample asked for again by every fourth of its rays (every second where g_pass.z bit 5), by squares of 8 x 8;
+//     ours); every third of a pixel's rays goes to its own kept sample, whose light is taken anew (gi_again);
 //     what the screen showed at the hit where it did (more than one bounce over time), else its cell of the light cache;
 //   2 High: the same with the lamps' light shadowed at the hits neither knows.
 // A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
@@ -113,6 +113,45 @@ bool gi_sees(float3 at, float3 n, float3 sample_at) {
     return dot(n, sample_at - at) > 0.0f && !gi_hidden(at + n * max(0.003f * away, 0.5f), sample_at);
 }
 
+// One pixel in so many of a row has a ray in a frame (main).
+uint gi_every() {
+    return (g_pass.z & 32u) != 0u ? 4u : (g_pass.z & 8u) != 0u ? 2u : 1u;
+}
+// The pixel of the frame before whose reservoir is the pixel's own, `at` where its point stood, and that one's guide.
+int2 gi_own_from(int2 at, int2 size, float4 motion, out float4 was) {
+    was = g_guide_before.Load(int3(at, 0));
+    // Raw signals: rt_shuffled. Not where the point is still (it has moved by less than a quarter of a pixel in the picture, the upscaler's jitter aside):
+    // there the exchange is all that changes, and the other denoiser shows it as a shimmer.
+    const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);
+    [branch] if ((g_more.z & 2048u) != 0u && !still) {
+        const int2 beside = clamp(rt_shuffled(at, rt_hash(g_more.y)), int2(0, 0), size - 1);
+        const float4 other = g_guide_before.Load(int3(beside, 0));
+        if (other.a != 0.0f && other.g == was.g && other.b == was.b &&
+            rt_same_piece(dot(rt_unpack_normal(other.a), rt_unpack_normal(was.a)), was.r, other.r)) {
+            at = beside;
+            was = other;
+        }
+    }
+    return at;
+}
+// The frame before's reservoir at `at`, whose guide is `was`, and the receiver that drew it, moved into this frame, facing as this one does: the pixel's own
+// surface where the point stood (`own`), else in the receiver's plane. (Its own was drawn from a pixel's middle up to half a pixel off: it is moved
+// as a neighbour's is.) False: another surface's.
+bool gi_other(int2 at, float4 was, bool own, float4 guide, float4 motion, float3 x, float3 n, float away, float3 goes, float3x4 now_from_before, out GiOther o) {
+    o.own = own;
+    o.sure = false;
+    o.at = gi_drawn_from(at, was.r, now_from_before);
+    o.n = normalize(mul((float3x3)now_from_before, rt_unpack_normal(was.a)));
+    o.r = gi_load(at, now_from_before);
+    const bool same = own ? was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.05f * motion.z + 2.0f
+                          : abs(dot(n, o.at - x)) <= 0.05f * away + 2.0f;
+    // (A neighbour goes along only as a part of the same moving thing: the floor beside a walking body stands.)
+    const float3 along = own || (was.g == guide.g && was.b == guide.b) ? goes * gi_along(o.r.at, o.at) : float3(0.0f, 0.0f, 0.0f);
+    o.r.at += along;
+    o.at += along;
+    return was.a != 0.0f && same && dot(n, o.n) >= 0.906f && o.r.m > 0.0f;
+}
+
 void write_nothing(uint2 pixel, float way) {
     g_reservoirs[pixel] = uint4(0u, 0u, 0u, 0u);
     g_weights[pixel] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -167,8 +206,22 @@ void indirect_at(int2 pixel, int2 size) {
     const uint mode = g_pass.y;
     // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash. On the checkerboard
     // (g_pass.z bit 3) a pixel is traced on frames of one parity: by the frame's own number it read every second slice alone.
-    const uint slice_frame = g_more.y >> ((g_pass.z & 32u) != 0u ? 2u : (g_pass.z & 8u) != 0u ? 1u : 0u);
-    const float3 dir = rt_cosine(n, rt_sample(id, slice_frame, kSampleIndirect));
+    const uint every = gi_every(), slice_frame = g_more.y >> (every >> 1u);
+    float3 dir = rt_cosine(n, rt_sample(id, slice_frame, kSampleIndirect));
+    // The frame before's reservoirs: the pixel's own where its point stood in that picture (`stands`), and near it. In its turn the ray goes to its own
+    // kept sample in place of a new way (`again`), and no neighbour is asked.
+    const bool reuses = mode != kModeSky && (g_pass.z & 1u) != 0u;
+    const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
+    const float2 stood = float2(pixel) + 0.5f + motion.xy;
+    const bool stands = reuses && motion.z > 0.0f && all(stood >= 0.0f) && all(stood < float2(size));
+    bool again = false;
+    [branch] if (stands && gi_looks_again(slice_frame)) {
+        float4 was;
+        const int2 at = gi_own_from(int2(floor(stood)), size, motion, was);
+        GiOther o;
+        again = gi_other(at, was, true, guide, motion, x, n, s.away, gi_goes(pixel, guide.r, motion, now_from_before), now_from_before, o) && gi_may_look(o, x, n);
+        dir = again ? normalize(o.r.at - x) : dir;
+    }
     const float3 origin = rt_ray_origin(s, dir);
 
     if (mode == kModeSky) {
@@ -186,8 +239,9 @@ void indirect_at(int2 pixel, int2 size) {
         return;
     }
 
-    // The new sample: what the ray meets, and the radiance it sends back along the ray.
+    // The new sample: what the ray meets, and the radiance it sends back along the ray. `steady`: no part of that is one of many drawn by chance.
     GiReservoir fresh;
+    bool steady = true;
     {
         uint item, triangle_;
         float2 where_;
@@ -258,6 +312,7 @@ void indirect_at(int2 pixel, int2 size) {
                 // (Where it is known whole its mirror shows that light too.)
                 s_rt_sun_seen = (g_pass.z & 16u) != 0u ? rt_sun_on_screen(g_guide, g_sun_v, h) : float4(0.0f, 0.0f, 0.0f, 0.0f);
                 whole = !shown && rt_hit_direct_known(h, d);  // off the screen: what its cell of the cache holds
+                steady = shown || whole;
                 fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown || whole, d, seed);
                 fresh.light = h.gold ? 0.0f.xxx : fresh.light;  // a coin gives back what it takes from the floor: no shade lay under it
                 [branch] if (rt_room_lit()) {
@@ -282,13 +337,9 @@ void indirect_at(int2 pixel, int2 size) {
     // The frame before's: its reservoir of the same surface, then a neighbour's near it (none in the developer's
     // view 7: the new sample and the frame before's alone).
     GiSum sums = gi_none();
-    if ((g_pass.z & 1u) != 0u) {
-        const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
-        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;
-        const float2 stood = float2(pixel) + 0.5f + motion.xy;
-        const bool stands = motion.z > 0.0f && all(stood >= 0.0f) && all(stood < float2(size));
-        // (Still: the point has moved by less than a quarter of a pixel in the picture, the upscaler's jitter aside.)
-        const bool still = stands && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);
+    float3 given = fresh.light;
+    if (reuses) {
+        const uint neighbours = (g_more.z >> 16u & 7u) == 7u || again ? 0u : 1u;
         const float2 centre = stands ? stood : float2(id) + 0.5f;
         const float3 goes = stands ? gi_goes(pixel, guide.r, motion, now_from_before) : float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = stands ? 0u : 1u; k <= neighbours; ++k) {
@@ -302,40 +353,22 @@ void indirect_at(int2 pixel, int2 size) {
             if (any(at < int2(0, 0)) || any(at >= size)) {
                 continue;
             }
-            float4 was = g_guide_before.Load(int3(at, 0));
-            // Raw signals: rt_shuffled. Not where the point is still: there the exchange is all that changes, and the other denoiser shows it as a shimmer.
-            [branch] if (own && (g_more.z & 2048u) != 0u && !still) {
-                const int2 beside = clamp(rt_shuffled(at, rt_hash(g_more.y)), int2(0, 0), size - 1);
-                const float4 other = g_guide_before.Load(int3(beside, 0));
-                if (other.a != 0.0f && other.g == was.g && other.b == was.b &&
-                    rt_same_piece(dot(rt_unpack_normal(other.a), rt_unpack_normal(was.a)), was.r, other.r)) {
-                    at = beside;
-                    was = other;
-                }
+            float4 was;
+            [branch] if (own) {
+                at = gi_own_from(at, size, motion, was);
+            } else {
+                was = g_guide_before.Load(int3(at, 0));
             }
-            if (was.a == 0.0f) {
-                continue;
-            }
-            // The receiver that drew it, moved into this frame, facing as this one does: the pixel's own surface where the point stood, else
-            // in the receiver's plane. (Its own was drawn from a pixel's middle up to half a pixel off: it is moved as a neighbour's is.)
             GiOther o;
-            o.at = gi_drawn_from(at, was.r, now_from_before);
-            o.n = normalize(mul((float3x3)now_from_before, rt_unpack_normal(was.a)));
-            const bool same = own ? was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.05f * motion.z + 2.0f
-                                  : abs(dot(n, o.at - x)) <= 0.05f * s.away + 2.0f;
-            if (!same || dot(n, o.n) < 0.906f) {
+            if (!gi_other(at, was, own, guide, motion, x, n, s.away, goes, now_from_before, o)) {
                 continue;
             }
-            o.r = gi_load(at, now_from_before);
-            // (A neighbour goes along only as a part of the same moving thing: the floor beside a walking body stands.)
-            const float3 along = own || (was.g == guide.g && was.b == guide.b) ? goes * gi_along(o.r.at, o.at) : float3(0.0f, 0.0f, 0.0f);
-            o.r.at += along;
-            o.at += along;
-            o.own = own;
-            o.sure = own && gi_sure(id.x, id.y, slice_frame, (g_pass.z & 32u) != 0u);
-            if (o.r.m > 0.0f) {
-                gi_add(sums, fresh, o, x, n, seed);
+            if (own && again) {
+                fresh = gi_again(o, fresh, steady, x, n, gi_most(), given);
+                continue;
             }
+            o.sure = own && gi_sure(id.x, id.y, slice_frame, every);
+            gi_add(sums, fresh, o, x, n, seed);
         }
     }
 
@@ -343,7 +376,7 @@ void indirect_at(int2 pixel, int2 size) {
     // divided out (a grazing sample's W alone can pass a float's range). Whole, a half float's range only: no
     // limit by the sky's light stands after it, which took a night stage's sunlit ground out of its bounce.
     float3 shown;
-    const GiReservoir r = gi_end(sums, fresh, x, n, gi_most(), shown, seed);
+    const GiReservoir r = gi_end(sums, fresh, given, x, n, gi_most(), shown, seed);
     const bool lit = rt_lum(shown) > 0.0f;
     g_reservoirs[id] = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
     g_weights[id] = rt_finite(float4(r.light, min(rt_finite(r.w), kMostWeight)));

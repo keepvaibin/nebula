@@ -38,12 +38,19 @@ struct GiOther {
     bool sure;  // its sample was found in sight from here lately: no ray asks again this frame
 };
 
-// Whether a pixel takes its own kept sample for one still in sight this frame: three of its rays in four, and every second where a pixel has but one
-// ray in four pictures (`seldom`): what comes to stand before a sample is found within eight pictures there as on the checkerboard, not sixteen. The
-// squares of eight take turns to ask, by the `turn` of their pixels' rays. A whole square at once, for the card walks its pixels together: one ray among them costs near what all of theirs do. By the frame a square's turn fell on the same half of
-// the checkerboard's pixels every time, and the other half never asked: light from behind what had come between stood on them for as long as the sample was kept.
-bool gi_sure(uint x, uint y, uint turn, bool seldom) {
-    return (((x >> 3u) + (y >> 3u) * (seldom ? 1u : 2u) + turn) & (seldom ? 1u : 3u)) != 0u;
+// Whether the pixels' rays go to their own kept samples in place of new ways (gi_again): every third `turn` of their rays, and all of them in the same one,
+// where they take none of a neighbour's: so nothing that no pixel has looked at for longer is handed on. With turns of their own (every fourth ray, a
+// quarter of the pixels at a time) the old light came back from the neighbours that had not looked yet: of a lamp's light seven tenths were still there four
+// rays after it went out, as if none had looked; so, a twentieth, and no more noise than before (rt_reuse_tests.cpp a_light_that_changes).
+static const uint kGiLooks = 3u;
+bool gi_looks_again(uint turn) {
+    return turn % kGiLooks == 0u;
+}
+// Whether a pixel takes its own kept sample for one still in sight in the frames between: always, but where it has one ray in four pictures (`every`
+// 4) in every second alone: what comes to stand before a sample is found within eight pictures there too, not sixteen. The squares of eight take
+// turns to ask. A whole square at once, for the card walks its pixels together: one ray among them costs near what all of theirs do.
+bool gi_sure(uint x, uint y, uint turn, uint every) {
+    return every != 4u || (((x >> 3u) + (y >> 3u) + turn) & 1u) != 0u;
 }
 
 // Where a sample of the sky stands: along the ray that found it, as far as a gathered ray looks. The dome is drawn around the EYE and met by a ray of its own
@@ -105,8 +112,46 @@ float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     return jacobian <= kMostJacobian && jacobian * kMostJacobian >= 1.0f ? jacobian : -1.0f;
 }
 
+// ---- The pixel's own kept sample looked at again: the ray of this frame went the way to it in place of a new one, and the light found there takes the
+// kept one's place (Ouyang et al. 2021, sample validation; the interleaved form of Embark's kajiya, assets/shaders/rtdgi/diffuse_validate.rgen.hlsl and
+// restir_temporal.hlsl). A lamp put out, a door shut or a lava flow gone by lit the walls about it for as long as the samples of its light were kept, most
+// of a second where a pixel has one ray in four pictures. A kept sample is a way drawn as often as its weight says, whatever light comes along it, so the
+// new light by the same weight is the estimate of the new light; but how often it was drawn went by the old light, so the more that has changed the fewer
+// samples it stands for, down to one, and the new rays find the new light's own places.
+static const float kGiSame = 0.1f, kGiOther = 0.5f;  // how far the two lights are apart, of their sum: the same yet, and another altogether
+static const float kGiMoved = 0.1f;  // of the way: from further off than that what the ray meets is another thing, and the sample stands hidden or is gone
+static const float kGiRise = 10.0f;  // a way drawn seldom for its little light is not let shine more than so many times as bright at once: a white dot
+bool gi_may_look(GiOther o, float3 x, float3 n) {
+    return o.r.m > 0.0f && o.r.w > 0.0f && gi_target(o.r.light, o.r.at, x, n) > 0.0f && gi_jacobian(o.r.at, o.r.n, x, o.at) > 0.0f;
+}
+float gi_apart(float was, float now_) {
+    const float apart = (was - now_) / max(was + now_, 1e-6f);
+    return apart * apart;
+}
+float gi_changed(float3 was, float3 now_) {
+    return smoothstep(kGiSame, kGiOther, sqrt((gi_apart(was.x, now_.x) + gi_apart(was.y, now_.y) + gi_apart(was.z, now_.z)) / 3.0f));
+}
+// `met`: what the ray to the sample of `o` met (gi_may_look). `steady`: no part of its light is one of many drawn by chance, which differs from ray to
+// ray where nothing has changed; without that only the place is compared. `given`: what it lays here, over pi.
+GiReservoir gi_again(GiOther o, GiReservoir met, bool steady, float3 x, float3 n, float most, RT_OUT(float3) given) {
+    GiReservoir r = o.r;
+    r.w = o.r.w * gi_jacobian(o.r.at, o.r.n, x, o.at);
+    const float way = length(o.r.at - x);
+    const bool there = abs(length(met.at - x) - way) < kGiMoved * way;
+    const float changed = !there ? 1.0f : steady ? gi_changed(o.r.light, met.light) : 0.0f;
+    if (changed > 0.0f) {
+        r.at = met.at;
+        r.n = met.n;
+        r.light = met.light;
+        r.w *= min(kGiRise * rt_lum(o.r.light) / max(rt_lum(met.light), 1e-20f), 1.0f);
+        r.m = min(r.m, pow(max(most, 1.0f), 1.0f - sqrt(changed)));
+    }
+    given = r.light * (gi_target(float3(1.0f, 1.0f, 1.0f), r.at, x, n) * r.w / kRtPi);
+    return r;
+}
+
 // The pixel's new sample and the others, one at a time: no list of them is held, which cost the card more than their rays do.
-// `fresh`: a cosine ray's sample (its count 1). `shown` is the light of every one of them by its share (over pi: the estimate), not the one kept
+// `fresh`: a cosine ray's sample (its count 1), or the pixel's own looked at again (gi_again: its count what it stands for). `shown` is the light of every one of them by its share (over pi: the estimate), not the one kept
 // sample's: the draw goes by the luma, and where a yellow sand and a blue sky are as bright as each other each pixel stood in the colour of
 // one for as long as it kept it.
 struct GiSum {
@@ -131,7 +176,7 @@ void gi_add(RT_INOUT(GiSum) s, GiReservoir fresh, GiOther o, float3 x, float3 n,
     const float here = gi_target(o.r.light, o.r.at, x, n);
     const bool brings = jacobian > 0.0f && here > 0.0f && o.r.w > 0.0f;
     // Two rays at most: whether the other sees the new sample, and whether the pixel sees the other's. The pixel's own reservoir is asked the second
-    // as well: what drew it stood up to a pixel and a half away, and a wall's edge may lie between (every fourth frame below Ultra: `sure`).
+    // as well: what drew it stood up to a pixel and a half away, and a wall's edge may lie between (but where `sure`).
     bool theirs_sees = drawn > 0.0f, here_sees = brings;
     RT_LOOP for (uint way = 0u; way < 2u; ++way) {
         const bool first = way == 0u;
@@ -159,13 +204,14 @@ void gi_add(RT_INOUT(GiSum) s, GiReservoir fresh, GiOther o, float3 x, float3 n,
         }
     }
 }
-// The pixel's reservoir of them all, 1/count a pair.
-GiReservoir gi_end(GiSum s, GiReservoir fresh, float3 x, float3 n, float most, RT_OUT(float3) shown, RT_INOUT(uint) seed) {
+// The pixel's reservoir of them all, 1/count a pair. `given`: what `fresh` lays here by itself, over pi: a cosine ray's light as it is (its cosine
+// and its chance cancelled), or gi_again's.
+GiReservoir gi_end(GiSum s, GiReservoir fresh, float3 given, float3 x, float3 n, float most, RT_OUT(float3) shown, RT_INOUT(uint) seed) {
     GiReservoir r = fresh;
     const float pair = 1.0f / max(s.count, 1.0f), share = s.count > 0.0f ? s.shares * pair : 1.0f;
-    const float own = share * kRtPi * rt_lum(fresh.light);  // its target over its chance: the cosine cancelled
+    const float own = share * kRtPi * rt_lum(given);
     const float others = s.weights * pair, sum = own + others;
-    shown = fresh.light * share + s.shown * pair;
+    shown = given * share + s.shown * pair;
     if (rt_random(seed) * sum < others) {
         r.at = s.at;
         r.n = s.n;
