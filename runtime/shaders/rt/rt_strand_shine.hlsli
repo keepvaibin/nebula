@@ -24,7 +24,9 @@ struct RtStrandLobe {
     float base;                    // GGX's alpha as the surface has it
     float2 stretch, turn;          // of the alpha squared, along x and along y: a brushed lobe's, and what the surface's turn within the pixel adds
     float2 narrow2;                // one over the alphas' squares
-    float2 shows, wider, widest;   // its brightness over the mirror's, and how it goes with a light's width (rt_lobe_wide)
+    float2 shows, wide[3];         // its brightness over the mirror's, and how it goes with a light's width (rt_lobe_wide)
+    float2 seen;                   // how much of either alpha's square the eye looks along
+    float own;                     // the root of the alpha it does
 };
 struct RtStrandFace {
     float3 x, y, n;         // its frame
@@ -45,19 +47,21 @@ float rt_lobe_even(RtStrandLobe lobe, float spread) {
 float3 rt_in_its_colour(float3 shows, float3 mirror) {
     return mirror * (pbr_luminance(shows) / max(pbr_luminance(mirror), 1e-6f));
 }
-// How bright a lobe `even` wide is over what it mirrors, x straight on and y what the edge adds, its boost with it: its share over what a lobe as wide sends back of
-// even light at this look. A wider lobe loses more to its own bumps, and a brushed or a turning one sums to its share from every side.
-float2 rt_lobe_shows(RtStrandLobe lobe, float3 f0, float3 rise, float3 v, float even) {
-    const float2 a = rt_lobe_alphas(lobe, even);
-    const float along = sqrt((v.x * v.x * a.x * a.x + v.y * v.y * a.y * a.y + 1e-8f * a.x * a.y) / (v.x * v.x + v.y * v.y + 1e-8f));
-    const float2 d = pbr_dfg(v.z, sqrt(along));
+// The root of the alpha the eye looks along.
+float rt_lobe_along(RtStrandLobe lobe, float2 a) {
+    return sqrt(sqrt(lobe.seen.x * a.x * a.x + lobe.seen.y * a.y * a.y));
+}
+// How bright a lobe is over what it mirrors, x straight on and y what the edge adds, its boost with it, `along` the root of its alpha along the look: its share over
+// what a lobe as wide sends back of even light there. A wider lobe loses more to its own bumps, and a brushed or a turning one sums to its share from every side.
+float2 rt_lobe_shows(RtStrandLobe lobe, float3 f0, float3 rise, float nv, float along) {
+    const float2 d = pbr_dfg(nv, along);
     const float3 boost = lobe.mirror / max(f0 * (d.x + d.y) + rise * d.y, float3(1e-4f, 1e-4f, 1e-4f));
     return float2(pbr_luminance(f0 * boost), pbr_luminance(rise * boost)) * (1.0f / max(pbr_luminance(lobe.mirror), 1e-6f));
 }
-// The same for a light its radius over its distance `spread` wide: the square through three widths worked out once a pixel (rt_lobe_lit), 0.2 % off.
+// The same for a light its radius over its distance `spread` wide: the curve through four widths worked out once a pixel (rt_lobe_lit), 0.1 % off, 5 % at most.
 float2 rt_lobe_wide(RtStrandLobe lobe, float spread) {
-    const float by = rt_lobe_even(lobe, spread) - lobe.base;
-    return lobe.shows + (lobe.wider + lobe.widest * by) * by;
+    const float by = rt_lobe_along(lobe, rt_lobe_alphas(lobe, rt_lobe_even(lobe, spread))) - lobe.own;
+    return lobe.shows + (lobe.wide[0] + (lobe.wide[1] + lobe.wide[2] * by) * by) * by;
 }
 // All of the lobe but GGX itself for a light toward `l`, square to it: over the mirror's colour and over pi. `shows` its brightness, `a` its alphas with that light.
 float rt_lobe_rest(float2 shows, float3 v, float3 l, float2 a) {
@@ -69,8 +73,8 @@ void rt_lobe_narrow(RT_INOUT(RtStrandLobe) lobe) {
     const float2 a = rt_lobe_alphas(lobe, lobe.base);
     lobe.narrow2 = float2(1.0f / (a.x * a.x), 1.0f / (a.y * a.y));
 }
-// The widths the lobe's brightness is worked out at, of the way from its own alpha to 1.
-static const float kLobeWider = 0.08f, kLobeWidest = 0.5f;
+// The widths the lobe's brightness is worked out at beside its own, of the way from its alpha along the look to 1.
+static const float3 kLobeWidths = float3(0.05f, 0.2f, 0.6f);
 RtStrandLobe rt_strand_lobe(float3 mirror, float roughness, float anisotropy, float2 turn) {
     RtStrandLobe lobe;
     lobe.mirror = mirror;
@@ -79,17 +83,27 @@ RtStrandLobe rt_strand_lobe(float3 mirror, float roughness, float anisotropy, fl
     lobe.stretch = anisotropy > 0.0f ? float2(1.0f / flat_, flat_) : float2(flat_, 1.0f / flat_);
     lobe.turn = anisotropy == 0.0f ? float2(min(kPbrTurnShare * turn.x, kPbrTurnMost), min(kPbrTurnShare * turn.y, kPbrTurnMost)) : float2(0.0f, 0.0f);
     rt_lobe_narrow(lobe);
-    lobe.shows = lobe.wider = lobe.widest = float2(0.0f, 0.0f);
+    lobe.shows = lobe.wide[0] = lobe.wide[1] = lobe.wide[2] = lobe.seen = float2(0.0f, 0.0f);
+    lobe.own = 0.0f;
     return lobe;
 }
 // Its brightness at the look `v`, `f90` what it mirrors at the edge.
 void rt_lobe_lit(RT_INOUT(RtStrandLobe) lobe, float3 f0, float3 f90, float3 v) {
-    const float room = max(1.0f - lobe.base, 1e-3f), a = kLobeWider * room, b = kLobeWidest * room;
-    const float2 own = rt_lobe_shows(lobe, f0, f90 - f0, v, lobe.base), at_a = rt_lobe_shows(lobe, f0, f90 - f0, v, min(lobe.base + a, 1.0f));
-    const float2 at_b = rt_lobe_shows(lobe, f0, f90 - f0, v, min(lobe.base + b, 1.0f)), first = (at_a - own) * (1.0f / a), second = (at_b - at_a) * (1.0f / (b - a));
+    const float3 rise = f90 - f0;
+    lobe.seen = float2(v.x * v.x + 5e-9f, v.y * v.y + 5e-9f) * (1.0f / (v.x * v.x + v.y * v.y + 1e-8f));
+    lobe.own = rt_lobe_along(lobe, rt_lobe_alphas(lobe, lobe.base));
+    const float alpha = lobe.own * lobe.own, room = max(1.0f - alpha, 0.01f);
+    const float a = sqrt(alpha + kLobeWidths.x * room), b = sqrt(alpha + kLobeWidths.y * room), c = sqrt(alpha + kLobeWidths.z * room);
+    const float2 own = rt_lobe_shows(lobe, f0, rise, v.z, lobe.own), at_a = rt_lobe_shows(lobe, f0, rise, v.z, min(a, 1.0f));
+    const float2 at_b = rt_lobe_shows(lobe, f0, rise, v.z, min(b, 1.0f)), at_c = rt_lobe_shows(lobe, f0, rise, v.z, min(c, 1.0f));
+    // Newton's way: the slopes between them, those' slopes, theirs.
+    const float to_a = a - lobe.own, to_b = b - lobe.own;
+    const float2 first = (at_a - own) * (1.0f / to_a), next = (at_b - at_a) * (1.0f / (b - a)), last = (at_c - at_b) * (1.0f / (c - b));
+    const float2 bends = (next - first) * (1.0f / to_b), after = (last - next) * (1.0f / (c - a));
     lobe.shows = own;
-    lobe.widest = (second - first) * (1.0f / b);
-    lobe.wider = first - lobe.widest * a;
+    lobe.wide[2] = (after - bends) * (1.0f / (c - lobe.own));
+    lobe.wide[1] = bends - lobe.wide[2] * (to_a + to_b);
+    lobe.wide[0] = first - (bends - lobe.wide[2] * to_b) * to_a;
 }
 // `way` the cosine and sine of the angle from the normal's own frame to the way it turns most (PbrTurn).
 void rt_strand_frame(RT_INOUT(RtStrandFace) face, float3 n, float3 to_eye, float2 way) {
