@@ -126,6 +126,13 @@ RtSeen rt_segment_seen(uint n, float3 at) {
     seen.share = segment.share;
     return seen;
 }
+// The same segment as it is seen from `by` further on.
+RtSeen rt_segment_moved(RtSeen seen, float3 by) {
+    const float along = dot(by, seen.way);
+    seen.s = seen.s - along;
+    seen.foot = seen.foot - (by - seen.way * along);
+    return seen;
+}
 // The way to its place `u` as a face that faces `facing` sees it: the middle of what stands over the face of its body there.
 float3 rt_segment_place(RtSeen seen, float3 facing, float u, float r) {
     const float3 to = seen.foot + seen.way * u;
@@ -253,6 +260,62 @@ RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, 
         const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
         rt_strand_lay(sum, seen, facing, r2, reach2);
     }
+    return sum;
+}
+// ---- A strand's light by a few paths, for a hit that only feeds an average (a cache's cell, a bounce, a rough mirror): a path goes down the strand's joints,
+// six steps at most for 64 pieces, and of a joint's two halves it takes one by about what each lays, until the joint strays by no more than kRtStrandPathFine
+// of how far it is; its light counts by how seldom it is taken. `u`, 0 to 1, draws all of it: what each choice leaves of it is as even again, so paths begun
+// evenly spread stay so along the line (Conty Estevez and Kulla, "Importance Sampling of Many Lights with Adaptive Tree Splitting", HPG 2018).
+static const float kRtStrandPathFine = 0.2f;
+static const float kRtStrandPathLeast = 0.1f;  // of a half that may lay some: how often it is drawn at least
+// About what a segment lays on a face, and never nothing where a piece it stands for lays some: how often a path takes it.
+float rt_strand_about(RtSeen seen, float3 facing, float r2, float reach2) {
+    const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, nearest = max(u0, min(u1, 0.0f)), r = sqrt(r2);
+    const float away = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - seen.stray, 0.0f), m = sqrt(away * away + seen.stray * seen.stray + r2);
+    const float high = dot(facing, seen.foot) + max(dot(facing, seen.way) * u0, dot(facing, seen.way) * u1) + seen.stray + r;
+    return seen.share * r2 * atan2(m * (u1 - u0), m * m + u0 * u1) / (2.0f * max(seen.half_, 1e-3f) * m) * saturate(high / m) * rt_reach_window(away * away, reach2);
+}
+// Where the list holds a strand's topmost joint (of one piece: that piece): by rt_strand_about of it a few paths are shared out among many lines.
+uint rt_strand_top(uint first, uint count) {
+    return count > 1u ? first + count : first;
+}
+// Of a joint's two halves, that bring about `a` and `b`, the second (true) or the first, by `u`: what is left of it is as even again; `drawn` the chance so far.
+bool rt_strand_half(float a, float b, RT_INOUT(float) u, RT_INOUT(float) drawn) {
+    const float take = b > 0.0f ? (a > 0.0f ? clamp(a / (a + b), kRtStrandPathLeast, 1.0f - kRtStrandPathLeast) : 0.0f) : 1.0f;
+    const bool second = u >= take && b > 0.0f;
+    const float share = second ? 1.0f - take : take;
+    u = saturate((second ? u - take : u) / share);
+    drawn *= share;
+    return second;
+}
+RtStrandLight rt_strand_path(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float u) {
+    RtStrandLight sum = rt_strand_none();
+    if (count == 0u) {
+        return sum;
+    }
+    const uint top = count > 1u ? firstbithigh(count - 1u) + 1u : 0u;
+    uint joint = 1u;
+    float drawn = 1.0f;
+    RtSeen seen = rt_segment_seen(rt_strand_top(first, count), at);
+    for (uint level = top; level != 0u;) {
+        const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), far2 = dot(seen.foot, seen.foot) + nearest * nearest;
+        if (seen.stray * seen.stray <= kRtStrandPathFine * kRtStrandPathFine * (far2 + r2) && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2) {
+            break;
+        }
+        --level;
+        joint *= 2u;
+        const uint half_at = (level == 0u ? first - (1u << top) : first + count - 1u) + joint;
+        seen = rt_segment_seen(half_at, at);
+        if (((joint + 1u) << level) - (1u << top) < count) {  // (the last joints of a row stand for one half alone)
+            const RtSeen other = rt_segment_seen(half_at + 1u, at);
+            if (rt_strand_half(rt_strand_about(seen, facing, r2, reach2), rt_strand_about(other, facing, r2, reach2), u, drawn)) {
+                seen = other;
+                ++joint;
+            }
+        }
+    }
+    rt_strand_lay(sum, seen, facing, r2, reach2);
+    sum.share /= drawn;
     return sum;
 }
 // Its light in the air, which faces no way: r^2 / (d^2 + r^2) averaged over the line. `to`: the way to its nearest place.

@@ -1445,14 +1445,45 @@ float rt_hit_facing(RtHit h) {
 // list (rt_grid_draw.hlsli: the strongest first), so a cell of no more lights than that has every one looked at once: with two drawn
 // anywhere in it, a lamp mirrored off the screen was found on some frames and not on others. Lights outside the grid (over 60 m away)
 // are not seen by bounce rays.
-static const uint kGridDrawn = 8u;
+// The glowing lines among them (the list's first g_grid.w) are looked at by their topmost joint alone, and half as many paths as lights looked at
+// (rt_strand_path) stand for them all, spread evenly over about what each line lays: a walk over every piece of every line took as long as the longest
+// of the hits beside it.
 // For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
+// (Another hit looks at kGridDrawn: rt_grid_draw.hlsli.)
 static const uint kGridDrawnBounce = 4u;
 // A lamp's light through the water on its way (`to`: from the surface to the lamp), where the eye is under water (the
 // lamps and what they light stand in the sea): Beer-Lambert by the water's own absorption (rt_water_absorb), red
 // taken first, so a lava vent's warm light reaches the stone and the swimmer some metres off and fades to amber.
 float3 rt_lamp_water(float3 to) {
     return rt_eye_under() ? rt_water_absorb(length(to)) : float3(1.0f, 1.0f, 1.0f);
+}
+// The one light kept of all that were looked at, each as often as it lays light there.
+struct RtGridKept {
+    float3 light;
+    float4 place;
+    uint slot;
+    float target, sum;
+};
+void rt_grid_keep(inout RtGridKept kept, float3 light, float4 place, uint slot, inout uint seed) {
+    const float target = rt_lum(light);
+    if (!(target > 0.0f)) {
+        return;
+    }
+    kept.sum += target;
+    if (rt_random(seed) * kept.sum < target) {
+        kept.light = light;
+        kept.target = target;
+        kept.place = place;
+        kept.slot = slot;
+    }
+}
+// A cell's glowing line, as emitter_light reads it.
+RtLine rt_grid_line(uint emitter, uint self, out float4 place, out float3 colour, out uint slot) {
+    place = asfloat(RT_WIDE(g_drops, emitter));
+    const float4 lit = asfloat(RT_WIDE(g_drops, emitter + 16u));
+    colour = lit.rgb;
+    slot = g_drops.Load(emitter + 32u);
+    return emitter_line(emitter, g_drops.Load(emitter + 36u), place.w, lit.w, slot, self);
 }
 float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed, inout uint seed) {
     if (g_shade.grid.z == 0u) {
@@ -1467,41 +1498,63 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     if (run.y == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float sum = 0.0f, kept_target = 0.0f;
-    float3 kept = float3(0.0f, 0.0f, 0.0f);
-    float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    uint kept_slot = 0u;
-    const uint drawn = min(run.y, most);
+    RtGridKept kept;
+    kept.light = float3(0.0f, 0.0f, 0.0f);
+    kept.place = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    kept.slot = 0u;
+    kept.target = kept.sum = 0.0f;
+    // Of each line looked at: about what it lays, how many entries it stands for, where the list holds it.
+    float about[kGridDrawn], stood[kGridDrawn], lines = 0.0f;
+    uint its[kGridDrawn];
+    const uint drawn = min(run.y, min(most, kGridDrawn));
     [loop] for (uint k = 0u; k < drawn; ++k) {
         const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
         const uint nth = stretch > 1u ? min(uint(rt_random(seed) * float(stretch)), stretch - 1u) : 0u;
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u);
+        const float stands = float(max(entry >> 16u, 1u) * stretch);
         float4 place;
         uint slot;
-        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u) * stretch);
-        light *= rt_lamp_water(place.xyz - at);
-        const float target = rt_lum(light);
-        if (!(target > 0.0f)) {
-            continue;
-        }
-        sum += target;
-        if (rt_random(seed) * sum < target) {
-            kept = light;
-            kept_target = target;
-            kept_place = place;
-            kept_slot = slot;
+        about[k] = 0.0f;
+        stood[k] = stands;
+        its[k] = g_glow.x + (entry & 0xFFFFu) * 48u;
+        [branch] if ((entry & 0xFFFFu) < g_grid.w) {
+            float3 colour;
+            const RtLine line_ = rt_grid_line(its[k], self, place, colour, slot);
+            if (!line_.own && line_.count != 0u) {
+                const RtSeen whole = rt_segment_seen(rt_strand_top(line_.first, line_.count), at);
+                about[k] = max(stands * rt_lum(colour) * rt_strand_about(whole, n, line_.r2, line_.reach2), 0.0f);
+                lines += about[k];
+            }
+        } else {
+            const float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * stands;
+            rt_grid_keep(kept, light * rt_lamp_water(place.xyz - at), place, slot, seed);
         }
     }
-    if (!(kept_target > 0.0f)) {
+    [branch] if (lines > 0.0f) {
+        const uint paths = max(most / 2u, 1u);
+        const float u = rt_random(seed);
+        [loop] for (uint p = 0u; p < paths; ++p) {
+            float inside;
+            const uint of = rt_grid_path_of(about, drawn, (float(p) + u) / float(paths) * lines, inside);
+            float4 place;
+            float3 colour;
+            uint slot;
+            const RtLine line_ = rt_grid_line(its[of], self, place, colour, slot);
+            const RtStrandLight strand = rt_strand_path(line_.first, line_.count, at, n, line_.r2, line_.reach2, inside / about[of]);
+            const float3 light = colour * (strand.share * stood[of] * lines / (about[of] * float(paths)));
+            rt_grid_keep(kept, light * rt_lamp_water(strand.to), float4(at + strand.to, rt_strand_thick(strand.to, n, place.w)), slot, seed);
+        }
+    }
+    if (!(kept.target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float3 estimate = kept * (sum / kept_target);
+    float3 estimate = kept.light * (kept.sum / kept.target);
     if (shadowed) {
         const float3 from = rt_off(at, n);
         float reach;
-        const float3 toward = rt_toward_light(kept_place, from, rt_random2(seed), reach);
+        const float3 toward = rt_toward_light(kept.place, from, rt_random2(seed), reach);
         if (reach > 1.0f) {
-            estimate *= rt_through(from, toward, reach, kept_slot);
+            estimate *= rt_through(from, toward, reach, kept.slot);
         }
     }
     return estimate;

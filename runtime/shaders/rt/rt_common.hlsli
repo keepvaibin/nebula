@@ -1366,6 +1366,24 @@ RtSegment rt_segment(uint n) {  // after the emitters, 32 bytes each (rt_walk.cp
 // `self`: the slot whose lamps light nothing here (none: 0xFFFFFFFF). Its bit 31 set: the slot in its low bits is lit
 // by its lamps but those inside its body (shape bit 3 on a sphere, kRtShapeOwnBody: a being's own glow).
 static const uint kSelfOnlyOwnBody = 0x80000000u, kShapeOwnBody = 8u;
+// A strand of the list (rt_emitters.h kRtEmitterStrand: a glowing line): its segments, its thickness and its reach squared (its colour.w is its
+// bound, which goes past its reach), and whether it is `self`'s own, which lights nothing there.
+struct RtLine {
+    uint first, count;
+    float r2, reach2;
+    bool own;
+};
+RtLine emitter_line(uint emitter, uint kind_word, float thick, float bound, uint slot, uint self) {
+    const uint shape = g_drops.Load(emitter + 40u);
+    const float reach = max(bound - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+    RtLine line_;
+    line_.first = shape & 0xFFFFu;
+    line_.count = rt_strand_count(kind_word);
+    line_.r2 = thick * thick;
+    line_.reach2 = reach * reach;
+    line_.own = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
+    return line_;
+}
 float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
     place = asfloat(RT_WIDE(g_drops, emitter));
     const float4 colour = asfloat(RT_WIDE(g_drops, emitter + 16u));
@@ -1381,15 +1399,12 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     }
     slot = g_drops.Load(emitter + 32u);
     const uint kind_word = g_drops.Load(emitter + 36u);
-    // A strand (rt_emitters.h kRtEmitterStrand: a glowing line): its whole line's light (rt_strand.hlsli), its colour.w reaching its bound
-    // past its reach. `place`: the sphere at its brightest point for this face.
+    // A strand: its whole line's light (rt_strand.hlsli). `place`: the sphere at its brightest point for this face.
     [branch] if ((kind_word & 0xFFFFu) == kRtEmitterStrand) {
-        const uint shape = g_drops.Load(emitter + 40u);
-        const float reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
-        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, rt_strand_count(kind_word), at, facing, place.w * place.w, reach * reach, kRtStrandRayFine);
+        const RtLine line_ = emitter_line(emitter, kind_word, place.w, colour.w, slot, self);
+        const RtStrandLight strand = rt_strand_light(line_.first, line_.count, at, facing, line_.r2, line_.reach2, kRtStrandRayFine);
         place = float4(at + strand.to, rt_strand_thick(strand.to, facing, place.w));
-        const bool on_it = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
-        return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * strand.share;
+        return line_.own ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * strand.share;
     }
     const bool beam = (kind_word & 0xFFFFu) == kRtEmitterBeam;
     const float beam_spread = beam ? float(kind_word >> 16u) * (1.0f / 4096.0f) : 0.0f;
