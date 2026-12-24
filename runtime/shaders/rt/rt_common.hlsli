@@ -369,7 +369,7 @@ uint3 vertex_rows3(uint arena, uint base, uint first_row, uint stream, uint3 cor
 // The water's table, after the items (g_sky_faces.z its first byte in the items' buffer as a uint's bits, 0: no water's):
 // the scene's instance the first ring is, how many follow it in order, where the sea's words lie (rt_sea.hlsli SeaField; a byte
 // from the table's first, 0 none), a word free; then four words a ring: its body's first row (a byte from the table's first),
-// how many, its body's words (SeaBody; 0 none), a word free. A row is eight floats, in the eye's space: a place of the surface,
+// how many, its body's words (SeaBody; 0 none), 1 for a slide's track (ring_is_slide). A row is eight floats, in the eye's space: a place of the surface,
 // how far along its rail it stands, its normal there, a word free. One row: a flat body (its normal), or a round one (no
 // normal: the row's place is its centre); more: a channel's rail, in order.
 static const uint kRingHit = 0x80000000u;
@@ -393,7 +393,12 @@ uint rt_item_ring(uint at) {
     return ring != 0u ? kRingHit | (ring - 1u) : 0u;
 }
 // Where `at` (the eye's space) stands by its ring's rail: the nearest stretch's row, its share of it and how far along the rail
-// that is. False for a body without a rail (one row).
+// that is. False for a body without a rail (one row). The last place found is kept: a pixel asks at one place for the still surface, the
+// swell and what the bank leaves of each reading of the waves, and a channel's 64 rows were gone through for each.
+static const float kRailSame = 0.1f;  // units: places no farther apart are one (rt_eye_place's rounding)
+static uint s_rail_ring = 0u, s_rail_row = 0u;
+static float3 s_rail_at = float3(0.0f, 0.0f, 0.0f);
+static float s_rail_share = 0.0f, s_rail_along = 0.0f;
 bool rt_ring_stretch(uint triangle_, float3 at, out uint row, out float share, out float along) {
     const uint table = g_at.x + asuint(g_sky_faces.z);
     const uint2 body = g_items.Load2(table + 16u + (triangle_ & ~kRingHit) * 16u);
@@ -402,23 +407,31 @@ bool rt_ring_stretch(uint triangle_, float3 at, out uint row, out float share, o
     if (body.y < 2u) {
         return false;
     }
-    uint from_row = row;
-    float4 from = asfloat(g_items.Load4(from_row));
-    float nearest = 3.0e38f;
-    [loop] for (uint k = 1u; k < body.y; ++k) {
-        const float4 to = asfloat(g_items.Load4(from_row + 32u));
-        const float3 way = to.xyz - from.xyz;
-        const float s = saturate(dot(at - from.xyz, way) / max(dot(way, way), 1e-6f));
-        const float3 off = at - from.xyz - way * s;
-        if (dot(off, off) < nearest) {
-            nearest = dot(off, off);
-            row = from_row;
-            share = s;
-            along = lerp(from.w, to.w, s);
+    const float3 apart = at - s_rail_at;
+    [branch] if (s_rail_ring != triangle_ || dot(apart, apart) > kRailSame * kRailSame) {
+        uint from_row = row;
+        float4 from = asfloat(g_items.Load4(from_row));
+        float nearest = 3.0e38f;
+        [loop] for (uint k = 1u; k < body.y; ++k) {
+            const float4 to = asfloat(g_items.Load4(from_row + 32u));
+            const float3 way = to.xyz - from.xyz;
+            const float s = saturate(dot(at - from.xyz, way) / max(dot(way, way), 1e-6f));
+            const float3 off = at - from.xyz - way * s;
+            if (dot(off, off) < nearest) {
+                nearest = dot(off, off);
+                s_rail_row = from_row;
+                s_rail_share = s;
+                s_rail_along = lerp(from.w, to.w, s);
+            }
+            from = to;
+            from_row += 32u;
         }
-        from = to;
-        from_row += 32u;
+        s_rail_ring = triangle_;
+        s_rail_at = at;
     }
+    row = s_rail_row;
+    share = s_rail_share;
+    along = s_rail_along;
     return true;
 }
 // The normal of the still surface of the ring's body at the place `at` (the eye's space), away from the water.

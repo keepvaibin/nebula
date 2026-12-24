@@ -114,6 +114,9 @@ struct RtWaterRow {
 };
 inline constexpr std::uint32_t kRtWaterRowsMost = 64u;
 [[nodiscard]] std::vector<RtWaterRow> rt_water_rows(const water::FluidBodyDesc& body, const water::ChannelDesc& channel);
+// Whether a body's rows are a slide's track (Loopdeeloop's, Loopdeeswoop's): its rail falls and turns over, its rows' normals a sixth of a
+// turn from the first's or more. A ring that lies level (Sea Slide's) is none.
+[[nodiscard]] bool rt_water_slide(std::span<const RtWaterRow> rows) noexcept;
 
 class RtWaterScene {
 public:

@@ -308,6 +308,14 @@ void channel_state(WaterBodyState& state, const ChannelDesc& channel, const std:
 
 }  // namespace
 
+bool rt_water_slide(std::span<const RtWaterRow> rows) noexcept {
+    bool turns = false;
+    for (std::size_t k = 1; k < 8u && rows.size() >= 9u; ++k) {
+        turns |= dot(normalize(rows[0].normal), normalize(rows[rows.size() * k / 8u].normal)) < 0.5f;
+    }
+    return turns;
+}
+
 std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDesc& channel) {
     if (sphere_kind(body.kind)) {
         return {{body.origin, {0.0f, 0.0f, 0.0f}}};

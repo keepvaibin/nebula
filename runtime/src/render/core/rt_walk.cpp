@@ -1784,6 +1784,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         const std::span<const rt::RtWaterRow> rows = water_scene_.body_rows(bodies[n]);
         water_table_[ring] = static_cast<std::uint32_t>(water_table_.size() * 4u);
         water_table_[ring + 1u] = static_cast<std::uint32_t>(rows.size());
+        water_table_[ring + 3u] = rt::rt_water_slide(rows) ? 1u : 0u;
         float along = 0.0f;
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const rt::RtWaterRow& row = rows[r];

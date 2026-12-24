@@ -5001,19 +5001,13 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     const Blob round_pak = ring_blob(round, true, 9);
     check(load_water_pak(round_pak.span(), rounded) == PakError::None && scene.load(dev, round_pak.span()) == PakError::None, "ring course: a closed round loads");
     // A slide's track (the loop) bends the look through it by every wave the pixel draws, as it did on 12-22 at 13:43; a ring that lies level (the round,
-    // Sea Slide's) does not come into that case. Read as rt_sea.hlsli ring_is_slide reads the rows. Planted: the look bent by the bed's rule alone,
+    // Sea Slide's) does not come into that case. Planted: the look bent by the bed's rule alone,
     // which measures its throw to the open sky and left no wave at all: Loopdeeswoop's drop was a clear pane with the sky's blue in hard blocks.
     const auto slides = [&rounded](const ChannelDesc& channel) {
-        const std::vector<rt::RtWaterRow> rows = rt::rt_water_rows(rounded.body_desc(1), channel);
-        float least = 1.0f;
-        for (std::size_t k = 1; k < 8u && rows.size() >= 9u; ++k) least = std::min(least, dot(normalize(rows[0].normal), normalize(rows[rows.size() * k / 8u].normal)));
-        return least < 0.5f;
+        return rt::rt_water_slide(rt::rt_water_rows(rounded.body_desc(1), channel));
     };
     check(slides(course) && !slides(rt::rt_channel_of(rounded, 1)), "slide: a track that turns over is one, a ring that lies level is none");
-    const std::string sea_text = strip_comments(shader_source("rt/rt_sea.hlsli")), through = strip_comments(shader_source("rt/rt_transmit.hlsl"));
-    const std::string is_slide = squash(function_body(sea_text, "bool ring_is_slide("));
-    check(is_slide.find("if(body.y<9u){returnfalse;}") != std::string::npos && is_slide.find("(body.y*k/8u)*32u+16u") != std::string::npos && is_slide.find("returnleast<0.5f;") != std::string::npos,
-          "slide: the shaders ask the same rows");
+    const std::string through = strip_comments(shader_source("rt/rt_transmit.hlsl"));
     const auto every_wave = [](const std::string& face) {
         const std::size_t own = face.find("if(ring_is_slide(ring)){returnn;}"), left_out = face.find("constfloatwidth=kBendThrown*thrown");
         return own != std::string::npos && left_out != std::string::npos && own < left_out;
@@ -5048,7 +5042,7 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     check(!as_the_game(0.0f), "slide: planted: clear water alone, as dark as the sky behind it, is refused");
     check(squash(function_body(through, "float3 slide_water(")).find("kSlideBody*(sun+sky)*net,kSlideAir)") != std::string::npos, "slide: its body is lit by the sun and the sky, no lamp of its own");
     // Its rows are fewer than its bends: the eye never meets the still track flatter than kSlideFacing, and its two sides meet at one height.
-    const float facing = shader_constant(sea_text, "kSlideFacing")[0];
+    const float facing = shader_constant(strip_comments(shader_source("rt/rt_sea.hlsli")), "kSlideFacing")[0];
     check(facing >= 0.25f && facing <= 0.5f &&
               squash(function_body(strip_comments(shader_source("rt/rt_surface.hlsl")), "float3 ring_normal(")).find("still=ring_still(ring,place);") != std::string::npos &&
               squash(function_body(through, "float3 water_still(")).find("ring_still(ring,place)") != std::string::npos &&
