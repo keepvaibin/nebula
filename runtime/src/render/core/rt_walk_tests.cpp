@@ -982,8 +982,8 @@ bool active_runs_the_graph() {
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     const rt::fake::Log& log = rt::fake::log();
-    ok &= expect(log.buffers == 4u && walk.sharc_hash() != rt::kNoBuffer && walk.sharc_data() != rt::kNoBuffer,
-                 "the cache's two buffers are made at the start");
+    ok &= expect(log.buffers == 5u && walk.sharc_hash() != rt::kNoBuffer && walk.sharc_data() != rt::kNoBuffer,
+                 "the cache's buffers and the clear tiles' counts are made at the start");
     ok &= expect(log.images == 0u && log.passes == 0u, "and no image or pass until a frame has something to trace");
     walk.want(1u, triangle_mesh(0x10000u));
     walk.want(2u, triangle_mesh(0x20000u));
@@ -991,7 +991,7 @@ bool active_runs_the_graph() {
     ++world.frame_index;
     const RtFrameReport first = walk.frame(world.input());
     ok &= expect(first.scene && first.instances == 2u && log.scene_instances == 2u, "the first frame builds its meshes and its scene");
-    ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 5u, "the instances are written into a buffer of the tracer's");
+    ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 6u, "the instances are written into a buffer of the tracer's");
     // The instances, the noise (once), the cache's second table cleared (once), and every node.
     const std::uint32_t nodes = real_time_nodes();
     ok &= expect(first.recorded == nodes && first.refused == 0u && first.factor, "every pass of the graph is recorded and the factor written");
@@ -1019,45 +1019,20 @@ bool active_runs_the_graph() {
     ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
                      clear.clear_texture == reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::ClearShown)} + 1u) && clear.clear_texture != raw_clear,
                  "the renderer draws the clear layer's light over time, toned and fogged (rt_clear_time.hlsl), not its single frame");
+    // T is told by one node: the water's build, then glass's and the falls', each on its own tiles (none in view: no group). The camera under
+    // water: the water seen from under its surface in place of the water seen from over it.
     const unsigned transmit = static_cast<unsigned>(RtShader::Transmit), under = static_cast<unsigned>(RtShader::TransmitUnder),
                    glass = static_cast<unsigned>(RtShader::TransmitGlass), fall = static_cast<unsigned>(RtShader::TransmitFall);
-    ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 0u &&
-                     log.shader_passes[fall] == 0u,
-                 "the camera above water, no glass and no fall in the table: T by transmit alone, none of its other builds (they have no pixel)");
-    // The item table holds a glass item (word 11's class 3): transmit_glass too, for glass, crystals and bubbles; one of falling water: transmit_fall.
-    std::vector<std::uint32_t> glass_items(2u * kRtItemWords, 0u);
-    glass_items[kRtItemClassWord] = kRtItemClassWater;
-    glass_items[kRtItemWords + kRtItemClassWord] = 0x100u | kRtItemClassGlass;  // glass (other bits over the class byte)
-    ++world.frame_index;
-    RtFrameInput with_glass = world.input();
-    with_glass.clear = true;
-    with_glass.items = glass_items;
-    const RtFrameReport glass_frame = walk.frame(with_glass);
-    ok &= expect(glass_frame.refused == 0u && log.shader_passes[transmit] == 2u && log.shader_passes[under] == 0u &&
-                     log.shader_passes[glass] == 1u,
-                 "the camera above water, glass in the table: T by transmit and transmit_glass, never transmit_under");
-    ++world.frame_index;
-    RtFrameInput with_fall = world.input();
-    with_fall.clear = true;
-    std::vector<std::uint32_t> fall_items(kRtItemWords, 0u);
-    fall_items[kRtItemClassWord] = 0x100u | kRtItemClassFall;
-    with_fall.items = fall_items;
-    ok &= expect(walk.frame(with_fall).refused == 0u && log.shader_passes[transmit] == 3u && log.shader_passes[glass] == 1u && log.shader_passes[fall] == 1u,
-                 "a fall in the table: T by transmit and transmit_fall");
-    // The camera under water: transmit_under after transmit, with its binds, for the water seen from under its surface
-    // (rt_transmit.hlsl RT_TRANSMIT_PIXELS: one build of both was a minute's cold compile, RTQA-051).
+    ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 1u && log.shader_passes[fall] == 1u,
+                 "the camera above water: T by transmit, transmit_glass and transmit_fall");
     ++world.frame_index;
     RtFrameInput in_water = world.input();
     in_water.clear = true;
     in_water.under_water = true;
-    in_water.items = glass_items;
-    const std::uint32_t before_under = log.passes;
     const RtFrameReport under_frame = walk.frame(in_water);
-    // The back end's passes: the frame's nodes, the instances' pass, transmit_under's and transmit_glass's (one node,
-    // three dispatches).
-    ok &= expect(under_frame.refused == 0u && under_frame.clear_texture != nullptr && log.passes == before_under + under_frame.recorded + 3u &&
-                     log.shader_passes[transmit] == 4u && log.shader_passes[under] == 1u && log.shader_passes[glass] == 2u && log.shader_passes[fall] == 1u,
-                 "the camera under water: transmit and transmit_under, one node, the water seen from under its surface the second's");
+    ok &= expect(under_frame.refused == 0u && under_frame.clear_texture != nullptr && log.shader_passes[transmit] == 1u && log.shader_passes[under] == 1u &&
+                     log.shader_passes[glass] == 2u && log.shader_passes[fall] == 2u,
+                 "the camera under water: transmit_under in transmit's place");
 
     // What the frame lacks: it says why and records no pass of the graph.
     ++world.frame_index;
@@ -1217,7 +1192,7 @@ bool each_layer_takes_its_own_build() {
     for (const RtNode& node : kRtNodes) {
         for (const bool lens : {false, true}) {
             for (const bool clear_on : {false, true}) {
-                const RtShader taken = rt_node_shader(node, lens, clear_on);
+                const RtShader taken = rt_node_shader(node, lens, clear_on, false);
                 if (node.shader == RtShader::Surface) {
                     ok &= expect((taken == RtShader::SurfaceClear) == (node.clear || !clear_on), "a layer that may hold water takes the waves' build");
                     ++surfaces;
@@ -1393,12 +1368,13 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         if (id == pool.id) {
             ok &= expect(mask == rt::kMaskBlended, "a pool no body of the stage's covers stays as drawn");
+            ok &= expect((placed.flags >> 24u & rt::kInstanceNotOpaque) != 0u, "and the eye's ray for the rings passes it (rt_water_vis.hlsli)");
         }
         if (id != sea.id && id != channel.id) {
             continue;
         }
         if (placed.from == rt::kPlaceFromViewAt) {
-            (mask == rt::kMaskBlended ? rings_masked : rings_unmasked) += 1u;
+            (mask == rt::kMaskBlended && (placed.flags >> 24u & rt::kInstanceNotOpaque) == 0u ? rings_masked : rings_unmasked) += 1u;
         } else {
             (mask == 0u ? flat_unmasked : flat_masked) += 1u;
         }

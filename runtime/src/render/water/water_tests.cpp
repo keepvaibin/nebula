@@ -2009,8 +2009,8 @@ void test_shader_guard() {
     const std::string t = squash(transmit);
     const std::string c = squash(clear);
     // The shading branches (white space taken out: found by their code, whatever its layout): the water's opens on its
-    // deep-water test, the fall's follows it, the walls' close it.
-    const std::string water_branch = between(t, "if(way_kind==kWayWater){if(deep_test){", "}elseif(foam){");
+    // medium, the fall's follows it, the walls' close it.
+    const std::string water_branch = between(t, "if(way_kind==kWayWater){constWaterMediummedium", "}elseif(foam){");
     const std::string foam_branch = between(t, "}elseif(foam){constWaterMediummedium", "}elseif(way_kind==kWayWalls){");
     // (Ice's branch follows the fall's: its rime and its cracks are its own colour. Ice is no water: rime and froth never meet.)
     const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(ice){");

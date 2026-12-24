@@ -133,6 +133,7 @@ bool shaders_load(gpu::Device* device) {
 struct PassSet {
     ComPtr<ID3D12Device5> device;
     ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12CommandSignature> counted;  // a dispatch whose groups lie in a buffer (PassBinds::groups)
     // Opacity micromaps: the device has DXR 1.2 and Shader Model 6.9, and the passes are the 6.9 table's (their ray
     // queries' own opt-in, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS).
     bool micromaps = false;
@@ -815,7 +816,13 @@ bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root
 }  // namespace
 
 bool Backend::State::make_passes() {
-    if (!make_pass_root(device.Get(), set->root)) {
+    D3D12_INDIRECT_ARGUMENT_DESC groups{};
+    groups.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    D3D12_COMMAND_SIGNATURE_DESC counted{};
+    counted.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
+    counted.NumArgumentDescs = 1u;
+    counted.pArgumentDescs = &groups;
+    if (!make_pass_root(device.Get(), set->root) || FAILED(device->CreateCommandSignature(&counted, nullptr, IID_PPV_ARGS(&set->counted)))) {
         return false;
     }
     const std::uint64_t bytes = std::uint64_t{kCounterWords} * 4u;  // the occluder bins after the counters
@@ -1673,7 +1680,11 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     }
     // The pass by name, for PIX and RenderDoc. A lost card's records (dump_device_removal) count it, without its text.
     list->SetMarker(1u, kRtShaderNames[index], static_cast<UINT>(std::strlen(kRtShaderNames[index]) + 1u));
-    list->Dispatch(groups_x, groups_y, 1);
+    if (ID3D12Resource* const counted = own_at(binds.groups)) {
+        list->ExecuteIndirect(s.set->counted.Get(), 1u, counted, binds.groups_at, nullptr, 0u);
+    } else {
+        list->Dispatch(groups_x, groups_y, 1);
+    }
     return true;
 }
 
@@ -1947,9 +1958,9 @@ void Backend::buffer_for(std::uint32_t buffer, bool builds) {
         return;
     }
     State::OwnBuffer& own = state_->buffers[buffer];
-    state_->transition(own.buffer.Get(),
-                       builds ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                       builds ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    constexpr D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    state_->transition(own.buffer.Get(), builds ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : kRead,
+                       builds ? kRead : D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     own.for_builds = builds;
     own.written = false;  // the transition orders what was written before it
 }

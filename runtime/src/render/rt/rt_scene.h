@@ -161,6 +161,12 @@ public:
             placed_.back().marks |= kPlacedMirrorView;
         }
     }
+    // The instance placed last is a candidate to every ray: the eye's ray for the water's rings culls it (rt_water_vis.hlsli).
+    void mark_not_opaque() noexcept {
+        if (!placed_.empty()) {
+            placed_.back().flags |= kInstanceNotOpaque << 24u;
+        }
+    }
     [[nodiscard]] std::span<const PlacedInstance> placed() const noexcept { return placed_; }
 
     // The structure over instances() as they lie at `address` (the caller copied them there, 16-byte aligned), recorded

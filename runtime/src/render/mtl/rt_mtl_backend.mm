@@ -1593,8 +1593,12 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     }
     // The scene is never empty here (above).
     s.fill_empty(encoder, pipeline, buffers_bound, textures_bound, mtl_index::kBufferScene);
-    [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1u)
-            threadsPerThreadgroup:MTLSizeMake(pipeline.threads[0], pipeline.threads[1], pipeline.threads[2])];
+    const MTLSize threads = MTLSizeMake(pipeline.threads[0], pipeline.threads[1], pipeline.threads[2]);
+    if (binds.groups < s.buffers.size()) {
+        [encoder dispatchThreadgroupsWithIndirectBuffer:s.buffers[binds.groups] indirectBufferOffset:binds.groups_at threadsPerThreadgroup:threads];
+    } else {
+        [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1u) threadsPerThreadgroup:threads];
+    }
     return true;
 #else
     (void)binds;
