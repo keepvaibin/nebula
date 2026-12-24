@@ -20,7 +20,9 @@
 // under 1, as NVIDIA's own sample does for its sky (nvpro-samples/vk_denoise_dlssrr, "Sky"): made here, where all that is drawn over
 // it is in. The guides pass marks those pixels (rt_rr_guides.hlsl, an alpha of 0).
 // What is drawn over the traced picture (sparks, glows) is no light its surface sends back: over a black wall, an albedo of 0, the
-// denoiser took a whole shower of sparks for noise. So the picture less the traced one is in the albedo too, brought under 1 by it.
+// denoiser took a whole shower of sparks for noise. So the picture less the traced one is in the albedo too, brought under 1 by it: less
+// it in the target's own encoding, where the raster adds. The difference of the two lights holds the traced one's noise, and the
+// denoiser kept that as the surface's own detail: grit round every lamp in a turn.
 // Dispatched around the upscaler (core/rt_walk.h RtWalk::light_to_denoiser, light_to_scene).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
@@ -58,9 +60,10 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (g_albedo[id.xy].a == 0.0f) {
                 g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);
             } else {
-                // The target's own steps are no light laid over: 1 part in 50 and a 4096th are let go.
-                const float3 before = wide ? rt_wide_to_light(traced) : pbr_scene_2020(traced, 1.0f);
-                const float3 laid = max(given.rgb - (rec709 ? rt_light_to_709(before) : before) * 1.02f - 1.0f / 4096.0f, 0.0f);
+                // The target's own steps are no light laid over: a 4096th is let go.
+                const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);
+                const float3 glow = wide ? rt_wide_to_light(over) : pbr_scene_2020(min(over, 1.0f), 1.0f);
+                const float3 laid = max((rec709 ? rt_light_to_709(glow) : glow) - 1.0f / 4096.0f, 0.0f);
                 g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));
             }
         }
