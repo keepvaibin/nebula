@@ -1793,50 +1793,73 @@ bool a_turned_faces_sun_is_no_sample() {
 // was taken, the rays' mean passed for surer than it is and a still shadow's edge forgot.
 bool the_suns_rays_are_counted_as_taken() {
     const std::string sun = shader("rt_sun.hlsl"), time = shader("rt_sun_time.hlsl");
-    bool ok = expect(holds(sun, "rt_part_ultra(kPartSun) && second_ray_wanted(pixel, guide, int2(width, height))") &&
-                         holds(sun, "return rt_toss_twice(was.a > 0.0f ? dot(was.rgb, (1.0f / 3.0f).xxx) : -1.0f);") &&
+    bool ok = expect(holds(sun, "second = !layer_two && rt_part_ultra(kPartSun) && rt_toss_twice(was);") &&
+                         holds(sun, "return was.a > 0.0f ? sun_mean(was.rgb) : -1.0f;") &&
                          holds(time, "rt_part_ultra(kPartSun) && rt_toss_twice(was_there) ? 2.0f : 1.0f"),
                      "the second ray is asked and counted by the same rule");
     ok &= expect(holds(sun, "int2(floor(float2(px) + motion.xy + 0.5f))") && holds(time, "int2(floor(float2(at) + motion.xy + 0.5f))"), "and at the same place of the history");
     return ok && expect(holds(sun, "if (g_pass.w == 0u || (g_more.z & 2048u) != 0u || !rt_history()) {"), "without a history of its own it takes both");
 }
 
-// The sun's rays in a group's list (rt_sun.hlsl main): each pixel's one or two, every one traced once, the two of a pixel
-// side by side so its first finds its second; the waves but the last whole. The planted fault: the threads take the list once and not
-// again, and a group where every pixel takes two loses half of them.
+// The sun's rays in a group's list (rt_sun.hlsl main): taken in two turns, every ray traced once. The planted fault: the second turn
+// begins at the list's first ray again.
 bool a_groups_rays_are_each_traced_once() {
     const std::string sun = shader("rt_sun.hlsl");
-    bool ok = expect(holds(sun, "for (uint e = flat; e < rays; e += kGroupThreads) {") && holds(sun, "for (uint w = flat; w < rays; w += kGroupThreads) {") &&
-                     holds(sun, "s_rays[at + 1u] = place | kRaySecond;") && holds(sun, "sun_unpacked(s_seen[w + 1u])") && constant(sun, "kGroupSide") == 16.0 &&
-                     holds(sun, "s_rays[2u * kGroupThreads];"),
-                 "rt_sun.hlsl: the group's list is traced whole, a pixel's two rays side by side");
-    const unsigned threads = static_cast<unsigned>(constant(sun, "kGroupSide") * constant(sun, "kGroupSide"));
-    ok &= expect(threads == 256u, "a group of 16 x 16");
-    const auto lost = [&](unsigned every, bool again) {
-        std::vector<unsigned> list, traced;
-        for (unsigned px = 0u; px < threads; ++px) {
-            list.push_back(px);
-            if (px % every == 0u) {
-                list.push_back(px | 1u << 10u);
-            }
-        }
-        traced.assign(list.size(), 0u);
-        for (unsigned thread = 0u; thread < threads; ++thread) {
-            for (std::size_t e = thread; e < list.size(); e += threads) {
-                ++traced[e];
-                if (!again) {
-                    break;
+    bool ok = expect(holds(sun, "for (uint e = begun + flat; e < rays; e += kGroupThreads) {") && holds(sun, "begun = rays;") &&
+                         holds(sun, "s_rays[at + 1u] = flat | kRaySecond;") && holds(sun, "s_seen[flat | kRaySecond]") && constant(sun, "kGroupSide") == 16.0 &&
+                         holds(sun, "s_rays[2u * kGroupThreads];"),
+                     "rt_sun.hlsl: the group's list is traced whole, turn after turn");
+    constexpr std::size_t kThreads = 256u;
+    const auto once = [](std::size_t first, std::size_t both, bool goes_on) {
+        std::vector<unsigned> traced(both, 0u);
+        std::size_t begun = 0u;
+        for (const std::size_t rays : {first, both}) {
+            for (std::size_t thread = 0u; thread < kThreads; ++thread) {
+                for (std::size_t e = begun + thread; e < rays; e += kThreads) {
+                    ++traced[e];
                 }
             }
+            begun = goes_on ? rays : 0u;
         }
-        bool paired = true;
-        for (std::size_t e = 0u; e < list.size(); ++e) {
-            paired = paired && ((list[e] >> 10u) == 0u || (e > 0u && list[e - 1u] == (list[e] & 1023u)));
-        }
-        return paired ? std::count(traced.begin(), traced.end(), 0u) + std::count_if(traced.begin(), traced.end(), [](unsigned n) { return n > 1u; }) : -1;
+        return std::all_of(traced.begin(), traced.end(), [](unsigned n) { return n == 1u; });
     };
-    ok &= expect(lost(1u, true) == 0 && lost(7u, true) == 0 && lost(1000u, true) == 0, "every ray once, however many pixels take two");
-    return ok && expect(lost(1u, false) == 256, "taken once by each thread, half the rays would be lost");
+    ok &= expect(once(128u, 128u, true) && once(128u, 256u, true) && once(300u, 511u, true) && once(0u, 512u, true), "every ray once, however many each turn adds");
+    return ok && expect(!once(128u, 256u, false), "planted: begun again, the first turn's rays are traced twice");
+}
+
+// A pixel takes its neighbours' sun only where all of them agree and its own history holds the same (rt_sun.hlsl sun_beside, kSunHeld): over a
+// line of shadow a pixel wide and in a half shade every pixel traces its own ray, in the open sun half of them. The planted fault: without the
+// history a line's pixels take the sun beside them.
+bool the_suns_answer_is_shared_where_it_is_one() {
+    const std::string sun = shader("rt_sun.hlsl");
+    const double alike = constant(sun, "kSunAlike"), held = constant(sun, "kSunHeld");
+    bool ok = expect(holds(sun, "alike = alike && s_first[other] == item;") && holds(sun, "return alike && all(most.rgb - least.rgb <= kSunAlike);") &&
+                         holds(sun, "own = !sun_beside(flat, item + 1u, taken) || (!layer_two && abs(sun_mean(taken.rgb) - was) > kSunHeld);"),
+                     "rt_sun.hlsl: the rule");
+    std::uint32_t seed = 7u;
+    const auto taken = [&](double (*history)(int, int), bool asks_history) {
+        std::vector<double> ray(256u);
+        for (int p = 0; p < 256; ++p) {
+            seed = seed * 1664525u + 1013904223u;
+            ray[static_cast<std::size_t>(p)] = static_cast<double>(seed >> 8u) / 16777216.0 < history(p & 15, p >> 4) ? 1.0 : 0.0;
+        }
+        int count = 0;
+        for (int y = 1; y < 15; ++y) {
+            for (int x = 1 + (y & 1); x < 15; x += 2) {
+                const double beside[] = {ray[y * 16 + x - 1], ray[y * 16 + x + 1], ray[(y - 1) * 16 + x], ray[(y + 1) * 16 + x]};
+                const auto [least, most] = std::minmax_element(std::begin(beside), std::end(beside));
+                count += *most - *least <= alike && (!asks_history || std::fabs(*most - history(x, y)) <= held) ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    const auto open_sun = [](int, int) { return 1.0; };
+    const auto half_shade = [](int, int) { return 0.5; };
+    const auto line = [](int x, int y) { return x + y == 15 ? 0.0 : 1.0; };  // on the pixels that ask last, the lit ones beside it asked first
+    ok &= expect(taken(open_sun, true) == 98, "in the open sun every second pixel takes its neighbours' answer");
+    ok &= expect(taken(half_shade, true) == 0, "in a half shade every pixel traces its own");
+    const int beside_line = taken(line, true);
+    return ok && expect(taken(line, false) > beside_line, "planted: without its history a line one pixel wide is lost to the light beside it");
 }
 
 // One cell of the light cache drawn at its weight (rt_sharc.hlsli rt_sharc_find_drawn) gives over its draws the light the eight
@@ -2893,6 +2916,7 @@ int main(int argc, char** argv) {
     ok &= a_turned_faces_sun_is_no_sample();
     ok &= the_suns_rays_are_counted_as_taken();
     ok &= a_groups_rays_are_each_traced_once();
+    ok &= the_suns_answer_is_shared_where_it_is_one();
     ok &= whole_rows_are_read_wide();
     ok &= a_shadow_rays_start_is_the_hosts();
     ok &= a_turned_faces_ray_goes_by_its_body();

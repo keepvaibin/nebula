@@ -2650,6 +2650,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.value[0][0] = static_cast<float>(paths_each);
                 pc.value[0][1] = static_cast<float>(kRtPathsMost);
             } else if (node.shader == RtShader::Sun) {
+                // g_pass.y: the clear layer's pixels its passes show this frame are asked first (rt_sun.hlsl).
+                pc.pass[1] = node.clear ? checker : 0u;
                 // g_pass.w 1: the walk before's average is the filter's own, so it tells where Ultra's second ray is worth its time.
                 pc.pass[3] = !node.clear && !plan.reference && !plan.paths && !plan.guides && history && sun_before_ ? 1u : 0u;
             } else if (node.shader == RtShader::Surface && !node.clear) {
