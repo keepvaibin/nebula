@@ -1752,6 +1752,49 @@ void test_strand_shines_as_its_line() {
     expect(even[0] < 0.02 && even[1] < 0.02 && even[2] < 0.02, "a ring of 64 segments lights every circle about it evenly");
 }
 
+// A hit that only feeds an average takes a line by paths (rt_strand.hlsli rt_strand_path): evenly spread they lay all of its light, and a few of them are
+// a fair answer. Of any number of pieces, from anywhere, within the line's body too: a number that is not under nothing.
+void test_strand_paths() {
+    using namespace galaxy::pbr;
+    constexpr std::uint32_t kPaths = 4096u;
+    const float3 up = {0.0f, 0.0f, 1.0f};
+    AnyNumber any{61u};
+    double all = 0.0, off = 0.0, most = 0.0, few = 0.0;
+    int wrong = 0;
+    for (int trial = 0; trial < 300; ++trial) {
+        const float size = any(150.0f, 1500.0f);
+        lay_out(ring_strand(size, any(-60.0f, 600.0f), 64 - trial % 62, any(0.0f, 1.0f)));
+        const float3 at = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, 0.0f};
+        const double whole = rt_strand_light(0u, g_pieces, at, up, 144.0f, 1.6e7f, 0.0f).share;
+        double sum = 0.0;
+        for (std::uint32_t n = 0; n < kPaths; ++n) {
+            const float share = rt_strand_path(0u, g_pieces, at, up, 144.0f, 1.6e7f, (static_cast<float>(n) + 0.5f) / static_cast<float>(kPaths)).share;
+            wrong += std::isfinite(share) && share >= 0.0f ? 0 : 1;
+            sum += share / kPaths;
+        }
+        for (int k = 0; k < 16; ++k) {
+            double four = 0.0;
+            const float u = any(0.0f, 1.0f);
+            for (int n = 0; n < 4; ++n) {
+                four += rt_strand_path(0u, g_pieces, at, up, 144.0f, 1.6e7f, (static_cast<float>(n) + u) / 4.0f).share / 4.0;
+            }
+            few += std::fabs(four - whole) / 16.0;
+        }
+        all += whole;
+        off += std::fabs(sum - whole);
+        most = std::max(most, std::fabs(sum - whole));
+        const float3 on = g_segments[static_cast<std::size_t>(trial) % g_pieces].middle;  // on its own middle line, and at either end of the numbers
+        for (const float u : {0.0f, 1.0f}) {
+            const float share = rt_strand_path(0u, g_pieces, on, up, 144.0f, 1.6e7f, u).share;
+            wrong += std::isfinite(share) && share >= 0.0f ? 0 : 1;
+        }
+    }
+    std::printf("a ring's light by paths: off %.4f of all of it, %.4f at most; by four of them %.3f; %d no light\n", off / all, most, few / all, wrong);
+    expect(off < 0.03 * all && most < 0.02, "a strand's paths lay all its light");
+    expect(few < 0.25 * all, "four of them are a fair answer");
+    expect(wrong == 0 && rt_strand_path(0u, 0u, up, up, 144.0f, 1.6e7f, 0.5f).share == 0.0f, "a path is a light, whatever the strand");
+}
+
 // A crowded tile leaves the trees' lowest rows out (rt_lines.hlsl): as many segments as it counted for that, and still all of the light.
 void test_strand_walk_from_a_higher_row() {
     using namespace galaxy::pbr;
@@ -2842,6 +2885,7 @@ int main() {
     test_a_long_rail_in_the_floor();
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
+    test_strand_paths();
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
     test_highlight_joints_of_a_patch();
