@@ -102,7 +102,7 @@ float4 lines_shine(int2 pixel, LineOn on, bool fine, float laid, inout float u, 
             const float r = sqrt(line_.r2), least = laid / max(dot(line_.colour, kLuminance) * gloss, 1e-20f);
             // (The patch says how finely: every pixel of it takes the same segments, so its threads stay together.)
             RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, word.x & 0xFFFFu);
-            const uint row = fine ? word.x >> 25u & 7u : word.y >> (20u + quarter * 3u) & 7u, until = min(walk.piece + (1u << max(walk.level, row)), line_.count);
+            const uint row = fine ? line_sharp_row(word, quarter) : line_wide_row(word, quarter), until = min(walk.piece + (1u << max(walk.level, row)), line_.count);
             walk.level = row;
             [loop] for (; walk.piece < until; walk.piece += 1u << row) {
                 const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.s.at);

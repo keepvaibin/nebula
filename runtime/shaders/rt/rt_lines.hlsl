@@ -26,7 +26,7 @@ groupshared uint s_found;           // how many stand in s_word
 groupshared uint s_word[kLineMost];
 groupshared float s_chance[kLineMost];
 groupshared uint s_lays[4], s_close[4u * kLineWords], s_show[8u * kLineWords];  // what they lay on each quarter, in 65536ths; which are near, which show (as s_sharp has them)
-groupshared uint s_rows[kLineMost];  // the rows of the tree their highlights are summed from: 3 bits a quarter, then 3 for the sharp lobes
+groupshared uint s_rows[kLineMost];  // the rows of the tree their highlights are summed from: 3 bits a quarter, wide lobes then sharp ones
 groupshared float4 s_sum[48];
 groupshared uint s_near;  // whether a line reaches the tile at all: where none does nothing but its places is looked at
 
@@ -167,14 +167,14 @@ void line_find(uint thread, float4 ball, uint cut) {
 }
 // The row of the tree a quarter takes segment `at` from in a highlight (`lobe` 0 its wide lobes', 4 its sharp ones'): the highest joint over it that stands for
 // its pieces wherever in the quarter, or shows nowhere in it; else a row under it, as fine as the lobe asks. x the row; y whether it is to be summed, by this
-// segment (a joint's first: the same joint is found from all under it). In a sharp lobe no joint over it is taken: its one row then serves all four quarters.
+// segment (a joint's first: the same joint is found from all under it).
 uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, float least) {
     const float3 low = float3(s_low[q * 3u], s_low[q * 3u + 1u], s_low[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float3 high = float3(s_high[q * 3u], s_high[q * 3u + 1u], s_high[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float sharp = asfloat(s_sharp[q + lobe]), dull = max(asfloat(s_dull[q + lobe]), sharp);
     RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, at);
     const uint piece = walk.piece, own = walk.level;
-    [loop] for (walk.level = lobe == 0u ? walk.top : own;; --walk.level) {
+    [loop] for (walk.level = walk.top;; --walk.level) {
         walk.piece = piece >> walk.level << walk.level;
         RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
         LineShines shines = line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), sharp, dull, patch_.room, sqrt(line_.r2));
@@ -297,7 +297,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     [loop] for (uint k = flat; k < many; k += 64u) {
         const LampLine line_ = lamp_line(s_word[k] >> 16u);
         const float r = sqrt(line_.r2), power = dot(line_.colour, kLuminance);
-        uint rows = 0u, fine = 7u;
+        uint rows = 0u;
         [unroll] for (uint q = 0u; q < 4u; ++q) {
             if (patch_there(q)) {
                 const RtSeen seen = rt_segment_seen(s_word[k] & 0xFFFFu, patches[q].at);
@@ -310,11 +310,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 [unroll] for (uint lobe = 0u; lobe < 8u; lobe += 4u) {
                     if (s_dull[q + lobe] != 0u) {
                         const uint2 start = line_row(q, lobe, line_, s_word[k] & 0xFFFFu, patches[q], least);
-                        if (lobe == 0u) {
-                            rows |= start.x << (q * 3u);
-                        } else if (start.y != 0u) {
-                            fine = min(fine, start.x);
-                        }
+                        rows |= start.x << (q * 3u + lobe * 3u);
                         if (start.y != 0u) {
                             InterlockedOr(s_show[(q + lobe) * kLineWords + (k >> 5u)], 1u << (k & 31u));
                         }
@@ -322,7 +318,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 }
             }
         }
-        s_rows[k] = rows | fine << 12u;
+        s_rows[k] = rows;
     }
     GroupMemoryBarrierWithGroupSync();
     // What is far, at the six points of each quarter: a thread one point and every second segment.
@@ -354,7 +350,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     [loop] for (uint e = 0u; e < many; ++e) {
         up_to += s_chance[e];
         if ((e & 63u) == flat) {
-            g_tiles_out[line_texel(group.xy, e)] = uint2(s_word[e] | (s_rows[e] >> 12u) << 25u, (s_rows[e] & 0xFFFu) << 20u | uint(min(up_to / max(all, 1e-20f), 1.0f) * float(kLineChances)));
+            g_tiles_out[line_texel(group.xy, e)] = uint2(s_word[e] | (s_rows[e] >> 12u) << 25u, (s_rows[e] & 0xFFFu) << 20u | (s_rows[e] >> 19u & 31u) << 15u | uint(min(up_to / max(all, 1e-20f), 1.0f) * float(kLineChances)));
         }
     }
     if (flat < 4u) {

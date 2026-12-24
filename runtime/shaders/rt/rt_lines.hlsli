@@ -9,8 +9,9 @@
 //                       metal's) are apart: the wide one takes many segments and hardly turns from pixel to pixel, the sharp one few;
 //   rt_lights.hlsl      the shadow ray, to one segment drawn by what it shows.
 // A tile's 256 texels of RtRes::LineTiles:
-//   from 0        a segment each: x its place in the list, from bit 16 its line, from bit 25 the row of the line's tree a sharp highlight is summed from;
-//                 y the tile's chance to draw it, added up to it, of kLineChances; from bit 20 the row a wide highlight is summed from, 3 bits a quarter
+//   from 0        a segment each: x its place in the list, from bit 16 its line; y the tile's chance to draw it, added up to it, of kLineChances; and the
+//                 rows of the line's tree its highlights are summed from, 3 bits a quarter: a wide one's from y's bit 20 (line_wide_row), a sharp one's
+//                 from x's bit 25 and on from y's bit 15 (line_sharp_row)
 //   kLinePatches  kLinePatch a quarter: its middle and room, its normal, how far that turns and what the lines lay there; the six points; a bit for each
 //                 segment that is near, for each whose highlight can show in a wide lobe, and for each in a sharp one
 //   kLineHead     x how many segments
@@ -22,9 +23,15 @@
 #include "rt_same_surface.hlsli"
 
 static const uint kLineMost = 176u, kLineWords = 6u, kLinePatches = kLineMost, kLinePatch = 18u, kLineHead = 255u;
-static const uint kLineNone = 0xFFFFFFFFu, kLineChances = 0xFFFFFu;
+static const uint kLineNone = 0xFFFFFFFFu, kLineChances = 0x7FFFu;
 uint line_of(uint word) {
     return word >> 16u & 511u;
+}
+uint line_wide_row(uint2 word, uint quarter) {
+    return word.y >> (20u + quarter * 3u) & 7u;
+}
+uint line_sharp_row(uint2 word, uint quarter) {
+    return (word.x >> 25u | (word.y >> 15u & 31u) << 7u) >> (quarter * 3u) & 7u;
 }
 uint2 line_pack(float4 v) {
     return uint2(f32tof16(v.x) | f32tof16(v.y) << 16u, f32tof16(v.z) | f32tof16(v.w) << 16u);
