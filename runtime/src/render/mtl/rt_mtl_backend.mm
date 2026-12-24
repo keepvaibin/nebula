@@ -731,7 +731,7 @@ bool Backend::start(gpu::Device*, void*) {
     if (@available(macOS 14.0, iOS 17.0, *)) {
         // The shaders' needs, by capability: SIMD-group reductions (rt_count_sum's simd_sum: the Metal Shading Language
         // has them on macOS from Metal 2.1, on iOS on Apple7 GPUs by the feature set tables), a read-write rgba16f
-        // texture (rt_reflect_out: tier 2), and the texture table as an argument buffer of a runtime array (tier 2).
+        // texture (rt_light_boundary: tier 2), and the texture table as an argument buffer of a runtime array (tier 2).
 #if !TARGET_OS_OSX
         if (mtl::Context::get().caps().apple_family < 7u) {  // the device's answer (mtl_context.mm caps_of)
             return refuse("the device's GPU family has no SIMD-group reductions");
@@ -1551,8 +1551,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     for (std::uint32_t i = 0; i < kPassSea; ++i) {
         bind_texture((__bridge id<MTLTexture>)binds.sea[i].texture, mtl_index::kTextureSea + i);
     }
-    for (std::uint32_t i = 0; i < kPassReads; ++i) {
-        bind_texture(s.image_of(binds.reads[i]), mtl_index::kTextureRead + i);
+    for (std::uint32_t i = 0; i < kPassReadsAll; ++i) {
+        bind_texture(s.image_of(binds.reads[i]), i < kPassReads ? mtl_index::kTextureRead + i : mtl_index::kTextureMore + i - kPassReads);
     }
     for (std::uint32_t i = 0; i < kPassMeshBuffers; ++i) {
         bind_view(binds.mesh[i], mtl_index::kBufferMesh + i);
@@ -1719,7 +1719,8 @@ bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
     out.graphics_end_ms = static_cast<double>(span[1] - span[0]) * ms_tick;
     return true;
 }
-void Backend::prepare(const PassBinds*, std::size_t) {}
+void Backend::prepare(const PassBinds*, std::size_t, std::span<const ImageUse>) {}
+void Backend::change(std::span<const ImageUse>) {}
 
 // Placed images: a placement heap (macOS 10.15, iOS 13), its textures at the frame graph's offsets. Metal tracks the
 // hazards of a tracked heap's textures across encoders, so an alias needs only the encoder boundary.
@@ -1838,7 +1839,7 @@ void Backend::alias(std::uint32_t) {
 
 // The async compute queue: none here (one command buffer a frame; the frame graph's async steps run serial on it).
 bool Backend::async_compute() const noexcept { return false; }
-void* Backend::begin_async(unsigned) { return nullptr; }
+void* Backend::begin_async(unsigned, unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
 void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}
@@ -2256,7 +2257,8 @@ bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {
     out = {};
     return false;
 }
-void Backend::prepare(const PassBinds*, std::size_t) {}
+void Backend::prepare(const PassBinds*, std::size_t, std::span<const ImageUse>) {}
+void Backend::change(std::span<const ImageUse>) {}
 
 ImageFootprint Backend::image_footprint(ImageFormat, std::uint32_t, std::uint32_t, std::uint32_t) const { return {}; }
 bool Backend::heap_ready(std::uint64_t) { return true; }
@@ -2268,7 +2270,7 @@ std::uint32_t Backend::make_placed_image(std::uint32_t, std::uint64_t, ImageForm
 }
 void Backend::alias(std::uint32_t) {}
 bool Backend::async_compute() const noexcept { return false; }
-void* Backend::begin_async(unsigned) { return nullptr; }
+void* Backend::begin_async(unsigned, unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
 void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}

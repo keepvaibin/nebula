@@ -52,14 +52,8 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
     const float widest = asfloat(g_items.Load(head + 4u));
     // The box every square lies in (rt_walk.cpp sprite_head): a ray clear of it meets none of them, however they turn, and the scene's
     // structure, which a ray walks from its start to its reach, is not asked.
-    {
-        const float3 low = asfloat(g_items.Load3(head + 16u)), high = asfloat(g_items.Load3(head + 32u));
-        const float3 along = float3(abs(dir.x) > 1e-12f ? dir.x : 1e-12f, abs(dir.y) > 1e-12f ? dir.y : 1e-12f, abs(dir.z) > 1e-12f ? dir.z : 1e-12f);
-        const float3 a = (low - from) / along, b = (high - from) / along;
-        const float3 in_ = min(a, b), out_by = max(a, b);
-        if (max(max(in_.x, in_.y), max(in_.z, 0.0f)) > min(min(out_by.x, out_by.y), min(out_by.z, reach + widest))) {
-            return behind;
-        }
+    if (!rt_box_met(from, dir, 0.0f, reach + widest, asfloat(g_items.Load3(head + 16u)), asfloat(g_items.Load3(head + 32u)))) {
+        return behind;
     }
     const float3 hint = abs(dir.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     const float3 across = normalize(cross(hint, dir));

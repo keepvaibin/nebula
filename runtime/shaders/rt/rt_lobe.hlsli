@@ -22,5 +22,10 @@ float rt_lobe_rough(int2 pixel, float own) {
     }
     return rough;
 }
+// Whether the pixel's own thing changes by itself (rt_frame.hlsli kItemChangesAt).
+bool rt_lobe_changes(int2 pixel) {
+    const uint item = g_item_map.Load(int3(pixel, 0)).x;
+    return item != 0u && (g_items.Load(g_at.x + (item - 1u) * kItemBytes + kItemChangesAt) & kItemChanges) != 0u;
+}
 
 #endif  // NEBULA_RT_LOBE_HLSLI

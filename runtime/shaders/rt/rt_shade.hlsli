@@ -18,8 +18,7 @@
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
 #include "rt_grid_draw.hlsli"
-#include "rt_history.hlsli"  // rt_unperceived: rt_light_lately
-#include "rt_denoise_packed.hlsli"  // the short memory: rt_screen_cache_before
+#include "rt_denoise_packed.hlsli"  // the light the screen showed: rt_screen_cache_before
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"
@@ -181,13 +180,23 @@ bool rt_room_point(RtSurface s, float3 n) {
     }
     return true;
 }
+// Whether water can lie on a ray's way within [from_t, to_t]: the scene holds some, and the ray comes by the box all of it is in. A ray with no
+// water between its start and its end walks nothing that blends to learn so.
+bool rt_water_on_way(float3 origin, float3 dir, float from_t, float to_t) {
+    if ((g_more.z & kRtHasWater) == 0u) {
+        return false;
+    }
+    const float4 at = float4(origin, 1.0f);
+    return rt_box_met(float3(dot(g_world_from_eye[0], at), dot(g_world_from_eye[1], at), dot(g_world_from_eye[2], at)), rt_world_dir(dir), from_t, to_t,
+                      g_water_low.xyz, g_water_high.xyz);
+}
 // The water a gathered ray crosses within `reach` (kMaskWater: it meets nothing else): sheets within kWaterLayer are one layer, the
 // medium's extinction over the way under water (shade_core.hlsli shade_water), 1 - F head on once. Two layers or more:
 // the ray crosses a body, the way between the outer two; one: it starts under it going up (the player's up: out, the
 // way to it) or ends under it going down (from the bank to the bed, the way past it). 1 where it meets no water.
 float3 rt_water_way(float3 origin, float3 dir, float reach) {
-    if ((g_more.z & kRtHasWater) == 0u) {
-        return float3(1.0f, 1.0f, 1.0f);  // no water in the scene
+    if (!rt_water_on_way(origin, dir, 0.0f, reach)) {
+        return float3(1.0f, 1.0f, 1.0f);
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -241,11 +250,11 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     triangle_ = 0u;
     where_ = float2(0.0f, 0.0f);
     t = reach;
-    if ((g_more.z & kRtHasWater) == 0u) {
-        return false;  // no water in the scene, as rt_water_way
-    }
     if (!(reach > from_t)) {
         return false;  // what stands nearer than the search's start ends it: a ray past its own end is undefined
+    }
+    if (!rt_water_on_way(origin, dir, from_t, reach)) {
+        return false;
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -1725,35 +1734,21 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
-// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli): its one round lobe, as bright as a lamp's there (shade_highlight).
 float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
-    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
-    rt_in_frame(n, v, n, eye, foot);
-    const float3 up = float3(0.0f, 0.0f, 1.0f);
-    const float r = sqrt(r2);
+    const float f0d = pbr_f0_of(m.ior);
+    const float3 one = float3(1.0f, 1.0f, 1.0f), f0 = lerp(float3(f0d, f0d, f0d), m.base, m.metal);
+    RtStrandFace face;
+    rt_strand_frame(face, n, v, float2(1.0f, 0.0f));
+    face.body = rt_strand_lobe(lobes.mirror, m.rough, 0.0f, float2(0.0f, 0.0f));
+    face.body.shows = float2(pbr_luminance(f0 * lobes.boost), pbr_luminance((one - f0) * lobes.boost)) * (1.0f / max(pbr_luminance(lobes.mirror), 1e-6f));
+    face.coat = face.body;
+    face.shares = float2(1.0f, 0.0f);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
     RtStrandWalk walk = rt_strand_walk(first, count, n * (2.0f * dot(n, v)) - v, 2.0f * m.rough * m.rough, kRtStrandFine);
     [loop] while (walk.piece < count) {
         const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
-        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
-        if (!(lit.share > 0.0f)) {
-            continue;
-        }
-        [loop] for (uint cut = 0u; cut < 2u; ++cut) {
-            const RtSeen part = rt_segment_piece(seen, n, r, cut);
-            if (!(part.half_ > 0.0f)) {
-                continue;
-            }
-            rt_in_frame(n, v, part.foot, eye, foot);
-            rt_in_frame(n, v, part.way, eye, way);
-            const float p = max(length(foot), 0.03f * r), x0 = atan2(part.s - part.half_, p), across = atan2(part.s + part.half_, p) - x0;
-            const uint pieces = rt_arc_pieces(across);
-            [loop] for (uint j = 0u; j < pieces; ++j) {
-                const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
-                const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
-                const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
-                sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
-            }
-        }
+        sum += rt_strand_shine_of(seen, face, 0.0f, r2, reach2);
     }
     return sum;
 }
@@ -1867,21 +1862,12 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
-// A surface's light as the denoiser shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`lately`: rgb, a how far
-// that light strays from frame to frame, perceived; rt_denoise_temporal.hlsl): a light that has changed stands in the short one long before the
-// shown one has it, and read back by the rays of the next frame the old light went round for longer still. The two agree within what the light
-// strays by wherever nothing changes, and there the shown one stays as it is, without the short one's grain. (ReBLUR's history clamp, at the reader.)
-float3 rt_light_lately(float3 shown, float4 lately) {
-    const float room = rt_unperceived(max(lately.a, 0.0f), rt_ycocg_luma(max(lately.rgb, 0.0f)));
-    return clamp(shown, lately.rgb - room, lately.rgb + room);
-}
-
 // The light the frame before's pictures hold on a hit (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
 // frame's eye space (g_before), to that frame's pixel (g_ray_before), and held to that frame's guide by its distance, its thing and
 // the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
 // smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
 // within the limits, or not at all (the radiance cache then). `guide_before`, `lit_before`: the frame before's surface guide and
-// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0), and where that picture holds no light (a under 0).
+// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0), and where that picture holds no light (kNoLight).
 bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot, float3 n, out int3 p) {
     p = int3(0, 0, 0);
     const float4 here = float4(at, 1.0f);
@@ -1900,15 +1886,14 @@ bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot
     return seen.a != 0.0f && abs(seen.r - away) <= 0.02f * away + 2.0f && uint(seen.g) + uint(seen.b) * 1024u == slot &&
            dot(rt_unpack_normal(seen.a), facing) >= kScreenSameFacing;
 }
-// `p` that frame's pixel, for the caller that holds another picture of it to this one (rt_light_lately).
-bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<uint2> lit_before, RtHit h, out int3 p, out float4 lit) {
-    lit = float4(0.0f, 0.0f, 0.0f, -1.0f);
-    if (!rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
-        return false;
+bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<uint> lit_before, RtHit h, out float3 lit) {
+    int3 p;
+    uint kept = kNoLight;
+    [branch] if (rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
+        kept = lit_before.Load(p);
     }
-    const uint2 kept = lit_before.Load(p);
-    lit = float4(denoise_light(kept.x), short_spread(kept));
-    return kept.x != kNoLight;
+    lit = denoise_light(kept);
+    return kept != kNoLight;
 }
 
 // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
@@ -2025,11 +2010,8 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     }
     return sent;
 }
-float3 rt_hit_radiance(RtHit h, uint options, float3 o, inout uint seed) {
-    return rt_hit_radiance_with(h, options, o, false, float3(0.0f, 0.0f, 0.0f), seed);
-}
 
-// As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water, which
+// As rt_hit_radiance_with, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water, which
 // the sun reaches along its way refracted into the water (rt_transmit.hlsl bed_sun), not along its way in air. `d` the
 // local lights at the hit (rt_grid_light_as's), given: a caller that traced their shadow rays with its own.
 float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, float3 v, float3 d, inout uint seed) {
@@ -2182,7 +2164,11 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
     s.w_where = float2(0.0f, 0.0f);
     s.w_t = to_t;
     const bool shells = (g_more.z & kRtHasShells) != 0u;
-    if (!(to_t > 0.0f) || !(shells || (water_wanted && (g_more.z & kRtHasWater) != 0u))) {
+    if (!(to_t > 0.0f)) {
+        return s;
+    }
+    water_wanted = water_wanted && rt_water_on_way(origin, dir, water_from, to_t);
+    if (!shells && !water_wanted) {
         return s;
     }
     uint w_instance = 0u;
@@ -2266,6 +2252,9 @@ struct RtLook {
     uint faces;    // clear faces passed
     float far_;    // the way to the first thing met (`reach` where none)
     RtHit h;
+#if RT_LOOK_CHANGES
+    bool changes;  // a thing on its way, or the one it ended on, changes by itself (rt_frame.hlsli kItemChanges)
+#endif
 #if RT_LOOK_SHAPE
     // Where its shape alone was read (rt_hit_read_shape): the hit it ended on to be read whole (rt_look_read), as the
     // hit it shades (`hit`) or the dome it shows (`pending_dome`: l.shown from it).
@@ -2278,7 +2267,11 @@ struct RtLook {
 };
 // RT_LOOK_SHAPE 1 (a pass that defines it before this file): rt_look reads the shape of what it meets and the caller reads
 // the hit it ends on whole once, where it shades it (rt_look_read; rt_look_shaded does). 0: each leg's hit read whole.
+// RT_LOOK_CHANGES 1 (likewise): the look says whether what it shows changes by itself.
 // RT_LOOK_GIVEN 1 (likewise): what the look's first way meets was found by another pass and stands in g_look_first (rt_hit_record.hlsli).
+#ifndef RT_LOOK_CHANGES
+#define RT_LOOK_CHANGES 0
+#endif
 #ifndef RT_LOOK_GIVEN
 #define RT_LOOK_GIVEN 0
 #endif
@@ -2312,6 +2305,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     l.eye = g_look_eye;
     l.faces = 0u;
     l.far_ = -1.0f;
+#if RT_LOOK_CHANGES
+    l.changes = false;
+#endif
 #if RT_LOOK_SHAPE
     l.pending = false;
     l.pending_dome = false;
@@ -2445,6 +2441,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         rt_hit_read_shape(read_item, read_triangle, read_where, read_t, origin, dir, h);
 #else
         rt_hit_read(read_item, read_triangle, read_where, read_t, origin, dir, cone, h);
+#endif
+#if RT_LOOK_CHANGES
+        l.changes = l.changes || rt_item_changes(read_item);
 #endif
         if (reading_shell) {
 #if RT_LOOK_PAINT

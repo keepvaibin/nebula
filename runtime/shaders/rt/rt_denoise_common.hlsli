@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// What the six passes of the unified denoiser share (rt_denoise_preblur, _gradient, _confidence, _temporal, _blur, _postblur.hlsl). They filter two
+// What the passes of the unified denoiser share (rt_denoise_preblur, _temporal, _blur.hlsl; Low's two, rt_denoise_short, _blur_last.hlsl). They filter two
 // signals of light alone, the surface's colours divided out:
 //   diffuse   the lamps' light D and the sky and bounce light I in one (rt_lights.hlsl, rt_indirect.hlsl);
 //   specular  what the lobe sees, R, and the lamps' highlights over what the surface mirrors (rt_reflect.hlsl, rt_lights.hlsl).
@@ -16,6 +16,10 @@
 #include "rt_denoise_packed.hlsli"
 
 static const float kGoldenTurn = 2.39996323f;
+// A tap `by` pixels from the pixel, on the picture (rt_within).
+int2 denoise_within(int2 pixel, int2 by, int2 size) {
+    return int2(rt_within(pixel.x, by.x, size.x), rt_within(pixel.y, by.y, size.y));
+}
 
 // A tap of a disc of `count` taps, turned by `turn`: its place within the unit disc, evenly dense (Vogel).
 float2 denoise_tap(uint k, uint count, float turn) {
@@ -28,10 +32,27 @@ float denoise_turn(uint2 pixel, uint frame) {
     return 6.2831853f * frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
 
+// What a memory's three channels are rounded by at a pixel in a frame (rt_words.hlsli), each from 0 up to 1.
+float3 denoise_tosses(uint2 pixel, uint frame) {
+    const float toss = denoise_turn(pixel, frame) / 6.2831853f;
+    return frac(float3(toss, toss + 0.3333f, toss + 0.6667f));
+}
+
 // The wide discs' turn: one a frame for the whole picture. A turn of its own at every pixel sent each to other memory than the one beside it,
 // and the blur took four times as long.
 float denoise_turn_wide(uint frame) {
     return 6.2831853f * frac(0.61803399f * float(frame & 1023u));
+}
+
+// The light the next frame's rays take where they meet what a pixel shows (RtRes::LightSeen; rt_shade.hlsli rt_screen_cache_before): the light as the denoiser
+// shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`fast`) by how far that light strays from frame to frame (`ages`,
+// perceived; rt_denoise_temporal.hlsl). A light that has changed stands in the short one long before the shown one has it, and read back by the rays of the next
+// frame the old light went round for longer still. The two agree within what the light strays by wherever nothing changes, and there the shown one stays as it is,
+// without the short one's grain. (ReBLUR's history clamp, once a pixel here and not by every ray that meets it.) kNoLight where the pixel has no memory.
+uint denoise_seen_light(float3 shown, uint fast, uint ages, float3 toss) {
+    const float3 lately = denoise_light(fast);
+    const float room = rt_unperceived(age_spread(ages, 0u), rt_ycocg_luma(lately));
+    return fast == kNoLight ? kNoLight : denoise_tossed(clamp(shown, lately - room, lately + room), toss);
 }
 
 bool denoise_same_item(float4 a, float4 b) {
@@ -168,68 +189,60 @@ float4 sum_mean(Sum t) {
     return t.weight > 0.0f ? float4(t.light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
 }
 
-// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl): a pixel's own ray as it is, and
-// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole of the twelve pixels within two of it that have one, drawn anew at
+// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl): a pixel's own ray as it is, its lone bright ones held already where
+// they were cast (rt_raw_hold.hlsl). A pixel the checkerboard left out takes one ray whole of the twelve pixels within two of it that the board traced, drawn anew at
 // every pixel and frame by a filter a pixel wide (Pharr, Wronski, Salvi, Fajardo, "Filtering After Shading With Stochastic Texture Filtering", 2024): grain, which
 // that denoiser is made for. The mean of the four beside it made a cross of every bright ray, which it kept for a thing of the scene; and the ray of one side for
 // the whole picture moved half of its pixels by one the same way, which it followed: a comb in polished metal, and an image half a pixel off after a turn.
 // Only its own surface's count, by item, facing and plane: by the item alone a body's round back, its strap and the arm before it were one; and where none is
 // its own, the likest of its item.
-// False: no pixel about it has a ray. a: how far off what brings the light stands. `lobes`: a 0 there is a face whose lobe no ray was cast
-// for (R), and is no light to take; else it is a light of none. `sparks`: a ray over twice white and alone among the 5 x 5 about it on its surface is held
-// to them (rt_lone_left), which only a pixel with such a ray asks for; false on a mirror, whose small bright things are what it shows.
-bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size, bool lobes, bool sparks, out float4 light) {
-    int2 from = pixel;
-    light = raw.Load(int3(pixel, 0));
-    bool found = light.a >= 0.0f;
-    [branch] if (!found) {
-        const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-        const float room = 0.003f * guide.r + 1.0f;
-        uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);
-        float shares = 0.0f, likest = -1.0e9f;
-        [loop] for (int k = 0; k < 25; ++k) {
-            const int2 by = int2(k % 5 - 2, k / 5 - 2), at = pixel + by;
-            if (((by.x + by.y) & 1) == 0 || any(at < 0) || any(at >= size)) {
-                continue;
-            }
-            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
-            if (!denoise_same_item(guide, theirs) || there.a < 0.0f || (lobes && there.a == 0.0f)) {
-                continue;
-            }
-            const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
-            const float share = facing >= kRtSameFacing && off < 1.0f ? exp(-0.5f * float(dot(by, by))) : 0.0f;
-            shares += share;
-            seed = rt_hash(seed);
-            const bool takes = share > 0.0f ? float(seed >> 8u) * shares < share * 16777216.0f : shares == 0.0f && facing - off > likest;
-            likest = max(likest, facing - off);
-            if (takes) {
-                light = there;
-                from = at;
-                found = true;
-            }
+// The twelve are every other of the 5 x 5 (k 1, 3 .. 23): `have` a bit each, those with a ray. False: none of them has one that may be taken.
+int2 denoise_beside(int k) {
+    return int2(k % 5 - 2, k / 5 - 2);
+}
+bool denoise_raw_from(uint have, Texture2D<float4> guides, int2 pixel, float4 guide, out int2 from) {
+    const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
+    const float room = 0.003f * guide.r + 1.0f;
+    uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);
+    float shares = 0.0f, likest = -1.0e9f;
+    bool found = false;
+    from = pixel;
+    [loop] for (int k = 1; k < 25; k += 2) {
+        if ((have >> uint(k) & 1u) == 0u) {
+            continue;
         }
-    }
-    const float bright = rt_ycocg_luma(max(light.rgb, 0.0f));
-    [branch] if (found && sparks && bright > kRtLoneWhite) {
-        const float3 normal = rt_unpack_normal(guide.a);
-        float others = 0.0f, first = 0.0f, square = 0.0f, count = 0.0f;
-        [loop] for (int k = 0; k < 25; ++k) {
-            const int2 at = pixel + int2(k % 5 - 2, k / 5 - 2);
-            if (all(at == from) || any(at < 0) || any(at >= size)) {
-                continue;
-            }
-            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
-            if (denoise_same_item(guide, theirs) && dot(rt_unpack_normal(theirs.a), normal) >= kRtSameFacing && there.a >= 0.0f) {
-                const float luma = rt_ycocg_luma(max(there.rgb, 0.0f)), seen = rt_perceived(luma);
-                others += luma;
-                first += seen;
-                square += seen * seen;
-                count += 1.0f;
-            }
+        const int2 by = denoise_beside(k), at = pixel + by;
+        const float4 theirs = guides.Load(int3(at, 0));
+        if (!denoise_same_item(guide, theirs)) {
+            continue;
         }
-        light.rgb *= rt_lone_left(bright, others / max(count, 1.0f), first, square, count) / bright;
+        const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
+        const float share = facing >= kRtSameFacing && off < 1.0f ? exp(-0.5f * float(dot(by, by))) : 0.0f;
+        shares += share;
+        seed = rt_hash(seed);
+        const bool takes = share > 0.0f ? float(seed >> 8u) * shares < share * 16777216.0f : shares == 0.0f && facing - off > likest;
+        likest = max(likest, facing - off);
+        from = takes ? at : from;
+        found = found || takes;
     }
     return found;
+}
+// A held signal's word at a pixel: a light, or kNoLight or kNoLobe where it has none.
+uint denoise_raw(Texture2D<uint> held, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
+    uint word = held.Load(int3(pixel, 0));
+    [branch] if (word == kNoLight) {
+        uint have = 0u;
+        [loop] for (int k = 1; k < 25; k += 2) {
+            const int2 at = pixel + denoise_beside(k);
+            const uint theirs = all(at >= 0) && all(at < size) ? held.Load(int3(at, 0)) : kNoLight;
+            have |= theirs < kNoLobe ? 1u << uint(k) : 0u;
+        }
+        int2 from;
+        [branch] if (denoise_raw_from(have, guides, pixel, guide, from)) {
+            word = held.Load(int3(from, 0));
+        }
+    }
+    return word;
 }
 
 #endif  // NEBULA_RT_DENOISE_COMMON_HLSLI

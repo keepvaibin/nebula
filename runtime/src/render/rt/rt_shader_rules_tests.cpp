@@ -69,6 +69,13 @@ std::string shader(const char* name) {
     text << in.rdbuf();
     return text.str();
 }
+// The denoiser's passes with what its two forms share: the long form's first and second, the short form's one.
+std::string denoiser_rays() {
+    return shader("rt_denoise_preblur.hlsl") + shader("rt_denoise_rays.hlsli");
+}
+std::string denoiser_time() {
+    return shader("rt_denoise_temporal.hlsl") + shader("rt_denoise_time.hlsli");
+}
 
 // The number a `static const <type> <name> = <value>` line gives (a float's f, a uint's u and a shift `1u << n` read);
 // NaN where the line is missing.
@@ -168,12 +175,12 @@ bool metal_reflects_metal() {
     ok &= expect(constant(text, "kDullRough") == 0.65 && constant(text, "kDullLeast") == 0.02 &&
                      holds(way, "if (r.mirrors < kDullLeast && r.made.roughness > kDullRough && !(shares.coat > 0.0f)) {"),
                  "no ray for a dull wide lobe");
-    // Below High a mirror ray's hit sends no ray on and asks no lamp's shadow, and a lobe is traced to 0.45 at Medium and 0.25 at Low, a metal's a tenth further.
-    // Planted: Medium's lamps shadowed as High's; every surface held to the metals' limit.
+    // Below High a mirror ray's hit sends no ray on and asks no lamp's shadow, and a lobe is traced to 0.45 at Medium and 0.25 at Low, whatever it is of.
+    // Planted: Medium's lamps shadowed as High's; Medium's lobes traced as far as High's.
     const auto lighter = [](const std::string& text_) {
-        return constant(text_, "kTracedRoughMediumPreset") == 0.45 && constant(text_, "kTracedRoughLow") == 0.25 && constant(text_, "kTracedRoughMetal") == 0.1 &&
-               holds(body(text_, "float traced_rough(float metalness)"), "(metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f);") &&
-               holds(body(text_, "bool reflects(float4 material, uint item)"), "(material.r <= traced_rough(material.g) || mirror_coated(item));") &&
+        return constant(text_, "kTracedRoughMediumPreset") == 0.45 && constant(text_, "kTracedRoughLow") == 0.25 &&
+               holds(body(text_, "float traced_rough()"), "g_pass.y >= 2u ? kTracedRoughHigh : rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow;") &&
+               holds(body(text_, "bool reflects(float4 material, uint item)"), "(material.r <= traced_rough() || mirror_coated(item));") &&
                holds(text_, "const uint lamp_ray = g_pass.y >= 2u ? kRtShadeLightRay : 0u;");
     };
     const auto planted_in = [&](const std::string& what, const char* to) {
@@ -182,7 +189,7 @@ bool metal_reflects_metal() {
         return at == std::string::npos ? other : other.replace(at, what.size(), to);
     };
     ok &= expect(lighter(text) && !lighter(planted_in("lamp_ray = g_pass.y >= 2u ?", "lamp_ray = g_pass.y >= 1u ?")) &&
-                     !lighter(planted_in("(metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f)", "kTracedRoughMetal")),
+                     !lighter(planted_in("g_pass.y >= 2u ? kTracedRoughHigh", "g_pass.y >= 1u ? kTracedRoughHigh")),
                  "rt_reflect.hlsl: what the presets below High spare");
     // A twin: a polished saucer (0.1, metal 1) bounces, brushed steel past the limit and a painted wall do not.
     const auto bounces = [&](double r, double m) { return m >= metal && r < rough; };
@@ -207,7 +214,7 @@ bool ray_reconstruction_takes_linear_light() {
     const std::string boundary = body(shader("rt_light_boundary.hlsl"), "void main(uint3 id");
     ok &= expect(holds(boundary, "wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f)"), "the whole target to light");
     ok &= expect(holds(boundary, "c = min(c, max(traced, 1.0f));") && holds(boundary, "traced = lerp(traced, clear.rgb, saturate(clear.a));") &&
-                     holds(boundary, "float3 traced = g_added.Load(int3(id.xy, 0)).rgb;"),
+                     holds(boundary, "float3 traced = denoise_light(g_added.Load(int3(id.xy, 0)));"),
                  "what effects add ends at white, the tracer's own light past it is kept");
     ok &= expect(holds(boundary, "wide ? rt_light_to_wide(light) : pbr_encode_sdr(pbr_display_2020(light, 1.0f))"),
                  "the denoiser's answer shown once");
@@ -230,7 +237,7 @@ bool ray_reconstruction_takes_linear_light() {
                  "the albedo guides are half floats (R6)");
     ok &= expect(!holds(body(guides, "void main(uint3 id"), "rt_tone("), "no guide is tone-mapped");
     // The specular albedo is what the composite multiplies the reflection by, the paint's colour under a coat too.
-    ok &= expect(holds(shader("rt_reflect_out.hlsl"), "mirror_in_paint(made, shares, mirrors * seen + broad, i)") &&
+    ok &= expect(holds(shader("rt_specular.hlsli"), "mirror_in_paint(made, shares, mirrors * seen + broad, about)") &&
                      holds(guides, "mirrors = mirror_in_paint(made, shares, mirrors * shown, about) / shown;") &&
                      holds(guides, "specular = lit ? saturate(rr_in_paint("),
                  "the specular albedo is in the paint's colour where the composite's mirror is");
@@ -311,7 +318,7 @@ bool the_air_is_the_one_fog() {
     ok &= expect(holds(apply, "rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at)") &&
                      holds(apply, "freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;"),
                  "a glow is freed of the fog its draw laid, by the eye-space point");
-    for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_reflect_out.hlsl", "rt_tone.hlsli"}) {
+    for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_specular.hlsli", "rt_tone.hlsli"}) {
         const std::string text = shader(pass);
         ok &= expect(!text.empty() && !holds(text, "lerp(shown, fog.rgb, fog.a)"), "no pass lays the game's fog over what it traced");
     }
@@ -370,16 +377,15 @@ bool a_traced_glow_is_light() {
 // full strength.
 bool the_air_lies_before_a_glow() {
     const std::string apply = shader("rt_apply.hlsl");
-    const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
+    const std::size_t at = apply.find("if (shows_itself) {");
     bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
     const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
-    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;") &&
-                     holds(branch, "float4(freed * through, 1.0f), float4((laid + brighter) * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
-                     holds(branch, "float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f)"),
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(mirror.a)) * shine), 1.0f / 2.2f)) * air_through;") &&
+                     holds(branch, "apply_put(id.xy, freed * through, (laid + brighter) * through + mirrored * air_through + haze);") &&
+                     holds(branch, "apply_put(id.xy, freed * air_through, (laid + brighter) * air_through + haze);"),
                  "a glow's picture is dimmed by the air and takes the air's light");
     // The coat's mirror over that picture is light on light: added in the display's encoding a dim one bleached a gold star.
-    ok &= expect(holds(branch, "const float3 mirrored = rt_tone(body + max(coat.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);") &&
-                     holds(branch, "float4((laid + brighter) * through + mirrored * air_through + haze, 0.0f)"),
+    ok &= expect(holds(branch, "const float3 mirrored = rt_tone(body + max(mirror.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);"),
                  "a coat's mirror is added to the picture under it as light");
     return ok;
 }
@@ -443,20 +449,22 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
                   "a bounce takes the sun of what the screen shows from its picture, where that faces the sun");
 }
 
-// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold): each of the walks for it alone asks first. A rough mirror's ray
-// walked all the glass of a dry stage for it, one ray more a leg.
+// No ray looks for water that is not on its way (rt_water_on_way: the stage holds some, and the ray comes by the box all of it lies in): each of the
+// walks for it alone asks first. A rough mirror's ray walked all the glass of a dry stage for it, one ray more a leg.
 bool no_ray_looks_for_water_that_is_not_there() {
     const std::string shade = shader("rt_shade.hlsli");
+    const std::string on_way = body(shade, "bool rt_water_on_way(");
+    bool ok = expect(holds(on_way, "if ((g_more.z & kRtHasWater) == 0u) {") && holds(on_way, "g_water_low.xyz, g_water_high.xyz);"),
+                     "water on a ray's way: some in the stage, and its box by the ray");
     const auto asks_first = [](const std::string& walk) {
-        const std::size_t asked = walk.find("if ((g_more.z & kRtHasWater) == 0u) {"), traced = walk.find("TraceRayInline(");
+        const std::size_t asked = walk.find("rt_water_on_way(origin, dir, "), traced = walk.find("TraceRayInline(");
         return asked != std::string::npos && traced != std::string::npos && asked < traced;
     };
-    bool ok = true;
-    for (const char* name : {"bool rt_water_nearest(", "float3 rt_water_way("}) {
+    for (const char* name : {"bool rt_water_nearest(", "float3 rt_water_way(", "RtShellsMet rt_look_shells_met("}) {
         std::string walk = body(shade, name);
-        ok &= expect(asks_first(walk), (std::string(name) + ": the stage's water is asked for before a ray").c_str());
-        const std::size_t at = walk.find("(g_more.z & kRtHasWater) == 0u");
-        ok &= expect(at != std::string::npos && !asks_first(walk.replace(at == std::string::npos ? 0u : at, 30u, "false")), "the question forgotten is seen");
+        ok &= expect(asks_first(walk), (std::string(name) + ": the water on its way is asked for before a ray").c_str());
+        const std::size_t at = walk.find("rt_water_on_way(");
+        ok &= expect(at != std::string::npos && !asks_first(walk.replace(at == std::string::npos ? 0u : at, 15u, "true")), "the question forgotten is seen");
     }
     return ok;
 }
@@ -562,7 +570,7 @@ bool a_black_hole_leaves_near_solids_in_place() {
 bool no_pass_veils_lava() {
     const auto whole = [](const std::string& text) { return text.find("pbr_look(") == std::string::npos; };
     bool ok = true;
-    for (const char* name : {"rt_apply.hlsl", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_reflect_out.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
+    for (const char* name : {"rt_apply.hlsl", "rt_specular.hlsli", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
                              "rt_reference_paths.hlsli", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_transmit.hlsl", "rt_clear.hlsl"}) {
         ok &= expect(whole(shader(name)), (std::string(name) + " takes an item's look from rt_item_look or mirror_look").c_str());
     }
@@ -662,7 +670,7 @@ bool a_glow_is_one_number_seen_and_mirrored() {
     ok &= expect(holds(over, "rt_glow_shown(pbr_shared_exponent(g_items.Load((named & ~kRtRecordFlag) * 64u + 40u)), flags)"),
                  "the eye's pixel reads the same word by the same rule");
     ok &= expect(holds(apply, "brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);") &&
-                     holds(apply, "float4((laid + brighter) * air_through + haze, 0.0f)"),
+                     holds(apply, "(laid + brighter) * air_through + haze);"),
                  "a lamp's picture gets what its light is over white, by the display's curve");
     ok &= expect(holds(surface, "const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));"),
                  "whether a surface shows itself is its material's, one answer for all its pixels");
@@ -918,7 +926,7 @@ bool a_look_walks_the_blended_once() {
     const std::string text = shader("rt_shade.hlsli");
     bool ok = expect(!text.empty(), "rt_shade.hlsli is read");
     const std::string met = body(text, "RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from)");
-    ok &= expect(holds(met, "if (!(to_t > 0.0f) || !(shells || (water_wanted && (g_more.z & kRtHasWater) != 0u))) {"), "no ray in a scene with neither");
+    ok &= expect(holds(met, "if (!(to_t > 0.0f)) {") && holds(met, "if (!shells && !water_wanted) {"), "no ray where neither can be met");
     ok &= expect(holds(met, "if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {"),
                  "the nearest water face by rt_water_nearest's test, from its start");
     ok &= expect(holds(met, "if (!(at_t < s.t[slot])) {") && !holds(met, "query.Abort();"),
@@ -1057,20 +1065,20 @@ bool a_goo_is_drawn_by_its_near_side() {
 // pale floor as a grey veil. Its coat's sharp highlight is not in it, and white or black paint keeps the picture's colours. Planted: it is.
 bool a_faint_mirror_over_paint_takes_its_colour() {
     const std::string own = body(shader("rt_mirror.hlsli"), "float3 mirror_in_paint(");
-    std::string out = shader("rt_reflect_out.hlsl");
-    const auto laid = [](const std::string& text) { return holds(text, "mirror_in_paint(made, shares, mirrors * seen + broad, i) + sharp,"); };
+    std::string out = shader("rt_specular.hlsli");
+    const auto laid = [](const std::string& text) { return holds(text, "mirror_in_paint(made, shares, mirrors * seen + broad, about) + sharp,"); };
     bool ok = expect(holds(own, "saturate(4.0f * own / max(own + seen, 1e-6f)) * (1.0f - s.metalness)") && holds(own, "o.coat > 0.0f ?") &&
                          holds(own, "pbr_hue(s.albedo), faint)"),
                      "rt_mirror.hlsli: by how faint it is, under a coat, on no metal");
-    ok &= expect(laid(out), "rt_reflect_out.hlsl: the coat's sharp highlight stays the sun's");
-    const std::size_t at = out.find("mirrors * seen + broad, i) + sharp,");
-    if (at != std::string::npos) out.replace(at, 35u, "mirrors * seen + broad + sharp, i),");
+    ok &= expect(laid(out), "rt_specular.hlsli: the coat's sharp highlight stays the sun's");
+    const std::size_t at = out.find("mirrors * seen + broad, about) + sharp,");
+    if (at != std::string::npos) out.replace(at, 39u, "mirrors * seen + broad + sharp, about),");
     ok &= expect(!laid(out), "planted: the highlight in the paint's colour is seen");
     // A planet that lights a stage lays no highlight on paint: a Chain Chomp's black was grey all over. Planted: it does.
     const auto kept = [](const std::string& text) {
-        return holds(text, "const float shines = rt_body_wide(g_sun.w) ? made.metalness : 1.0f;") && holds(text, "g_sun_light.rgb * v * shines,");
+        return holds(text, "const float shines = rt_body_wide(g_sun.w) ? made.metalness : 1.0f;") && holds(text, "g_sun_light.rgb * v * shines, broad");
     };
-    ok &= expect(kept(out), "rt_reflect_out.hlsl: a wide body's highlight is metal's alone");
+    ok &= expect(kept(out), "rt_specular.hlsli: a wide body's highlight is metal's alone");
     const std::size_t taken = out.find(" * v * shines,");
     if (taken != std::string::npos) out.replace(taken, 14u, " * v,");
     return ok & expect(!kept(out), "planted: a planet's highlight on paint is seen");
@@ -1342,7 +1350,7 @@ bool every_surface_takes_the_sun_it_faces() {
                                       {"rt_volume.hlsl", "rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) :"}}) {
         ok &= expect(holds(shader(file), asked), (std::string(file) + ": a wide body's shadow ray goes to the part of it that lights the place").c_str());
     }
-    for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_clear.hlsl", "rt_reflect_out.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
+    for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_specular.hlsli", "rt_clear.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
                              "rt_shade.hlsli", "rt_surface.hlsl", "rt_transmit.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(holds(text, "rt_sun_about(") && !holds(text, "g_sun.xyz"), (std::string(file) + ": its surfaces by the sun they face").c_str());
@@ -1384,7 +1392,7 @@ bool a_passes_groups_are_its_grids() {
         }
         const std::string grid = walk.substr(grid_at + 8u, walk.find_first_of(",}", grid_at) - grid_at - 8u);
         const bool sun = walk.compare(at, 15u, "{RtShader::Sun,") == 0;  // the one pass over the clear tiles by 16 x 16 (rt_walk.cpp)
-        const int asked = grid == "Tiles" || (grid == "ClearTiles" && sun) ? 16 : grid == "Pixels" || grid == "ClearTiles" ? 8 : 0;
+        const int asked = grid == "TilePairs" ? 32 : grid == "Tiles" || (grid == "ClearTiles" && sun) ? 16 : grid == "Pixels" || grid == "ClearTiles" ? 8 : 0;
         if (asked == 0) {
             continue;
         }
@@ -1392,14 +1400,15 @@ bool a_passes_groups_are_its_grids() {
         for (const char c : walk.substr(at + 11u, end - at - 11u)) {
             file += c >= 'A' && c <= 'Z' ? std::string("_") + static_cast<char>(c - 'A' + 'a') : std::string(1u, c);
         }
-        // (The reference's is transmit's own main, and the short denoiser's last pass the blur's.)
-        file = file == "rt_transmit_reference" ? "rt_transmit" : file == "rt_denoise_blur_last" ? "rt_denoise_blur" : file;
+        // (The reference's is transmit's own main, the short denoiser's last pass the blur's, and a packed light's view the other signals'.)
+        file = file == "rt_transmit_reference" ? "rt_transmit" : file == "rt_denoise_blur_last" ? "rt_denoise_blur" : file == "rt_signals_light" ? "rt_signals" : file;
         const std::string text = shader((file + ".hlsl").c_str());
-        const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u);") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
+        // (rt_lines.hlsl: a thread has four pixels; rt_line_light.hlsl: one in each quarter of two tiles.)
+        const int side = side_of(text) * (holds(text, "group.xy * 16u") ? 2 : holds(text, "corner = group.xy * uint2(32u, 16u)") ? 4 : 1);
         ++nodes;
-        wide += asked == 16 ? 1 : 0;
+        wide += asked >= 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;
-        told += side != 24 - asked ? 1 : 0;
+        told += side != (asked == 8 ? 16 : 8) ? 1 : 0;
         if (side != asked) {
             std::printf("%s: groups of %d on a grid of %d\n", file.c_str(), side, asked);
         }
@@ -1432,15 +1441,17 @@ bool a_passes_groups_are_its_grids() {
     return expect(ok && taps_right(2) && !taps_right(1), "a filter over time reads each tap from its own pixel's element");
 }
 
-// The built-in denoiser is six passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
+// The built-in denoiser is three passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
 // and no node names them, and nothing is written for a second count of the lamps' light. Each of its texts leaves by one exit and has no
-// switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. Planted: a return, a switch.
-bool the_denoiser_is_one_of_six() {
+// switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. And none of them casts a ray or reads the scene:
+// whether a light has changed its averages say (rt_history.hlsli rt_sure). Planted: a return, a switch, a ray.
+bool the_denoiser_is_one_of_three() {
     bool ok = true;
     const std::string table = shader("shaders.tsv");
     std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
     const std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space"}) {
+    for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space", "reflect_out", "denoise_gradient",
+                             "denoise_confidence", "denoise_postblur"}) {
         ok &= expect(shader((std::string("rt_") + name + ".hlsl").c_str()).empty() && !holds(table, ("\n" + std::string(name) + "\t").c_str()), name);
     }
     ok &= expect(!walk.empty() && !holds(walk, "LampsSeen") && !holds(shader("rt_apply.hlsl"), "g_lamps_seen"), "the lamps' light is written for the next frame once, in the denoised picture");
@@ -1449,12 +1460,81 @@ bool the_denoiser_is_one_of_six() {
         bool early = main_.empty() || holds(text, "return;") || holds(text, "switch (") || holds(text, "switch(");
         return !early;
     };
-    for (const char* name : {"preblur", "gradient", "confidence", "temporal", "blur", "postblur"}) {
-        const std::string file = std::string("rt_denoise_") + name + ".hlsl", text = shader(file.c_str());
+    const auto casts = [](const std::string& text) {
+        return holds(text, "rt_shade.hlsli") || holds(text, "rt_query") || holds(text, "g_scene") || holds(text, "rt_closest(") || holds(text, "RayQuery");
+    };
+    for (const char* name : {"preblur", "temporal", "blur", "short"}) {
+        const std::string file = std::string("rt_denoise_") + name + ".hlsl", text = shader(file.c_str()) + shader("rt_denoise_rays.hlsli") + shader("rt_denoise_time.hlsli");
         ok &= expect(one_exit(text) && !one_exit(text + "\nvoid f() { return; }") && !one_exit(text + "\nvoid f() { switch (1u) {} }"), (file + ": one exit, no switch").c_str());
+        ok &= expect(!casts(text) && casts(text + "\n#include \"rt_shade.hlsli\"\n"), (file + ": casts no ray").c_str());
         ok &= expect(holds(table, ("\ndenoise_" + std::string(name) + "\t" + file + "\tmain\ttable\n").c_str()), (file + ": in the shader table").c_str());
     }
     return ok;
+}
+
+// The sky and the background are culled by groups in every pass of the denoiser (rt_surface_groups.hlsli): each reads the group's word before anything else of the picture,
+// and does all its work, the tile's reads too, behind it; the surface pass writes the word where a pixel shows a surface; and the one reader of an image that a left
+// group has not written, the reactive mask, asks the word first. Planted: the tile read first; the mask that does not ask.
+bool the_sky_costs_the_denoiser_one_read() {
+    bool ok = true;
+    const auto culls = [](const std::string& text) {
+        const std::string pass = body(text, "void main(uint3 id");
+        const std::size_t asks = pass.find("surface_group(group.xy)");
+        std::size_t reads = std::string::npos;
+        for (const char* read : {".Load(", "tile_read(", "rays_read("}) {
+            reads = std::min(reads, pass.find(read));
+        }
+        // (The barriers stand outside every branch: at the main's own depth.)
+        int depth = 0;
+        bool level = true;
+        for (std::size_t at = 0; at < pass.size(); ++at) {
+            depth += pass[at] == '{' ? 1 : pass[at] == '}' ? -1 : 0;
+            level = level && (pass.compare(at, 32u, "GroupMemoryBarrierWithGroupSync(") != 0 || depth == 1);
+        }
+        return holds(text, "#include \"rt_surface_groups.hlsli\"") && asks != std::string::npos && asks < reads && level;
+    };
+    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_short.hlsl", "rt_raw_hold.hlsl"}) {
+        const std::string text = shader(file);
+        std::string late = text;
+        const std::size_t asks = late.find("surface_group(group.xy)");
+        ok &= expect(asks != std::string::npos && culls(text) && !culls(late.replace(asks, 23u, "(g_guide.Load(int3(id.xy, 0)).a != 0.0f && surface_group(group.xy))")), (std::string(file) + ": a group without a surface is left at its first read").c_str());
+    }
+    const std::string surface = body(shader("rt_surface.hlsl"), "void main(uint3 thread"), word = shader("rt_surface_groups.hlsli"), mask = shader("rt_reactive.hlsl");
+    ok &= expect(holds(surface, "[branch] if (!second && p.guide.a != 0.0f) {") && holds(surface, "g_surface_groups[id.xy / 8u] = g_more.y;"), "rt_surface.hlsl: a group with a surface is told so");
+    ok &= expect(holds(word, "return !rt_group_left(g_more.y, g_surface_groups.Load(int3(int2(group), 0)), g_pass.y != 0u);"), "rt_surface_groups.hlsli: one word a group");
+    const auto asked = [](const std::string& text) { return holds(text, "[branch] if ((g_pass.w & 4u) != 0u && surface_group(id.xy / 8u)) {\n        own = kReactiveLight * told_went(g_told.Load("); };
+    std::string blind = mask;
+    const std::size_t asks = blind.find(" && surface_group(id.xy / 8u)");
+    return ok & expect(asks != std::string::npos && asked(mask) && !asked(blind.replace(asks, 29u, "")), "rt_reactive.hlsl: of a left group nothing is read");
+}
+
+// Low's short denoiser is two passes, the first of them the long form's first and second in one (rt_denoise_short.hlsl), by the same code and no copy of it: what is made of
+// the rays and what is kept over time stand once each. It gathers the raw rays out of its group's tile, each tap by its item, plane and facing, and a skipped pixel from the
+// traced ones about it. Planted: a second copy; a tap weighed by nothing.
+bool the_short_form_is_the_long_ones_code() {
+    const std::string brief = shader("rt_denoise_short.hlsl"), first = shader("rt_denoise_preblur.hlsl"), second = shader("rt_denoise_temporal.hlsl");
+    const std::string rays = shader("rt_denoise_rays.hlsli"), time = shader("rt_denoise_time.hlsli");
+    const auto once = [](const std::string& form, const std::string& shared, const char* include, std::initializer_list<const char*> parts) {
+        bool held = holds(form, include);
+        for (const char* part : parts) {
+            held = held && holds(shared, part) && !holds(form, part);
+        }
+        return held;
+    };
+    const std::initializer_list<const char*> made{"First rays_first(int2", "uint2 rays_light(Rays", "void rays_met(inout"};
+    const std::initializer_list<const char*> kept{"RtMemory memory_at(uint", "Before before_of(int2", "uint4 averages_round(int2", "Kept remembered(RtMemory", "void keep_pixel(int2", "void keep_nothing(int2"};
+    const char *const rays_in = "#include \"rt_denoise_rays.hlsli\"", *const time_in = "#include \"rt_denoise_time.hlsli\"";
+    bool ok = expect(once(brief, rays, rays_in, made) && once(first, rays, rays_in, made) && !once(brief + rays, rays, rays_in, made), "what is made of the rays stands once");
+    ok &= expect(once(brief, time, time_in, kept) && once(second, time, time_in, kept) && !once(brief + time, time, time_in, kept), "and what is kept over time");
+    const auto weighed = [](const std::string& text) {
+        const std::string pass = body(text, "First rays_about(");
+        return holds(pass, "s_slot[at] != s_slot[middle]) {") && holds(pass, "const float plane = denoise_plane(") && holds(pass, "facing >= kRtSameFacing ? plane : 0.0f, w = max(faces, kStandIn);") &&
+               holds(pass, "const float lobe = plane * (fill_specular ? rt_specular_facing(facing, max(rough, 0.1f)) :") && holds(pass, "const float share = alone ? kStandIn : 1.0f;") &&
+               holds(pass, "const float shown = own_d.a < 0.0f ? max(lobe, kStandIn) : lobe;") && !holds(pass, "g_guide.Load(int3(pixel + by");
+    };
+    std::string flat = brief;
+    const std::size_t plane = flat.find("const float lobe = plane * (");
+    return ok & expect(plane != std::string::npos && weighed(brief) && !weighed(flat.replace(plane, 28u, "const float lobe = 1.0f * (")), "rt_denoise_short.hlsl: the rays out of the tile, each by its surface");
 }
 
 // A history lasts as many seconds at any frame rate (rt_history.hlsli rt_lasts): each length is a count of frames at 60 pictures a second and is asked
@@ -1463,7 +1543,7 @@ bool the_denoiser_is_one_of_six() {
 // Planted: a bare count.
 bool a_history_is_as_long_at_any_rate() {
     const char* const lengths[] = {"kRtSlowFrames", "kRtFastFrames", "kRtSpreadFrames", "kRtSunFrames", "kRtMovedFrames", "kMostLightM", "kLampsSure", "kSteadyFrames", "kMostUltraM",
-                                   "kRtMovingFrames", "kRtSureFrames", "kRtProbeFrames"};
+                                   "kRtMovingFrames", "kRtChangingFrames"};
     const auto in_time = [&](const std::string& text) {
         std::string code;  // without its comments
         for (std::size_t at = 0; at < text.size();) {
@@ -1484,8 +1564,8 @@ bool a_history_is_as_long_at_any_rate() {
         return !text.empty();
     };
     bool ok = true;
-    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_gradient.hlsl", "rt_denoise_confidence.hlsl", "rt_denoise_temporal.hlsl",
-                             "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl", "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect_ray.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
+    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_rays.hlsli", "rt_denoise_time.hlsli", "rt_denoise_short.hlsl",
+                             "rt_denoise_blur.hlsl", "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect_ray.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
     }
@@ -1501,44 +1581,43 @@ bool a_history_is_as_long_at_any_rate() {
 // own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). A pixel none of whose taps faces as it does is one
 // among its item's taps (a finger a pixel wide had one ray's light, and none where the checkerboard left it out). Planted: all three as they were.
 bool no_neighbour_stands_in_for_the_pixel() {
-    const std::string indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect_trace.hlsl") + shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
+    const std::string indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect_trace.hlsl") + shader("rt_indirect.hlsl"), last = shader("rt_denoise_blur.hlsl");
     const auto none = [](const std::string& text) {
         return holds(text, "kSurfaceEmissive) == 0u;\n    if (!r.lit) {") && holds(text, "RtRayHit hit = rt_ray_none(kRayNone);") && holds(text, "[branch] if (ray.lit) {") &&
                holds(text, "if (hit.kind == kRayNone) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);");
     };
     const auto fills = [](const std::string& text) {
-        const std::string pass = body(text, "void settle_pixel(");
-        return holds(pass, "near_d[fill] = others_d / others;") && holds(pass, "near_s[fill] = others_s / others;") && holds(pass, "if (fill != 4 && !there[fill])");
+        const std::string pass = body(text, "Signal signal_of(");
+        return holds(pass, "others = count > 0.5f ? others / count : own;") && holds(pass, "const float3 light = (have >> uint(n) & 1u) != 0u ? near[n] : others;");
     };
     std::string white = indirect, copies = last;
-    const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("near_d[fill] = others_d / others;");
+    const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("!= 0u ? near[n] : others;");
     bool ok = expect(at != std::string::npos && none(indirect) && !none(white.replace(at, 25u, "write_nothing(id, kNoOccluder);")), "rt_indirect.hlsl: a glowing pixel hands no light to those beside it");
     const auto shares = [](const std::string& text) { return holds(text, "w = max(w, kStandIn);") && holds(text, "const float own = alone ? kStandIn : 1.0f;"); };
     std::string whole = shader("rt_denoise_preblur.hlsl");
     const std::size_t own = whole.find("alone ? kStandIn : 1.0f");
     ok &= expect(own != std::string::npos && shares(whole) && !shares(whole.replace(own, 23u, "1.0f")), "rt_denoise_preblur.hlsl: a pixel with no neighbour that faces its way shares its item's rays");
-    return ok & expect(from != std::string::npos && fills(last) && !fills(copies.erase(from, 33u)), "rt_denoise_postblur.hlsl: at an edge a speck is measured against its own surface");
+    return ok & expect(from != std::string::npos && fills(last) && !fills(copies.replace(from, 25u, "!= 0u ? near[n] : own;")), "rt_denoise_blur.hlsl: at an edge a speck is measured against its own surface");
 }
 
-// Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_reflect_out.hlsl
+// Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_specular.hlsli
 // multiplies the one specular signal by that once; the one diffuse signal holds the lamps' and the bounce's light, and the composite adds no lamp
 // beside it; a hit the screen shows takes that light and none of the grid's lamps after it. Planted: the lamps added again beside it.
 bool each_light_is_counted_once() {
-    const std::string lights = shader("rt_lights.hlsl"), out = shader("rt_reflect_out.hlsl"), pre = shader("rt_denoise_preblur.hlsl"), apply = shader("rt_apply.hlsl");
+    const std::string lights = shader("rt_lights.hlsl"), out = shader("rt_specular.hlsli"), pre = denoiser_rays(), apply = shader("rt_apply.hlsl");
     bool ok = expect(holds(lights, "/ max(pbr_mirrors(on.look), 1e-3f),") && holds(lights, "rt_in_its_colour(pbr_light_mirror(lit, wide, v, l), on.look.mirror)"),
                      "rt_lights.hlsl: the highlight over what the surface mirrors, each lobe in the colour it mirrors");
     std::size_t times = 0u;
     for (std::size_t at = out.find("mirrors * "); at != std::string::npos; at = out.find("mirrors * ", at + 1u)) {
         ++times;
     }
-    ok &= expect(times == 1u, "rt_reflect_out.hlsl: what the surface mirrors, once");
+    ok &= expect(times == 1u, "rt_specular.hlsli: what the surface mirrors, once");
     ok &= expect(holds(pre, "own_d.a < 0.0f || own_i.a < 0.0f"), "rt_denoise_preblur.hlsl: D and I in one");
-    // What the first pass takes the specular down by over a surface that hardly mirrors, the composite divides by: the same share of the same pixel.
-    ok &= expect(holds(pre, "(seen + shine) * denoise_dims(g_item_map.Load(here).x, g_material.Load(here), g_normals.Load(here), look)") &&
-                     holds(out, "seen /= denoise_dims(g_item_map.Load(here).x, material, normals, look);"),
-                 "the floor under the specular's share is taken off again");
     const std::string composite = body(apply, "void main(uint3");
-    ok &= expect(holds(composite, "(g_pass.w & 2u) != 0u") && holds(composite, "(g_pass.w & 1u) != 0u"), "rt_apply.hlsl: the denoiser's light, or this frame's as traced");
+    const std::string taken = body(apply, "Lit lit_at(");
+    const std::size_t kept = taken.find("[branch] if ((g_pass.w & 2u) != 0u) {"), otherwise = taken.find("} else {"), traced = taken.find("(g_pass.w & 1u) != 0u");
+    ok &= expect(kept != std::string::npos && kept < otherwise && otherwise < traced && traced != std::string::npos && !holds(composite, "g_diffuse") && !holds(composite, "g_lamps"),
+                 "rt_apply.hlsl: the denoiser's light, or this frame's as traced");
     // The same numbers through: a highlight S of a floor that mirrors a twentieth, and one that mirrors all.
     for (const double mirrors : {0.05, 0.4, 1.0}) {
         const double s = 3.0, r = 0.7, signal = r + s / std::max(mirrors, 1.0e-3);
@@ -1596,37 +1675,78 @@ bool a_checkerboard_reaches_every_pixel() {
 bool the_lines_loops_end() {
     const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
     return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
-                      holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own = min(walk.level, walk.top);") &&
-                      holds(tiles, "const uint many = min(s_found[cut != 0u ? 1u : 0u], kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
+                      holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own_row = min(walk.level, walk.top);") &&
+                      holds(tiles, "const uint many = min(s_found[cut != 0u ? kLineCuts : 0u], kLineMost);") && holds(tiles, "[loop] while (starts != 0u && slot < kLineMost) {") && holds(light, "const uint2 many = min(uint2(one.x, other.x), kLineMost);") &&
+                      holds(light, "[loop] while (quarter + 1u < kLineQuarters && k - first >= here) {") && holds(light, "min(k - first, kLineThreads - 1u)"),
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
-// The held ratios of a highlight of many lines (rt_line_light.hlsl line_cell): one texel sums up to four pixels in one word, so no part of it may run into the
-// next; the texel is their mean (their most, planted, ran up by a quarter in five frames where all four are worked out); and every texel is written always.
-bool the_lines_ratios_fit() {
-    const std::string text = shader("rt_line_light.hlsl");
-    const bool ok = expect(holds(text, "kLineRatioFrames = 16.0f, kLineRatioMost = 63.0f;") && holds(text, "return uint(held.x * 4096.0f + 0.5f) | uint(min(held.y, 31.0f)) << 20u | 1u << 27u;") &&
-                               4u * (63u * 4096u + 1u) < 1u << 20u && 4u * 31u < 1u << 7u && 4u < 1u << 5u,
-                           "rt_line_light.hlsl: four pixels' ratios, frames and number each stay in their bits");
-    const auto held = [](bool mean) {  // four pixels draw a ratio about 1 each frame and hold it with their texel's
-        double texel = 0.0, all = 0.0;
-        std::uint32_t seed = 7u;
-        for (int frame = 0; frame < 2000; ++frame) {
-            const double frames = std::min(frame, 15);
-            double sum = 0.0, most = 0.0;
-            for (int pixel = 0; pixel < 4; ++pixel) {
-                seed = seed * 1664525u + 1013904223u;
-                const double own = texel + (2.0 * (seed >> 8u) / 16777216.0 - texel) / (frames + 1.0);
-                sum += own;
-                most = std::max(most, own);
+// The tiles' pass (rt_lines.hlsl) reads each picture at one place in it, for all it needs of a pixel; goes to the shared memory once a wave, never once a thread;
+// and adds the chances up by the waves' own sums. Planted: a second reading; an atomic of every thread's.
+bool the_lines_tiles_are_read_once() {
+    const auto once = [](const std::string& text) {
+        for (const char* image : {"g_guide.Load(", "g_normals.Load(", "g_material.Load(", "g_base.Load(", "g_item_map.Load("}) {
+            const std::size_t at = text.find(image);
+            if (at == std::string::npos || text.find(image, at + 1u) != std::string::npos) {
+                return false;
             }
-            texel = mean ? sum / 4.0 : most;
-            all += texel;
         }
-        return all / 2000.0;
+        std::size_t atomics = 0u;
+        for (std::size_t at = text.find("Interlocked"); at != std::string::npos; at = text.find("Interlocked", at + 1u)) {
+            const std::size_t first = text.rfind("WaveIsFirstLane()", at), closed = text.rfind("\n}", at);
+            if (first == std::string::npos || at - first > 200u || (closed != std::string::npos && closed > first)) {
+                return false;
+            }
+            ++atomics;
+        }
+        return atomics == 6u && holds(text, "up_to = WavePrefixSum(mine);") && holds(text, "up_to += WaveActiveSum(before);");
     };
-    const bool straight = expect(std::fabs(held(true) - 1.0) < 0.03 && held(false) > 1.2, "a texel's ratio is the mean of its pixels', which drifts nowhere");
-    return ok && straight && expect(holds(text, "sum & 0xFFFFFu) / 4096.0f") && holds(text, "g_ratios[texel] = float4(line_celled(held.x), line_celled(held.y));"), "rt_line_light.hlsl: a texel is read back as it was summed");
+    const std::string tiles = shader("rt_lines.hlsl");
+    std::string again = tiles, all = tiles;
+    const std::string place = "    const uint quarter = own >> 4u";
+    const std::size_t at = std::min(tiles.find(place), tiles.size());
+    again.insert(at, "    const float4 first = g_guide.Load(int3(group.xy * 16u, 0));\n");
+    all.insert(at, "    InterlockedAdd(s_lines, countbits(reach));\n");
+    return expect(once(tiles) && !once(again) && !once(all), "rt_lines.hlsl: each picture read at one place, an atomic a wave");
+}
+
+// A pixel's lines are one thread's from its surface to what is written (rt_line_light.hlsl): the group waits for its words and for the list of its pixels and never
+// again, a pixel's surface is made at one place and lies in no shared memory, and a wave asks for its places in the list at once. Planted: a third wait.
+bool a_pixels_lines_are_one_threads() {
+    const auto count = [](const std::string& text, const char* what) {
+        int many = 0;
+        for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1u)) {
+            ++many;
+        }
+        return many;
+    };
+    const auto alone = [&](const std::string& text) {
+        return count(text, "GroupMemoryBarrierWithGroupSync();") == 2 && count(text, "mirror_surface(") == 1 && count(text, "g_normals.Load(") == 1 && count(text, "g_base.Load(") == 1 &&
+               count(text, "groupshared") == 2 && holds(text, "groupshared uint2 s_word[2u * kLineMost], s_patch[kLineQuarters * kLinePatch];") &&
+               holds(text, "groupshared uint s_asked[kLineQuarters * kLineThreads], s_many[2];") && count(text, "Interlocked") == 2 && holds(text, "if (WaveIsFirstLane() && (sum.x | sum.y) != 0u) {");
+    };
+    const std::string light = shader("rt_line_light.hlsl"), last = "    [loop] for (uint k = flat; k < all_; k += kLineThreads) {\n";
+    std::string waits = light;
+    waits.insert(std::min(waits.find(last), waits.size()), "    GroupMemoryBarrierWithGroupSync();\n");
+    return expect(alone(light) && !alone(waits), "rt_line_light.hlsl: a thread has the whole of a pixel, and none waits for another");
+}
+
+// A line's highlight is one closed form a lobe and segment (rt_strand_shine.hlsli), and every segment that a patch lists is summed in every frame
+// (rt_line_light.hlsl): no loop over pieces, no arc's angle, no picture read, nothing of a frame before. Planted: a loop; the frame's number in the grid.
+bool the_lines_shine_in_closed_form() {
+    const auto closed = [](const std::string& text) {
+        const std::string sums = body(text, "float rt_lobe_line(") + body(text, "float3 rt_strand_shine_of(");
+        return sums.size() > 2000u && sums.find("for (") == std::string::npos && sums.find("while (") == std::string::npos && text.find("atan") == std::string::npos && text.find(".Load(") == std::string::npos &&
+               sums.find("pbr_dfg") == std::string::npos;
+    };
+    const auto whole = [](const std::string& text, const std::string& fit) {
+        return holds(text, "rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2)") && text.rfind("before") == text.find("before. So a line") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
+               body(fit, "LineGrid line_grid(").find("g_more") == std::string::npos;
+    };
+    const std::string shine = shader("rt_strand_shine.hlsli"), light = shader("rt_line_light.hlsl"), fit = shader("rt_line_fit.hlsli");
+    const auto after = [](std::string text, const std::string& line, const char* more) { return text.insert(std::min(text.find(line), text.size() - line.size()) + line.size(), more); };
+    return expect(closed(shine) && !closed(after(shine, "    // g from there on.\n", "    for (uint k = 0u; k < 2u; ++k) {}\n")), "rt_strand_shine.hlsli: a segment's highlight is worked out once a lobe") &
+           expect(whole(light, fit) && !whole(light, after(fit, "    LineGrid grid;\n", "    pixel.x += int(g_more.y & 1u);\n")), "rt_line_light.hlsl: every segment, in every frame, at the same pixels");
 }
 
 // The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
@@ -1636,78 +1756,38 @@ bool the_lines_pixels_take_turns() {
     // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
     const auto low_is_plain = [&](const std::string& text) {
         return holds(text, "return rt_part(kPartLights) >= 2u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
-               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "(line_mirrors(material) ? kLineIsShiny << 8u : 0u)");
+               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "wide = line_mirrors(material) && material.r >= kHalfRough, fine = (asked & kLineAskSharp) != 0u && line_sharp(material, item);");
     };
     std::string planted = list;
     const std::size_t at = planted.find("rt_part(kPartLights) >= 2u && ");
     return expect(low_is_plain(list) && !low_is_plain(planted.erase(std::min(at, planted.size()), 30u)), "rt_lines.hlsli: Low's lines light bodies alone") &
-           expect(holds(list, "return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);") && holds(list, "const LineGrid grid = line_grid_now(pixel);") &&
-                      holds(list, "if (every || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
-                      holds(light, "const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
+           expect(holds(list, "four.grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;") && holds(list, "from[k] = line_from(four.grid, k);") &&
+                      holds(light, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(light, "if (even && line_beside(grid, pixel) >= kLineEnough) {") &&
+                      holds(light, "if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide)) {"),
                   "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
-}
-
-// The lamps at one pixel in four (rt_lines.hlsli lamps_turn): one of each 2 x 2 a frame, each once in four frames, every pixel left out with one of them beside it,
-// which the denoiser's first pass fills it from, and never where the bounce has its ray (rt_indirect_ray.hlsli gi_pixel). Planted: the same place in every
-// block; the bounce's own turns.
-bool the_lamps_take_turns_in_fours() {
-    const std::string lines = shader("rt_lines.hlsli"), bounce = shader("rt_indirect_ray.hlsli"), lights = shader("rt_lights.hlsl");
-    const auto turns = [](const std::string& text) {
-        std::array<int, 4> all{-1, -1, -1, -1};
-        const std::size_t at = text.find("static const uint kTurns[4] = {");
-        if (at != std::string::npos) {
-            for (std::size_t n = 0; n < 4u; ++n) {
-                all[n] = text[at + 31u + n * 4u] - '0';  // ("0u, " each)
-            }
-        }
-        return all;
-    };
-    const std::array<int, 4> theirs = turns(bounce);
-    const auto good = [&theirs](const std::array<int, 4>& own, bool by_block) {
-        std::array<int, 64> had{};
-        for (int frame = 0; frame < 4; ++frame) {
-            const int turn = own[static_cast<std::size_t>(frame)];
-            const auto lit = [turn, by_block](int x, int y) { return (x & 1) == (turn & 1) && (y & 1) == ((turn >> 1 ^ (by_block ? x >> 1 : 0)) & 1); };
-            for (int y = 8; y < 16; ++y) {
-                for (int x = 8; x < 16; ++x) {
-                    const bool own_ray = (x & 3) == ((theirs[static_cast<std::size_t>(frame)] + 2 * y) & 3);
-                    if (!(lit(x, y) || lit(x - 1, y) || lit(x + 1, y) || lit(x, y - 1) || lit(x, y + 1)) || (lit(x, y) && own_ray)) {
-                        return false;
-                    }
-                    had[static_cast<std::size_t>((y - 8) * 8 + x - 8)] += lit(x, y) ? 1 : 0;
-                }
-            }
-        }
-        return std::ranges::all_of(had, [](int n) { return n == 1; });
-    };
-    return expect(theirs[0] >= 0 && holds(bounce, "((kTurns[g_more.y & 3u] + 2u * thread.y + k) & 3u)") && holds(lines, "return uint2(turn & 1u, (turn >> 1u ^ block.x) & 1u);") &&
-                      good(turns(lines), true) && !good(turns(lines), false) && !good(theirs, true),
-                  "rt_lines.hlsli: one of each four a frame, one beside every pixel, by turns") &
-           expect(holds(lights, "const uint2 lit = every == 4u ? lamps_turn(thread.xy) :") && holds(lines, "all(uint2(pixel & 1) == lamps_turn(uint2(pixel) >> 1u))"),
-                  "rt_lights.hlsl: a group's lit pixels are those no rule leaves out");
 }
 
 // A reflection's history is read where its image stood (rt_denoise_temporal.hlsl): the specular by the image's own move, on a point of the
 // surface's plane there; the diffuse by the surface's. What was read where the surface stood instead counts for few frames. A moving body's
 // image goes by that body's own move (rt_reflect.hlsl ReflectHitInfo). Planted: the specular read by the surface's move.
 bool a_reflections_history_goes_with_its_image() {
-    const std::string time = shader("rt_denoise_temporal.hlsl"), pre = shader("rt_denoise_preblur.hlsl"), mirror = shader("rt_reflect.hlsl");
+    const std::string time = denoiser_time(), pre = denoiser_rays(), mirror = shader("rt_reflect.hlsl");
     const auto by_image = [](const std::string& text) {
-        return holds(text, "image.at = float2(pixel) + 0.5f + move.xy;") && holds(text, "b.specular = memory_at(1u, image, size, guide);") &&
-               holds(text, "b.diffuse = memory_at(0u, b.stood, size, guide);") && holds(text, "b.specular.frames = min(b.specular.frames, kRtFreshFrames);");
+        return holds(text, "image.at = rt_on_pixels(float2(pixel) + 0.5f + image_move);") && holds(text, "was = before_of(pixel, guide, size, g_move.Load(int3(pixel, 0)));") && holds(text, "b.specular = memory_at(1u, image, size, guide, b.plain_s);") &&
+               holds(text, "b.diffuse = memory_at(0u, b.stood, size, guide, b.plain_d);") && holds(text, "b.specular.frames = min(b.specular.frames, kRtFreshFrames);");
     };
     std::string planted = time;
-    const std::size_t at = planted.find("memory_at(1u, image, size, guide)");
-    bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 33u, "memory_at(1u, b.stood, size, guide)")), "rt_denoise_temporal.hlsl: the specular where its image stood");
+    const std::size_t at = planted.find("memory_at(1u, image, size, guide,");
+    bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 33u, "memory_at(1u, b.stood, size, guide,")), "rt_denoise_temporal.hlsl: the specular where its image stood");
     ok &= expect(holds(pre, "distance(whole, motion.xy), smooth_as, rate)") && holds(pre, "slides = mirrored ? 1.0f : shines / max(") && holds(pre, "whole += denoise_bent(g_guide, g_normals, pixel, guide, size, facing, faced, on_before, seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)"),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by how far it slides, the lamps' highlights on rough metal too");
     // Rays not of one mind about what they met ask a wider square of their own surface. Planted: a pixel goes by its few alone.
     const auto votes = [](const std::string& text) {
-        const std::size_t asks = text.find("if (met > 0.0f && met < asked && apart > 0) {"), counts = text.find("whole = met > 0.5f * asked ? bodies / met : whole;");
+        const std::size_t asks = text.find("if (g.met > 0.0f && g.met < g.asked && apart > 0) {"), counts = text.find("whole = g.met > 0.5f * g.asked ? g.bodies / g.met : whole;");
         return asks != std::string::npos && counts != std::string::npos && asks < counts && holds(text, "denoise_same_item(guide, theirs) && g_mirror.Load(there).a > 0.0f ? rt_specular_facing(");
     };
     std::string few = pre;
-    ok &= expect(votes(pre) && !votes(few.replace(few.find("met < asked && apart > 0"), 24u, "false")), "rt_denoise_preblur.hlsl: a mixed vote on what moves asks the surface about the pixel");
+    ok &= expect(votes(pre) && !votes(few.replace(few.find("g.met < g.asked && apart > 0"), 28u, "false")), "rt_denoise_preblur.hlsl: a mixed vote on what moves asks the surface about the pixel");
     // How a moving body faced then is read between its pixels from the whole normals, planted as the nearest pixel's packed one: a rocking hull's
     // mirror image came apart in rings.
     const auto whole = [](const std::string& text) { return holds(text, "rt_faced_then(g_guide_before, g_normals_before, centre + motion.xy, size, guide, motion.z, "); };
@@ -2310,14 +2390,12 @@ bool a_soap_bubble_sends_back_no_more_than_it_meets() {
 }
 
 // The sun's highlight lies in the same shadow of the surface's own relief as its body (rt_surface.hlsl's material alpha): one
-// factor on the sun's V in each of the two passes, none on the sky's mirror.
+// factor on the sun's V, which the body and the specular picture take, none on the sky's mirror.
 bool a_reliefs_shadow_is_on_its_highlight() {
-    const std::string mirror = shader("rt_reflect_out.hlsl");
+    const std::string apply = shader("rt_apply.hlsl"), mirror = shader("rt_specular.hlsli");
     return expect(holds(shader("rt_surface.hlsl"), "float((class_ & 15u) | flags) / 255.0f, 1.0f - relief_shade);") &&
-                      holds(shader("rt_apply.hlsl"), "reached * (1.0f - g_material.Load(pixel).a)") &&
-                      holds(mirror, ": rt_untraced_v(i)) * (1.0f - material.a);") && mirror.find("material.a)") == mirror.rfind("material.a)") &&
-                      holds(mirror, "mirrors * seen + broad, i) + sharp"),
-                  "rt_reflect_out.hlsl: the relief's own shadow is on the sun's highlight once, and on no mirrored sky");
+                      holds(apply, ": rt_untraced_v(falls.about)) * (1.0f - material.a));") && holds(apply, "reached * (1.0f - material.a)") && !holds(mirror, "material.a") && holds(mirror, "mirrors * seen + broad, about) + sharp"),
+                  "rt_apply.hlsl: the relief's own shadow is on the sun's light once, and on no mirrored sky");
 }
 
 // A pool's pixel with white water over a share `p` of it (rt_clear.hlsl): p of the froth and 1 - p of the liquid, whose mirror
@@ -2411,7 +2489,7 @@ bool a_shadow_goes_with_its_caster() {
 // second counts for little until it is seen again (rt_revalidated, the walk's kRtLongGap).
 bool every_history_forgets_by_one_rule() {
     bool ok = true;
-    for (const char* file : {"rt_denoise_temporal.hlsl", "rt_clear_time.hlsl", "rt_sun_time.hlsl", "rt_history.hlsli"}) {
+    for (const char* file : {"rt_denoise_time.hlsli", "rt_clear_time.hlsl", "rt_sun_time.hlsl", "rt_history.hlsli"}) {
         const std::string text = shader(file);
         ok &= expect(!text.empty() && !holds(text, "min(raw.") && !holds(text, "min(raw, ") && !holds(text, "min(least, raw") && !holds(text, "max(most, raw") && !holds(text, "max(high, own"),
                      (std::string(file) + ": no ray widens its own hold").c_str());
@@ -2433,10 +2511,10 @@ bool every_history_forgets_by_one_rule() {
                      holds(shader("rt_common.hlsli"), "away > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f") &&
                      holds(shader("rt_transmit.hlsl"), "-s.at.z > drawn_z + slack * 1.001f"),
                  "a left out clear pixel is hidden as a traced one is");
-    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_temporal.hlsl"), "about.lone * smooth_)") &&
+    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_time.hlsli"), "about.lone * smooth_)") &&
                      !holds(shader("rt_history.hlsli"), "if (has > usual) {"),
                  "each signal's one way with a spike");
-    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_frame.hlsli"}) {
+    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_rays.hlsli", "rt_denoise_short.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_specular.hlsli", "rt_frame.hlsli"}) {
         const std::string text = shader(file);
         ok &= expect(!text.empty() && !holds(text, "rt_lone_most(") && !holds(text, "rt_indirect_held("), (std::string(file) + ": no light is cut on its way").c_str());
     }
@@ -2476,6 +2554,10 @@ bool a_number_is_told_by_its_bits() {
             }
         }
     }
+    // A distance is held inside a half float's range before it is rounded to one: over it Metal has an infinity where Direct3D has the most there is. Planted: without.
+    const std::string surface = shader("rt_surface.hlsl");
+    ok &= expect(holds(surface, "return f16tof32(f32tof16(min(away, kHalfMost)));") && !holds(surface, "f16tof32(f32tof16(hit.t))") && !holds(surface, "f16tof32(f32tof16(t))"),
+                 "rt_surface.hlsl: a far surface keeps a distance");
     return ok & expect(read > 60, "the shaders are read");
 }
 
@@ -2512,7 +2594,7 @@ bool the_clear_layer_averages_light() {
 bool a_groups_memory_is_small() {
     const auto bytes_of = [](const std::string& text) {
         std::map<std::string, double> sides;
-        for (const char* name : {"kGroupSide", "kTile", "kTileMost", "kWidestKept", "kTileGroup", "kTileSide"}) {
+        for (const char* name : {"kGroupSide", "kTile", "kTileMost", "kWidestKept", "kTileGroup", "kLitSide", "kTileSide"}) {
             const std::string is = std::string(name) + " = ";
             const std::size_t at = text.find(is);
             if (at == std::string::npos) {
@@ -2521,7 +2603,7 @@ bool a_groups_memory_is_small() {
             const std::string value = text.substr(at + is.size(), text.find_first_of(";,", at) - at - is.size());
             const double group = sides.count("kGroupSide") != 0u ? sides["kGroupSide"] : 8.0;
             sides[name] = value == "kGroupSide + 4"   ? group + 4.0
-                          : value == "kTileGroup + 2" ? sides["kTileGroup"] + 2.0
+                          : value == "kTileGroup + 2" || value == "kTileGroup + 4" ? sides["kTileGroup"] + std::atof(value.c_str() + 13)
                           : value == "(kGroupSide + 8) * (kGroupSide + 8)" || value == "(kGroupSide + 4 * kWidestKept) * (kGroupSide + 4 * kWidestKept)"
                               ? (group + 8.0) * (group + 8.0)
                               : std::atof(value.c_str());
@@ -2532,7 +2614,8 @@ bool a_groups_memory_is_small() {
             const std::string type = line.substr(0u, line.find(' '));
             const double words = type.back() >= '2' && type.back() <= '4' ? type.back() - '0' : 1.0;
             const double many = holds(line, "[kTile * kTile]") ? sides["kTile"] * sides["kTile"] : holds(line, "[kTileMost]") ? sides["kTileMost"]
-                                : holds(line, "[kTileSide * kTileSide]") ? sides["kTileSide"] * sides["kTileSide"] : 1.0;
+                                : holds(line, "[kTileSide * kTileSide]") ? sides["kTileSide"] * sides["kTileSide"]
+                                : holds(line, "[kLitSide * kLitSide]") ? sides["kLitSide"] * sides["kLitSide"] : 1.0;
             bytes += 4.0 * words * many * static_cast<double>(1 + std::count(line.begin(), line.end(), ','));  // each name of one declaration
         }
         return bytes;
@@ -2541,81 +2624,24 @@ bool a_groups_memory_is_small() {
     const struct {
         const char* file;
         double most;
-    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}, {"rt_denoise_temporal.hlsl", 6000.0}, {"rt_denoise_postblur.hlsl", 6000.0}};
+    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}, {"rt_denoise_temporal.hlsl", 6000.0}, {"rt_denoise_blur.hlsl", 6000.0}, {"rt_denoise_short.hlsl", 6143.0},
+                   {"rt_raw_hold.hlsl", 7200.0}};
     for (const auto& filter : filters) {
-        const std::string text = shader(filter.file);  // with its header, the denoiser's
-        const double bytes = bytes_of(holds(text, "rt_denoise_tile.hlsli") ? shader("rt_denoise_tile.hlsli") + text : text);
+        std::string text = shader(filter.file);  // with its headers, the denoiser's
+        text = (holds(text, "#include \"rt_denoise_time.hlsli\"") ? shader("rt_denoise_time.hlsli") : std::string()) + text;
+        if (holds(text, "#include \"rt_denoise_tile.hlsli\"")) {  // (one tile's side of the two it names: the short form's is the wider)
+            const std::string side = holds(text, "#define NEBULA_RT_DENOISE_SHORT 1") ? "kTileSide = kTileGroup + 2;" : "kTileSide = kTileGroup + 4;";
+            std::string tile = shader("rt_denoise_tile.hlsli");
+            tile.replace(std::min(tile.find(side), tile.size()), side.size(), "kOther;");
+            text = tile + text;
+        }
+        const double bytes = bytes_of(text);
         std::printf("  %s: %.0f bytes a group\n", filter.file, bytes);
         ok &= expect(bytes >= 4.0 && bytes <= filter.most, filter.file);
     }
     return ok && expect(bytes_of("\nstatic const int kGroupSide = 16, k = 1;\nstatic const int kTile = kGroupSide + 4;\ngroupshared float2 a[kTile * kTile];\ngroupshared float3 "
                                  "b[kTile * kTile];\ngroupshared float4 c[kTile * kTile];\ngroupshared float d[kTile * kTile];\n") == 16000.0,
                         "the unpacked tile is told");
-}
-
-// What a tile's word gives back (rt_tile.hlsli): a light's channels within half a step of its brightest's 511, and by a toss in place of the half the light itself on
-// average, so that a memory nears its light by any step however small. No light is the denoiser's word for none (rt_denoise_packed.hlsli). The planted faults: the
-// exponent left where rounding reaches the next power of two, half the light; a memory rounded to the nearest.
-bool a_packed_tile_is_what_it_was() {
-    const std::string tile = shader("rt_tile.hlsli");
-    bool ok = expect(holds(tile, "int e = max(int(asuint(most) >> 23u) - 127, -16) + 16;") && holds(tile, "float scale = asfloat(uint(127 + 24 - e) << 23u);") &&
-                         holds(tile, "if (uint(most * scale + max(toss.r, max(toss.g, toss.b))) > 511u) {") && holds(tile, "asfloat((127u + (packed >> 27u) - 24u) << 23u)"),
-                     "rt_tile.hlsli's forms");
-    const auto worst = [](bool next_power) {
-        double most_off = 0.0;
-        std::uint32_t seed = 7u;
-        for (int n = 0; n < 200000; ++n) {
-            seed = seed * 1664525u + 1013904223u;
-            float light[3];
-            const float size = std::exp2(static_cast<float>(seed >> 8u & 1023u) / 1023.0f * 30.0f - 14.0f);
-            for (int c = 0; c < 3; ++c) {
-                seed = seed * 1664525u + 1013904223u;
-                light[c] = std::min(size * static_cast<float>(seed >> 8u & 4095u) / 4095.0f, 65408.0f);
-            }
-            light[n % 3] = std::min(n % 5 == 0 ? std::nextafter(size, 0.0f) : size, 65408.0f);
-            const float most = std::max({light[0], light[1], light[2]});
-            int e = std::max(static_cast<int>(std::bit_cast<std::uint32_t>(most) >> 23u) - 127, -16) + 16;
-            float scale = std::bit_cast<float>(static_cast<std::uint32_t>(127 + 24 - e) << 23u);
-            if (next_power && static_cast<std::uint32_t>(most * scale + 0.5f) > 511u) {
-                e += 1;
-                scale *= 0.5f;
-            }
-            const float back = std::bit_cast<float>((127u + static_cast<std::uint32_t>(e) - 24u) << 23u);
-            for (const float v : light) {
-                most_off = std::max(most_off, std::abs(static_cast<double>(static_cast<float>(static_cast<std::uint32_t>(v * scale + 0.5f) & 511u) * back) - v) / most);
-            }
-        }
-        return most_off;
-    };
-    ok &= expect(worst(true) <= 0.5 / 256.0 + 1e-6, "a light is within half a step");
-    // A memory of thirty frames whose light went from 1 to 1.02, by the packed word alone.
-    const auto nears = [](bool tossed) {
-        const auto kept = [](float v, float toss) {
-            int e = std::max(static_cast<int>(std::bit_cast<std::uint32_t>(v) >> 23u) - 127, -16) + 16;
-            float scale = std::bit_cast<float>(static_cast<std::uint32_t>(127 + 24 - e) << 23u);
-            if (static_cast<std::uint32_t>(v * scale + toss) > 511u) {
-                e += 1;
-                scale *= 0.5f;
-            }
-            return static_cast<float>(static_cast<std::uint32_t>(v * scale + toss) & 511u) * std::bit_cast<float>((127u + static_cast<std::uint32_t>(e) - 24u) << 23u);
-        };
-        std::uint32_t seed = 11u;
-        double mean = 0.0;
-        for (int pixel = 0; pixel < 256; ++pixel) {
-            float memory = 1.0f;
-            for (int n = 0; n < 240; ++n) {
-                seed = seed * 1664525u + 1013904223u;
-                memory = kept(memory + (1.02f - memory) / 30.0f, tossed ? static_cast<float>(seed >> 8u & 4095u) / 4096.0f : 0.5f);
-            }
-            mean += memory / 256.0;
-        }
-        return std::abs(mean - 1.02) / 0.02;
-    };
-    ok &= expect(nears(true) < 0.1 && nears(false) > 0.9, "a memory of thirty frames nears its light through the word");
-    const std::string packed = shader("rt_denoise_packed.hlsli");
-    const double most = constant(packed, "kPackedMost");
-    ok &= expect(holds(packed, "static const uint kNoLight = 0xFFFFFFFFu;") && most > 0.0 && most < 511.0 * 128.0, "no light is packed as none");
-    return ok & expect(worst(false) > 0.4, "the exponent left behind would lose the light");
 }
 
 // A hard shadow's edge on skin lets no light into the shade (rt_sun_time.hlsl, rt_sun_blur.hlsl): the curve of skin takes V to the power 2/3
@@ -2759,7 +2785,7 @@ bool a_traced_mirror_takes_the_skys_place() {
 bool a_bending_surface_keeps_its_history() {
     const std::string same = shader("rt_same_surface.hlsli");
     bool ok = expect(holds(same, "float best = kRtTurnMost;") && constant(same, "kRtTurnMost") == 0.8, "rt_same_surface.hlsli: the turn a moving surface may take");
-    for (const char* file : {"rt_sun_time.hlsl", "rt_denoise_temporal.hlsl", "rt_clear_time.hlsl"}) {
+    for (const char* file : {"rt_sun_time.hlsl", "rt_denoise_time.hlsli", "rt_clear_time.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(holds(text, "rt_footprint(g_guide_before,") && (holds(text, "rt_surface_moves(pixel, guide.r, motion)") || holds(text, "normal_before, moves, kRtSameFacing, then)")), file);
     }
@@ -2924,15 +2950,25 @@ bool the_hot_passes_ask_for_less() {
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a lamp's shadow by the one walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    ok &= expect(holds(lights, "for (uint word = 0u; word < min((lights + 31u) >> 5u, 16u); ++word) {") && holds(lights, "canon.count = min(float(lights), kLampsStand);"),
-                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19)");
+    // Every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19); at Medium four of them, by its preset, and there
+    // no pixel shows a sum that was only guessed at. Planted: four at every preset; the four's sum taken for all of them; four that stand for four.
+    const auto candidates = [&](const std::string& text) {
+        return holds(text, "const uint words = min((lights + 31u) >> 5u, 16u);") && holds(text, "reaching += countbits(s_reach[w]);") && holds(text, "const bool some = level == 2u && reaching > kLampTries;") &&
+               holds(text, "const uint tries = some ? kLampTries : reaching;") && holds(text, "canon.count = min(float(some ? tries : lights), kLampsStand);") &&
+               holds(text, "if (some && passed++ != lamp_tried(tried, tries, reaching, start)) {") && holds(text, "sum *= some ? float(reaching) / float(tries) : 1.0f;") &&
+               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);") && constant(shader("rt_lights_reuse.hlsli"), "kLampTries") == 4.0;
+    };
+    const auto without = [](std::string text, const std::string& from, const std::string& to) { return text.replace(std::min(text.find(from), text.size()), from.size(), to); };
+    ok &= expect(candidates(lights) && !candidates(without(lights, "level == 2u && reaching", "reaching")) && !candidates(without(lights, "some ? 0.0f : lamp_all_shown(arrives)", "lamp_all_shown(arrives)")) &&
+                     !candidates(without(lights, "some ? float(reaching) / float(tries) : 1.0f", "1.0f")),
+                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, four of them at Medium");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
     // a second, paler highlight beside the lamp's own. Both are asked by one test. Planted: one of the two asked whatever the lobe.
     const auto fine_lobes = [](const std::string& text) {
         return constant(text, "kFineRough") == 0.1 && constant(text, "kBounceRough") == 0.35 && constant(text, "kFineLeast") == 0.04 && holds(text, "const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = g_pass.y >= 2u && roughness <= kBounceRough && mirrors >= kFineLeast;") &&
-               holds(text, "g_look_shells = fine;") && holds(text, "[branch] if (fine) {\n        seen = mirror_sprites(");
+               holds(text, "g_look_shells = fine;") && holds(text, "[branch] if (fine) {\n        const float3 bare = seen;\n        seen = mirror_sprites(");
     };
     const auto swapped = [](std::string text, const std::string& from, const std::string& to) {
         const size_t at = text.find(from);
@@ -2978,9 +3014,11 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(in_turn(air) && !in_turn(changed(air, "known && (froxel.x", "(froxel.x")) && !in_turn(changed(air, "float(turns) / rt_history", "1.0f / rt_history")),
                  "rt_volume.hlsl: half of the air's rays below High, and no froxel without light");
     // One neighbour, but in the turn all pixels look at their own kept samples again (rt_reuse_tests.cpp a_light_that_changes); between, the pixel's own is asked
-    // for its sight by gi_sure. Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change.
+    // for its sight by gi_sure. The neighbour lies where the blue noise says: of a white one's noise twice as much was left after a blur of three pixels.
+    // Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change; a white place.
     const auto asks = [](const std::string& text) {
         return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u || again ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame, every);") &&
+               holds(text, "const float2 u = rt_sample(id, slice_frame, kSampleIndirectNear);") && !holds(text, "rt_random2(") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);") && holds(text, "if (r.stands && gi_looks_again(gi_slice())) {") &&
                holds(text, "r.dir = r.again ? normalize(o.r.at - r.x) : r.dir;") && holds(text, "fresh = gi_again(o, fresh, steady, x, n, gi_most(), given);") &&
                holds(text, "steady = shown || whole;") && holds(text, "gi_end(sums, fresh, given, x, n, gi_most(), shown, seed);");
@@ -2991,7 +3029,7 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
     ok &= expect(asks(indirect) && !asks(changed(indirect, "|| again ? 0u : 1u;", "|| again ? 0u : 0u;")) && !asks(changed(indirect, "7u || again ?", "7u ?")) &&
                      !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, every)", "own")) && !asks(changed(indirect, "r.stands && gi_looks_again(gi_slice())", "false")) &&
-                     !asks(changed(indirect, "steady = shown || whole;", "")) &&
+                     !asks(changed(indirect, "steady = shown || whole;", "")) && !asks(changed(indirect, "rt_sample(id, slice_frame, kSampleIndirectNear)", "rt_random2(seed)")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's one neighbour and the faint glints stay");
     // A body that moves by itself takes its own samples along and not the floor's beside it; the lamps' light at a hit is shadowed from High up, and what the
@@ -2999,32 +3037,24 @@ bool the_hot_passes_ask_for_less() {
     const auto levels = [](const std::string& text) {
         return holds(text, "const float3 along = own || (was.g == guide.g && was.b == guide.b) ? goes * gi_along(o.r.at, o.at) :") &&
                holds(text, "kRtShadeSunRay | kRtShadeLighting | (mode == kModeHigh ? kRtShadeLightRay : 0u);") &&
-               holds(text, "if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, there, lately)) {\n                    o = lately.rgb;");
+               holds(text, "if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, lately)) {\n                    o = lately;");
     };
     ok &= expect(levels(indirect) && !levels(changed(indirect, "own || (was.g == guide.g && was.b == guide.b) ? goes", "true ? goes")) &&
                      !levels(changed(indirect, "(mode == kModeHigh ? kRtShadeLightRay : 0u)", "kRtShadeLightRay")) &&
                      !levels(changed(indirect, "if ((g_pass.z & 2u) != 0u && rt_screen", "if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen")),
                  "rt_indirect.hlsl: what stands stays, and what Medium spares is the lamps' shadow rays");
-    // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
-    // Neither the lamps' nor the bounce's where the point stands in the picture. Planted: from the pixel's own; from any surface; where it stands too; the jitter taken for a move.
-    const auto shuffles = [](const std::string& text) {
-        return holds(text, "if ((g_more.z & 2048u) != 0u && !still) {") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
-               holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
+    // A kept sample is handed on from the pixel's own place whatever denoiser follows, the lamps' and the bounce's: neither pass takes one over from another pixel of a square
+    // for the raw signals (g_more.z 2048) of Ray Reconstruction, which drew such an exchange as specks. Planted: an own one taken from beside.
+    const auto own_place = [](const std::string& ray, const std::string& shades, const std::string& lamps) {
+        return holds(ray, "const int2 at = int2(floor(r.stood));\n        GiOther o;\n        r.again = gi_other(at, g_guide_before.Load(int3(at, 0)), true") &&
+               holds(shades, "const int2 at = int2(floor(centre + offset));") && holds(shades, "if (!gi_other(at, g_guide_before.Load(int3(at, 0)), own") &&
+               holds(lamps, "float2 from_at = then.was;\n            if (j != 0u) {") && holds(lamps, "const int2 from = int2(floor(from_at));\n            float4 there, theirs;\n            if (!lamp_was_here(then, from, there, theirs)) {") &&
+               !holds(ray, "2048u") && !holds(shades, "2048u") && !holds(lamps, "2048u");
     };
-    const auto lamps_shuffle = [](const std::string& text) {
-        return holds(text, "if (j == 0u && (g_more.z & 2048u) != 0u && !then.stands) {") && holds(text, "ours = lamp_was_here(then, beside, there, theirs);") &&
-               holds(text, "then.stands = then.away > 0.0f && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
-    };
-    ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "(g_more.z & 2048u) != 0u && !still", "false")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
-                     lamps_shuffle(lights) && !lamps_shuffle(changed(lights, "j == 0u && (g_more.z & 2048u) != 0u", "false")) && !lamps_shuffle(changed(lights, "ours = lamp_was_here(then, beside, there, theirs);", "ours = true;")) &&
-                     !lamps_shuffle(changed(lights, " && !then.stands", "")) && !lamps_shuffle(changed(lights, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
-                 "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
-    const auto still_kept = [](const std::string& text) {
-        return holds(text, "(g_more.z & 2048u) != 0u && !still) {") &&
-               holds(text, "const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
-    };
-    ok &= expect(still_kept(indirect) && !still_kept(changed(indirect, " && !still)", ")")) && !still_kept(changed(indirect, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
-                 "rt_indirect.hlsl: a point that is still in the picture keeps its own sample");
+    const std::string casts = shader("rt_indirect_ray.hlsli"), shades = shader("rt_indirect.hlsl");
+    ok &= expect(own_place(casts, shades, lights) && !own_place(changed(casts, "int2(floor(r.stood))", "int2(floor(r.stood)) ^ 3"), shades, lights) &&
+                     !own_place(casts, shades, changed(lights, "const int2 from = int2(floor(from_at));", "const int2 from = (g_more.z & 2048u) != 0u ? int2(floor(from_at)) ^ 3 : int2(floor(from_at));")),
+                 "a kept sample is the pixel's own, with Ray Reconstruction too");
     // A lamp's reservoir is taken over from the pixel's own surface alone, by one test and in one place: its item, its plane, its facing, its stuff; by the
     // own point, the one beside it and the pixel the checkerboard leaves out. Planted: each of the four not asked; the pixel left out asks nothing.
     const auto one_surface = [](const std::string& text) {
@@ -3033,7 +3063,7 @@ bool the_hot_passes_ask_for_less() {
         return holds(test, "there.g != then.guide.g || there.b != then.guide.b || dot(then.n, rt_unpack_normal(there.a)) < 0.85f ||") && holds(test, "there.r - then.at)) > 0.02f * then.away + 2.0f") &&
                holds(test, "lamp_same_stuff(then.stuff, bits & 255u)") && first != std::string::npos && text.find("g_reservoirs_before.Load(", first + 1u) == std::string::npos &&
                left_out != std::string::npos && text.find("if (lamp_was_here(then, int2(floor(then.was)), there, theirs)) {", left_out) != std::string::npos &&
-               holds(text, "if (!ours && !lamp_was_here(then, from, there, theirs)) {") && holds(text, "lamp_packed(kept.count, then.stuff)");
+               holds(text, "if (!lamp_was_here(then, from, there, theirs)) {") && holds(text, "lamp_packed(kept.count, then.stuff)");
     };
     ok &= expect(one_surface(lights) && !one_surface(changed(lights, "there.g != then.guide.g || ", "")) && !one_surface(changed(lights, "dot(then.n, rt_unpack_normal(there.a)) < 0.85f ||", "")) &&
                      !one_surface(changed(lights, "> 0.02f * then.away + 2.0f", "> 1.0e9f")) && !one_surface(changed(lights, "&& lamp_same_stuff(then.stuff, bits & 255u)", "")) &&
@@ -3042,15 +3072,15 @@ bool the_hot_passes_ask_for_less() {
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "r.x = gi_stands(pixel, r.guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
-               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= moved;");
+               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn, true);");
     };
     ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, r.guide.r);\n", "r.s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
     // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
     const auto all_shown = [](const std::string& text) {
         return holds(text, "lerp(kept.light * kept.weight, all_light * arrives, all_shown)") && holds(text, "lerp(whole * kept.weight, all_shine * (arrives * good), all_shown)") &&
-               holds(text, "all_shown = lamp_all_shown(arrives);");
+               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);");
     };
-    ok &= expect(all_shown(lights) && !all_shown(changed(lights, "lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
+    ok &= expect(all_shown(lights) && !all_shown(changed(lights, "some ? 0.0f : lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
     // The lamps: where a tile lists many the group's threads sort out those that reach what it shows, in step, before any pixel draws; and each pixel weighs
     // each of those once, by what it shows there, and draws one in the same walk (rt_reuse_tests.cpp has the light it gives). Planted: drawn before the
     // group is done; a short list not marked; from the blue noise's 256 places alone; the weight of one of many.
@@ -3075,75 +3105,107 @@ bool the_hot_passes_ask_for_less() {
         ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(g_more.y", "denoise_turn(id, g_more.y")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
         // And lies along a bend (denoise_lay), each signal across it by its own room. Planted: one of the two as round as on a flat face.
         const auto laid = [](const std::string& of) {
-            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, normal, "), d = of.find("across_d = rt_across_bend("), s = of.find("across_s = rt_across_bend(");
-            return lay != std::string::npos && d != std::string::npos && s != std::string::npos && lay < d && d < s && holds(of, ", curve, 0.4f, ") && holds(of, ", curve, 0.02f + 0.75f * rough * rough, ");
+            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, on.normal, "), across = of.find("s.across = rt_across_bend(s.radius * on.wide, curve, made == 0u ? 0.4f : 0.02f + 0.75f * on.rough * on.rough, on.wide);");
+            return lay != std::string::npos && across != std::string::npos && lay < across;
         };
-        ok &= expect(laid(text) && !laid(changed(text, "across_s = rt_across_bend(", "across_s = (")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
+        ok &= expect(laid(text) && !laid(changed(text, "made == 0u ? 0.4f : 0.02f + 0.75f * on.rough * on.rough", "0.4f")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
                      (std::string(file) + ": its disc lies along a bend").c_str());
     }
-    // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, 1 where it moves), whose
+    // A young pixel is filled by many taps, each by its plane, its facing, its roughness and its light; at an outline and past the picture's edge a tap is looked for across the
+    // pixel; and where none is found those beside it stand in by the same weights, the pixel's own ray one among them. Planted: a tap that no light holds; the roughness asked of
+    // the lobe alone; a mirror left out; a tap past the edge left out; the lone ray whole.
+    {
+        const std::string text = shader("rt_denoise_blur.hlsl"), first = shader("rt_denoise_preblur.hlsl");
+        const auto filled = [](const std::string& of) {
+            const std::string surface = body(of, "float alike("), beside = body(of, "void stand_in("), pass = body(of, "void blur_pixel(");
+            return holds(surface, "denoise_plane(") && holds(surface, "rt_diffuse_facing(facing) : rt_specular_facing(facing, on.rough)") && holds(surface, "if (w > 0.0f && (signal == 1u || young)) {") &&
+                   holds(surface, "rt_lobes_alike(on.rough,") && holds(pass, "at = denoise_within(pixel, to, size);") && holds(pass, "agrees(signal, both[signal], at, light));") &&
+                   holds(pass, "s.young = s.frames < kRtYoungFrames;") && holds(beside, "* max(agrees(signal, s, at, light), kLeastAgrees);") && holds(beside, "s.own = count > 0.0f ? lerp(s.own, min(s.own, stood / count), alone) : s.own;") &&
+                   holds(pass, "stand_in(whole, both[whole], on, middle);");
+        };
+        ok &= expect(filled(text) && !filled(changed(text, "agrees(signal, both[signal], at, light));", "1.0f);")) && !filled(changed(text, "(signal == 1u || young)", "signal == 1u")) && !filled(changed(text, "s.young = s.frames < kRtYoungFrames;", "s.young = s.frames < kRtYoungFrames && made == 0u;")) &&
+                         !filled(changed(text, "at = denoise_within(pixel, to, size);", "at = pixel + to;")) && !filled(changed(text, "lerp(s.own, min(s.own, stood / count), alone)", "s.own")),
+                     "rt_denoise_blur.hlsl: a young pixel's taps, each by its surface and its light");
+        const auto across = [](const std::string& of) { return holds(of, "denoise_within(pixel, wide, size)") && holds(of, "denoise_within(pixel, direct ? wide : -wide, size)"); };
+        ok &= expect(across(first) && !across(changed(first, "direct ? wide : -wide", "wide")), "rt_denoise_preblur.hlsl: an outline's pixel has its taps from across it");
+    }
+    // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, rt_met_moves), whose
     // image a denoiser follows by the ray's length. Planted: found for every hit; a reader that asks no z.
-    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {\n                g_hit_info[px] = "); };
+    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {\n                told = "); };
     ok &= expect(told(mirror) && !told(changed(mirror, "look_.met && (look_.h.item_flags & kItemDynamic) != 0u", "look_.met")), "rt_reflect.hlsl: a hit's place then, of what moves by itself");
     const std::string guides = shader("rt_rr_guides.hlsl");
     const auto by_moves = [](const std::string& text) {
-        return holds(text, "lobe.moves = own > 0.0f && met.z > 0.5f ? 1.0f : 0.0f;") && holds(text, "if (same && there.z > 0.5f) {\n                motion += there.xy;");
+        return holds(text, "lobe.moves = own > 0.0f && rt_met_moves(met.z) ? 1.0f : 0.0f;") && holds(text, "if (same && rt_met_moves(there.z)) {\n                motion += there.xy;");
     };
-    ok &= expect(by_moves(guides) && !by_moves(changed(guides, "if (same && there.z > 0.5f) {", "if (same) {")), "rt_rr_guides.hlsl: a still thing's image goes by the ray's length");
+    ok &= expect(by_moves(guides) && !by_moves(changed(guides, "if (same && rt_met_moves(there.z)) {", "if (same) {")), "rt_rr_guides.hlsl: a still thing's image goes by the ray's length");
     ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
-    // What a mirror's hit takes from the frame before is the shown light held to the denoiser's short memory.
-    // Planted: the shown light as it is, half a second old; the short memory's grain in a mirror.
+    // What a mirror's hit takes from the frame before is the shown light held to the denoiser's short memory, written so by its last pass, in the long form and in the
+    // short. Planted: the shown light as it is, half a second old; the short memory's grain in a mirror.
     const auto lately = [](const std::string& text) {
-        return holds(text, "known = (g_pass.z & 16u) != 0u ? rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb;");
+        return holds(text, "clamp(shown, lately - room, lately + room)") && holds(text, "const float room = rt_unperceived(age_spread(ages, 0u), rt_ycocg_luma(lately));");
     };
-    ok &= expect(lately(mirror) && !lately(changed(mirror, "rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb", "g_shown_before.Load(at_then).rgb : lately.rgb")) &&
-                     !lately(changed(mirror, "(g_pass.z & 16u) != 0u ? rt_light", "false ? rt_light")) &&
-                     holds(shade, "return clamp(shown, lately.rgb - room, lately.rgb + room);"),
-                 "rt_reflect.hlsl: a hit's light is not the light of half a second ago");
-    // The same of what stands behind water and glass, by the same two pictures. Planted: the shown light as it is; this frame's pixel in them.
-    const auto through = [](const std::string& text) {
-        return holds(text, "rt_screen_cache_before(g_guide_before, g_lately_before, h, p, seen)) {") &&
-               holds(text, "return (g_pass.z & 2u) != 0u ? rt_light_lately(g_shown_before.Load(p).rgb, seen) : seen.rgb;");
-    };
-    ok &= expect(through(transmit) && !through(changed(transmit, "rt_light_lately(g_shown_before.Load(p).rgb, seen) : seen.rgb", "g_shown_before.Load(p).rgb : seen.rgb")) &&
-                     !through(changed(transmit, "rt_screen_cache_before(g_guide_before, g_lately_before, h, p, seen)", "rt_screen_pixel(g_guide_before, h.at, h.slot, h.ns, p)")),
-                 "rt_transmit.hlsl: nor is the light of what is seen through the clear layer");
+    const std::string held = shader("rt_denoise_common.hlsli");
+    ok &= expect(lately(held) && !lately(changed(held, "clamp(shown, lately - room, lately + room)", "shown")) && !lately(changed(held, "clamp(shown, lately - room, lately + room)", "lately")),
+                 "rt_denoise_common.hlsli: a hit's light is not the light of half a second ago");
+    ok &= expect(holds(body(shader("rt_denoise_blur.hlsl"), "void blur_pixel("), "g_seen[id] = denoise_seen_light(lit,"), "rt_denoise_blur.hlsl: writes it");
+    // It is taken where the frame before showed the hit, by a mirror's ray and by what stands behind water and glass. Planted: this frame's pixel in it.
+    const auto then = [](const std::string& text, const char* hit) { return holds(text, (std::string("rt_screen_cache_before(g_guide_before, g_seen_before, ") + hit).c_str()); };
+    ok &= expect(then(mirror, "look_.h, known)") && then(transmit, "h, seen)") &&
+                     !then(changed(transmit, "rt_screen_cache_before(g_guide_before, g_seen_before, h, seen)", "rt_screen_pixel(g_guide_before, h.at, h.slot, h.ns, p)"), "h, seen)"),
+                 "rt_reflect.hlsl, rt_transmit.hlsl: the light a hit had on the screen, where it stood then");
     // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
     // grey haze. Planted: all of it taken for the bounce.
     const auto apart = [](const std::string& text) { return holds(text, "o = min(o, known);\n                lamps = known - o;") && holds(text, "metal_hit && shown, lamps, seed);"); };
     ok &= expect(apart(mirror) && !apart(changed(mirror, "o = min(o, known);\n                lamps = known - o;", "o = known;")), "rt_reflect.hlsl: a hit's lamps and its bounce told apart");
-    // Another denoiser gets no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane.
-    // Planted: a signal read as it is; the normal not asked.
-    const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl"), mirrored = shader("rt_reflect_out.hlsl");
-    const auto fed = [](const std::string& body_, const std::string& spec) {
-        return holds(body_, "denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, true, raw)") && holds(body_, "denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, true, raw)") &&
-               holds(spec, "denoise_raw(g_bounce, g_guide, pixel, guide, size, false, true, raw)") && holds(spec, "denoise_raw(g_reflect, g_guide, pixel, guide, size, true, rough, raw)") &&
-               holds(spec, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)") && !holds(body_, "g_lamps.Load(") && !holds(spec, "g_lights_spec.Load(");
+    // Another denoiser gets no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane, and each as it was held where it was cast.
+    // Planted: a signal read as it is; the normal not asked; the lamps' highlights, and the mirrors' rays, handed on unheld.
+    const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl");
+    const auto fed = [](const std::string& text) {
+        return holds(text, "denoise_raw(g_indirect, g_guide, pixel, guide, size)") && holds(text, "denoise_raw(g_lamps, g_guide, pixel, guide, size)") &&
+               holds(text, "denoise_raw(g_reflect, g_guide, pixel, guide, size)") && holds(text, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size)") &&
+               !holds(text, "g_lamps.Load(") && !holds(text, "g_lights_spec.Load(") && !holds(text, "g_reflect.Load(");
     };
     const auto surface = [](const std::string& text) {
-        return holds(text, "if (!denoise_same_item(guide, theirs) || there.a < 0.0f") && holds(text, "const float share = facing >= kRtSameFacing && off < 1.0f ? exp(");
+        return holds(text, "if (!denoise_same_item(guide, theirs)) {\n            continue;") && holds(text, "const float share = facing >= kRtSameFacing && off < 1.0f ? exp(");
     };
-    ok &= expect(fed(apply, mirrored) && !fed(apply, changed(mirrored, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)", "true")) && surface(common) &&
+    ok &= expect(fed(apply) && !fed(changed(apply, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size)", "g_lights_spec.Load(int3(pixel, 0))")) && surface(common) &&
                      !surface(changed(common, "facing >= kRtSameFacing && off < 1.0f ? exp(", "true ? exp(")),
                  "the raw signals another denoiser reads: of the pixel's own surface");
+    const std::string hold = shader("rt_raw_hold.hlsl");
+    const auto all_held = [](const std::string& text) {
+        return holds(text, "held[kLamps] = held_ray(kLamps, ") && holds(text, "held[kShine] = held_ray(kShine, ") && holds(text, "held[kBounce] = held_ray(kBounce, ") &&
+               holds(text, "held[kMirror] = held_ray(kMirror, ") && holds(text, "cast_ ? rt_ray_kept(rays, top[kind]) < 1.0f : ") && !holds(text, "g_material") && !holds(text, "g_hit_info");
+    };
+    ok &= expect(all_held(hold) && !all_held(changed(hold, "held[kShine] = held_ray(kShine, ", "held[kShine] = s_rays[middle][kShine]; none = (")) &&
+                     !all_held(changed(hold, "held[kMirror] = held_ray(kMirror, ", "held[kMirror] = s_rays[middle][kMirror]; none = (")),
+                 "rt_raw_hold.hlsl: every raw signal's lone rays are held where they were cast, on every face");
     // One ray whole for a pixel with none, and no other asked where it has its own: a mean of those beside it makes a cross of each bright one. Drawn at each pixel
     // for itself: the ray of one side for the whole picture moves half of it by a pixel the same way. Water and glass, whose ways are no lobe's, take the mean.
     // Planted: one draw for all pixels.
     const auto drawn = [](const std::string& text) { return holds(text, "uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);"); };
-    ok &= expect(holds(common, "[branch] if (!found) {\n") && drawn(body(common, "bool denoise_raw(")) &&
+    ok &= expect(holds(common, "[branch] if (word == kNoLight) {\n") && drawn(body(common, "bool denoise_raw_from(")) &&
                      !drawn(changed(common, "rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u)", "rt_hash(g_more.y)")) &&
                      holds(body(shader("rt_clear_time.hlsl"), "float4 filled("), "return weight > 0.0f ? sum / weight") &&
-                     holds(common, "light = there;\n                from = at;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
+                     holds(common, "word = held.Load(int3(from, 0));") && !holds(body(common, "uint denoise_raw("), "sum_mean("),
                  "a pixel without a ray takes one about it whole, each its own");
-    // The samples that tell how the light changes are looked for on their surface, not where their ray leaves it: a face whose normals bend sends it from above its
-    // triangle (rt_surface: at + normal * lift), and there the picture shows no such surface. Planted: looked for where the ray leaves.
-    const std::string probes = shader("rt_denoise_gradient.hlsl");
-    const auto found = [](const std::string& text) { return holds(text, "p.at = s.origin;") && holds(text, "rt_screen_pixel(g_guide, p.at - s.normal * s.lift, s.slot, p.normal, shown)"); };
-    ok &= expect(holds(shader("rt_common.hlsli"), "const float3 smooth_at = s.at + s.normal * s.lift;") && found(probes) && !found(changed(probes, "p.at - s.normal * s.lift, s.slot", "p.at, s.slot")),
-                 "rt_denoise_gradient.hlsl: a sample is looked for on its surface");
+    // Whether a light has changed is asked of the two averages over the same pixels, those of the pixel's own surface on its own plane (rt_denoise_temporal.hlsl): an edge or a corner
+    // parts them by nothing. And what changes by itself is told by the ray that met it, once, where the pixel's ray ends, and holds the memory short.
+    // Planted: a neighbour off the plane counted; what the ray met not told.
+    const std::string time = denoiser_time(), first_pass = denoiser_rays();
+    const auto own_alone = [](const std::string& text) {
+        return holds(text, "if (at == middle || tile_on_plane(at, pixel, int2(x, y), place, normal)) {\n                    averages_add(both_d, averages.x, averages.z);") &&
+               holds(text, "if (fast != kNoLight && slow != kNoLight) {") && holds(text, "most = rt_frames_sure(most, rt_sure(both.fast / votes, both.slow / votes, both.count, ");
+    };
+    ok &= expect(own_alone(time) && !own_alone(changed(time, "if (at == middle || tile_on_plane(at, pixel, int2(x, y), place, normal)) {", "{")), "rt_denoise_temporal.hlsl: a change is told over the pixel's own surface alone");
+    const auto tells = [](const std::string& text) {
+        return holds(text, "#define RT_LOOK_CHANGES 1") && holds(text, "bool changes = look_.changes;") && holds(text, "told.z = rt_met_told(told.z > 0.5f, changes);\n    g_hit_info[px] = rt_finite(told);");
+    };
+    ok &= expect(tells(mirror) && !tells(changed(mirror, "told.z = rt_met_told(told.z > 0.5f, changes);", "")) && holds(shade, "l.changes = l.changes || rt_item_changes(read_item);") &&
+                     holds(first_pass, "rt_frames_changing(") && holds(first_pass, "rt_met_changes(") && holds(time, "rt_frames_changing(most, traits_changes(traits) ? 1.0f : 0.0f, rate)"),
+                 "what changes by itself is told, and held for a few frames");
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
     ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);") &&
-                     holds(shader("rt_rr_guides.hlsl"), "denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)") &&
+                     holds(shader("rt_rr_guides.hlsl"), "denoise_raw_from(have, g_guide, int2(id.xy), guide, from)") &&
                      holds(shader("rt_rr_guides.hlsl"), "held = own < 0.0f ? 1.0f : held;"),
                  "the reflections are halved for another denoiser too, and its guides fill what is left out");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
@@ -3375,7 +3437,6 @@ int main(int argc, char** argv) {
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_passes_groups_are_its_grids();
     ok &= a_groups_memory_is_small();
-    ok &= a_packed_tile_is_what_it_was();
     ok &= a_hard_shadows_edge_stays_dark();
     ok &= a_traced_mirror_takes_the_skys_place();
     ok &= a_bending_surface_keeps_its_history();
@@ -3387,16 +3448,19 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
     ok &= the_reference_has_the_suns_sheets();
-    ok &= the_denoiser_is_one_of_six();
+    ok &= the_denoiser_is_one_of_three();
+    ok &= the_short_form_is_the_long_ones_code();
+    ok &= the_sky_costs_the_denoiser_one_read();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= a_highlight_is_no_speck();
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
-    ok &= the_lines_ratios_fit();
+    ok &= the_lines_tiles_are_read_once();
+    ok &= a_pixels_lines_are_one_threads();
+    ok &= the_lines_shine_in_closed_form();
     ok &= the_lines_pixels_take_turns();
-    ok &= the_lamps_take_turns_in_fours();
     ok &= a_reflections_history_goes_with_its_image();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();

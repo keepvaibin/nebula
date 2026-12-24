@@ -12,6 +12,11 @@
 // another: over time and as they come out, the two of a pair show the same, and their change from the frame before is that of what is shown.
 // Shown (bit 2): the signal at one stage (bits 4-6: 0 its result, 1 as traced, 2 over time, 3 its history's age, 4 why a
 // pixel has no history) in place of the whole picture.
+// Two builds: NEBULA_RT_SIGNAL_LIGHT 1 (rt_signals_light.hlsl) for the four the denoiser takes, whose light is in its words, 0 for the sun's, the clear layer's
+// and the air's.
+#ifndef NEBULA_RT_SIGNAL_LIGHT
+#define NEBULA_RT_SIGNAL_LIGHT 0
+#endif
 #include "rt_common.hlsli"
 #include "rt_same_surface.hlsli"
 #include "rt_tone.hlsli"
@@ -20,19 +25,26 @@
 #include "rt_denoise_packed.hlsli"
 
 Texture2D<float4> g_raw : register(t9);           // as traced
-Texture2D<float4> g_average : register(t10);      // over time (the denoiser's two: g_kept_lights)
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);
-Texture2D<float4> g_result : register(t14);       // after its last filter
-Texture2D<uint2> g_told : register(t15);          // DenoiseNoise: the two's strays and frames
-Texture2D<float4> g_average_before : register(t16);  // the denoiser's two: what came out of them
-Texture2D<float4> g_own : register(t17);          // the lamps' reservoirs; the sun's blocker distance; the reflections' image's way (a)
+Texture2D<float4> g_own : register(t17);          // the lamps' reservoirs; the sun's blocker distance
 Texture2D<float4> g_own_before : register(t18);   // the frame before's
+#if NEBULA_RT_SIGNAL_LIGHT
+Texture2D<uint> g_traits : register(t10);         // SignalsHit: the reflections' image's way
+Texture2D<uint> g_result : register(t14);         // DiffuseOut or SpecularOut
+Texture2D<uint> g_told : register(t15);           // DenoiseNoise: the two's strays and frames
+Texture2D<uint> g_result_before : register(t16);
+Texture2D<uint> g_traits_before : register(t19);
+Texture2D<uint2> g_slow : register(t20);          // SignalsSlow: x the diffuse, y the specular
+#else
+Texture2D<float4> g_average : register(t10);      // over time
+Texture2D<float4> g_result : register(t14);       // after its last filter
+Texture2D<float4> g_average_before : register(t16);
 Texture3D<float4> g_scatter : register(t19);      // the air (kSignalAir alone)
-Texture2D<uint2> g_kept_lights : register(t20);   // SignalsSlow: x the diffuse, y the specular
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);
+#endif
+RT_FORMAT(r32ui) RWTexture2D<uint> g_factor : register(u0);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_added : register(u1);
 
 static const uint kSignalSun = 1u, kSignalLamps = 2u, kSignalHighlights = 3u, kSignalReflections = 4u, kSignalBounce = 5u;
 static const uint kSignalClear = 7u, kSignalAir = 8u;  // (6 was the near field's)
@@ -43,23 +55,42 @@ static const float kMostLight = 7.0f, kStep = 64.0f;  // a sum's most a pixel an
 float3 raw_at(int2 p) {
     return g_raw.Load(int3(p, 0)).rgb;
 }
-// Which of the denoiser's two signals this one is a part of; 2: neither.
+#if NEBULA_RT_SIGNAL_LIGHT
+// Which of the denoiser's two signals this one is a part of.
 uint denoised_as() {
-    return g_pass.y == kSignalLamps || g_pass.y == kSignalBounce ? 0u : g_pass.y == kSignalHighlights || g_pass.y == kSignalReflections ? 1u : 2u;
+    return g_pass.y == kSignalLamps || g_pass.y == kSignalBounce ? 0u : 1u;
 }
 float3 average_at(int2 p) {
-    const uint of = denoised_as();
-    return of < 2u ? denoise_light(g_kept_lights.Load(int3(p, 0))[of]) : g_average.Load(int3(p, 0)).rgb;
+    return denoise_light(g_slow.Load(int3(p, 0))[denoised_as()]);
+}
+float3 result_at(int2 p) {
+    return denoise_light(g_result.Load(int3(p, 0)));
+}
+float frames_at(int2 p) {
+    return told_frames(g_told.Load(int3(p, 0)), denoised_as());
+}
+// What of the frame before is held against this frame's (its result, `given`), and how far off what a point shows or is shaded by stands, then and now.
+float3 before_at(int2 p) {
+    return denoise_light(g_result_before.Load(int3(p, 0)));
+}
+float2 ways_at(int2 p, int2 was) {
+    return g_pass.y == kSignalReflections ? float2(traits_hit(g_traits.Load(int3(p, 0))), traits_hit(g_traits_before.Load(int3(was, 0)))) : float2(0.0f, 0.0f);
+}
+#else
+float3 average_at(int2 p) {
+    return g_average.Load(int3(p, 0)).rgb;
 }
 float3 result_at(int2 p) {
     return g_result.Load(int3(p, 0)).rgb;
 }
+float3 before_at(int2 p) {
+    return g_average_before.Load(int3(p, 0)).rgb;
+}
+float2 ways_at(int2 p, int2 was) {
+    return g_pass.y == kSignalSun ? float2(g_own.Load(int3(p, 0)).r, g_own_before.Load(int3(was, 0)).r) : float2(0.0f, 0.0f);
+}
 // The frames the history holds, as each filter packs them.
 float frames_at(int2 p) {
-    const uint of = denoised_as();
-    if (of < 2u) {
-        return told_frames(g_told.Load(int3(p, 0)))[of];
-    }
     const float held = g_average.Load(int3(p, 0)).a;
     if (g_pass.y == kSignalSun) {
         return rt_age_of(held) * rt_lasts(kRtSunFrames, rt_history_scale());
@@ -69,6 +100,7 @@ float frames_at(int2 p) {
     }
     return 0.0f;
 }
+#endif
 
 void put(uint word, float value) {
     const float sum = WaveActiveSum(clamp(value, 0.0f, kMostLight));
@@ -81,8 +113,8 @@ void tick(uint word, bool yes) {
 }
 
 void show(uint2 px, float3 light) {
-    g_factor[px] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    g_added[px] = rt_finite(float4(rt_display(max(light, 0.0f)), 0.0f));
+    g_factor[px] = denoise_packed(float3(0.0f, 0.0f, 0.0f));
+    g_added[px] = denoise_packed(rt_display(max(light, 0.0f)));
 }
 
 [numthreads(8, 8, 1)]
@@ -96,12 +128,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool shown = (g_pass.w & 4u) != 0u;
     const int2 p = int2(id.xy), size = int2(width, height);
     const float4 guide = g_guide.Load(int3(p, 0));
+#if !NEBULA_RT_SIGNAL_LIGHT
     if (signal == kSignalAir) {
         if (shown) {
             show(id.xy, guide.a != 0.0f ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, max(guide.r, 1.0f)).rgb : float3(0.0f, 0.0f, 0.0f));
         }
         return;
     }
+#endif
     const float4 traced = g_raw.Load(int3(p, 0));
     // A pixel the signal leaves alone: no surface, or a face that mirrors nothing.
     if (guide.a == 0.0f || (signal == kSignalReflections && traced.a == 0.0f)) {
@@ -174,9 +208,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         tick(14u, frames > 8.0f && frames <= 16.0f);
         tick(15u, frames > 16.0f && frames <= 32.0f);
         tick(16u, frames > 32.0f);
-        if (denoised_as() < 2u) {
-            put(17u, told_left(g_told.Load(int3(p, 0)))[denoised_as()]);  // perceived (rt_denoise_temporal.hlsl)
-        }
+#if NEBULA_RT_SIGNAL_LIGHT
+        put(17u, told_left(g_told.Load(int3(p, 0)), denoised_as()));  // perceived (rt_denoise_temporal.hlsl)
+#endif
         for (uint why = 0u; why <= 6u; ++why) {
             tick(18u + why, lost == why);
         }
@@ -185,9 +219,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         tick(29u, taps >= 6.0f && taps < 16.0f);
         tick(30u, taps >= 16.0f);
         if (lost == 0u) {
-            const float4 before = g_average_before.Load(int3(was, 0));
-            const float held_before = dot(before.rgb, kLum);
-            put(25u, abs((denoised_as() < 2u ? given : held) - held_before));
+            put(25u, abs((NEBULA_RT_SIGNAL_LIGHT ? given : held) - dot(before_at(was), kLum)));
             // Where the eye's move alone would have put the point: what is past a quarter of a pixel is its own.
             const float4 at = float4(rt_eye_ray(g_ray, float2(p) + 0.5f) * guide.r, 1.0f);
             const float3 then = float3(dot(g_before[0], at), dot(g_before[1], at), dot(g_before[2], at));
@@ -196,15 +228,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             const bool own_move = dot(moved, moved) > 0.0625f;
             tick(26u, own_move);
             // A still point whose blocker (the sun) or mirrored thing (a reflection) stands elsewhere than it did.
-            float far_ = 0.0f, far_before = 0.0f;
-            if (signal == kSignalSun) {
-                far_ = g_own.Load(int3(p, 0)).r;
-                far_before = g_own_before.Load(int3(was, 0)).r;
-            } else if (signal == kSignalReflections) {
-                far_ = g_own.Load(int3(p, 0)).a;
-                far_before = g_own_before.Load(int3(was, 0)).a;
-            }
-            tick(31u, !own_move && far_ > 0.0f && far_before > 0.0f && abs(far_ - far_before) > 0.1f * far_before);
+            const float2 ways = ways_at(p, was);
+            tick(31u, !own_move && ways.x > 0.0f && ways.y > 0.0f && abs(ways.x - ways.y) > 0.1f * ways.y);
             if (signal == kSignalLamps) {
                 // The lamp kept now and the one kept then, by this frame's numbers (rt_lights.hlsl lamp_kept).
                 const float2 now_kept = g_own.Load(int3(p, 0)).rg, then_kept = g_own_before.Load(int3(was, 0)).rg;

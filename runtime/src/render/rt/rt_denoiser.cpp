@@ -29,14 +29,13 @@ const char* denoiser_tier_name(DenoiserTier tier) noexcept {
 
 namespace {
 
-// The built-in denoiser's six passes, in order: rt_walk.h kRtNodes holds them in this order.
-constexpr BuiltInPass kBuiltIn[kBuiltInPassCount] = {
+// The built-in denoiser's passes, in order: rt_walk.h kRtNodes holds them in this order. The three, then the short form's two.
+constexpr BuiltInPass kBuiltIn[kBuiltInPassCount + kBuiltInShortCount] = {
     {BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
-    {BuiltInStep::Gradient, RtShader::DenoiseGradient, ImageFormat::Rgba16f, "denoise-gradient"},
-    {BuiltInStep::Confidence, RtShader::DenoiseConfidence, ImageFormat::Rg16f, "denoise-confidence"},
     {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
-    {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
-    {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"},
+    {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::R32ui, "denoise-blur"},
+    {BuiltInStep::Short, RtShader::DenoiseShort, ImageFormat::Rg32ui, "denoise-short"},
+    {BuiltInStep::Blur, RtShader::DenoiseBlurLast, ImageFormat::R32ui, "denoise-blur-last"},
 };
 static_assert([] {
     for (const BuiltInPass& pass : kBuiltIn) {
@@ -49,7 +48,10 @@ static_assert([] {
 
 }  // namespace
 
-const BuiltInPass* builtin_denoiser_passes() noexcept { return kBuiltIn; }
+std::span<const BuiltInPass> builtin_denoiser_passes(bool short_form) noexcept {
+    const std::span<const BuiltInPass> all{kBuiltIn};
+    return short_form ? all.subspan(kBuiltInPassCount) : all.first(kBuiltInPassCount);
+}
 
 #if !defined(__APPLE__)
 bool metalfx_denoised_scaler_available() noexcept { return false; }

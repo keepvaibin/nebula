@@ -6,6 +6,10 @@
 #include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/program_table.h"
+#include "render/rt/rt_backend_d3d12.h"
+#if defined(GALAXY_RT_DXIL69)
+#include "rt_shaders_dxil69.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -117,6 +121,19 @@ bool the_build_holds_the_shaders() {
                 ok &= expect(false, "a pass made at the start holds at most kRtStartPassBytesMost of DXIL");
             }
         }
+#if defined(GALAXY_RT_DXIL69)
+        // The table of Shader Model 6.9 beside it: each pass, that model, no larger than the start allows. The other table is 6.6 throughout.
+        ok &= expect(std::size(kRtShaders69) == static_cast<std::size_t>(galaxy::render::RtShader::Count), "the 6.9 table has every pass");
+        for (unsigned index = 0; index < std::min<std::size_t>(std::size(kRtShaders69), static_cast<std::size_t>(galaxy::render::RtShader::Count)); ++index) {
+            const auto shader = static_cast<galaxy::render::RtShader>(index);
+            const galaxy::render::RtShaderBytes plain = galaxy::render::rt_shader(shader);
+            ok &= expect(galaxy::render::rt::dxil_shader_model(kRtShaders69[index].data, kRtShaders69[index].size) == 69u &&
+                             galaxy::render::rt::dxil_shader_model(static_cast<const unsigned char*>(plain.data), plain.size) == 66u,
+                         "each table is of its own shader model");
+            ok &= expect(galaxy::render::rt_shader_made_on_first_use(shader) || kRtShaders69[index].size <= galaxy::render::kRtStartPassBytesMost,
+                         "a 6.9 pass made at the start holds at most kRtStartPassBytesMost of DXIL");
+        }
+#endif
     } else {
         ok &= expect(probe.size == 0u, "a build without ray tracing holds no tracer shader");
         galaxy::render::RtCaps caps;
@@ -142,9 +159,11 @@ bool the_build_holds_the_shaders() {
     for (const std::uint32_t asked : {0u, std::uint32_t{galaxy::kRtDiagnosePassTimes}, std::uint32_t{galaxy::kRtDiagnoseSignals},
                                       std::uint32_t{1u} << galaxy::kRtDiagnoseSignalShift}) {
         galaxy::g_launch_args.rt_diagnostics = asked;
-        ok &= expect(galaxy::render::rt_shader_made_at_start(RtShader::Signals, false) ==
-                         ((asked & (galaxy::kRtDiagnoseSignals | galaxy::kRtDiagnoseSignal)) != 0u),
-                     "the signals' measure is made at the start where the run asks for it, and only there");
+        for (const RtShader measure : {RtShader::Signals, RtShader::SignalsLight}) {
+            ok &= expect(galaxy::render::rt_shader_made_at_start(measure, false) ==
+                             ((asked & (galaxy::kRtDiagnoseSignals | galaxy::kRtDiagnoseSignal)) != 0u),
+                         "the signals' measure is made at the start where the run asks for it, and only there");
+        }
     }
     galaxy::g_launch_args.rt_diagnostics = 0u;
     // The hold's watch: a slow start that moves (a pass made every 20 s for 200 s) holds on; a frozen one (nothing made

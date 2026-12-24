@@ -344,6 +344,9 @@ inline constexpr std::uint32_t kFftMipGroupsDone = 16u;
 inline constexpr std::uint32_t kFftMipCounterBytes = 4u + kFftMipGroupsDone * 24u;
 // A handle the pass replaced is freed this many frames later, when no frame in flight can read it.
 inline constexpr std::uint64_t kWaterHoldFrames = 3u;
+// How far a sheet's points may stand off their rest (TracedRing's box): so many times the body's largest wave amplitude, and what a stroke, a fall's
+// foot and a splash lift, in units.
+inline constexpr float kWaterRises = 4.0f, kWaterStirred = 400.0f;
 
 // ---- The device.
 
@@ -468,6 +471,7 @@ public:
         WaterHandle indices = kNoWaterHandle;
         std::uint32_t index_count = 0u;
         Vec3 translation{};
+        Vec3 low{}, high{};  // the box its points lie in whatever the waves do, in the world
         // Which triangles these are: another number once the stream's own vertices, slots or triangles were replaced (a ring cut otherwise
         // where the eye moved it, its slots handed to other triangles). A structure refitted over them would keep the old ones' tree.
         std::uint64_t revision = 0u;
@@ -500,9 +504,11 @@ private:
         WaterHandle indices = kNoWaterHandle;  // a surface's triangles (its structure's index list)
         std::uint32_t index_count = 0u;
         float spacing = 0.0f;  // SurfaceStream's
+        Vec3 low{}, high{};    // where its points rest: a surface's in the world, a ring's along the body's side (x) and front (z)
     };
     struct Body {
         FluidBodyDesc desc{};
+        float rise = 0.0f;  // the farthest its waves carry a point of it from where it rests, units (kWaterRises)
         DepthFieldViewC depth{};
         WaterHandle depth_image = kNoWaterHandle;
         std::uint32_t bed_first = 0u;                // its field's first texel in beds_

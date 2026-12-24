@@ -239,6 +239,9 @@ bool the_pass_set_follows_the_registers() {
     for (std::uint32_t i = 0; i < kPassSea; ++i) {
         ok &= expect(at(pass::kSlotSea + i, 32u + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE), "the sea's images are t32 up");
     }
+    for (std::uint32_t i = 0; i < kPassMore; ++i) {
+        ok &= expect(at(pass::kSlotMore + i, 36u + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE), "the images it reads past the twelve are t36 up");
+    }
     std::uint32_t repeated = 0u;
     for (std::uint32_t i = 0; i < pass::kSlotCount; ++i) {
         for (std::uint32_t j = i + 1u; j < pass::kSlotCount; ++j) {
@@ -249,7 +252,7 @@ bool the_pass_set_follows_the_registers() {
     ok &= expect(repeated == 0u, "each binding once, none the fixed sampler's s0");
     ok &= expect(pass::count_of(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) == 1u &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) == kPassBuffers + 2u + kPassMeshBuffers + 4u &&
-                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads + kPassSea &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads + kPassSea + kPassMore &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) == kPassWrites &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) == 2u,
                  "the pools count each type as the set holds it");
@@ -304,6 +307,7 @@ bool a_pass_set_puts_each_bind_in_its_slot() {
     binds.reads[0] = 3u;
     binds.reads[5] = 99u;  // no image made with that number
     binds.reads[11] = 4u;
+    binds.reads[kPassReadsAll - 1u] = 3u;
     binds.writes[0] = 5u;
     binds.writes[7] = 6u;  // the renderer's image takes its place
     binds.write_texture = {handle<void*>(0x2700u), 0u};
@@ -354,7 +358,8 @@ bool a_pass_set_puts_each_bind_in_its_slot() {
     buffer_at(pass::kSlotBuffers + 1u, 0x5000u, 0x1100u, 16u, "the pass's second buffer at t2, its range resolved");
     image_at(pass::kSlotTextures + 2u, 0x2200u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "its third texture at t7, in its own layout");
     image_at(pass::kSlotReads + 0u, 0x3003u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "the first read image at t9, as it lies");
-    image_at(pass::kSlotReads + 11u, 0x3004u, VK_IMAGE_LAYOUT_GENERAL, "the last read image at t20");
+    image_at(pass::kSlotReads + 11u, 0x3004u, VK_IMAGE_LAYOUT_GENERAL, "the twelfth read image at t20");
+    image_at(pass::kSlotMore + kPassMore - 1u, 0x3003u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, "the last of them at t42");
     image_at(pass::kSlotWrites + 0u, 0x3005u, VK_IMAGE_LAYOUT_GENERAL, "the first written image at u0, general");
     image_at(pass::kSlotWrites + kPassWrites - 1u, 0x2700u, VK_IMAGE_LAYOUT_GENERAL, "the renderer's image at u7 over the pass's own");
     buffer_at(pass::kSlotCounters, 0x6000u, 0u, 4096u, "the counters at u8");

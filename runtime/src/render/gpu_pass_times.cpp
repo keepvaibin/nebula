@@ -72,21 +72,21 @@ constexpr BucketName kBucketOf[] = {
     {"sharc-clear", FrameBucket::WorldCache}, {"sharc-update", FrameBucket::WorldCache},
     {"sharc-update-raw", FrameBucket::WorldCache}, {"sharc-resolve", FrameBucket::WorldCache},
     {"indirect-sky", FrameBucket::Paths}, {"indirect-trace", FrameBucket::Paths}, {"indirect-order", FrameBucket::Paths}, {"indirect", FrameBucket::Paths}, {"indirect-raw", FrameBucket::Paths},
-    {"reflect-trace", FrameBucket::Paths}, {"reflect-order", FrameBucket::Paths}, {"reflect", FrameBucket::Paths}, {"reflect-raw", FrameBucket::Paths}, {"light-seen", FrameBucket::Paths}, {"paths", FrameBucket::Paths},
+    {"reflect-trace", FrameBucket::Paths}, {"reflect-order", FrameBucket::Paths}, {"reflect", FrameBucket::Paths}, {"paths", FrameBucket::Paths},
     {"volume", FrameBucket::Volume}, {"volume-paths", FrameBucket::Volume}, {"scatter", FrameBucket::Volume},
     {"primary-vis-clear", FrameBucket::Water}, {"surface-clear", FrameBucket::Water},
     {"sun-clear", FrameBucket::Water}, {"sun-soft-1", FrameBucket::Water}, {"sun-soft-2", FrameBucket::Water},
-    {"transmit", FrameBucket::Water}, {"transmit-raw", FrameBucket::Water}, {"transmit-paths", FrameBucket::Water},
+    {"transmit", FrameBucket::Water}, {"transmit-paths", FrameBucket::Water},
     {"transmit-glass", FrameBucket::Water}, {"transmit-fall", FrameBucket::Water},
     {"clear", FrameBucket::Water}, {"clear-glass", FrameBucket::Water}, {"clear-fall", FrameBucket::Water}, {"apply", FrameBucket::Finish}, {"apply-raw", FrameBucket::Finish},
-    {"apply-reference", FrameBucket::Finish}, {"reflect-out", FrameBucket::Finish}, {"reflect-out-raw", FrameBucket::Finish},
+    {"apply-reference", FrameBucket::Finish},
     {"paths-out", FrameBucket::Finish}, {"accumulate-first", FrameBucket::Finish},
     {"accumulate", FrameBucket::Finish}, {"accumulate-back", FrameBucket::Finish},
     {"sun-tiles", FrameBucket::Denoise}, {"sun-time", FrameBucket::Denoise}, {"sun-blur", FrameBucket::Denoise},
     {"sun-blur-last", FrameBucket::Denoise},
     {"clear-time", FrameBucket::Denoise},
-    {"denoise-preblur", FrameBucket::Denoise}, {"denoise-gradient", FrameBucket::Denoise}, {"denoise-confidence", FrameBucket::Denoise}, {"denoise-temporal", FrameBucket::Denoise},
-    {"denoise-blur", FrameBucket::Denoise}, {"denoise-postblur", FrameBucket::Denoise}, {"denoise-blur-last", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
+    {"denoise-preblur", FrameBucket::Denoise}, {"denoise-temporal", FrameBucket::Denoise},
+    {"denoise-blur", FrameBucket::Denoise}, {"denoise-short", FrameBucket::Denoise}, {"denoise-blur-last", FrameBucket::Denoise}, {"raw-hold", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
     {"sun-raw", FrameBucket::DirectLight},
     // A developer's measure of the signals (--diagnostics rt-signals, rt-signal-*), never in play.
     {"signal-sun", FrameBucket::Finish}, {"signal-lamps", FrameBucket::Finish}, {"signal-highlights", FrameBucket::Finish},
@@ -95,6 +95,7 @@ constexpr BucketName kBucketOf[] = {
     // The water's async submission beside the tracer's graphics work (core/rt_walk.cpp read_pass_times): the spectrum,
     // ripples, clipmap displacement and refits.
     {"water async", FrameBucket::AsyncSimulation},
+    {"tracer async", FrameBucket::WorldCache},  // the radiance cache's update (rt_walk.h RtSchedule::aside)
 };
 
 std::size_t index(FrameBucket bucket) noexcept {

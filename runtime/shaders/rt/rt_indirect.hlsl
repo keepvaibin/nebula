@@ -7,9 +7,8 @@
 // What a hit sends is the shared model's (rt_hit_radiance: shade_core.hlsli), as on screen.
 //
 // Every pixel its own ray, or on the levels the walk halves (g_pass.z bit 3) every other pixel of a checkerboard that turns each frame
-// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. A picture whose half is still a
-// whole 2560 x 1440 or more (native 4K) has a ray at one pixel in four (g_pass.z bit 5): (x + 2 y) & 3 is the frame's, so each of the other
-// three has one that has a ray right beside it.
+// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. Below
+// Ultra one pixel in four has a ray (g_pass.z bit 5): (x + 2 y) & 3 is the frame's, so each of the other three has one that has a ray right beside it.
 // This pass lights what those rays met. They are cast before it by a pass of their own (rt_indirect_trace.hlsl) and come in the order rt_hit_order.hlsl
 // put them in: each thread takes a ray of its square of 32 x 32, so a group of threads reads one material (rt_hit_record.hlsli). Low has no
 // bounce and none of this (rt_indirect_sky.hlsl). Modes (g_pass.y, from rt_quality):
@@ -32,7 +31,7 @@
 #include "rt_sharc.hlsli"
 #include "rt_indirect_ray.hlsli"
 
-Texture2D<uint2> g_lately_before : register(t15);  // the light on what the frame before showed, as it is lately (g_pass.z bit 1)
+Texture2D<uint> g_lately_before : register(t15);  // the light on what the frame before showed, as it is lately (g_pass.z bit 1)
 Texture2D<float4> g_sun_v : register(t17);  // this frame's V as traced, where g_pass.z bit 4 says a pass wrote it
 Texture2D<uint4> g_hits : register(t18);     // what each thread's ray met first (rt_indirect_trace.hlsl)
 Texture2D<uint> g_order : register(t19);     // the ray each thread takes (rt_hit_order.hlsl)
@@ -87,10 +86,9 @@ void left_out(int2 pixel, int2 size) {
                 const float3 along = gi_goes(pixel, guide.r, motion, now_from_before) * gi_along(r.at, drawn);
                 r.at += along;
                 drawn += along;
-                // Its weight goes with it to where this pixel stands: the next frame takes it for this one's.
-                const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn);
-                r.w *= moved;
-                if (r.m > 0.0f && moved > 0.0f) {
+                // Its weight goes with it to where this pixel stands: the next frame takes it for this one's. (Its own memory: never refused.)
+                r.w *= gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn, true);
+                if (r.m > 0.0f) {
                     bits = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
                     weights = float4(r.light, r.w);
                 }
@@ -176,12 +174,11 @@ void indirect_at(int2 pixel, int2 size, RtRayHit hit) {
                 // bounce over time); else the radiance cache's or the open sky's, with the grid's lamps.
                 float3 o = rt_sky_about(h.ns);
                 float3 known;
-                float4 lately;
-                int3 there;
+                float3 lately;
                 bool shown = false, celled = false, whole = false;  // `whole`: the sun and the lamps are in `d`
                 float3 d = float3(0.0f, 0.0f, 0.0f);
-                if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, there, lately)) {
-                    o = lately.rgb;  // (the short memory as it is: its grain is little beside one ray's of the half of the world)
+                if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, lately)) {
+                    o = lately;  // (the short memory as it is: its grain is little beside one ray's of the half of the world)
                     shown = true;
                 } else if (rt_sharc_find(h.at, h.ns, seed, known)) {
                     o = known;
@@ -224,21 +221,15 @@ void indirect_at(int2 pixel, int2 size, RtRayHit hit) {
             const bool own = k == 0u;
             float2 offset = float2(0.0f, 0.0f);
             if (!own) {
-                const float2 u = rt_random2(seed);
+                const float2 u = rt_sample(id, slice_frame, kSampleIndirectNear);
                 offset = sqrt(u.x) * kReuseRadius * float2(cos(2.0f * kRtPi * u.y), sin(2.0f * kRtPi * u.y));
             }
-            int2 at = int2(floor(centre + offset));
+            const int2 at = int2(floor(centre + offset));
             if (any(at < int2(0, 0)) || any(at >= size)) {
                 continue;
             }
-            float4 was;
-            [branch] if (own) {
-                at = gi_own_from(at, size, motion, was);
-            } else {
-                was = g_guide_before.Load(int3(at, 0));
-            }
             GiOther o;
-            if (!gi_other(at, was, own, guide, motion, x, n, s.away, goes, now_from_before, o)) {
+            if (!gi_other(at, g_guide_before.Load(int3(at, 0)), own, guide, motion, x, n, s.away, goes, now_from_before, o)) {
                 continue;
             }
             if (own && again) {

@@ -38,6 +38,8 @@ RT_FORMAT(rg16f) RWTexture2D<float2> g_layer_item : register(u5);
 // The second layer's smooth normal whole (octahedral: rt_walk.h Shape2), which the guide carries packed to 1.5 degree
 // steps. Bound on that layer only.
 RT_FORMAT(rg16f) RWTexture2D<float2> g_shape : register(u6);
+// The opaque layer's groups of 8 x 8 pixels that show a surface, this frame's number each (rt_surface_groups.hlsli). Bound on that layer only.
+RT_FORMAT(r32ui) RWTexture2D<uint> g_surface_groups : register(u7);
 
 // The most reads along a pixel's footprint on a map (rt_shade.hlsli rt_map): a floor seen at a grazing look keeps its detail.
 static const uint kSurfaceTaps = 8u;
@@ -279,6 +281,11 @@ struct SurfacePixel {
     float4 guide, normals, motion, material, base;
     float2 shape;  // the smooth normal, octahedral (g_shape)
 };
+// A distance as the guide's half float holds it. Past the most a half float has, Direct3D stops at the most and Metal goes to infinity, which the guide keeps as
+// 0 (rt_finite): a glass cage far off stood at the eye, before everything drawn, and was a dark dot in the picture on the Mac.
+float surface_kept(float away) {
+    return f16tof32(f32tof16(min(away, kHalfMost)));
+}
 SurfacePixel surface_none() {
     SurfacePixel p;
     p.guide = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -330,7 +337,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                                               float3(g_ray.x, 0.0f, 0.0f), float3(0.0f, g_ray.z, 0.0f));
         const float3 weight = hit.weight;
         // The clear layer has no depth: its place is the distance the guide holds, a half float's, so that is the one used.
-        const float away = second ? f16tof32(f32tof16(hit.t)) : hit.t;
+        const float away = second ? surface_kept(hit.t) : hit.t;
         const float3 place = ray * away;
         const RtMaterial m = rt_material(at, w0, w2, w3);
         const float3 view = -normalize(ray);
@@ -508,7 +515,7 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     const float3 ray = rt_eye_ray(g_ray, centre);
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
-    const float away = f16tof32(f32tof16(t));  // the clear layer's place is the guide's distance, a half float's
+    const float away = surface_kept(t);  // the clear layer's place is the guide's distance, a half float's
     const float3 place = ray * away;
     const float3 view = -normalize(ray);
     float3 facet;
@@ -579,6 +586,11 @@ void main(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 wi
         g_normals[id.xy] = rt_finite(p.normals);
         if (second) {
             g_shape[id.xy] = rt_finite(p.shape);
+        }
+        [branch] if (!second && p.guide.a != 0.0f) {
+            if (WaveIsFirstLane()) {  // (a wave's pixels are one group's: once is enough)
+                g_surface_groups[id.xy / 8u] = g_more.y;
+            }
         }
         g_motion[id.xy] = rt_finite(p.motion);
         g_material[id.xy] = saturate(rt_finite(p.material));

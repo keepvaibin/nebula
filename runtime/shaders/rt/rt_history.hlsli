@@ -13,19 +13,6 @@
 #define RT_OUT(type) out type
 #endif
 
-// ---- Whose kept sample a pixel takes over where another denoiser follows (raw signals: rt_walk.h kRtRawSignals): one's of its own square of four
-// by four, another each frame, all the picture's the same way (`turn`: a number of the frame's), and none taken twice (Wyman and Panteleev's
-// permutation sampling). Handed on from the pixel's own place a bright sample stood there for as long as it was kept: no noise to that denoiser
-// but the cloth's own pattern, which it drew sharp, a sleeve full of red sparks. The square's own checkerboard stays as it is.
-int2 rt_shuffled(int2 at, uint turn) {
-    const int across = int(turn & 3u), down = int(turn >> 2u & 3u);
-    return int2(((at.x + across) ^ 3) - across, ((at.y + down) ^ 3) - down);
-}
-// Only from the same piece of surface: `facing` the two normals' dot, `away` and `other` their distances.
-bool rt_same_piece(float facing, float away, float other) {
-    return facing >= 0.9f && abs(other - away) < 0.01f * away + 1.0f;
-}
-
 // ---- Perceptual colour: x = log2(1 + luma), y and z the orange and the green chroma as shares of the luma (Co within -2 to
 // 2, Cg within -1 to 1), weighed by x. A light of 0.002 is told from one of 0.004 as surely as 1 from 2, and red from blue of one
 // brightness; near black the chroma counts for as little as the light does.
@@ -68,19 +55,39 @@ static const float kRtBoxSpreads = 2.5f, kRtBoxSoft = 0.1f;
 // How surely one of a pixel's nine is a lone bright ray: `top` the brightest's perceived luma, `first` and `square` the sums of all their lumas and of
 // those squared. Measured against the others alone: with the ray in its own mean and spread nothing was ever past them. All nine then show their
 // mean, so the ray's light is spread and none of it lost: the same test holds about each of the nine.
+float rt_lone_room(float mean, float strays) {  // how far over the others' mean a ray is still one of them
+    return 3.0f * strays + 0.1f * mean + 0.01f;
+}
 float rt_lone(float top, float first, float square, float count) {
     const float n = max(count - 1.0f, 1.0f), mean = (first - top) / n, strays = sqrt(max((square - top * top) / n - mean * mean, 0.0f));
-    const float room = 3.0f * strays + 0.1f * mean + 0.01f;
+    const float room = rt_lone_room(mean, strays);
     return count > 2.5f ? saturate((top - mean - room) / room) : 0.0f;
 }
 
-// A lone ray as a denoiser with no such test of its own is handed it (rt_denoise_common.hlsli denoise_raw): the light, by luma, that is left of a ray of
-// `light` where the `count` others about it have the sums `first` and `square` of rt_perceived luma and the mean luma `others`. A ray no more than twice
-// white over them is left whole, however alone: a lamp's light that one ray in ten finds is made of such rays, and all of it stays.
-static const float kRtLoneWhite = 2.0f;
-float rt_lone_left(float light, float others, float first, float square, float count) {
-    const float most = others + kRtLoneWhite, seen = rt_perceived(light);
-    return light > most ? lerp(light, most, rt_lone(seen, first + seen, square + seen * seen, count + 1.0f)) : light;
+// A window of rays as another denoiser is handed them (rt_raw_hold.hlsl): how many, and the sums of their perceived lumas and of those squared.
+struct RtRays {
+    float first, square, count;
+};
+RtRays rt_rays(float first, float square, float count) {
+    RtRays r;
+    r.first = first;
+    r.square = square;
+    r.count = count;
+    return r;
+}
+// The share of its light that one of them, `seen` its perceived luma, keeps: what stands further over the others than rt_lone_room is cut off. All of it where
+// fewer than two others are there to say.
+float rt_ray_kept(RtRays r, float seen) {
+    const float n = max(r.count - 1.0f, 1.0f), mean = max((r.first - seen) / n, 0.0f), strays = sqrt(max((r.square - seen * seen) / n - mean * mean, 0.0f));
+    const float most = mean + rt_lone_room(mean, strays);
+    return r.count > 2.5f && seen > most ? (exp2(most) - 1.0f) / (exp2(seen) - 1.0f) : 1.0f;
+}
+// The share of it that goes to the window's rays: what was cut, as far as kRtLoneGives, in white. A lamp's light that one ray in ten finds is made of such rays, and
+// all of it stays; of a ray of 45 the most is lost, for a patch as bright as that light spread would be is a speck too.
+static const float kRtLoneGives = 2.0f;
+float rt_ray_given(float seen, float kept) {
+    const float cut_ = (1.0f - kept) * (exp2(seen) - 1.0f);
+    return (1.0f - kept) * min(kRtLoneGives / max(cut_, 1e-6f), 1.0f);
 }
 
 struct RtMemory {
@@ -107,6 +114,12 @@ float rt_clear_frames(float slides, float rate) {
 // How much of that move a memory of `frames` tells of, 0 to 1 (the memory just begun, too: there is as little behind it). For the upscaler's mask.
 float rt_clear_moved(float frames, float rate) {
     return saturate((kRtClearFrames * rate - frames) / ((kRtClearFrames - kRtClearMovingFrames) * rate));
+}
+// The upscaler's mask on a sea whose waves move: from kRtSeaMarkLeast to kRtSeaMarkMost, and none on a calm one; no less from a third of that move on.
+static const float kRtSeaMarkLeast = 0.35f, kRtSeaMarkMost = 0.5f;
+float rt_sea_mark(float frames, float rate) {
+    const float moved = rt_clear_moved(frames, rate);
+    return lerp(kRtSeaMarkLeast, kRtSeaMarkMost, moved) * saturate(3.0f * moved);
 }
 
 // How much of a young average (`frames` behind it) is what the picture showed there and not its own few rays' mean: all of it up to kRtYoungFrames,
@@ -148,22 +161,6 @@ static const float kRtAskedLeast = 1.5f, kRtAskedDark = 3e-4f;
 float rt_frames_asked(float3 grain, float spread, float light, float rate) {
     const float strays = rt_stray(grain, spread) / (kRtGrainLight * light + kRtAskedDark);
     return max(strays * strays, kRtAskedLeast) * rate;
-}
-
-// ---- How sure the memories are of the light there is now: the history confidence of A-SVGF (Schied, Peters, Dachsbacher 2018) and of NRD. One sample in each 3 x 3
-// pixels is traced again as the frame before traced it (rt_denoise_gradient.hlsl); `change` is what it brings now less what it brought then and `light` the larger
-// of the two, each a mean over the samples about, the changes with their signs. Counted by the time a change takes: the same fade is a quarter of it a frame at 240
-// pictures a second. Under kRtGradientLeast nothing changes as far as a memory can tell; from kRtGradientWhole on (the light is gone in 50 frames, half of them
-// the lag of a memory of thirty) the memory holds kRtMovingFrames, and kRtSlowFrames where nothing changes, in between as far as it is sure.
-static const float kRtGradientLeast = 0.002f, kRtGradientWhole = 0.02f, kRtGradientDark = 1e-4f;
-static const float kRtMovingFrames = 5.0f, kRtSureFrames = 5.0f;
-static const float kRtProbeFrames = 8.0f;  // how long a sample is kept, on average
-static const float kRtShortSure = 0.5f;    // for every pixel where nothing is traced again (the short denoiser): 17 frames, a quarter of a second
-float rt_sure(float change, float light, float rate) {
-    return 1.0f - saturate((abs(change) / (max(light, 0.0f) + kRtGradientDark) * rate - kRtGradientLeast) / (kRtGradientWhole - kRtGradientLeast));
-}
-float rt_frames_sure(float most, float sure, float rate) {
-    return lerp(min(most, rt_lasts(kRtMovingFrames, rate)), most, saturate(sure));
 }
 
 // `now` the pixel's light this frame; `about` the mean light of the 3 x 3 of its surface; `mean` theirs, perceived, and `spread` their grain, the slope
@@ -255,12 +252,16 @@ float rt_fused_hit(float light_a, float hit_a, float light_b, float hit_b) {
 }
 
 // ---- The blur over space (rt_denoise_blur.hlsl).
-// The diffuse disc's radius, pixels: as far as the light's source is off the surface, a tight contact's kRtDiffuseLeast and a far
-// bounce's kRtDiffuseMost; `pixel` a pixel's size at the surface; `noise` how much noise is left there, 0 to 1.
+// The diffuse disc's radius, pixels: as far as the light's source is off the surface, a tight contact's kRtDiffuseLeast and a far bounce's kRtDiffuseMost
+// (`share`, 0 to 1: what the first pass keeps of it, even steps of its logarithm); `noise` how much noise is left there, 0 to 1.
 static const float kRtDiffuseLeast = 4.0f, kRtDiffuseMost = 40.0f, kRtSpecularMost = 28.0f;
-float rt_diffuse_radius(float hit, float pixel, float noise) {
-    const float wide = clamp(0.15f * hit / max(pixel, 1e-6f), kRtDiffuseLeast, kRtDiffuseMost);
-    return lerp(kRtDiffuseLeast, wide, saturate(noise));
+static const float kRtDiffuseDoublings = 3.3219281f;  // log2(kRtDiffuseMost / kRtDiffuseLeast)
+// `hit` how far off the source is, `pixel` a pixel's size at the surface.
+float rt_diffuse_share(float hit, float pixel) {
+    return saturate(log2(max(0.15f * hit / max(pixel, 1e-6f), 1e-3f) / kRtDiffuseLeast) / kRtDiffuseDoublings);
+}
+float rt_diffuse_radius(float share, float noise) {
+    return lerp(kRtDiffuseLeast, kRtDiffuseLeast * exp2(share * kRtDiffuseDoublings), saturate(noise));
 }
 // How wide the penumbra is that a round lamp of radius `size`, `away` from the surface, throws from an edge `stopped` along the way to it.
 float rt_penumbra(float size, float stopped, float away) {
@@ -285,6 +286,12 @@ float rt_first_reach(float rough, float away, float hit, float pixel) {
 static const float kRtCurvedLeast = 0.03f, kRtCurvedMost = 0.35f;
 float rt_curved_rough(float rough, float turn) {
     return max(rough, min(sqrt(rough * rough + 0.5f * max(turn - kRtCurvedLeast, 0.0f)), kRtCurvedMost));
+}
+// Where a tap `by` pixels from the pixel goes, along one way of a picture `size` wide: past its edge, as far to the other side of the pixel. So at the picture's
+// border and in its corners a disc has as many taps as in the middle. (The pixel itself where neither is on the picture.)
+int rt_within(int pixel, int by, int size) {
+    const int at = pixel + by, across = pixel - by;
+    return at >= 0 && at < size ? at : across >= 0 && across < size ? across : pixel;
 }
 // How far a disc of `radius` goes across a bend of `curve` before the surface has turned by `room` (radians), and no less than a pixel (`wide`).
 float rt_across_bend(float radius, float curve, float room, float wide) {
@@ -326,6 +333,45 @@ float rt_lobes_alike(float rough, float other) {
 float rt_light_weight(float apart, float left, float light) {
     const float t = apart / (3.0f * left + 0.02f * light + 1e-4f);
     return exp(-t * t);
+}
+
+// ---- Whether the light has changed, told without a ray (rt_denoise_temporal.hlsl): how sure the memory is, 0 to 1, by what its two averages say.
+// Over the pixels of the 3 x 3 on the pixel's own surface (its item, its facing, its plane) the mean of the fast averages stands against the mean of the slow
+// ones. The same pixels are in both, so an edge, a corner or the picture's border parts them by nothing; under kRtChangeVotes of them nothing has changed.
+// What noise parts them by is known: how far such a mean strays from frame to frame, `spread` as the memory has found it and at the least the nine's own `grain`,
+// by what is left of it after the frames behind each (rt_noise_left). A step strays too, for as long as the fast average is on its way: kRtChangeShare of what
+// parts the two is taken out of the spread, or a step of a tenth made itself so much room that it was never told.
+// Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not. rt_followed answers a step past the noise in the
+// frame it comes, and holds the slow average within its own room of the fast one: this tells the smaller change of a quiet light, which stays inside that
+// room for as long as the memory is. Sure, the memory holds all of its frames, else no more than kRtMovingFrames.
+static const float kRtMovingFrames = 5.0f, kRtChangeVotes = 5.0f;
+static const float kRtChangeLeast = 1.3f, kRtChangeWhole = 1.7f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f, kRtChangeShare = 0.5f;
+float rt_sure(float3 fast, float3 slow, float votes, float spread, float grain, float frames, float held, float rate) {
+    const float3 lately = rt_perceive(fast), long_ = rt_perceive(slow);
+    const float gap = rt_apart(lately, long_), step_ = kRtChangeShare * gap, strays = max(sqrt(max(spread * spread - step_ * step_, 0.0f)), grain);
+    const float quick = rt_noise_left(strays, min(frames, rt_lasts(kRtFastFrames, rate)), held, rate), settled = rt_noise_left(strays, frames, held, rate);
+    const float room = sqrt(quick * quick + settled * settled) + kRtChangeLight * max(lately.x, long_.x) + kRtChangeDark;
+    return votes < kRtChangeVotes ? 1.0f : 1.0f - saturate((gap / room - kRtChangeLeast) / (kRtChangeWhole - kRtChangeLeast));
+}
+float rt_frames_sure(float most, float sure, float rate) {
+    return lerp(min(most, rt_lasts(kRtMovingFrames, rate)), most, saturate(sure));
+}
+// ---- A thing that changes by itself (rt_frame.hlsli kItemChanges: a lamp that pulses, a picture that runs over its surface): its light is another in every
+// frame, and no test of the averages tells that from noise in time. What it shows, and what a mirror shows of it, is remembered for this many frames.
+static const float kRtChangingFrames = 7.0f;
+// By how many of the rays about the pixel met such a thing (`share`): whole from a quarter of them on.
+float rt_frames_changing(float most, float share, float rate) {
+    return lerp(most, min(most, rt_lasts(kRtChangingFrames, rate)), saturate(4.0f * share));
+}
+// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 where it changes by itself, 3 both.
+float rt_met_told(bool moves, bool changes) {
+    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f);
+}
+bool rt_met_moves(float told) {
+    return (uint(told + 0.5f) & 1u) != 0u;
+}
+bool rt_met_changes(float told) {
+    return told > 1.5f;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.
@@ -396,13 +442,13 @@ float rt_moved_frames(float most, float moved, float rate) {
 // ---- A mirror image's place.
 // The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
 // and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
-// blots. So a mirror and a polished metal hold one while it slides, and the last pass steadies them by half of what was shown (rt_denoise_postblur.hlsl). By three
-// the grain in movement was the same (a mean of 1.28 levels of 255 against 1.31 on the tiles, 1.81 against 1.79 on the gold) and the gold trailed: 7.1 % of
-// the Observatory off by over 8 after a turn against 4.1 %. A wide one keeps a few more (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly
-// with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
-static const float kRtSlidingSmooth = 1.0f, kRtSlidingWide = 8.0f;
+// blots. So a mirror holds one while it slides. A polished metal, whose rays part, holds four at the least, four on a slow machine too, so that the last pass's steadying by what was shown
+// (rt_denoise_blur.hlsl `steadied`) stays at work in movement, and a wide lobe eight (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly with
+// the slide: no place where one history is dropped for another. `rate` as rt_lasts.
+static const float kRtSlidingSmooth = 1.0f, kRtSlidingGlossy = 4.0f, kRtSlidingWide = 8.0f;
 float rt_frames_sliding(float frames, float slide, float rough, float rate) {
-    const float held = rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
+    const float floor_ = lerp(kRtSlidingSmooth, kRtSlidingGlossy, smoothstep(0.03f, 0.08f, rough));
+    const float held = max(rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate), floor_ * max(rate, 1.0f));
     return lerp(frames, min(frames, held), smoothstep(0.1f, 1.0f, slide * rate));
 }
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in

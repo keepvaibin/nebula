@@ -1936,11 +1936,11 @@ VkPipeline RendererVk::scene_utility_pipeline(SceneUtility kind) {
                                            kRgb | VK_COLOR_COMPONENT_A_BIT, false, false, false, samples, true, false, false, unwritten);
         break;
     case SceneUtility::Multiply:
-        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
+        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::TracedPs,
                                            kRgb, false, false, false, samples, true, true, false, unwritten);
         break;
     case SceneUtility::Add:
-        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::SceneConversionPs,
+        pipeline = create_utility_pipeline(pass, utility_layout_, vk::UtilitySpirv::BlitVs, vk::UtilitySpirv::TracedPs,
                                            kRgb, false, false, false, samples, true, false, true, unwritten);
         break;
     case SceneUtility::Over:

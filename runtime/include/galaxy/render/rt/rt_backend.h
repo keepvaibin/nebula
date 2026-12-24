@@ -107,14 +107,21 @@ inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kT
 // One frame's work on the two queues as the GPU ran it, in milliseconds on one clock both share (Backend::queue_times):
 // the tracer's on the graphics queue (kTimedTracer) and the async compute queue's submission (begin_async to
 // end_async, each timestamp when every command before it finished). `async` false: the frame sent no async work.
+// `aside`: the same of the walk's own passes there (kAsyncWalk).
 // `ahead`: the graphics work sent before the wait for it was timed apart (kTimedAhead).
 struct QueueTimes {
     double graphics_begin_ms = 0.0, graphics_end_ms = 0.0;
     double async_begin_ms = 0.0, async_end_ms = 0.0;
     bool async = false;
+    double aside_begin_ms = 0.0, aside_end_ms = 0.0;
+    bool aside = false;
     double ahead_begin_ms = 0.0, ahead_end_ms = 0.0;
     bool ahead = false;
 };
+
+// The async compute queue's submissions of a frame (Backend::begin_async), each on commands of its own: the water's simulation, and the walk's
+// passes that run beside the graphics queue's (core/rt_walk.h RtSchedule::aside).
+inline constexpr unsigned kAsyncWater = 0u, kAsyncWalk = 1u, kAsyncLanes = 2u;
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
 // Rg32ui: two uints a pixel, the visibility buffer's word (vis_buffer.h kVisFormat, kWaterVisFormat); R32ui one.
@@ -132,6 +139,11 @@ enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2
     return 4u;
 }
 inline constexpr std::uint32_t kNoImage = ~0u;
+// The use a pass to come has for one of the tracer's images (Backend::prepare, change): it writes it, or reads it.
+struct ImageUse {
+    std::uint32_t image = kNoImage;
+    bool write = false;
+};
 // A heap of device memory that placed images share (Backend::make_heap; rt_transient_heap.h).
 inline constexpr std::uint32_t kNoHeap = ~0u;
 // What an image of the tracer's takes in a heap: its bytes and the alignment its offset needs (Direct3D 12:
@@ -141,6 +153,8 @@ struct ImageFootprint {
     std::uint64_t alignment = 0u;
 };
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
+// The images a pass reads past those twelve (t36 up): the denoiser's passes alone ask for so many.
+inline constexpr unsigned kPassMore = 7u, kPassMoreRegister = 36u, kPassReadsAll = kPassReads + kPassMore;
 // The sea's images a pass that meets water reads (t32 up, rt_sea.hlsli; water_gpu_pass.h SeaImages): the wave sets' shift, their
 // slopes and the ripples, arrays with every mip, then the stage's beds.
 inline constexpr unsigned kPassSea = 4u, kPassSeaRegister = 32u, kPassSeaArrays = 3u;
@@ -182,8 +196,9 @@ struct PassBinds {
     Structure scene{};                         // t0
     BufferView buffers[kPassBuffers]{};        // t1-t4
     TextureView textures[kPassTextures]{};     // t5-t8
-    std::uint32_t reads[kPassReads] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage,
-                                       kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // t9-t20: images of the tracer's
+    std::uint32_t reads[kPassReadsAll] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage,
+                                          kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage,   // t9-t20: images of the tracer's
+                                          kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // t36-t42: more of them
     BufferView mesh[kPassMeshBuffers]{};       // t21-t29: mesh arenas, then the rows
     std::uint32_t writes[kPassWrites] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // u0-u7
     TextureView sea[kPassSea]{};               // t32-t35: the sea's images (kPassSea)
@@ -406,8 +421,9 @@ public:
     // dependency on all earlier work and a layout change from undefined). Recorded into the frame's commands; nothing
     // outside a begin.
     void alias(std::uint32_t image);
-    // The async compute queue (the water's simulation: core/rt_walk.cpp): whether this device runs one beside the graphics queue; the commands
-    // of this frame's async steps (begun on first call in a frame, in frame slot `frame_slot`; null without the queue);
+    // The async compute queue (the water's simulation, the walk's passes aside: core/rt_walk.cpp): whether this device runs one beside the graphics
+    // queue; the commands of this frame's async steps (begun on first call in a frame, in frame slot `frame_slot`; null without the queue; the
+    // submission `lane` of the frame's, kAsyncWater or kAsyncWalk, one open at a time; null where the API has no such one: Vulkan the walk's);
     // their submission, which signals the queue's timeline fence and returns the value; and the graphics queue's wait
     // for that value before the submission that holds the top-level build. Direct3D 12 records it on `graphics_queue`
     // (ID3D12CommandQueue*: its own compute queue made at the start). Vulkan orders a wait only inside the submission
@@ -416,7 +432,7 @@ public:
     // owns changes family), refused otherwise. Begin the async commands as the frame's are (begin), then end, then begin
     // the frame's again.
     [[nodiscard]] bool async_compute() const noexcept;
-    [[nodiscard]] void* begin_async(unsigned frame_slot);
+    [[nodiscard]] void* begin_async(unsigned frame_slot, unsigned lane = kAsyncWater);
     [[nodiscard]] std::uint64_t end_async();
     // The async commands open now start once the graphics queue has finished all it was given: it wrote what they take up.
     void async_follows(void* graphics_queue);
@@ -539,7 +555,12 @@ public:
     // one written again waited for, all in one batch of barriers, so the passes of a level run side by side and their
     // dispatches add none. A dispatch after it changes the use of nothing prepare already changed. Nothing on the APIs
     // whose own tracking places the barriers (Vulkan waits only where a pass reads what one before wrote; Metal).
-    void prepare(const PassBinds* passes, std::size_t count);
+    // `ahead`: images no pass of this level touches and the use a later level has for each. Their change begins with this level's barriers
+    // and is waited for where that use comes (Direct3D 12's split barriers), so the card has the levels between to finish it in.
+    void prepare(const PassBinds* passes, std::size_t count, std::span<const ImageUse> ahead = {});
+    // Every change begun ahead is ended here, and the images of `uses` are put in the use named (each once): before the commands are sent in the
+    // middle of a frame, `uses` then what the async queue's passes find (its commands name no use of the raster's), and where a walk's passes end.
+    void change(std::span<const ImageUse> uses);
 
 private:
     struct State;
