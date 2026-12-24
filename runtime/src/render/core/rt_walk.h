@@ -827,7 +827,13 @@ struct RtPartsRequest {
 [[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
     return !raw && rt_half_rays(parts, 2u) && pixels >= 2u * 2560u * 1440u;
 }
-// Whether the reflections' wide lobes alone are (rt_reflect.hlsl kHalfRough; g_pass.z bit 5): at High and Ultra, whose smooth mirrors have a ray at
+// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): at Low, and at every level
+// where a half is still a whole 2560 x 1440 or more, but for the pixels whose highlights are sharp. `raw` as above; Low's own is the pass's at any size.
+[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
+    const unsigned level = rt_part_level(parts, 1u);
+    return level == 1u || (level > 1u && !raw && pixels >= 2u * 2560u * 1440u);
+}
+// Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at High and Ultra, whose smooth mirrors have a ray at
 // every pixel.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 3u; }
 

@@ -1884,6 +1884,9 @@ bool the_cache_traces_1440ps_paths_at_4k() {
                      "half the pixels: the bounce light at Low to High and at the Ultra preset, the reflections at Low and Medium, neither at its "
                      "own ultra or off");
     }
+    ok &= expect(rt_half_lamps(kRtPartsUltra, 3840u * 2160u, false) && !rt_half_lamps(kRtPartsUltra, 2560u * 1440u, false) &&
+                     !rt_half_lamps(kRtPartsUltra, 3840u * 2160u, true) && rt_half_lamps(kRtPartsLow, 1280u * 720u, false),
+                 "the lamps light every other pixel at Low and at native 4K, never for another denoiser there");
     ok &= expect(rt_quarter_bounce(kRtPartsUltra, 3840u * 2160u, false) && !rt_quarter_bounce(kRtPartsUltra, 2560u * 1440u, false) &&
                      !rt_quarter_bounce(kRtPartsUltra, 3840u * 2160u, true) && !rt_quarter_bounce(rt_parts_of_levels(levels), 3840u * 2160u, false),
                  "the bounce light at a pixel in four: native 4K, for the built-in denoiser, not at its own ultra");

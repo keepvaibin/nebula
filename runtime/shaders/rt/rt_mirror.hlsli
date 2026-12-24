@@ -77,6 +77,13 @@ bool mirror_coated(uint item) {
     return (named & kRtRecordFlag) != 0u && pbr_u8(g_items.Load((named & ~kRtRecordFlag) * 64u + 16u), 16u) > 0.0f;
 }
 
+// A lobe this wide shows nothing a pixel wide, and the denoiser's first pass takes its light over a disc: a ray at every other pixel a frame says the
+// same. A clear coat's mirror is smooth whatever lies under it.
+static const float kHalfRough = 0.25f;
+bool mirror_wide(float roughness, uint item) {
+    return roughness >= kHalfRough && !mirror_coated(item);
+}
+
 // The roughness up to which the reflections pass traces a lobe (rt_reflect.hlsl): past it the lobe is so wide that
 // the sky and bounce light I stands for what it mirrors (Lumen's cut).
 static const float kTracedRoughHigh = 0.7f, kTracedRoughMedium = 0.5f;

@@ -1452,6 +1452,14 @@ bool a_checkerboard_reaches_every_pixel() {
         const std::string text = shader(file);
         ok &= expect(holds(text, "(g_pass.z & 8u) != 0u"), (std::string(file) + ": the checkerboard's bit").c_str());
     }
+    // The lamps' highlights: a pixel left out marks them (a -1), and the denoiser's first pass gives those no weight. Planted: weighed as black.
+    std::string blur = shader("rt_denoise_preblur.hlsl");
+    const std::string weight = "shine.a >= 0.0f ? shown : 0.0f";
+    const bool marked = holds(shader("rt_lights.hlsl"), "g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);") && holds(blur, weight.c_str()) &&
+                        holds(blur, "const float shown = own_d.a < 0.0f ? max(lobe, kStandIn) : lobe;");
+    blur.replace(std::min(blur.find(weight), blur.size()), weight.size(), "shown");
+    ok &= expect(marked && !holds(blur, weight.c_str()),
+                 "a pixel the lamps left out takes its neighbours' highlights, never black");
     const auto whole = [](bool by_frame) {
         constexpr int kWide = 34, kHigh = 7;
         std::vector<int> traced(kWide * kHigh, 0);
@@ -2630,12 +2638,12 @@ bool the_hot_passes_ask_for_less() {
         const std::size_t sorted = pass.find("group_lamps(flat, first, across, run.y, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
         return sorted != std::string::npos && in_step != std::string::npos && drawn != std::string::npos && in_step < drawn && holds(text, "InterlockedOr(s_reach[k >> 5u], 1u << (k & 31u));") &&
                holds(text, "const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);") &&
-               text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, ") &&
+               text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, ") &&
                holds(text, "lamp_gloss(on.s.coat_roughness, ") &&
                holds(text, "const uint before = lamp_tried(so_far, step_, first, tries);") && holds(text, "stands_[picks] = float(before - taken) * step_ / w;");
     };
     ok &= expect(weighed(lights) && !weighed(changed(lights, "stands_[picks] = float(before - taken) * step_ / w;", "stands_[picks] = 1.0f;")) &&
-                     !weighed(changed(lights, "lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, g_more.y, kSampleLightTry).x")) &&
+                     !weighed(changed(lights, "lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x")) &&
                      !weighed(changed(lights, "        group_lamps(flat, first, across, run.y, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run.y, run);\n    }")),
                  "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
     // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.

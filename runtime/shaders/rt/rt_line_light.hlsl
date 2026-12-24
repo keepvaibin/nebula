@@ -165,21 +165,23 @@ uint line_draw(int2 pixel, uint many, LineOn on, uint seed) {
     return pick;
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void line_light_at(uint2 id) {
     uint width, height;
     g_light.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
         return;
     }
-    const int2 pixel = int2(id.xy);
+    const int2 pixel = int2(id);
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const uint many = line_word(pixel, kLineHead).x;
+    const float4 material = g_material.Load(int3(pixel, 0));
+    const uint item = g_item_map.Load(int3(pixel, 0)).x;
+    if (lamps_left_out(id, material, item)) {
+        return;  // (the lamps' pass reads none there)
+    }
     float4 light = float4(0.0f, 0.0f, 0.0f, kNoOccluder), shine = light;
     uint pick = kLineNone, shown_ = kLineNone;
     [branch] if (guide.a != 0.0f && many != 0u) {
-        const float4 material = g_material.Load(int3(pixel, 0));
-        const uint item = g_item_map.Load(int3(pixel, 0)).x;
         LineOn on;
         on.s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), 0.0f);
         on.made = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);
@@ -191,7 +193,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         on.body = max(dot(shown.diffuse + shown.sheen, kLuminance), 0.02f);
         on.mirrored = max(pbr_mirrors(shown), 1e-3f);
         light = lines_light(pixel, on);
-        float u = rt_sample(id.xy, g_more.y, kSampleLightDisc | kSampleSecond).x;
+        float u = rt_sample(id, s_lamps_frame, kSampleLightDisc | kSampleSecond).x;
         [branch] if (on.shines) {
             shine = lines_shine(pixel, on, dot(light.rgb, kLuminance), u, shown_);
             shine.rgb = rt_radiance(shine.rgb * on.mirrored, 32.0f) / on.mirrored;
@@ -204,7 +206,17 @@ void main(uint3 id : SV_DispatchThreadID) {
             pick = line_shade(shown_, on, rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 24593u));
         }
     }
-    g_light[id.xy] = rt_finite(light);
-    g_shine[id.xy] = rt_finite(shine);
-    g_pick[id.xy] = pick;
+    g_light[id] = rt_finite(light);
+    g_shine[id] = rt_finite(shine);
+    g_pick[id] = pick;
+}
+
+// On the checkerboard (rt_lines.hlsli lamps_left_out) a thread a pair of pixels side by side, the one lit first, as in rt_lights.hlsl.
+[numthreads(8, 8, 1)]
+void main(uint3 thread : SV_DispatchThreadID) {
+    const bool pairs = g_pass.y != 0u;
+    const uint lit = (thread.y ^ g_more.y) & 1u;
+    [loop] for (uint k = 0u; k < (pairs ? 2u : 1u); ++k) {
+        line_light_at(pairs ? uint2(thread.x * 2u + (lit ^ k), thread.y) : thread.xy);
+    }
 }

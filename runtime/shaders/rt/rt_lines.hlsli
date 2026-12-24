@@ -30,6 +30,15 @@ struct LinePatch {
     float room, turn;
 };
 
+// The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. One whose highlights are sharp never is.
+// s_lamps_frame: the number its blue noise goes by, of the frames it is lit on.
+static uint s_lamps_frame = 0u;
+bool lamps_left_out(uint2 pixel, float4 material, uint item) {
+    const bool half_ = g_pass.y != 0u && (rt_part(kPartLights) < 2u || !mirror_lit(uint(material.b * 255.0f + 0.5f)) || mirror_wide(material.r, item));
+    s_lamps_frame = half_ ? g_more.y >> 1u : g_more.y;
+    return half_ && ((pixel.x + pixel.y + g_more.y) & 1u) != 0u;
+}
+
 struct LampLine {
     uint first, count, slot;
     float3 colour, middle;
