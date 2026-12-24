@@ -139,10 +139,6 @@ namespace {
         const NebulaDisplay display = DisplayShape::forClient(rShape.mWidth, rShape.mHeight);
         const NebulaDisplay design = DisplayShape::design();
         const double aspect = display.content_aspect;
-        // Past about 25.9:9 the view keeps its width (100 degrees at the camera's 45): the 3D is larger than at 16:9 about the
-        // picture's centre, by this much and no more, and the screen's units follow it.
-        const double widestKept = tan(50.0 * cPi / 180.0) / tan(22.5 * cPi / 180.0);
-        const double larger = aspect > widestKept ? aspect / widestKept : 1.0;
         u32 off = 0;
         u32 offScreen = 0;
         for (f32 fovy = 20.0f; fovy <= 80.0f; fovy += 15.0f) {
@@ -157,7 +153,7 @@ namespace {
                     double y = 0.0;
                     canvasOfView(design, tanAcross, tanUp, fovy, &x16, &y16);
                     canvasOfView(display, tanAcross, tanUp, fovy, &x, &y);
-                    off += !(near(x, x16 * larger, 2e-2) && near(y, y16 * larger, 2e-2));
+                    off += !(near(x, x16, 2e-2) && near(y, y16, 2e-2));
                     // The same place by the screen's units, as calcScreenPosition gives it: the projection's NDC over the
                     // screen_width x 456 screen, then onto the canvas.
                     const double drawnHalf = tan(DisplayShape::drawnFovy(fovy, display) * (cPi / 360.0));
@@ -166,7 +162,7 @@ namespace {
                     f32 cx = 0.0f;
                     f32 cy = 0.0f;
                     DisplayShape::screenToCanvas(display, screenX, screenY, &cx, &cy);
-                    offScreen += !(near(cx, x16 * larger, 4e-2) && near(cy, y16 * larger, 4e-2));
+                    offScreen += !(near(cx, x16, 4e-2) && near(cy, y16, 4e-2));
                 }
             }
         }
@@ -178,10 +174,8 @@ namespace {
         const double drawnHalf = tan(DisplayShape::drawnFovy(fovy, display) * (cPi / 360.0));
         if (aspect < 16.0 / 9.0) {
             expect(near(drawnHalf * aspect, cameraHalf * 16.0 / 9.0, 1e-5), rShape.mName, "narrower than 16:9 the view keeps 16:9's width");
-        } else if (aspect <= widestKept) {
-            expect(near(drawnHalf, cameraHalf, 1e-6), rShape.mName, "from 16:9 to about 25.9:9 the view keeps its height");
         } else {
-            expect(near(drawnHalf * aspect, cameraHalf * widestKept, 1e-5), rShape.mName, "wider still the view keeps that shape's width");
+            expect(near(drawnHalf, cameraHalf, 1e-6), rShape.mName, "from 16:9 on the view keeps its height, to the widest shape");
         }
     }
 
