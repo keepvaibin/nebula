@@ -4437,7 +4437,8 @@ uint32_t gRenderPathsNew = 0u;
 // NEBULA_OPTION_DEV_PRESET_SAVE: whether the start plays on Dev Mode's 120-star preset saves (after gDevStart).
 bool dev_preset_saves();
 
-// The safe area inside the picture as the game's canvas has it (ui/safe_area.h).
+// What the corner displays keep clear of inside the picture, as the game's canvas has it (ui/safe_area.h): a cutout in a corner, never a
+// strip the system keeps for its gestures.
 galaxy::ui::SafeInsets picture_safe_insets() {
     const LumaSystemDisplay display = galaxy::luma_system::current_display();
 #if defined(NEBULA_HOST_RENDERER)
@@ -4445,8 +4446,7 @@ galaxy::ui::SafeInsets picture_safe_insets() {
 #else
     const double aspect = 0.0;
 #endif
-    return galaxy::ui::picture_insets(display.width, display.height,
-                                      {display.safe_left, display.safe_top, display.safe_right, display.safe_bottom}, aspect);
+    return galaxy::ui::picture_insets(display.width, display.height, galaxy::luma_system::corner_insets(), aspect);
 }
 
 #if defined(NEBULA_HOST_RENDERER)

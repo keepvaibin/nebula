@@ -82,7 +82,7 @@ namespace {
         }
     }
 
-    // The edges the player's choices and the display's safe area leave the corner displays.
+    // The edges the player's choices and a cutout in a corner leave the corner displays.
     HudFrame::Wish getWish() {
         const PlayOptions& rOptions = PlayOptionsOf::now();
         HudFrame::Wish wish;

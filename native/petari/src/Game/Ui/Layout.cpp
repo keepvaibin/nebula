@@ -524,7 +524,7 @@ namespace Ui {
         const HudFrame::Edges& rEdges = rCanvas.mEdges;
         f32 x = 0.0f;
         f32 y = 0.0f;
-        edgeOffset(rAnchor.mFit, rEdges, &x, &y);
+        edgeOffset(rAnchor.mFit, rCanvas, &x, &y);
         // A pane the game slides off the 16:9 canvas (local x reaching mWidth) must leave the wider one too.
         if (rAnchor.mFit & AnchorSlide) {
             x += pPane->mTranslate.x * deltaX / rAnchor.mWidth;

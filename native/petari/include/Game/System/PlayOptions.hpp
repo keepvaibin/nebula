@@ -10,7 +10,7 @@ struct PlayOptions {
     u32 mHudShape = NEBULA_HUD_MATCH;
     f32 mHudMargin = 0.0f;  // of the picture's height
     f32 mHudScale = 1.0f;
-    // The safe area's insets inside the picture, as shares of its width and height (NEBULA_OPTION_PICTURE_SAFE_*).
+    // What the corner displays keep clear of inside the picture (a cutout in a corner), as shares of its width and height (NEBULA_OPTION_PICTURE_SAFE_*).
     f32 mSafeLeft = 0.0f;
     f32 mSafeTop = 0.0f;
     f32 mSafeRight = 0.0f;

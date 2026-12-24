@@ -501,9 +501,9 @@ enum {
     NEBULA_OPTION_DEV_TEXT_RELOAD,
     /* NEBULA_OPTION_SAFE_TOP_RIGHT's for the top left corner: the left inset in the high 16 bits. */
     NEBULA_OPTION_SAFE_TOP_LEFT,
-    /* The safe area's insets inside the picture (what the bars beside a fitted picture already keep clear taken off), in
-       thousandths of the picture's height in the low 16 bits and of its width in the high 16: top and left, bottom and
-       right. */
+    /* What the corner displays keep clear of inside the picture: a cutout that stands in a corner, never a strip the
+       system keeps for its gestures (what the bars beside a fitted picture already keep clear taken off), in thousandths
+       of the picture's height in the low 16 bits and of its width in the high 16: top and left, bottom and right. */
     NEBULA_OPTION_PICTURE_SAFE_TOP_LEFT,
     NEBULA_OPTION_PICTURE_SAFE_BOTTOM_RIGHT,
     /* The corner displays (runtime settings HUD SHAPE, MARGIN and SIZE): bits 0-7 NEBULA_HUD_*, 8-15 the margin in

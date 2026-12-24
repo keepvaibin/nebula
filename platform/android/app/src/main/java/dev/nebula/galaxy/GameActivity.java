@@ -109,6 +109,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeSurfaceReturned();
     static native void nativePhoneMotion(float ax, float ay, float az, float gx, float gy, float gz, long timeNs);
     static native void nativePanelRate(float hz, float evenHz);
+    static native void nativeCutouts(int[] sides);
     static native boolean nativeEvenRefreshAsked();
     static native float nativeStepRate();
     static native void nativeDisplayVaries(int sdk, boolean hasArrSupport);
@@ -1069,6 +1070,26 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static final class GameSurface extends SDLSurface {
         GameSurface(Context context) {
             super(context);
+        }
+
+        // SDL's safe area holds the strips the system keeps for its gestures too; the game's corner displays keep clear of the
+        // cutouts alone (ui/safe_area.h corner_insets), so it is told where those stand.
+        @Override
+        public WindowInsets onApplyWindowInsets(android.view.View view, WindowInsets insets) {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                final android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                final java.util.List<android.graphics.Rect> holes = cutout != null ? cutout.getBoundingRects() : new ArrayList<>();
+                final int[] sides = new int[holes.size() * 4];
+                for (int i = 0; i < holes.size(); ++i) {
+                    final android.graphics.Rect hole = holes.get(i);
+                    sides[i * 4] = hole.left;
+                    sides[i * 4 + 1] = hole.top;
+                    sides[i * 4 + 2] = hole.right;
+                    sides[i * 4 + 3] = hole.bottom;
+                }
+                nativeCutouts(sides);
+            }
+            return super.onApplyWindowInsets(view, insets);
         }
 
         // The activity window's own surface once the game took it (one layer), else null: then SDL's own.

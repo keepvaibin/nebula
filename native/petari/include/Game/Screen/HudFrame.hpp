@@ -4,7 +4,7 @@
 #include <nebula_types.h>
 
 // Where the corner displays and the menus' corner buttons sit on a picture of any shape: as far out as the picture goes,
-// or as a 16:9 or 21:9 picture would (the player's HUD SHAPE), never under a notch or a rounded corner (the safe area), and
+// or as a 16:9 or 21:9 picture would (the player's HUD SHAPE), never under a cutout in that corner, and
 // further in by the player's HUD MARGIN. In the layouts' square units: the canvas is 456 high at 16:9 and wider.
 namespace HudFrame {
     struct Wish {

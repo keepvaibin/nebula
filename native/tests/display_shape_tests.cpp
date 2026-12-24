@@ -43,6 +43,7 @@ namespace {
         {"4:3 (2048x1536)", 2048, 1536, 624},  {"3:2 (2160x1440)", 2160, 1440, 702},   {"16:10 (2560x1600)", 2560, 1600, 748},
         {"16:9 (3840x2160)", 3840, 2160, 832}, {"21:9 (3440x1440)", 3440, 1440, 1118}, {"32:9 (3840x1080)", 3840, 1080, 1664},
         {"5:4 (1280x1024)", 1280, 1024, 586},  {"iPad (2732x2048)", 2732, 2048, 624},  {"9:21 (1080x2520)", 1080, 2520, 200},
+        {"1:1 (1080x1080)", 1080, 1080, 468},  {"48:9 (5760x1080)", 5760, 1080, 2496}, {"21:9 phone (2520x1080)", 2520, 1080, 1092},
     };
 
     const double cDesignWidth = 608.0 * 4.0 / 3.0;  // 16:9's canvas in square units
@@ -79,17 +80,31 @@ namespace {
         f32 x = 0.0f;
         f32 y = 0.0f;
         // A bar authored against the 16:9 canvas's top (y 228, square units, up) and its bottom, left and right sides.
-        Ui::edgeOffset(Ui::AnchorTop, canvas.mEdges, &x, &y);
+        Ui::edgeOffset(Ui::AnchorTop, canvas, &x, &y);
         expect(near(228.0 + y, halfHeight, 1e-3) && x == 0.0f, rShape.mName, "a top bar is flush with the picture's top: no gap above it");
-        Ui::edgeOffset(Ui::AnchorBottom, canvas.mEdges, &x, &y);
+        Ui::edgeOffset(Ui::AnchorBottom, canvas, &x, &y);
         expect(near(-228.0 + y, -halfHeight, 1e-3) && x == 0.0f, rShape.mName, "a bottom button is flush with the picture's bottom");
-        Ui::edgeOffset(Ui::AnchorLeft | Ui::AnchorTop, canvas.mEdges, &x, &y);
+        Ui::edgeOffset(Ui::AnchorLeft | Ui::AnchorTop, canvas, &x, &y);
         expect(near(-cDesignWidth * 0.5 + x, -halfWidth, 1e-3) && near(228.0 + y, halfHeight, 1e-3), rShape.mName,
                "a top-left display sits in the picture's corner");
-        Ui::edgeOffset(Ui::AnchorRight | Ui::AnchorBottom, canvas.mEdges, &x, &y);
+        Ui::edgeOffset(Ui::AnchorRight | Ui::AnchorBottom, canvas, &x, &y);
         expect(near(cDesignWidth * 0.5 + x, halfWidth, 1e-3) && near(-228.0 + y, -halfHeight, 1e-3), rShape.mName,
                "a bottom-right display sits in the picture's corner");
-        Ui::edgeOffset(0u, canvas.mEdges, &x, &y);
+        // With a margin and a cutout: the corner's button moves in, the bar along the top stays on the edge.
+        HudFrame::Wish moved;
+        moved.mMargin = 0.05f;
+        moved.mSafeLeft = 0.04f;
+        moved.mSafeTop = 0.03f;
+        const Ui::Canvas inner = LayoutAspect::canvasFor(display, moved);
+        Ui::edgeOffset(Ui::AnchorTop, inner, &x, &y);
+        expect(near(228.0 + y, halfHeight, 1e-3) && x == 0.0f, rShape.mName, "a bar along the top stays on the edge whatever the corners keep clear of");
+        Ui::edgeOffset(Ui::AnchorBottom, inner, &x, &y);
+        expect(near(-228.0 + y, -halfHeight, 1e-3) && x == 0.0f, rShape.mName, "and one along the bottom");
+        Ui::edgeOffset(Ui::AnchorLeft | Ui::AnchorTop, inner, &x, &y);
+        expect(-cDesignWidth * 0.5 + x > -halfWidth + 1.0 && 228.0 + y < halfHeight - 1.0, rShape.mName, "a corner's button moves in for them");
+        Ui::edgeOffset(Ui::AnchorTop | Ui::AnchorHud, inner, &x, &y);
+        expect(228.0 + y < halfHeight - 1.0, rShape.mName, "and so does a display of the HUD at the middle of the top");
+        Ui::edgeOffset(0u, canvas, &x, &y);
         expect(x == 0.0f && y == 0.0f, rShape.mName, "a centred menu stays at the centre");
         // A full-screen backing's draw size is the canvas (AnchorFill on a wide canvas).
         expect(canvas.mWide && near(canvas.mWidth, display.layout_width, 1e-4) && near(canvas.mHeight, halfHeight * 2.0, 1e-3), rShape.mName,
@@ -294,7 +309,7 @@ namespace {
                pAt, "screen and canvas positions convert by DisplayShape");
         expect(holds("Screen/LayoutAspect.cpp", "return LayoutAspect::canvasFor(MR::getDisplay(), getWish());"), pAt,
                "the layouts are placed on LayoutAspect::canvasFor's canvas");
-        expect(holds("Ui/Layout.cpp", "edgeOffset(rAnchor.mFit, rEdges, &x, &y);") &&
+        expect(holds("Ui/Layout.cpp", "edgeOffset(rAnchor.mFit, rCanvas, &x, &y);") &&
                    holds("Ui/Layout.cpp", "const CinemaBar bar = cinemaBar(rCanvas, pPane->mSize.height, (rAnchor.mFit & AnchorCinemaUpper) != 0);"),
                pAt, "anchored panes and cinema bars move by Ui::edgeOffset and Ui::cinemaBar");
         expect(holds("Effect/ParticleDrawExecutor.cpp", "const f32 width = DisplayShape::effectHalfWidth(MR::getDisplay());") &&

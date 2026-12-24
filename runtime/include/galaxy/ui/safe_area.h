@@ -8,12 +8,37 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <span>
 
 namespace galaxy::ui {
 
 struct SafeInsets {
     std::uint32_t left = 0u, top = 0u, right = 0u, bottom = 0u;
 };
+
+// A camera hole or a notch, in the window's pixels.
+struct Cutout {
+    std::uint32_t left = 0u, top = 0u, right = 0u, bottom = 0u;
+};
+
+// What the game's corner displays keep clear of, in the window's pixels: nothing but a cutout that stands in a corner itself. They sit as
+// far from the edges as the game draws them at 16:9, on every screen. The strips a system keeps for its gestures (a phone's back swipe) take
+// no room from them, nor does a hole in the middle of an edge: moved in for those, the counters and buttons left their corners on both
+// sides of every phone. A cutout in a corner moves the display there by the shorter of the two ways that clear it.
+[[nodiscard]] inline SafeInsets corner_insets(std::uint32_t width, std::uint32_t height, std::span<const Cutout> cutouts) noexcept {
+    const std::uint32_t reach = std::min(width, height) * 3u / 8u;  // the tallest corner display (LIFE) ends there
+    SafeInsets out;
+    for (const Cutout& c : cutouts) {
+        if (c.right <= c.left || c.bottom <= c.top || c.right > width || c.bottom > height) continue;
+        const bool left = c.left < reach, right = c.right > width - reach, top = c.top < reach, bottom = c.bottom > height - reach;
+        if ((!left && !right) || (!top && !bottom)) continue;
+        const std::uint32_t across = left ? c.right : width - c.left;
+        const std::uint32_t down = top ? c.bottom : height - c.top;
+        std::uint32_t& side = across <= down ? (left ? out.left : out.right) : (top ? out.top : out.bottom);
+        side = std::max(side, std::min(across, down));
+    }
+    return out;
+}
 
 // `window`'s insets in pixels as thousandths of the fitted picture's width (left, right) and height (top, bottom).
 // `aspect`: the picture's width over its height; 0 or less: it fills the window.

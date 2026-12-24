@@ -47,11 +47,17 @@ namespace Ui {
         HudFrame::Edges mEdges;  // where AnchorLeft, Right, Top and Bottom go
     };
 
-    // How far an anchored pane's branch moves for the edges it follows (square units, y up): AnchorLeft and AnchorRight
-    // out to the sides HudFrame::edges gives, AnchorTop and AnchorBottom up and down to the top and bottom it gives.
-    inline void edgeOffset(u32 fit, const HudFrame::Edges& rEdges, f32* pX, f32* pY) {
+    // How far an anchored pane's branch moves for the edges it follows (square units, y up): a corner's button or display
+    // (AnchorLeft, AnchorRight, AnchorHud) out to the edges HudFrame::edges gives. A menu's bar along the top or the bottom
+    // (the file select's Copy, Icon and Erase) is drawn against the picture's own edge and stays on it, whatever a corner
+    // keeps clear of and whatever margin the player gives the HUD: moved in with those, a strip of sky showed above it.
+    inline void edgeOffset(u32 fit, const Canvas& rCanvas, f32* pX, f32* pY) {
+        const HudFrame::Edges& rEdges = rCanvas.mEdges;
+        const bool corner = (fit & (AnchorLeft | AnchorRight | AnchorHud)) != 0;
         *pX = (fit & AnchorLeft) ? -rEdges.mLeft : (fit & AnchorRight) ? rEdges.mRight : 0.0f;
-        *pY = (fit & AnchorTop) ? rEdges.mTop : (fit & AnchorBottom) ? -rEdges.mBottom : 0.0f;
+        *pY = (fit & AnchorTop)      ? (corner ? rEdges.mTop : rCanvas.mVerticalDelta)
+              : (fit & AnchorBottom) ? -(corner ? rEdges.mBottom : rCanvas.mVerticalDelta)
+                                     : 0.0f;
     }
 
     // A cinema bar (AnchorCinemaUpper, AnchorCinemaLower) of authored or animated height `height` on a canvas taller than

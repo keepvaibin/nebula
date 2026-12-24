@@ -25,6 +25,7 @@
 #include <mutex>
 #include <new>
 #include <utility>
+#include <vector>
 
 // The codecs, private to this file (section 5): no symbol meets the render layer's copy of stb.
 #if defined(_MSC_VER)
@@ -267,6 +268,8 @@ std::string link_site(const char* url) {
 constexpr std::size_t kDisplayWords = sizeof(LumaSystemDisplay) / sizeof(std::uint32_t);
 std::mutex g_display_write;
 LumaSystemDisplay g_display_last{};  // the writer's (g_display_write)
+std::mutex g_cutouts_mutex;
+std::vector<ui::Cutout> g_cutouts;  // the platform's last word (g_cutouts_mutex)
 std::atomic<std::uint32_t> g_display_sequence{0};
 std::array<std::atomic<std::uint32_t>, kDisplayWords> g_display_words{};
 
@@ -1144,6 +1147,17 @@ void set_platform(const Platform* platform) noexcept {
 
 LumaSystemDisplay current_display() noexcept {
     return read_display();
+}
+
+void set_cutouts(std::span<const ui::Cutout> cutouts) noexcept {
+    const std::lock_guard<std::mutex> lock(g_cutouts_mutex);
+    g_cutouts.assign(cutouts.begin(), cutouts.end());
+}
+
+ui::SafeInsets corner_insets() noexcept {
+    const LumaSystemDisplay display = read_display();
+    const std::lock_guard<std::mutex> lock(g_cutouts_mutex);
+    return ui::corner_insets(display.width, display.height, g_cutouts);
 }
 
 void display_changed(const LumaSystemDisplay& now) noexcept {

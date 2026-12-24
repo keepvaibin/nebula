@@ -2625,6 +2625,21 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePane
     galaxy::render::g_even_refresh_hz.store(even_hz > 1.0f ? even_hz : 0.0f, std::memory_order_relaxed);
 }
 
+// The display's cutouts in the window's pixels, four numbers each (left, top, right, bottom), whenever the window's insets are given anew.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeCutouts(JNIEnv* env, jclass, jintArray sides) {
+    std::vector<jint> given(sides != nullptr ? static_cast<std::size_t>(env->GetArrayLength(sides)) / 4u * 4u : 0u);
+    if (!given.empty()) {
+        env->GetIntArrayRegion(sides, 0, static_cast<jsize>(given.size()), given.data());
+    }
+    std::vector<galaxy::ui::Cutout> cutouts;
+    for (std::size_t i = 0u; i < given.size(); i += 4u) {
+        const auto side = [&](std::size_t k) { return static_cast<std::uint32_t>(std::max(given[i + k], 0)); };
+        cutouts.push_back({side(0u), side(1u), side(2u), side(3u)});
+        std::fprintf(stderr, "[window] a cutout: %u %u to %u %u\n", side(0u), side(1u), side(2u), side(3u));
+    }
+    galaxy::luma_system::set_cutouts(cutouts);
+}
+
 // Whether the game asks the display for that even rate (render/first_start.h EvenRate).
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_nebula_galaxy_GameActivity_nativeEvenRefreshAsked(JNIEnv*, jclass) {
     return galaxy::render::g_even_refresh_asked.load(std::memory_order_relaxed) ? JNI_TRUE : JNI_FALSE;
