@@ -2104,6 +2104,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
+    // What blends and is not for the eye's ray to find (kRtItemRinged).
+    const auto passed = [&in](std::uint32_t id, std::uint32_t mask) {
+        const std::size_t flags = std::size_t{id} * kRtItemWords + 1u;
+        return (mask & rt::kMaskBlended) != 0u && (flags >= in.items.size() || (in.items[flags] & kRtItemRinged) == 0u);
+    };
     for (std::size_t n = 0; n < in.instances.size(); ++n) {
         const RtInstanceIn& instance = in.instances[n];
         const std::uint8_t owner = water_items.instances[n];
@@ -2119,6 +2124,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : instance.mask, name, instance.faces,
                      instance.kind);
+        if (passed(instance.id, instance.mask)) {
+            scene_.mark_not_opaque();
+        }
         if (instance.mirror_view) {
             scene_.mark_mirror_view();
         }
@@ -2136,6 +2144,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
                              in.skins[i].kind);
+        if (passed(in.skins[i].id, in.skins[i].mask)) {
+            scene_.mark_not_opaque();
+        }
         if (in.skins[i].mirror_view) {
             scene_.mark_mirror_view();
         }

@@ -1367,12 +1367,13 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         if (id == pool.id) {
             ok &= expect(mask == rt::kMaskBlended, "a pool no body of the stage's covers stays as drawn");
+            ok &= expect((placed.flags >> 24u & rt::kInstanceNotOpaque) != 0u, "and the eye's ray for the rings passes it (rt_water_vis.hlsli)");
         }
         if (id != sea.id && id != channel.id) {
             continue;
         }
         if (placed.from == rt::kPlaceFromViewAt) {
-            (mask == rt::kMaskBlended ? rings_masked : rings_unmasked) += 1u;
+            (mask == rt::kMaskBlended && (placed.flags >> 24u & rt::kInstanceNotOpaque) == 0u ? rings_masked : rings_unmasked) += 1u;
         } else {
             (mask == 0u ? flat_unmasked : flat_masked) += 1u;
         }
