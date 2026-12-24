@@ -103,15 +103,10 @@ uint line_level() {  // kLineSmooth's: 0 at Ultra, 1 at High
 // The lines' light is an integral, without noise, and mostly runs straight over a few pixels of one face; so it is worked out at some pixels and taken by the
 // others from the four about them (`from`, by `share`). How densely, the tile says for each patch (rt_lines.hlsl line_rates), for the light with the wide
 // highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,
-// where that holds between those; 3 the same where it may not, on the lamps' checkerboard alone, whose turns the denoiser joins; 0 every one. One of a 2 x 2 is
-// taken by those that face as it does and are as rough. True: the pixel is worked out itself. Below Ultra no patch asks for more than one of each 2 x 2.
+// where that holds between those; 0 every one. One of a 2 x 2 is taken by those that face as it does and are as rough. True: the pixel is worked out itself.
 // On the lamps' checkerboard, which leaves out half the pixels, half of those ones are left out too: one of every second 2 x 2 (rt_line_fit.hlsli
-// line_grid).
+// line_grid). Which pixels these are never changes.
 static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
-LineGrid line_grid_now(int2 pixel) {
-    const bool thin = g_pass.y != 0u;
-    return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);  // (at Ultra without the checkerboard nothing moves from frame to frame)
-}
 uint line_rate(Texture2D<uint2> tiles, int2 pixel, uint lobe) {
     const uint quarter = (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
     return tiles.Load(int3(line_texel(uint2(pixel) >> 4u, kLineHead), 0)).y >> (quarter * 4u + lobe * 2u) & 3u;
@@ -129,9 +124,8 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
         }
         return all((at - 1) * (at - 6) == 0);
     }
-    const bool every = rate == 0u || (rate == 3u && g_pass.y == 0u);
-    const LineGrid grid = line_grid_now(pixel);
-    if (every || all(grid.part == 0.0f)) {
+    const LineGrid grid = line_grid(pixel, g_pass.y != 0u);
+    if (rate == 0u || all(grid.part == 0.0f)) {
         [unroll] for (uint c = 0u; c < 4u; ++c) {
             from[c] = pixel;
             share[c] = c == 0u ? 1.0f : 0.0f;

@@ -1601,32 +1601,22 @@ bool the_lines_loops_end() {
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
-// The held ratios of a highlight of many lines (rt_line_light.hlsl line_cell): one texel sums up to four pixels in one word, so no part of it may run into the
-// next; the texel is their mean (their most, planted, ran up by a quarter in five frames where all four are worked out); and every texel is written always.
-bool the_lines_ratios_fit() {
-    const std::string text = shader("rt_line_light.hlsl");
-    const bool ok = expect(holds(text, "kLineRatioFrames = 16.0f, kLineRatioMost = 63.0f;") && holds(text, "return uint(held.x * 4096.0f + 0.5f) | uint(min(held.y, 31.0f)) << 20u | 1u << 27u;") &&
-                               4u * (63u * 4096u + 1u) < 1u << 20u && 4u * 31u < 1u << 7u && 4u < 1u << 5u,
-                           "rt_line_light.hlsl: four pixels' ratios, frames and number each stay in their bits");
-    const auto held = [](bool mean) {  // four pixels draw a ratio about 1 each frame and hold it with their texel's
-        double texel = 0.0, all = 0.0;
-        std::uint32_t seed = 7u;
-        for (int frame = 0; frame < 2000; ++frame) {
-            const double frames = std::min(frame, 15);
-            double sum = 0.0, most = 0.0;
-            for (int pixel = 0; pixel < 4; ++pixel) {
-                seed = seed * 1664525u + 1013904223u;
-                const double own = texel + (2.0 * (seed >> 8u) / 16777216.0 - texel) / (frames + 1.0);
-                sum += own;
-                most = std::max(most, own);
-            }
-            texel = mean ? sum / 4.0 : most;
-            all += texel;
-        }
-        return all / 2000.0;
+// A line's highlight is one closed form a lobe and segment (rt_strand_shine.hlsli), and every segment that a patch lists is summed in every frame
+// (rt_line_light.hlsl): no loop over pieces, no arc's angle, no picture read, nothing of a frame before. Planted: a loop; the frame's number in the grid.
+bool the_lines_shine_in_closed_form() {
+    const auto closed = [](const std::string& text) {
+        const std::string sums = body(text, "float rt_lobe_line(") + body(text, "float3 rt_strand_shine_of(");
+        return sums.size() > 2000u && sums.find("for (") == std::string::npos && sums.find("while (") == std::string::npos && text.find("atan") == std::string::npos && text.find(".Load(") == std::string::npos &&
+               sums.find("pbr_dfg") == std::string::npos;
     };
-    const bool straight = expect(std::fabs(held(true) - 1.0) < 0.03 && held(false) > 1.2, "a texel's ratio is the mean of its pixels', which drifts nowhere");
-    return ok && straight && expect(holds(text, "sum & 0xFFFFFu) / 4096.0f") && holds(text, "g_ratios[texel] = float4(line_celled(held.x), line_celled(held.y));"), "rt_line_light.hlsl: a texel is read back as it was summed");
+    const auto whole = [](const std::string& text, const std::string& fit) {
+        return holds(text, "rt_strand_shine_of(seen, on.face, r / way, line_.r2, line_.reach2)") && text.rfind("before") == text.find("before. So a line") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
+               body(fit, "LineGrid line_grid(").find("g_more") == std::string::npos;
+    };
+    const std::string shine = shader("rt_strand_shine.hlsli"), light = shader("rt_line_light.hlsl"), fit = shader("rt_line_fit.hlsli");
+    const auto after = [](std::string text, const std::string& line, const char* more) { return text.insert(std::min(text.find(line), text.size() - line.size()) + line.size(), more); };
+    return expect(closed(shine) && !closed(after(shine, "    // g from there on.\n", "    for (uint k = 0u; k < 2u; ++k) {}\n")), "rt_strand_shine.hlsli: a segment's highlight is worked out once a lobe") &
+           expect(whole(light, fit) && !whole(light, after(fit, "    LineGrid grid;\n", "    pixel.x += int(g_more.y & 1u);\n")), "rt_line_light.hlsl: every segment, in every frame, at the same pixels");
 }
 
 // The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
@@ -1641,9 +1631,8 @@ bool the_lines_pixels_take_turns() {
     std::string planted = list;
     const std::size_t at = planted.find("rt_part(kPartLights) >= 2u && ");
     return expect(low_is_plain(list) && !low_is_plain(planted.erase(std::min(at, planted.size()), 30u)), "rt_lines.hlsli: Low's lines light bodies alone") &
-           expect(holds(list, "return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);") && holds(list, "const LineGrid grid = line_grid_now(pixel);") &&
-                      holds(list, "if (every || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
-                      holds(light, "const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
+           expect(holds(list, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "if (rate == 0u || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
+                      holds(light, "const bool stays = all(line_grid(pixel, g_pass.y != 0u).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
                   "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
 }
 
@@ -3394,7 +3383,7 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
-    ok &= the_lines_ratios_fit();
+    ok &= the_lines_shine_in_closed_form();
     ok &= the_lines_pixels_take_turns();
     ok &= the_lamps_take_turns_in_fours();
     ok &= a_reflections_history_goes_with_its_image();

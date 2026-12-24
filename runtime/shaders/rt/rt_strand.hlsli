@@ -138,27 +138,9 @@ float3 rt_segment_place(RtSeen seen, float3 facing, float u, float r) {
     const float3 to = seen.foot + seen.way * u;
     return to + facing * rt_strand_raised(dot(facing, to), r);
 }
-// The straight piece of it a face sees: `cut` 0 where it stands clear of the face, 1 where the face cuts its body, raised to the middle of what
-// shows (straight too). None: its half_ is 0.
-RtSeen rt_segment_piece(RtSeen seen, float3 facing, float r, uint cut) {
-    RtSeen piece = seen;
-    piece.half_ = 0.0f;
-    const float2 shows = rt_strand_between(seen.s - seen.half_, seen.s + seen.half_, dot(facing, seen.foot), dot(facing, seen.way), cut == 0u ? r : -r, cut == 0u ? 1e9f : r);
-    const float u0 = shows.x, u1 = shows.y;
-    if (!(u1 - u0 > 1e-3f)) {
-        return piece;
-    }
-    piece.s = 0.5f * (u0 + u1);
-    piece.half_ = 0.5f * (u1 - u0);
-    if (cut != 0u) {
-        const float3 a = rt_segment_place(seen, facing, u0, r), b = rt_segment_place(seen, facing, u1, r), along = b - a;
-        const float size = max(length(along), 1e-3f);
-        piece.way = along / size;
-        piece.half_ = 0.5f * size;
-        piece.s = dot(a, piece.way) + piece.half_;
-        piece.foot = a - piece.way * dot(a, piece.way);
-    }
-    return piece;
+// How far off its nearest place is, a unit at least.
+float rt_segment_far(RtSeen seen) {
+    return max(length(seen.foot + seen.way * max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f))), 1.0f);
 }
 
 // ---- A strand as finely as a place needs it. Behind its pieces the list holds their joints (rt_emitters.cpp join_segments): each two, four, eight

@@ -90,8 +90,7 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
-    // Where many show, how much of their weights' sum the few drawn found, a texel each 2 x 2 pixels, held over the frames (rt_line_light.hlsl).
-    LineTiles, LineLight, LineShine, LinePick, LineRatios, LineRatiosBefore,
+    LineTiles, LineLight, LineShine, LinePick,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
@@ -227,9 +226,8 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, false, false, true},
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::LineLight, "line-light",
-     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles, RtRes::Motion, RtRes::GuideBefore, RtRes::LineRatiosBefore},
-     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick, RtRes::LineRatios}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::LineLight, "line-light", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles},
+     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
@@ -519,7 +517,7 @@ static_assert(kRtPathsMost % kRtPathsEach == 0u);
 // Reference: full size, made only while the reference picture is asked for.
 // Froxel: kRtFroxels, a volume. ClearTiles: a texel a tile of 16 x 16 pixels, once a kind (RtClearTiles).
 // Guides: full size, made only while an outside denoiser asks for its guides. Thirds: a texel a block of 3 x 3 pixels.
-enum class RtSize : std::uint8_t { Full, Half, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles, Thirds };
+enum class RtSize : std::uint8_t { Full, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles, Thirds };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -530,7 +528,6 @@ struct RtResInfo {
 // The resource a `Before` is the frame before's image of; the resource itself otherwise.
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
-           : res == RtRes::LineRatiosBefore  ? RtRes::LineRatios
            : res == RtRes::NormalsBefore     ? RtRes::Normals
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
@@ -2137,7 +2134,6 @@ private:
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
-    bool lines_before_ = false;  // and the glowing lines' own: their ratios are there
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
     bool seen_before_ = false;        // the frame before kept the light on what it showed for another denoiser's frames (LightSeen)

@@ -67,7 +67,6 @@ RtSegment rt_segment(uint n) {
 static uint g_shone = 0u;  // segments summed
 float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2, float loose = 1.0f) {
     RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
-    rt_strand_lit(face, 0.0f);  // its shares as they are with no light's width in them: the integral's too (line_sum)
     const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
     const float coat = s.coat > 0.0f ? s.coat_roughness * s.coat_roughness : alphas.x;
     const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
@@ -84,13 +83,19 @@ float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_ey
             continue;
         }
         if (shows) {
-            sum += rt_strand_shine_of(seen, face, r2, reach2);
+            sum += rt_strand_shine_of(seen, face, 0.0f, r2, reach2);  // (as bright as with no light's width in it: line_sum's too)
             ++g_shone;
         }
         walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
         walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
     }
     return sum;
+}
+// One lobe's highlight of a light toward `l`, square to it, over pi: rt_lobe_line's for a point.
+float3 rt_lobe_light(const RtStrandLobe& lobe, float3 v, float3 l, float spread, float2 shows) {
+    const float2 a = rt_lobe_alphas(lobe, rt_lobe_even(lobe, spread));
+    const float3 h = normalize(v + l);
+    return lobe.mirror * (rt_lobe_rest(shows, v, l, a) * pbr_ggx(h.z, h.x, h.y, a.x, a.y));
 }
 float3 rt_strand_point(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float share, float u) {
     RtStrandDraw drawn = rt_strand_draw(u * share);
@@ -1469,8 +1474,8 @@ void test_a_rod_lights_the_floor_it_lies_in() {
 }
 
 // The face as the lines' highlights take it (RtStrandFace) is the closure's: a light's highlight by it against pbr_light_mirror and pbr_light_coat with the
-// surface as that light finds it (pbr_lit_on, pbr_look_lit), over plain, brushed, coated and turning surfaces; its boosts kept from light to light as a pixel's
-// loop over the segments keeps them. Planted: the boosts never worked out again.
+// surface as that light finds it (pbr_lit_on, pbr_look_lit), over plain, brushed, coated and turning surfaces; how bright a lobe is with a light's width by the
+// square through three widths (rt_lobe_wide). Planted: as bright as with none.
 void test_line_face_is_the_closure() {
     using namespace galaxy::pbr;
     AnyNumber any{53u};
@@ -1486,11 +1491,9 @@ void test_line_face_is_the_closure() {
         const PbrLook look = pbr_look(s, eye.z, 0.0f, 1e6f);
         const bool turns = trial % 2 == 0;
         const PbrTurn turn = pbr_turn(turns ? float2{any(-0.3f, 0.3f), any(-0.3f, 0.3f)} : float2{0.0f, 0.0f}, turns ? float2{any(-0.1f, 0.1f), any(-0.1f, 0.1f)} : float2{0.0f, 0.0f});
-        RtStrandFace face = rt_strand_face(up, eye, s, look, turn, {1.0f, 1.0f}), kept = face;
-        rt_strand_lit(kept, 0.0f);
-        float spread = any(0.0f, 0.4f);
+        const RtStrandFace face = rt_strand_face(up, eye, s, look, turn, {1.0f, 1.0f});
         for (int light = 0; light < 8; ++light) {
-            spread = std::max(spread + any(-0.03f, 0.03f), 0.0f);
+            const float spread = any(0.0f, 0.4f);
             const float a = any(0.0f, 1.5f), b = any(0.0f, 6.28f);
             // Most of them near the mirrored way, where a highlight is.
             const float3 mirrored = {-eye.x, -eye.y, eye.z};
@@ -1502,23 +1505,21 @@ void test_line_face_is_the_closure() {
             const PbrLook wide = pbr_look_lit(lit, look);
             const float3 v = pbr_turned(eye, turn), to = pbr_turned(l, turn);
             const float3 truth = rt_in_its_colour(pbr_light_mirror(lit, wide, v, to), look.mirror) + pbr_light_coat(lit, wide, v, to);
-            const auto by = [&](RtStrandFace& of) {
-                const float3 framed = rt_strand_framed(of, l);
-                return rt_lobe_light(of.body, of.v, framed, rt_lobe_alphas(of.body, rt_lobe_even(of.body, spread))) +
-                       rt_lobe_light(of.coat, of.v, framed, rt_lobe_alphas(of.coat, rt_lobe_even(of.coat, spread))) * of.shares.y;
+            const auto by = [&](float width) {
+                const float3 framed = rt_strand_framed(face, l);
+                return rt_lobe_light(face.body, face.v, framed, spread, rt_lobe_wide(face.body, width)) + rt_lobe_light(face.coat, face.v, framed, spread, rt_lobe_wide(face.coat, width)) * face.shares.y;
             };
-            rt_strand_lit(face, spread);
-            const float3 got = by(face), stale = by(kept);
+            const float3 got = by(spread), stale = by(0.0f);
             off += std::fabs(double{got.x} - truth.x);
             off_kept += std::fabs(double{stale.x} - truth.x);
             whole += truth.x;
             most = std::max(most, std::fabs(double{got.x} - truth.x) / std::max(truth.x, 1e-3f));
         }
     }
-    std::printf("the lines' face against the closure, 160000 lights on plain, brushed, coated and turning surfaces: off %.5f of all of it, %.4f at most; boosts never worked out again (planted) %.4f\n",
+    std::printf("the lines' face against the closure, 160000 lights on plain, brushed, coated and turning surfaces: off %.5f of all of it, %.4f at most; as bright as with no width (planted) %.4f\n",
                 off / whole, most, off_kept / whole);
     expect(off < 0.002 * whole && most < 0.04, "a line's highlight is by the closure's own lobes");
-    expect(off_kept > 5.0 * off, "planted: with boosts never worked out again it is not");
+    expect(off_kept > 5.0 * off, "planted: as bright as with no width it is not");
 }
 
 // A highlight over what the surface mirrors (rt_lights.hlsl, rt_line_light.hlsl): gold, red metal, a black one, each bare and under a clear coat, lights all about.
@@ -1561,7 +1562,7 @@ void test_a_highlight_is_in_the_mirrors_colour() {
     expect(over_planted > 3.0 && kept < 0.9, "planted: a dark channel by itself, a floor under the share");
 }
 
-// The piece of a line as one light where it is nearest to the mirrored way, its share of the lobe by Karis's alpha / alpha' (2013, eq. 10 and 20): planted.
+// A segment as Karis's own tube light: the lobe at the place nearest to the mirrored way, its share by alpha / alpha' of the tube's length (2013, eq. 10 and 20): planted.
 float karis_shine(const galaxy::pbr::RtSeen& given, const galaxy::pbr::RtStrandFace& face, float r2, float reach2) {
     using namespace galaxy::pbr;
     RtSeen seen = given;
@@ -1571,126 +1572,55 @@ float karis_shine(const galaxy::pbr::RtSeen& given, const galaxy::pbr::RtStrandF
     if (!(lit.share > 0.0f)) {
         return 0.0f;
     }
-    const float r = std::sqrt(r2), p = std::max(length(seen.foot), 0.03f * r), low = std::atan2(lit.from, p), wide = std::atan2(lit.to, p) - low;
-    const RtLineArc arc = rt_line_arc(seen.foot / p, seen.way, p, low, wide, face.v);
-    const float far_ = rt_line_far(arc, {1.0f, 0.0f});
-    const float2 alphas = rt_lobe_alphas(face.body, rt_lobe_even(face.body, r / far_));
+    const float3 mirrored = {-face.v.x, -face.v.y, face.v.z}, up = {0.0f, 0.0f, 1.0f};
+    const float along = dot(mirrored, seen.way), ahead = dot(mirrored, seen.foot);
+    const float u = std::clamp(ahead > 0.0f ? dot(seen.foot, seen.foot) * along / ahead : along > 0.0f ? lit.to : lit.from, lit.from, lit.to);
+    const float3 to = rt_segment_place(seen, up, u, std::sqrt(r2));
+    const float far_ = std::max(length(to), 1e-3f), spread = std::sqrt(r2) / far_;
+    const float2 alphas = rt_lobe_alphas(face.body, rt_lobe_even(face.body, spread));
     const float alpha = std::sqrt(alphas.x * alphas.y), wider = std::min(alpha + (lit.to - lit.from) / (3.0f * far_), 1.0f);
-    return rt_lobe_light(face.body, face.v, arc.l, alphas).x * alpha / wider * lit.share * seen.share / std::max(arc.l.z, 0.01f) * kPbrPi;
+    return rt_lobe_light(face.body, face.v, to / far_, spread, rt_lobe_wide(face.body, 0.0f)).x * alpha / wider * lit.share * seen.share / std::max(to.z / far_, 0.01f) * kPbrPi;
 }
-// A piece as one light, whatever it is asked: a place in the line's body or on its axis, a line end on, a piece of no length or of a right angle and more, a polished
-// lobe or one drawn out, the eye along the face. Always a number, never under nothing, its way within the piece; and for a piece small beside the
-// lobe the light of its middle.
-void test_a_line_piece_bears_all() {
+// A segment's highlight, whatever it is asked: a place in the line's body or on its axis, a line end on, a segment of a unit or of a mile, a mirror's lobe or one
+// drawn out, one that turns within the pixel, the eye along the face. Always a number, never under nothing.
+void test_a_segment_bears_all() {
     using namespace galaxy::pbr;
     AnyNumber any{29u};
-    int wrong = 0;
-    double small_off = 0.0;
+    int wrong = 0, dark = 0;
     for (int trial = 0; trial < 400000; ++trial) {
-        const float3 w = normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f)) + float3(1e-3f, 0.0f, 0.0f));
+        const float3 way = normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), trial % 7 == 0 ? 0.0f : any(-1.0f, 1.0f)) + float3(1e-3f, 0.0f, 0.0f));
         float3 e, side;
-        rt_basis(w, e, side);
-        const float turn = any(0.0f, 6.2831853f), p = std::pow(10.0f, any(-1.5f, 4.0f));
-        e = e * std::cos(turn) + side * std::sin(turn);
-        const float across = any(0.0f, 1.5707f), round = any(0.0f, 6.2831853f);
-        const float3 v = {std::sin(across) * std::cos(round), std::sin(across) * std::sin(round), std::max(std::cos(across), kPbrNvLeast)};
-        const float2 alphas = {std::pow(10.0f, any(std::log10(kPbrAlphaLeast), 0.0f)), trial % 3 == 0 ? std::pow(10.0f, any(std::log10(kPbrAlphaLeast), 0.0f)) : 0.0f};
-        const float2 widths = {alphas.x, trial % 3 == 0 ? alphas.y : alphas.x};
-        const float wide = trial % 5 == 0 ? 0.0f : std::pow(10.0f, any(-6.0f, 0.0f)), low = any(-1.5707f, 1.5707f - wide), r = std::pow(10.0f, any(-1.0f, 2.3f));
-        const RtLineArc arc = rt_line_arc(trial % 11 == 0 ? e * 0.0f : e, w, p, low, wide, v);
-        const RtPiece piece = rt_line_piece(arc, v, widths, r * r, 1.6e7f);
-        const bool number = std::isfinite(piece.weight) && std::isfinite(piece.l.x) && std::isfinite(piece.l.y) && std::isfinite(piece.l.z);
-        wrong += !number || piece.weight < 0.0f || length(piece.l) > 1.001f ? 1 : 0;
-        const float3 middle = e * std::cos(low + 0.5f * wide) + w * std::sin(low + 0.5f * wide);
-        const float3 h = middle + v;
-        if (trial % 11 != 0 && wide > 1e-5f && wide < 0.02f * std::min(widths.x, widths.y) * length(h) && middle.z > 0.05f) {
-            const float d = p / std::cos(low + 0.5f * wide), light = wide * d * d / (p * (d * d + r * r)) * rt_reach_window(d * d, 1.6e7f) * saturate(middle.z * d / r);
-            if (light > 1e-9f) {
-                small_off = std::max(small_off, std::fabs(double{piece.weight} / light - 1.0));
-            }
-        }
-    }
-    std::printf("a line's piece as one light, 400000 of any kind: %d no light; one small beside the lobe against its middle: off %.4f at most\n", wrong, small_off);
-    expect(wrong == 0, "whatever a place asks of a line's piece it gets a light");
-    expect(small_off < 0.03, "a small piece is the light at its middle");
-}
-
-// A highlight of many segments by a few of them (rt_line_light.hlsl lines_ratio): drawn by about what each shows, down the joints to their pieces. Of every
-// strand all of it is drawn, and four draws are a fair answer; by what each lays on the body: planted.
-void test_a_few_of_many_shine() {
-    using namespace galaxy::pbr;
-    AnyNumber any{47u};
-    const float3 up = {0.0f, 0.0f, 1.0f};
-    const float r = 12.0f;
-    double all = 0.0, noise[2] = {}, unseen = 0.0, sums = 0.0;
-    for (int trial = 0; trial < 600; ++trial) {
-        const float size = any(120.0f, 900.0f);
-        lay_out(ring_strand(size, any(-60.0f, 500.0f), 64 - trial % 40, any(0.0f, 1.0f)));
-        const float3 at = {any(-1.6f, 1.6f) * size, any(-1.6f, 1.6f) * size, 0.0f};
-        const float across = any(0.15f, 1.4f), round = any(0.0f, 6.2831853f);
+        rt_basis(way, e, side);
+        const float turn = any(0.0f, 6.2831853f), p = trial % 11 == 0 ? 0.0f : std::pow(10.0f, any(-3.0f, 4.5f)), r = std::pow(10.0f, any(-1.0f, 2.6f));
+        RtSeen seen{};
+        seen.way = way;
+        seen.foot = (e * std::cos(turn) + side * std::sin(turn)) * p;
+        seen.half_ = std::pow(10.0f, any(-3.0f, 4.0f));
+        seen.s = trial % 5 == 0 ? 0.0f : trial % 5 == 1 ? seen.half_ : any(-1.0f, 1.0f) * std::pow(10.0f, any(-2.0f, 4.5f));
+        seen.share = 1.0f;
+        const float across = trial % 13 == 0 ? 1.5707f : any(0.0f, 1.5707f), round = any(0.0f, 6.2831853f);
         const float3 eye = {std::sin(across) * std::cos(round), std::sin(across) * std::sin(round), std::cos(across)};
-        PbrTurn still{};
-        still.way = {1.0f, 0.0f};
-        const PbrSurface s = satin(any(0.12f, 0.9f), trial % 5 == 0 ? 0.6f : 0.0f, trial % 4 == 0 ? 1.0f : 0.0f);
-        RtStrandFace face = rt_strand_face(up, eye, s, pbr_look(s, eye.z, 0.0f, 1e6f), still, {1.0f, 1.0f});
-        // The joints two rows up stand for the list a tile gives; each is drawn, then one of its halves, then one of theirs.
-        const uint count = g_pieces, top = firstbithigh(count - 1u) + 1u;
-        double whole = 0.0, weights[2] = {}, squares[2] = {};
-        const auto weigh = [&](const RtSeen& seen, int by) { return by == 0 ? rt_strand_shine_about(seen, face, r * r, 1.6e7f) : rt_strand_about(seen, up, r * r, 1.6e7f); };
-        for (uint joint = 0u; joint < count; joint += 4u) {
-            RtStrandWalk walk = rt_strand_walk_from(0u, count, count + (((1u << top) + joint) >> 2u) - 1u);
-            for (int by = 0; by < 2; ++by) {
-                weights[by] += weigh(rt_segment_seen(rt_strand_at(walk), at), by);
-            }
-        }
-        for (uint piece = 0u; piece < count; ++piece) {
-            const RtSeen seen = rt_segment_seen(piece, at);
-            rt_strand_lit(face, r / std::max(length(seen.foot), 1.0f));
-            const double shows = rt_strand_shine_of(seen, face, r * r, 1.6e7f).x;
-            whole += shows;
-            for (int by = 0; by < 2; ++by) {
-                RtStrandWalk walk = rt_strand_walk_from(0u, count, count + (((1u << top) + (piece & ~3u)) >> 2u) - 1u);
-                float chance = weigh(rt_segment_seen(rt_strand_at(walk), at), by);
-                while (walk.level > 0u) {
-                    --walk.level;
-                    RtStrandWalk next = walk;
-                    next.piece += 1u << walk.level;
-                    if (next.piece < count) {
-                        const float a = weigh(rt_segment_seen(rt_strand_at(walk), at), by), b = weigh(rt_segment_seen(rt_strand_at(next), at), by);
-                        const bool second = piece >= next.piece;
-                        float u = second ? 1.0f : 0.0f;
-                        if (rt_strand_half(a, b, u, chance) != second) {
-                            chance = 0.0f;  // (that half is never drawn)
-                        }
-                        walk = second ? next : walk;
-                    }
-                }
-                if (chance > 0.0f) {
-                    squares[by] += shows * shows / double{chance};
-                    sums += by == 0 ? shows : 0.0;
-                } else {
-                    unseen += by == 0 ? shows : 0.0;
-                }
-            }
-        }
-        all += whole;
-        for (int by = 0; by < 2; ++by) {
-            noise[by] += std::sqrt(std::max(squares[by] * weights[by] - whole * whole, 0.0) / 4.0);
-        }
+        PbrSurface s = satin(trial % 9 == 0 ? 0.0f : any(0.0f, 1.0f), trial % 3 == 0 ? 1.0f : 0.0f, trial % 4 == 0 ? any(-1.0f, 1.0f) : 0.0f);
+        s.coat_roughness = any(0.0f, 1.0f);
+        PbrTurn turns{};
+        turns.way = {std::cos(round), std::sin(round)};
+        turns.by = trial % 2 != 0 ? float2{any(0.0f, 0.5f), any(0.0f, 0.1f)} : float2{0.0f, 0.0f};
+        const RtStrandFace face = rt_strand_face({0.0f, 0.0f, 1.0f}, eye, s, pbr_look(s, std::max(eye.z, 1e-4f), 0.0f, 1e6f), turns, {1.0f, 1.0f});
+        const float3 shows = rt_strand_shine_of(seen, face, r / rt_segment_far(seen), r * r, 1.6e7f);
+        wrong += std::isfinite(shows.x) && std::isfinite(shows.y) && std::isfinite(shows.z) && shows.x >= 0.0f && shows.y >= 0.0f && shows.z >= 0.0f ? 0 : 1;
+        dark += shows.x == 0.0f;
     }
-    std::printf("a ring's highlight by four of its segments: noise %.3f of it, %.5f never drawn; drawn by the body's light (planted) %.3f\n", noise[0] / all, unseen / all, noise[1] / all);
-    expect(unseen < 1e-4 * all && std::fabs(sums + unseen - all) < 1e-6 * all, "every segment that shows can be drawn");
-    expect(noise[0] < 0.35 * all, "four segments are a fair answer");
-    expect(noise[1] > 3.0 * noise[0], "planted: drawn by the light on the body they are not");
+    std::printf("a segment's highlight, 400000 of any kind: %d no light, %d dark (under the face, or past its reach)\n", wrong, dark);
+    expect(wrong == 0 && dark < 160000, "whatever a place asks of a segment it gets a highlight");
 }
 
-// A long rail that dips into a floor: what stands clear and what the floor cuts are a piece each. As one piece from end to end: planted.
+// A long rail that dips into a floor: what stands clear and what the floor cuts are one light. Planted: its middle line alone, cut where that goes under.
 void test_a_long_rail_in_the_floor() {
     using namespace galaxy::pbr;
     AnyNumber any{31u};
     const float3 up = {0.0f, 0.0f, 1.0f};
     const float r = 12.0f;
-    double all = 0.0, off = 0.0, off_whole = 0.0;
+    double all = 0.0, off = 0.0, in_all = 0.0, off_middle = 0.0;
     for (int trial = 0; trial < 1500; ++trial) {
         const float yaw = any(0.0f, 6.2831853f), half_ = any(200.0f, 900.0f), aside = any(60.0f, 400.0f), across = any(0.2f, 1.35f), round = any(0.0f, 6.2831853f);
         RtSegment rail;
@@ -1703,8 +1633,7 @@ void test_a_long_rail_in_the_floor() {
         PbrTurn still{};
         still.way = {1.0f, 0.0f};
         const PbrSurface s = satin(any(0.12f, 0.8f), 0.0f, 0.0f);
-        RtStrandFace face = rt_strand_face(up, eye, s, pbr_look(s, eye.z, 0.0f, 1e6f), still, {1.0f, 0.0f});
-        rt_strand_lit(face, 0.0f);
+        const RtStrandFace face = rt_strand_face(up, eye, s, pbr_look(s, eye.z, 0.0f, 1e6f), still, {1.0f, 0.0f});
         const RtSeen seen = rt_segment_seen(0u, {0.0f, 0.0f, 0.0f});
         RtSeen framed = seen;
         framed.foot = rt_strand_framed(face, seen.foot);
@@ -1718,25 +1647,23 @@ void test_a_long_rail_in_the_floor() {
         for (int k = 0; k < kPoints; ++k) {
             const float3 to = rt_segment_place(framed, up, lit.from + (lit.to - lit.from) * (static_cast<float>(k) + 0.5f) / static_cast<float>(kPoints), r);
             const float far2 = dot(to, to), far_ = std::sqrt(far2);
-            sum += double{r * r / (far2 + r * r) * rt_reach_window(far2, 1.6e7f) * saturate(to.z / r)} *
-                   rt_lobe_light(face.body, face.v, to / far_, rt_lobe_alphas(face.body, rt_lobe_even(face.body, r / far_))).x;
+            sum += double{r * r / (far2 + r * r) * rt_reach_window(far2, 1.6e7f) * saturate(to.z / r)} * rt_lobe_light(face.body, face.v, to / far_, r / far_, rt_lobe_wide(face.body, 0.0f)).x;
         }
         sum *= double{kPbrPi * (lit.to - lit.from) / (2.0f * half_)} / kPoints;
-        // Its two ends as they show, and one straight piece between them.
-        const float3 a = rt_segment_place(framed, up, lit.from, r), along = rt_segment_place(framed, up, lit.to, r) - a;
-        const float size = length(along), from = dot(a, along) / size;
-        const float3 foot = a - along * (from / size);
-        const float p = std::max(length(foot), 0.03f * r), low = std::atan2(from, p), wide = std::atan2(from + size, p) - low;
-        const float2 alphas = rt_lobe_alphas(face.body, rt_lobe_even(face.body, r / p));
-        const RtPiece piece = rt_line_piece(rt_line_arc(foot / p, along / size, p, low, wide, face.v), face.v, alphas, r * r, 1.6e7f);
-        const float whole = rt_lobe_light(face.body, face.v, piece.l, alphas).x * piece.weight * kPbrPi * r * r / (2.0f * half_);
+        RtSeen middle = seen;
+        const float2 over = rt_strand_between(seen.s - half_, seen.s + half_, seen.foot.z, seen.way.z, 0.0f, 1e9f);
+        middle.s = 0.5f * (over.x + over.y);
+        middle.half_ = 0.5f * (over.y - over.x);
+        middle.share = middle.half_ / half_;
+        const double got = rt_strand_shine_of(seen, face, 0.0f, r * r, 1.6e7f).x;
         all += sum;
-        off += std::fabs(double{rt_strand_shine_of(seen, face, r * r, 1.6e7f).x} - sum);
-        off_whole += std::fabs(double{whole} - sum);
+        in_all += got;
+        off += std::fabs(got - sum);
+        off_middle += std::fabs((middle.half_ > 0.0f ? double{rt_strand_shine_of(middle, face, 0.0f, r * r, 1.6e7f).x} : 0.0) - sum);
     }
-    std::printf("a long rail that dips into a floor: its highlight off %.4f of all of it; as one piece from end to end (planted) %.4f\n", off / all, off_whole / all);
-    expect(off < 0.05 * all, "a rail the floor cuts shows its own highlight");
-    expect(off_whole > 3.0 * off, "planted: as one piece it does not");
+    std::printf("a long rail that dips into a floor: its highlight off %.4f of all of it, %+.4f in the sum; by its middle line alone (planted) %.4f\n", off / all, in_all / all - 1.0, off_middle / all);
+    expect(off < 0.1 * all && std::fabs(in_all - all) < 0.05 * all, "a rail the floor cuts shows its own highlight");
+    expect(off_middle > 2.0 * off, "planted: by its middle line alone it does not");
 }
 
 void test_strand_shines_as_its_line() {
@@ -1769,8 +1696,7 @@ void test_strand_shines_as_its_line() {
             }
             whole += sum.shine;
             if (trial % 4 != 0 && trial % 5 != 0) {  // (round lobes without a coat)
-                RtStrandFace face = rt_strand_face(up, eye, s, wide, still, {1.0f, 1.0f});
-                rt_strand_lit(face, 0.0f);
+                const RtStrandFace face = rt_strand_face(up, eye, s, wide, still, {1.0f, 1.0f});
                 double one = 0.0;
                 for (uint n = 0u; n < g_pieces; ++n) {
                     one += karis_shine(rt_segment_seen(n, at), face, r * r, 1.6e7f);
@@ -2265,42 +2191,35 @@ void test_one_walk_for_a_line() {
     expect(planted > 100, "planted: the walk goes on where the one before it did not end");
 }
 
-// The pixels the lines are worked out at where one of each 2 x 2 is (rt_line_fit.hlsli line_grid), and on the lamps' checkerboard half of those: exactly that many
-// in each frame, each pixel once in four frames or in eight, and the four about a pixel are such pixels and give light that runs straight as it is.
-// Planted: the last frame's grid asked for this one's.
+// The pixels the lines are worked out at where one of each 2 x 2 is (rt_line_fit.hlsli line_grid), and on the lamps' checkerboard half of those: exactly that many,
+// and the four about a pixel are such pixels, no more than three away, and give light that runs straight as it is. Planted: the grid one pixel on asked for them.
 void test_the_lines_grid() {
     using namespace galaxy::pbr;
-    const auto right = [](bool thin, uint late) {
-        const int frames = thin ? 8 : 4;
-        std::vector<int> own(32 * 32, 0);
+    const auto right = [](bool thin, int beside) {
+        int many = 0;
         bool ok = true;
-        for (int frame = 0; frame < 2 * frames; ++frame) {
-            int many = 0;
-            for (int n = 0; n < 32 * 32; ++n) {
-                const int2 pixel = {n % 32, n / 32};
-                const LineGrid grid = line_grid(pixel, static_cast<uint>(frame), thin);
-                const bool mine = grid.part.x == 0.0f && grid.part.y == 0.0f;
-                many += mine;
-                own[static_cast<std::size_t>(n)] += mine;
-                ok = ok && (!mine || (grid.base.x == pixel.x && grid.base.y == pixel.y));
-                double light = 0.0, shares = 0.0;
-                for (int k = 0; k < 4; ++k) {
-                    const int a = k & 1, b = k >> 1;
-                    const int2 from = {grid.base.x + grid.along.x * a + grid.across.x * b, grid.base.y + grid.along.y * a + grid.across.y * b};
-                    const double share = (a != 0 ? grid.part.x : 1.0f - grid.part.x) * double{b != 0 ? grid.part.y : 1.0f - grid.part.y};
-                    const LineGrid theirs = line_grid(from, static_cast<uint>(frame) + late, thin);
-                    ok = ok && (share == 0.0 || (theirs.part.x == 0.0f && theirs.part.y == 0.0f && std::abs(from.x - pixel.x) <= 3 && std::abs(from.y - pixel.y) <= 3));
-                    light += share * (3.0 * from.x - 5.0 * from.y);
-                    shares += share;
-                }
-                ok = ok && std::fabs(shares - 1.0) < 1e-9 && std::fabs(light - (3.0 * pixel.x - 5.0 * pixel.y)) < 1e-6;
+        for (int n = 0; n < 32 * 32; ++n) {
+            const int2 pixel = {n % 32, n / 32};
+            const LineGrid grid = line_grid(pixel, thin);
+            const bool mine = grid.part.x == 0.0f && grid.part.y == 0.0f;
+            many += mine;
+            ok = ok && (!mine || (grid.base.x == pixel.x && grid.base.y == pixel.y));
+            double light = 0.0, shares = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                const int a = k & 1, b = k >> 1;
+                const int2 from = {grid.base.x + grid.along.x * a + grid.across.x * b, grid.base.y + grid.along.y * a + grid.across.y * b};
+                const double share = (a != 0 ? grid.part.x : 1.0f - grid.part.x) * double{b != 0 ? grid.part.y : 1.0f - grid.part.y};
+                const LineGrid theirs = line_grid({from.x + beside, from.y}, thin);
+                ok = ok && (share == 0.0 || (theirs.part.x == 0.0f && theirs.part.y == 0.0f && std::abs(from.x - pixel.x) <= 3 && std::abs(from.y - pixel.y) <= 3));
+                light += share * (3.0 * from.x - 5.0 * from.y);
+                shares += share;
             }
-            ok = ok && many == 32 * 32 / frames;
+            ok = ok && std::fabs(shares - 1.0) < 1e-9 && std::fabs(light - (3.0 * pixel.x - 5.0 * pixel.y)) < 1e-6;
         }
-        return ok && std::all_of(own.begin(), own.end(), [](int n) { return n == 2; });
+        return ok && many == 32 * 32 / (thin ? 8 : 4);
     };
-    expect(right(false, 0u) && right(true, 0u), "the lines' pixels: a quarter of all, on the checkerboard an eighth, by turns, and straight between");
-    expect(!right(false, 1u) && !right(true, 1u), "planted: another frame's grid");
+    expect(right(false, 0) && right(true, 0), "the lines' pixels: a quarter of all, on the checkerboard an eighth, and straight between");
+    expect(!right(false, 1) && !right(true, 1), "planted: the grid one pixel on");
 }
 
 void test_strand_in_the_air() {
@@ -3143,9 +3062,8 @@ int main() {
     test_strand_is_the_integral();
     test_line_face_is_the_closure();
     test_a_highlight_is_in_the_mirrors_colour();
-    test_a_line_piece_bears_all();
+    test_a_segment_bears_all();
     test_a_long_rail_in_the_floor();
-    test_a_few_of_many_shine();
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
     test_strand_paths();

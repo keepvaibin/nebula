@@ -280,7 +280,8 @@ uint line_rowed(uint many, uint k) {
 }
 
 // How densely a quarter's pixels are worked out (rt_lines.hlsli line_own): bits 0-1 for its light and its wide lobes, 2-3 for its sharp ones. Four pixels stand for
-// it where it is one item's, as rough all over, and what the lines show bends little over it.
+// it where it is one item's, as rough all over, and what the lines show bends little over it; one of each 2 x 2 where it bends more. Where it bends more than
+// those can show, each pixel is worked out: at Ultra always, else for the sharp highlights alone, a wide lobe being smooth from pixel to pixel.
 uint line_rates(uint q) {
     const uint item = ~patch_most(q, kOfItem);
     const float2 dull = asfloat(uint2(patch_most(q, kOfDull), patch_most(q, kOfDull + 1u))), sharp = asfloat(~uint2(patch_most(q, kOfSharp), patch_most(q, kOfSharp + 1u)));
@@ -288,8 +289,8 @@ uint line_rates(uint q) {
     const bool even = one && (dull.x == 0.0f || sharp.x >= 0.96f * dull.x), fine = one && (dull.y == 0.0f || sharp.y >= 0.96f * dull.y);
     const float2 bends = float2(s_bends[q], s_bends[q + 4u]) / 65536.0f;
     const uint level = line_level();
-    return (even && bends.x <= kLineSmooth[level] ? 2u : (even && bends.x <= kLinePairs[level]) || level != 0u ? 1u : 3u) |
-           (fine && bends.y <= kLineSmooth[level] ? 2u : (fine && bends.y <= kLinePairs[level]) || level != 0u ? 1u : 0u) << 2u;
+    const float smooth_ = kLineSmooth[level], pairs = kLinePairs[level];
+    return (even && bends.x <= smooth_ ? 2u : (even && bends.x <= pairs) || level != 0u ? 1u : 0u) | (fine && bends.y <= smooth_ ? 2u : (fine || level != 0u) && bends.y <= pairs ? 1u : 0u) << 2u;
 }
 
 [numthreads(8, 8, 1)]
