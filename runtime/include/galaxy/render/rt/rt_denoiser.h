@@ -76,7 +76,7 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 //                                              or the lobe's footprint allows, drawn in as the noise goes, stopped by plane, facing and light; a pixel
 //                                              under four frames old filled from its surface's older ones by a wider one of sixteen; a third of this
 //                                              frame over what was shown.
-// None of them casts a ray. Low and Medium have a short form (core/rt_walk.h rt_short_denoiser): the third steadies nothing over what was shown
+// None of them casts a ray. Low has a short form (core/rt_walk.h rt_short_denoiser): the third steadies nothing over what was shown
 // (rt_denoise_blur_last.hlsl), its disc turned one way for good.
 // The sun's visibility keeps its own filter (rt_sun_time, rt_sun_blur: a penumbra as wide as its caster's distance).
 // While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these is planned (rt_walk.cpp rt_plan):

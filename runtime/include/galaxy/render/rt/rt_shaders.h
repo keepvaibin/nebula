@@ -31,7 +31,7 @@ namespace galaxy::render {
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
-// render/rt/rt_pose_pass.h). The Denoise passes are the built-in denoiser's six and its short form's last (rt_denoise_*.hlsl; rt_denoiser.h). Signals and SignalsLight measure or show one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
+// render/rt/rt_pose_pass.h). The Denoise passes are the built-in denoiser's three and its short form's last (rt_denoise_*.hlsl; rt_denoiser.h). Signals and SignalsLight measure or show one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
 // SurfaceClear and ApplyLens are Surface and Apply built with the parts few frames want, the waves and the black holes' bent rays
 // (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).

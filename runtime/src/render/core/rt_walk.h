@@ -818,10 +818,10 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
 //           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
-//           clear layer read, by the fewest paths;
+//           clear layer read, by the fewest paths; the denoiser's short form;
 //   Medium  every part at medium: the same rays as High's, the lamps' at one pixel in four, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
 //           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
-//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache, the denoiser's short form;
+//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache;
 //   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
 //           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
@@ -924,9 +924,9 @@ struct RtPartsRequest {
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 4u; }
 
 // Whether the built-in denoiser takes its short form (rt_denoises_so): where every signal it filters, the lamps', the bounce light and the reflections, is at
-// medium, low or off: below High. Its last pass then reads nothing of what the frame before showed, and its disc stands still.
+// low or off: Low alone. Its last pass then reads nothing of what the frame before showed, and its disc stands still.
 [[nodiscard]] constexpr bool rt_short_denoiser(std::uint32_t parts) noexcept {
-    return rt_part_level(parts, 1u) <= 2u && rt_part_level(parts, 2u) <= 2u && rt_part_level(parts, 3u) <= 2u;
+    return rt_part_level(parts, 1u) <= 1u && rt_part_level(parts, 2u) <= 1u && rt_part_level(parts, 3u) <= 1u;
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)

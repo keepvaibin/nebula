@@ -3323,17 +3323,21 @@ bool the_denoiser_reads_only_its_own_history() {
     return ok;
 }
 
-// The short denoiser, Low's and Medium's (rt_short_denoiser): the last of the three passes in a form of its own, which reads no picture of the frame before.
+// The short denoiser, Low's alone (rt_short_denoiser): the last of the three passes in a form of its own, which reads no picture of the frame before.
 // From Low to High the memories go on. Planted: the long form's plan held to the short one's names.
-bool below_high_the_denoiser_is_short() {
+bool on_low_the_denoiser_is_short() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     rt::fake::reset_log();
     World world;
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
-    ok &= expect(rt_short_denoiser(kRtPartsLow) && rt_short_denoiser(0u) && rt_short_denoiser(kRtPartsMedium) && !rt_short_denoiser(kRtPartsHigh) && !rt_short_denoiser(kRtPartsUltra),
-                 "Low and Medium, none of the others");
+    ok &= expect(rt_short_denoiser(kRtPartsLow) && rt_short_denoiser(0u) && !rt_short_denoiser(kRtPartsMedium) && !rt_short_denoiser(kRtPartsHigh) && !rt_short_denoiser(kRtPartsUltra),
+                 "Low, none of the others");
+    // One signal of the three at Medium takes the long form for all: they share its passes.
+    for (const unsigned part : {1u, 2u, 3u}) {
+        ok &= expect(!rt_short_denoiser((kRtPartsLow & ~(3u << (2u * part))) | (2u << (2u * part))), "Low with one signal at Medium: the long form");
+    }
     const auto names = [](bool short_form) {
         RtPlanInput in{true, true, true};
         in.lamps = in.indirect = in.reflect = true;
@@ -3380,7 +3384,8 @@ bool below_high_the_denoiser_is_short() {
     };
     (void)told(kRtPartsLow, RtShader::DenoiseTemporal);
     ok &= expect(told(kRtPartsLow, RtShader::DenoiseTemporal) == 1u, "Low's memory has its own past");
-    ok &= expect(told(kRtPartsHigh, RtShader::DenoiseTemporal) == 1u, "High after Low: the memories went on");
+    ok &= expect(told(kRtPartsMedium, RtShader::DenoiseTemporal) == 1u, "Medium after Low: the memories went on");
+    ok &= expect(told(kRtPartsHigh, RtShader::DenoiseTemporal) == 1u, "High after Medium: too");
     walk.stop();
     return ok;
 }
@@ -5563,7 +5568,7 @@ int main(int argc, char** argv) {
     ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
-    ok &= below_high_the_denoiser_is_short();
+    ok &= on_low_the_denoiser_is_short();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
     ok &= the_open_sky_is_its_own_albedo();
