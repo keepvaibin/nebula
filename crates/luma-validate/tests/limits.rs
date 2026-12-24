@@ -378,7 +378,9 @@ fn a_file_made_to_have_the_same_checksum_does_not_keep_the_report() {
     let copy = at.write("copy/test.luma", &good);
     std::fs::File::options().write(true).open(&copy).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000)).unwrap();
     assert!(!start(Source::File(&copy), &full, &[], None).full);
+    // (A time of its own: Windows' clock steps so coarsely that this write can carry the first file's.)
     std::fs::write(&copy, &forged).unwrap();
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_001)).unwrap();
     assert!(start(Source::File(&copy), &full, &[], None).full, "another file kept the report");
     // Code is read at every start, whatever the file's time says.
     let code = |b: u8| luma(&[], &[file("code/windows-x64/test.mod.dll", &[b; 64])]);
