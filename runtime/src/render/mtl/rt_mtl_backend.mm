@@ -1719,8 +1719,7 @@ bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
     out.graphics_end_ms = static_cast<double>(span[1] - span[0]) * ms_tick;
     return true;
 }
-void Backend::prepare(const PassBinds*, std::size_t, std::span<const ImageUse>) {}
-void Backend::change(std::span<const ImageUse>) {}
+void Backend::prepare(const PassBinds*, std::size_t) {}
 
 // Placed images: a placement heap (macOS 10.15, iOS 13), its textures at the frame graph's offsets. Metal tracks the
 // hazards of a tracked heap's textures across encoders, so an alias needs only the encoder boundary.
@@ -1839,7 +1838,7 @@ void Backend::alias(std::uint32_t) {
 
 // The async compute queue: none here (one command buffer a frame; the frame graph's async steps run serial on it).
 bool Backend::async_compute() const noexcept { return false; }
-void* Backend::begin_async(unsigned, unsigned) { return nullptr; }
+void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
 void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}
@@ -2257,8 +2256,7 @@ bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {
     out = {};
     return false;
 }
-void Backend::prepare(const PassBinds*, std::size_t, std::span<const ImageUse>) {}
-void Backend::change(std::span<const ImageUse>) {}
+void Backend::prepare(const PassBinds*, std::size_t) {}
 
 ImageFootprint Backend::image_footprint(ImageFormat, std::uint32_t, std::uint32_t, std::uint32_t) const { return {}; }
 bool Backend::heap_ready(std::uint64_t) { return true; }
@@ -2270,7 +2268,7 @@ std::uint32_t Backend::make_placed_image(std::uint32_t, std::uint64_t, ImageForm
 }
 void Backend::alias(std::uint32_t) {}
 bool Backend::async_compute() const noexcept { return false; }
-void* Backend::begin_async(unsigned, unsigned) { return nullptr; }
+void* Backend::begin_async(unsigned) { return nullptr; }
 std::uint64_t Backend::end_async() { return 0u; }
 void Backend::async_follows(void*) {}
 void Backend::wait_async(void*, std::uint64_t) {}

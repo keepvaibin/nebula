@@ -150,10 +150,6 @@ public:
     }
     // A change of a texture from one use to another; nothing when the two are the same.
     void texture(ID3D12Resource* resource, gpu::Use before, gpu::Use after) { add(resource, before, after, false); }
-    // A texture's change in two halves (split barriers), alike in both uses and with nothing of the texture between them: begun where its last use
-    // ended, ended where its next one starts, so the card changes it beside the work between. Never undone (undo).
-    void begin_texture(ID3D12Resource* resource, gpu::Use before, gpu::Use after) { add(resource, before, after, false, Half::Begin); }
-    void end_texture(ID3D12Resource* resource, gpu::Use before, gpu::Use after) { add(resource, before, after, false, Half::End); }
     // A buffer's change (a buffer has no layout: on the enhanced path it is a buffer barrier).
     void buffer(ID3D12Resource* resource, gpu::Use before, gpu::Use after) { add(resource, before, after, true); }
     [[nodiscard]] bool empty() const noexcept { return count_ == 0u; }
@@ -186,25 +182,23 @@ public:
     void clear() noexcept { count_ = 0u; }
 
 private:
-    enum class Half : std::uint8_t { Whole, Begin, End };
     struct Change {
         ID3D12Resource* resource;
         gpu::Use before;
         gpu::Use after;
         bool buffer;
-        Half half;
     };
     static constexpr std::uint32_t kInline = 16u;
 
-    void add(ID3D12Resource* resource, gpu::Use before, gpu::Use after, bool buffer, Half half = Half::Whole) {
+    void add(ID3D12Resource* resource, gpu::Use before, gpu::Use after, bool buffer) {
         if (resource == nullptr || before == after) {
             return;
         }
         if (count_ < kInline) {
-            inline_[count_] = {resource, before, after, buffer, half};
+            inline_[count_] = {resource, before, after, buffer};
         } else {
             more_.resize(count_ - kInline + 1u);
-            more_[count_ - kInline] = {resource, before, after, buffer, half};
+            more_[count_ - kInline] = {resource, before, after, buffer};
         }
         ++count_;
     }
@@ -221,9 +215,7 @@ private:
             }
             D3D12_RESOURCE_BARRIER& b = out[n++];
             b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            b.Flags = c.half == Half::Begin ? D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY
-                      : c.half == Half::End ? D3D12_RESOURCE_BARRIER_FLAG_END_ONLY
-                                            : D3D12_RESOURCE_BARRIER_FLAG_NONE;
+            b.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
             b.Transition.pResource = c.resource;
             b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
             b.Transition.StateBefore = from;
@@ -277,8 +269,8 @@ private:
                 out.Size = UINT64_MAX;
             } else {
                 D3D12_TEXTURE_BARRIER& out = textures[t++];
-                out.SyncBefore = c.half == Half::End ? D3D12_BARRIER_SYNC_SPLIT : from.sync;
-                out.SyncAfter = c.half == Half::Begin ? D3D12_BARRIER_SYNC_SPLIT : to.sync;
+                out.SyncBefore = from.sync;
+                out.SyncAfter = to.sync;
                 out.AccessBefore = from.access;
                 out.AccessAfter = to.access;
                 out.LayoutBefore = from.layout;

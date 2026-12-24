@@ -287,58 +287,6 @@ bool the_async_queue_waits_for_its_value() {
     return ok;
 }
 
-// The walk's own passes on that queue (kAsyncWalk): what one queue writes is not the other's before the commands are sent and waited for, and
-// their images come to them in no use of the raster's (change). Each planted fault is counted.
-bool the_queues_never_race() {
-    const fake::ScopedRtOn on;
-    bool ok = true;
-    enum class Plant { None, NotSent, NotWaited, WritesARead, RasterUse };
-    static int first = 0, second = 0, third = 0, descriptors = 0;
-    for (const Plant plant : {Plant::None, Plant::NotSent, Plant::NotWaited, Plant::WritesARead, Plant::RasterUse}) {
-        Backend backend;
-        ok &= expect(backend.start(nullptr), "the stand-in starts");
-        fake::log().async_queue = true;
-        const std::uint32_t read = backend.make_image(ImageFormat::Rgba16f, 8u, 8u, "read"), made = backend.make_image(ImageFormat::Rgba16f, 8u, 8u, "made");
-        const auto pass = [&](std::uint32_t in, std::uint32_t out) {
-            PassBinds binds;
-            binds.reads[0] = in;
-            binds.writes[0] = out;
-            ok &= expect(backend.dispatch(RtShader::Scatter, binds, 1u, 1u), "a pass is recorded");
-        };
-        backend.frame(0u);
-        backend.begin(&first, 0u, &descriptors);
-        pass(kNoImage, read);
-        (void)backend.image_to_read(read);  // the raster's
-        if (plant != Plant::RasterUse) {
-            const ImageUse uses[] = {{read, false}, {made, true}};
-            backend.change(uses);
-        }
-        backend.end();
-        if (plant != Plant::NotSent) {
-            backend.begin(&second, 0u, &descriptors);  // the renderer's next commands: those before were sent
-            backend.end();
-        }
-        void* const async = backend.begin_async(0u, kAsyncWalk);
-        backend.begin(async, 0u, &descriptors);
-        backend.async_follows(nullptr);
-        pass(read, made);
-        backend.end();
-        const std::uint64_t value = backend.end_async();
-        backend.begin(&third, 0u, &descriptors);
-        pass(read, plant == Plant::WritesARead ? read : kNoImage);  // both may read it
-        if (plant != Plant::NotWaited) {
-            backend.wait_async(nullptr, value);
-        }
-        pass(made, read);
-        backend.end();
-        const std::uint32_t found = fake::log().async_races + fake::log().async_raster_uses;
-        ok &= expect(fake::log().async_walks == 1u && fake::log().async_passes == 1u, "one submission of the walk's, one pass in it");
-        ok &= expect((found == 0u) == (plant == Plant::None) && fake::log().faults == found,
-                     plant == Plant::None ? "sent, waited for and handed over: no race" : "planted: a race between the queues, or a use the other cannot name, is a fault");
-    }
-    return ok;
-}
-
 int main() {
     bool ok = a_pass_binds_no_cache_by_default();
     ok &= a_filled_buffer_holds_its_bytes();
@@ -348,7 +296,6 @@ int main() {
     ok &= the_cache_has_the_specs_size();
     ok &= program_layouts_and_images_are_checked();
     ok &= the_async_queue_waits_for_its_value();
-    ok &= the_queues_never_race();
     if (ok) {
         std::cout << "rt backend fake tests passed\n";
     }

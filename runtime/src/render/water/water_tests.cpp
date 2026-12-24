@@ -2679,7 +2679,7 @@ VkAsyncRules vk_async_rules(const std::string& backend) {
                 end.find("wait_values[wait_count++] = step.wait;") != std::string::npos && end.find("waitSemaphoreCount = wait_count;") != std::string::npos &&
                 end.find("submit.pWaitSemaphores = waits;") != std::string::npos;
     r.follows = end.find("if (s.async_follows) {") != std::string::npos && end.find("wait_values[wait_count++] = last;") != std::string::npos;
-    r.fresh = function_body(backend, "void* Backend::begin_async(unsigned frame_slot, unsigned lane) {").find("s.program_written.begin_async();") != std::string::npos;
+    r.fresh = function_body(backend, "void* Backend::begin_async(unsigned frame_slot) {").find("s.program_written.begin_async();") != std::string::npos;
     const std::string reads = function_body(backend, "void Backend::program_reads(");
     r.own_reads = reads.find("s.program_written.depended();") != std::string::npos && reads.find("program_written =") == std::string::npos;
     const std::string begin = function_body(backend, "void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {");

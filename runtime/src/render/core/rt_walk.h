@@ -449,9 +449,8 @@ inline constexpr const char* rt_timed_name(std::size_t n) {
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
 inline constexpr const char* kRtBuildsName = "builds";
-// The graphics queue's after the wait for the async work, the compute queue's, the graphics queue's before that wait, and the walk's own on the
-// compute queue (RtSchedule::aside).
-inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raster", "tracer async"};
+// The graphics queue's after the wait for the async work, the compute queue's, and the graphics queue's before that wait.
+inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raster"};
 // Whether a node is the built-in denoiser's.
 [[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
     return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseGradient || node.shader == RtShader::DenoiseConfidence ||
@@ -1460,8 +1459,7 @@ struct RtFrameInput {
     rt::RtWaterView water_view{};
     void* graphics_queue = nullptr;
     // The renderer's commands so far sent at the async wait (rt::RtWaterFrame::submit_so_far): Direct3D 12's, so the
-    // frame's graphics work before the wait overlaps the water's async work, and the walk's own passes aside (RtSchedule::aside) have
-    // the graphics queue's beside them. Empty elsewhere: there the walk's passes are all on the graphics queue.
+    // frame's graphics work before the wait overlaps the water's async work. Empty elsewhere.
     std::function<void*()> submit_so_far;
 };
 
@@ -1534,7 +1532,6 @@ inline constexpr float kRtPathsNearest = 50.0f, kRtPathsHeldShare = 0.1f;
 struct RtFrameReport {
     std::uint32_t recorded = 0u;     // passes recorded
     std::uint32_t refused = 0u;      // passes the back end did not record (no shader in this build, or the driver)
-    std::uint32_t aside = 0u;        // of the recorded ones, those on the async compute queue (RtSchedule::aside)
     std::uint32_t instances = 0u;    // in the scene
     std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
     std::uint32_t skinned = 0u;      // skinned draws posed this frame (in the scene once their structure is built)
@@ -1572,20 +1569,12 @@ struct RtImageLife {
     bool shared = false;
 };
 
-// An image whose use changes over levels that do not touch it (rt_changes_ahead, below).
-struct RtChangeAhead {
-    RtRes res = RtRes::None;  // the image as the later node names it, a `Before` where that is another image
-    bool write = false;       // how that node uses it
-    std::uint8_t level = 0u;  // the level whose barriers may begin the change
-};
-
 // The GPU's time of the walk's passes (--diagnostics rt-pass-times): each frame's passes timed between two marks of
 // their own (rt::kTimedPassFirst + node) and the walk's whole stretch from its first pass to its last (rt::kTimedWalk),
 // summed over a window of frames at one size and one parts word; RtWalk::frame logs the window's means every
 // kRtPassTimesFrames frames ("[rt] pass times") and starts the next. A pass's time is from the end of the work before
 // its first mark to the end of its own, so passes of one level that overlap share the time between them: the sum of a
-// level's passes is the level's, and the walk's stretch is the whole. A pass on the async compute queue (RtSchedule::aside) has its own time, which
-// is in no other's: the walk's stretch holds what the graphics queue waited for it, in the first pass after the wait.
+// level's passes is the level's, and the walk's stretch is the whole.
 inline constexpr std::uint32_t kRtPassTimesFrames = 300u;
 struct RtPassTimes {
     std::array<double, kRtTimedCount> ms{};             // summed over the frames that timed the node (or extra stretch)
@@ -1595,7 +1584,6 @@ struct RtPassTimes {
     unsigned width = 0u, height = 0u;
     std::uint32_t parts = 0u;
     std::uint32_t levels = 0u, passes = 0u;  // the last scheduled frame's
-    std::uint32_t aside = 0u;                // of them, on the async compute queue
     std::uint32_t window = 0u;               // frames since the window began
 };
 
@@ -2137,9 +2125,6 @@ private:
         RtRes image = RtRes::None;
     };
     std::vector<AliasAt> alias_at_;
-    std::vector<RtChangeAhead> changes_ahead_;  // the frame's (rt_changes_ahead), and what one level begins of them, kept so a frame allocates nothing new
-    std::vector<rt::ImageUse> image_uses_;
-    std::array<std::array<bool, kRtTimedCount>, kFramesInFlight> timed_aside_{};  // by frame slot: the passes timed on the async compute queue
     std::vector<RtImageLife> alias_lives_;
     rt::TransientHeapPlan alias_plan_;
     bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
@@ -2291,40 +2276,18 @@ struct RtPlan {
 // last node it needs (rt_node_needs); within a level those that cast rays first, else in the plan's order. The nodes of a level need nothing of each
 // other: they are prepared with one batch of barriers (rt::Backend::prepare) and run side by side, so the frame waits
 // once a level, not once a pass. The reference's and the path tracer's plans keep their own order (not scheduled).
-//
-// Some of the passes may run on the async compute queue instead (`aside`: rt_runs_aside), in their order, beside the graphics queue's levels
-// from `aside_from` to the one before `aside_to`: past the last node of the graphics queue they need, and before the first that needs one of
-// them. The frame then has one fork and one join, however many passes are aside. The method is Frostbite's (O'Donnell, "FrameGraph: Extensible
-// Rendering Architecture in Frostbite", GDC 2017, https://www.gdcvault.com/play/1024612): the passes are named by hand, the sync point is the
-// first use of what they made on the other queue, and the images they touch live over the whole of it (rt_image_lives). Where no pass
-// of the graphics queue is between the two there is nothing to run beside: none is aside.
 struct RtSchedule {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the plan's nodes (kRtNodes indices) in recording order
     std::array<std::uint8_t, kRtNodeCount> level{};  // each one's level, by its place in `nodes`
-    std::array<bool, kRtNodeCount> aside{};          // may run on the async compute queue, by its place in `nodes`
     std::uint32_t count = 0u;
     std::uint32_t levels = 0u;
-    std::uint32_t aside_from = 0u, aside_to = 0u;    // the levels beside them (equal: none is aside)
 };
-// Whether a node is one for the async compute queue: the radiance cache's update, up to 1.6 ms of rays nothing in the frame waits for, beside the
-// denoiser, the clear layer and the composite. (The air's two passes need as little of the frame but take 0.05 ms, less than a fork's two submissions.)
-[[nodiscard]] constexpr bool rt_runs_aside(const RtNode& node) noexcept {
-    // (Its shader does not read the raster's depth, t5: the use it is in there is the graphics queue's own.)
-    return node.cache == RtCache::Add;
-}
 // Whether a node is there for the radiance cache's sake.
 [[nodiscard]] constexpr bool rt_keeps_cache(const RtNode& node) noexcept { return node.cache == RtCache::Write || node.cache == RtCache::Add; }
 [[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
 // A plan's nodes at the levels they have in the schedule of `layout`, a plan that holds them all: what the images laid out for
 // `layout` (rt_image_lives) need of the order, so a frame without its water or its air keeps the images and the heap.
 [[nodiscard]] RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept;
-// The images whose use changes over levels that do not touch them: last used in one way in a level, next in the other two levels on or later. The
-// change of each may begin with the barriers of the schedule's next level (`level`) and need not end before that use (rt::Backend::prepare's
-// `ahead`; Direct3D 12's split barriers, https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12).
-// In the order of the levels. None of an image a pass takes past its node's own reads (rt_res_read_after_walk), and none of a pass that runs
-// aside (`aside`: those do), whose queue has barriers of its own.
-// (RtChangeAhead: above RtWalk.)
-void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChangeAhead>& out);
 
 // The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
 // resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in
@@ -2332,8 +2295,7 @@ void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChan
 // first touched this frame by a write (every read follows a write: rt_walk_tests checks the graph so). The images the
 // renderer reads after the walk (the factor, the added colour, the clear layer's colour, an outside denoiser's guides,
 // the reactive pass's reads) and the visibility buffers every later pass binds at t6 live to the frame's end (`last`
-// the schedule's level count). What a node aside touches lives over all the levels beside it (RtSchedule::aside_from to aside_to), whether this
-// frame runs it there or not. Empty for the reference's and the path tracer's plans: not scheduled, their images
+// the schedule's level count). Empty for the reference's and the path tracer's plans: not scheduled, their images
 // are committed each on its own.
 // (RtImageLife: above RtWalk.)
 [[nodiscard]] std::vector<RtImageLife> rt_image_lives(const RtPlan& plan);
