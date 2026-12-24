@@ -3,6 +3,7 @@
 #include "galaxy/render/colour_assist.h"
 #include "galaxy/render/post_process.h"
 #include "galaxy/render/renderer_d3d12.h"
+#include "galaxy/render/utility_shaders.h"
 #include "render/core/utility_pipeline_d3d12.h"
 
 #include <dxgi1_4.h>
@@ -826,6 +827,31 @@ void utility_pipelines_on_warp() {
     expect(loaded.made == made.made, "the second makes none");
     expect(loaded.loaded > made.loaded, "the second loads them from the cache");
     expect(second.status().smaa_ok && second.status().fxaa_ok, "loaded pipelines pass the self-test");
+
+    // What is handed over as a blob holds no sampler's number, and one program under another root signature has its own name.
+    const auto vs = galaxy::render::utility_shader(galaxy::render::UtilityShader::BlitVs);
+    const auto pipeline = [&](const D3D12_ROOT_SIGNATURE_DESC& root) {
+        ComPtr<ID3D12RootSignature> signature;
+        ComPtr<ID3D12PipelineState> out;
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
+        pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+        pd.RasterizerState = {.FillMode = D3D12_FILL_MODE_SOLID, .CullMode = D3D12_CULL_MODE_NONE};
+        pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pd.SampleMask = UINT_MAX;
+        pd.SampleDesc.Count = 1u;
+        if (FAILED(galaxy::render::core::make_root_signature(device.Get(), root, &signature))) {
+            return false;
+        }
+        pd.pRootSignature = signature.Get();
+        return SUCCEEDED(galaxy::render::core::utility_pipeline(device.Get(), pd, &out));
+    };
+    const D3D12_ROOT_PARAMETER constants{.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV};
+    constexpr auto wrap = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    const D3D12_STATIC_SAMPLER_DESC sampler{.AddressU = wrap, .AddressV = wrap, .AddressW = wrap, .MaxLOD = D3D12_FLOAT32_MAX};
+    const D3D12_ROOT_SIGNATURE_DESC plain{}, other{.NumParameters = 1u, .pParameters = &constants};
+    expect(!pipeline({.NumStaticSamplers = 1u, .pStaticSamplers = &sampler}), "a root signature with a static sampler is refused");
+    expect(pipeline(plain) && pipeline(other) && pipeline(other) && utility_pipeline_counts().made == loaded.made + 2u,
+           "a pipeline is named by its root signature too");
 }
 
 // P-052: the multisampled scene passes are made by prepare_pipelines, before any frame: two (FXAA's, SMAA's) for each

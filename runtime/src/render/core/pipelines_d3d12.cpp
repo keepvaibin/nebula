@@ -192,8 +192,9 @@ void release_driver_cache() noexcept {
     gCache.changed = false;
 }
 
-// The second device (utility_pipeline_d3d12.h) hangs on the presenting one, and a root signature's twin there on it: they go
-// with the objects they serve, a lost device's too.
+// The second device (utility_pipeline_d3d12.h) hangs on the presenting one, a root signature's serialized form and its twin
+// there on it: they go with the objects they serve, a lost device's too.
+constexpr GUID kRootBlob = {0x5d1c8a52, 0x3f0b, 0x4c61, {0x9b, 0x7e, 0x21, 0x4a, 0x6f, 0x0c, 0x5e, 0x02}};
 constexpr GUID kCompileDevice = {0x5d1c8a52, 0x3f0b, 0x4c61, {0x9b, 0x7e, 0x21, 0x4a, 0x6f, 0x0c, 0x5e, 0x03}};
 constexpr GUID kCompileRoot = {0x5d1c8a52, 0x3f0b, 0x4c61, {0x9b, 0x7e, 0x21, 0x4a, 0x6f, 0x0c, 0x5e, 0x04}};
 
@@ -205,13 +206,22 @@ ComPtr<T> held_by(ID3D12Object* object, const GUID& name) {
     return held;
 }
 
+// The serialized form make_root_signature kept on `root`; empty for any other.
+std::vector<char> root_blob(ID3D12RootSignature* root) {
+    UINT size = 0u;
+    (void)root->GetPrivateData(kRootBlob, &size, nullptr);
+    std::vector<char> blob(size);
+    (void)root->GetPrivateData(kRootBlob, &size, blob.data());
+    return blob;
+}
+
 // `root` on the second device, made with it at the first compile; null without what they need.
 ComPtr<ID3D12RootSignature> compile_root(ID3D12Device* device, ID3D12RootSignature* root) {
     static std::mutex making;
     const std::lock_guard one(making);
     ComPtr<ID3D12RootSignature> twin = held_by<ID3D12RootSignature>(root, kCompileRoot);
-    UINT size = 0u;
-    if (twin != nullptr || FAILED(root->GetPrivateData(kRootBlob, &size, nullptr))) {
+    const std::vector<char> blob = twin != nullptr ? std::vector<char>{} : root_blob(root);
+    if (blob.empty()) {
         return twin;
     }
     ComPtr<ID3D12Device> second = held_by<ID3D12Device>(device, kCompileDevice);
@@ -225,9 +235,7 @@ ComPtr<ID3D12RootSignature> compile_root(ID3D12Device* device, ID3D12RootSignatu
         }
         std::fprintf(stderr, "[pipelines] what no cache holds is compiled on a second device: no Present waits for it\n");
     }
-    std::vector<char> blob(size);
-    if (SUCCEEDED(root->GetPrivateData(kRootBlob, &size, blob.data())) &&
-        SUCCEEDED(second->CreateRootSignature(0u, blob.data(), size, IID_PPV_ARGS(&twin)))) {
+    if (SUCCEEDED(second->CreateRootSignature(0u, blob.data(), blob.size(), IID_PPV_ARGS(&twin)))) {
         (void)root->SetPrivateDataInterface(kCompileRoot, twin.Get());
     }
     return twin;
@@ -844,7 +852,10 @@ HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12Pipe
     if (cache == nullptr) {
         return create();
     }
-    const std::uint64_t hash = utility_hash(desc);
+    std::uint64_t hash = utility_hash(desc);
+    if (const std::vector<char> root = root_blob(desc.pRootSignature); !root.empty()) {
+        hash = (hash ^ blob_hash(root.data(), root.size())) * 1099511628211ull;
+    }
     // 'u' and the hash: never one of the game's names (cache_name, the hash alone).
     std::array<wchar_t, 40> name{};
     std::swprintf(name.data(), name.size(), L"u%016llx", static_cast<unsigned long long>(hash));
@@ -888,6 +899,18 @@ HRESULT utility_pipeline(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STAT
 
 HRESULT compile_pipeline(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, ID3D12PipelineState** out) {
     return compile_new(device, desc, out);
+}
+
+HRESULT make_root_signature(ID3D12Device* device, const D3D12_ROOT_SIGNATURE_DESC& desc, ID3D12RootSignature** out) {
+    if (desc.NumStaticSamplers != 0u) {
+        return E_INVALIDARG;
+    }
+    ComPtr<ID3DBlob> blob, errors;
+    HRESULT hr = D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors);
+    if (SUCCEEDED(hr)) {
+        hr = device->CreateRootSignature(0u, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(out));
+    }
+    return FAILED(hr) ? hr : (*out)->SetPrivateData(kRootBlob, static_cast<UINT>(blob->GetBufferSize()), blob->GetBufferPointer());
 }
 
 UtilityPipelineCounts utility_pipeline_counts() noexcept {

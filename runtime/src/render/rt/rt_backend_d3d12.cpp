@@ -88,9 +88,10 @@ const char* table_69_missing() noexcept {
     }
     return nullptr;
 }
-// The passes' root parameters: the ones of rt_bindings.hlsli's first registers, then the four of the SHaRC cache.
+// The passes' root parameters: the ones of rt_bindings.hlsli's first registers, the four of the SHaRC cache, then the sampler.
 constexpr unsigned kSharcParam = 12u + kPassMeshBuffers;
-constexpr unsigned kRootParams = kSharcParam + 4u;
+constexpr unsigned kSamplerParam = kSharcParam + 4u;
+constexpr unsigned kRootParams = kSamplerParam + 1u;
 }  // namespace
 
 bool shaders_load(gpu::Device* device) {
@@ -757,12 +758,6 @@ bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root
     params[10u + kPassMeshBuffers].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[10u + kPassMeshBuffers].DescriptorTable.NumDescriptorRanges = 1;
     params[10u + kPassMeshBuffers].DescriptorTable.pDescriptorRanges = &ranges[2];
-    D3D12_STATIC_SAMPLER_DESC sampler{};
-    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
-    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-    sampler.MaxLOD = D3D12_FLOAT32_MAX;
-    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     for (unsigned i = 0; i < 1u + kPassBuffers; ++i) {
         params[1u + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -798,20 +793,21 @@ bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root
     params[kSharcParam + 3u].Descriptor.ShaderRegister = kSharcDataWriteRegister;
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = kRootParams;
-    // rt-cold-pipelines: one more sampler no shader reads, in a register space of this run's own. The driver's cache holds a
-    // pipeline by its root signature too, so every pass compiles, and the player's cached pipelines stay where they are.
-    D3D12_STATIC_SAMPLER_DESC samplers[2] = {sampler, sampler};
+    // s0 is the heap's (DescriptorRing::wrap_sampler). rt-cold-pipelines: one more sampler no shader reads, in a register space
+    // of this run's own. The driver's cache holds a pipeline by its root signature too, so every pass compiles, and the
+    // player's cached pipelines stay where they are.
+    D3D12_DESCRIPTOR_RANGE samplers[2]{};
+    samplers[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+    samplers[0].NumDescriptors = 1;
+    samplers[1] = samplers[0];
     // One space for the whole process: ray tracing turned on again finds the same pipelines.
     static const UINT cold_space =
         2u + static_cast<UINT>(std::chrono::system_clock::now().time_since_epoch().count() / 10'000) % 0x7FFFFFFFu;
     samplers[1].RegisterSpace = cold_space;
-    desc.NumStaticSamplers = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines) ? 2u : 1u;
-    desc.pStaticSamplers = samplers;
+    params[kSamplerParam].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[kSamplerParam].DescriptorTable = {::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines) ? 2u : 1u, samplers};
     desc.pParameters = params;
-    ComPtr<ID3DBlob> blob, errors;
-    return SUCCEEDED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) &&
-           SUCCEEDED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&pass_root))) &&
-           SUCCEEDED(pass_root->SetPrivateData(core::kRootBlob, static_cast<UINT>(blob->GetBufferSize()), blob->GetBufferPointer()));
+    return SUCCEEDED(core::make_root_signature(device, desc, &pass_root));
 }
 }  // namespace
 
@@ -1639,6 +1635,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         }
     }
     list->SetComputeRootDescriptorTable(10u + kPassMeshBuffers, s.descriptors->texture_gpu_start());
+    list->SetComputeRootDescriptorTable(kSamplerParam, s.descriptors->wrap_sampler());
     if (views) {
         list->SetComputeRootDescriptorTable(6, gpu_at(0u));
         list->SetComputeRootDescriptorTable(7, gpu_at(kWritesAt));

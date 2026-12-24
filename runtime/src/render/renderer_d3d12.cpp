@@ -720,6 +720,12 @@ void DescriptorRing::bind(ID3D12GraphicsCommandList* list) {
     bound_heap_ = heap_.Get();
 }
 
+D3D12_GPU_DESCRIPTOR_HANDLE DescriptorRing::wrap_sampler() const noexcept {
+    D3D12_GPU_DESCRIPTOR_HANDLE at = sampler_heap_->GetGPUDescriptorHandleForHeapStart();
+    at.ptr += UINT64{kWrapSamplerSlot} * device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+    return at;
+}
+
 // Upload rings are committed UPLOAD-heap resources mapped for the life of the process. Their whole size is in the
 // working set from the start (memws.py: every page of them resident on NVIDIA's driver), so they start at what the
 // game needs and grow on demand; [gpu-rings] logs the sizes and UploadRing tracks each ring's peak use. On an integrated adapter the memory is system memory;
@@ -1160,17 +1166,7 @@ HRESULT create_draw_root_signature(
     rsd.pParameters = params;
     rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
-    ComPtr<ID3DBlob> blob, err;
-    const HRESULT serialize_hr = D3D12SerializeRootSignature(
-        &rsd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err);
-    if (FAILED(serialize_hr)) {
-        return serialize_hr;
-    }
-    const HRESULT made = device->CreateRootSignature(
-        0, blob->GetBufferPointer(), blob->GetBufferSize(),
-        IID_PPV_ARGS(root_signature));
-    return FAILED(made) ? made
-                        : (*root_signature)->SetPrivateData(core::kRootBlob, static_cast<UINT>(blob->GetBufferSize()), blob->GetBufferPointer());
+    return core::make_root_signature(device, rsd, root_signature);
 }
 
 bool RendererD3D12::create_root_signature() {
@@ -1264,7 +1260,7 @@ Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> RendererD3D12::make_sampler_heap(co
     return heap;
 }
 
-// Every slot holds the default sampler, so a slot no draw named reads it and the heap is defined from its creation.
+// Every slot a draw can be given holds the default sampler, so one no draw named reads it and the heap is defined from its creation.
 void RendererD3D12::fill_sampler_heap(ID3D12DescriptorHeap* heap, const RenderConfig& cfg) {
     const unsigned anisotropy = std::clamp(cfg.anisotropic_filtering, 1u, 16u);
     D3D12_SAMPLER_DESC sd{};
@@ -1277,9 +1273,13 @@ void RendererD3D12::fill_sampler_heap(ID3D12DescriptorHeap* heap, const RenderCo
     sd.MaxLOD = D3D12_FLOAT32_MAX;
     const UINT stride = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     D3D12_CPU_DESCRIPTOR_HANDLE h = heap->GetCPUDescriptorHandleForHeapStart();
-    for (unsigned i = 0; i < kSamplerHeapSlots; ++i, h.ptr += stride) {
+    for (unsigned i = 0; i < kWrapSamplerSlot; ++i, h.ptr += stride) {
         device_->CreateSampler(&sd, h);
     }
+    sd.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sd.MipLODBias = 0.0f;
+    device_->CreateSampler(&sd, h);
 }
 
 // Between frames, with nothing recorded (core::renew_samplers): when the settings change or fewer than
@@ -1299,9 +1299,9 @@ void RendererD3D12::reset_sampler_frame() {
     bool restarted = false;
     if (core::renew_samplers(samplers, retire_ring_, frame_slot_,
                              {&sampler_slots_, sampler_config_, sampler_ready_, sampler_generation_}, sampler_config_key(cfg),
-                             kSamplerHeapSlots, kSamplerFrameRoom, SIZE_MAX, &restarted) &&
-        restarted && used + kSamplerFrameRoom > kSamplerHeapSlots) {
-        std::fprintf(stderr, "[samplers] %u of %u slots made: a new heap beside the old one\n", used, kSamplerHeapSlots);
+                             kWrapSamplerSlot, kSamplerFrameRoom, SIZE_MAX, &restarted) &&
+        restarted && used + kSamplerFrameRoom > kWrapSamplerSlot) {
+        std::fprintf(stderr, "[samplers] %u of %u slots made: a new heap beside the old one\n", used, kWrapSamplerSlot);
     }
 }
 
@@ -2869,7 +2869,7 @@ std::uint32_t RendererD3D12::texture_slot(const TextureHandle& handle) const noe
 
 std::uint32_t RendererD3D12::sampler_slot(const SamplerKey& key) {
     const RenderConfig cfg = get_render_config();
-    const auto allocation = sampler_slots_.get_within(make_sampler_slot_key(key, cfg), kSamplerHeapSlots);
+    const auto allocation = sampler_slots_.get_within(make_sampler_slot_key(key, cfg), kWrapSamplerSlot);
     if (allocation.stand_in && sampler_slots_.nears() == 1u) {
         std::fprintf(stderr, "[samplers] the heap is full inside a frame: new samplers draw with near ones until the next frame\n");
     }
