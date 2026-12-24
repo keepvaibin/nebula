@@ -57,7 +57,7 @@ uint lamp_stuff(float roughness, float metal) {
     return uint((1.0f + log2(clamp(roughness, 0.05f, 1.0f)) / log2(20.0f)) * 31.0f + 0.5f) | uint(saturate(metal) * 7.0f + 0.5f) << 5u;
 }
 bool lamp_same_stuff(uint a, uint b) {
-    return max(a & 31u, b & 31u) - min(a & 31u, b & 31u) <= 2u && a >> 5u == b >> 5u;
+    return (a & 31u) - (b & 31u) + 2u <= 4u && (a >> 5u) == (b >> 5u);  // (no more than two steps apart, either way)
 }
 static const uint kLampCountMost = 119u;
 uint lamp_packed(float count, uint stuff) {  // the half float's bits; 0: no reservoir

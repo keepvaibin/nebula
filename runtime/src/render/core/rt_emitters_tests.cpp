@@ -1638,7 +1638,7 @@ void test_a_few_of_many_shine() {
         double whole = 0.0, weights[2] = {}, squares[2] = {};
         const auto weigh = [&](const RtSeen& seen, int by) { return by == 0 ? rt_strand_shine_about(seen, face, r * r, 1.6e7f) : rt_strand_about(seen, up, r * r, 1.6e7f); };
         for (uint joint = 0u; joint < count; joint += 4u) {
-            RtStrandWalk walk = rt_strand_walk_from(0u, count, count + ((1u << top) + joint >> 2u) - 1u);
+            RtStrandWalk walk = rt_strand_walk_from(0u, count, count + (((1u << top) + joint) >> 2u) - 1u);
             for (int by = 0; by < 2; ++by) {
                 weights[by] += weigh(rt_segment_seen(rt_strand_at(walk), at), by);
             }
@@ -1649,7 +1649,7 @@ void test_a_few_of_many_shine() {
             const double shows = rt_strand_shine_of(seen, face, r * r, 1.6e7f).x;
             whole += shows;
             for (int by = 0; by < 2; ++by) {
-                RtStrandWalk walk = rt_strand_walk_from(0u, count, count + ((1u << top) + (piece & ~3u) >> 2u) - 1u);
+                RtStrandWalk walk = rt_strand_walk_from(0u, count, count + (((1u << top) + (piece & ~3u)) >> 2u) - 1u);
                 float chance = weigh(rt_segment_seen(rt_strand_at(walk), at), by);
                 while (walk.level > 0u) {
                     --walk.level;
