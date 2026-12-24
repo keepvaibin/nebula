@@ -79,6 +79,12 @@ struct Log {
     std::uint64_t async_wait = 0u;
     std::uint32_t async_waits = 0u;
     std::uint32_t async_follows = 0u;  // async commands that wait for the graphics queue first
+    // The walk's own async submission (kAsyncWalk): its submissions, the passes recorded into it, and what must stay zero (each also a fault): an
+    // image or a cache buffer one queue writes while the other has it (the graphics queue's work since the commands were last sent, or the
+    // async queue's not waited for), and an image such a pass finds in a use of the raster's, which a compute queue's commands cannot name.
+    std::uint32_t async_walks = 0u, async_passes = 0u, async_races = 0u, async_raster_uses = 0u;
+    // Changes of use begun ahead (prepare), those ended by the use they were begun for, by change() alone, and by another use than foreseen.
+    std::uint32_t ahead_begun = 0u, ahead_met = 0u, ahead_closed = 0u, ahead_missed = 0u;
     // A test's: the stand-in's timestamps (time_mark, the async submission's), each the count of passes and async
     // submissions so far in ticks of `tick_ms` milliseconds (0: the device has no timestamps, as before). With
     // `mark_tick`, each timestamp written also takes a tick of its own, as a GPU's write of one takes time.
