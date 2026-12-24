@@ -293,7 +293,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     GroupMemoryBarrierWithGroupSync();
     [branch] if (live && id.x < width && id.y < height) {
         const int middle = tile_at(int2(local.xy));
-        if (s_facing[middle] != 0u) {
+        if (g_traits.Load(int3(id.xy, 0)) != kTraitsNone) {
             blur_pixel(id.xy, middle, int2(width, height));
         } else {
             g_diffuse_out[id.xy] = kNoLight;

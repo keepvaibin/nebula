@@ -5,8 +5,8 @@
 // neighbours (rt_denoise_common.hlsli denoise_raw). Handed on whole, such a ray was copied into the pixels beside it, and that denoiser made a speck of the five.
 // A ray is judged by the 5 x 5 about it on its own surface (by item and facing), itself left out of the sums: rt_held_to. Where fewer than two of them are the
 // surface's (a wire, a leaf's edge) by those of its item. Every ray is, at any brightness and on every face: an exact mirror's way is no chance, but the light of what
-// it meets is, a lamp drawn there and a point on it (rt_shade.hlsli rt_grid_light_of). What is cut off a ray, as far as a lamp's light that few rays find is made of
-// such (kRtLoneGives), goes to the window's rays in even shares, so that light is not lost: about each of them the same window finds the same ray.
+// it meets is, a lamp drawn there and a point on it (rt_shade.hlsli rt_grid_light_of). What is cut off a ray goes to the window's rays in even
+// shares, as far as none of them shows it (kRtLoneGives): about each of them the same window finds the same ray.
 // The window is read once for a group: 32 bytes a pixel, 4.6 KB.
 // Writes the four, a word a pixel (rt_denoise_packed.hlsli): kNoLight where the pixel had no ray this frame, kNoLobe where its faces mirror nothing a ray was cast for.
 // And LightSeen, the light on what the screen shows, the lamps' and the bounce's in one: the next frame's rays that meet a thing this one showed take it from
@@ -102,7 +102,7 @@ uint held_ray(uint signal, int middle, uint own, uint item, out float4 about) {
             }
             const float3 ray = denoise_light(s_rays[at][signal]);
             const float kept = rt_ray_kept(rays, luma);
-            light += (n == 12 ? kept : 0.0f) * ray + ray * (rt_ray_given(luma, kept) / rays.count);
+            light += (n == 12 ? kept : 0.0f) * ray + ray * (rt_ray_given(rays, luma, kept) / rays.count);
             const bool beside = abs(n % 5 - 2) <= 1 && abs(n / 5 - 2) <= 1 && (own >> uint(n) & 1u) != 0u;
             about += beside ? float4(ray * kept, 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         }

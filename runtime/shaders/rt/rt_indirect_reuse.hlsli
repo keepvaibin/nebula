@@ -19,7 +19,7 @@
 #define RT_LOOP [loop]
 #endif
 
-// A sample is moved between two pixels only where the solid angle it covers changes by no more than three times either way. Past that it is
+// A sample is moved between two receivers only where the solid angle it covers changes by no more than three times either way. Past that it is
 // not shared at all, by the one rule for either of them (gi_jacobian): a change cut to the bound would bring light that is not there.
 static const float kMostJacobian = 3.0f;
 
@@ -84,27 +84,28 @@ float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
     return far2 > 1e-6f ? rt_lum(light) * max(dot(n, to) / sqrt(far2), 0.0f) : 0.0f;
 }
 
-// The nearest another pixel's sample may lie to either receiver, over how far that stands from the eye: some fifteen pixels. From nearer a step of a
+// The nearest a shared sample may lie to either receiver, over how far that stands from the eye: some fifteen pixels. From nearer a step of a
 // fraction of a pixel changes what the sample weighs by half, frame after frame (ReSTIR PT's distance condition, Lin et al. 2022).
 static const float kReuseNear = 0.01f;
+// But never further than kReuseSteps times the way between the two: a pixel's own memory of a still surface under a still eye was drawn from the very
+// place that reads it, nothing is weighed anew, and a crease, a step's foot or a pipe's rim keeps its samples as open ground does. By a step as small
+// against the sample's distance as that a frame changes its weight by a five hundredth at most, where the count kept (gi_most) lets a twentieth go.
+// Kept past that, Cannon Fleet's rim went white and stayed so, and its tiles' edges were full of yellow specks.
+static const float kReuseSteps = 1000.0f;
 // The sample seen from receiver `x` rather than from `q`: the Jacobian of the solid angle it covers, (|cos at the sample
 // toward x| / |toward q|) * (distance to q / distance to x)^2 (the reconnection shift's; ReSTIR course notes 2023 eq.
 // 6.15). Below 0 where it cannot be moved: degenerate, or outside 1 / kMostJacobian to kMostJacobian. The one rule for a sample either of them drew, so
 // what the neighbour may not bring the pixel's own ray answers for whole.
-// `own`: the two are one place of a surface, a frame apart: the pixel's own memory, and what a pixel left out of the checkerboard carries on. Such a sample is
-// never refused, so a crease, a step's foot, a pipe's rim or Mario's limbs keep theirs as open ground does. Where it lies nearer than kReuseNear it weighs what
-// it did, for all that has changed is where in the pixel the place was looked at; from further off its change is held within the bounds.
-float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q, bool own) {
+float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     const float3 to_r = x - sample_at, to_q = q - sample_at;
     const float far_r = dot(to_r, to_r), far_q = dot(to_q, to_q);
-    if (!(min(far_r, far_q) > max(kReuseNear * kReuseNear * max(dot(x, x), dot(q, q)), 1e-6f))) {
-        return own ? 1.0f : -1.0f;
+    const float3 between = x - q;
+    const float near2 = min(kReuseNear * kReuseNear * max(dot(x, x), dot(q, q)), kReuseSteps * kReuseSteps * dot(between, between));
+    if (!(min(far_r, far_q) > max(near2, 1e-6f))) {
+        return -1.0f;
     }
     const float cos_r = abs(dot(sample_n, to_r)) / sqrt(far_r);
     const float cos_q = abs(dot(sample_n, to_q)) / sqrt(far_q);
-    if (own) {
-        return min(max(max(cos_r, 1e-4f) / max(cos_q, 1e-4f) * far_q / far_r, 1.0f / kMostJacobian), kMostJacobian);
-    }
     if (!(cos_q > 1e-4f) || !(cos_r > 1e-4f)) {
         return -1.0f;
     }
@@ -122,7 +123,7 @@ static const float kGiSame = 0.1f, kGiOther = 0.5f;  // how far the two lights a
 static const float kGiMoved = 0.1f;  // of the way: from further off than that what the ray meets is another thing, and the sample stands hidden or is gone
 static const float kGiRise = 10.0f;  // a way drawn seldom for its little light is not let shine more than so many times as bright at once: a white dot
 bool gi_may_look(GiOther o, float3 x, float3 n) {
-    return o.r.m > 0.0f && o.r.w > 0.0f && gi_target(o.r.light, o.r.at, x, n) > 0.0f;
+    return o.r.m > 0.0f && o.r.w > 0.0f && gi_target(o.r.light, o.r.at, x, n) > 0.0f && gi_jacobian(o.r.at, o.r.n, x, o.at) > 0.0f;
 }
 float gi_apart(float was, float now_) {
     const float apart = (was - now_) / max(was + now_, 1e-6f);
@@ -135,7 +136,7 @@ float gi_changed(float3 was, float3 now_) {
 // ray where nothing has changed; without that only the place is compared. `given`: what it lays here, over pi.
 GiReservoir gi_again(GiOther o, GiReservoir met, bool steady, float3 x, float3 n, float most, RT_OUT(float3) given) {
     GiReservoir r = o.r;
-    r.w = o.r.w * gi_jacobian(o.r.at, o.r.n, x, o.at, true);
+    r.w = o.r.w * gi_jacobian(o.r.at, o.r.n, x, o.at);
     const float way = length(o.r.at - x);
     const bool there = abs(length(met.at - x) - way) < kGiMoved * way;
     const float changed = !there ? 1.0f : steady ? gi_changed(o.r.light, met.light) : 0.0f;
@@ -170,9 +171,9 @@ GiSum gi_none() {
 void gi_add(RT_INOUT(GiSum) s, GiReservoir fresh, GiOther o, float3 x, float3 n, RT_INOUT(uint) seed) {
     s.count += 1.0f;
     const float fresh_target = gi_target(fresh.light, fresh.at, x, n);
-    const float moved = gi_jacobian(fresh.at, fresh.n, x, o.at, o.own);
+    const float moved = gi_jacobian(fresh.at, fresh.n, x, o.at);
     const float drawn = moved > 0.0f ? o.r.m * gi_target(fresh.light, fresh.at, o.at, o.n) / moved : 0.0f;  // had it looked for the new sample
-    const float jacobian = gi_jacobian(o.r.at, o.r.n, x, o.at, o.own);
+    const float jacobian = gi_jacobian(o.r.at, o.r.n, x, o.at);
     const float here = gi_target(o.r.light, o.r.at, x, n);
     const bool brings = jacobian > 0.0f && here > 0.0f && o.r.w > 0.0f;
     // Two rays at most: whether the other sees the new sample, and whether the pixel sees the other's. The pixel's own reservoir is asked the second

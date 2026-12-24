@@ -202,7 +202,8 @@ Before before_of(int2 pixel, float4 guide, int2 size, float2 image_move) {
     }
     return b;
 }
-// The fast averages (xy) and the slow ones (zw) of a pixel of the group; and where one round it stood, by the nearest pixel there: a ninth of a mean asks no more.
+// The fast averages (xy) and the slow ones (zw) of a pixel of the group; and where one round it stood, by the nearest pixel there, that shows its surface as a pixel of
+// the group asks it (shows_surface): by its item alone a pixel on a group's edge was held against another face of the same thing, and the groups' edges showed.
 uint4 averages_own(Before was) {
     const bool d = was.diffuse.frames >= 0.5f, s = was.specular.frames >= 0.5f;
     return uint4(d ? denoise_packed(was.diffuse.fast) : kNoLight, s ? denoise_packed(was.specular.fast) : kNoLight, d ? denoise_packed(was.plain_d) : kNoLight,
@@ -213,18 +214,27 @@ uint4 averages_round(int2 pixel, int2 at, int2 size) {
     [branch] if (all(pixel >= 0) && all(pixel < size)) {
         const float4 guide = g_guide.Load(int3(pixel, 0)), motion = g_motion.Load(int3(pixel, 0));
         [branch] if (guide.a != 0.0f && motion.z > 0.0f) {
+            Place there_;
+            there_.at = float2(pixel) + 0.5f + motion.xy;
+            there_.taken = 0u;
+            there_.away = motion.z;
+            there_.normal = rt_normal_before(rt_unpack_normal(guide.a));
             const int2 stood = int2(floor(float2(pixel) + 0.5f + motion.xy)), seen = int2(floor(float2(pixel) + 0.5f + image_move_round(pixel, at)));
             const bool one = all(seen == stood);  // its image does not slide over it: one place for both
             uint2 slow = uint2(kNoLight, kNoLight);
             bool there = false;
             [branch] if (all(stood >= 0) && all(stood < size)) {
-                there = denoise_same_item(guide, g_guide_before.Load(int3(stood, 0)));
+                there = shows_surface(stood, size, guide, there_);
                 [branch] if (there) {
                     slow = g_slow_before.Load(int3(stood, 0));
                     kept.xz = uint2(g_diffuse_fast_before.Load(int3(stood, 0)), slow.x);
                 }
             }
-            [branch] if (one ? there : all(seen >= 0) && all(seen < size) && denoise_same_item(guide, g_guide_before.Load(int3(seen, 0)))) {
+            [branch] if (!one) {  // its image's place: a point of the surface's plane there (before_of)
+                const float along = dot(rt_eye_ray(g_ray_before, float2(seen) + 0.5f), there_.normal);
+                there_.away = along < -1e-4f ? dot(rt_eye_ray(g_ray_before, there_.at) * motion.z, there_.normal) / along : -1.0f;
+            }
+            [branch] if (one ? there : there_.away > 0.0f && shows_surface(seen, size, guide, there_)) {
                 [branch] if (!one) {
                     slow = g_slow_before.Load(int3(seen, 0));
                 }

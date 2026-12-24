@@ -37,9 +37,9 @@ groupshared uint s_found[kLineCuts + 1u];   // how many segments, by how many ro
 groupshared uint s_lays[4];                 // what they lay on each quarter, in 65536ths
 groupshared uint s_line[kLineMost], s_word[kLineMost];
 groupshared uint s_wave[kLineThreads];      // a thread's lines, a bit each; then a wave's chances, at the place of its first thread
-// What each of line_weigh's threads found: which segments of its run show, and the rows of the tree their highlights are summed from, 3 bits each; which are near;
+// What each of line_weigh's threads found: a segment of its run for each line that shows; which are near;
 // how far off four pixels would be; and the light of those far off (line_part).
-groupshared uint s_show[kLineThreads], s_rows[3u * kLineThreads], s_close[kLineThreads / 2u];
+groupshared uint s_show[kLineThreads], s_close[kLineThreads / 2u];
 groupshared float s_bends[kLineThreads];
 groupshared uint2 s_far[4u * kLineCorners * kLineParts];
 
@@ -106,7 +106,8 @@ void patch_put(uint wave, uint quarter, uint of, uint4 most) {
 bool line_look(uint2 pixel, uint2 size, inout uint most[kOfRoom], out float3 place, out float3 facing) {
     place = facing = float3(0.0f, 0.0f, 1.0f);
     const float4 guide = all(pixel < size) ? g_guide.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-    const bool there = guide.a != 0.0f;
+    const float4 material = guide.a != 0.0f ? g_material.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool there = guide.a != 0.0f && !rt_takes_none(material.b);
     const uint item = there ? g_item_map.Load(int3(pixel, 0)).x : 0u;
     most[kOfItem] = max(most[kOfItem], ~item);
     most[kOfItem + 1u] = max(most[kOfItem + 1u], item);
@@ -114,7 +115,6 @@ bool line_look(uint2 pixel, uint2 size, inout uint most[kOfRoom], out float3 pla
         return false;
     }
     const RtSurface s = rt_surface(int2(pixel), guide, g_normals.Load(int3(pixel, 0)), 0.0f);
-    const float4 material = g_material.Load(int3(pixel, 0));
     const bool shines = line_mirrors(material);
     const float3 look = rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f));
     const uint3 at = uint3(line_sorted(s.at.x), line_sorted(s.at.y), line_sorted(s.at.z)), turned = uint3((s.smooth_ + 1.0f) * 32767.0f);
@@ -257,10 +257,9 @@ uint2 line_run(uint many, uint n, uint parts) {
 // For the segments of a thread's eighth of the list, in quarter `q` and one kind of lobe (`lobe` 0 its wide ones, 1 its sharp ones):
 // Which are near, their light not to be taken from the quarter's six points; and the light of the others at some of the six, those of two places: all that it takes
 // from the segment but the way the face looks is worked out once a place (LineAround).
-// Which show a highlight there, and the row of the line's tree each is summed from: the highest joint over it that stands for its pieces wherever in the
-// quarter; else a row under it, as fine as the lobe asks. A joint is summed by the first segment under it; one that shows nowhere there by none. So a line's
-// tree is walked once for all its segments: what a joint settles, the next segments under it are not looked at for (a line far off is settled whole, by its
-// top), and the walk goes on from the joints not yet looked at.
+// Which lines show a highlight there, and how much it bends over the quarter. A line's tree is walked once for all its segments: what a joint settles, the next
+// segments under it are not looked at for (a line far off is settled whole, by its top), and the walk goes on from the joints not yet looked at. Which joints a
+// highlight is summed from each pixel finds for itself (rt_line_light.hlsl): fine enough for every pixel of a round body's patch they were four for its one.
 void line_weigh(uint own, uint many) {
     const uint q = own & 3u, lobe = own >> 2u & 1u, part = own >> 3u;
     const LinePatch patch_ = patch_of(q);
@@ -269,7 +268,8 @@ void line_weigh(uint own, uint many) {
     const float dull_ = asfloat(patch_most(q, kOfDull + lobe)), sharp = asfloat(~patch_most(q, kOfSharp + lobe)), dull = max(dull_, sharp), spread = 0.5f * length(high - low);
     const float laid = max(float(s_lays[q]) / 65536.0f, kLineFaint), gloss = asfloat(patch_most(q, kOfGloss)), rise = asfloat(patch_most(q, kOfRoom + 2u)), rough = sqrt(dull_);
     const uint self_low = ~patch_most(q, kOfSelf), self_high = patch_most(q, kOfSelf + 1u);
-    const float shown = kLineShows[line_level()];
+    const uint level = line_level();
+    const float shown = kLineShows[level];
     // Its two places of the patch, the second of the sharp lobes' threads with three ways to look (rt_line_fit.hlsli line_corner).
     float3 t, b, place[2], face[4];
     float4 sum[4];
@@ -282,9 +282,9 @@ void line_weigh(uint own, uint many) {
         face[c] = normalize(patch_.n + (t * corner.turn.x + b * corner.turn.y) * patch_.turn);
         sum[c] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
-    uint3 rows = uint3(0u, 0u, 0u);
     uint close_ = 0u, show = 0u, last = kLineNone, from = 0u, until = 0u;
     float bends = 0.0f, r = 0.0f, power = 0.0f, share = 0.0f, least = 0.0f;
+    bool told = false;  // the line it stands at shows
     LampLine line_ = (LampLine)0;
     [loop] for (uint k = run.x; k < run.y; ++k) {
         const uint word = s_word[k], n = k - run.x;
@@ -297,6 +297,7 @@ void line_weigh(uint own, uint many) {
             // (What the mirrors' rays show of the line's body its highlight does not: all of it in a polished face.)
             share = dull_ > 0.0f ? shade_lamp_share(line_.met, rough) : 0.0f;
             least = laid / max(power * gloss * share, 1e-20f);
+            told = false;
         }
         const RtSeen whole = rt_segment_seen(word & 0xFFFFu, patch_.at);
         const float off = power * line_faced(whole, line_.r2, patch_.room) * line_fit_off(whole, patch_.n, r, patch_.room, patch_.turn, rise) / laid;
@@ -322,22 +323,16 @@ void line_weigh(uint own, uint many) {
         }
         [loop] for (walk.level = line_row_from(same && piece == until, piece, walk.top);; --walk.level) {
             walk.piece = piece >> walk.level << walk.level;
-            RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
-            LineShines shines = line_shines(seen, mirror, spread, sharp, dull, patch_.room, r);
-            const bool shows = shines.most > shown * least;
-            if (!shows || walk.level <= own_row || line_whole(seen, shines, least, line_.reach2)) {
+            const RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
+            const LineShines shines = line_shines(seen, mirror, spread, sharp, dull, patch_.room, r);
+            const bool shows = shines.most > kShineShows[level] * least;
+            if (!shows || walk.level <= own_row || line_whole(seen, shines, least, line_.reach2, level)) {
                 from = walk.piece;
                 until = from + (1u << walk.level);
                 [branch] if (shows && from == piece) {
-                    uint row = walk.level;
                     bends += min(line_bends(seen, shines, patch_.turn, patch_.room, length(patch_.at)) / least, 1.0f);
-                    show |= 1u << n;
-                    [loop] while (row != 0u && !line_whole(seen, shines, least, line_.reach2)) {
-                        shines.bent *= 0.25f;  // (half as long, a bend strays a quarter as far)
-                        seen.half_ *= 0.5f;
-                        --row;
-                    }
-                    rows |= uint3(n < 8u ? row : 0u, n >= 8u && n < 16u ? row : 0u, n >= 16u ? row : 0u) << ((n & 7u) * 3u);
+                    show |= told ? 0u : 1u << n;
+                    told = true;
                 }
                 break;
             }
@@ -348,25 +343,13 @@ void line_weigh(uint own, uint many) {
     if (lobe == 0u) {
         s_close[part * 4u + q] = close_;
     }
-    [unroll] for (uint w = 0u; w < 3u; ++w) {
-        s_rows[own * 3u + w] = rows[w];
-    }
     [unroll] for (uint put = 0u; put < 4u; ++put) {
         if (put < 2u || lobe != 0u) {
             s_far[(part * 4u + q) * kLineCorners + lobe * 2u + put] = line_part(sum[put]);
         }
     }
 }
-// The rows of segment `k` for the four quarters' wide lobes and their sharp ones, as line_weigh left them: 3 bits each.
-uint line_rowed(uint many, uint k) {
-    const uint part = (k * kLineParts + kLineParts - 1u) / many, n = k - line_run(many, part, kLineParts).x;
-    uint rows = 0u;
-    [unroll] for (uint of = 0u; of < 8u; ++of) {
-        rows |= (s_rows[(part * 8u + of) * 3u + (n >> 3u)] >> ((n & 7u) * 3u) & 7u) << (of * 3u);
-    }
-    return rows;
-}
-// 32 of a quarter's bits, for the segments from `first` on, out of the runs' own: which are near (`kind` 0), which show in its wide lobes (1), in its sharp ones (2).
+// 32 of a quarter's bits, for the segments from `first` on, out of the runs' own: which are near (`kind` 0), which stand for a line that shows in its wide lobes (1), in its sharp ones (2).
 uint line_bits(uint many, uint kind, uint q, uint first) {
     uint bits = 0u;
     [unroll] for (uint part = 0u; part < kLineParts; ++part) {
@@ -566,8 +549,8 @@ void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     [branch] if (many != 0u) {
         [loop] for (uint m = run.x; m < run.y; ++m) {
             up_to += m == run.x ? chance.x : m == run.x + 1u ? chance.y : chance.z;
-            const uint rows = line_rowed(many, m), drawn = m + 1u == many ? kLineChances : uint(min(float(up_to) / float(max(all_, 1u)), 1.0f) * float(kLineChances));
-            g_tiles_out[line_texel(group.xy, m)] = uint2(s_word[m] | (rows >> 12u) << 25u, (rows & 0xFFFu) << 20u | (rows >> 19u & 31u) << 15u | drawn);
+            const uint drawn = m + 1u == many ? kLineChances : uint(min(float(up_to) / float(max(all_, 1u)), 1.0f) * float(kLineChances));
+            g_tiles_out[line_texel(group.xy, m)] = uint2(s_word[m], drawn);
         }
         const uint q = own & 3u, nth = own >> 2u, to = kLinePatches + q * kLinePatch;
         if (nth < kLineCorners) {

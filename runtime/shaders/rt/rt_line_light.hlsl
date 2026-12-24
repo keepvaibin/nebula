@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the glowing lines lay and show at each pixel, unshadowed, by its tile's segments (rt_lines.hlsli), and the segment its shadow ray goes to.
-// Both are this frame's own, all of them: every segment the patch lists is summed in closed form (rt_strand_shine.hlsli), nothing is drawn, held or taken from a
-// frame before. So a line that moves, pulses or changes its colour shows it at once, and a picture that stands still shows the same highlight in every frame.
+// Both are this frame's own, all of them, summed in closed form (rt_strand_shine.hlsli): nothing is drawn, held or taken from a frame before. A highlight takes of
+// each line its patch lists the joints of its tree that this pixel needs, those its lobe is narrow against as pieces and the rest as few long ones. So a line that moves, pulses or changes its colour shows it at once, and a picture that stands still shows the same highlight in every frame.
 // A group is two tiles side by side. Its threads read the tiles' words, list the pixels that are worked out at all (rt_lines.hlsli line_own), and take them from the
 // list one after the other, a thread the whole of a pixel: no thread waits for another's part of one, and what a pixel is made of never leaves its thread.
 #include "rt_common.hlsli"
@@ -73,7 +73,6 @@ struct LineOn {
     uint self;         // the slot whose lines light nothing there
     uint patch_;       // its patch's words in s_patch
     uint words, many;  // its tile's segments in s_word
-    uint quarter;      // of the tile
 };
 // The set bits of a patch's mask, one after the other.
 struct LineTake {
@@ -140,40 +139,41 @@ float4 lines_shine(LineOn on, LineFace face, bool fine, float u, out uint shown)
     const float2 alphas = rt_lobe_alphas(face.lobes.body, face.lobes.body.base), rough = sqrt(float2(face.lobes.body.base, face.lobes.coat.base));
     const bool body = !fine || !face.wide, over = fine && face.lobes.coat.mirror.x > 0.0f;  // the lobes it sums: the body's, the coat's
     const float sharp = max(min(body ? min(alphas.x, alphas.y) : 1.0f, over ? face.lobes.coat.base : 1.0f), kPbrAlphaLeast);
-    const float dull = max(max(body ? max(alphas.x, alphas.y) : 0.0f, over ? face.lobes.coat.base : 0.0f), sharp), shows = kLineShows[line_level()];
+    const float dull = max(max(body ? max(alphas.x, alphas.y) : 0.0f, over ? face.lobes.coat.base : 0.0f), sharp);
+    const uint level = line_level();
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    float bright = 0.0f, r = 0.0f, least = 0.0f;
-    uint last = kLineNone, until = 0u, row = 0u;
-    bool lit = false;
+    float bright = 0.0f, r = 0.0f, whole = 0.0f;
+    uint last = kLineNone;
     LampLine line_ = (LampLine)0;
     RtStrandWalk walk = (RtStrandWalk)0;
     shown = kLineNone;
     LineTake take = line_take(on.patch_ + (fine ? 15u : 12u));
-    [loop] while (take.left != 0u || walk.piece < until) {
-        if (walk.piece >= until) {
-            const uint2 word = s_word[on.words + line_next(take)];
-            if (line_of(word.x) != last) {
-                last = line_of(word.x);
+    // One loop over the lines and the joints of each, so that a pixel with a few does not wait for one with many at every line.
+    [loop] while (take.left != 0u || walk.piece < line_.count) {
+        if (walk.piece >= line_.count) {
+            const uint word = s_word[on.words + line_next(take)].x;
+            if (line_of(word) != last) {  // (a line that two threads of the tile's pass looked at stands there twice)
+                last = line_of(word);
                 line_ = lamp_line(last);
                 face.lobes.shares = float2(body ? shade_lamp_share(line_.met, rough.x) : 0.0f, over ? shade_lamp_share(line_.met, rough.y) : 0.0f);
                 const float share = max(face.lobes.shares.x, face.lobes.shares.y);  // (none where the mirror's rays show all of the line's body)
-                lit = line_.slot != on.self && share > 0.0f;
                 r = sqrt(line_.r2);
-                least = shows * laid / max(dot(line_.colour, kLuminance) * face.gloss * share, 1e-20f);
+                whole = laid / max(dot(line_.colour, kLuminance) * face.gloss * share, 1e-20f);
+                walk = rt_strand_walk(line_.first, line_.count, face.mirror, kRtStrandDull, kRtStrandFine);
+                line_.count = line_.slot != on.self && share > 0.0f ? line_.count : 0u;
             }
-            // (The patch says how finely: every pixel of it takes the same segments, so its threads stay together.)
-            walk = rt_strand_walk_from(line_.first, line_.count, word.x & 0xFFFFu);
-            row = fine ? line_sharp_row(word, on.quarter) : line_wide_row(word, on.quarter);
-            walk.level = max(walk.level, row);
-            until = lit ? min(walk.piece + (1u << walk.level), line_.count) : 0u;
-            if (walk.piece >= until) {
-                continue;
-            }
-            walk.level = row;
+            continue;
         }
         const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.at);
-        walk.piece += 1u << row;
-        if (!(line_shines(seen, face.mirror, 0.0f, sharp, dull, 0.0f, r).most > least)) {
+        const LineShines shines = line_shines(seen, face.mirror, 0.0f, sharp, dull, 0.0f, r);
+        const bool shows = shines.most > kShineShows[level] * whole;
+        if (shows && walk.level != 0u && !line_whole(seen, shines, whole, line_.reach2, level)) {
+            --walk.level;
+            continue;
+        }
+        walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
+        walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
+        if (!shows) {
             continue;
         }
         const float way = rt_segment_far(seen);
@@ -258,7 +258,6 @@ void line_pixel(int2 pixel, uint quarter, uint asked, uint many) {
     on.patch_ = quarter * kLinePatch;
     on.words = (quarter >> 2u) * kLineMost;
     on.many = many;
-    on.quarter = quarter & 3u;
     const bool lit = (asked & kLineAskLight) != 0u, wide = line_mirrors(material) && material.r >= kHalfRough, fine = (asked & kLineAskSharp) != 0u && line_sharp(material, item);
     const float body = max(dot(shown.diffuse + shown.sheen, kLuminance), 0.02f);
     const float3 mirrored = max(pbr_mirrors(shown), 1e-3f);

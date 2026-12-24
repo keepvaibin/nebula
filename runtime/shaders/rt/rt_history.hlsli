@@ -82,12 +82,12 @@ float rt_ray_kept(RtRays r, float seen) {
     const float most = mean + rt_lone_room(mean, strays);
     return r.count > 2.5f && seen > most ? (exp2(most) - 1.0f) / (exp2(seen) - 1.0f) : 1.0f;
 }
-// The share of it that goes to the window's rays: what was cut, as far as kRtLoneGives, in white. A lamp's light that one ray in ten finds is made of such rays, and
-// all of it stays; of a ray of 45 the most is lost, for a patch as bright as that light spread would be is a speck too.
-static const float kRtLoneGives = 2.0f;
-float rt_ray_given(float seen, float kept) {
-    const float cut_ = (1.0f - kept) * (exp2(seen) - 1.0f);
-    return (1.0f - kept) * min(kRtLoneGives / max(cut_, 1e-6f), 1.0f);
+// The share of it that goes to the window's rays: what was cut, as far as kRtLoneGives of the light the others have in all. More is a patch the window's size: a
+// green ray of two whites given whole stood on dim gold as a green square, and the denoiser that follows kept it for a thing of the scene.
+static const float kRtLoneGives = 0.1f;
+float rt_ray_given(RtRays r, float seen, float kept) {
+    const float mean = max((r.first - seen) / max(r.count - 1.0f, 1.0f), 0.0f), cut_ = (1.0f - kept) * (exp2(seen) - 1.0f);
+    return (1.0f - kept) * min(kRtLoneGives * r.count * (exp2(mean) - 1.0f) / max(cut_, 1e-6f), 1.0f);
 }
 
 struct RtMemory {
@@ -341,11 +341,12 @@ float rt_light_weight(float apart, float left, float light) {
 // What noise parts them by is known: how far such a mean strays from frame to frame, `spread` as the memory has found it and at the least the nine's own `grain`,
 // by what is left of it after the frames behind each (rt_noise_left). A step strays too, for as long as the fast average is on its way: kRtChangeShare of what
 // parts the two is taken out of the spread, or a step of a tenth made itself so much room that it was never told.
-// Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not. rt_followed answers a step past the noise in the
+// Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not: at 1.3 and 1.7 the light of Cannon Fleet's turning flames was told too
+// late (12.8 % of the picture off by over 8 after a run, 11.7 % so), and a standing picture's grain is the same within a hundredth. rt_followed answers a step past the noise in the
 // frame it comes, and holds the slow average within its own room of the fast one: this tells the smaller change of a quiet light, which stays inside that
 // room for as long as the memory is. Sure, the memory holds all of its frames, else no more than kRtMovingFrames.
 static const float kRtMovingFrames = 5.0f, kRtChangeVotes = 5.0f;
-static const float kRtChangeLeast = 1.3f, kRtChangeWhole = 1.7f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f, kRtChangeShare = 0.5f;
+static const float kRtChangeLeast = 0.6f, kRtChangeWhole = 0.8f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f, kRtChangeShare = 0.5f;
 float rt_sure(float3 fast, float3 slow, float votes, float spread, float grain, float frames, float held, float rate) {
     const float3 lately = rt_perceive(fast), long_ = rt_perceive(slow);
     const float gap = rt_apart(lately, long_), step_ = kRtChangeShare * gap, strays = max(sqrt(max(spread * spread - step_ * step_, 0.0f)), grain);
@@ -442,13 +443,13 @@ float rt_moved_frames(float most, float moved, float rate) {
 // ---- A mirror image's place.
 // The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
 // and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
-// blots. So a mirror holds one while it slides. A polished metal, whose rays part, holds four at the least, four on a slow machine too, so that the last pass's steadying by what was shown
-// (rt_denoise_blur.hlsl `steadied`) stays at work in movement, and a wide lobe eight (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly with
-// the slide: no place where one history is dropped for another. `rate` as rt_lasts.
-static const float kRtSlidingSmooth = 1.0f, kRtSlidingGlossy = 4.0f, kRtSlidingWide = 8.0f;
+// blots. So a mirror and a polished metal hold one while it slides, and the last pass steadies them by half of what was shown (rt_denoise_blur.hlsl `steadied`). By
+// four frames the gold trailed: 9.2 % of the Observatory off by over 8 after a turn against 7.1 %, Cannon Fleet 13.5 % against 12.3 %, and the grain was the same. A
+// wide one keeps a few more (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly with the slide: no place where one history is dropped for another.
+// `rate` as rt_lasts.
+static const float kRtSlidingSmooth = 1.0f, kRtSlidingWide = 8.0f;
 float rt_frames_sliding(float frames, float slide, float rough, float rate) {
-    const float floor_ = lerp(kRtSlidingSmooth, kRtSlidingGlossy, smoothstep(0.03f, 0.08f, rough));
-    const float held = max(rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate), floor_ * max(rate, 1.0f));
+    const float held = rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
     return lerp(frames, min(frames, held), smoothstep(0.1f, 1.0f, slide * rate));
 }
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in

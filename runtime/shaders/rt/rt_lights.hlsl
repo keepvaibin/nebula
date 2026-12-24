@@ -325,6 +325,12 @@ void lights_at(uint3 id, out float4 held) {
         return;
     }
     const float4 guide = g_guide.Load(int3(pixel, 0)), motion = g_motion.Load(int3(pixel, 0)), material = g_material.Load(int3(pixel, 0));
+    // A thing that shows itself is asked nothing: no ray, and no share in what its neighbours take.
+    [branch] if (!second && guide.a != 0.0f && rt_takes_none(material.b)) {
+        g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+        g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
+        return;
+    }
     const uint here = g_item_map.Load(int3(pixel, 0)).x;
     const LampThen then = lamp_then(pixel, guide, motion, material);
     // The checkerboard on the opaque layer, the other half each frame. A pixel left out carries on the reservoir its point had a frame ago, its light

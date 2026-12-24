@@ -547,14 +547,13 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.lamps = in.lamps && !in.reference;
     plan.lines = plan.lamps && in.lines;
     // Each part on its own: reflections, the clear layer and the air shade what their rays meet with the shading frame
-    // and, above Low, the radiance cache, which run for whichever of them is on (not only with the sky and bounce light).
+    // and the radiance cache, which run for whichever of them is on (not only with the sky and bounce light).
     plan.indirect = in.indirect && !in.reference;
     plan.reflect = in.reflect && !in.reference;
     plan.clear = in.clear && !in.reference;
     plan.volume = in.volume && !in.reference;
     plan.sun = in.sun || in.reference;
-    plan.hits = plan.indirect || plan.reflect || plan.clear;
-    plan.cache = plan.hits && in.cache;
+    plan.cache = plan.indirect || plan.reflect || plan.clear;
     plan.guides = in.guides && !in.reference;
     plan.roughness_apart = plan.guides && in.roughness_apart;
     plan.raw = plan.guides;
@@ -1403,8 +1402,8 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     return true;
 }
 
-// The radiance cache's buffers while a part has them bound (at Low bound and never read: a root descriptor holds a buffer in every back end).
-// Retired with no part that does, made again (and cleared before its next update: a new buffer holds nothing) when one does.
+// The radiance cache's buffers while a part reads them. Retired with no part that does, made again (and cleared before
+// its next update: a new buffer holds nothing) when one does.
 bool RtWalk::ensure_cache(bool wanted, std::uint64_t frame_index) {
     bool whole = true;
     for (std::uint32_t t = 0u; t < 2u; ++t) {
@@ -2099,7 +2098,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
                         return whole ? RtWarmResult::Done : RtWarmResult::Refused;
                     }
                 case RtWarmStep::Images:
-                    if (!walk.ensure_cache(plan.hits, in.frame_index) ||
+                    if (!walk.ensure_cache(plan.cache, in.frame_index) ||
                         !walk.ensure_images(in.width, in.height, plan, in.frame_index, &until.at)) {
                         return RtWarmResult::Refused;
                     }
@@ -2139,7 +2138,6 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.volume = in.air && volume_level(in.parts) != 0u;
-    plan_in.cache = rt_reads_cache(in.parts);
     plan_in.bounce = rt_light_bounces(in.parts);
     plan_in.short_denoiser = rt_short_denoiser(in.parts);
     release_retired(in.frame_index);
@@ -2416,7 +2414,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
-    plan_in.cache = rt_reads_cache(in.parts);
     plan_in.bounce = rt_light_bounces(in.parts);
     // The light volume where the stage has air, wherever the camera is under water (the water the medium on the eye's
     // way, rt_scatter.hlsl: its scattered light and the lamps' glow in it, in a stage with no air too), and wherever a
@@ -2431,7 +2428,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     const RtPlan layout = layout_plan(plan_in, in.parts);
-    if (!ensure_cache(plan.hits || plan.paths, in.frame_index) || !ensure_images(std::max(in.image_width, in.width), std::max(in.image_height, in.height), layout, in.frame_index)) {
+    if (!ensure_cache(plan.cache || plan.paths, in.frame_index) || !ensure_images(std::max(in.image_width, in.width), std::max(in.image_height, in.height), layout, in.frame_index)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
         give_up();
@@ -2740,8 +2737,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         fc.sharc[1] = (shading_frame ? 3u : 0u) | (rt_view_held(in) && history ? 0u : 4u);
         fc.sharc[2] = rt_sharc_stride(in.parts);
         fc.sharc[3] = kRtSharcMostSamples;
-    } else if (plan.hits) {
-        sharc_clear_ = true;  // Low: not there (g_sharc 0, rt_sharc_on), and what it held is old when a preset above has it again
     }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
     common.constants = {frame_constants.gpu, kRtFrameConstantBytes};

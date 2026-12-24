@@ -146,11 +146,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
     uint width, height;
     g_signals.GetDimensions(width, height);
     [branch] if (surface_group(group.xy) && id.x < width && id.y < height) {
-        if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
+        if (g_guide.Load(int3(id.xy, 0)).a != 0.0f && !rt_takes_none(g_material.Load(int3(id.xy, 0)).b)) {
             gather_pixel(id.xy, int2(width, height));
         } else {
             g_signals[id.xy] = uint2(kNoLight, kNoLight);
-            g_traits[id.xy] = denoise_traits(0.0f, 1.0f, 0.0f, false, 0.0f);
+            g_traits[id.xy] = kTraitsNone;
             g_move[id.xy] = float2(0.0f, 0.0f);
         }
     }
