@@ -302,8 +302,9 @@ void ParticleQuads::resize(std::uint32_t capacity) {
     indices_.resize(std::size_t{capacity} * kParticleFaces * 3u);
     for (std::uint32_t q = 0; q < capacity; ++q) {
         for (std::uint32_t f = 0; f < kParticleFaces; ++f) {
+            const bool turned = (f ^ f >> 1u ^ f >> 2u) % 2u == 0u;  // every face wound alike: its front the side seen from inside
             for (std::uint32_t axis = 0; axis < 3u; ++axis) {
-                indices_[(std::size_t{q} * kParticleFaces + f) * 3u + axis] = q * 6u + axis * 2u + (f >> axis & 1u);
+                indices_[(std::size_t{q} * kParticleFaces + f) * 3u + (turned && axis != 0u ? 3u - axis : axis)] = q * 6u + axis * 2u + (f >> axis & 1u);
             }
         }
     }

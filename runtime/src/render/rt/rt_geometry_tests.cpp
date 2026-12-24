@@ -1032,8 +1032,8 @@ bool particle_quads_hold_every_particle() {
             const float det = dot3(e1, p);
             if (std::fabs(det) < 1e-9f) continue;
             const float u = dot3(s, p) / det, w = dot3(dir, q) / det, t = dot3(e2, q) / det;
-            const float way[3] = {(f & 1u) != 0u ? 1.0f : -1.0f, (f & 2u) != 0u ? 1.0f : -1.0f, (f & 4u) != 0u ? 1.0f : -1.0f};
-            ways_out += u >= 0.0f && w >= 0.0f && u + w <= 1.0f && t > 0.0f && dot3(way, dir) > 0.0f ? 1u : 0u;
+            // Met where the ray goes with cross(e1, e2), a draw's front (Scene::add): det is that product turned over.
+            ways_out += u >= 0.0f && w >= 0.0f && u + w <= 1.0f && t > 0.0f && det < 0.0f ? 1u : 0u;
         }
         one_way_out &= ways_out <= 1u;
         if (std::fabs(qx) < 2.0f && std::fabs(qy) < 2.0f) {

@@ -2158,7 +2158,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (frame_particles_item != kNoParticlesItem && frame_particles_item < in.items.size() / kRtItemWords && particles_.live() != 0u) {
         const std::uint64_t name = geometry_.name(kParticlesKey);
         if (name != 0u) {
-            scene_.place_in_view(frame_particles_item, rt::kMaskParticles, name, rt::Faces::Both, rt::kKindCard);
+            scene_.place_in_view(frame_particles_item, rt::kMaskParticles, name, rt::Faces::Front, rt::kKindCard);
         } else {
             ++report.waiting;  // the quads' first build still to come
         }

@@ -143,8 +143,8 @@ private:
 
 // A particle's square faces whatever ray meets it (rt_mirror_sprites.hlsli), so what stands for it in the structure is a
 // body that holds it turned every way: an eight-sided one about the ball of its corners (half side r, the ball r sqrt 2,
-// the points r sqrt 6 out along the eye's axes). A ray leaves it by exactly one of its faces: the sprites on a ray are
-// the faces it leaves by, the sprite's number the triangle's over eight.
+// the points r sqrt 6 out along the eye's axes). A ray leaves it by exactly one of its faces, the only ones it meets (a
+// face's front is its inside): the sprites on a ray are those, the sprite's number the triangle's over eight.
 constexpr std::uint32_t kParticleFaces = 8u;
 constexpr float kParticleReach = 2.4494898f;  // sqrt 6: rt_mirror_sprites.hlsli kSpriteReach
 
