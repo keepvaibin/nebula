@@ -596,6 +596,24 @@ bool node_reads(const RtNode& node, RtRes res) noexcept {
     }
     return false;
 }
+// A pass whose groups cast rays: some of them end long after the others.
+bool casts_rays(RtShader shader) noexcept {
+    switch (shader) {
+        case RtShader::PrimaryVis:
+        case RtShader::Sun:
+        case RtShader::LineLight:
+        case RtShader::Lights:
+        case RtShader::SharcUpdate:
+        case RtShader::Indirect:
+        case RtShader::Reflect:
+        case RtShader::Volume:
+        case RtShader::Transmit:
+        case RtShader::Clear:
+            return true;
+        default:
+            return false;
+    }
+}
 
 }  // namespace
 
@@ -632,10 +650,12 @@ RtSchedule rt_schedule(const RtPlan& plan) noexcept {
         schedule.levels = std::max<std::uint32_t>(schedule.levels, at + 1u);
     }
     for (std::uint32_t l = 0; l < schedule.levels; ++l) {
-        for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
-            if (level[j] == l) {
-                schedule.level[schedule.count] = static_cast<std::uint8_t>(l);
-                schedule.nodes[schedule.count++] = plan.nodes[j];
+        for (const bool rays : {true, false}) {  // the short passes after them fill the time their last groups leave
+            for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
+                if (level[j] == l && casts_rays(kRtNodes[plan.nodes[j]].shader) == rays) {
+                    schedule.level[schedule.count] = static_cast<std::uint8_t>(l);
+                    schedule.nodes[schedule.count++] = plan.nodes[j];
+                }
             }
         }
     }

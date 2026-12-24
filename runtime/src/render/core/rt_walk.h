@@ -2145,7 +2145,7 @@ struct RtPlan {
 // what the earlier one wrote (the denoiser's first pass, g_pass.w: RtWalk::frame).
 [[nodiscard]] bool rt_node_needs(const RtNode& later, const RtNode& earlier) noexcept;
 // The real-time plan in the order RtWalk::frame records it: by levels of the frame graph, each node one level past the
-// last node it needs (rt_node_needs), the plan's order kept within a level. The nodes of a level need nothing of each
+// last node it needs (rt_node_needs); within a level those that cast rays first, else in the plan's order. The nodes of a level need nothing of each
 // other: they are prepared with one batch of barriers (rt::Backend::prepare) and run side by side, so the frame waits
 // once a level, not once a pass. The reference's and the path tracer's plans keep their own order (not scheduled).
 struct RtSchedule {
