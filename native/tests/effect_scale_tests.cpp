@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <limits>
+#include <vector>
 
 namespace {
     int sFailures;
@@ -68,6 +69,9 @@ namespace {
                 mEffect->setBaseScale(tableScale);  // setupMultiEmitter's
             }
             mActor->mEffectKeeper = reinterpret_cast< EffectKeeper* >(mActor);  // the stand-in's reads none of it
+            // The game frees none of these; kept to the end, so the leak check reads them as in use.
+            static std::vector< const void* > sKept;
+            sKept.insert(sKept.end(), {mInfo, mActor, mEffect});
             sWorld.mEffect = mEffect;
             sWorld.mContinuous = continuous;
             sWorld.mMade = false;

@@ -121,8 +121,10 @@ static void factSink(const char* key, const char* json) {
     gLogLock.store(0);
 }
 
-// A fresh session: the store forgotten (leaked; a test program), the notice cursor with it.
+// A fresh session: the store put aside (kept to the end, so the leak check reads it as in use), the notice cursor with it.
 static void fresh() {
+    static std::vector< const void* > sEarlier;
+    sEarlier.push_back(luma::modlog::sStore);
     luma::modlog::sStore = nullptr;
     luma::modlog::sModsOn = 0;
     luma::modlog::sFact = nullptr;
