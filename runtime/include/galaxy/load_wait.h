@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// How long a loaded scene waits for its pipelines (host_main.cpp scene_pipelines_wait), under host_wait_tests.cpp. The
+// How long a loaded scene waits for its pipelines (host_main.cpp pipelines_wait), under host_wait_tests.cpp. The
 // wait goes on while pipelines are being made, however long they take together: a cold driver cache has taken 57 to 88 s
 // for the tracer's passes. It is given up only when none has been made for kLoadStillMost, a driver that never returns
 // (the slowest pass alone takes some 20 s; rt_shaders.h kRtStartStillMost is the same rule for a hidden start's hold).

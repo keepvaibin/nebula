@@ -22,12 +22,10 @@ inline constexpr const char* kRtSurfacesPath = "NebulaData/Surfaces.npbr";
 
 // Ray tracing asked for and the raster still shown (the readiness of a start, rt_glue.cpp): what a menu shows as being
 // prepared, and why. `requested` the setting on a device that traces; `active` the tracer draws the frames; `waiting_for`
-// the RtWait bits while requested and not active (0: nothing waited for); `passes_left` the tracer's passes not yet made
-// (being made, or left for the next time out of play: kRtWaitPassesLater, Direct3D 12 in play). Any thread, the render
-// thread's last frame.
+// the RtWait bits while requested and not active (0: nothing waited for); `passes_left` the tracer's passes and the
+// raster's visibility forms not yet made. Any thread, the render thread's last frame.
 enum RtWait : std::uint32_t {
     kRtWaitPasses = 1u,       // the tracer's passes are being made (beside the frames)
-    kRtWaitPassesLater = 2u,  // passes the cache does not hold, made at the next scene load (nothing compiled in play)
     kRtWaitForms = 4u,        // the raster's visibility forms queued for the tracer are being made
 };
 struct RtReadiness {

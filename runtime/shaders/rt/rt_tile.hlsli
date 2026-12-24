@@ -35,14 +35,6 @@ float3 rt_light_of(uint packed) {
     return float3(uint3(packed, packed >> 9u, packed >> 18u) & 511u) * asfloat((127u + (packed >> 27u) - 24u) << 23u);
 }
 
-// A direction (its octahedral halves, -1 to 1) in 24 bits and a share (0 to 1) in the eight over them.
-uint rt_pack_face(float2 oct_, float share) {
-    const uint2 o = uint2(saturate(oct_ * 0.5f + 0.5f) * 4094.0f + 0.5f);  // an even count of steps: 0 is one of them
-    return o.x | o.y << 12u | uint(saturate(share) * 255.0f + 0.5f) << 24u;
-}
-float3 rt_face_of(uint packed) {
-    return rt_unoct(float2(float(packed & 4095u), float(packed >> 12u & 4095u)) / 4094.0f * 2.0f - 1.0f);
-}
 // Whether a tap's packed normal (its sixteen bits) faces as the pixel's (`own`, `normal` the same one whole): rt_same_surface_now's
 // rule. Most taps lie on the pixel's own flat face and have its very bits.
 bool rt_tile_faces(uint bits, uint own, float3 normal) {

@@ -1528,7 +1528,7 @@ gpu::Pipeline* RenderCore::fade_pipeline(std::uint32_t id, const core::PipelineE
     if (it->second >= registries_.pipeline_count()) {
         return nullptr;  // registered this list: the next takes it
     }
-    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
+    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
 }
 
 void RenderCore::ask_fade_forms(std::uint32_t id, const core::PipelineEntry& entry, bool parked) {
@@ -1574,7 +1574,7 @@ bool RenderCore::pattern_made(std::uint8_t aux, std::array<gpu::Pipeline*, kPatt
     for (unsigned form = 0; form < kPatternForms; ++form) {
         const std::uint32_t id = pattern_id(form);
         // One registered this list: the next takes it.
-        made[form] = id < registries_.pipeline_count() ? pipelines_.get(id, registries_.pipeline(id), renderer_.scene_variant(), aux) : nullptr;
+        made[form] = id < registries_.pipeline_count() ? pipelines_.get(id, registries_.pipeline(id), renderer_.scene_variant(), aux, true) : nullptr;
         all = all && made[form] != nullptr;
     }
     return all;
@@ -2124,7 +2124,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         const std::uint32_t end = range.end;
         for (std::uint32_t i = range.first; i < end;) {
             // The clear layer's first interface (rt_water_vis): its draws alone, whatever else holds them back.
-            if (rt_water_vis_walk_ && !rt_water_vis_item(i)) {
+            if (rt_water_vis_walk_ ? !rt_water_vis_item(i) : rt_fall_walk_ && !rt_fall_depth(i)) {
                 ++i;
                 continue;
             }
@@ -2181,7 +2181,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             // Water or glass whose colour the tracer gave (rt_clear.hlsl) is left out; at the first, that colour is drawn
             // over the scene (the pass is walked with its draws made at once: walk_draw_pass).
-            if (scene_picture && !rt_water_vis_walk_ && rt_hides_clear(i)) {
+            if (scene_picture && !rt_water_vis_walk_ && !rt_fall_walk_ && rt_hides_clear(i)) {
                 if (pattern_live && rt_clear_over_in(pass)) {  // what is held is drawn there, with steps of its own
                     pattern_live = !fade_pattern(encoder, true, pattern_parked, pattern_aux);
                 }
@@ -2229,7 +2229,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 continue;
             }
             // With one pass for the scene, a draw that writes no motion stays in the motion draws' pass (aux 4).
-            std::uint8_t aux = scene_layer && motion_scene_ ? core::scene_aux(state, layer_window) : 0u;
+            std::uint8_t aux = scene_layer && motion_scene_ && !rt_fall_walk_ ? core::scene_aux(state, layer_window) : 0u;
             if (scene_layer && motion_scene_ && one_pass && aux != 1u) {
                 aux = 4u;
             }
@@ -2262,10 +2262,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 }
                 pipeline = fur.shell      ? fur.pipeline
                            : rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
+                           : rt_fall_walk_ ? rt_fall_pipeline(item.pipeline, entry, target_variant, aux)
                            : fill          ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
-                                           : pipelines_.get(item.pipeline, entry, target_variant, aux);
+                                           : pipelines_.get(item.pipeline, entry, target_variant, aux, rt_water_vis_walk_);
             }
-            if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !fill) {
+            if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !rt_fall_walk_ && !fill) {
                 // Its visibility form not made yet (ray tracing just turned on in play): its motion form, the word left as
                 // cleared there (no item: the tracer keeps the frame's own light on those pixels). Without a temporal
                 // upscaler the motion forms were never made: the colour alone, which is made for every scene. Neither is
@@ -2289,7 +2290,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 ++i;  // not parked at its place: drawn there as the game's
                 continue;
             }
-            if (pipeline == nullptr && rt_water_vis_walk_) {
+            if (pipeline == nullptr && (rt_water_vis_walk_ || rt_fall_walk_)) {
                 ++i;  // no visibility form (a mod's program without one) or not made yet: the tracer finds it by a ray
                 continue;
             }
@@ -2903,27 +2904,13 @@ void RenderCore::follow_vis_forms() {
     // for holds them. Asked for by the first scene that drew the visibility buffer, as they once were, they came after
     // that scene: on a cold driver cache its first pictures lacked hundreds of draws.
     const bool want = rt::rt_will_trace() && renderer_.draws_vis();
-    // Off on Direct3D 12 on a device that traces: kept ready all the same, left for each load's wait (Pipelines::
-    // set_vis_spare), so turning ray tracing on in play finds them made (RC8b: queued again in play, compiled there while
-    // every Present waited, present_gate.h). Kept ready means loaded from the pipeline cache: with ray tracing off none is
-    // compiled, and turned on in play it starts after the next scene's load if the cache lacks some (as with the tracer's
-    // passes, rt_prepare). Set before the first queueing, as `want`.
-    pipelines_.set_vis_spare(!want && renderer_.draws_vis() && rt_spare_vis_forms());
+    // The raster's own stay made and drawn with, and a start waits for the visibility forms (rt_ready_told).
     if (want != pipelines_.vis_forms()) {
         pipelines_.set_vis_forms(want);
-        if (vis_forms_lost_) {
-            rt_forms_wait_ = want;  // a new device after a loss: nothing is queued yet, all of it is after this
-        }
-        if (pipelines_queued_.exchange(0u, std::memory_order_relaxed) != 0u) {  // all queued again with them (or without)
-            std::fprintf(stderr, "[pipelines] the visibility forms %s: every pipeline is queued again\n", want ? "on" : "off");
-            pipelines_settle_.begin();
-            rt_forms_wait_ = want;  // a start waits for them (rt_ready_told)
+        if (pipelines_.vis_forms() && pipelines_queued_.exchange(0u, std::memory_order_relaxed) != 0u) {
+            std::fprintf(stderr, "[pipelines] the visibility forms on: every pipeline is queued again\n");
         }
     }
-    // After a loss the whole picture's pipelines are made again in play, so a form the cache lacks is made with them, not
-    // left for the next load: the tracer was running and comes back by itself.
-    vis_forms_lost_ = vis_forms_lost_ && rt_forms_wait_;
-    pipelines_.set_vis_start_waits(rt_forms_wait_ && !vis_forms_lost_);
 }
 
 void RenderCore::walk_scene_end() {
@@ -3115,6 +3102,29 @@ void RenderCore::rt_draw_held_overlays() {
     if (!rt_zero_lacking_) {
         rt_stencil_parked_ = false;  // the held fill cleared its bit
     }
+    walk_ranges_ = std::move(ranges);
+}
+
+// The falls' sheets, for their depth, after all that is held for the clear layer: what the game draws from here on stands behind
+// them or before them as it does in the game.
+void RenderCore::rt_draw_fall_depth() {
+    const std::vector<std::uint32_t>* const falls = walk_.now == nullptr ? nullptr : rt_fall_items();
+    if (falls == nullptr) {
+        return;
+    }
+    const NebulaFrameList& list = *walk_.now->list;
+    std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
+    rt_fall_walk_ = true;
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const auto first = std::lower_bound(falls->begin(), falls->end(), pass.first_item);
+        if (pass.kind == NEBULA_PASS_DRAW && pass.layer == NEBULA_LAYER_SCENE && pass.target == 0u && first != falls->end() &&
+            *first < pass.first_item + pass.item_count) {
+            DirectDraws draws(renderer_.encoder(), renderer_);
+            walk_draw_items(pass, draws);
+        }
+    }
+    rt_fall_walk_ = false;
     walk_ranges_ = std::move(ranges);
 }
 

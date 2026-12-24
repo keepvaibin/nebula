@@ -203,12 +203,10 @@ public:
         // Registered counts from the moment the game names a pipeline: the cook's list, registered at the start, is
         // still to make before the render thread has been handed it (the title's wait asks in those first frames).
         const std::uint32_t count = registries_.registered_pipeline_count();
-        // The tracer's passes still being made count with the forms left for a load (rt_shaders.h g_rt_pipelines_making):
-        // the scene's load waits for them too, and play begins with none in flight (TO-PEER 33).
-        return {static_cast<std::uint32_t>(pipelines_.created()), pipelines_.pending() + (count > queued ? count - queued : 0u),
-                pipelines_.later() + g_rt_pipelines_making.load(std::memory_order_acquire) +
-                    g_rt_pipelines_later.load(std::memory_order_acquire),
-                pipelines_.warm()};
+        const std::uint32_t left = pipelines_.pending() + (count > queued ? count - queued : 0u);
+        return {static_cast<std::uint32_t>(pipelines_.created()), left, pipelines_.later(),
+                rt::rt_active() ? 0u : std::min(pipelines_.vis_left(), left), g_rt_pipelines_made.load(std::memory_order_acquire),
+                g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
     // Taken by the render thread's next queueing of the registered pipelines (render_api.h).
@@ -371,11 +369,6 @@ private:
     double rt_chunk_interval_ms_ = 0.0;
     bool rt_hold_start_ = false;  // a hidden start waits for them once its walk has queued the raster's (rt_hold_for_start)
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
-    bool rt_prepared_ = false;    // its passes made ahead for this device (rt_prepare_ahead; Direct3D 12 alone)
-    // The visibility forms were queued again for a start (follow_vis_forms): the start is shown once they are made, so the
-    // first traced picture finds every draw's form (no draw waits for a worker, PipelineSettle) (rt_ready_told).
-    bool rt_forms_wait_ = false;
-    bool vis_forms_lost_ = false;  // gone with a lost device, until those queued again are made (restart_device)
     bool rt_request_refusal_told_ = false;  // a request no menu offers, named once (rt_requested_parts)
     std::uint32_t rt_waiting_told_ = 0u;  // the RtWait bits last named in the log while a start waits (rt_ready_told)
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
@@ -403,6 +396,7 @@ private:
     bool rt_early_drawn_ = false;     // they were drawn before it in this walk: their own passes leave them out
     bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
     bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
+    bool rt_fall_walk_ = false;       // walk_draw_items draws the falls' sheets alone, for their depth (rt_draw_fall_depth)
     // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
     // fading form is drawn (that bit is one of the steps'); the fade switches whole.
     bool rt_stencil_parked_ = false;
@@ -430,13 +424,7 @@ private:
     void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
     // A frame of the warming (core/rt_warming.h); `camera`: the eye from the world.
     void rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height, const std::array<float, 12>& camera);
-    void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
-    // Out of play, the setting off on a device that traces: the tracer's passes made ahead (rt_backend.h rt_prepare), so
-    // ray tracing turned on in play makes none on Direct3D 12 (core/present_gate.h).
-    void rt_prepare_ahead();
-    void rt_forget_prepared() noexcept;  // the device goes: the passes made ahead go with it
-    // Whether the visibility forms are kept ready while off (Pipelines::set_vis_spare): rt_prepare_ahead's devices.
-    [[nodiscard]] bool rt_spare_vis_forms() const noexcept;
+    void rt_stop(bool device_lost = false) noexcept;  // before the device's memory goes, or when the flag turns it off
     [[nodiscard]] std::uint32_t rt_requested_parts();
     void rt_meshes(const core::RegistryOps& ops);  // a list's new meshes and those the list before freed, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
@@ -522,6 +510,14 @@ private:
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
+    // A waterfall's sheet the game draws with its depth and the clear layer draws as light alone: its depth, written once
+    // that layer lies in the picture. Spray behind the sheet stood before it, cut off along the rock (row 1053).
+    void rt_draw_fall_depth();
+    [[nodiscard]] bool rt_fall_depth(std::uint32_t draw) const noexcept;
+    [[nodiscard]] const std::vector<std::uint32_t>* rt_fall_items() const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_fall_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_fall_ids_;
     // The render thread's time in the tracer's frame build (RB-18): naming the scene's items (rt_scene_items), the rest
     // of the frame's setup up to the tracer, and the tracer's recording (RtWalk::frame), told every kFrames frames as a
     // mean per frame, so a log measures where the traced frame's CPU goes.
@@ -578,6 +574,10 @@ private:
     void rt_count_overlay(std::uint32_t) noexcept {}
     void rt_count_overlay_pass(const NebulaFramePass&, unsigned) noexcept {}
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_fall_depth(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_fall_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
     [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass&) const noexcept { return false; }
     [[nodiscard]] bool rt_fills_in(const NebulaFramePass&) const noexcept { return false; }
@@ -600,9 +600,7 @@ private:
     void rt_follow_setting() noexcept {}
     void rt_mark_first_draw() noexcept {}
     void rt_hold_for_start() noexcept {}
-    void rt_stop() noexcept {}
-    void rt_forget_prepared() noexcept {}
-    [[nodiscard]] bool rt_spare_vis_forms() const noexcept { return false; }
+    void rt_stop(bool /*device_lost*/) noexcept {}
     void rt_meshes(const core::RegistryOps&) noexcept {}
     void rt_sky_capture(const NebulaFramePass&) noexcept {}
     void rt_scene_end(const NebulaFramePass&) noexcept {}

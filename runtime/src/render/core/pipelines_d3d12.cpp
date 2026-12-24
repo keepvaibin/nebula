@@ -40,16 +40,23 @@ std::uint64_t blob_hash(const void* data, std::size_t size) noexcept {
     return cache_bytes_hash(data, size);
 }
 
+using Microsoft::WRL::ComPtr;
+
+ComPtr<IDXGIAdapter1> adapter_of(ID3D12Device* device) {
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter1> adapter;
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
+        (void)factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter));
+    }
+    return adapter;
+}
+
 // What the cache is good for: the adapter's vendor, device and revision and its user-mode driver's version.
 D3d12CacheIdentity adapter_identity(gpu::Device* device) {
-    Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
-    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter)))) {
-        return {};
-    }
+    const ComPtr<IDXGIAdapter1> adapter = adapter_of(device);
     DXGI_ADAPTER_DESC1 desc{};
     LARGE_INTEGER driver{};
-    if (FAILED(adapter->GetDesc1(&desc)) || FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver))) {
+    if (adapter == nullptr || FAILED(adapter->GetDesc1(&desc)) || FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver))) {
         return {};
     }
     D3d12CacheIdentity identity;
@@ -183,6 +190,76 @@ void release_driver_cache() noexcept {
     gCache.device = nullptr;
     gCache.opened = false;
     gCache.changed = false;
+}
+
+// The second device (utility_pipeline_d3d12.h) hangs on the presenting one, and a root signature's twin there on it: they go
+// with the objects they serve, a lost device's too.
+constexpr GUID kCompileDevice = {0x5d1c8a52, 0x3f0b, 0x4c61, {0x9b, 0x7e, 0x21, 0x4a, 0x6f, 0x0c, 0x5e, 0x03}};
+constexpr GUID kCompileRoot = {0x5d1c8a52, 0x3f0b, 0x4c61, {0x9b, 0x7e, 0x21, 0x4a, 0x6f, 0x0c, 0x5e, 0x04}};
+
+template <typename T>
+ComPtr<T> held_by(ID3D12Object* object, const GUID& name) {
+    ComPtr<T> held;
+    UINT size = sizeof(T*);
+    (void)object->GetPrivateData(name, &size, held.GetAddressOf());
+    return held;
+}
+
+// `root` on the second device, made with it at the first compile; null without what they need.
+ComPtr<ID3D12RootSignature> compile_root(ID3D12Device* device, ID3D12RootSignature* root) {
+    static std::mutex making;
+    const std::lock_guard one(making);
+    ComPtr<ID3D12RootSignature> twin = held_by<ID3D12RootSignature>(root, kCompileRoot);
+    UINT size = 0u;
+    if (twin != nullptr || FAILED(root->GetPrivateData(kRootBlob, &size, nullptr))) {
+        return twin;
+    }
+    ComPtr<ID3D12Device> second = held_by<ID3D12Device>(device, kCompileDevice);
+    if (second == nullptr) {
+        const auto factory = held_by<ID3D12DeviceFactory>(device, kDeviceFactory);
+        const ComPtr<IDXGIAdapter1> adapter = adapter_of(device);
+        if (factory == nullptr || adapter == nullptr ||
+            FAILED(factory->CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&second))) ||
+            FAILED(device->SetPrivateDataInterface(kCompileDevice, second.Get()))) {
+            return nullptr;
+        }
+        std::fprintf(stderr, "[pipelines] what no cache holds is compiled on a second device: no Present waits for it\n");
+    }
+    std::vector<char> blob(size);
+    if (SUCCEEDED(root->GetPrivateData(kRootBlob, &size, blob.data())) &&
+        SUCCEEDED(second->CreateRootSignature(0u, blob.data(), size, IID_PPV_ARGS(&twin)))) {
+        (void)root->SetPrivateDataInterface(kCompileRoot, twin.Get());
+    }
+    return twin;
+}
+
+HRESULT create_on(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc, ID3D12PipelineState** out) {
+    return device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(out));
+}
+HRESULT create_on(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, ID3D12PipelineState** out) {
+    return device->CreateComputePipelineState(&desc, IID_PPV_ARGS(out));
+}
+
+template <typename Desc>
+HRESULT compile_new(ID3D12Device* device, Desc desc, ID3D12PipelineState** out) {
+    ComPtr<ID3DBlob> made;
+    if (const ComPtr<ID3D12RootSignature> twin = compile_root(device, desc.pRootSignature); twin != nullptr) {
+        Desc there = desc;
+        there.pRootSignature = twin.Get();
+        ComPtr<ID3D12Device> second;
+        ComPtr<ID3D12PipelineState> compiled;
+        if (SUCCEEDED(twin->GetDevice(IID_PPV_ARGS(&second))) && SUCCEEDED(create_on(second.Get(), there, compiled.GetAddressOf())) &&
+            SUCCEEDED(compiled->GetCachedBlob(&made))) {
+            desc.CachedPSO = {made->GetBufferPointer(), made->GetBufferSize()};
+        }
+    }
+    const CreationScope gate;
+    HRESULT hr = create_on(device, desc, out);
+    if (FAILED(hr) && made != nullptr) {
+        desc.CachedPSO = {};  // the driver would not take its own blob back
+        hr = create_on(device, desc, out);
+    }
+    return hr;
 }
 
 // A pipeline's key in the library: every field of its description and of its inputs, and the programs' bytes, so a program
@@ -544,15 +621,8 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
             const CreationScope gate;
             hr = cache->LoadGraphicsPipeline(name.data(), &pd, IID_PPV_ARGS(&pipeline));
         }
-        if (FAILED(hr) && pipeline_from_cache_only()) {
-            note_pipeline_not_cached();
-            return nullptr;
-        }
         if (FAILED(hr)) {
-            {
-                const CreationScope gate;
-                hr = device_->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pipeline));
-            }
+            hr = compile_new(device_, pd, &pipeline);
             if (SUCCEEDED(hr)) {
                 const std::lock_guard held(named);
                 const std::unique_lock alone(gCache.use);
@@ -560,12 +630,8 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
                 gCache.changed = SUCCEEDED(cache->StorePipeline(name.data(), pipeline.Get())) || gCache.changed;
             }
         }
-    } else if (pipeline_from_cache_only()) {
-        note_pipeline_not_cached();  // no cache to load it from
-        return nullptr;
     } else {
-        const CreationScope gate;
-        hr = device_->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pipeline));
+        hr = compile_new(device_, pd, &pipeline);
     }
     if (FAILED(hr)) {
         if (hr == E_OUTOFMEMORY) {
@@ -756,16 +822,9 @@ std::atomic<std::uint64_t> gUtilityLoaded{0u};
 std::atomic<std::uint64_t> gUtilityMade{0u};
 
 template <typename Desc>
-HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12PipelineState** out, bool cached_only = false) {
-    constexpr bool kGraphics = std::is_same_v<Desc, D3D12_GRAPHICS_PIPELINE_STATE_DESC>;
+HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12PipelineState** out) {
     const auto create = [&] {
-        const CreationScope gate;
-        HRESULT made = E_FAIL;
-        if constexpr (kGraphics) {
-            made = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(out));
-        } else {
-            made = device->CreateComputePipelineState(&desc, IID_PPV_ARGS(out));
-        }
+        const HRESULT made = compile_new(device, desc, out);
         if (SUCCEEDED(made)) {
             gUtilityMade.fetch_add(1u, std::memory_order_relaxed);
         }
@@ -783,7 +842,7 @@ HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12Pipe
         }
     }
     if (cache == nullptr) {
-        return cached_only ? kUtilityNotCached : create();
+        return create();
     }
     const std::uint64_t hash = utility_hash(desc);
     // 'u' and the hash: never one of the game's names (cache_name, the hash alone).
@@ -795,7 +854,7 @@ HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12Pipe
         const std::lock_guard held(named);
         const std::shared_lock shared(gCache.use);
         const CreationScope gate;
-        if constexpr (kGraphics) {
+        if constexpr (std::is_same_v<Desc, D3D12_GRAPHICS_PIPELINE_STATE_DESC>) {
             hr = cache->LoadGraphicsPipeline(name.data(), &desc, IID_PPV_ARGS(out));
         } else {
             hr = cache->LoadComputePipeline(name.data(), &desc, IID_PPV_ARGS(out));
@@ -804,9 +863,6 @@ HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12Pipe
     if (SUCCEEDED(hr)) {
         gUtilityLoaded.fetch_add(1u, std::memory_order_relaxed);
         return hr;
-    }
-    if (cached_only) {
-        return kUtilityNotCached;
     }
     hr = create();
     if (SUCCEEDED(hr)) {
@@ -830,9 +886,8 @@ HRESULT utility_pipeline(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STAT
     return utility_through_cache(device, desc, out);
 }
 
-HRESULT utility_pipeline_cached(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc,
-                                ID3D12PipelineState** out) {
-    return utility_through_cache(device, desc, out, true);
+HRESULT compile_pipeline(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc, ID3D12PipelineState** out) {
+    return compile_new(device, desc, out);
 }
 
 UtilityPipelineCounts utility_pipeline_counts() noexcept {

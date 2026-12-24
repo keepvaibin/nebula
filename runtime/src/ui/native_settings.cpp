@@ -2247,7 +2247,7 @@ public:
         state.target_missed = g_target_missed.load(std::memory_order_relaxed);
         // The renderer's readiness is the applied setting's: said only while the draft still asks for ray tracing.
         if (const rt::RtReadiness ready = rt::rt_readiness(); ready.requested && !ready.active && render.chosen.look == Look::RayTraced) {
-            state.rt_start = (ready.waiting_for & rt::kRtWaitPassesLater) != 0u ? ui::RtStart::NextLoad : ui::RtStart::Preparing;
+            state.rt_start = ui::RtStart::Preparing;
         }
         state.anti_aliasing_text = anti_aliasing_row_text(render.aa_mode, render.smaa_quality, get_post_process_status());
         if (render.texture_packs) {
@@ -8052,11 +8052,11 @@ NativeSettingsView build_native_settings_view() {
     } else if (s_settings_applied_ms != 0u && now_ms - s_settings_applied_ms < 2500u) {
         view.status = NativeSettingsStatus::Applied;
     } else if (const PipelineProgress pipelines = pipeline_progress();
-               pipelines.left != 0u && (galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) == 0u) {
+               pipelines.left + pipelines.passes != 0u && (galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) == 0u) {
         // Not in fixed steps (deterministic test mode): the workers' pace is the machine's, so the line would differ run
         // to run; the title does not wait for them there either, and a draw waits for its own pipeline's worker.
         view.status = NativeSettingsStatus::Preparing;
-        view.status_number = static_cast<int>(std::uint64_t{pipelines.done} * 100u / (std::uint64_t{pipelines.done} + pipelines.left));
+        view.status_number = static_cast<int>(pipelines.share() / 100u);
     } else if (tab == 4u && language_restart_pending(row_runtime)) {
         view.status = NativeSettingsStatus::LanguageRestart;
     } else if (tab == 5u && mods_restart_pending()) {

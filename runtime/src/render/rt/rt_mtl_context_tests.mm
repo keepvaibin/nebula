@@ -393,7 +393,7 @@ void start_with_the_setting_on(id<MTLDevice> device) {
         expect(stop_ms < 100.0 && !backend.started() && !rt::rt_active(), "a stop does not wait for passes being made");
         expect(backend.start(nullptr, nullptr), "on again");
         backend.wait();
-        expect(backend.started() && backend.poll() && backend.clear_ready() && !backend.failed(), "its passes' pipelines are all made");
+        expect(backend.started() && backend.poll() && !backend.failed(), "its passes' pipelines are all made");
         expect(rt::rt_active(), "and the gate is open");
         const std::uint32_t missing = backend.make_every_pass();
         std::printf("tracer passes: %u refused\n", missing);

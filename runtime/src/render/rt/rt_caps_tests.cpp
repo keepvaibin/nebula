@@ -170,9 +170,9 @@ bool the_build_holds_the_shaders() {
 
 }  // namespace
 
-// A start's making (RtMaking, RTQA-051): every pass but the clear layer's made is told while transmit is still being made,
-// so the tracer runs before it; then all made. A pass of the rest refused is never "made", and the making refused.
-bool the_start_runs_before_the_clear_layer() {
+// A start's making (RtMaking): not done while one pass is still being made, and that pass is counted as being made; a pass
+// refused makes the making refused.
+bool the_start_waits_for_every_pass() {
     using galaxy::render::RtShader;
     bool ok = true;
     const std::vector<unsigned> passes = {static_cast<unsigned>(RtShader::Sun), static_cast<unsigned>(RtShader::Transmit),
@@ -193,36 +193,19 @@ bool the_start_runs_before_the_clear_layer() {
             }
             return true;
         });
-        ok &= expect(until([&] { return making.core_made(); }), "the rest are told made while transmit is still being made");
+        ok &= expect(until([&] { return galaxy::render::g_rt_pipelines_making.load() == 1u; }), "transmit held is the one pass left");
         ok &= expect(making.result() == 0, "the making is not done while transmit is held");
-        // TO-PEER 33: what is still being made is what a scene's load waits for (RenderCore::pipeline_progress).
-        ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 1u, "transmit held is the one pass a load still waits for");
         release.store(true);
         making.wait();
-        ok &= expect(making.result() == 1 && making.core_made(), "then every one made");
-        ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "and none is left for a load to wait for");
+        ok &= expect(making.result() == 1, "then every one made");
+        ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "and none is left");
     }
     {
         galaxy::render::RtMaking making;
         making.begin(passes, [](unsigned p) { return p != static_cast<unsigned>(RtShader::Apply); });
         making.wait();
-        ok &= expect(making.result() < 0 && !making.core_made(), "one of the rest refused: never made, the making refused");
+        ok &= expect(making.result() < 0, "one refused: the making refused");
         ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "a refused pass is not waited for either");
-    }
-    {
-        // The clear layer's made and the rest still held: the start is not made.
-        std::atomic<bool> release{false};
-        galaxy::render::RtMaking making;
-        making.begin(passes, [&](unsigned p) {
-            if (p != static_cast<unsigned>(RtShader::Transmit) && p != static_cast<unsigned>(RtShader::Clear)) {
-                until([&] { return release.load(); });  // the rest held: not made yet
-            }
-            return true;
-        });
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        ok &= expect(!making.core_made(), "the clear layer's made alone is not the start made");
-        release.store(true);
-        making.wait();
     }
     return ok;
 }
@@ -264,7 +247,7 @@ bool a_start_let_go_is_taken_up_again() {
     release.store(true);
     ok &= expect(until([&] { return !making.busy(); }), "the compiles begun end");
     ok &= expect(begun.load() == workers && !making.resume(), "nothing more is begun while it is let go");
-    ok &= expect(workers == kMany ? making.result() == 1 : making.result() == 0 && !making.core_made(), "what was left out is neither made nor refused");
+    ok &= expect(workers == kMany ? making.result() == 1 : making.result() == 0, "what was left out is neither made nor refused");
     ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "and no load waits for it");
     making.take_up();
     (void)making.resume();
@@ -273,7 +256,7 @@ bool a_start_let_go_is_taken_up_again() {
     for (const std::atomic<unsigned>& count : made) {
         once &= count.load() == 1u;
     }
-    ok &= expect(once && making.result() == 1 && making.core_made(), "on again: every pass made, each once");
+    ok &= expect(once && making.result() == 1, "on again: every pass made, each once");
     return ok;
 }
 
@@ -282,7 +265,7 @@ int main() {
     ok &= unified_memory_and_micromaps_refuse_nothing();
     ok &= the_record_reads_back();
     ok &= the_build_holds_the_shaders();
-    ok &= the_start_runs_before_the_clear_layer();
+    ok &= the_start_waits_for_every_pass();
     ok &= a_start_let_go_is_taken_up_again();
     if (ok) {
         std::cout << "rt caps tests passed\n";

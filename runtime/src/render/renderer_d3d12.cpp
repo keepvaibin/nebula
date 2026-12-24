@@ -1166,9 +1166,11 @@ HRESULT create_draw_root_signature(
     if (FAILED(serialize_hr)) {
         return serialize_hr;
     }
-    return device->CreateRootSignature(
+    const HRESULT made = device->CreateRootSignature(
         0, blob->GetBufferPointer(), blob->GetBufferSize(),
         IID_PPV_ARGS(root_signature));
+    return FAILED(made) ? made
+                        : (*root_signature)->SetPrivateData(core::kRootBlob, static_cast<UINT>(blob->GetBufferSize()), blob->GetBufferPointer());
 }
 
 bool RendererD3D12::create_root_signature() {
@@ -2137,6 +2139,9 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             adapter = candidate;
             adapter_desc = description;
             device_ = std::move(candidate_device);
+            if (agility) {
+                d3d_check(device_->SetPrivateDataInterface(core::kDeviceFactory, agility.Get()), "Keep the device's factory");
+            }
             g_removal_told = false;
             return true;
         };

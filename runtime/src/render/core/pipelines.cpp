@@ -71,7 +71,6 @@ std::uint64_t available_physical_bytes() noexcept {
 }
 
 thread_local bool tl_out_of_memory = false;
-thread_local bool tl_cached_only = false, tl_not_cached = false;
 thread_local bool tl_device_lost = false;
 thread_local PipelineSeat tl_seat;
 
@@ -120,14 +119,6 @@ PipelineSeat& pipeline_seat() noexcept {
     return tl_seat;
 }
 
-bool pipeline_from_cache_only() noexcept {
-    return tl_cached_only;
-}
-
-void note_pipeline_not_cached() noexcept {
-    tl_not_cached = true;
-}
-
 void note_pipeline_out_of_memory() noexcept {
     tl_out_of_memory = true;
 }
@@ -143,6 +134,8 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     quit_ = false;
     started_ = std::chrono::steady_clock::now();
     created_.store(0u, std::memory_order_relaxed);  // counts are this device's
+    saved_.store(0u, std::memory_order_relaxed);
+    saved_at_.store(steady_ticks(), std::memory_order_relaxed);
     failures_.store(0u, std::memory_order_relaxed);
     misses_.store(0u, std::memory_order_relaxed);
     reported_.store(false, std::memory_order_relaxed);
@@ -153,9 +146,7 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     later_.store(0u, std::memory_order_relaxed);
     pending_.store(0u, std::memory_order_relaxed);  // the jobs a stop dropped were counted: kept, this device's set never drained
     in_jobs_.store(0u, std::memory_order_seq_cst);  // a worker the last stop left behind never counts itself out
-    // A stop drops the jobs left for a load: none of the last device's counts as left, or no start would ever end its wait.
     vis_left_.store(0u, std::memory_order_relaxed);
-    vis_cold_queued_.store(0u, std::memory_order_relaxed);
     // Workers at the lowest priority (worker()): the list is prepared by whatever the game and render threads leave idle,
     // and no frame waits for it. A stage's load waits for its pipelines with the workers raised (set_hurried); a draw whose
     // pipeline is not made yet is left out in play (before play it waits) and its job moved to the queue's front (missing),
@@ -290,17 +281,34 @@ void Pipelines::shutdown() noexcept {
     last_stop_.cache_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - joined).count();
 }
 
-std::size_t Pipelines::save_at_exit() noexcept {
-    // The forms stored before the write are the ones the cache holds (drained()).
+std::size_t Pipelines::save() noexcept {
+    // The forms stored before the write are the ones the cache holds.
     std::vector<std::uint64_t> stored;
     try {
         stored = stored_forms();
     } catch (...) {
     }
-    unsaved_.store(false, std::memory_order_release);
-    const std::size_t written = save_cache();  // asked whatever unsaved_ says: the tracer's passes are not counted there
+    saved_.store(created_.load(std::memory_order_acquire) + passes_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    saved_at_.store(steady_ticks(), std::memory_order_relaxed);
+    const std::size_t written = save_cache();
     save_targets(stored);
+    save_took_.store(steady_ticks() - saved_at_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     return written;
+}
+
+void Pipelines::follow_saves(std::uint32_t passes) noexcept {
+    passes_.store(passes, std::memory_order_relaxed);
+    const std::int64_t since = steady_ticks() - saved_at_.load(std::memory_order_relaxed);
+    if (!save_asked_.load(std::memory_order_relaxed) &&
+        pipeline_save_due(saved_.load(std::memory_order_relaxed) != created_.load(std::memory_order_relaxed) + passes,
+                          std::chrono::steady_clock::duration(since),
+                          std::chrono::steady_clock::duration(save_took_.load(std::memory_order_relaxed)))) {
+        {
+            const std::lock_guard guard(lock_);  // a worker between its wait's test and its sleep sees it
+            save_asked_.store(true, std::memory_order_relaxed);
+        }
+        wake_.notify_one();
+    }
 }
 
 std::atomic<gpu::Pipeline*>* Pipelines::cell(std::uint64_t id, unsigned variant, unsigned aux) {
@@ -325,8 +333,7 @@ std::atomic<gpu::Pipeline*>* Pipelines::cell(std::uint64_t id, unsigned variant,
 gpu::Pipeline* Pipelines::publish(std::atomic<gpu::Pipeline*>& at, gpu::Pipeline* built) noexcept {
     gpu::Pipeline* expected = nullptr;
     if (at.compare_exchange_strong(expected, built, std::memory_order_acq_rel)) {
-        created_.fetch_add(1u, std::memory_order_relaxed);
-        unsaved_.store(true, std::memory_order_release);
+        created_.fetch_add(1u, std::memory_order_release);
         return built;
     }
     return expected;
@@ -369,10 +376,7 @@ void Pipelines::failed(std::uint64_t id, const PipelineEntry& entry, unsigned va
             if (again && job != nullptr && !quit_) {
                 Job later = *job;
                 later.deferred = true;  // not counted in pending_ again: the start's drain does not wait for it
-                if (later.cold) {
-                    vis_left_.fetch_add(1u, std::memory_order_acq_rel);  // the job now ending takes its own off
-                    vis_cold_queued_.fetch_add(1u, std::memory_order_relaxed);
-                }
+                later.vis = false;
                 left_jobs_.push_back(std::move(later));
                 later_.fetch_add(1u, std::memory_order_relaxed);
             }
@@ -392,20 +396,11 @@ void Pipelines::failed(std::uint64_t id, const PipelineEntry& entry, unsigned va
     refuse(id, entry, variant, aux);
 }
 
-gpu::Pipeline* Pipelines::build_noting(const PipelineEntry& entry, unsigned variant, unsigned aux, Failure& why, bool cached_only) {
+gpu::Pipeline* Pipelines::build_noting(const PipelineEntry& entry, unsigned variant, unsigned aux, Failure& why) {
     tl_out_of_memory = false;
     tl_device_lost = false;
-    tl_not_cached = false;
-    struct CachedOnly {
-        explicit CachedOnly(bool on) { tl_cached_only = on; }
-        ~CachedOnly() { tl_cached_only = false; }
-    };
-    gpu::Pipeline* built = nullptr;
-    {
-        const CachedOnly held(cached_only);
-        built = build(entry, variant, aux);
-    }
-    why = tl_device_lost ? Failure::device_lost : tl_out_of_memory ? Failure::memory : tl_not_cached ? Failure::not_cached : Failure::refused;
+    gpu::Pipeline* const built = build(entry, variant, aux);
+    why = tl_device_lost ? Failure::device_lost : tl_out_of_memory ? Failure::memory : Failure::refused;
     tl_out_of_memory = false;
     tl_device_lost = false;
     return built;
@@ -425,7 +420,7 @@ bool Pipelines::pair_refused(const PipelineEntry& entry) {
     return found != refused_pairs_.end() && found->second >= kPairRefusals;
 }
 
-gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux) {
+gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, bool stands_in) {
     std::atomic<gpu::Pipeline*>* const at = cell(id, variant, aux);
     if (gpu::Pipeline* existing = at->load(std::memory_order_acquire); existing != nullptr) {
         return existing;
@@ -465,7 +460,7 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
             return nullptr;  // a refused form is not asked for again: the bit keeps later draws off the lock
         }
         if (first) {
-            note_missed(id, entry, variant, aux, form, *at);
+            note_missed(id, entry, variant, aux, form, *at, stands_in);
         }
     }
     if (!waits) {
@@ -477,13 +472,14 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
 }
 
 void Pipelines::note_missed(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, std::uint64_t form,
-                            std::atomic<gpu::Pipeline*>& at) {
-    const std::uint32_t key = key_of(variant, aux);
-    misses_.fetch_add(1u, std::memory_order_relaxed);
-    ::galaxy::timeline::record(::galaxy::timeline::Event::PipelineMissed, id, key);
+                            std::atomic<gpu::Pipeline*>& at, bool stands_in) {
+    if (!stands_in) {
+        misses_.fetch_add(1u, std::memory_order_relaxed);
+        ::galaxy::timeline::record(::galaxy::timeline::Event::PipelineMissed, id, key_of(variant, aux));
+    }
     // Where pipelines link from parts, the draw gets a quick link now and a worker replaces it with the optimised one.
-    gpu::Pipeline* const linked = build_fast(entry, variant, aux);
-    if (scene_shown_.load(std::memory_order_relaxed)) {
+    gpu::Pipeline* const linked = stands_in ? nullptr : build_fast(entry, variant, aux);
+    if (!stands_in && scene_shown_.load(std::memory_order_relaxed)) {
         // After a scene's first picture each load has waited for what it registered: a miss here is a form no load named.
         const char* const then = linked != nullptr                                    ? "linked from parts at once"
                                  : wait_for_missing_.load(std::memory_order_relaxed) ? "the draw waits for its worker"
@@ -563,8 +559,6 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                         bool one_pass) {
     const bool vis = vis_forms();
-    const bool spare = !vis && vis_spare();
-    motion = motion || vis;
     // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its
     // jobs are queued, so the worker that takes one sees it.
     if (start_settings_.load(std::memory_order_relaxed) == 0u) {
@@ -591,6 +585,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         const auto add = [&](unsigned variant, unsigned aux) {
             if (made(id, variant, aux) == nullptr) {
                 now.push_back(Job{id, prepared.entry, variant, aux});
+                now.back().vis = aux_vis(aux) || aux == kAuxFirstInterface;
             }
         };
         const auto leave = [&](unsigned variant, unsigned aux) {
@@ -601,67 +596,56 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         for (const unsigned variant : variants) {
             add(variant, 0u);
             const bool scene = (variant & kSceneVariantTarget) == 0u && (variant & kSceneVariantSamplesMask) == 0u;
-            if (spare && scene) {
-                // The forms the visibility forms' queueing would ask for (vis on: motion on, scene_form below), left for a
-                // load's wait: a cell already made is passed over there, as here.
-                const auto vis_form = [&](bool layer_window) -> unsigned {
-                    const unsigned aux = scene_aux(entry.desc.state, layer_window);
-                    return aux_with_vis(one_pass && aux != 1u ? 4u : aux);
-                };
-                const unsigned out_of_window = vis_form(false);
-                const unsigned in_window = layer ? vis_form(true) : out_of_window;
-                for (const unsigned aux : {out_of_window, in_window}) {
-                    if (aux != 0u && (aux == out_of_window || in_window != out_of_window)) {
-                        leave(variant, aux);
-                    }
-                }
-            }
-            if (!motion || !scene) {
+            if ((!motion && !vis) || !scene) {
                 continue;
             }
-            // The motion forms a scene draw of this state can take (draw_walker: scene_aux, which one pass for the scene
-            // turns into 4 unless it is the motion), out of a layer window and, with `layer`, in one; aux 0 is above.
-            const auto scene_form = [&](bool layer_window) -> unsigned {
-                const unsigned aux = scene_aux(entry.desc.state, layer_window);
-                const unsigned form = one_pass && aux != 1u ? 4u : aux;
-                return vis ? aux_with_vis(form) : form;  // draw_walker: the visibility forms of 1 and 4
-            };
-            const unsigned out_of_window = scene_form(false);
-            const unsigned in_window = layer ? scene_form(true) : out_of_window;
             // With the wide variant listed, walk_scene_begin draws every scene wide unless the wide targets cannot be
             // had (begin_wide_scene: memory, the camera pass): the narrow variant's motion forms are left for a load's
-            // wait (left_jobs_), made then or for such a draw.
+            // wait (left_jobs_), made then or for such a draw, and its visibility forms for such a draw.
             const bool left = (variant & kSceneVariantHdr) == 0u &&
                               std::any_of(variants.begin(), variants.end(),
                                           [](unsigned listed) { return (listed & kSceneVariantHdr) != 0u; });
-            const auto motion_form = [&](unsigned aux) {
-                if (aux == 0u) {
-                    return;
-                }
-                if (left) {
-                    leave(variant, aux);
-                } else {
-                    add(variant, aux);
+            unsigned asked = 1u;  // one bit an aux: 0 is above
+            const auto ask = [&](unsigned aux) {
+                if (((asked >> aux) & 1u) == 0u) {
+                    asked |= 1u << aux;
+                    left ? leave(variant, aux) : add(variant, aux);
                 }
             };
-            motion_form(out_of_window);
-            if (in_window != out_of_window) {
-                motion_form(in_window);
+            // The motion forms a scene draw of this state can take (draw_walker: scene_aux, which one pass for the scene
+            // turns into 4 unless it is the motion), out of a layer window and, with `layer`, in one.
+            for (const bool in_window : {false, layer}) {
+                const unsigned aux = scene_aux(entry.desc.state, in_window);
+                const unsigned form = one_pass && aux != 1u ? 4u : aux;
+                if (motion) {
+                    ask(form);
+                }
+                if (vis && !left) {
+                    ask(aux_with_vis(form));
+                }
+            }
+            // The clear layer's first interface: which material is clear is the mesh's to say, so every program that names its draws.
+            if (vis && !left && (entry.desc.state & NEBULA_STATE_COLOR_WRITE) != 0u &&
+                program_variant(entry.desc.vertex, entry.desc.pixel, kAuxFirstInterface, 0u) == kProgramVis) {
+                ask(kAuxFirstInterface);
             }
         }
     }
     if (now.empty() && later.empty()) {
         return;
     }
+    const auto traced = std::stable_partition(now.begin(), now.end(), [](const Job& job) { return !job.vis; });
     {
         std::lock_guard guard(lock_);
         if (quit_) {
             return;
         }
         pending_.fetch_add(static_cast<std::uint32_t>(now.size()), std::memory_order_relaxed);
-        for (Job& job : now) {
-            jobs_.push_back(std::move(job));
-        }
+        vis_left_.fetch_add(static_cast<std::uint32_t>(now.end() - traced), std::memory_order_relaxed);
+        // (Before the traced forms still queued: a load waits for the raster's alone while no tracer draws.)
+        jobs_.insert(std::find_if(jobs_.begin(), jobs_.end(), [](const Job& job) { return job.vis; }), std::make_move_iterator(now.begin()),
+                     std::make_move_iterator(traced));
+        jobs_.insert(jobs_.end(), std::make_move_iterator(traced), std::make_move_iterator(now.end()));
         for (Job& job : later) {
             left_jobs_.push_back(std::move(job));
         }
@@ -712,17 +696,19 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
             // The left forms only once the queue is empty and while a load waits for them (set_hurried): in play no worker
             // starts one, so no creation of theirs is in flight when a Present comes (present_gate.h).
             const auto left_ready = [this] { return hurried_.load(std::memory_order_relaxed) && !left_jobs_.empty(); };
-            wake_.wait(guard, [&] { return quit_ || !jobs_.empty() || left_ready(); });
+            wake_.wait(guard, [&] { return quit_ || !jobs_.empty() || left_ready() || save_asked_.load(std::memory_order_relaxed); });
             if (quit_) {
                 return;
+            }
+            if (save_asked_.exchange(false, std::memory_order_relaxed)) {
+                guard.unlock();
+                (void)save();
+                continue;
             }
             const bool left = jobs_.empty();
             std::deque<Job>& from = left ? left_jobs_ : jobs_;
             job = std::move(from.front());
             from.pop_front();
-            if (left && job.cold) {
-                vis_cold_queued_.fetch_sub(1u, std::memory_order_relaxed);
-            }
             in_jobs_.fetch_add(1u, std::memory_order_seq_cst);
         }
         struct JobEnd {
@@ -778,25 +764,9 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
                     defer(job);  // a load from the cache then, at this thread's priority, not the draw's
                 } else {
                     Failure why = Failure::refused;
-                    const bool cached_only = vis_form_from_cache_only(
-                        aux_vis(job.aux) || job.aux == kAuxFirstInterface, job.urgent, job.deferred, vis_forms(),
-                        vis_start_waits_.load(std::memory_order_relaxed), gPresentGate.in_play());
-                    if (gpu::Pipeline* built = build_noting(*job.entry, job.variant, job.aux, why, cached_only); built != nullptr) {
+                    if (gpu::Pipeline* built = build_noting(*job.entry, job.variant, job.aux, why); built != nullptr) {
                         note_target_stored(form);
                         publish(*at, built);
-                        if (cached_only) {
-                            vis_ahead_loaded_.fetch_add(1u, std::memory_order_relaxed);
-                        }
-                    } else if (why == Failure::not_cached) {
-                        if (vis_forms()) {  // a start in play: made by the next scene's load, which the start waits for
-                            Job left = job;
-                            left.cold = true;
-                            if (!job.cold) {
-                                defer(left);
-                            }
-                        } else {
-                            vis_ahead_cold_.fetch_add(1u, std::memory_order_relaxed);
-                        }
                     } else {
                         failed(job.id, *job.entry, job.variant, job.aux, why, &job);
                     }
@@ -837,19 +807,11 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
             g_prepared.fetch_add(1u, std::memory_order_relaxed);
         }
         bool emptied = false;
-        if (job.cold) {
+        if (job.vis) {
             vis_left_.fetch_sub(1u, std::memory_order_acq_rel);
         }
         if (job.deferred) {
             emptied = later_.fetch_sub(1u, std::memory_order_acq_rel) == 1u;
-            if (emptied) {
-                const std::uint32_t loaded = vis_ahead_loaded_.exchange(0u, std::memory_order_relaxed);
-                const std::uint32_t cold = vis_ahead_cold_.exchange(0u, std::memory_order_relaxed);
-                if (loaded != 0u || cold != 0u) {
-                    std::fprintf(stderr, "[pipelines] visibility forms ahead: %u loaded from the cache, %u not in it (made once ray "
-                                 "tracing is asked for)\n", loaded, cold);
-                }
-            }
         } else if (pending_.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
             drained();
             emptied = true;
@@ -906,10 +868,6 @@ void Pipelines::defer(const Job& job) noexcept {
         if (!quit_) {
             Job later = job;
             later.deferred = true;
-            if (later.cold) {
-                vis_left_.fetch_add(1u, std::memory_order_acq_rel);
-                vis_cold_queued_.fetch_add(1u, std::memory_order_relaxed);
-            }
             left_jobs_.push_back(std::move(later));
             later_.fetch_add(1u, std::memory_order_relaxed);
         }
@@ -922,54 +880,25 @@ void Pipelines::defer(const Job& job) noexcept {
     }
 }
 
-void Pipelines::make_few_vis_left() noexcept {
-    const std::uint32_t queued = vis_cold_queued_.load(std::memory_order_relaxed);
-    if (queued == 0u || vis_left() > kVisFormsInPlayMost) {
-        return;
-    }
-    try {
-        std::lock_guard guard(lock_);
-        std::deque<Job> rest;
-        for (Job& job : left_jobs_) {
-            (job.cold ? jobs_ : rest).push_back(std::move(job));  // still counted in later_, so a load waits for it too
-        }
-        left_jobs_.swap(rest);
-        vis_cold_queued_.store(0u, std::memory_order_relaxed);
-    } catch (...) {
-        return;  // out of memory for the list: the next load makes them
-    }
-    std::fprintf(stderr, "[pipelines] %u visibility forms the cache lacks are made now, beside the frames\n", queued);
-    wake_.notify_all();
-}
-
 void Pipelines::enter_play() noexcept {
     scene_shown_.store(true, std::memory_order_relaxed);
     gPresentGate.set_in_play(!hurried_.load(std::memory_order_relaxed));
 }
 
-// The cache files (the driver's pipeline library or cache, both back ends) are written twice at most in a run, never on the
-// render thread and never in the middle of a frame's work: when the first queue drains (warm-up done, here, on the worker that
-// finished it), so the next boot loads it whatever way this one ends, and at exit (save_at_exit from a host's exit, which ends
-// the process without shutdown; destroy_all where there is one). Each write is whole or absent: a temporary file renamed over
-// (replace_file), one writer at a time. Pipelines made later in the run, by what a scene change registers, for a draw that
-// missed one or for ray tracing turned on in play (the tracer's passes), join the file at exit.
+// The cache files (the driver's pipeline library or cache, both back ends) are written on a worker, never on the render thread: when
+// the first queue drains (here), as follow_saves asks after that and before, and at exit (save from a host's exit, which ends the
+// process without shutdown; destroy_all where there is one). Each write is whole or absent: a temporary file renamed over
+// (replace_file), one writer at a time.
 void Pipelines::drained() noexcept {
     if (reported_.exchange(true, std::memory_order_relaxed)) {
         return;
-    }
-    // The forms stored before the cache's write are the ones it holds.
-    std::vector<std::uint64_t> stored;
-    try {
-        stored = stored_forms();
-    } catch (...) {
     }
     {
         // Every cache written from here holds the start's set: the targets file says so (decide_warm, a later run).
         std::lock_guard guard(targets_lock_);
         start_drained_ = true;
     }
-    const std::size_t written = unsaved_.exchange(false, std::memory_order_acq_rel) ? save_cache() : 0u;
-    save_targets(stored);
+    const std::size_t written = save();
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started_).count();
         std::fprintf(stderr, "[pipelines] %llu prepared by %u workers at %lld ms (%llu missed by draws first, %llu refused, %llu texture "
