@@ -218,7 +218,7 @@ void blur_pixel(uint2 id, int middle, int2 size) {
     [unroll] for (uint made = 0u; made < 2u; ++made) {
         Signal s = signal_of(made, middle, there);
         s.frames = told_frames(told, made);
-        s.young = s.frames < kRtYoungFrames && (made == 0u || on.rough >= kRtMirrorRough);  // (an exact mirror's image has no grain to fill)
+        s.young = s.frames < kRtYoungFrames;  // (an exact mirror's image too: its way is no chance, the light of what it meets is)
         s.like = rt_perceive(s.young ? s.mean : s.light);
         s.left = s.frames < 0.5f ? kAnyLight : told_left(told, made);
         // Whole from noise of a twenty-fifth of the light on.

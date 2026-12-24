@@ -3020,17 +3020,17 @@ bool the_hot_passes_ask_for_less() {
     }
     // A young pixel is filled by many taps, each by its plane, its facing, its roughness and its light; at an outline and past the picture's edge a tap is looked for across the
     // pixel; and where none is found those beside it stand in by the same weights, the pixel's own ray one among them. Planted: a tap that no light holds; the roughness asked of
-    // the lobe alone; a tap past the edge left out; the lone ray whole.
+    // the lobe alone; a mirror left out; a tap past the edge left out; the lone ray whole.
     {
         const std::string text = shader("rt_denoise_blur.hlsl"), first = shader("rt_denoise_preblur.hlsl");
         const auto filled = [](const std::string& of) {
             const std::string surface = body(of, "float alike("), beside = body(of, "void stand_in("), pass = body(of, "void blur_pixel(");
             return holds(surface, "denoise_plane(") && holds(surface, "rt_diffuse_facing(facing) : rt_specular_facing(facing, on.rough)") && holds(surface, "if (w > 0.0f && (signal == 1u || young)) {") &&
                    holds(surface, "rt_lobes_alike(on.rough,") && holds(pass, "at = denoise_within(pixel, to, size);") && holds(pass, "agrees(signal, both[signal], at, light));") &&
-                   holds(beside, "* max(agrees(signal, s, at, light), kLeastAgrees);") && holds(beside, "s.own = count > 0.0f ? lerp(s.own, min(s.own, stood / count), alone) : s.own;") &&
+                   holds(pass, "s.young = s.frames < kRtYoungFrames;") && holds(beside, "* max(agrees(signal, s, at, light), kLeastAgrees);") && holds(beside, "s.own = count > 0.0f ? lerp(s.own, min(s.own, stood / count), alone) : s.own;") &&
                    holds(pass, "stand_in(whole, both[whole], on, middle);");
         };
-        ok &= expect(filled(text) && !filled(changed(text, "agrees(signal, both[signal], at, light));", "1.0f);")) && !filled(changed(text, "(signal == 1u || young)", "signal == 1u")) &&
+        ok &= expect(filled(text) && !filled(changed(text, "agrees(signal, both[signal], at, light));", "1.0f);")) && !filled(changed(text, "(signal == 1u || young)", "signal == 1u")) && !filled(changed(text, "s.young = s.frames < kRtYoungFrames;", "s.young = s.frames < kRtYoungFrames && made == 0u;")) &&
                          !filled(changed(text, "at = denoise_within(pixel, to, size);", "at = pixel + to;")) && !filled(changed(text, "lerp(s.own, min(s.own, stood / count), alone)", "s.own")),
                      "rt_denoise_blur.hlsl: a young pixel's taps, each by its surface and its light");
         const auto across = [](const std::string& of) { return holds(of, "denoise_within(pixel, wide, size)") && holds(of, "denoise_within(pixel, direct ? wide : -wide, size)"); };

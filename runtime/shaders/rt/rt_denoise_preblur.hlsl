@@ -183,7 +183,7 @@ void gather_pixel(uint2 id, int2 size) {
             const float4 before = g_guide_before.Load(int3(was, 0));
             if (denoise_same_item(guide, before) && abs(before.r - motion.z) < 0.02f * motion.z + 1.0f) {
                 const float held = (g_pass.w & 8u) != 0u ? traits_hit(g_traits_before.Load(int3(was, 0))) : 0.0f;
-                if (held > 0.0f && rough >= kRtMirrorRough) {
+                if (held > 0.0f && rough >= 0.03f) {
                     other = have_r ? rt_other_image(rough, hit, held) : 0.0f;
                     hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, max(0.15f, other)) : held;
                 }
