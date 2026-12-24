@@ -15,7 +15,7 @@
 //   Glass, crystal, ice that is a body (its thickness, item word 17, at least kThinGlass: crystal and ice as measured;
 //     clear glass only by a rt_materials.tsv row, the cook making it a shell): refracted in, traced inside against
 //     the same instance's faces (blended, no culling) to its exit, refracted out (total internal reflection: turned back
-//     inside, at most two inside segments, four on Ultra), then on into the scene; exp(-sigma d) over the way inside,
+//     inside, at most two inside segments, four on Ultra, one on Low), then on into the scene; exp(-sigma d) over the way inside,
 //     sigma = -ln(colour) / thickness * kGlassTint. A crystal ball shows the scene upside down (row R3). Crystal (index
 //     1.7 and over: always a body) traces each colour's own index (ior -+ kCrystalSpread for r, b): rainbow edges,
 //     three paths, no noise, no filter (crystals are small on the screen). An air bubble in water is a body too.
@@ -673,8 +673,11 @@ float3 fall_river(float3 at, float3 look, FallPlace f, float3 seen, float3 froth
 // this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
 // sky's mean. `lit`: the lamps' light on it is in that.
 // The screen's light is held to the denoiser's short memory of it, or a lamp put out goes on shining through the water for half a second.
-float3 transmit_light(RtHit h, bool screen, out bool lit) {
-    lit = false;
+// `cell` (Medium, in glass: rt_clear_from_cell): one cell of the cache, drawn by the pixel's even noise as often as it weighs, for all its light: `held`
+// where its sun and lamps are known too, `direct` (rt_hit_direct_known), and no ray is cast for them. The layer's filter over time means the draws.
+float3 transmit_light(RtHit h, bool screen, bool cell, uint2 pixel, inout uint seed, out bool lit, out bool held, out float3 direct) {
+    lit = held = false;
+    direct = float3(0.0f, 0.0f, 0.0f);
     if (rt_gem_solid(g_at.x + h.item * kItemBytes)) {
         return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
     }
@@ -683,6 +686,12 @@ float3 transmit_light(RtHit h, bool screen, out bool lit) {
     if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, p, seen)) {
         lit = true;
         return (g_pass.z & 2u) != 0u ? rt_light_lately(seen.rgb, g_screen_lately.Load(p)) : seen.rgb;
+    }
+    [branch] if (cell) {
+        const float3 o = rt_sharc_find_drawn(h.at, h.ns, rt_sky_about(h.ns), rt_sample3(pixel, g_more.y, kSampleBedCell), seed);
+        held = rt_hit_direct_known(h, direct);
+        s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 0.0f);  // (this hit's alone)
+        return o;
     }
     return rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
 }
@@ -700,9 +709,13 @@ float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed)
     // What the thing met takes of the light around it: the screen's I where the screen shows it (`screen`), else the
     // radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
     // sky's mean; the lamps on it the grid's.
-    bool lit;  // (never here: `screen` is false for what a sheet or the sea from under it shows)
-    const float3 o = k.l.hit ? transmit_light(k.l.h, screen, lit) : rt_sky_mean();
-    return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, max(o, fill), seed);
+    bool lit, held;  // (never here: `screen` is false for what a sheet or the sea from under it shows)
+    float3 direct;
+    float3 o = rt_sky_mean();
+    if (k.l.hit) {
+        o = transmit_light(k.l.h, screen, false, uint2(0u, 0u), seed, lit, held, direct);
+    }
+    return rt_look_shaded(k.l, kRtShadeSunRay | (rt_clear_lamp_rays(false) ? kRtShadeLightRay : 0u) | kRtShadeLightWhole, max(o, fill), seed);
 #endif
 }
 
@@ -887,7 +900,7 @@ float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
 #else
     const float3 about = max(rt_sharc_find_smooth(at, n, rt_sky_mean()), 0.0f);
 #endif
-    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + about;
+    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, rt_clear_lamp_rays(true)) + about;
 }
 static const uint kWalkSteps = kPanesHigh + 1u;
 // A step's phases: the first (an own face and a look), the water's fallback (an own face alone), the last look alone.
@@ -1557,13 +1570,13 @@ void transmit_pixel(uint3 id, bool lone) {
         // A fall's sheet walks its last step alone: one look on into the scene along the way its face bends
         // (`dir`: in by its rippled face, out by the sheet's own), past no clear face (g_look_bare), shaded as every
         // walk's end (below).
-        // Ultra: four segments inside a body (a crystal's light turned inside twice more before it leaves).
 #if RT_TRANSMIT_REFERENCE
         const uint inside_segments = kRefInsideSegments;
 #else
-        // The panes a walk crosses (audit 03 §5.6): two on Low and Medium, four on High and Ultra (a bubble in water
-        // behind glass, a ring seen through a bowl); past them its last way's prefiltered light (below), never black.
-        const uint inside_segments = rt_part(kPartTransmit) >= 3u ? kPanesHigh : kPanesLow;
+        // The segments a walk runs inside a body (the performance Blueprint's ladder): four on Ultra (a crystal's light turned inside twice more
+        // before it leaves, a bubble in water behind glass, a ring seen through a bowl), two on High and Medium, one on Low; past them its last
+        // way's prefiltered light (below), never black.
+        const uint inside_segments = rt_part_ultra(kPartTransmit) ? kPanesHigh : rt_part(kPartTransmit) >= 2u ? kPanesLow : 1u;
 #endif
         const uint walk_steps = foam ? 1u : inside_segments + 1u;
         g_look_bare = foam;
@@ -1907,7 +1920,8 @@ void transmit_pixel(uint3 id, bool lone) {
                 float3 v = float3(1.0f, 1.0f, 1.0f), sun_from = float3(0.0f, 0.0f, 0.0f);
                 float sun_reach = kRtFarAway;
                 uint sun_self = 0xFFFFFFFFu;
-                bool sun_ray, lit = false;  // `lit`: `o` holds its lamps
+                bool sun_ray, lit = false, held = false;  // `lit`: `o` holds its lamps; `held`: its cell's lamps and sun are known, `direct`
+                float3 direct = float3(0.0f, 0.0f, 0.0f);
                 // The water over the bed lies by its still surface: the sun's way down to the bed, its depth and what its light leans toward are
                 // by that. By the wave the eye's own ray came in through, the sun of each pixel came to the bed another way: the pier's
                 // shadow at Beach Bowl and the lines on the sand were torn to hard-edged flakes.
@@ -1918,7 +1932,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 pool = bed && !rt_eye_under() ? painted_pool(rt_item_ring(at), abs(dot(last.l.h.ng, up)), bed_depth) : 0.0f;
                 still = bed && !rt_eye_under() && still_pool(rt_item_ring(at));
                 const float lit_depth = lerp(bed_depth, max(bed_depth, kPoolFloor), pool);
-                uint options = kRtShadeLightRay | kRtShadeLightWhole;
+                uint options = kRtShadeLightWhole;
                 if (bed) {
                     const float3 fill = under_fill(way, sun_v) + bed_light(last.l.h, up, way, sun_v);
                     o = max(rt_sharc_find_drawn(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill),
@@ -1930,23 +1944,25 @@ void transmit_pixel(uint3 id, bool lone) {
                     }
                     bed_sun_way(last.l.h, up, toward, lit_depth, sun_from, sun_reach);
                 } else {
-                    o = transmit_light(last.l.h, true, lit);
+                    o = transmit_light(last.l.h, true, kMeetsGlass && rt_clear_from_cell(way_kind != kWayWater), id.xy, seed, lit, held, direct);
                     if (kMeetsGlass && before < 1.0f) {
                         o = max(o, kGemHeld * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f)));
                     }
                     options |= rt_gem_solid(g_at.x + last.l.h.item * kItemBytes) ? kRtShadeMirrorGiven : 0u;  // its mirror: rt_studio below
                     toward = rt_sun_about(last.l.h.ns);
-                    sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
+                    sun_ray = !held && rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
+                    v = held ? float3(0.0f, 0.0f, 0.0f) : v;  // (within `direct`)
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
                 }
                 // Through water one of the cell's lights, standing for all by what each lays there (rt_grid_one: the layer's filter over
-                // time averages which); through glass and crystal, which show its grain, every one, shadowed by the strongest two (rt_grid_light_whole's walk). Then the
+                // time averages which); through glass and crystal, which show its grain, every one, shadowed by the strongest two (rt_grid_light_whole's walk),
+                // or by none (rt_clear_lamp_rays: Medium's glass, all of Low). Then the
                 // sun. All of them turns of one loop, their rays by one textual shadow walk (each textual ray query is another copy of the
                 // walk in the pass: RTQA-051).
-                const bool one_lamp = way_kind == kWayWater;
+                const bool one_lamp = way_kind == kWayWater, lamp_rays = rt_clear_lamp_rays(kMeetsGlass && !one_lamp);
                 const uint lamp_self = rt_hit_self(last.l.h);
-                RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, lamp_self, !one_lamp && !lit);
-                const uint turns = lit ? 0u : one_lamp ? 1u : lamps.turns;
+                RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, lamp_self, !one_lamp && !lit && lamp_rays);
+                const uint turns = lit || held ? 0u : one_lamp ? 1u : lamps.turns;
                 [loop] for (uint k = 0u; k <= turns; ++k) {
                     const bool sun_turn = k == turns;
                     float3 light = float3(0.0f, 0.0f, 0.0f), ray_from = sun_from, ray_dir = toward;
@@ -1966,7 +1982,7 @@ void transmit_pixel(uint3 id, bool lone) {
                             continue;
                         }
                         ray_mask = kMaskSolid | kMaskCutout;
-                        ray = ray_reach > 1.0f;  // rt_grid_light_whole's: a reach of 1 or less lets the light through
+                        ray = lamp_rays && ray_reach > 1.0f;  // rt_grid_light_whole's: a reach of 1 or less lets the light through
                     }
                     float3 through = float3(1.0f, 1.0f, 1.0f);
                     // rt_through's walk for a light (its own body passed over, its model's other parts shadowing it), rt_through_of's for the sun.
@@ -2007,7 +2023,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 if (bed) {
                     last.l.h.ns = bed_leaned(last.l.h.ns, up);  // every ray and read by its own normal is behind it
                 }
-                seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
+                seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, held ? direct : rt_grid_whole_end(lamps), seed);
                 if (rt_gem_solid(g_at.x + last.l.h.item * kItemBytes)) {
                     const float facet = saturate(dot(last.l.h.ns, last.l.h.view));
                     seen += last.l.tint * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns) * (0.08f + 0.92f * pow(1.0f - facet, 5.0f));
@@ -2084,7 +2100,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float sheet = fall_w.way / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
             const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
             float3 froth;
-            const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true), froth);
+            const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, rt_clear_lamp_rays(false)), froth);
             // Its surface's Fresnel share, as rt_clear.hlsl's for the same face (n_eye, the item's index): the mirror's.
             const float mirror = meniscus_fresnel(saturate(-dot(n_eye, look)), ior, 1.0e4f);
             seen = fall_river(s.at, look, fp, seen, froth, fall_w.air);
@@ -2116,7 +2132,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float cover_water = 1.0f - dot(keep_water, float3(0.2126f, 0.7152f, 0.0722f));
             t = seen * keep_water + cover_water * rt_water_body() *
                                     (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v +
-                                     rt_grid_light_whole(s.at, n_eye, 0xFFFFFFFFu, true));
+                                     rt_grid_light_whole(s.at, n_eye, 0xFFFFFFFFu, rt_clear_lamp_rays(true)));
         } else {
             // Over its thickness, or its first chord where the record gives none (a crystal's shell row).
             const float body_thick = gem_sheet ? kThinGlass : thickness >= kThinGlass ? thickness : max(chord, 1.0f);

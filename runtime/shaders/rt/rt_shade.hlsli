@@ -1577,6 +1577,19 @@ uint rt_sun_solid() {
 }
 static const uint kRtShadeLightOne = 512u;    // of the grid's lights one drawn by what each lays there, by one ray, standing for all (the clear layer)
 static const uint kRtShadeLightWhole = 32u; // the grid's every light, shadowed by rays to the strongest two (rt_strong.hlsli; the clear layer: no filter after it)
+// Whether a look of the clear layer asks rays of the lamps about what it met, by WATER, GLASS AND CRYSTALS: everywhere on High and Ultra; on Medium
+// in water and its falls alone (in glass the radiance cache's cell stands for the lamps and the sun, rt_clear_from_cell, and where it holds none the
+// lamps shine without shadows); nowhere on Low. The reference's paths always ask.
+bool rt_clear_lamp_rays(bool glass) {
+#if RT_TRANSMIT_REFERENCE
+    return true;
+#else
+    return rt_part(kPartTransmit) >= (glass ? 3u : 2u);
+#endif
+}
+bool rt_clear_from_cell(bool glass) {
+    return glass && rt_part(kPartTransmit) == 2u;
+}
 // The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): what every light of the cell lays, and rays to the middles of the
 // two that lay the most (rt_strong.hlsli), in place of rt_grid_light's one kept by chance and one ray to a random point of it. The clear layer has
 // no filter after it (no history, no blur), and through a fall or a sea the one pick drew a sparkle of lit and unlit pixels wherever a
@@ -2552,11 +2565,18 @@ void rt_look_read(inout RtLook l) {
 #endif
 }
 // What a looking ray shows at the end of its walk, `o` the hit's sky and bounce light.
-float3 rt_look_shaded(RtLook l, uint options, float3 o, inout uint seed) {
+// `cell`: `o` is the light of a cell of the radiance cache, whose sun and lamps are the thing's too where they are known (rt_hit_direct_known).
+float3 rt_look_shaded(RtLook l, uint options, float3 o, inout uint seed, bool cell = false) {
     rt_look_read(l);
     float3 end = l.shown;
     if (l.hit) {
-        end = rt_hit_radiance(l.h, options, o, seed);
+        float3 direct = float3(0.0f, 0.0f, 0.0f);
+        bool known = false;
+#if defined(NEBULA_RT_SHARC)
+        known = cell && rt_hit_direct_known(l.h, direct);
+#endif
+        end = rt_hit_radiance_with(l.h, options, o, known, direct, seed);
+        s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
     return l.added + l.tint * end;
 }

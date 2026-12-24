@@ -327,6 +327,7 @@ void clear_pixel(uint3 id, bool lone) {
     }
     const bool water = kBuildClass == kClassWater;
     const bool foam = kBuildClass == kClassWaterFoam;
+    const bool glass = !water && !foam;
     const bool sun_traced = (g_more.z & 1u) != 0u;
     const float3 sun = sun_traced ? max(g_sun_light.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
@@ -472,7 +473,8 @@ void clear_pixel(uint3 id, bool lone) {
     // the sky's light chosen after: a branch around the inlined hit shading with its sun and light rays made Apple's GPU
     // compiler stop in its instruction emission (MTLCompilerService, XPC_ERROR_CONNECTION_INTERRUPTED; Apple M6, macOS
     // 27), and Metal made no pipeline of this pass. The same light on every API.
-    const float3 shaded = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | (water ? kRtShadeLightOne : kRtShadeLightWhole), o, seed);  // (in glass one lamp's grain shows)
+    const float3 shaded = rt_look_shaded(l, kRtShadeSunRay | (rt_clear_lamp_rays(glass) ? kRtShadeLightRay : 0u) | (water ? kRtShadeLightOne : kRtShadeLightWhole), o, seed,
+                                         rt_clear_from_cell(glass));  // (in glass one lamp's grain shows)
     float3 r = mirror_traced ? shaded : rt_sky_light(dir);
     if (mirror_traced && !under_look && (!water || paths.fresnel >= kSpritesLeast)) {
         // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
@@ -578,7 +580,6 @@ void clear_pixel(uint3 id, bool lone) {
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
     const float water_f = paths.fresnel;
     const RtOptics optics = rt_optics(at);
-    const bool glass = !water && !foam;
     // An air bubble (an index under kRtAirMost, met in water): a body of air, all of it optics, as a real one is: its
     // middle the diverging lens of air in water (rt_transmit.hlsl walks it as a body), its rim the Fresnel mirror, whole
     // past the critical angle (48.6 degrees: a liquid-silver ring of what lies about it, the lit surface and Snell's

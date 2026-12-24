@@ -315,8 +315,8 @@ bool clear_blank_row(uint colour) {
 // clear layer's filter over time averages them, unbiased). A walk with no pane left takes both prefiltered. Total
 // internal reflection is the Fresnel term's own 1 (fresnel_dielectric): the refraction carries nothing and is never
 // followed.
-static const uint kPanesLow = 2u;    // Low and Medium: two panes (a surface and the face behind it)
-static const uint kPanesHigh = 4u;   // High and Ultra: four (a bubble in water behind glass, a ring seen through a bowl)
+static const uint kPanesLow = 2u;    // Medium and High: two panes (a surface and the face behind it); Low takes one (rt_transmit.hlsl)
+static const uint kPanesHigh = 4u;   // Ultra: four (a bubble in water behind glass, a ring seen through a bowl)
 
 struct PaneChoice {
     bool traced;       // a branch is followed (a pane was left)

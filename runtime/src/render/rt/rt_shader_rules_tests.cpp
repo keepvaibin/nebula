@@ -2742,11 +2742,25 @@ bool the_hot_passes_ask_for_less() {
     // What was tried and showed on the films of 12-19 stays as it was: the sun's colour through water, every lamp through glass, three neighbours
     // of the bounce (two now: a full-size gather has four times the reservoirs), the faint glints. Planted: the sun by solid things alone whatever the scene, one lamp for glass.
     const auto keeps_colour = [](const std::string& text) { return holds(text, "return (g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u;"); };
-    const auto whole_in_glass = [](const std::string& text) { return holds(text, "const bool one_lamp = way_kind == kWayWater;") && holds(text, "one_lamp ? 1u : lamps.turns;"); };
+    const auto whole_in_glass = [](const std::string& text) { return holds(text, "const bool one_lamp = way_kind == kWayWater, lamp_rays = rt_clear_lamp_rays(kMeetsGlass && !one_lamp);") && holds(text, "one_lamp ? 1u : lamps.turns;"); };
     const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
     ok &= expect(keeps_colour(shade) && !keeps_colour(changed(shade, "(g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u", "kRtShadeSunSolid")), "a scene with water keeps its colour in the mirrored sun");
     ok &= expect(whole_in_glass(transmit) && !whole_in_glass(changed(transmit, "one_lamp = way_kind == kWayWater", "one_lamp = true")) && holds(clear, "(water ? kRtShadeLightOne : kRtShadeLightWhole)"),
                  "one lamp stands for all in water alone");
+    // The clear layer by its preset: High and Ultra ask rays of the lamps everywhere, Medium in water and falls alone, Low nowhere, and so do both of its passes in every
+    // place that lights something by the lamps. Medium's glass takes a cell of the cache whole, sun and lamps, in place of rays. Planted: a ray cast in glass whatever the preset, in
+    // each pass; Medium's glass with High's; the cell's sun counted a second time by a ray.
+    const auto ladder = [](const std::string& s, const std::string& t, const std::string& c) {
+        return holds(s, "return rt_part(kPartTransmit) >= (glass ? 3u : 2u);") && holds(s, "return glass && rt_part(kPartTransmit) == 2u;") &&
+               !holds(t, "0xFFFFFFFFu, true)") && !holds(t, "kRtShadeSunRay | kRtShadeLightRay") && holds(t, "ray = lamp_rays && ray_reach > 1.0f;") &&
+               holds(t, "sun_ray = !held && rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;") && holds(t, "const uint turns = lit || held ? 0u :") &&
+               holds(c, "(rt_clear_lamp_rays(glass) ? kRtShadeLightRay : 0u)") && holds(c, "rt_clear_from_cell(glass)");
+    };
+    ok &= expect(ladder(shade, transmit, clear) && !ladder(changed(shade, "glass ? 3u : 2u", "glass ? 2u : 2u"), transmit, clear) &&
+                     !ladder(shade, changed(transmit, "rt_clear_lamp_rays(true)", "true"), clear) && !ladder(shade, changed(transmit, "lamp_rays && ray_reach", "ray_reach"), clear) &&
+                     !ladder(shade, changed(transmit, "!held && rt_sun_traced()", "rt_sun_traced()"), clear) &&
+                     !ladder(shade, transmit, changed(clear, "rt_clear_lamp_rays(glass) ? kRtShadeLightRay : 0u", "kRtShadeLightRay")),
+                 "the lamps' rays of the clear layer are its preset's");
     // One neighbour, but in the turn all pixels look at their own kept samples again (rt_reuse_tests.cpp a_light_that_changes); between, the pixel's own is asked
     // for its sight by gi_sure. Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change.
     const auto asks = [](const std::string& text) {
