@@ -87,10 +87,9 @@ void left_out(int2 pixel, int2 size) {
                 const float3 along = gi_goes(pixel, guide.r, motion, now_from_before) * gi_along(r.at, drawn);
                 r.at += along;
                 drawn += along;
-                // Its weight goes with it to where this pixel stands: the next frame takes it for this one's.
-                const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn);
-                r.w *= moved;
-                if (r.m > 0.0f && moved > 0.0f) {
+                // Its weight goes with it to where this pixel stands: the next frame takes it for this one's. (Its own memory: never refused.)
+                r.w *= gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn, true);
+                if (r.m > 0.0f) {
                     bits = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
                     weights = float4(r.light, r.w);
                 }

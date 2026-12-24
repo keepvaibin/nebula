@@ -1224,14 +1224,14 @@ static void over_time() {
     g_ok = g_ok && slides;
     std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on a mirror, %.0f on polished metal, %.0f on dull: %s\n", static_cast<double>(glass), static_cast<double>(gold),
                 static_cast<double>(deck), slides ? "ok" : "FAIL");
-    // A body breathes toward its own other finger, 5 units off, 0.4 units a frame (gi_along): what the sample weighs stays. Planted: it is left standing.
-    const float3 finger = {0.0f, 0.0f, 5.0f};
+    // A body goes toward its own other hand, 40 units off, 3.2 units a frame, 1000 from the eye (gi_along): what the sample weighs stays. Planted: it is left standing.
+    const float3 hand = {1000.0f, 0.0f, 40.0f};
     const auto weighed = [&](bool goes) {
-        float3 at = finger, stood = {0.0f, 0.0f, 0.0f};
+        float3 at = hand, stood = {1000.0f, 0.0f, 0.0f};
         float w = 1.0f;
         for (int frame = 0; frame < 8; ++frame) {
-            const float3 step_ = {0.0f, 0.0f, 0.4f}, now = stood + step_, along = step_ * (goes ? gi_along(at, stood) : 0.0f);
-            w *= gi_jacobian(at + along, {0.0f, 0.0f, -1.0f}, now, stood + along);
+            const float3 step_ = {0.0f, 0.0f, 3.2f}, now = stood + step_, along = step_ * (goes ? gi_along(at, stood) : 0.0f);
+            w *= gi_jacobian(at + along, {0.0f, 0.0f, -1.0f}, now, stood + along, true);
             at = at + along;
             stood = now;
         }
@@ -1240,15 +1240,63 @@ static void over_time() {
     const float with = weighed(true), left = weighed(false);
     const bool stays = std::abs(with - 1.0f) < 0.01f && left > 4.0f && gi_along({0.0f, 0.0f, 500.0f}, {0.0f, 0.0f, 0.0f}) == 0.0f;
     g_ok = g_ok && stays;
-    // Nor is a sample shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is. A place that
-    // stood still keeps its own from however near (kReuseSteps): by a step of a five hundredth of the sample's distance it is given up again.
+    std::printf("the light of a hand on the other after 8 frames on the way to it: %.2f of what it was, left standing %.1f: %s\n", static_cast<double>(with), static_cast<double>(left), stays ? "ok" : "FAIL");
+    // Another pixel's sample is not shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is.
     const float3 seen_at = {0.0f, 0.0f, 1000.0f}, back = {0.0f, 0.0f, -1.0f};
-    const auto shared = [&](float mine, float its) { return gi_jacobian(seen_at, back, seen_at - float3{0.0f, 0.0f, mine}, seen_at - float3{0.0f, 0.0f, its}); };
-    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f &&
-                       std::abs(shared(0.5f, 0.5f) - 1.0f) < 1e-3f && shared(5.0f, 5.01f) < 0.0f;
+    const auto shared = [&](float mine, float its) { return gi_jacobian(seen_at, back, seen_at - float3{0.0f, 0.0f, mine}, seen_at - float3{0.0f, 0.0f, its}, false); };
+    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && shared(5.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f;
     g_ok = g_ok && apart;
-    std::printf("a sample 5 units off, seen from 1000, is not shared but by a place that stands still; one 30 off is: %s\n", apart ? "ok" : "FAIL");
-    std::printf("the light of a finger on the next after 8 frames of breathing: %.2f of what it was, left standing %.1f: %s\n", static_cast<double>(with), static_cast<double>(left), stays ? "ok" : "FAIL");
+    std::printf("a neighbour's sample 5 units off, seen from 1000, is not shared; one 30 off is: %s\n", apart ? "ok" : "FAIL");
+}
+// A pixel's own memory, and what a pixel left out of the checkerboard carries on, is never refused for lying near (gi_jacobian, `own`): in a corner, at a step's
+// foot, by a pipe's rim, between Mario's limbs, where the eye stands, where the upscaler's jitter moves it within the pixel, and where it moves. What the sample stands for
+// is kept whole (gi_add), its weight does not grow from frame to frame, and another pixel's sample from as near is refused. The fault: the own one asked as another's is.
+static void own_memory_stays() {
+    struct Place {
+        const char* what;
+        float3 x, n;        // the place, from the eye, and its normal
+        float3 met, met_n;  // what its ray met
+    };
+    const float3 up = {0.0f, 1.0f, 0.0f}, toward = {0.0f, 0.0f, 1.0f};
+    const Place places[] = {
+        {"a corner", {50.0f, -120.0f, -1500.0f}, up, {50.0f, -118.5f, -1501.0f}, toward},
+        {"a step's foot", {0.0f, -90.0f, -700.0f}, up, {0.4f, -87.0f, -702.0f}, toward},
+        {"a pipe's rim", {-30.0f, 20.0f, -900.0f}, toward, {-30.2f, 20.6f, -899.2f}, {0.0f, -1.0f, 0.0f}},
+        {"Mario's arm and side", {5.0f, -10.0f, -500.0f}, {1.0f, 0.0f, 0.0f}, {8.0f, -9.0f, -499.0f}, {-1.0f, 0.0f, 0.0f}},
+        {"open ground", {0.0f, -100.0f, -800.0f}, up, {60.0f, -40.0f, -830.0f}, {-1.0f, 0.0f, 0.0f}},
+    };
+    const float pixel = 2.0f * 0.41421356f / 2160.0f;  // 4K native, of the way to the eye
+    int refused = 0, asked = 0, shared = 0, near_ones = 0;
+    float most = 1.0f, least = 1.0f;
+    uint seed = 77u;
+    for (const Place& place : places) {
+        const float away = std::sqrt(dot(place.x, place.x)), flat = std::max(std::abs(dot(place.n, place.x)) / away, 0.05f);  // (a pixel is long where the face runs from the eye)
+        const float3 along = normalize(place.x - place.n * dot(place.n, place.x)), to = place.met - place.x;
+        for (const float step_ : {0.0f, 0.1f, 0.5f}) {
+            float w = 1.0f;
+            float3 q = place.x;
+            for (int frame = 0; frame < 200; ++frame) {
+                const float3 x = place.x + along * (step_ * (2.0f * rt_random(seed) - 1.0f) * pixel * away / flat);
+                GiOther o{{place.met, place.met_n, grey(1.0f), 20.0f, 1.0f}, q, place.n, !g_blind, true};
+                const float jacobian = gi_jacobian(o.r.at, o.r.n, x, q, o.own);
+                GiSum sum = gi_none();
+                gi_add(sum, GiReservoir{place.met + place.n, place.met_n, grey(1.0f), 1.0f, 0.0f}, o, x, place.n, seed);
+                ++asked;
+                refused += !(jacobian > 0.0f) || sum.m != 20.0f || !(sum.weights > 0.0f);
+                w *= jacobian;
+                most = max(most, w);
+                least = min(least, w);
+                q = x;
+            }
+        }
+        const bool near_ = std::sqrt(dot(to, to)) < kReuseNear * away;
+        near_ones += near_;
+        shared += near_ && gi_jacobian(place.met, place.met_n, place.x + along * (pixel * away), place.x, false) > 0.0f;
+    }
+    const bool good = g_blind ? refused > asked / 2 : refused == 0 && shared == 0 && near_ones == 4 && most < 1.5f && least > 0.6f;
+    g_ok = g_ok && good;
+    std::printf("a pixel's own memory from near: refused %d times of %d, weighing %.2f to %.2f of what it did; a neighbour's shared at %d of %d places: %s\n", refused, asked, static_cast<double>(least),
+                static_cast<double>(most), shared, near_ones, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // The first pass keeps all the light its rays bring: a light one ray in forty finds, and the lamp's core one in five hundred meets, which is
@@ -2856,6 +2904,7 @@ int main() {
         asked_and_sure();
         a_light_that_changes();
         a_count_goes_with_its_sample();
+        own_memory_stays();
         colours_shown();
         a_place_is_one();
         colours_are_noise();
