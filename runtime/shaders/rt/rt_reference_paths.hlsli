@@ -12,7 +12,7 @@
 #include "rt_sampling.hlsli"
 
 static const float kRefReach = 4000000.0f;
-static const uint kRefLobeDraws = 16u;  // rt_ggx_way: past these the mirror's own way, under one path in ten thousand
+static const uint kRefLobeDraws = 16u;  // rt_ggx_way_random: past these the one even draw (rt_ggx_way), under one path in ten thousand
 // The most bounces a path takes: Russian roulette ends it, unbiased (its weight 1 / keep); this is the loop's bound.
 // A bounce keeps at most kShadeBaseMost (0.85) of what it takes, so what lies past 64 bounces is under 0.85^64 = 0.003 %
 // of the whole series.

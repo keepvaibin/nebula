@@ -625,6 +625,7 @@ public:
 
     // rt::Denoiser: DLSS Ray Reconstruction takes every signal raw and the guides of each frame.
     [[nodiscard]] std::uint32_t raw_signals() const noexcept override { return rr_ ? rt::kSignalAll : 0u; }
+    [[nodiscard]] rt::GuideForm guide_form() const noexcept override { return rt::dlssd_guide_form(); }
     void guides(const rt::DenoiseGuides& guides) noexcept override { guides_ = guides; }
     rt::DenoiseGuides pending_guides() const noexcept override { return guides_; }
     [[nodiscard]] rt::Denoiser* denoiser() noexcept override { return rr_ ? this : nullptr; }
@@ -650,7 +651,7 @@ public:
         streamline_common::fill_constants(constants, in, camera_);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
-        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
+        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr && guides_.light_before != nullptr) {
             return evaluate_rr(in, *token, constants);
         }
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
@@ -703,7 +704,7 @@ public:
     }
 
     unsigned jitter_phase_count(unsigned render_width, unsigned output_width) const override {
-        return streamline_common::jitter_phases(render_width, output_width);
+        return streamline_common::jitter_phases(render_width, output_width, rr_);
     }
 
     // The mode's range (NGX evaluates no width under it).
@@ -767,6 +768,8 @@ private:
         sl::Resource specular_motion(sl::ResourceType::eTex2d, guides.specular_motion, kRead);
         // The reactive mask as the bias toward this frame's colour: what moves with no motion to give (rt_reactive.hlsl).
         sl::Resource bias(sl::ResourceType::eTex2d, in.reactive, target);
+        // The light before sparks, glows and smoke are drawn over it.
+        sl::Resource before(sl::ResourceType::eTex2d, guides.light_before, kRead);
         sl::Extent render{};
         render.width = in.render_width;
         render.height = in.render_height;
@@ -784,8 +787,9 @@ private:
             sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&diffuse_hit, sl::kBufferTypeDiffuseHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&before, sl::kBufferTypeColorBeforeTransparency, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
-        const std::uint32_t tag_count = in.reactive != nullptr ? 11u : 10u;
+        const std::uint32_t tag_count = in.reactive != nullptr ? 12u : 11u;
         if (g_api.set_tag_for_frame(token, viewport_, tags, tag_count, in.list) != sl::Result::eOk) {
             return failed("ray reconstruction tags");
         }

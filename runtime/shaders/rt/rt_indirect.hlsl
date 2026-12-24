@@ -32,7 +32,7 @@
 #include "rt_sharc.hlsli"
 #include "rt_indirect_ray.hlsli"
 
-Texture2D<float4> g_lately_before : register(t15);  // the light on what the frame before showed, as it is lately (g_pass.z bit 1)
+Texture2D<uint2> g_lately_before : register(t15);  // the light on what the frame before showed, as it is lately (g_pass.z bit 1)
 Texture2D<float4> g_sun_v : register(t17);  // this frame's V as traced, where g_pass.z bit 4 says a pass wrote it
 Texture2D<uint4> g_hits : register(t18);     // what each thread's ray met first (rt_indirect_trace.hlsl)
 Texture2D<uint> g_order : register(t19);     // the ray each thread takes (rt_hit_order.hlsl)

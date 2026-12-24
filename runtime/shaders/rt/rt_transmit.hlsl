@@ -64,10 +64,10 @@ Texture2D<uint2> g_drawn_items : register(t17);  // the opaque layer's item map 
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
 // The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_light): its guide and the light on it, the lamps'
-// and the bounce's in one (DiffuseOut; LightSeen where another denoiser follows).
+// and the bounce's in one: as the denoiser shows it (DiffuseOut; g_pass.z bit 0), and lately (DiffuseFast, or LightSeen where another follows; bit 1).
 Texture2D<float4> g_screen_guide : register(t15);
 Texture2D<float4> g_screen_light : register(t16);
-Texture2D<float4> g_screen_lately : register(t18);  // the denoiser's short memory of that light (DiffuseFast; g_pass.z bit 1)
+Texture2D<uint2> g_screen_lately : register(t18);
 Texture2D<float2> g_shape : register(t12);  // the second layer's smooth normal whole (rt_surface.hlsl g_shape)
 #endif
 #if RT_TRANSMIT_REFERENCE
@@ -681,11 +681,10 @@ float3 transmit_light(RtHit h, bool screen, bool cell, uint2 pixel, inout uint s
     if (rt_gem_solid(g_at.x + h.item * kItemBytes)) {
         return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
     }
-    int3 p;
-    float4 seen;
-    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, p, seen)) {
+    float3 seen;
+    if (screen && (g_pass.z & 2u) != 0u && rt_screen_cache(g_screen_guide, g_screen_lately, g_screen_light, (g_pass.z & 1u) != 0u, h, seen)) {
         lit = true;
-        return (g_pass.z & 2u) != 0u ? rt_light_lately(seen.rgb, g_screen_lately.Load(p)) : seen.rgb;
+        return seen;
     }
     [branch] if (cell) {
         const float3 o = rt_sharc_find_drawn(h.at, h.ns, rt_sky_about(h.ns), rt_sample3(pixel, g_more.y, kSampleBedCell), seed);

@@ -89,10 +89,11 @@ inline std::uint32_t next_dlss_viewport() noexcept {
     return id != 0u ? id : next.fetch_add(1u, std::memory_order_relaxed);
 }
 
-// DLSS programming guide: at least 8 phases times the area ratio.
-inline unsigned jitter_phases(unsigned render_width, unsigned output_width) {
+// DLSS programming guide: at least 8 phases times the area ratio. Ray Reconstruction, which finds a thin thing's shape and its light from the same frames,
+// takes 32 at the least: at DLAA it had 8, at Quality 18.
+inline unsigned jitter_phases(unsigned render_width, unsigned output_width, bool ray_reconstruction) {
     const float ratio = static_cast<float>(output_width) / static_cast<float>(std::max(render_width, 1u));
-    return std::max(8u, static_cast<unsigned>(std::ceil(8.0f * ratio * ratio)));
+    return std::max(ray_reconstruction ? 32u : 8u, static_cast<unsigned>(std::ceil(8.0f * ratio * ratio)));
 }
 
 inline void jitter(unsigned index, unsigned phase_count, float& x, float& y) {

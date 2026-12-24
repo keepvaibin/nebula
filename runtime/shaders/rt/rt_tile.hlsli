@@ -18,18 +18,21 @@ float4 rt_whole4(uint2 v) {
     return f16tof32(uint4(v.x, v.x >> 16u, v.y, v.y >> 16u));
 }
 
-// A light (0 or more) in 32 bits: nine bits a channel and one exponent for the three, each to the nearest.
-uint rt_pack_light(float3 light) {
+// A light (0 or more) in 32 bits: nine bits a channel and one exponent for the three, each rounded up from `toss` short of the next step (0 to 1; a half: to the nearest).
+uint rt_pack_light_by(float3 light, float3 toss) {
     const float3 v = clamp(light, 0.0f, 65408.0f);
     const float most = max(v.r, max(v.g, v.b));
     int e = max(int(asuint(most) >> 23u) - 127, -16) + 16;
     float scale = asfloat(uint(127 + 24 - e) << 23u);
-    if (uint(most * scale + 0.5f) > 511u) {  // rounded up to the next power of two
+    if (uint(most * scale + max(toss.r, max(toss.g, toss.b))) > 511u) {  // rounded up to the next power of two
         e += 1;
         scale *= 0.5f;
     }
-    const uint3 m = uint3(v * scale + 0.5f);
+    const uint3 m = uint3(v * scale + toss);
     return m.r | m.g << 9u | m.b << 18u | uint(e) << 27u;
+}
+uint rt_pack_light(float3 light) {
+    return rt_pack_light_by(light, float3(0.5f, 0.5f, 0.5f));
 }
 float3 rt_light_of(uint packed) {
     return float3(uint3(packed, packed >> 9u, packed >> 18u) & 511u) * asfloat((127u + (packed >> 27u) - 24u) << 23u);

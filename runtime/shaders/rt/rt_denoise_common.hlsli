@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// What the five passes of the unified denoiser share (rt_denoise_preblur, _temporal, _history_fix, _blur, _postblur.hlsl). They filter two
+// What the six passes of the unified denoiser share (rt_denoise_preblur, _gradient, _confidence, _temporal, _blur, _postblur.hlsl). They filter two
 // signals of light alone, the surface's colours divided out:
 //   diffuse   the lamps' light D and the sky and bounce light I in one (rt_lights.hlsl, rt_indirect.hlsl);
 //   specular  what the lobe sees, R, and the lamps' highlights over what the surface mirrors (rt_reflect.hlsl, rt_lights.hlsl).
@@ -13,6 +13,7 @@
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
 #include "rt_history.hlsli"
+#include "rt_denoise_packed.hlsli"
 
 static const float kGoldenTurn = 2.39996323f;
 
@@ -83,6 +84,26 @@ void denoise_bends(Texture2D<float4> guides, Texture2D<float4> normals, int2 pix
     down = ways[1];
 }
 
+// What the surface's bend adds to a flat mirror's motion (rt_image_steps): the steps to where it showed the same thing, less those a flat one would ask;
+// 0 on a flat. `facing` the pixel's normal, the rest in the frame before's eye space: `faced` that normal, `on_before` its point, `seen_before` what it
+// shows; `blurs` what its lobe hides (rt_lobe_tells).
+float2 denoise_bent(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size, float3 facing, float3 faced, float3 on_before, float3 seen_before,
+                    float blurs) {
+    float3 turn_across, turn_down;
+    denoise_bends(guides, normals, pixel, guide, size, turn_across, turn_down);
+    float2 steps = float2(0.0f, 0.0f);
+    [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
+        const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
+        const float square = dot(ray, facing), slope = abs(square) > 1e-3f ? 1.0f / square : 0.0f;
+        const float3 across = (float3(g_ray.x, 0.0f, 0.0f) - ray * (g_ray.x * facing.x * slope)) * guide.r, down = (float3(0.0f, g_ray.z, 0.0f) - ray * (g_ray.z * facing.y * slope)) * guide.r;
+        const float3x3 turned = float3x3(g_before[0].xyz, g_before[1].xyz, g_before[2].xyz);
+        const float3 along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
+        const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
+        steps = rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, blurs) - flat;
+    }
+    return steps;
+}
+
 // How far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last pixel
 // before its edge is flat). By the guide alone: with the bulge in one, held through a pass's taps, the pass took a tenth of a millisecond more.
 float denoise_turns(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
@@ -147,73 +168,65 @@ float4 sum_mean(Sum t) {
     return t.weight > 0.0f ? float4(t.light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
 }
 
-// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl), made ready as the built-in
-// one's first pass makes its own (rt_denoise_preblur.hlsl): a pixel's own ray as it is, and a pixel the checkerboard left out (a under 0)
-// takes the four beside it on its surface, each of which has a ray. By the item alone a body's round back, its strap and the arm before it
-// were one surface, and the fill crossed them.
-struct RawAbout {
-    float w[9];   // how much each of the 3 x 3 counts, row by row; the middle's is 1
-    int nearest;  // the likest of the four beside the pixel on its item, whatever it faces; 4: none is
-};
-RawAbout denoise_raw_about(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
-    RawAbout r;
-    r.nearest = 4;
-    float likest = -1.0e9f;
-    const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-    const float room = 0.003f * guide.r + 1.0f;
-    [unroll] for (int k = 0; k < 9; ++k) {
-        const int2 at = pixel + int2(k % 3 - 1, k / 3 - 1);
-        r.w[k] = k == 4 ? 1.0f : 0.0f;
-        if (k == 4 || any(at < 0) || any(at >= size)) {
-            continue;
-        }
-        const float4 theirs = guides.Load(int3(at, 0));
-        if (!denoise_same_item(guide, theirs)) {
-            continue;
-        }
-        const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
-        r.w[k] = facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f;
-        const float like = facing - off;
-        if ((k & 1) != 0 && like > likest) {
-            likest = like;
-            r.nearest = k;
-        }
-    }
-    return r;
-}
-// The pixel alone, the four beside it only where it has no ray of its own.
-RawAbout denoise_raw_alone(RawAbout about) {
-    RawAbout r = about;
-    [unroll] for (int k = 0; k < 9; ++k) {
-        r.w[k] = k == 4 ? 1.0f : 0.0f;
-    }
-    return r;
+// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl): a pixel's own ray as it is, and
+// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole, that of the pixel beside it on one side (rt_side_asked:
+// one tap of the filter picked by chance, its mean the filter's: Pharr, Wronski, Salvi, Fajardo,
+// "Filtering After Shading With Stochastic Texture Filtering", 2024). So a ray stands in two pixels: the mean of the four beside it made a cross of
+// every bright one, which the denoiser kept for a thing of the scene. Where that side is another surface the next is asked, by item, facing and plane:
+// by the item alone a body's round back, its strap and the arm before it were one; and where none is its own, the likest of its item.
+int2 denoise_side(uint way) {
+    return way < 2u ? int2(int(way) * 2 - 1, 0) : int2(0, int(way) * 2 - 5);
 }
 // False: no pixel about it has a ray. a: how far off what brings the light stands. `lobes`: a 0 there is a face whose lobe no ray was cast
-// for (R), and only its like count beside it; else it is a light of none, which counts as the others do.
-bool denoise_raw(Texture2D<float4> raw, RawAbout about, int2 pixel, bool lobes, out float4 light) {
+// for (R), and is no light to take; else it is a light of none. `sparks`: a ray over twice white and alone among the 5 x 5 about it on its surface is held
+// to them (rt_lone_left), which only a pixel with such a ray asks for; false on a mirror, whose small bright things are what it shows.
+bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size, bool lobes, bool sparks, out float4 light) {
+    int2 from = pixel;
     light = raw.Load(int3(pixel, 0));
-    const bool own = light.a >= 0.0f, traced = light.a != 0.0f;
-    Sum all = (Sum)0;
-    float4 likest = float4(0.0f, 0.0f, 0.0f, -1.0f);
-    [unroll] for (int k = 0; k < 9; ++k) {
-        if (k != 4 && (about.w[k] > 0.0f || k == about.nearest)) {
-            const float4 there = raw.Load(int3(pixel + int2(k % 3 - 1, k / 3 - 1), 0));
-            if (there.a >= 0.0f && (!lobes || (there.a != 0.0f) == traced)) {
-                if (about.w[k] > 0.0f) {
-                    sum_add(all, there.rgb, there.a, about.w[k]);
-                }
-                likest = k == about.nearest ? there : likest;
+    bool found = light.a >= 0.0f;
+    [branch] if (!found) {
+        const uint first = rt_side_asked(g_more.y);
+        const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
+        const float room = 0.003f * guide.r + 1.0f;
+        float likest = -1.0e9f;
+        [loop] for (uint k = 0u; k < 4u; ++k) {
+            const int2 at = pixel + denoise_side((first + k) & 3u);
+            if (any(at < 0) || any(at >= size)) {
+                continue;
+            }
+            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
+            if (!denoise_same_item(guide, theirs) || there.a < 0.0f || (lobes && there.a == 0.0f)) {
+                continue;
+            }
+            const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
+            const float like = facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off;  // its own surface's before any other
+            if (like > likest) {
+                likest = like;
+                light = there;
+                from = at;
+                found = true;
             }
         }
     }
-    bool found = own;
-    if (!own && all.weight > 0.0f) {
-        light = sum_mean(all);
-        found = true;
-    } else if (!own) {
-        light = likest;
-        found = likest.a >= 0.0f;
+    const float bright = rt_ycocg_luma(max(light.rgb, 0.0f));
+    [branch] if (found && sparks && bright > kRtLoneWhite) {
+        const float3 normal = rt_unpack_normal(guide.a);
+        float others = 0.0f, first = 0.0f, square = 0.0f, count = 0.0f;
+        [loop] for (int k = 0; k < 25; ++k) {
+            const int2 at = pixel + int2(k % 5 - 2, k / 5 - 2);
+            if (all(at == from) || any(at < 0) || any(at >= size)) {
+                continue;
+            }
+            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
+            if (denoise_same_item(guide, theirs) && dot(rt_unpack_normal(theirs.a), normal) >= kRtSameFacing && there.a >= 0.0f) {
+                const float luma = rt_ycocg_luma(max(there.rgb, 0.0f)), seen = rt_perceived(luma);
+                others += luma;
+                first += seen;
+                square += seen * seen;
+                count += 1.0f;
+            }
+        }
+        light.rgb *= rt_lone_left(bright, others / max(count, 1.0f), first, square, count) / bright;
     }
     return found;
 }

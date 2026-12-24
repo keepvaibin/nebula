@@ -31,7 +31,7 @@ namespace galaxy::render {
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
-// render/rt/rt_pose_pass.h). The Denoise passes are the built-in denoiser's five (rt_denoise_*.hlsl; rt_denoiser.h). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
+// render/rt/rt_pose_pass.h). The Denoise passes are the built-in denoiser's six and its short form's last (rt_denoise_*.hlsl; rt_denoiser.h). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
 // SurfaceClear and ApplyLens are Surface and Apply built with the parts few frames want, the waves and the black holes' bent rays
 // (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
@@ -43,7 +43,7 @@ enum class RtShader : unsigned {
     Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
-    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Lines, LineLight,
+    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseGradient, DenoiseConfidence, DenoiseTemporal, DenoiseBlur, DenoisePostblur, DenoiseBlurLast, Lines, LineLight,
     LightSeen, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
 };
 
@@ -53,7 +53,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
-    "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur",
+    "apply_lens", "sun_soft", "denoise_preblur", "denoise_gradient", "denoise_confidence", "denoise_temporal", "denoise_blur", "denoise_postblur", "denoise_blur_last",
     "lines", "line_light", "light_seen", "reflect_trace", "hit_order",
     "indirect_trace", "indirect_sky"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),

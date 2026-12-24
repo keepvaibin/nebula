@@ -34,7 +34,7 @@
 #include "rt_environment.hlsli"
 #include "rt_reflect_ray.hlsli"
 
-Texture2D<float4> g_lately_before : register(t13);  // the light on what the frame before showed, as it is lately (g_pass.z bit 0)
+Texture2D<uint2> g_lately_before : register(t13);  // the light on what the frame before showed, as it is lately (g_pass.z bit 0)
 Texture2D<float4> g_normals_before : register(t14);
 Texture2D<float4> g_shown_before : register(t16);  // the same as the denoiser showed it (DiffuseOut; g_pass.z bit 4)
 Texture2D<uint4> g_hits : register(t17);   // what each pixel's ray met first (rt_reflect_trace.hlsl)
@@ -197,8 +197,8 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
                 shown = true;
             } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, look_.h, at_then, lately)) {
                 shown = true;
-                // A lobe is a mean over many places and takes the short memory as it is; a narrow one shows the place itself, and would its grain.
-                known = (g_pass.z & 16u) != 0u && roughness <= kFineRough ? rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb;
+                // The shown light held to the short memory, which is each pixel's own and has the grain of its few frames.
+                known = (g_pass.z & 16u) != 0u ? rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb;
                 o = min(o, known);
                 lamps = known - o;
             }

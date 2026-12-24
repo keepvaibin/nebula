@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The unified denoiser's first pass: this frame's rays made two clean signals before any history sees them.
-//   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its roughness
-//   allows, none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
+//   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its lobe
+//   covers (rt_first_reach), none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
 //   whole here. Every ray counts whole: a lone one far over the others is held once, by what the history knows (rt_followed).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
-//   what a lobe that wide sees.
+//   what a lobe that wide sees. What stands over a surface that hardly mirrors is taken down first (rt_denoise_dims.hlsli).
 //   Where the specular's image stood a frame ago: a traced hit on a moving body by that body's own move (ReflectHitInfo), else by its
 //   distance, held over time so one ray that meets a near rim does not send its pixel elsewhere; toward the surface's own move as the lobe
 //   widens (rr_mirror_share). One place, smooth in all it is made of.
@@ -14,6 +14,7 @@
 // t16), bit 3 the frame before's specular is this image's own (t19).
 #include "rt_denoise_common.hlsli"
 #include "rt_lobe.hlsli"
+#include "rt_denoise_dims.hlsli"
 #include "rt_rr_motion.hlsli"  // rr_mirror_share
 
 Texture2D<float4> g_lamps : register(t9);        // rgb D, a how wide its shadows are (-1: no ray)
@@ -28,12 +29,11 @@ Texture2D<float4> g_motion : register(t17);
 Texture2D<float4> g_guide_before : register(t18);
 Texture2D<float4> g_specular_before : register(t19);  // a: how far off the specular's image stood
 Texture2D<float4> g_normals_before : register(t20);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u0);   // rgb D + I, a its hit's way; -1 no sample
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);  // rgb R + S, a its image's way
+RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals : register(u0);     // x D + I, y (R + S) denoise_dims (rt_denoise_packed.hlsli)
+RT_FORMAT(rg16f) RWTexture2D<float2> g_hits : register(u1);        // how far off what brings the diffuse stands, and the specular's image; 0: no sample
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
 
 static const uint kTaps = 7u;  // the pixel and six about it
-static const float kReach = 3.5f;  // pixels
 static const float kStandIn = 1e-4f;  // the weight of a tap that faces another way: next to nothing beside one that does not
 
 // A pixel of a surface: its two signals made.
@@ -55,7 +55,7 @@ void gather_pixel(uint2 id, int2 size) {
     const bool fill_diffuse = own_d.a < 0.0f || own_i.a < 0.0f;
     const bool traced = own_r.a != 0.0f;  // its lobe is a traced one
     const bool fill_specular = own_r.a < 0.0f || (!traced && own_i.a < 0.0f);
-    const float reach = kReach * smoothstep(0.03f, 0.3f, rough);
+    const float reach = rt_first_reach(rough, guide.r, max(own_r.a, 0.0f), abs(g_ray.x));
     Sum d = (Sum)0, i = (Sum)0, r = (Sum)0, s = (Sum)0;
     float2 bodies = float2(0.0f, 0.0f);
     float met = 0.0f, asked = 0.0f;
@@ -63,7 +63,7 @@ void gather_pixel(uint2 id, int2 size) {
     // One disc for both signals: the specular takes the taps its lobe reaches. (k 0: the pixel's own, the diffuse's taken below.)
     const bool fill = fill_diffuse || fill_specular;
     [loop] for (uint k = 0u; k < kTaps; ++k) {
-        const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kReach;
+        const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kRtFirstReach;
         const int2 beside = k == 1u ? int2(-1, 0) : k == 2u ? int2(1, 0) : k == 3u ? int2(0, -1) : int2(0, 1);
         const bool direct = fill && k >= 1u && k <= 4u;
         const int2 at = direct ? pixel + beside : pixel + int2(floor(disc + 0.5f));
@@ -146,12 +146,9 @@ void gather_pixel(uint2 id, int2 size) {
     const bool have_d = d.weight > 0.0f, have_i = i.weight > 0.0f, have_r = r.weight > 0.0f, have_s = s.weight > 0.0f;
     const float4 all_d = sum_mean(d), all_r = sum_mean(r), all_s = sum_mean(s);
     const float4 all_i = sum_mean(i);
-    {
-        const bool any_ = have_i && (have_d || !lamps);
-        const float3 one = max(all_d.rgb, 0.0f) + all_i.rgb;
-        const float hit = rt_fused_hit(rt_ycocg_luma(max(all_d.rgb, 0.0f)), max(all_d.a, 0.0f), rt_ycocg_luma(all_i.rgb), max(all_i.a, 0.0f));
-        g_diffuse[id] = rt_finite(any_ ? float4(one, hit > 0.0f ? hit : max(all_i.a, 1.0f)) : float4(0.0f, 0.0f, 0.0f, -1.0f));
-    }
+    const bool lit = have_i && (have_d || !lamps);
+    const float3 one = max(all_d.rgb, 0.0f) + all_i.rgb;
+    const float far_d = rt_fused_hit(rt_ycocg_luma(max(all_d.rgb, 0.0f)), max(all_d.a, 0.0f), rt_ycocg_luma(all_i.rgb), max(all_i.a, 0.0f));
     // The specular, and its image's way: this frame's rays' toward what the image's was.
     const float3 seen = max(all_r.rgb, 0.0f);
     const float3 shine = have_s ? max(all_s.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
@@ -181,14 +178,15 @@ void gather_pixel(uint2 id, int2 size) {
             }
         }
     }
-    g_specular[id] = rt_finite(have_r ? float4(seen + shine, hit) : float4(0.0f, 0.0f, 0.0f, -1.0f));
+    g_signals[id] = uint2(lit ? denoise_packed(one) : kNoLight, have_r ? denoise_packed((seen + shine) * denoise_dims(g_item_map.Load(here).x, g_material.Load(here), g_normals.Load(here), look)) : kNoLight);
+    g_hits[id] = rt_finite(float2(!lit ? 0.0f : far_d > 0.0f ? far_d : max(all_i.a, 1.0f), have_r ? hit : 0.0f));
     float2 move = motion.xy;
     const float rate = rt_history_scale();
     float most = rt_lasts(kRtSlowFrames, rate);
     // A lobe that is not traced shows bounce light, the surface's own, which goes with it, and the lamps' highlights, which slide with the eye as an image
     // does: their part of the light says how far. Held where the metal stood, they lay beside themselves all over Cannon Fleet's decks after a turn.
     const bool mirrored = traced || !mirrors;
-    const float lit = rt_ycocg_luma(shine), slides = mirrored ? 1.0f : lit / max(lit + rt_ycocg_luma(seen), 1e-6f);
+    const float shines = rt_ycocg_luma(shine), slides = mirrored ? 1.0f : shines / max(shines + rt_ycocg_luma(seen), 1e-6f);
     [branch] if (motion.z > 0.0f && slides > 0.02f) {
         const float share = rr_mirror_share(smooth_as);
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
@@ -201,18 +199,7 @@ void gather_pixel(uint2 id, int2 size) {
             whole = float2((image_before.x / -image_before.z - g_ray_before.y) / g_ray_before.x,
                            (image_before.y / -image_before.z - g_ray_before.w) / g_ray_before.z) - centre;
         }
-        // What the surface's bend makes of that: the steps to where it showed the same thing, less those a flat one would ask.
-        float3 turn_across, turn_down;
-        denoise_bends(g_guide, g_normals, pixel, guide, size, turn_across, turn_down);
-        const float3 ray = place / guide.r;
-        const float square = dot(ray, facing), slope = abs(square) > 1e-3f ? 1.0f / square : 0.0f;
-        const float3 across = (float3(g_ray.x, 0.0f, 0.0f) - ray * (g_ray.x * facing.x * slope)) * guide.r, down = (float3(0.0f, g_ray.z, 0.0f) - ray * (g_ray.z * facing.y * slope)) * guide.r;
-        [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
-            const float3x3 turned = (float3x3)to_before;
-            const float3 along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
-            const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
-            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, rt_lobe_tells(smooth_as, hit, most)) - flat;
-        }
+        whole += denoise_bent(g_guide, g_normals, pixel, guide, size, facing, faced, on_before, seen_before, rt_lobe_tells(smooth_as, hit, most));
         // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
         // the other: at the mean of the two moves stood the image of neither.
         whole = met > 0.5f * asked ? bodies / met : whole;
@@ -228,13 +215,13 @@ void gather_pixel(uint2 id, int2 size) {
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
-    g_diffuse.GetDimensions(width, height);
+    g_signals.GetDimensions(width, height);
     if (id.x < width && id.y < height) {
         if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
             gather_pixel(id.xy, int2(width, height));
         } else {
-            g_diffuse[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_signals[id.xy] = uint2(kNoLight, kNoLight);
+            g_hits[id.xy] = float2(0.0f, 0.0f);
             g_move[id.xy] = float4(0.0f, 0.0f, 1.0f, 0.0f);
         }
     }

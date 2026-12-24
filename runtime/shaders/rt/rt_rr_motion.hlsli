@@ -62,11 +62,76 @@ float3 rr_carried(float3 now0, float3 now1, float3 now2, float3 then0, float3 th
     return bx * dot(way, ax) + by * dot(way, ay) + bz * dot(way, az);
 }
 
-// Where the image stood in the frame before (its eye's space), for a mirror carried as its triangle was: `on` the mirror's point
-// and `normal` its facing now; `seen` what it shows, already in that frame's eye space.
-float3 rr_image_before(float3 now0, float3 now1, float3 now2, float3 then0, float3 then1, float3 then2, float3 on, float3 normal, float3 seen) {
-    const float3 on_then = then0 + rr_carried(now0, now1, now2, then0, then1, then2, on - now0);
-    return rr_image(seen, on_then, normalize(rr_carried(now0, now1, now2, then0, then1, then2, normal)));
+// Where a mirror's point stood in the frame before and how it faced (its eye's space), carried as its triangle was: `on` the point and `normal` its
+// facing now.
+void rr_mirror_before(float3 now0, float3 now1, float3 now2, float3 then0, float3 then1, float3 then2, float3 on, float3 normal, RT_OUT(float3) on_then, RT_OUT(float3) faced) {
+    on_then = then0 + rr_carried(now0, now1, now2, then0, then1, then2, on - now0);
+    faced = normalize(rr_carried(now0, now1, now2, then0, then1, then2, normal));
+}
+
+// ---- What is seen through a flat water. The picture of the bed stands neither on the water nor where the bed is: the eye sees a point of it by the way Snell's
+// law bends, and as the eye goes by, the place on the water it is seen at slides. Both ways start from the water's point `on`, whose unit `normal` looks to
+// the eye's side; `ior` the index beyond the water over the index on the eye's side.
+// The point `deep` beyond the surface that the eye sees at `on`, along the unit `look`; `through` false where the water throws all of it back.
+float3 rr_seen_under(float3 on, float3 look, float3 normal, float deep, float ior, RT_OUT(bool) through) {
+    const float eta = 1.0f / ior, c = -dot(look, normal), k = 1.0f - eta * eta * (1.0f - c * c);
+    through = k > 1e-4f && c > 0.0f;
+    const float under = sqrt(max(k, 1e-4f));
+    const float3 way = look * eta + normal * (eta * c - under);
+    return through ? on + way * (deep / under) : on;
+}
+// Where on the water through `on` the eye at the origin sees `bed`: the lateral ways to both sides whose sines are as the indices. `ahead`: how far short of
+// the bed's foot the ray met the water in the other frame, which is where the search starts, so an eye at rest is given the same place again. Newton's steps kept
+// between what is known to be too near and too far (a halving where one would leave it): kRrBends of them, the test's worst place far under a hundredth of a pixel off; with four a sixth.
+static const int kRrBends = 5;
+float3 rr_seen_through(float3 on, float3 normal, float3 bed, float ior, float ahead) {
+    const float high = -dot(on, normal), deep = dot(on - bed, normal);
+    const float3 foot = normal * -high, along = bed + normal * deep - foot;
+    const float far_ = length(along);
+    if (high < 1e-3f) {
+        return on;  // the eye is in the water's own plane
+    }
+    if (deep < 1e-3f || far_ < 1e-3f) {
+        return foot + along;  // nothing between, or straight down
+    }
+    float near = 0.0f, past = far_, x = clamp(far_ - ahead, 0.0f, far_);
+    for (int k = 0; k < kRrBends; ++k) {
+        const float left = far_ - x, a = x * x + high * high, b = left * left + deep * deep;
+        const float bent = x / sqrt(a) - ior * left / sqrt(b);
+        const float slope = high * high / (a * sqrt(a)) + ior * deep * deep / (b * sqrt(b));
+        if (bent > 0.0f) {
+            past = x;
+        } else {
+            near = x;
+        }
+        const float next = x - bent / slope;
+        x = next >= near && next <= past ? next : 0.5f * (near + past);
+    }
+    return foot + along * (x / far_);
+}
+// How deep the light seen through `deep` of a water stands on average that lets `clear` (over 0, under 1) of it through: the bed where the water is clear, and
+// no deeper than its own light where none of the bed is left.
+float rr_light_deep(float deep, float clear) {
+    const float dims = -0.69314718f * log2(clamp(clear, 1e-6f, 0.9999f));
+    return deep * (1.0f - exp(-dims)) / dims;
+}
+// Whether a point of a water, `there`, that faces along `faces` is of the sheet through `on` facing `normal` (one item's water; `away` the point from the eye).
+// Across the sheet and not along the eye's ray: at a low look a wave a hand high stands metres nearer than the still water, and a rule of two
+// hundredths of the distance threw the memory away on every crest. The waves lean by up to kRrWaveLean, so a sheet carried on from a crest may miss
+// the water beside it by as much of the way there.
+static const float kRrWaveLean = 0.3f, kRrWaveFaces = 0.5f;
+bool rr_on_water(float3 there, float3 faces, float3 on, float3 normal, float away) {
+    const float3 off = there - on;
+    return abs(dot(off, normal)) < 1.0f + 0.02f * away + kRrWaveLean * length(off) && dot(faces, normal) >= kRrWaveFaces;
+}
+
+// How much of a mirror's picture can be followed over a face that turns by `turn` (radians) within the pixel. A round face draws the picture in to a
+// small near image that all but stays with it: where it turns by kRrTurnWhole a pixel that strays from the face by a fortieth of what a flat mirror's
+// does, half a pixel in a quick step. A line or a bevel no wider than a few pixels has no neighbours to tell its bend by, and past its own edge no picture
+// of its own: read as a flat mirror's it was looked for tens of pixels off. So it goes with its face whole (rt_rr_guides.hlsl rr_turn).
+static const float kRrTurnLeast = 0.01f, kRrTurnWhole = 0.03f;
+float rr_turn_share(float turn) {
+    return 1.0f - smoothstep(kRrTurnLeast, kRrTurnWhole, turn);
 }
 
 // How much of what a face mirrors still moves as a mirror's picture does, the rest staying with the face: 1 for a mirror, 0 for
@@ -89,6 +154,12 @@ float rr_lobe_held(float roughness) {
 // `way` on from it (`none` or more: it met nothing, and its image does not move). A mean of the lengths would be the misses' alone.
 float rr_parallax(float eye, float way, float none) {
     return way >= none ? 0.0f : 1.0f / max(eye + way, 1e-3f);
+}
+// Where a clear layer lies over a surface the guides are of the one that carries more of the light, and go over from one to the other as the layer's share of it
+// (`f`, Fresnel's) grows: a step at a half drew a line across every sheet of water where the look grew steep enough.
+static const float kRrLayerLeast = 0.25f, kRrLayerWhole = 0.75f;
+float rr_layer_share(float f) {
+    return smoothstep(kRrLayerLeast, kRrLayerWhole, f);
 }
 // The length that moves as `parallax` says, at most `none`.
 float rr_parallax_way(float eye, float parallax, float none) {

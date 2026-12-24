@@ -192,10 +192,6 @@ float3 rt_held_over(float3 l, float3 n) {
 float3 rt_ggx_way(float3 n, float3 v, float3 ng, float alpha, float2 u) {
     return rt_held_over(rt_held_over(rt_ggx_drawn(n, v, alpha, u), n), ng);
 }
-// (The count of draws and the seed are no longer asked for: the form a caller has until it leaves them out.)
-float3 rt_ggx_way(float3 n, float3 v, float3 ng, float alpha, uint, float2 u, RT_INOUT(uint)) {
-    return rt_ggx_way(n, v, ng, alpha, u);
-}
 // The same lobe exactly, for the reference, whose numbers are white in any case: the cap's draw, kept by its share, else drawn again, `most` times
 // over, and then the way above. Every draw from the seed.
 float3 rt_ggx_way_random(float3 n, float3 v, float3 ng, float alpha, uint most, RT_INOUT(uint) seed) {

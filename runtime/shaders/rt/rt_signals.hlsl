@@ -9,7 +9,7 @@
 // the neighbours on the pixel's own surface, specks left in the result, the change from the frame before, the points
 // that move on their own and the still ones whose blocker or mirrored thing moves, and the lamps that changed.
 // The lamps' light and the bounce's are one signal from the denoiser's first pass on (D + I), the reflections and the lamps' highlights
-// another: over time and as they come out, the two of a pair show the same.
+// another: over time and as they come out, the two of a pair show the same, and their change from the frame before is that of what is shown.
 // Shown (bit 2): the signal at one stage (bits 4-6: 0 its result, 1 as traced, 2 over time, 3 its history's age, 4 why a
 // pixel has no history) in place of the whole picture.
 #include "rt_common.hlsli"
@@ -17,18 +17,20 @@
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
 #include "rt_history.hlsli"  // the sun's packed age
+#include "rt_denoise_packed.hlsli"
 
 Texture2D<float4> g_raw : register(t9);           // as traced
-Texture2D<float4> g_average : register(t10);      // over time
+Texture2D<float4> g_average : register(t10);      // over time (the denoiser's two: g_kept_lights)
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);
 Texture2D<float4> g_result : register(t14);       // after its last filter
-Texture2D<float4> g_moments : register(t15);      // DenoiseNoise: x the diffuse's stray, y the specular's
-Texture2D<float4> g_average_before : register(t16);
+Texture2D<uint2> g_told : register(t15);          // DenoiseNoise: the two's strays and frames
+Texture2D<float4> g_average_before : register(t16);  // the denoiser's two: what came out of them
 Texture2D<float4> g_own : register(t17);          // the lamps' reservoirs; the sun's blocker distance; the reflections' image's way (a)
 Texture2D<float4> g_own_before : register(t18);   // the frame before's
 Texture3D<float4> g_scatter : register(t19);      // the air (kSignalAir alone)
+Texture2D<uint2> g_kept_lights : register(t20);   // SignalsSlow: x the diffuse, y the specular
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);
 
@@ -41,14 +43,23 @@ static const float kMostLight = 7.0f, kStep = 64.0f;  // a sum's most a pixel an
 float3 raw_at(int2 p) {
     return g_raw.Load(int3(p, 0)).rgb;
 }
+// Which of the denoiser's two signals this one is a part of; 2: neither.
+uint denoised_as() {
+    return g_pass.y == kSignalLamps || g_pass.y == kSignalBounce ? 0u : g_pass.y == kSignalHighlights || g_pass.y == kSignalReflections ? 1u : 2u;
+}
 float3 average_at(int2 p) {
-    return g_average.Load(int3(p, 0)).rgb;
+    const uint of = denoised_as();
+    return of < 2u ? denoise_light(g_kept_lights.Load(int3(p, 0))[of]) : g_average.Load(int3(p, 0)).rgb;
 }
 float3 result_at(int2 p) {
     return g_result.Load(int3(p, 0)).rgb;
 }
 // The frames the history holds, as each filter packs them.
 float frames_at(int2 p) {
+    const uint of = denoised_as();
+    if (of < 2u) {
+        return told_frames(g_told.Load(int3(p, 0)))[of];
+    }
     const float held = g_average.Load(int3(p, 0)).a;
     if (g_pass.y == kSignalSun) {
         return rt_age_of(held) * rt_lasts(kRtSunFrames, rt_history_scale());
@@ -56,7 +67,7 @@ float frames_at(int2 p) {
     if (g_pass.y == kSignalClear) {
         return floor(held * 0.5f);  // rt_clear_time.hlsl clear_pack
     }
-    return g_pass.y == kSignalAir ? 0.0f : held;
+    return 0.0f;
 }
 
 void put(uint word, float value) {
@@ -163,9 +174,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         tick(14u, frames > 8.0f && frames <= 16.0f);
         tick(15u, frames > 16.0f && frames <= 32.0f);
         tick(16u, frames > 32.0f);
-        if (signal >= kSignalLamps && signal <= kSignalBounce) {
-            const float2 stray = g_moments.Load(int3(p, 0)).xy;  // perceived (rt_denoise_temporal.hlsl)
-            put(17u, signal == kSignalLamps || signal == kSignalBounce ? stray.x : stray.y);
+        if (denoised_as() < 2u) {
+            put(17u, told_left(g_told.Load(int3(p, 0)))[denoised_as()]);  // perceived (rt_denoise_temporal.hlsl)
         }
         for (uint why = 0u; why <= 6u; ++why) {
             tick(18u + why, lost == why);
@@ -177,7 +187,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (lost == 0u) {
             const float4 before = g_average_before.Load(int3(was, 0));
             const float held_before = dot(before.rgb, kLum);
-            put(25u, abs(held - held_before));
+            put(25u, abs((denoised_as() < 2u ? given : held) - held_before));
             // Where the eye's move alone would have put the point: what is past a quarter of a pixel is its own.
             const float4 at = float4(rt_eye_ray(g_ray, float2(p) + 0.5f) * guide.r, 1.0f);
             const float3 then = float3(dot(g_before[0], at), dot(g_before[1], at), dot(g_before[2], at));

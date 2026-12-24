@@ -18,7 +18,6 @@ Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_base : register(t15);
 
 static const float kReflectReach = 4000000.0f;
-static const uint kLobeDraws = 4u;  // draws of the lobe before the mirror's own direction
 static const float kMetalInMetalMetal = 0.5f;  // a metal: a surface this metallic or more
 
 // The roughness up to which the presets below High trace a lobe: past it the sky and bounce light I stands for what the lobe mirrors, as past High's
@@ -96,7 +95,7 @@ MirrorRay mirror_ray(uint2 px) {
     // estimate is the lobe's mean.
     float3 dir = reflect(look, r.n);
     if (r.roughness >= 0.03f) {
-        dir = rt_ggx_way(r.n, -look, s.normal, r.roughness * r.roughness, kLobeDraws, rt_sample(px, slice_frame, kSampleReflect), r.seed);
+        dir = rt_ggx_way(r.n, -look, s.normal, r.roughness * r.roughness, rt_sample(px, slice_frame, kSampleReflect));
     }
     if (dot(dir, s.normal) <= kReflectLift) {
         // The mirror's own under the geometric surface (a smooth normal far off it): laid along the face, lifted

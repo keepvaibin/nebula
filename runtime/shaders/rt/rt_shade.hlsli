@@ -19,6 +19,7 @@
 #include "rt_offset.hlsli"
 #include "rt_grid_draw.hlsli"
 #include "rt_history.hlsli"  // rt_unperceived: rt_light_lately
+#include "rt_denoise_packed.hlsli"  // the short memory: rt_short_light
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"
@@ -1866,20 +1867,6 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
-// The light a picture of this frame (`light`: DiffuseOut, or LightSeen where another denoiser takes the signals raw; `guide` its surface guide) holds
-// where the hit is on the screen and the screen shows that very thing and side: the lamps' and the bounce's in one (rt_transmit.hlsl). False: it
-// does not, or the picture has none there (a under 0), and the caller asks the light cache. `p` the pixel, for the caller that holds another picture
-// of it to this one (rt_light_lately). A picture of the frame before is rt_screen_cache_before's.
-bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> light, RtHit h, out int3 p, out float4 lit) {
-    lit = float4(0.0f, 0.0f, 0.0f, -1.0f);
-    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
-        return false;
-    }
-    lit = light.Load(p);
-    lit.rgb = max(lit.rgb, 0.0f);
-    return lit.a >= 0.0f;
-}
-
 // A surface's light as the denoiser shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`lately`: rgb, a how far
 // that light strays from frame to frame, perceived; rt_denoise_temporal.hlsl): a light that has changed stands in the short one long before the
 // shown one has it, and read back by the rays of the next frame the old light went round for longer still. The two agree within what the light
@@ -1887,6 +1874,27 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> light, RtHit h, 
 float3 rt_light_lately(float3 shown, float4 lately) {
     const float room = rt_unperceived(max(lately.a, 0.0f), rt_ycocg_luma(max(lately.rgb, 0.0f)));
     return clamp(shown, lately.rgb - room, lately.rgb + room);
+}
+
+// What a pixel's short memory of its light holds (`memory`: the denoiser's DiffuseFast, or LightSeen where another takes the signals raw, one form:
+// rt_denoise_packed.hlsli), as rt_light_lately takes it. False: none is there, and the caller asks the light cache.
+bool rt_short_light(Texture2D<uint2> memory, int3 p, out float4 lately) {
+    const uint2 kept = memory.Load(p);
+    lately = float4(denoise_light(kept.x), short_spread(kept));
+    return kept.x != kNoLight;
+}
+// The light the screen shows this frame where the hit is on it and it shows that very thing and side: the lamps' and the bounce's in one
+// (rt_transmit.hlsl). `memory` that light's short memory, `shown` the light as the denoiser shows it, held to the memory (rt_light_lately), where it
+// is there (`held`). False: the screen has none. A picture of the frame before is rt_screen_cache_before's.
+bool rt_screen_cache(Texture2D<float4> guide, Texture2D<uint2> memory, Texture2D<float4> shown, bool held, RtHit h, out float3 lit) {
+    lit = float3(0.0f, 0.0f, 0.0f);
+    int3 p;
+    float4 lately;
+    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p) || !rt_short_light(memory, p, lately)) {
+        return false;
+    }
+    lit = held ? rt_light_lately(max(shown.Load(p).rgb, 0.0f), lately) : lately.rgb;
+    return true;
 }
 
 // The same from the frame before's pictures (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
@@ -1914,14 +1922,12 @@ bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot
            dot(rt_unpack_normal(seen.a), facing) >= kScreenSameFacing;
 }
 // `p` that frame's pixel, for the caller that holds another picture of it to this one (rt_light_lately).
-bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<float4> lit_before, RtHit h, out int3 p, out float4 lit) {
+bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<uint2> lit_before, RtHit h, out int3 p, out float4 lit) {
     lit = float4(0.0f, 0.0f, 0.0f, -1.0f);
     if (!rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
         return false;
     }
-    lit = lit_before.Load(p);
-    lit.rgb = max(lit.rgb, 0.0f);
-    return lit.a >= 0.0f;
+    return rt_short_light(lit_before, p, lit);
 }
 
 // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
