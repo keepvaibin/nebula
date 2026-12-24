@@ -16,6 +16,10 @@
 #include "rt_denoise_packed.hlsli"
 
 static const float kGoldenTurn = 2.39996323f;
+// A tap `by` pixels from the pixel, on the picture (rt_within).
+int2 denoise_within(int2 pixel, int2 by, int2 size) {
+    return int2(rt_within(pixel.x, by.x, size.x), rt_within(pixel.y, by.y, size.y));
+}
 
 // A tap of a disc of `count` taps, turned by `turn`: its place within the unit disc, evenly dense (Vogel).
 float2 denoise_tap(uint k, uint count, float turn) {

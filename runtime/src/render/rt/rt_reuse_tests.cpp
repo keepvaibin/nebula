@@ -1041,6 +1041,27 @@ static void a_young_pixel_is_filled_with_its_own_light() {
     std::printf("a young pixel filled from a wall that few rays light shows %.3f of its light; a metal's, where half of the taps are another image's, %.3f: %s\n", wall, beside,
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
+// At the picture's border and in its corners a young pixel's sixteen taps are as many as in the middle, each on the picture and none the pixel itself (rt_within).
+// The fault: a tap past the edge is left out.
+static void a_corner_has_the_taps_of_the_middle() {
+    constexpr int kSize = 64, kCount = 16;
+    const auto taps = [](int x, int y) {
+        int found = 0;
+        for (int k = 0; k < kCount; ++k) {
+            const float way = static_cast<float>(k) * 2.39996323f + 0.7f, far_ = 16.0f * std::sqrt((static_cast<float>(k) + 0.5f) / static_cast<float>(kCount));
+            const int across = static_cast<int>(std::floor(far_ * std::cos(way) + 0.5f)), down = static_cast<int>(std::floor(far_ * std::sin(way) + 0.5f));
+            const int at_x = g_blind ? x + across : rt_within(x, across, kSize), at_y = g_blind ? y + down : rt_within(y, down, kSize);
+            const bool there = at_x >= 0 && at_x < kSize && at_y >= 0 && at_y < kSize;
+            const bool as_far = std::abs(at_x - x) == std::abs(across) && std::abs(at_y - y) == std::abs(down);
+            found += there && as_far && (at_x != x || at_y != y) ? 1 : 0;
+        }
+        return found;
+    };
+    const int middle = taps(32, 32), side = std::min(taps(0, 32), taps(63, 20)), corner = std::min({taps(0, 0), taps(63, 0), taps(0, 63), taps(63, 63)});
+    const bool good = g_blind ? middle == kCount && corner < kCount / 2 : middle == kCount && side == kCount && corner == kCount;
+    g_ok = g_ok && good;
+    std::printf("a young pixel's taps: %d in the middle, %d at the border, %d in a corner: %s\n", middle, side, corner, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
 // What another denoiser is handed of a lone ray (rt_lone_left). One of 45 times white in 400 on a wall lit at .2 leaves little more than twice white of itself, every
 // other ray whole; a lamp's light that one ray in ten finds, .9 of white each, keeps every bit, by all of its 5 x 5 or a checkerboard's half
 // of them; and so does one whose rays are three times white where a third of them find it. The fault: the ray is held to the
@@ -2938,6 +2959,7 @@ int main() {
         a_pixel_alone_keeps_its_memory();
         an_uncovered_patch_stays_smooth();
         a_young_pixel_is_filled_with_its_own_light();
+    a_corner_has_the_taps_of_the_middle();
         a_lone_ray_is_shared();
         a_spark_is_held_and_a_lamp_is_not();
         another_things_image();

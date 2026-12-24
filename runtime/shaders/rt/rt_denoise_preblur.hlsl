@@ -3,7 +3,9 @@
 // The unified denoiser's first pass: this frame's rays made two clean signals before any history sees them.
 //   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its lobe
 //   covers (rt_first_reach), none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
-//   whole here. Every ray counts whole: a lone one far over the others is held once, by what the history knows (rt_followed).
+//   whole here. Where a tap finds another surface another is asked, as far across the pixel (for one beside it the disc's), and past the picture's edge that alone
+//   (rt_within): an outline's pixel, the border's and a corner's have seven taps as the middle's have. Every ray counts whole: a lone one far over the others is
+//   held once, by what the history knows (rt_followed).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
 //   what a lobe that wide sees.
@@ -66,18 +68,28 @@ void gather_pixel(uint2 id, int2 size) {
     [loop] for (uint k = 0u; k < kTaps; ++k) {
         const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kRtFirstReach;
         const int2 beside = k == 1u ? int2(-1, 0) : k == 2u ? int2(1, 0) : k == 3u ? int2(0, -1) : int2(0, 1);
-        const bool direct = fill && k >= 1u && k <= 4u;
-        const int2 at = direct ? pixel + beside : pixel + int2(floor(disc + 0.5f));
-        if (any(at < 0) || any(at >= size) || (k != 0u && all(at == pixel))) {
-            continue;
+        const int2 wide = int2(floor(disc + 0.5f));
+        bool direct = fill && k >= 1u && k <= 4u && all(pixel + beside >= 0) && all(pixel + beside < size);
+        int2 at = direct ? pixel + beside : denoise_within(pixel, wide, size);
+        float4 theirs = guide;
+        [branch] if (k != 0u) {
+            theirs = g_guide.Load(int3(at, 0));
+            [branch] if (!rt_same_surface_now(guide, theirs)) {
+                const int2 other = denoise_within(pixel, direct ? wide : -wide, size);
+                const float4 shows = g_guide.Load(int3(other, 0));
+                if (rt_same_surface_now(guide, shows) || !denoise_same_item(guide, theirs)) {  // (its own item's other side before another's)
+                    at = other;
+                    theirs = shows;
+                    direct = false;
+                }
+            }
+            if (all(at == pixel) || !denoise_same_item(guide, theirs)) {
+                continue;
+            }
         }
         const int3 there = int3(at, 0);
         float w = 1.0f, lobe = 1.0f;
         [branch] if (k != 0u) {
-            const float4 theirs = g_guide.Load(there);
-            if (!denoise_same_item(guide, theirs)) {
-                continue;
-            }
             const float facing = dot(rt_unpack_normal(theirs.a), normal);
             w = denoise_plane(denoise_place(at, theirs.r), place, normal, room);
             lobe = w * (direct && fill_specular ? rt_specular_facing(facing, max(rough, 0.1f)) : length(disc) <= reach + 0.25f ? rt_specular_facing(facing, rough) : 0.0f);
@@ -125,10 +137,7 @@ void gather_pixel(uint2 id, int2 size) {
     const int apart = int(2.5f * smoothstep(0.03f, 0.3f, rough) + 0.5f);
     [branch] if (met > 0.0f && met < asked && apart > 0) {
         [loop] for (int v = 0; v < 25; ++v) {
-            const int3 there = int3(pixel + int2(v % 5 - 2, v / 5 - 2) * apart, 0);
-            if (any(there.xy < 0) || any(there.xy >= size)) {
-                continue;
-            }
+            const int3 there = int3(denoise_within(pixel, int2(v % 5 - 2, v / 5 - 2) * apart, size), 0);
             const float4 theirs = g_guide.Load(there), info = g_hit_info.Load(there);
             const float lobe = denoise_same_item(guide, theirs) && g_mirror.Load(there).a > 0.0f ? rt_specular_facing(dot(rt_unpack_normal(theirs.a), normal), rough) : 0.0f;
             const float body = rt_met_moves(info.z) && info.w > 0.0f ? lobe : 0.0f;
@@ -174,7 +183,7 @@ void gather_pixel(uint2 id, int2 size) {
             const float4 before = g_guide_before.Load(int3(was, 0));
             if (denoise_same_item(guide, before) && abs(before.r - motion.z) < 0.02f * motion.z + 1.0f) {
                 const float held = (g_pass.w & 8u) != 0u ? traits_hit(g_traits_before.Load(int3(was, 0))) : 0.0f;
-                if (held > 0.0f && rough >= 0.03f) {
+                if (held > 0.0f && rough >= kRtMirrorRough) {
                     other = have_r ? rt_other_image(rough, hit, held) : 0.0f;
                     hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, max(0.15f, other)) : held;
                 }

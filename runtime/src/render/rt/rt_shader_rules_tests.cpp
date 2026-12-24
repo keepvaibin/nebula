@@ -1513,7 +1513,7 @@ bool no_neighbour_stands_in_for_the_pixel() {
     };
     const auto fills = [](const std::string& text) {
         const std::string pass = body(text, "Signal signal_of(");
-        return holds(pass, "others = count > 0.5f ? others / count : own;") && holds(pass, "const float3 light = n == 4 || (there >> uint(n) & 1u) != 0u ? near[n] : others;");
+        return holds(pass, "others = count > 0.5f ? others / count : own;") && holds(pass, "const float3 light = (have >> uint(n) & 1u) != 0u ? near[n] : others;");
     };
     std::string white = indirect, copies = last;
     const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("!= 0u ? near[n] : others;");
@@ -3012,11 +3012,29 @@ bool the_hot_passes_ask_for_less() {
         ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(g_more.y", "denoise_turn(id, g_more.y")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
         // And lies along a bend (denoise_lay), each signal across it by its own room. Planted: one of the two as round as on a flat face.
         const auto laid = [](const std::string& of) {
-            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, normal, "), across = of.find("s.across = rt_across_bend(s.radius * pixel_wide, curve, made == 0u ? 0.4f : 0.02f + 0.75f * rough * rough, pixel_wide);");
+            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, on.normal, "), across = of.find("s.across = rt_across_bend(s.radius * on.wide, curve, made == 0u ? 0.4f : 0.02f + 0.75f * on.rough * on.rough, on.wide);");
             return lay != std::string::npos && across != std::string::npos && lay < across;
         };
-        ok &= expect(laid(text) && !laid(changed(text, "made == 0u ? 0.4f : 0.02f + 0.75f * rough * rough", "0.4f")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
+        ok &= expect(laid(text) && !laid(changed(text, "made == 0u ? 0.4f : 0.02f + 0.75f * on.rough * on.rough", "0.4f")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
                      (std::string(file) + ": its disc lies along a bend").c_str());
+    }
+    // A young pixel is filled by many taps, each by its plane, its facing, its roughness and its light; at an outline and past the picture's edge a tap is looked for across the
+    // pixel; and where none is found those beside it stand in by the same weights, the pixel's own ray one among them. Planted: a tap that no light holds; the roughness asked of
+    // the lobe alone; a tap past the edge left out; the lone ray whole.
+    {
+        const std::string text = shader("rt_denoise_blur.hlsl"), first = shader("rt_denoise_preblur.hlsl");
+        const auto filled = [](const std::string& of) {
+            const std::string surface = body(of, "float alike("), beside = body(of, "void stand_in("), pass = body(of, "void blur_pixel(");
+            return holds(surface, "denoise_plane(") && holds(surface, "rt_diffuse_facing(facing) : rt_specular_facing(facing, on.rough)") && holds(surface, "if (w > 0.0f && (signal == 1u || young)) {") &&
+                   holds(surface, "rt_lobes_alike(on.rough,") && holds(pass, "at = denoise_within(pixel, to, size);") && holds(pass, "agrees(signal, both[signal], at, light));") &&
+                   holds(beside, "* max(agrees(signal, s, at, light), kLeastAgrees);") && holds(beside, "s.own = count > 0.0f ? lerp(s.own, min(s.own, stood / count), alone) : s.own;") &&
+                   holds(pass, "stand_in(whole, both[whole], on, middle);");
+        };
+        ok &= expect(filled(text) && !filled(changed(text, "agrees(signal, both[signal], at, light));", "1.0f);")) && !filled(changed(text, "(signal == 1u || young)", "signal == 1u")) &&
+                         !filled(changed(text, "at = denoise_within(pixel, to, size);", "at = pixel + to;")) && !filled(changed(text, "lerp(s.own, min(s.own, stood / count), alone)", "s.own")),
+                     "rt_denoise_blur.hlsl: a young pixel's taps, each by its surface and its light");
+        const auto across = [](const std::string& of) { return holds(of, "denoise_within(pixel, wide, size)") && holds(of, "denoise_within(pixel, direct ? wide : -wide, size)"); };
+        ok &= expect(across(first) && !across(changed(first, "direct ? wide : -wide", "wide")), "rt_denoise_preblur.hlsl: an outline's pixel has its taps from across it");
     }
     // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, rt_met_moves), whose
     // image a denoiser follows by the ray's length. Planted: found for every hit; a reader that asks no z.

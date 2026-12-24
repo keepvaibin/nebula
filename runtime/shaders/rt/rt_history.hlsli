@@ -274,6 +274,14 @@ static const float kRtCurvedLeast = 0.03f, kRtCurvedMost = 0.35f;
 float rt_curved_rough(float rough, float turn) {
     return max(rough, min(sqrt(rough * rough + 0.5f * max(turn - kRtCurvedLeast, 0.0f)), kRtCurvedMost));
 }
+// A lobe under this roughness is cast as an exact mirror's one way (rt_reflect_ray.hlsli): there is no chance in its ray, and no grain in what it shows.
+static const float kRtMirrorRough = 0.03f;
+// Where a tap `by` pixels from the pixel goes, along one way of a picture `size` wide: past its edge, as far to the other side of the pixel. So at the picture's
+// border and in its corners a disc has as many taps as in the middle. (The pixel itself where neither is on the picture.)
+int rt_within(int pixel, int by, int size) {
+    const int at = pixel + by, across = pixel - by;
+    return at >= 0 && at < size ? at : across >= 0 && across < size ? across : pixel;
+}
 // How far a disc of `radius` goes across a bend of `curve` before the surface has turned by `room` (radians), and no less than a pixel (`wide`).
 float rt_across_bend(float radius, float curve, float room, float wide) {
     return curve > 0.0f ? min(radius, max(room / curve, wide)) : radius;
