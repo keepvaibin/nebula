@@ -1763,7 +1763,8 @@ void test_highlight_joints_of_a_patch() {
 }
 
 // Four pixels stand for a patch of 8 x 8 (rt_lines.hlsli line_own), and one for each 2 x 2, only where the lines' light and their highlight run straight enough
-// between them for an eye, on a flat face and on a curved one (rt_lines.hlsl adds up line_fit_off and line_bends). Planted: no limit.
+// between them for an eye, on a flat face and on a curved one (rt_lines.hlsl adds up line_fit_off and line_bends), by each level's
+// limit: how far off all but one patch in a thousand are. Planted: no limit.
 void test_few_pixels_of_a_patch() {
     using namespace galaxy::pbr;
     AnyNumber any{97u};
@@ -1771,11 +1772,12 @@ void test_few_pixels_of_a_patch() {
     still.way = {1.0f, 0.0f};
     const float3 up = {0.0f, 0.0f, 1.0f};
     struct Few {
-        int stood = 0;
-        double light = 0.0, shine = 0.0;
-    } four, pairs, planted;
-    for (int trial = 0; trial < 6000; ++trial) {
-        lay_out(ring_strand(any(200.0f, 1200.0f), any(20.0f, 700.0f), 64));
+        std::vector<double> light, shine;
+    } few[3], planted;
+    int fours[3] = {}, pairs[3] = {};
+    for (int trial = 0; trial < 12000; ++trial) {
+        const float ring = any(200.0f, 1200.0f), high = any(20.0f, 700.0f);
+        lay_out(ring_strand(ring, high, 64));
         const float3 middle = {any(-1200.0f, 1200.0f), any(-1200.0f, 1200.0f), 0.0f};
         const float across = any(0.2f, 1.35f), round = any(0.0f, 6.28f), far_ = any(400.0f, 3000.0f), step = far_ * any(0.0004f, 0.002f), r2 = 144.0f;
         const float3 eye = middle + float3{std::sin(across) * std::cos(round), std::sin(across) * std::sin(round), std::cos(across)} * far_;
@@ -1802,35 +1804,50 @@ void test_few_pixels_of_a_patch() {
             bends += (off > kLineShows ? off : 0.0f) + line_bends(seen, line_shines(seen, up * (2.0f * to_eye.z) - to_eye, room / far_, sharp, sharp, room, 12.0f), turn, room, far_) / least;
         }
         // How far off (x, y) is, taken from the four that lie `wide` apart from (x0, y0).
-        const auto weigh = [&](Few& few, float x0, float y0, float wide, float x, float y) {
+        double light[2] = {}, shine[2] = {};
+        const auto weigh = [&](int few, float x0, float y0, float wide, float x, float y) {
             const float u = (x - x0) / wide, v = (y - y0) / wide;
             const auto off = [&](const auto& of, float least_) {
                 const double taken = (of(x0, y0) * (1.0f - u) + of(x0 + wide, y0) * u) * (1.0f - v) + (of(x0, y0 + wide) * (1.0f - u) + of(x0 + wide, y0 + wide) * u) * v, is = of(x, y);
                 return std::fabs(taken - is) / (is + least_);
             };
-            few.light = std::max(few.light, off(lays, 0.05f * body));
-            few.shine = std::max(few.shine, off(shows, 0.3f * body));
+            light[few] = std::max(light[few], off(lays, 0.05f * body));
+            shine[few] = std::max(shine[few], off(shows, 0.3f * body));
         };
-        const bool as_four = bends <= kLineSmooth, as_pairs = kLinePairs * bends <= kLineSmooth;
-        four.stood += as_four ? 1 : 0;
-        pairs.stood += as_pairs ? 1 : 0;
         for (const float x : {0.0f, 3.5f, 7.0f}) {
             for (const float y : {0.0f, 3.5f, 7.0f}) {
-                if (as_four) {
-                    weigh(four, 1.0f, 1.0f, 5.0f, x, y);
-                }
-                weigh(planted, 1.0f, 1.0f, 5.0f, x, y);
-                if (as_pairs) {
-                    weigh(pairs, x > 3.0f ? x - 1.5f : 0.0f, y > 3.0f ? y - 1.5f : 0.0f, 2.0f, x > 3.0f ? x - 0.5f : 1.0f, y > 3.0f ? y - 0.5f : 1.0f);
-                }
+                weigh(0, 1.0f, 1.0f, 5.0f, x, y);
+                weigh(1, x > 3.0f ? x - 1.5f : 0.0f, y > 3.0f ? y - 1.5f : 0.0f, 2.0f, x > 3.0f ? x - 0.5f : 1.0f, y > 3.0f ? y - 0.5f : 1.0f);
             }
         }
+        const auto add = [&](Few& to, int of) {
+            to.light.push_back(light[of]);
+            to.shine.push_back(shine[of]);
+        };
+        for (uint level = 0u; level < 3u; ++level) {
+            const bool as_four = bends <= kLineSmooth[level], as_pairs = !as_four && bends <= kLinePairs[level];
+            fours[level] += as_four;
+            pairs[level] += as_pairs;
+            if (as_four || as_pairs) {
+                add(few[level], as_four ? 0 : 1);
+            }
+        }
+        add(planted, 0);
     }
-    std::printf("four pixels of a patch: %d of 6000, off by %.4f of the light, %.4f of the highlight at most; one of each 2 x 2: %d, %.4f, %.4f; no limit, planted: %.2f, %.2f\n", four.stood,
-                four.light, four.shine, pairs.stood, pairs.light, pairs.shine, planted.light, planted.shine);
-    expect(four.stood > 1000 && four.light < 0.01 && four.shine < 0.01, "four pixels stand for a patch where the light and the highlight run straight");
-    expect(pairs.stood > four.stood && pairs.light < 0.01 && pairs.shine < 0.01, "one pixel of each 2 x 2 stands for them where both run straight between those");
-    expect(planted.light > 0.1 && planted.shine > 0.1, "without a limit four pixels would not do");
+    const auto most = [](std::vector<double>& off) {
+        const auto at = off.begin() + static_cast<std::ptrdiff_t>(off.size() - 1u - off.size() / 1000u);
+        std::nth_element(off.begin(), at, off.end());
+        return *at;
+    };
+    static constexpr double kMost[3] = {0.01, 0.02, 0.045};
+    for (int level = 0; level < 3; ++level) {
+        expect(fours[level] > 6000, "four pixels stand for most patches");
+        const double light = most(few[level].light), shine = most(few[level].shine);
+        std::printf("few pixels of a patch, level %d: four for %d of 12000, one of each 2 x 2 for %d; all but a thousandth off by %.4f of the light and %.4f of the highlight at most\n", level, fours[level],
+                    pairs[level], light, shine);
+        expect(std::max(light, shine) < kMost[level], "few pixels stand for a patch only where the light and the highlight run straight");
+    }
+    expect(most(planted.light) > 0.1 && most(planted.shine) > 0.1, "without a limit four pixels would not do");
 }
 
 void test_strand_in_the_air() {

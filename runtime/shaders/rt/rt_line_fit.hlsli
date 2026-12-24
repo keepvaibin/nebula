@@ -86,8 +86,10 @@ float line_small(LineShines shines, float least) {
 
 // How far off a segment's highlight is at most where it is taken from four pixels of a patch of 8 x 8 (rt_lines.hlsli line_own), over what the surface mirrors:
 // the half vector turns by no more than this over the patch (`turn` its normals', `room` its places' `eye` from the eye), and the lobe bends with the square of it.
-static const float kLineSmooth = 0.02f;  // of what the lines show there, all segments together: under it four pixels stand for the patch
-static const float kLinePairs = 0.16f;    // one pixel of each 2 x 2: as far off, by the square of how far apart they lie
+// `kLineSmooth`: of what the lines show there, all segments together: under it four pixels stand for the patch; `kLinePairs`: under it one of each 2 x 2 does.
+// At Ultra, at High, below (rt_lines.hlsli line_level): all but one patch in a thousand are off by no more than one, two and four and a half
+// hundredths (rt_emitters_tests.cpp).
+static const float kLineSmooth[3] = {0.02f, 0.15f, 0.5f}, kLinePairs[3] = {0.125f, 0.25f, 0.5f};
 float line_bends(RtSeen seen, LineShines shines, float turn, float room, float eye) {
     const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), way = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - seen.stray - room, room);
     const float turns = turn + 0.5f * room * (1.0f / way + 1.0f / eye);

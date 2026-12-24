@@ -77,6 +77,10 @@ bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 mate
     }
     return !lone;
 }
+uint line_level() {  // kLineSmooth's: 0 at Ultra, 1 at High
+    return rt_part_ultra(kPartLights) ? 0u : rt_part(kPartLights) >= 3u ? 1u : 2u;
+}
+
 // The lines' light is an integral, without noise, and mostly runs straight over a few pixels of one face; so it is worked out at some pixels and taken by the
 // others from the four about them (`from`, by `share`). How densely, the tile says for each patch (rt_lines.hlsl line_rates), for the light with the wide
 // highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,

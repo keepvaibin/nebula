@@ -142,7 +142,7 @@ void line_find(uint thread, float4 ball, uint cut) {
         if (!line_reaches(line_, ball)) {
             continue;
         }
-        RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, ball.xyz, kRtStrandDull, kRtStrandFine);
+        RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, ball.xyz, kRtStrandDull, line_level() == 0u ? kRtStrandFine : kRtStrandRayFine);
         const uint rows = walk.top - min(walk.top, 2u), end = min(((n & 3u) + 1u) << rows, line_.count);
         walk.piece = (n & 3u) << rows;
         walk.room = ball.w;
@@ -203,8 +203,10 @@ uint line_rates(uint q) {
     const uint2 wide = uint2(s_sharp[q], s_dull[q]), sharp = uint2(s_sharp[q + 4u], s_dull[q + 4u]);
     const bool one = s_item_low[q] == s_item_high[q] && s_item_low[q] != 0u && (wide.y == 0u || sharp.y == 0u || mirror_coated(s_item_low[q]));
     const bool even = one && (wide.y == 0u || asfloat(wide.x) >= 0.96f * asfloat(wide.y)), fine = one && (sharp.y == 0u || asfloat(sharp.x) >= 0.96f * asfloat(sharp.y));
-    const float2 bends = float2(s_bends[q], s_bends[q + 4u]) / (kLineSmooth * 65536.0f);
-    return (even && bends.x <= 1.0f ? 2u : even && kLinePairs * bends.x <= 1.0f ? 1u : 3u) | (fine && bends.y <= 1.0f ? 2u : fine && kLinePairs * bends.y <= 1.0f ? 1u : 0u) << 2u;
+    const float2 bends = float2(s_bends[q], s_bends[q + 4u]) / 65536.0f;
+    const uint level = line_level();
+    return (even && bends.x <= kLineSmooth[level] ? 2u : even && bends.x <= kLinePairs[level] ? 1u : 3u) |
+           (fine && bends.y <= kLineSmooth[level] ? 2u : fine && bends.y <= kLinePairs[level] ? 1u : 0u) << 2u;
 }
 
 [numthreads(8, 8, 1)]
