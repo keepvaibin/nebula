@@ -252,9 +252,9 @@ void reflect_at(uint2 px, int2 size) {
             if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                 o = known;
             }
-            // Where the lobe is wider at the thing than its cell, the pixel is a mean over more than the cell is: the sun and the lamps are the cell's.
+            // Where the lobe is wider at the thing than the cell that was found, the pixel is a mean over more than the cell is: the sun and the lamps are the cell's.
             // A smooth mirror shows a shadow's own edge, and casts its rays.
-            if (s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && rt_hit_direct_known(look_.h, lamps)) {
+            if (s_rt_lobe_wide * look_.far_ > s_sharc_size && rt_hit_direct_known(look_.h, lamps)) {
                 shown = true;
             } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, look_.h, known)) {
                 shown = true;

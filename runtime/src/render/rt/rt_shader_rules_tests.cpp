@@ -489,11 +489,12 @@ bool a_cell_holds_the_direct_light() {
     ok &= expect(whole(shade) && !whole(changed(shade, "    s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 1.0f);", "")), "the sun within it is not laid on a second time");
     ok &= expect(holds(indirect, "whole = !shown && rt_hit_direct_known(h, d);") && holds(indirect, "o, shown || whole, d, seed);"), "a bounce takes it off the screen");
     const auto by_width = [](const std::string& text) {
-        return holds(text, "if (s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && rt_hit_direct_known(look_.h, lamps)) {") &&
+        return holds(text, "if (s_rt_lobe_wide * look_.far_ > s_sharc_size && rt_hit_direct_known(look_.h, lamps)) {") &&
                holds(text, "s_rt_sun_seen = metal_hit ? sun_known : float4(0.0f, 0.0f, 0.0f, 0.0f);");
     };
-    ok &= expect(by_width(mirrors) && !by_width(changed(mirrors, "s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && ", "")),
-                 "a mirror takes it only where its lobe is wide");
+    ok &= expect(by_width(mirrors) && !by_width(changed(mirrors, "s_rt_lobe_wide * look_.far_ > s_sharc_size && ", "")) &&
+                     holds(cache, "s_sharc_size = rt_sharc_size(min(rt_sharc_level(rt_sharc_world(eye_at)) + coarser, kSharcLevels));"),
+                 "a mirror takes it only where its lobe is wider than the very cell that was found");
     return ok;
 }
 
