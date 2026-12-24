@@ -106,6 +106,10 @@ static const float kRtSlidesLeast = 0.5f, kRtSlidesWhole = 4.0f;
 float rt_clear_frames(float slides, float rate) {
     return rt_lasts(lerp(kRtClearFrames, kRtClearMovingFrames, smoothstep(kRtSlidesLeast, kRtSlidesWhole, slides)), rate);
 }
+// How much of that move a memory of `frames` tells of, 0 to 1 (the memory just begun, too: there is as little behind it). For the upscaler's mask.
+float rt_clear_moved(float frames, float rate) {
+    return saturate((kRtClearFrames * rate - frames) / ((kRtClearFrames - kRtClearMovingFrames) * rate));
+}
 
 // How much of a young average (`frames` behind it) is what the picture showed there and not its own few rays' mean: all of it up to kRtYoungFrames,
 // while the picture shows the older averages about it (rt_denoise_blur.hlsl), none from kRtShownFrames on. Kept beside the memory and never in it,

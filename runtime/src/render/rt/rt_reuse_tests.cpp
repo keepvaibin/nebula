@@ -1255,7 +1255,10 @@ static void waves_leave_no_trail() {
     };
     const float glint = trail(4.0f), slow = trail(1.0f);
     const bool still = rt_clear_frames(0.0f, 1.0f) == 8.0f && rt_clear_frames(0.5f, 4.0f) == 32.0f && rt_clear_frames(100.0f, 1.0f) == 2.5f && rt_clear_frames(100.0f, 0.25f) == 1.0f;
-    const bool good = g_blind ? glint > 60.0f : glint <= 36.0f && slow <= 18.0f && still;
+    // The upscaler's mask reads it back from the whole frames kept: all of the move, and none on still water.
+    const auto told = [](float slides, float rate) { return rt_clear_moved(std::floor(rt_clear_frames(slides, rate)), rate); };
+    const bool mask = told(4.0f, 1.0f) == 1.0f && told(4.0f, 4.0f) == 1.0f && told(0.0f, 1.0f) == 0.0f && told(0.0f, 4.0f) == 0.0f && told(2.0f, 1.0f) > 0.3f && told(2.0f, 1.0f) < 0.7f;
+    const bool good = g_blind ? glint > 60.0f : glint <= 36.0f && slow <= 18.0f && still && mask;
     g_ok = g_ok && good;
     std::printf("a glint on running water: a trail of %.0f pixels, %.0f where it runs slowly: %s\n", static_cast<double>(glint), static_cast<double>(slow), good ? (g_blind ? "refused" : "ok") : "FAIL");
 }

@@ -3130,6 +3130,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             reactive_bits_ |= 2u;
             reactive_clear_ = plan.guides && in.guide_form.clear_apart ? std::clamp(in.guide_form.clear_reactive, 0.0f, 1.0f) : 0.0f;
             reactive_bits_ |= reactive_clear_ > 0.0f ? 8u : 0u;
+            if (!plan.raw && written[static_cast<std::size_t>(RtRes::ClearAverage)] != 0u) {
+                reactive_binds_.reads[2] = image(RtRes::ClearAverage);  // t11: how far a sea's waves move (rt_reactive.hlsl)
+                reactive_bits_ |= 16u;
+            }
         }
         // With raw signals always: DLSS Ray Reconstruction takes the mask for its bias toward this frame's colour, one ray a
         // pixel, and what the blended draws left in it (their alpha) must not stand as it is (rt_reactive.hlsl).

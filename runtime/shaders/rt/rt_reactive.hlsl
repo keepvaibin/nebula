@@ -5,7 +5,9 @@
 // AMD's guide gives a mask, for a light that halves or doubles), so a flash leaves no trail behind it and a light that settles keeps the upscaler's
 // history. Run at the scene's end, after the blended draws wrote their alpha into the mask: over that, the larger.
 // A waterfall's or foam's pixel (the second layer's item, class kClassWaterFoam or the old cook's falling water) takes
-// kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. g_pass.w bit 1: the
+// kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. A sea whose waves move takes up to kReactiveSea (0.5), as far as its own memory
+// was cut short for them (rt_clear_time.hlsl, t11 where g_pass.w bit 4): the renderer's motion there is the still sheet's, and with no mark the upscaler
+// smeared each wave along it; calm water takes none. g_pass.w bit 1: the
 // second layer's item map is bound at t6 (and the items at t1); bit 2: what the denoiser tells (t9);
 // bit 3: the outside denoiser leaves the clear layer alone (rt_denoiser.h GuideForm clear_apart): its water and glass take at
 // least g_pass_value[0].x, as much as that denoiser asks, for its history holds waves that have no motion to follow.
@@ -19,14 +21,16 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_denoise_packed.hlsli"
+#include "rt_history.hlsli"
 
 ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's)
 Texture2D<uint2> g_item_map : register(t6);    // the second layer's items, from 1
 static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoam
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
-static const float kReactiveLight = 0.9f;
+static const float kReactiveLight = 0.9f, kReactiveSea = 0.5f;
 
 Texture2D<uint2> g_told : register(t9);  // RtRes::DenoiseNoise
+Texture2D<float4> g_clear_average : register(t11);  // a: the clear layer's memory, 2 n + cover (rt_clear_time.hlsl clear_pack)
 #if !defined(NEBULA_METAL)
 Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z 1 where it moves itself; g_pass.w 64
 static const float kBiasFoam = 0.6f, kBiasCover = 0.5f, kBiasLost = 0.5f;  // of 1, no history at all
@@ -70,6 +74,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint item = (g_pass.w & 2u) != 0u ? g_item_map.Load(int3(id.xy, 0)).x : 0u;
     if (item != 0u) {
         own = max(own, reactive_falls(item) ? kReactiveFoam : (g_pass.w & 8u) != 0u ? g_pass_value[0].x : 0.0f);
+        [branch] if ((g_pass.w & 16u) != 0u && (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u) == kClassWater) {
+            const float held = g_clear_average.Load(int3(id.xy, 0)).a, frames = floor(0.5f * held);  // 0: no water shows here
+            own = held > 0.0f ? max(own, kReactiveSea * rt_clear_moved(frames, rt_history_scale()) * saturate(held - 2.0f * frames)) : own;
+        }
     }
     // (Every device that traces reads the mask's format as well as it writes it: renderer_d3d12.cpp's rt.bindless.)
     if (own > 0.0f) {
