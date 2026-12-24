@@ -2328,7 +2328,7 @@ void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChan
 
 // The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
 // resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in
-// the walk's transient heap (rt::pack_transient_heap): not a history image, not the noise (filled once and kept), and
+// the walk's transient heap (rt::pack_transient_heap): not a history image, not one of those that are kept (rt_res_kept), and
 // first touched this frame by a write (every read follows a write: rt_walk_tests checks the graph so). The images the
 // renderer reads after the walk (the factor, the added colour, the clear layer's colour, an outside denoiser's guides,
 // the reactive pass's reads) and the visibility buffers every later pass binds at t6 live to the frame's end (`last`
@@ -2339,6 +2339,9 @@ void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChan
 [[nodiscard]] std::vector<RtImageLife> rt_image_lives(const RtPlan& plan);
 // The renderer's and the later passes' reads past a node's own (rt_image_lives keeps them to the frame's end).
 [[nodiscard]] bool rt_res_read_after_walk(RtRes res) noexcept;
+// What an image holds from the frames before, though it is no pair: the noise, filled once; and the clear layer's picture (ClearShown), which the
+// renderer draws over the whole scene while its pass writes the layer's own tiles alone (RtGrid::ClearTiles).
+[[nodiscard]] bool rt_res_kept(RtRes res) noexcept;
 
 // The window's line: "<width>x<height> parts 0x<parts>, mean of <n> frames: walk <ms> ms (<passes> passes in
 // <levels> levels); <node> <ms> <node> <ms> ..." with the nodes in kRtNodes' order (those timed), "" with no frame timed.

@@ -42,6 +42,7 @@
 #include <iostream>
 #include <sstream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1706,6 +1707,9 @@ bool the_queues_spans_are_told_while_timed() {
 // the benchmark is told the heap and the committed size, and the stop tells it the heap is gone.
 bool the_transient_images_share_memory_by_their_lives() {
     bool ok = true;
+    rt::fake::ScopedRtOn planned;  // no plan without a tracer that has started: the checks below saw 128 empty ones
+    auto started = std::make_unique<RtWalk>();
+    ok &= expect(started->start(nullptr, nullptr), "the walk starts");
     for (unsigned mix = 0u; mix < 128u; ++mix) {
         RtPlanInput in{true, true, true};
         in.sun = (mix & 1u) != 0u;
@@ -1718,16 +1722,30 @@ bool the_transient_images_share_memory_by_their_lives() {
         const RtPlan plan = rt_plan(in);
         const RtSchedule schedule = rt_schedule(plan);
         const std::vector<RtImageLife> lives = rt_image_lives(plan);
+        ok &= expect(plan.count > 0u && lives.size() > 8u, "a plan with images to place");
         std::vector<rt::HeapPlacement> transients;
         for (const RtImageLife& life : lives) {
             const RtResInfo& info = rt_res_info(life.res);
-            if (life.shared && (info.history || life.res == RtRes::BlueNoise)) {
+            if (life.shared && (info.history || rt_res_kept(life.res))) {
                 std::cerr << "  mix " << mix << ": " << info.name << " shares memory but must keep its own\n";
                 ok = false;
             }
             if (rt_res_read_after_walk(life.res) && life.last != schedule.levels) {
                 std::cerr << "  mix " << mix << ": " << info.name << " is read after the walk but its life ends before\n";
                 ok = false;
+            }
+            // What the renderer reads whole and no pass writes whole holds the frames before off the tiles written: memory of its own. (The layer's picture
+            // as traced is read where no filter ran over it, and is written whole then: primary-vis-clear's g_pass.z.)
+            if (life.shared && rt_res_read_after_walk(life.res) && life.res != RtRes::Clear) {
+                bool whole = false;
+                for (std::uint32_t k = 0; k < schedule.count; ++k) {
+                    const RtNode& node = kRtNodes[schedule.nodes[k]];
+                    whole = whole || (node.grid != RtGrid::ClearTiles && std::find(std::begin(node.writes), std::end(node.writes), life.res) != std::end(node.writes));
+                }
+                if (!whole) {
+                    std::cerr << "  mix " << mix << ": " << info.name << " shares memory, is read whole and written on some tiles alone\n";
+                    ok = false;
+                }
             }
             // Its first touch in the recorded order is a write.
             bool written = false, read_unwritten = false;
@@ -1761,6 +1779,7 @@ bool the_transient_images_share_memory_by_their_lives() {
     RtPlanInput reference_in{true, true, true};
     reference_in.reference = true;
     ok &= expect(rt_image_lives(rt_plan(reference_in)).empty(), "the reference's images are committed each on its own");
+    started.reset();
 
     // On the stand-in device, every part on.
     rt::fake::ScopedRtOn on;

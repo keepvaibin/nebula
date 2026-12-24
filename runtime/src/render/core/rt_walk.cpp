@@ -823,6 +823,8 @@ bool rt_res_read_after_walk(RtRes res) noexcept {
     }
 }
 
+bool rt_res_kept(RtRes res) noexcept { return res == RtRes::BlueNoise || res == RtRes::ClearShown; }
+
 std::vector<RtImageLife> rt_image_lives(const RtPlan& plan) {
     std::vector<RtImageLife> lives;
     if (plan.reference || plan.paths || plan.count == 0u) {
@@ -868,7 +870,7 @@ std::vector<RtImageLife> rt_image_lives(const RtPlan& plan) {
         if (rt_res_read_after_walk(life.res)) {
             life.last = schedule.levels;
         }
-        life.shared = !rt_res_info(life.res).history && life.res != RtRes::BlueNoise && !read_first[static_cast<std::size_t>(life.res)];
+        life.shared = !rt_res_info(life.res).history && !rt_res_kept(life.res) && !read_first[static_cast<std::size_t>(life.res)];
     }
     return lives;
 }
