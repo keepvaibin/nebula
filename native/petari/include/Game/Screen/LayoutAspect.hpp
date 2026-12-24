@@ -11,9 +11,6 @@ class LayoutManager;
 namespace LayoutAspect {
     // Before the layout's matrix pass: its anchors (resolved by name the first time) and this pass's canvas.
     void prepare(LayoutManager* pManager);
-    // The height of the canvas the layouts are drawn on (456 at 16:9 and wider, taller on a narrower picture): the
-    // screen's height in layout units.
-    f32 getCanvasHeight();
 
     // The canvas setupDrawForLayout projects for `rDisplay`, in the layouts' authored units (608 x 456 at 16:9; across
     // the picture's width and down its height on every shape, DisplayShape), with the edges `rWish` leaves the corner
