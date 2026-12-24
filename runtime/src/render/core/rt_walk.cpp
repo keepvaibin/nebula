@@ -59,21 +59,24 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Indirect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Hit Info", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Diffuse Pre", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Specular Pre", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Signals Pre", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Signals Hit", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Denoise Move", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Diffuse Slow", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"diffuse-slow-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Diffuse Fast", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"diffuse-fast-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Specular Slow", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"specular-slow-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Specular Fast", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"specular-fast-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Denoise Noise", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Specular Moved", ImageFormat::R16f, RtSize::Full, false},
-    {"Nebula RT Diffuse Blur", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Specular Blur", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Probe Place", ImageFormat::Rgba32ui, RtSize::Thirds, true},
+    {"probe-place-before", ImageFormat::Rgba32ui, RtSize::Thirds, false},
+    {"Nebula RT Probe Sample", ImageFormat::Rgba32ui, RtSize::Thirds, true},
+    {"probe-sample-before", ImageFormat::Rgba32ui, RtSize::Thirds, false},
+    {"Nebula RT Signals Gradient", ImageFormat::Rgba16f, RtSize::Thirds, false},
+    {"Nebula RT Signals Sure", ImageFormat::Rg16f, RtSize::Thirds, true},
+    {"signals-sure-before", ImageFormat::Rg16f, RtSize::Thirds, false},
+    {"Nebula RT Signals Slow", ImageFormat::Rg32ui, RtSize::Full, true},
+    {"signals-slow-before", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Diffuse Fast", ImageFormat::Rg32ui, RtSize::Full, true},
+    {"diffuse-fast-before", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Specular Fast", ImageFormat::Rg32ui, RtSize::Full, true},
+    {"specular-fast-before", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Denoise Noise", ImageFormat::Rg32ui, RtSize::Full, false},
+    {"Nebula RT Signals Blur", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Diffuse Out", ImageFormat::Rgba16f, RtSize::Full, true},
     {"diffuse-out-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Specular Out", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -605,6 +608,7 @@ bool casts_rays(RtShader shader) noexcept {
         case RtShader::SharcUpdate:
         case RtShader::Indirect:
         case RtShader::Reflect:
+        case RtShader::DenoiseGradient:
         case RtShader::Volume:
         case RtShader::Transmit:
         case RtShader::Clear:
@@ -702,7 +706,7 @@ bool rt_res_read_after_walk(RtRes res) noexcept {
     case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearShown:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
     case RtRes::RrSpecularMotion: case RtRes::RrRoughness:
-    case RtRes::DenoiseNoise: case RtRes::SpecularMoved:  // the reactive pass (reactive())
+    case RtRes::DenoiseNoise:    // the reactive pass (reactive())
     case RtRes::ReflectHitInfo:  // that pass, and the guides' at t8, which has no read left to name it by
         return true;
     default:
@@ -1092,11 +1096,13 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles || info.size == RtSize::ClearTiles ? ceil_div(width, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(width, 16u) * 16u
+                         : info.size == RtSize::Thirds ? ceil_div(width, 3u)
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(height, 16u) * 16u
+                         : info.size == RtSize::Thirds ? ceil_div(height, 3u)
                          : info.size == RtSize::ClearTiles ? kRtTileKinds * ceil_div(height, 16u)
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
@@ -2634,7 +2640,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // frame in t4.
         if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ||
             node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.volume || node.shader == RtShader::Reference ||
-            node.shader == RtShader::TransmitReference) {
+            node.shader == RtShader::TransmitReference || node.shader == RtShader::DenoiseGradient) {
             ready = ready && shading_frame;
         }
         binds = common;
@@ -2761,7 +2767,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::DenoisePreblur) {
                 // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's specular is its own.
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);
-            } else if (node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoisePostblur) {
+            } else if (node.shader == RtShader::DenoiseGradient) {
+                // g_pass.y the bounce light's mode; z bit 0 the walk before's samples, 1 the lamps, 2 the bounce, 3 the reflections are on; w the shading frame; the
+                // values this frame's eye from the frame before's.
+                pc.pass[1] = indirect_mode;
+                pc.pass[2] = (history && probes_before_ ? 1u : 0u) | (plan.lamps ? 2u : 0u) | (plan.indirect ? 4u : 0u) | (plan.reflect ? 8u : 0u);
+                pc.pass[3] = shade_at;
+                std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
+            } else if (node.shader == RtShader::DenoiseConfidence) {
+                pc.pass[3] = (denoised_history ? 1u : 0u) | (takes(0u) ? 2u : 0u);
+            } else if (node.shader == RtShader::DenoiseTemporal) {
                 pc.pass[3] = denoised_history ? 1u : 0u;
             } else if (node.shader == RtShader::ClearTime) {
                 pc.pass[1] = checker;  // the pixels the checkerboard left out, which it fills
@@ -2809,6 +2824,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(wide, 16u);
                 groups_y = ceil_div(high, 16u);
+            } else if (node.grid == RtGrid::Thirds) {
+                groups_x = ceil_div(wide, 24u);
+                groups_y = ceil_div(high, 24u);
             } else if (node.grid == RtGrid::Noise) {
                 groups_x = groups_y = kRtBlueNoiseSize / 8u;
             } else if (node.grid == RtGrid::Cells) {
@@ -3088,6 +3106,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;
+    probes_before_ = written[static_cast<std::size_t>(RtRes::ProbePlace)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;
     // The reactive pass's reads, for the scene's end (reactive()): what changed this frame, where it ran.
@@ -3101,12 +3120,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             reactive_binds_.reads[0] = image(RtRes::DenoiseNoise);
             reactive_bits_ |= 4u;
         }
-        if (written[static_cast<std::size_t>(RtRes::SpecularMoved)] != 0u) {
-            reactive_binds_.reads[1] = image(RtRes::SpecularMoved);
-            reactive_bits_ |= 1u;
-        }
         if (plan.raw && written[static_cast<std::size_t>(RtRes::ReflectHitInfo)] != 0u) {
-            reactive_binds_.reads[2] = image(RtRes::ReflectHitInfo);  // t11: something that moves in a mirror (rt_reactive.hlsl)
+            reactive_binds_.reads[1] = image(RtRes::ReflectHitInfo);  // t10: something that moves in a mirror (rt_reactive.hlsl)
             reactive_bits_ |= 64u;
         }
         if (written[static_cast<std::size_t>(RtRes::ItemMap2)] != 0u && clear_items.texture != nullptr) {

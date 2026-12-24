@@ -28,8 +28,8 @@ Texture2D<float4> g_motion : register(t17);
 Texture2D<float4> g_guide_before : register(t18);
 Texture2D<float4> g_specular_before : register(t19);  // a: how far off the specular's image stood
 Texture2D<float4> g_normals_before : register(t20);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u0);   // rgb D + I, a its hit's way; -1 no sample
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);  // rgb R + S, a its image's way
+RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals : register(u0);     // x D + I, y R + S (rt_denoise_packed.hlsli)
+RT_FORMAT(rg16f) RWTexture2D<float2> g_hits : register(u1);        // how far off what brings the diffuse stands, and the specular's image; 0: no sample
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
 
 static const uint kTaps = 7u;  // the pixel and six about it
@@ -146,12 +146,9 @@ void gather_pixel(uint2 id, int2 size) {
     const bool have_d = d.weight > 0.0f, have_i = i.weight > 0.0f, have_r = r.weight > 0.0f, have_s = s.weight > 0.0f;
     const float4 all_d = sum_mean(d), all_r = sum_mean(r), all_s = sum_mean(s);
     const float4 all_i = sum_mean(i);
-    {
-        const bool any_ = have_i && (have_d || !lamps);
-        const float3 one = max(all_d.rgb, 0.0f) + all_i.rgb;
-        const float hit = rt_fused_hit(rt_ycocg_luma(max(all_d.rgb, 0.0f)), max(all_d.a, 0.0f), rt_ycocg_luma(all_i.rgb), max(all_i.a, 0.0f));
-        g_diffuse[id] = rt_finite(any_ ? float4(one, hit > 0.0f ? hit : max(all_i.a, 1.0f)) : float4(0.0f, 0.0f, 0.0f, -1.0f));
-    }
+    const bool lit = have_i && (have_d || !lamps);
+    const float3 one = max(all_d.rgb, 0.0f) + all_i.rgb;
+    const float far_d = rt_fused_hit(rt_ycocg_luma(max(all_d.rgb, 0.0f)), max(all_d.a, 0.0f), rt_ycocg_luma(all_i.rgb), max(all_i.a, 0.0f));
     // The specular, and its image's way: this frame's rays' toward what the image's was.
     const float3 seen = max(all_r.rgb, 0.0f);
     const float3 shine = have_s ? max(all_s.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
@@ -181,14 +178,15 @@ void gather_pixel(uint2 id, int2 size) {
             }
         }
     }
-    g_specular[id] = rt_finite(have_r ? float4(seen + shine, hit) : float4(0.0f, 0.0f, 0.0f, -1.0f));
+    g_signals[id] = uint2(lit ? denoise_packed(one) : kNoLight, have_r ? denoise_packed(seen + shine) : kNoLight);
+    g_hits[id] = rt_finite(float2(!lit ? 0.0f : far_d > 0.0f ? far_d : max(all_i.a, 1.0f), have_r ? hit : 0.0f));
     float2 move = motion.xy;
     const float rate = rt_history_scale();
     float most = rt_lasts(kRtSlowFrames, rate);
     // A lobe that is not traced shows bounce light, the surface's own, which goes with it, and the lamps' highlights, which slide with the eye as an image
     // does: their part of the light says how far. Held where the metal stood, they lay beside themselves all over Cannon Fleet's decks after a turn.
     const bool mirrored = traced || !mirrors;
-    const float lit = rt_ycocg_luma(shine), slides = mirrored ? 1.0f : lit / max(lit + rt_ycocg_luma(seen), 1e-6f);
+    const float shines = rt_ycocg_luma(shine), slides = mirrored ? 1.0f : shines / max(shines + rt_ycocg_luma(seen), 1e-6f);
     [branch] if (motion.z > 0.0f && slides > 0.02f) {
         const float share = rr_mirror_share(smooth_as);
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
@@ -228,13 +226,13 @@ void gather_pixel(uint2 id, int2 size) {
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
-    g_diffuse.GetDimensions(width, height);
+    g_signals.GetDimensions(width, height);
     if (id.x < width && id.y < height) {
         if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
             gather_pixel(id.xy, int2(width, height));
         } else {
-            g_diffuse[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_signals[id.xy] = uint2(kNoLight, kNoLight);
+            g_hits[id.xy] = float2(0.0f, 0.0f);
             g_move[id.xy] = float4(0.0f, 0.0f, 1.0f, 0.0f);
         }
     }

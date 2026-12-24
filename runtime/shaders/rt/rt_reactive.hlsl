@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The upscaler's reactive mask where the added light changed: rt_lights_time.hlsl puts in its moments' a
-// whether the filtered light moved by more than a quarter from its history; there FSR 3, DLSS and XeSS take this
+// The upscaler's reactive mask where the added light changed: the denoiser's pass over time tells of both signals
+// whether they left their histories (rt_denoise_packed.hlsli told_changed); there FSR 3, DLSS and XeSS take this
 // frame's colour (0.9: as much as AMD's guide gives a mask), so a flickering or flashing light leaves no trail behind
 // it. Run at the scene's end, after the blended draws wrote their alpha into the mask; elsewhere it is left alone.
 // A waterfall's or foam's pixel (the second layer's item, class kClassWaterFoam or the old cook's falling water) takes
-// kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. g_pass.w bit 0: the reflections' change is
-// bound (t10); bit 1: the second layer's item map is bound at t6 (and the items at t1); bit 2: the lamps' moments (t9);
+// kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. g_pass.w bit 1: the
+// second layer's item map is bound at t6 (and the items at t1); bit 2: what the denoiser tells (t9);
 // bit 3: the outside denoiser leaves the clear layer alone (rt_denoiser.h GuideForm clear_apart): its water and glass take at
 // least g_pass_value[0].x, as much as that denoiser asks, for its history holds waves that have no motion to follow.
 // Where the signals go out raw (g_more.z bit 2048) the mask is DLSS Ray Reconstruction's bias toward this frame's colour, and that
@@ -14,20 +14,20 @@
 // change is told there from raw rays, so chance alone set it, and a glow's soft light over a still wall is still. So it holds only
 // what moves and has no motion to follow, and never the whole of it: foam (kBiasFoam), a blended draw that hides what lies behind
 // it (kBiasCover: a puff, a spark's middle), and something that moves in a mirror and was outside the picture the frame before
-// (kBiasLost, t11 where g_pass.w bit 6: rt_reflect.hlsl). Metal's denoiser keeps the mask as the other upscalers have it.
+// (kBiasLost, t10 where g_pass.w bit 6: rt_reflect.hlsl). Metal's denoiser keeps the mask as the other upscalers have it.
 // Dispatched by the walk at the scene's end (core/rt_walk.h RtWalk::reactive, RenderCore::rt_reactive).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_denoise_packed.hlsli"
 
 ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's)
 Texture2D<uint2> g_item_map : register(t6);    // the second layer's items, from 1
 static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoam
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
 
-Texture2D<float4> g_lights_moments : register(t9);  // this frame's moments of the added light: a below 0: it changed
-Texture2D<float> g_reflect_moved : register(t10);    // 1 where the reflections changed (rt_reflect_time.hlsl); g_pass.w 1
+Texture2D<uint2> g_told : register(t9);  // RtRes::DenoiseNoise
 #if !defined(NEBULA_METAL)
-Texture2D<float4> g_reflect_hit_info : register(t11);  // xy the motion of what a mirror shows, z 1 where it moves itself; g_pass.w 64
+Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z 1 where it moves itself; g_pass.w 64
 static const float kBiasFoam = 0.6f, kBiasCover = 0.5f, kBiasLost = 0.5f;  // of 1, no history at all
 static const float kCoverLeast = 0.6f, kCoverWhole = 0.9f;  // a blended draw's alpha (program.hlsli holds it to 0.9)
 #endif
@@ -66,8 +66,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
 #endif
-    const bool lamps_changed = (g_pass.w & 4u) != 0u && g_lights_moments.Load(int3(id.xy, 0)).a < 0.0f;
-    if (lamps_changed || ((g_pass.w & 1u) != 0u && g_reflect_moved.Load(int3(id.xy, 0)) > 0.5f)) {
+    if ((g_pass.w & 4u) != 0u && told_changed(g_told.Load(int3(id.xy, 0)))) {
         g_reactive[id.xy] = 0.9f;
     } else if ((g_pass.w & (2u | 8u)) != 0u) {
         const uint item = g_item_map.Load(int3(id.xy, 0)).x;

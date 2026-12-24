@@ -61,34 +61,37 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // capability for the scaler), false everywhere else. The renderer fills DenoiserCaps::metalfx_denoised from it.
 [[nodiscard]] bool metalfx_denoised_scaler_available() noexcept;
 
-// The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Four passes at full size (rt_walk.h
+// The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Six passes (rt_walk.h
 // kRtNodes, "denoise-"), each over two signals together, the surface's colours divided out: the diffuse, the lamps' light and the sky and bounce
-// light in one (D + I), and the specular, the reflections and the lamps' highlights in one (R + S). Every image they write is a half float
-// (FP16). Light is averaged as light and compared as the eye tells it apart: log2(1 + luma) with both chromas (rt_history.hlsli rt_perceive).
+// light in one (D + I), and the specular, the reflections and the lamps' highlights in one (R + S). Between the
+// passes and in the memories a light is one word, nine bits a channel and an exponent (rt_denoise_packed.hlsli), and what comes out half floats.
+// Light is averaged as light and compared as the eye tells it apart: log2(1 + luma) with both chromas (rt_history.hlsli rt_perceive).
 //   1 PreBlur     rt_denoise_preblur.hlsl      this frame's rays over a small turned disc of the pixel's surface, the checkerboard's
 //                                              other pixels filled, every ray whole; the two signals made; where the specular's image stood in the frame before;
-//   2 Temporal    rt_denoise_temporal.hlsl     two averages of fixed lengths, whatever the frame rate: a slow one of up to 30 frames,
-//                                              shown, held to a fast one of 5 within its own noise in luma and chroma; the specular
+//   2 Gradient    rt_denoise_gradient.hlsl     one sample in each 3 x 3 pixels traced again as the frame before traced it: how the light itself changes;
+//   3 Confidence  rt_denoise_confidence.hlsl   by those, how sure the memories still are, a texel a block of 3 x 3;
+//   4 Temporal    rt_denoise_temporal.hlsl     two averages of fixed lengths, whatever the frame rate: a slow one of up to 30 frames, fewer where
+//                                              it is not sure, shown, held to a fast one of 5 within its own noise in luma and chroma; the specular
 //                                              followed by its image's move, the diffuse by its surface's; the variance over space and time;
-//   3 Blur        rt_denoise_blur.hlsl         a turned disc of eight taps, as wide as the light's distance or the lobe's footprint allows,
+//   5 Blur        rt_denoise_blur.hlsl         a turned disc of eight taps, as wide as the light's distance or the lobe's footprint allows,
 //                                              drawn in as the noise goes, stopped by plane, facing and light; a pixel under four frames
 //                                              old filled from its surface's older ones by a wider one of sixteen;
-//   4 PostBlur    rt_denoise_postblur.hlsl     specks drawn to the 3 x 3's median, a third of this frame over what was shown.
+//   6 PostBlur    rt_denoise_postblur.hlsl     specks drawn to the 3 x 3's median, a third of this frame over what was shown.
 // The sun's visibility keeps its own filter (rt_sun_time, rt_sun_blur: a penumbra as wide as its caster's distance).
 // While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these is planned (rt_walk.cpp rt_plan):
 // never both denoisers in one frame.
-enum class BuiltInStep : std::uint8_t { PreBlur, Temporal, Blur, PostBlur };
+enum class BuiltInStep : std::uint8_t { PreBlur, Gradient, Confidence, Temporal, Blur, PostBlur };
 struct BuiltInPass {
     BuiltInStep step;
     RtShader shader;
-    ImageFormat writes;  // the images it writes of each signal (each a half float)
+    ImageFormat writes;  // the images it writes of the signals
     const char* node;    // its node in rt_walk.h kRtNodes
 };
-inline constexpr std::size_t kBuiltInPassCount = 4u;
+inline constexpr std::size_t kBuiltInPassCount = 6u;
 [[nodiscard]] const BuiltInPass* builtin_denoiser_passes() noexcept;  // kBuiltInPassCount of them, in order
-// Whether an image format is a half float (every built-in pass writes one).
-[[nodiscard]] constexpr bool is_half_float(ImageFormat format) noexcept {
-    return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f;
+// Whether an image format holds light past a display's range: a half float, or two packed lights.
+[[nodiscard]] constexpr bool holds_light(ImageFormat format) noexcept {
+    return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f || format == ImageFormat::Rg32ui;
 }
 // The facing a tap or a history must keep to count as the pixel's own surface: the dot of the two normals (the shaders'
 // rt_same_surface.hlsli kRtSameFacing, the same number: rt_shader_rules_tests.cpp reads it there). The guide's packed

@@ -6,20 +6,17 @@
 // turns stands still, and nothing is dragged that this frame does not hold.
 // DiffuseOut (rgb the light on the body, a the frames) and SpecularOut (rgb what its faces see, a how far off its image stands) are what the
 // composite takes (rt_apply.hlsl, rt_reflect_out.hlsl); the next frame's rays read DiffuseOut where they meet what the screen showed.
-// Pass constants: g_pass.w bit 0 the frame before's two are there.
 #include "rt_denoise_common.hlsli"
-#define RT_TILE_GROUP 8
 #include "rt_denoise_tile.hlsli"
 
-Texture2D<float4> g_diffuse : register(t9);    // rgb, a the frames
-Texture2D<float4> g_specular : register(t10);
-Texture2D<float4> g_guide : register(t11);
-Texture2D<float4> g_guide_before : register(t12);
-Texture2D<float4> g_motion : register(t13);
-Texture2D<float4> g_move : register(t14);      // xy the image's move, z the lobe's roughness, w the frames it may hold
+Texture2D<uint2> g_signals : register(t9);     // the two after the blur (rt_denoise_packed.hlsli)
+Texture2D<float4> g_guide : register(t10);
+Texture2D<float4> g_motion : register(t11);
+Texture2D<float4> g_move : register(t12);      // xy the image's move
+Texture2D<uint2> g_told : register(t13);       // the frames behind the two, and which pixels showed the surface where it and its image stood
+Texture2D<float2> g_hits : register(t14);      // y how far off the specular's image stands
 Texture2D<float4> g_diffuse_before : register(t15);
 Texture2D<float4> g_specular_before : register(t16);
-Texture2D<float4> g_specular_hit : register(t17);  // a how far off the image stands
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);
 
@@ -92,17 +89,17 @@ float3 settled(float3 own, float3 near[9], float3 shown, float keep) {
 void settle_pixel(uint2 id, int middle, int2 size) {
     const int2 pixel = int2(id);
     const int3 here = int3(pixel, 0);
-    const float4 guide = g_guide.Load(here), diffuse = rt_whole4(s_diffuse[middle]), specular = rt_whole4(s_specular[middle]);
-    const float3 normal = rt_unpack_normal(guide.a);
-    const float hit = g_specular_hit.Load(here).a;
+    const float3 diffuse = denoise_light(s_light[middle].x), specular = denoise_light(s_light[middle].y), normal = rt_unpack_normal(f16tof32(s_facing[middle]));
+    const uint2 told = g_told.Load(here);
+    const float2 frames = told_frames(told);
     float3 near_d[9], near_s[9], others_d = float3(0.0f, 0.0f, 0.0f), others_s = others_d;
     bool there[9];
     float others = 0.0f;
     [unroll] for (int k = 0; k < 9; ++k) {
         const int at = middle + (k / 3 - 1) * kTileSide + k % 3 - 1;
         const bool own = k == 4 || !tile_same(middle, normal, at);
-        near_d[k] = own ? diffuse.rgb : rt_whole4(s_diffuse[at]).rgb;
-        near_s[k] = own ? specular.rgb : rt_whole4(s_specular[at]).rgb;
+        near_d[k] = own ? diffuse : denoise_light(s_light[at].x);
+        near_s[k] = own ? specular : denoise_light(s_light[at].y);
         there[k] = !own;
         if (!own) {
             others_d += near_d[k];
@@ -120,37 +117,23 @@ void settle_pixel(uint2 id, int middle, int2 size) {
             }
         }
     }
-    float3 shown_d = diffuse.rgb, shown_s = specular.rgb;
-    float keep_d = 0.0f, keep_s = 0.0f;
-    if ((g_pass.w & 1u) != 0u && g_kept.z != 0u) {
-        const float4 motion = g_motion.Load(here), move = g_move.Load(here);
-        if (motion.z > 0.0f) {
-            const float2 stood = float2(pixel) + 0.5f + motion.xy, seen = float2(pixel) + 0.5f + move.xy;
-            const float3 carried = rt_normal_before(normal);
-            const bool moves = rt_surface_moves(pixel, guide.r, motion);
-            const float most = 1.0f - 1.0f / rt_lasts(kSteadyFrames, rt_history_scale());
-            float3 then;
-            const uint taken = rt_footprint(g_guide_before, int2(floor(stood - 0.5f)), size, guide, motion.z, carried, moves, kRtSameFacing, then);
-            keep_d = shown_at(g_diffuse_before, stood, taken, shown_d) ? min(most, 1.0f - 1.0f / max(diffuse.a, 1.0f)) : 0.0f;
-            const float3 on = rt_eye_ray(g_ray_before, stood) * motion.z;
-            const float along = dot(rt_eye_ray(g_ray_before, seen), then);
-            const float away = along < -1e-4f ? dot(on, then) / along : -1.0f;
-            if (away > 0.0f) {
-                float3 ignored;
-                const uint image = rt_footprint(g_guide_before, int2(floor(seen - 0.5f)), size, guide, away, then, true, 0.9f, ignored);
-                keep_s = shown_at(g_specular_before, seen, image, shown_s) ? min(most, 1.0f - 1.0f / max(specular.a, 1.0f)) : 0.0f;
-            }
-        }
-    }
-    g_diffuse_out[id] = rt_finite(float4(settled(diffuse.rgb, near_d, shown_d, keep_d), diffuse.a));
-    g_specular_out[id] = rt_finite(float4(settled(specular.rgb, near_s, shown_s, keep_s), max(hit, 0.0f)));
+    // Where the surface and the image stood in the frame before, by the pixels the pass over time found to show them (none where there is no frame before).
+    float3 shown_d, shown_s;
+    const float2 centre = float2(pixel) + 0.5f;
+    const float most = 1.0f - 1.0f / rt_lasts(kSteadyFrames, rt_history_scale());
+    const bool stood = shown_at(g_diffuse_before, centre + g_motion.Load(here).xy, told_stood(told), shown_d);
+    const bool seen = shown_at(g_specular_before, centre + g_move.Load(here).xy, told_seen(told), shown_s);
+    // One frame behind it is half of what may stay, not none: a mirror whose image slides holds one, and its picture was there the frame before.
+    const float2 keep = min(most, 1.0f - 1.0f / (frames + 1.0f));
+    g_diffuse_out[id] = rt_finite(float4(settled(diffuse, near_d, shown_d, stood ? keep.x : 0.0f), frames.x));
+    g_specular_out[id] = rt_finite(float4(settled(specular, near_s, shown_s, seen ? keep.y : 0.0f), g_hits.Load(here).y));
 }
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_diffuse_out.GetDimensions(width, height);
-    tile_read(group.xy, flat, int2(width, height), g_guide, g_diffuse, g_specular);
+    tile_read(group.xy, flat, int2(width, height), g_guide, g_signals);
     GroupMemoryBarrierWithGroupSync();
     if (id.x < width && id.y < height) {
         const int middle = tile_at(local.xy);

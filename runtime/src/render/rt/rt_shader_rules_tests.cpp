@@ -1349,10 +1349,10 @@ bool a_passes_groups_are_its_grids() {
     return expect(ok && taps_right(2) && !taps_right(1), "a filter over time reads each tap from its own pixel's element");
 }
 
-// The built-in denoiser is four passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
+// The built-in denoiser is six passes over two signals and nothing of the filters before it: their files are gone, no row of the shader table
 // and no node names them, and nothing is written for a second count of the lamps' light. Each of its texts leaves by one exit and has no
 // switch: a compiler makes an early return in a pass an OpSwitch, which Metal's compiler service has died on. Planted: a return, a switch.
-bool the_denoiser_is_one_of_four() {
+bool the_denoiser_is_one_of_six() {
     bool ok = true;
     const std::string table = shader("shaders.tsv");
     std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
@@ -1366,7 +1366,7 @@ bool the_denoiser_is_one_of_four() {
         bool early = main_.empty() || holds(text, "return;") || holds(text, "switch (") || holds(text, "switch(");
         return !early;
     };
-    for (const char* name : {"preblur", "temporal", "blur", "postblur"}) {
+    for (const char* name : {"preblur", "gradient", "confidence", "temporal", "blur", "postblur"}) {
         const std::string file = std::string("rt_denoise_") + name + ".hlsl", text = shader(file.c_str());
         ok &= expect(one_exit(text) && !one_exit(text + "\nvoid f() { return; }") && !one_exit(text + "\nvoid f() { switch (1u) {} }"), (file + ": one exit, no switch").c_str());
         ok &= expect(holds(table, ("\ndenoise_" + std::string(name) + "\t" + file + "\tmain\ttable\n").c_str()), (file + ": in the shader table").c_str());
@@ -1379,7 +1379,8 @@ bool the_denoiser_is_one_of_four() {
 // eighth of one at 240 and smoothed half as much. (What was wrong with a metal's colours kept for 120 frames at 240 is told by the fast average since.)
 // Planted: a bare count.
 bool a_history_is_as_long_at_any_rate() {
-    const char* const lengths[] = {"kRtSlowFrames", "kRtFastFrames", "kRtSpreadFrames", "kRtSunFrames", "kRtMovedFrames", "kMostLightM", "kLampsSure", "kSteadyFrames", "kMostUltraM"};
+    const char* const lengths[] = {"kRtSlowFrames", "kRtFastFrames", "kRtSpreadFrames", "kRtSunFrames", "kRtMovedFrames", "kMostLightM", "kLampsSure", "kSteadyFrames", "kMostUltraM",
+                                   "kRtMovingFrames", "kRtSureFrames", "kRtProbeFrames"};
     const auto in_time = [&](const std::string& text) {
         std::string code;  // without its comments
         for (std::size_t at = 0; at < text.size();) {
@@ -1400,8 +1401,8 @@ bool a_history_is_as_long_at_any_rate() {
         return !text.empty();
     };
     bool ok = true;
-    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl",
-                             "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
+    for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_gradient.hlsl", "rt_denoise_confidence.hlsl", "rt_denoise_temporal.hlsl",
+                             "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl", "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
     }
@@ -1550,13 +1551,13 @@ bool the_lines_pixels_take_turns() {
 bool a_reflections_history_goes_with_its_image() {
     const std::string time = shader("rt_denoise_temporal.hlsl"), pre = shader("rt_denoise_preblur.hlsl"), mirror = shader("rt_reflect.hlsl");
     const auto by_image = [](const std::string& text) {
-        return holds(text, "seen = float2(pixel) + 0.5f + move.xy;") && holds(text, "memory_at(g_specular_slow_before, g_specular_fast_before, seen, image,") &&
-               holds(text, "memory_at(g_diffuse_slow_before, g_diffuse_fast_before, stood, taken,") && holds(text, "was_s.frames = min(was_s.frames, kRtFreshFrames);");
+        return holds(text, "image.at = float2(pixel) + 0.5f + move.xy;") && holds(text, "b.specular = memory_at(1u, image, size, guide);") &&
+               holds(text, "b.diffuse = memory_at(0u, b.stood, size, guide);") && holds(text, "b.specular.frames = min(b.specular.frames, kRtFreshFrames);");
     };
     std::string planted = time;
-    const std::size_t at = planted.find("g_specular_fast_before, seen, image,");
-    bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
-    ok &= expect(holds(pre, "distance(whole, motion.xy), smooth_as, rate)") && holds(pre, "slides = mirrored ? 1.0f : lit / max(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)"),
+    const std::size_t at = planted.find("memory_at(1u, image, size, guide)");
+    bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 33u, "memory_at(1u, b.stood, size, guide)")), "rt_denoise_temporal.hlsl: the specular where its image stood");
+    ok &= expect(holds(pre, "distance(whole, motion.xy), smooth_as, rate)") && holds(pre, "slides = mirrored ? 1.0f : shines / max(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)"),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by how far it slides, the lamps' highlights on rough metal too");
     // Rays not of one mind about what they met ask a wider square of their own surface. Planted: a pixel goes by its few alone.
     const auto votes = [](const std::string& text) {
@@ -2216,7 +2217,7 @@ bool every_history_forgets_by_one_rule() {
                      holds(shader("rt_common.hlsli"), "away > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f") &&
                      holds(shader("rt_transmit.hlsl"), "-s.at.z > drawn_z + slack * 1.001f"),
                  "a left out clear pixel is hidden as a traced one is");
-    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_temporal.hlsl"), "about_d.lone)") &&
+    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_temporal.hlsl"), "about.lone * smooth_)") &&
                      !holds(shader("rt_history.hlsli"), "if (has > usual) {"),
                  "each signal's one way with a spike");
     for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_frame.hlsli"}) {
@@ -2275,7 +2276,7 @@ bool the_clear_layer_averages_light() {
 bool a_groups_memory_is_small() {
     const auto bytes_of = [](const std::string& text) {
         std::map<std::string, double> sides;
-        for (const char* name : {"kGroupSide", "kTile", "kTileMost", "kWidestKept"}) {
+        for (const char* name : {"kGroupSide", "kTile", "kTileMost", "kWidestKept", "kTileGroup", "kTileSide"}) {
             const std::string is = std::string(name) + " = ";
             const std::size_t at = text.find(is);
             if (at == std::string::npos) {
@@ -2284,7 +2285,7 @@ bool a_groups_memory_is_small() {
             const std::string value = text.substr(at + is.size(), text.find_first_of(";,", at) - at - is.size());
             const double group = sides.count("kGroupSide") != 0u ? sides["kGroupSide"] : 8.0;
             sides[name] = value == "kGroupSide + 4"   ? group + 4.0
-                          : value == "kGroupSide + 2" ? group + 2.0
+                          : value == "kTileGroup + 2" ? sides["kTileGroup"] + 2.0
                           : value == "(kGroupSide + 8) * (kGroupSide + 8)" || value == "(kGroupSide + 4 * kWidestKept) * (kGroupSide + 4 * kWidestKept)"
                               ? (group + 8.0) * (group + 8.0)
                               : std::atof(value.c_str());
@@ -2294,7 +2295,8 @@ bool a_groups_memory_is_small() {
             const std::string line = text.substr(at + 13u, text.find(';', at) - at - 13u);
             const std::string type = line.substr(0u, line.find(' '));
             const double words = type.back() >= '2' && type.back() <= '4' ? type.back() - '0' : 1.0;
-            const double many = holds(line, "[kTile * kTile]") ? sides["kTile"] * sides["kTile"] : holds(line, "[kTileMost]") ? sides["kTileMost"] : 1.0;
+            const double many = holds(line, "[kTile * kTile]") ? sides["kTile"] * sides["kTile"] : holds(line, "[kTileMost]") ? sides["kTileMost"]
+                                : holds(line, "[kTileSide * kTileSide]") ? sides["kTileSide"] * sides["kTileSide"] : 1.0;
             bytes += 4.0 * words * many * static_cast<double>(1 + std::count(line.begin(), line.end(), ','));  // each name of one declaration
         }
         return bytes;
@@ -2303,9 +2305,10 @@ bool a_groups_memory_is_small() {
     const struct {
         const char* file;
         double most;
-    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}};
+    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}, {"rt_denoise_temporal.hlsl", 6000.0}, {"rt_denoise_postblur.hlsl", 6000.0}};
     for (const auto& filter : filters) {
-        const double bytes = bytes_of(shader(filter.file));
+        const std::string text = shader(filter.file);  // with its header, the denoiser's
+        const double bytes = bytes_of(holds(text, "rt_denoise_tile.hlsli") ? shader("rt_denoise_tile.hlsli") + text : text);
         std::printf("  %s: %.0f bytes a group\n", filter.file, bytes);
         ok &= expect(bytes >= 4.0 && bytes <= filter.most, filter.file);
     }
@@ -2314,11 +2317,13 @@ bool a_groups_memory_is_small() {
                         "the unpacked tile is told");
 }
 
-// What a tile's word gives back (rt_tile.hlsli): a light's channels within half a step of its brightest's 511. The planted fault: the exponent left where rounding reaches the next power of two, half the light.
+// What a tile's word gives back (rt_tile.hlsli): a light's channels within half a step of its brightest's 511, and by a toss in place of the half the light itself on
+// average, so that a memory nears its light by any step however small. No light is the denoiser's word for none (rt_denoise_packed.hlsli). The planted faults: the
+// exponent left where rounding reaches the next power of two, half the light; a memory rounded to the nearest.
 bool a_packed_tile_is_what_it_was() {
     const std::string tile = shader("rt_tile.hlsli");
     bool ok = expect(holds(tile, "int e = max(int(asuint(most) >> 23u) - 127, -16) + 16;") && holds(tile, "float scale = asfloat(uint(127 + 24 - e) << 23u);") &&
-                         holds(tile, "if (uint(most * scale + 0.5f) > 511u) {") && holds(tile, "asfloat((127u + (packed >> 27u) - 24u) << 23u)"),
+                         holds(tile, "if (uint(most * scale + max(toss.r, max(toss.g, toss.b))) > 511u) {") && holds(tile, "asfloat((127u + (packed >> 27u) - 24u) << 23u)"),
                      "rt_tile.hlsli's forms");
     const auto worst = [](bool next_power) {
         double most_off = 0.0;
@@ -2347,6 +2352,33 @@ bool a_packed_tile_is_what_it_was() {
         return most_off;
     };
     ok &= expect(worst(true) <= 0.5 / 256.0 + 1e-6, "a light is within half a step");
+    // A memory of thirty frames whose light went from 1 to 1.02, by the packed word alone.
+    const auto nears = [](bool tossed) {
+        const auto kept = [](float v, float toss) {
+            int e = std::max(static_cast<int>(std::bit_cast<std::uint32_t>(v) >> 23u) - 127, -16) + 16;
+            float scale = std::bit_cast<float>(static_cast<std::uint32_t>(127 + 24 - e) << 23u);
+            if (static_cast<std::uint32_t>(v * scale + toss) > 511u) {
+                e += 1;
+                scale *= 0.5f;
+            }
+            return static_cast<float>(static_cast<std::uint32_t>(v * scale + toss) & 511u) * std::bit_cast<float>((127u + static_cast<std::uint32_t>(e) - 24u) << 23u);
+        };
+        std::uint32_t seed = 11u;
+        double mean = 0.0;
+        for (int pixel = 0; pixel < 256; ++pixel) {
+            float memory = 1.0f;
+            for (int n = 0; n < 240; ++n) {
+                seed = seed * 1664525u + 1013904223u;
+                memory = kept(memory + (1.02f - memory) / 30.0f, tossed ? static_cast<float>(seed >> 8u & 4095u) / 4096.0f : 0.5f);
+            }
+            mean += memory / 256.0;
+        }
+        return std::abs(mean - 1.02) / 0.02;
+    };
+    ok &= expect(nears(true) < 0.1 && nears(false) > 0.9, "a memory of thirty frames nears its light through the word");
+    const std::string packed = shader("rt_denoise_packed.hlsli");
+    const double most = constant(packed, "kPackedMost");
+    ok &= expect(holds(packed, "static const uint kNoLight = 0xFFFFFFFFu;") && most > 0.0 && most < 511.0 * 128.0, "no light is packed as none");
     return ok & expect(worst(false) > 0.4, "the exponent left behind would lose the light");
 }
 
@@ -2985,7 +3017,7 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
     ok &= the_reference_has_the_suns_sheets();
-    ok &= the_denoiser_is_one_of_four();
+    ok &= the_denoiser_is_one_of_six();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= a_highlight_is_no_speck();

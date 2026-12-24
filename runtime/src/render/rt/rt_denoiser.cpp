@@ -29,15 +29,23 @@ const char* denoiser_tier_name(DenoiserTier tier) noexcept {
 
 namespace {
 
-// The built-in denoiser's four passes, in order: rt_walk.h kRtNodes holds them in this order.
+// The built-in denoiser's six passes, in order: rt_walk.h kRtNodes holds them in this order.
 constexpr BuiltInPass kBuiltIn[kBuiltInPassCount] = {
-    {BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rgba16f, "denoise-preblur"},
-    {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rgba16f, "denoise-temporal"},
-    {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rgba16f, "denoise-blur"},
+    {BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
+    {BuiltInStep::Gradient, RtShader::DenoiseGradient, ImageFormat::Rgba16f, "denoise-gradient"},
+    {BuiltInStep::Confidence, RtShader::DenoiseConfidence, ImageFormat::Rg16f, "denoise-confidence"},
+    {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
+    {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
     {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"},
 };
-static_assert(is_half_float(kBuiltIn[0].writes) && is_half_float(kBuiltIn[1].writes) && is_half_float(kBuiltIn[2].writes) && is_half_float(kBuiltIn[3].writes),
-              "every built-in pass writes a half float");
+static_assert([] {
+    for (const BuiltInPass& pass : kBuiltIn) {
+        if (!holds_light(pass.writes)) {
+            return false;
+        }
+    }
+    return true;
+}(), "every built-in pass writes light past a display's range");
 
 }  // namespace
 

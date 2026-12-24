@@ -52,9 +52,10 @@ float rt_apart(float3 a, float3 b) {
     return max(abs(a.x - b.x), 0.5f * max(abs(a.y - b.y), abs(a.z - b.z)));
 }
 
-// ---- Two averages over time of one light. The slow one is what is shown; the fast one, of the 3 x 3 about the pixel, says where the
-// light has gone. What of the slow one lies past the fast one's own noise is dropped, the rest of its age with it; a jump the
-// pixels about it are sure of starts both again. A light one ray in ten finds keeps all of itself, a lamp put out is gone within two frames.
+// ---- Two averages over time of one light. The slow one is what is shown; the fast one says where the light has gone, by the mean of the 3 x 3
+// about the pixel. Each pixel keeps its own (rt_denoise_temporal.hlsl): with that mean in the memory itself every frame of a moving picture spread it again.
+// What of the slow one lies past the fast one's own noise is dropped, the rest of its age with it; a jump the pixels about it are sure of starts both again.
+// A light one ray in ten finds keeps all of itself, a lamp put out is gone within two frames.
 static const float kRtFastFrames = 5.0f, kRtSlowFrames = 30.0f;
 static const float kRtFreshFrames = 3.0f;  // what is left of an age where the light has changed
 static const float kRtSpreadFrames = 16.0f;
@@ -74,6 +75,7 @@ struct RtMemory {
     float frames;  // behind the slow one; 0: nothing is remembered
     float spread;  // how far the light about the pixel strays from its fast average from frame to frame, perceived
     float stands;  // for how many frames at least the slow one stands this time (rt_shown_for); 0: for its own
+    float taken;   // how much of this frame its fast average took (rt_remember's to say)
 };
 
 // The frames a length holds at `rate`, one at the least.
@@ -122,79 +124,19 @@ float rt_frames_asked(float3 grain, float spread, float light, float rate) {
     return max(strays * strays, kRtAskedLeast) * rate;
 }
 
-// How much the light of a surface has changed, a share a channel (1: not), from `n` of its pixels far about: the sums of their light `now` and of an
-// average made `before`, and of the squares of the two's differences. Nine pixels of a few rays each cannot tell a light that rises by 2 % a frame
-// from their own noise; sixteen over a wide disc can. Only a mean that stands `sure` times over its own error counts, whole from twice that, and only from
-// kRtWideLeast of the light on. That error is what the sixteen scatter by, and no less than `own`, the pixel's own light's known one, gives sixteen of its
-// kind: where few rays bring much light the sixteen may all have missed it, and would agree that it has gone.
-static const float kRtWideLeast = 0.01f, kRtWideDark = 1e-4f, kRtWideFewest = 5.5f;
-static const float kRtWideSureNow = 5.0f, kRtWideSureKept = 3.0f;  // this frame's light against the fast average; the fast against the slow
-float rt_wide_sure(float mean, float square, float n, float light, float own, float sure) {
-    const float off = max(sqrt(max(square / n - mean * mean, 0.0f) / (n - 1.0f)), own / sqrt(n)) + 1e-6f;
-    return saturate((abs(mean) / off - sure) / sure) * saturate(abs(mean) / (kRtWideLeast * light + kRtWideDark) - 1.0f);
+// ---- How sure the memories are of the light there is now: the history confidence of A-SVGF (Schied, Peters, Dachsbacher 2018) and of NRD. One sample in each 3 x 3
+// pixels is traced again as the frame before traced it (rt_denoise_gradient.hlsl); `change` is what it brings now less what it brought then and `light` the larger
+// of the two, each a mean over the samples about, the changes with their signs. Counted by the time a change takes: the same fade is a quarter of it a frame at 240
+// pictures a second. Under kRtGradientLeast nothing changes as far as a memory can tell; from kRtGradientWhole on (the light is gone in 50 frames, half of them
+// the lag of a memory of thirty) the memory holds kRtMovingFrames, and kRtSlowFrames where nothing changes, in between as far as it is sure.
+static const float kRtGradientLeast = 0.002f, kRtGradientWhole = 0.02f, kRtGradientDark = 1e-4f;
+static const float kRtMovingFrames = 5.0f, kRtSureFrames = 5.0f;
+static const float kRtProbeFrames = 8.0f;  // how long a sample is kept, on average
+float rt_sure(float change, float light, float rate) {
+    return 1.0f - saturate((abs(change) / (max(light, 0.0f) + kRtGradientDark) * rate - kRtGradientLeast) / (kRtGradientWhole - kRtGradientLeast));
 }
-float3 rt_wide_change(float3 now, float3 before, float3 square, float n, float own, float sure) {
-    if (n < kRtWideFewest) {
-        return float3(1.0f, 1.0f, 1.0f);
-    }
-    const float light = rt_ycocg_luma(before) / n, dark = n * kRtWideDark;
-    const float is = max(rt_wide_sure((now.x - before.x) / n, square.x, n, light, own, sure),
-                         max(rt_wide_sure((now.y - before.y) / n, square.y, n, light, own, sure), rt_wide_sure((now.z - before.z) / n, square.z, n, light, own, sure)));
-    return float3(lerp(1.0f, clamp((now.x + dark) / (before.x + dark), 0.1f, 10.0f), is), lerp(1.0f, clamp((now.y + dark) / (before.y + dark), 0.1f, 10.0f), is),
-                  lerp(1.0f, clamp((now.z + dark) / (before.z + dark), 0.1f, 10.0f), is));
-}
-// The shares of the four corners of a square of 8 x 8 in its pixel `local`: a corner's is the same in all the squares that meet at it.
-float4 rt_corner_shares(uint2 local) {
-    const float x = float(local.x) / 8.0f, y = float(local.y) / 8.0f;
-    return float4((1.0f - x) * (1.0f - y), x * (1.0f - y), (1.0f - x) * y, x * y);
-}
-// A memory after both: `lately` how much the light has changed since its fast average was made, `kept` how much that has moved from the slow one. Each only
-// where it brings the memory nearer to what the pixel itself has: its own nine pixels' mean this frame (`about`), its own fast average. So a lamp's edge that
-// has swept over most of the disc, and not over the pixel, changes nothing there.
-RtMemory rt_widely_followed(RtMemory m, float3 lately, float3 kept, float3 about) {
-    const float3 fast = m.fast * lately, own = rt_perceive(about);
-    const bool sooner = rt_apart(rt_perceive(fast), own) <= rt_apart(rt_perceive(m.fast), own) + kRtGrainDark;
-    if (sooner) {
-        m.fast = fast;
-        m.slow = m.slow * lately;
-    }
-    const float3 slow = m.slow * kept, there = rt_perceive(m.fast);
-    if (rt_apart(rt_perceive(slow), there) <= rt_apart(rt_perceive(m.slow), there) + kRtGrainDark) {
-        m.slow = slow;
-    }
-    return m;
-}
-// How sure a memory is still of the light there is now (NRD's and A-SVGF's history confidence), told from what is remembered. At each corner the wide
-// disc votes whether the fast average has left the slow one, from a third of what a sure answer takes; the votes are then averaged over the disc and over
-// kRtVoteFrames, carried along with the surface. Noise votes a tenth of the time, 0.29 of it at the most; a light that goes on changing
-// votes about half of it and more. So a bar of light that turns over a wall is told, whose sum over the disc stays as it was. Where nothing changes the
-// confidence is 1 and the memory whole; where all votes say so it holds kRtMovingFrames.
-static const float kRtVoteSure = 1.5f, kRtVoteFrames = 8.0f, kRtVotesStill = 0.35f, kRtVotesMoved = 0.5f, kRtMovingFrames = 8.0f;
-float rt_wide_vote(float3 fast, float3 slow, float3 square, float n) {
-    const float m = max(n, kRtWideFewest), light = rt_ycocg_luma(slow) / m;
-    const float3 mean = (fast - slow) / m;
-    return n < kRtWideFewest ? 0.0f : max(rt_wide_sure(mean.x, square.x, m, light, 0.0f, kRtVoteSure),
-                                          max(rt_wide_sure(mean.y, square.y, m, light, 0.0f, kRtVoteSure), rt_wide_sure(mean.z, square.z, m, light, 0.0f, kRtVoteSure)));
-}
-float rt_votes(float before, float vote, float rate) {
-    return lerp(before, vote, 1.0f / rt_lasts(kRtVoteFrames, rate));
-}
-float rt_frames_sure(float most, float votes, float rate) {
-    return lerp(most, min(most, rt_lasts(kRtMovingFrames, rate)), saturate((votes - kRtVotesStill) / (kRtVotesMoved - kRtVotesStill)));
-}
-// The frames, whole, and the votes (0 to 1, half of them the fraction) in one half float, as fine as it holds them there; `toss` a random number, 0 to
-// 1, rounds: a step less than the half float's own would never add up.
-float rt_frames_with(float frames, float votes, float toss) {
-    const float whole = floor(frames + 0.5f), steps = whole < 32.0f ? 32.0f : whole < 64.0f ? 16.0f : 8.0f;
-    return whole > 0.0f ? whole + 0.5f * min(floor(votes * steps + toss) / steps, 1.0f) : 0.0f;
-}
-float rt_votes_of(float kept) {
-    return 2.0f * (kept - floor(kept));
-}
-
-// How far a light strays from frame to frame, from its perceived spread (rt_perceive: log2(1 + light)).
-float rt_unperceived(float spread, float light) {
-    return spread * 0.6931472f * (1.0f + light);
+float rt_frames_sure(float most, float sure, float rate) {
+    return lerp(min(most, rt_lasts(kRtMovingFrames, rate)), most, saturate(sure));
 }
 
 // `now` the pixel's light this frame; `about` the mean light of the 3 x 3 of its surface; `mean` theirs, perceived, and `spread` their grain, the slope
@@ -206,7 +148,8 @@ RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3
     const float step_ = rt_apart(there, before);
     const float jump_room = 3.0f * error + 0.05f * max(there.x, before.x) + 5e-4f + 0.5f * spread.x;
     const float jump = saturate((step_ - jump_room) / jump_room);
-    m.fast = lerp(was.fast, about, max(jump, 1.0f / min(was.frames + 1.0f, rt_lasts(kRtFastFrames, rate))));
+    m.taken = max(jump, 1.0f / min(was.frames + 1.0f, rt_lasts(kRtFastFrames, rate)));
+    m.fast = lerp(was.fast, about, m.taken);
     const float3 slow = rt_perceive(was.slow), fast = rt_perceive(m.fast);
     const float room = error + 0.03f * max(fast.x, slow.x) + 3e-4f + 0.2f * spread.x;
     const float room_co = error + 0.06f * max(fast.x, slow.x) + 6e-4f + 0.4f * spread.y;
@@ -250,6 +193,7 @@ RtMemory rt_remember(RtMemory was, float3 now, float3 about, float3 mean, float3
         m.frames = 1.0f;
         m.spread = 0.5f * spread.x;
         m.stands = 0.0f;
+        m.taken = 1.0f;
     }
     return m;
 }
@@ -331,16 +275,6 @@ float rt_noise_left(float spread, float frames, float held, float rate) {
 // grain there. (4 / 3: what a slope laid through nine takes of pure noise.)
 float rt_grain(float variance, float across, float down) {
     return sqrt(max(variance - (across * across + down * down) * (2.0f / 3.0f), 0.0f) * (4.0f / 3.0f));
-}
-// Two ages (0 to 31 frames, whole) in one half float.
-float rt_ages(float one, float other) {
-    return floor(clamp(one, 0.0f, 31.0f) + 0.5f) + 32.0f * floor(clamp(other, 0.0f, 31.0f) + 0.5f);
-}
-float rt_age_other(float kept) {
-    return floor(kept / 32.0f);
-}
-float rt_age_one(float kept) {
-    return kept - 32.0f * rt_age_other(kept);
 }
 // How much of a neighbour's lobe a lobe is, by their roughnesses: a polished ring takes nothing of the dull plate behind it.
 float rt_lobes_alike(float rough, float other) {
