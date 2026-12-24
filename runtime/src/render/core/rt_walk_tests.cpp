@@ -2805,6 +2805,8 @@ static_assert(rt_zero_depth_func(1u << 10u | 4u << 11u) == (1u << 10u | 6u << 11
 static_assert(rt_zero_depth_func(1u << 10u | 3u << 11u) == (1u << 10u | 3u << 11u));
 static_assert(rt_zero_depth_func(1u << 10u | 7u << 11u) == (1u << 10u | 7u << 11u));
 static_assert(rt_zero_depth_func(1u << 17u) == 1u << 17u);
+// A fall's sheet as its depth alone: the test, its function and the depth stay, the blend, the colour and the stencil go.
+static_assert(rt_depth_alone(1u << 10u | 3u << 11u | 1u << 14u | 0x3FFu | NEBULA_STATE_COLOR_WRITE | 3u << 20u) == (1u << 10u | 3u << 11u | 1u << 14u));
 // A blended prop's solid form: no blend, marked the renderer's, every other bit kept; a solid's the same but the mark.
 static_assert(rt_solid_state(0x00035051u) == (0x00035000u | kStateTracedSolid));
 static_assert(rt_solid_state(0x00035000u) == (0x00035000u | kStateTracedSolid));

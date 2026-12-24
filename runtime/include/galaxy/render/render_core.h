@@ -403,6 +403,7 @@ private:
     bool rt_early_drawn_ = false;     // they were drawn before it in this walk: their own passes leave them out
     bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
     bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
+    bool rt_fall_walk_ = false;       // walk_draw_items draws the falls' sheets alone, for their depth (rt_draw_fall_depth)
     // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
     // fading form is drawn (that bit is one of the steps'); the fade switches whole.
     bool rt_stencil_parked_ = false;
@@ -522,6 +523,14 @@ private:
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
+    // A waterfall's sheet the game draws with its depth and the clear layer draws as light alone: its depth, written once
+    // that layer lies in the picture. Spray behind the sheet stood before it, cut off along the rock (row 1053).
+    void rt_draw_fall_depth();
+    [[nodiscard]] bool rt_fall_depth(std::uint32_t draw) const noexcept;
+    [[nodiscard]] const std::vector<std::uint32_t>* rt_fall_items() const noexcept;
+    [[nodiscard]] gpu::Pipeline* rt_fall_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_fall_ids_;
     // The render thread's time in the tracer's frame build (RB-18): naming the scene's items (rt_scene_items), the rest
     // of the frame's setup up to the tracer, and the tracer's recording (RtWalk::frame), told every kFrames frames as a
     // mean per frame, so a log measures where the traced frame's CPU goes.
@@ -578,6 +587,10 @@ private:
     void rt_count_overlay(std::uint32_t) noexcept {}
     void rt_count_overlay_pass(const NebulaFramePass&, unsigned) noexcept {}
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_fall_depth(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] gpu::Pipeline* rt_fall_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return nullptr;
+    }
     [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass&) const noexcept { return false; }
     [[nodiscard]] bool rt_fills_in(const NebulaFramePass&) const noexcept { return false; }
