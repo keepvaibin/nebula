@@ -110,6 +110,8 @@ public:
     // nothing need wait for the workers. False until the first worker has looked, and where the renderer keeps no cache
     // file of its own (Direct3D 11, Metal: the driver's or the system's own cache, which no file here describes).
     [[nodiscard]] bool warm() const noexcept { return warm_.load(std::memory_order_acquire); }
+    // Looked at, and it does not: a first start, or the first after an update or a new driver.
+    [[nodiscard]] bool cold() const noexcept { return warm_decided_.load(std::memory_order_acquire) && !warm(); }
     [[nodiscard]] std::uint64_t created() const noexcept { return created_.load(std::memory_order_relaxed); }
     // Pipelines a draw wanted before the workers had made them (missing): each form once, a timeline event each.
     [[nodiscard]] std::uint64_t misses() const noexcept { return misses_.load(std::memory_order_relaxed); }

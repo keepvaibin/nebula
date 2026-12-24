@@ -1120,18 +1120,29 @@ void RenderCore::rt_follow_setting() {
     } tell_at_end{tell_game};
     // rt-toggle: off and on again every kRtToggleFrames frames while the setting is on. rt-from-zero: off until the test
     // harness's frame 0.
-    const bool wanted = get_render_config().ray_tracing_enabled &&
+    const bool asked = get_render_config().ray_tracing_enabled &&
                         !(::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseFromZero) && ::galaxy::extensions::holds_menus()) &&
                         !(::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) && frame_index_ / ::galaxy::kRtToggleFrames % 2u == 1u);
-    rt::set_rt_wanted(wanted);
+    rt::set_rt_wanted(asked);
+    // Off, on a first start: its pipelines are made behind the preparing screen all the same, for the driver's cache alone, and let
+    // go with the screen. A run of fixed steps has no such screen.
+    const bool ahead = !asked && !start_prepared_.load(std::memory_order_acquire) && pipelines_.cold() &&
+                       (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) == 0u;
+    rt::set_rt_ahead(ahead);
+    const bool wanted = asked || ahead;
     if (rt_ != nullptr) {
-        rt_ready_told();
+        if (ahead && !rt_->gave_up()) {
+            return;
+        }
+        if (asked) {
+            rt_ready_told();
+        }
         if (!wanted || rt_->gave_up()) {
             // A start still waiting is let go here as well: the pass the driver compiles is not waited for (in play it held
             // the picture for the rest of the compile, 28 s measured), and a later start takes the passes up where they are
             // (RtMaking::let_go, Backend::stop).
             std::fprintf(stderr, "[rt] ray tracing is off%s%s\n", wanted ? " until the setting is turned on again (the tracer gave up)" : "",
-                         rt_ready_ ? "" : " (its start had not finished: cancelled)");
+                         rt_ready_ ? "" : " (it had not drawn yet)");
             renderer_.rt_wait_idle();  // nothing the GPU still reads goes before it has finished
             rt_stop();
             rt_gave_up_ = wanted;
@@ -1153,7 +1164,7 @@ void RenderCore::rt_follow_setting() {
         return;
     }
     if (!rt_capable(rt_caps())) {
-        if (!rt_refusal_told_) {
+        if (asked && !rt_refusal_told_) {
             rt_refusal_told_ = true;
             (void)rt::rt_start_allowed("renderer");  // logs why, once
         }
@@ -1197,6 +1208,10 @@ void RenderCore::rt_start() {
     // time, a cold Vulkan cache held rt-arrival's start 14.1 s at frame 9, read as NEB-N05 (TO-PEER 33).
     rt_ready_ = false;
     rt_hold_start_ = ::galaxy::launch_args().started_hidden && (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
+    if (!rt::rt_wanted()) {
+        std::fprintf(stderr, "[rt] a first start with ray tracing off: its pipelines are made too, for the driver's cache\n");
+        return;
+    }
     rt_ready_told();
     if (!rt_ready_) {
         std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");

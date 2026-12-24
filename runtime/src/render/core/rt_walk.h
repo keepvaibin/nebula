@@ -812,6 +812,14 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, part);
     return level >= 1u && level <= (part == 2u ? 3u : 2u);
 }
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): where they are halved and the picture's half is still a
+// whole 2560 x 1440 or more. Native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
+[[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
+    return !raw && rt_half_rays(parts, 2u) && pixels >= 2u * 2560u * 1440u;
+}
+// Whether the reflections' wide lobes alone are (rt_reflect.hlsl kHalfRough; g_pass.z bit 5): at High and Ultra, whose smooth mirrors have a ray at
+// every pixel.
+[[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 3u; }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
 // at Low or Medium the light through water, glass and crystals (the transmit and clear passes) is traced at half the

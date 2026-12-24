@@ -64,6 +64,10 @@ void set_pipelines_hurried(bool hurried) noexcept {
     backend().set_pipelines_hurried(hurried);
 }
 
+void set_start_prepared() noexcept {
+    backend().set_start_prepared();
+}
+
 void drain_pipelines() noexcept {
     backend().drain_pipelines();
 }
