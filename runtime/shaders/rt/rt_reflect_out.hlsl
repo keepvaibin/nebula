@@ -12,7 +12,8 @@
 // The surface is the pixel's whole one (rt_mirror.hlsli mirror_surface). One that shows itself (emissive, painted) has no
 // face: 0. Glass and water on the second layer are rt_transmit.hlsl's and rt_clear.hlsl's.
 // Pass constants: g_pass.w bit 1 the raw highlights are bound (t14), bit 2 the raw I (t16), bit 3 the raw R (t17), bit 4 the sun's V
-// (t15; its part off: V estimated from the light about, rt_untraced_v), bit 5 the denoiser's two (t9, t18): the raw ones are not read.
+// (t15; its part off: V estimated from the light about, rt_untraced_v), bit 5 the denoiser's two (t9, t18): the raw ones are not read; bit 6 they are the
+// built-in denoiser's, whose specular is taken down where a surface hardly mirrors (rt_denoise_dims.hlsli), and not the path tracer's.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 
@@ -33,6 +34,7 @@ Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1
 #include "rt_ambient.hlsli"
 #include "rt_mirror.hlsli"
 #include "rt_denoise_common.hlsli"  // denoise_raw
+#include "rt_denoise_dims.hlsli"
 
 float3 unoct(float2 o) {
     float3 n = float3(o, 1.0f - abs(o.x) - abs(o.y));
@@ -68,6 +70,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 seen = float3(0.0f, 0.0f, 0.0f), i = max(g_sky_light.rgb, 0.0f);
     if ((g_pass.w & 32u) != 0u) {
         seen = max(g_specular.Load(here).rgb, 0.0f);
+        if ((g_pass.w & 64u) != 0u) {
+            seen /= denoise_dims(g_item_map.Load(here).x, material, normals, look);
+        }
         i = max(g_diffuse.Load(here).rgb, 0.0f);
     } else {
         uint across, high;

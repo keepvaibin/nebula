@@ -2799,9 +2799,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     }
                 }
             } else if (node.shader == RtShader::ReflectOut) {
-                // g_pass.w bit 1 the lamps' highlights as traced (t14), 2 I (t16), 3 R (t17), 4 the sun's V (t15), 5 the denoiser's two.
+                // g_pass.w bit 1 the lamps' highlights as traced (t14), 2 I (t16), 3 R (t17), 4 the sun's V (t15), 5 the denoiser's two, 6 not the path tracer's.
                 pc.pass[3] = (takes(5u) ? 2u : 0u) | (takes(7u) ? 4u : 0u) | (takes(8u) ? 8u : 0u) | (takes(6u) ? 16u : 0u) |
-                             (takes(0u) && takes(9u) ? 32u : 0u);
+                             (takes(0u) && takes(9u) ? 32u : 0u) | (plan.paths ? 0u : 64u);
             }
             if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
                 // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).

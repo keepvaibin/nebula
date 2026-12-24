@@ -6,7 +6,7 @@
 //   whole here. Every ray counts whole: a lone one far over the others is held once, by what the history knows (rt_followed).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
-//   what a lobe that wide sees.
+//   what a lobe that wide sees. What stands over a surface that hardly mirrors is taken down first (rt_denoise_dims.hlsli).
 //   Where the specular's image stood a frame ago: a traced hit on a moving body by that body's own move (ReflectHitInfo), else by its
 //   distance, held over time so one ray that meets a near rim does not send its pixel elsewhere; toward the surface's own move as the lobe
 //   widens (rr_mirror_share). One place, smooth in all it is made of.
@@ -14,6 +14,7 @@
 // t16), bit 3 the frame before's specular is this image's own (t19).
 #include "rt_denoise_common.hlsli"
 #include "rt_lobe.hlsli"
+#include "rt_denoise_dims.hlsli"
 #include "rt_rr_motion.hlsli"  // rr_mirror_share
 
 Texture2D<float4> g_lamps : register(t9);        // rgb D, a how wide its shadows are (-1: no ray)
@@ -28,7 +29,7 @@ Texture2D<float4> g_motion : register(t17);
 Texture2D<float4> g_guide_before : register(t18);
 Texture2D<float4> g_specular_before : register(t19);  // a: how far off the specular's image stood
 Texture2D<float4> g_normals_before : register(t20);
-RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals : register(u0);     // x D + I, y R + S (rt_denoise_packed.hlsli)
+RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals : register(u0);     // x D + I, y (R + S) denoise_dims (rt_denoise_packed.hlsli)
 RT_FORMAT(rg16f) RWTexture2D<float2> g_hits : register(u1);        // how far off what brings the diffuse stands, and the specular's image; 0: no sample
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
 
@@ -178,7 +179,7 @@ void gather_pixel(uint2 id, int2 size) {
             }
         }
     }
-    g_signals[id] = uint2(lit ? denoise_packed(one) : kNoLight, have_r ? denoise_packed(seen + shine) : kNoLight);
+    g_signals[id] = uint2(lit ? denoise_packed(one) : kNoLight, have_r ? denoise_packed((seen + shine) * denoise_dims(g_item_map.Load(here).x, g_material.Load(here), g_normals.Load(here), look)) : kNoLight);
     g_hits[id] = rt_finite(float2(!lit ? 0.0f : far_d > 0.0f ? far_d : max(all_i.a, 1.0f), have_r ? hit : 0.0f));
     float2 move = motion.xy;
     const float rate = rt_history_scale();
