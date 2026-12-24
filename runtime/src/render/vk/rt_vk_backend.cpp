@@ -180,6 +180,7 @@ struct Backend::State {
     VkCommandBuffer async_commands[kFramesInFlight]{};
     VkSemaphore async_timeline = VK_NULL_HANDLE;
     std::uint64_t async_value = 0u;
+    bool async_follows = false;  // the open async commands wait for the graphics queue's submissions so far
     std::uint64_t async_slot_value[kFramesInFlight]{};
     std::uint64_t async_wait_value = 0u;  // wait_async's: the renderer's next graphics submission waits for it
     unsigned async_slot = 0u;
@@ -2206,6 +2207,7 @@ void* Backend::begin_async(unsigned frame_slot) {
     }
     s.async_slot = slot;
     s.async_open = true;
+    s.async_follows = false;
     s.program_written.begin_async();
     if (s.times != VK_NULL_HANDLE) {
         const std::uint32_t at = State::kAsyncTimesFirst + slot * 2u;
@@ -2233,19 +2235,30 @@ std::uint64_t Backend::end_async() {
     // covers only the work of the frame two back (the slot's), and the frame's first barrier was the graphics stream's.
     const vk_async::Step step = vk_async::chain(s.async_value);
     const std::uint64_t value = step.signal;
-    const VkPipelineStageFlags waits_in = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    constexpr VkPipelineStageFlags waits_in[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+    VkSemaphore waits[2] = {};
+    std::uint64_t wait_values[2] = {};
+    std::uint32_t wait_count = 0u;
+    if (step.wait != 0u) {
+        waits[wait_count] = s.async_timeline;
+        wait_values[wait_count++] = step.wait;
+    }
+    if (s.async_follows) {
+        std::uint64_t last = 0u;
+        if (const VkSemaphore graphics = vk::Context::get().timeline(last); graphics != VK_NULL_HANDLE && last != 0u) {
+            waits[wait_count] = graphics;
+            wait_values[wait_count++] = last;
+        }
+    }
     VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     timeline.signalSemaphoreValueCount = 1u;
     timeline.pSignalSemaphoreValues = &value;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.pNext = &timeline;
-    if (step.wait != 0u) {
-        timeline.waitSemaphoreValueCount = 1u;
-        timeline.pWaitSemaphoreValues = &step.wait;
-        submit.waitSemaphoreCount = 1u;
-        submit.pWaitSemaphores = &s.async_timeline;
-        submit.pWaitDstStageMask = &waits_in;
-    }
+    timeline.waitSemaphoreValueCount = submit.waitSemaphoreCount = wait_count;
+    timeline.pWaitSemaphoreValues = wait_values;
+    submit.pWaitSemaphores = waits;
+    submit.pWaitDstStageMask = waits_in;
     submit.commandBufferCount = 1u;
     submit.pCommandBuffers = &commands;
     submit.signalSemaphoreCount = 1u;
@@ -2258,6 +2271,8 @@ std::uint64_t Backend::end_async() {
     s.async_timed[s.async_slot] = s.times != VK_NULL_HANDLE;
     return value;
 }
+
+void Backend::async_follows(void*) { state_->async_follows = state_->async_open; }
 
 // Vulkan orders a wait only inside the submission that names it: the renderer adds async_semaphore() at this value to
 // the wait list of its next graphics submission (the one that holds the top-level build).

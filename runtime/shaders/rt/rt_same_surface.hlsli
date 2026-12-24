@@ -41,6 +41,25 @@ bool rt_surface_moves(int2 p, float away, float4 motion) {
     return distance(rt_eye_ray(g_ray_before, float2(p) + 0.5f + motion.xy) * motion.z, still) > 0.001f * motion.z + 0.1f;
 }
 
+// How the pixel's surface faced a frame ago at the place it stood (`stood`, `away` from the eye), its shading normal then (`normals`) read between the
+// pixels that showed it; `carried` where none did. The nearest pixel's alone, up to half a pixel off, put the image a rocking ship's round hull
+// mirrors pixels off in rings, and the packed normal's steps as far: the history took it over as a comb.
+float3 rt_faced_then(Texture2D<float4> guides, Texture2D<float4> normals, float2 stood, int2 size, float4 guide, float away, float3 carried) {
+    const float2 at = stood - 0.5f, corner = floor(at), part = at - corner;
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    [unroll] for (int tap = 0; tap < 4; ++tap) {
+        const int2 offset = int2(tap & 1, tap >> 1), from = int2(corner) + offset;
+        if (all(from >= 0) && all(from < size)) {
+            const float4 before = guides.Load(int3(from, 0));
+            if (before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f) {
+                const float2 share = lerp(1.0f - part, part, float2(offset));
+                sum += rt_unoct(normals.Load(int3(from, 0)).rg) * (share.x * share.y);
+            }
+        }
+    }
+    return dot(sum, sum) > 1e-6f ? normalize(sum) : carried;
+}
+
 // The four pixels of the frame before about a place (`corner` and the three past it) that showed the pixel's surface, as bits: the
 // same item, at `away`, facing within `agree` of what the pixel faced then, each read once. `carried`: the pixel's normal turned as the
 // eye did. A surface that moves by itself (a skin bending, a thing turning: `moves`) faced another way then than `carried` says, and a

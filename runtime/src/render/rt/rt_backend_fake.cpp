@@ -410,6 +410,11 @@ std::uint64_t Backend::end_async() {
     return ++state_->async_value;
 }
 
+void Backend::async_follows(void*) {
+    ++g_log.async_follows;
+    g_log.faults += state_ == nullptr || !state_->async_open ? 1u : 0u;  // no async commands open
+}
+
 void Backend::wait_async(void*, std::uint64_t value) {
     if (state_ == nullptr) {
         return;

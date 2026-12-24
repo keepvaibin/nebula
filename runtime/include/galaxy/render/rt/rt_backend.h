@@ -416,6 +416,8 @@ public:
     [[nodiscard]] bool async_compute() const noexcept;
     [[nodiscard]] void* begin_async(unsigned frame_slot);
     [[nodiscard]] std::uint64_t end_async();
+    // The async commands open now start once the graphics queue has finished all it was given: it wrote what they take up.
+    void async_follows(void* graphics_queue);
     void wait_async(void* graphics_queue, std::uint64_t value);
     void use_async_queue(void* queue, std::uint32_t family) noexcept;
     // Vulkan: the async queue's timeline semaphore (VkSemaphore) and the value wait_async last asked for (null elsewhere).
