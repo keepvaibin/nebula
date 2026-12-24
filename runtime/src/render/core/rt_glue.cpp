@@ -211,10 +211,6 @@ constexpr bool rt_class_clear(std::uint32_t look_class) noexcept {
 constexpr bool rt_class_water(std::uint32_t look_class) noexcept {
     return look_class == kRtClassWater || look_class == kRtClassWaterFoam;
 }
-// Falling water's record (rt_common.hlsli rt_clear_fall): water's own index and roughness.
-constexpr bool rt_look_falls(const core::RtLook& look) noexcept {
-    return (look.index >> 12u & 255u) == 33u && (look.look >> 16u & 255u) == 8u;
-}
 // Code-drawn water: a site's own shader for a body of water, not a model's material (OceanBowl, OceanSphere, OceanRing:
 // Sea Slide's sea, WaterRoad). Its vertices are the game's each frame (a ring's near parts are sent again as the waves
 // move them), so it has no standing structure: each draw's corners are copied as a mesh in the tracer's layout
@@ -2131,7 +2127,6 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             std::sort(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end());
             rt_->frame_hidden_clear.erase(std::unique(rt_->frame_hidden_clear.begin(), rt_->frame_hidden_clear.end()),
                                           rt_->frame_hidden_clear.end());
-            std::sort(rt_->frame_fall_items.begin(), rt_->frame_fall_items.end());
             std::sort(rt_->frame_raster_over.begin(), rt_->frame_raster_over.end());
             rt_->frame_raster_over.erase(std::unique(rt_->frame_raster_over.begin(), rt_->frame_raster_over.end()),
                                          rt_->frame_raster_over.end());
@@ -2344,7 +2339,6 @@ bool RenderCore::rt_takes_lamps() {
     rt_->last_held = static_cast<std::uint32_t>(rt_->frame_held_overlays.size());
     rt_->frame_held_overlays.clear();
     rt_->frame_zero_items.clear();
-    rt_->frame_fall_items.clear();
     rt_->frame_fill_items.clear();
     rt_->frame_fill_parked = false;
     rt_->frame_held_drawn = false;
@@ -2961,29 +2955,6 @@ gpu::Pipeline* RenderCore::rt_zero_pipeline(std::uint32_t id, const core::Pipeli
     return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
 }
 
-bool RenderCore::rt_fall_depth(std::uint32_t draw) const noexcept {
-    return rt_ != nullptr && std::binary_search(rt_->frame_fall_items.begin(), rt_->frame_fall_items.end(), draw);
-}
-
-const std::vector<std::uint32_t>* RenderCore::rt_fall_items() const noexcept {
-    return rt_ == nullptr || rt_->frame_fall_items.empty() ? nullptr : &rt_->frame_fall_items;
-}
-
-// A fall's sheet as its depth alone: the game's test and depth, no colour, no stencil. Registered once and made as any
-// pipeline is (null until made).
-gpu::Pipeline* RenderCore::rt_fall_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux) {
-    auto [it, added] = rt_fall_ids_.try_emplace(id, NEBULA_NONE32);
-    if (added) {
-        NebulaPipelineDesc desc = entry.desc;
-        desc.state = core::rt_depth_alone(desc.state);
-        it->second = registries_.pipeline_register(desc, entry.inputs.data());
-    }
-    if (it->second >= registries_.pipeline_count()) {
-        return nullptr;  // registered this list: the next takes it
-    }
-    return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux, true);
-}
-
 void RenderCore::RtCpuTimes::add(std::chrono::steady_clock::time_point items_from, std::chrono::steady_clock::time_point items_to,
                                  std::chrono::steady_clock::time_point frame_from, std::chrono::steady_clock::time_point frame_to) {
     const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
@@ -3010,7 +2981,7 @@ std::uint64_t RenderCore::rt_replay_state() const noexcept {
     add(1u | (rt_->frame_clear_picture != nullptr ? 2u : 0u) | (rt_->frame_clear_laid ? 4u : 0u));
     for (const std::vector<std::uint32_t>* each :
          {&rt_->frame_hidden_volumes, &rt_->frame_hidden_lights, &rt_->frame_hidden_site, &rt_->frame_solid_site, &rt_->frame_early_items, &rt_->frame_hidden_clear,
-          &rt_->frame_hidden_review, &rt_->frame_raster_over, &rt_->frame_held_overlays, &rt_->frame_zero_items, &rt_->frame_fill_items, &rt_->frame_fall_items}) {
+          &rt_->frame_hidden_review, &rt_->frame_raster_over, &rt_->frame_held_overlays, &rt_->frame_zero_items, &rt_->frame_fill_items}) {
         add(each->size());
         for (const std::uint32_t word : *each) {
             add(word);
@@ -3278,7 +3249,6 @@ void RenderCore::rt_clear_over() {
     rt_->frame_clear_laid = true;
     renderer_.rt_over(picture, rt_->frame_clear_size[0], rt_->frame_clear_size[1]);
     rt_draw_held_overlays();
-    rt_draw_fall_depth();
 }
 
 void RenderCore::rt_reactive() {
@@ -5243,9 +5213,6 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 rt_->frame_water_clear = rt_->frame_water_clear || water_body || rt_class_water(look_class);
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
-                if (rt_look_falls(look) && (registries_.pipeline(item.pipeline).desc.state & kRtDepthWrite) != 0u) {
-                    rt_->frame_fall_items.push_back(i);
-                }
             }
             if (!rt_->frame_seen.insert(seen_key).second) {
                 // The same mesh at the same row: one item serves both draws, and both draws' pixels name it.

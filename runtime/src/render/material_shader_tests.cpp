@@ -482,6 +482,27 @@ void test_particle_pixel() {
     shader.texture(5, depths([](float) { return 503.0f; }));
     out = shader.draw(p, constants.v);
     expect(out[across + 20u][0] > 0.999f, "a sprite that lies along a surface stays whole");
+    // A cloud, 40 units deep each way, drawn 64 pixels wide: whole in the open; gone everywhere, not cut in a line, where what stands
+    // close before it hides its middle; as whole over a rock beside its middle as next to it; hidden pixel by pixel by a crate far before it.
+    p.w[2] = -40.0f;
+    p.step_x[1] = {1.0f / across, 0.0f};
+    p.step_y[1] = {0.0f, 1.0f / across};
+    constants.row(26, {1, 1, 1, 17});
+    const auto cloud_at = [&](float edge, float distance) {
+        shader.texture(5, depths([&](float x) { return x < edge ? distance : 900.0f; }));
+        out = shader.draw(p, constants.v);
+        return std::array<float, 2>{out[across + static_cast<std::uint32_t>(edge) - 4u][3], out[across + static_cast<std::uint32_t>(edge) + 4u][3]};
+    };
+    const auto open = cloud_at(20.0f, 900.0f), behind = cloud_at(40.0f, 470.0f), beside = cloud_at(20.0f, 490.0f), crate = cloud_at(20.0f, 350.0f);
+    std::cout << "a cloud on both sides of an edge: in the open " << open[0] << ", " << open[1] << "; its middle behind it " << behind[0] << ", " << behind[1]
+              << "; beside it " << beside[0] << ", " << beside[1] << "; a crate before it " << crate[0] << ", " << crate[1] << '\n';
+    expect(open[0] > 0.99f && open[1] > 0.99f, "a cloud in the open is whole");
+    expect(behind[0] < 0.1f && behind[1] < 0.1f, "a cloud behind a rock is gone whole, with no line");
+    expect(beside[1] > 0.6f && beside[0] > 0.9f * beside[1], "a cloud beside a rock lies over its edge, with no line");
+    expect(crate[0] < 0.01f && crate[1] > 0.99f, "what stands well before a cloud hides it where it stands");
+    p.w[2] = 40.0f;
+    p.step_x[1] = p.step_y[1] = {};
+    constants.row(26, {1, 1, 1, 2});
     // Without the effects' light, the game's own picture.
     shader.texture(5, depths(wall));
     shader.view(particle_view(0u, static_cast<float>(across)));
@@ -705,8 +726,7 @@ float4 probe(NativeVaryings i) {
     puff.a = puff.a0 = {1, 1, 0};
     puff.b = puff.b0 = {1, 0, 0};
     puff.add(rows);
-    View lit;
-    lit.flags = 8u | 1u;
+    View lit = particle_view(8u | 1u, 400.0f);
     const auto light = [&](float way_z, float seen, float scatter) {
         constants.row(23, {1, scatter, 0.5f, 0});
         constants.row(24, {0, 0, way_z, seen});
@@ -720,6 +740,20 @@ float4 probe(NativeVaryings i) {
     expect(front > 0.65f, "white spray with the sun behind the eye is white");
     expect(shade > 0.2f && shade < 0.4f, "smoke in the shade takes the light from all about");
     expect(own == 1.0f, "a sprite that scatters nothing is as painted");
+
+    // White water that faces the eye is a cloud: its depth is its near side's, its fade its half depth below 0. Smoke is a card still.
+    constants.row(21, {0, 0, 0, 16});  // its middle at its place (particle_quads.hlsli)
+    const auto fade_and_place = [&](float word) {
+        constants.row(23, {1, 1, 0.5f, 25});
+        constants.row(26, {0.3f, 0.3f, 0.3f, word});
+        const Texel at = run(0, lit, rows, 6, 1)[0];
+        return std::array<float, 2>{run(4, lit, rows, 6, 1)[0][3], lit.projection[11] / (at[2] / at[3] + lit.projection[10])};
+    };
+    const auto cloud = fade_and_place(17.0f), smoke = fade_and_place(1.0f), bare = fade_and_place(16.0f);
+    std::cout << "a cloud's half depth " << cloud[0] << ", its depth " << cloud[1] << "; smoke " << smoke[0] << ", " << smoke[1] << '\n';
+    expect(cloud[0] < -10.0f && std::fabs(cloud[1] - (200.0f + 0.9f * cloud[0])) < 0.5f, "a cloud's depth is its near side's");
+    expect(smoke[0] > 0.0f && std::fabs(smoke[1] - 200.0f) < 0.5f, "smoke stands where the game puts it");
+    expect(bare[0] >= 0.0f && std::fabs(bare[1] - 200.0f) < 0.5f, "with no copy of the depth to fade by, a cloud stands where the game puts it");
 }
 
 // ---- mii_texture.hlsl and mii_face.hlsl

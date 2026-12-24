@@ -106,9 +106,9 @@ void spray_is_lit_by_the_traced_light() {
     expect(near(rows[8], 0.855f, 1.0e-5f) && near(rows[10], 0.665f, 1.0e-5f) && near(rows[14], 0.38f, 1.0e-5f),
            "the traced sun and sky at water's albedo");
     const float none[3] = {0.0f, 0.0f, 0.0f};
-    expect(rows[15] == 1.0f + kRtWhiteMist, "a spray is mist, its soft fade the game's");
+    expect(rows[15] == 1.0f + kRtWhiteMist + kRtWhiteCloud, "a spray is a cloud of mist, its soft fade the game's");
     rt_white_water_rows(rows, none, sun, sky, kRtMistVeil);
-    expect(rows[15] == 1.0f + kRtWhiteMist, "the mark is set once");
+    expect(rows[15] == 1.0f + kRtWhiteMist + kRtWhiteCloud, "the marks are set once");
     expect(rows[8] == 0.0f && near(rows[12], 0.285f, 1.0e-5f), "no sun traced: the sky alone");
 }
 

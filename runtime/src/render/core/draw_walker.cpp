@@ -2124,7 +2124,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
         const std::uint32_t end = range.end;
         for (std::uint32_t i = range.first; i < end;) {
             // The clear layer's first interface (rt_water_vis): its draws alone, whatever else holds them back.
-            if (rt_water_vis_walk_ ? !rt_water_vis_item(i) : rt_fall_walk_ && !rt_fall_depth(i)) {
+            if (rt_water_vis_walk_ && !rt_water_vis_item(i)) {
                 ++i;
                 continue;
             }
@@ -2181,7 +2181,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
             }
             // Water or glass whose colour the tracer gave (rt_clear.hlsl) is left out; at the first, that colour is drawn
             // over the scene (the pass is walked with its draws made at once: walk_draw_pass).
-            if (scene_picture && !rt_water_vis_walk_ && !rt_fall_walk_ && rt_hides_clear(i)) {
+            if (scene_picture && !rt_water_vis_walk_ && rt_hides_clear(i)) {
                 if (pattern_live && rt_clear_over_in(pass)) {  // what is held is drawn there, with steps of its own
                     pattern_live = !fade_pattern(encoder, true, pattern_parked, pattern_aux);
                 }
@@ -2229,7 +2229,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 continue;
             }
             // With one pass for the scene, a draw that writes no motion stays in the motion draws' pass (aux 4).
-            std::uint8_t aux = scene_layer && motion_scene_ && !rt_fall_walk_ ? core::scene_aux(state, layer_window) : 0u;
+            std::uint8_t aux = scene_layer && motion_scene_ ? core::scene_aux(state, layer_window) : 0u;
             if (scene_layer && motion_scene_ && one_pass && aux != 1u) {
                 aux = 4u;
             }
@@ -2262,11 +2262,10 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 }
                 pipeline = fur.shell      ? fur.pipeline
                            : rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
-                           : rt_fall_walk_ ? rt_fall_pipeline(item.pipeline, entry, target_variant, aux)
                            : fill          ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
                                            : pipelines_.get(item.pipeline, entry, target_variant, aux, rt_water_vis_walk_);
             }
-            if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !rt_fall_walk_ && !fill) {
+            if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !fill) {
                 // Its visibility form not made yet (ray tracing just turned on in play): its motion form, the word left as
                 // cleared there (no item: the tracer keeps the frame's own light on those pixels). Without a temporal
                 // upscaler the motion forms were never made: the colour alone, which is made for every scene. Neither is
@@ -2290,7 +2289,7 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 ++i;  // not parked at its place: drawn there as the game's
                 continue;
             }
-            if (pipeline == nullptr && (rt_water_vis_walk_ || rt_fall_walk_)) {
+            if (pipeline == nullptr && rt_water_vis_walk_) {
                 ++i;  // no visibility form (a mod's program without one) or not made yet: the tracer finds it by a ray
                 continue;
             }
@@ -3102,29 +3101,6 @@ void RenderCore::rt_draw_held_overlays() {
     if (!rt_zero_lacking_) {
         rt_stencil_parked_ = false;  // the held fill cleared its bit
     }
-    walk_ranges_ = std::move(ranges);
-}
-
-// The falls' sheets, for their depth, after all that is held for the clear layer: what the game draws from here on stands behind
-// them or before them as it does in the game.
-void RenderCore::rt_draw_fall_depth() {
-    const std::vector<std::uint32_t>* const falls = walk_.now == nullptr ? nullptr : rt_fall_items();
-    if (falls == nullptr) {
-        return;
-    }
-    const NebulaFrameList& list = *walk_.now->list;
-    std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
-    rt_fall_walk_ = true;
-    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
-        const NebulaFramePass& pass = list.passes[p];
-        const auto first = std::lower_bound(falls->begin(), falls->end(), pass.first_item);
-        if (pass.kind == NEBULA_PASS_DRAW && pass.layer == NEBULA_LAYER_SCENE && pass.target == 0u && first != falls->end() &&
-            *first < pass.first_item + pass.item_count) {
-            DirectDraws draws(renderer_.encoder(), renderer_);
-            walk_draw_items(pass, draws);
-        }
-    }
-    rt_fall_walk_ = false;
     walk_ranges_ = std::move(ranges);
 }
 

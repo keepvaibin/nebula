@@ -29,7 +29,7 @@ struct MaterialConstants {
     float4 key_light;     // the key light in linear light
     float4 ambient;       // the light from all about in linear light; w: what the soft fade takes: 1 the alpha, 2 the
                           // colour, 3 both, 0 no fade; and 4 where the sprite is a spray's mist, 8 a thin
-                          // veil (rt_particles.h kRtWhiteMist)
+                          // veil, 16 a cloud with a depth of its own (rt_particles.h kRtWhiteMist, kRtWhiteCloud)
 };
 
 #define NATIVE_PARTICLE 1
@@ -38,7 +38,8 @@ struct MaterialConstants {
 #include "native_material.hlsli"
 
 // What the vertex stage hands on: coordinate 0 final (with its projection's q in z), 1 the corner's own, 2 the light it
-// takes (a factor of its colour in linear light) and the soft fade's length there; prm and env.
+// takes (a factor of its colour in linear light) and the soft fade's length there (below 0 a cloud's half depth); prm and env.
+#define PARTICLE_NEAR 0.9  // a cloud's near side before its middle, of its half depth: where its depth is
 void particle_out(float2 uv, float q, float2 corner_uv, float4 prm, float4 env, inout NativeVaryings o) {
     o.color = prm;
     o.uv[0] = float4(uv, q, 1.0);
@@ -67,19 +68,45 @@ bool particle_compare(uint op, float a8, float r8) {
     }
 }
 
+// How far behind `at` the scene's surface stands at a pixel.
+float particle_gap(float2 pixel, float at) {
+    const float device = TEX(5).SampleLevel(SAMP(5), pixel / line_point_raster.xy, 0.0).r;
+    // The projection's depth row: device = -P22 + P23 / distance, reversed (the farthest 0).
+    return projection[2][3] / max(device + projection[2][2], 1.0e-9) - at;
+}
+
 // How much of the particle shows against the surface behind it: none where they meet, all from `length` in front of it. A
 // particle that lies along the surface (a ring on the ground) meets it nowhere and keeps its picture; so does one at a
 // jump of the scene's depth, where the change between pixels is no slope.
 float particle_soft(float4 pos, float length) {
-    const float device = TEX(5).Sample(SAMP(5), pos.xy / line_point_raster.xy).r;
-    // The projection's depth row: device = -P22 + P23 / distance, reversed (the farthest 0).
-    const float behind = projection[2][3] / max(device + projection[2][2], 1.0e-9);
-    const float gap = behind - pos.w;
+    const float gap = particle_gap(pos.xy, pos.w);
     const float pixel = pos.w * 2.0 / max(abs(projection[1][1]) * line_point_raster.y, 1.0e-6);
     const float slope = (abs(ddx(gap)) + abs(ddy(gap))) / max(pixel, 1.0e-6);
     const float meets = smoothstep(0.1, 0.5, slope) * (1.0 - smoothstep(16.0, 32.0, slope));
     const float shown = saturate(gap / max(length, 1.0e-3));
     return lerp(1.0, shown * shown * (3.0 - 2.0 * shown), meets);
+}
+
+// How much of a cloud shows: white water that faces the eye, `deep` before and behind its middle. It shows or hides as one body, by
+// what stands before its middle and half way out from it: cut pixel by pixel, a puff half behind a rock (the cave behind Beach Bowl's
+// fall) ended in a line of the rock's edge. What stands well before the whole of it (Mario, a crate) hides it pixel by pixel alone.
+float particle_cloud(float4 pos, float2 corner_uv, float deep) {
+    const uint first = uint(material.test.w);  // its picture's tiles: two across, two down (ParticleResource.cpp)
+    const float2 middle = float2((first & 4u) != 0u ? 1.0 : 0.5, (first & 8u) != 0u ? 1.0 : 0.5);
+    const float2 across = ddx(corner_uv), down = ddy(corner_uv);
+    const float turn = across.x * down.y - across.y * down.x;
+    const float4 step = float4(down.y, -down.x, -across.y, across.x) / (abs(turn) > 1.0e-12 ? turn : 1.0e-12);
+    float asked = 0.0, seen = 0.0;
+    [unroll] for (uint n = 0u; n < 5u; ++n) {
+        const float2 out_by = n == 0u ? float2(0.0, 0.0) : float2((n & 1u) != 0u ? 0.45 : -0.45, (n & 2u) != 0u ? 0.45 : -0.45);
+        const float2 way = middle + middle * out_by - corner_uv;
+        const float gap = particle_gap(pos.xy + float2(dot(step.xy, way), dot(step.zw, way)), pos.w) / deep;
+        const float near = smoothstep(-2.5, -1.5, gap);
+        asked += near;
+        seen += near * smoothstep(-0.5, 0.25, gap);
+    }
+    const float body = lerp(1.0, smoothstep(0.35, 0.7, seen / max(asked, 1.0e-3)), saturate(asked));
+    return body * smoothstep(-PARTICLE_NEAR, -0.4, particle_gap(pos.xy, pos.w) / deep);
 }
 
 // A spray's picture is of dots, for drops too fine to see one by one: its sprite is a soft round puff as dense as the dots are
@@ -160,7 +187,7 @@ float4 material_color(NativeVaryings i) {
     }
     c = native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color);
     if ((view_flags & 8u) != 0u && (soft & 3u) != 0u) {
-        const float shown = particle_soft(i.pos, i.uv[2].w);
+        const float shown = i.uv[2].w < 0.0 ? particle_cloud(i.pos, i.uv[1].xy, -i.uv[2].w) : particle_soft(i.pos, i.uv[2].w);
         a *= (soft & 1u) != 0u ? shown : 1.0;
         c *= (soft & 2u) != 0u ? shown : 1.0;
     }
