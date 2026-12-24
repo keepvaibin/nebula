@@ -52,6 +52,7 @@ static const float kMostWeight = 60000.0f;  // W in a half float
 bool gi_sees(float3 at, float3 n, float3 sample_at);
 #include "rt_indirect_reuse.hlsli"
 #include "rt_history.hlsli"  // rt_shuffled
+#include "rt_rr_motion.hlsli"  // rr_jitter_step
 #include "rt_same_surface.hlsli"
 
 uint gi_pack(float3 n, float m) {
@@ -286,6 +287,8 @@ void indirect_at(int2 pixel, int2 size) {
         const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : 1u;
         const float2 stood = float2(pixel) + 0.5f + motion.xy;
         const bool stands = motion.z > 0.0f && all(stood >= 0.0f) && all(stood < float2(size));
+        // (Still: the point has moved by less than a quarter of a pixel in the picture, the upscaler's jitter aside.)
+        const bool still = stands && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);
         const float2 centre = stands ? stood : float2(id) + 0.5f;
         const float3 goes = stands ? gi_goes(pixel, guide.r, motion, now_from_before) : float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = stands ? 0u : 1u; k <= neighbours; ++k) {
@@ -300,7 +303,8 @@ void indirect_at(int2 pixel, int2 size) {
                 continue;
             }
             float4 was = g_guide_before.Load(int3(at, 0));
-            [branch] if (own && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled
+            // Raw signals: rt_shuffled. Not where the point is still: there the exchange is all that changes, and the other denoiser shows it as a shimmer.
+            [branch] if (own && (g_more.z & 2048u) != 0u && !still) {
                 const int2 beside = clamp(rt_shuffled(at, rt_hash(g_more.y)), int2(0, 0), size - 1);
                 const float4 other = g_guide_before.Load(int3(beside, 0));
                 if (other.a != 0.0f && other.g == was.g && other.b == was.b &&

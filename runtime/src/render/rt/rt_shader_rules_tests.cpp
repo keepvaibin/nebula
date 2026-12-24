@@ -2771,15 +2771,22 @@ bool the_hot_passes_ask_for_less() {
                      !levels(changed(indirect, "if ((g_pass.z & 2u) != 0u && rt_screen", "if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen")),
                  "rt_indirect.hlsl: what stands stays, and what Medium spares is the lamps' shadow rays");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
-    // Planted: from the pixel's own; from any surface.
+    // The bounce's not where the point is still in the picture. Planted: from the pixel's own; from any surface; where it is still too; the jitter taken for a move.
     const auto shuffles = [](const std::string& text, const std::string& own) {
-        return holds(text, ("if (" + own + " && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled").c_str()) && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
+        return holds(text, ("if (" + own + ") {").c_str()) && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
                holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
     };
-    for (const auto& [text, own] : {std::pair<std::string, std::string>{lights, "j == 0u"}, std::pair<std::string, std::string>{indirect, "own"}}) {
-        ok &= expect(shuffles(text, own) && !shuffles(changed(text, own + " && (g_more.z & 2048u) != 0u", "false"), own) && !shuffles(changed(text, "rt_same_piece(dot(", "(0.0f < dot("), own),
+    for (const auto& [text, own] : {std::pair<std::string, std::string>{lights, "j == 0u && (g_more.z & 2048u) != 0u"},
+                                   std::pair<std::string, std::string>{indirect, "own && (g_more.z & 2048u) != 0u && !still"}}) {
+        ok &= expect(shuffles(text, own) && !shuffles(changed(text, own, "false"), own) && !shuffles(changed(text, "rt_same_piece(dot(", "(0.0f < dot("), own),
                      "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
     }
+    const auto still_kept = [](const std::string& text) {
+        return holds(text, "(g_more.z & 2048u) != 0u && !still) {") &&
+               holds(text, "const bool still = stands && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
+    };
+    ok &= expect(still_kept(indirect) && !still_kept(changed(indirect, " && !still)", ")")) && !still_kept(changed(indirect, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
+                 "rt_indirect.hlsl: a point that is still in the picture keeps its own sample");
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
