@@ -6,19 +6,24 @@
 //   sharc_update  paths from what the eye sees (the visibility buffer's, no ray), one pixel in g_sharc.z by g_sharc.z (a pixel of the block chosen anew each
 //                 frame), each a path of up to kSharcBounces surfaces; every static surface on it is given what came to
 //                 it from the next one (its indirect light), and the last reads the cache itself, so the cache holds
-//                 many bounces over time. Pass constants: g_pass.w the shading frame's first byte in t4.
+//                 many bounces over time. The sun and the lamps on the first of them are what the screen's own passes found at that pixel this very
+//                 frame. Pass constants: g_pass.z bit 0 the sun as traced is there (t9), 1 the lamps' light (t10); w the shading frame's first byte in t4.
 //   sharc_resolve each cell's mean held to g_sharc.w samples (a new sample weighs 1 / min(samples, 32) at 60 pictures a second), and a cell no
 //                 sample reached for kSharcStaleFrames of a moving view let go (g_sharc.y bit 2). One thread a slot.
 // Two tables, and no pass reads the one it writes (rt_walk.cpp binds them; t30, t31 read, u10, u11 written):
 //   sharc_update  reads the table the frame before's update left, whole and at rest; its samples go into the table that
 //                 frame's resolve wrote from it, which holds the same cells in the same slots.
-//   sharc_resolve reads the table update just wrote and writes every slot of the other: what every later pass reads.
+//   sharc_resolve reads the table update just wrote and writes every slot of the other: what every later pass reads, the bounce and the reflections,
+//                 which run before the update, in the next frame.
 // Read from the table being added to, a cell's sums and its count were of different moments: up to twice its light.
 // sharc_update reads the scene as the bounce passes do.
 #define NEBULA_RT_SHARC 1
 #define NEBULA_RT_SHARC_WRITE 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
+
+Texture2D<float4> g_sun_v : register(t9);   // this frame's V as traced (rt_sun.hlsl)
+Texture2D<float4> g_lamps : register(t10);  // the lamps' light as traced (rt_lights.hlsl LightsRaw): under 0 in a, a pixel left out
 
 static const uint kSharcBounces = 3u;
 // A cell no ray met for this many frames is let go, for as long at a higher rate than 60 pictures a second. Never fewer: a cell is met by chance
@@ -74,11 +79,26 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     g_sharc_data_rw.Store4((id.x + kSharcCells) * 16u, uint4(direct, 0u));
 }
 
+// What the screen's own passes found at the pixel this very frame of the sun (`sun`: V, a 1) and of the lamps (`lamps`, a 1); a 0: not known. The passes did not run
+// (the path-traced reference's frames), or the pixel's face is turned from the sun, the path's surface not quite, and no ray was asked there (kSunUnasked).
+struct SharcSeen {
+    float4 sun, lamps;
+};
+SharcSeen sharc_seen(int2 px) {
+    SharcSeen seen;
+    seen.sun = (g_pass.z & 1u) != 0u && rt_sun_traced() ? g_sun_v.Load(int3(px, 0)) : float4(0.0f, 0.0f, 0.0f, kSunUnasked);
+    seen.sun = float4(saturate(seen.sun.rgb), seen.sun.a != kSunUnasked ? 1.0f : 0.0f);
+    seen.lamps = (g_pass.z & 2u) != 0u ? g_lamps.Load(int3(px, 0)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
+    seen.lamps.a = seen.lamps.a >= 0.0f ? 1.0f : 0.0f;
+    return seen;
+}
+
 // What a surface of the path gives back along it of its direct light (`direct`, as it arrives) and its own, and `albedo`, what it gives back of the
 // light from every side: the closure's sum over all its shares (pbr_gather), its mirrors' by the light that reaches it, for
 // the cell's mean of many directions holds no highlight's place. A metal that gave back its diffuse light alone, none, stood
-// black in every bounce.
-float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo, out float3 direct) {
+// black in every bounce. Of the `first`, the one the eye sees, `direct` alone: what it gives back goes to the eye and to no cell. A ray
+// asks for what `seen` does not know.
+float3 sharc_vertex(RtHit h, bool first, SharcSeen seen, inout uint seed, out float3 albedo, out float3 direct) {
     const float3 none = float3(0.0f, 0.0f, 0.0f);
     albedo = direct = none;
     if ((h.item_flags & kItemSky) != 0u) {
@@ -89,15 +109,24 @@ float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo, out float3 dire
     if (h.glows && !h.glow_body) {
         return rt_hit_emission(h, true);
     }
-    const PbrSurface s = rt_hit_surface(h, true);
-    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     const float3 sun_way = rt_sun_about(h.ns);
     const float turned = dot(h.ns, sun_way);
-    const float3 v = rt_hit_facing(h) > 0.0f ? rt_hit_sun(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f)) : none;
+    float3 v = seen.sun.rgb;
+    [branch] if (!(seen.sun.a > 0.0f)) {
+        v = (first ? turned : rt_hit_facing(h)) > 0.0f ? rt_hit_sun(h, false, rt_body_wide(g_sun.w) ? rt_random2(seed) : float2(0.0f, 0.0f)) : none;
+    }
     const float3 sun = rt_sun_light() * v * rt_hit_sun_soft(h, sun_way);
-    const float3 d = rt_grid_light(h.at, h.ns, rt_hit_self(h), true, seed);  // shadowed: no lamp through the ground
+    float3 d = seen.lamps.rgb;
+    [branch] if (!(seen.lamps.a > 0.0f)) {
+        d = rt_grid_light(h.at, h.ns, rt_hit_self(h), true, seed);  // shadowed: no lamp through the ground
+    }
     const float3 front = sun * max(turned, 0.0f) + d, behind = sun * max(-turned, 0.0f);
     direct = front;
+    if (first) {
+        return none;
+    }
+    const PbrSurface s = rt_hit_surface(h, true);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     const float3 white = float3(1.0f, 1.0f, 1.0f);
     albedo = pbr_gather(s, look, white, white, white, white, white, none) - s.emission;
     return pbr_gather(s, look, front, behind, front, front, none, none);
@@ -140,7 +169,10 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     const uint stride = max(g_sharc.z, 1u);
     uint seed = rt_seed(id.xy, g_more.y, 61u);
     const uint2 within = uint2(rt_random2(seed) * float(stride)) % stride;
-    const float2 pixel = float2(id.xy * stride + within);
+    uint2 lit = id.xy * stride + within;
+    // (Of two pixels side by side the lamps' checkerboard lights one: that one.)
+    lit.x ^= (g_pass.z & 2u) != 0u && g_lamps.Load(int3(int2(g_viewport.xy) + int2(lit), 0)).a < 0.0f ? 1u : 0u;
+    const float2 pixel = float2(lit);
     if (pixel.x >= g_viewport.z || pixel.y >= g_viewport.w) {
         return;
     }
@@ -150,8 +182,8 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     // The path's surfaces, from the eye on.
     float3 at[kSharcBounces];
     float3 normal[kSharcBounces];
-    float3 own[kSharcBounces];     // what each gives back of its own light (its direct light, its glow)
-    float3 albedo[kSharcBounces];  // what each gives back of the light that comes to it
+    float3 own[kSharcBounces];     // what each but the first gives back of its own light (its direct light, its glow): the first's goes to the eye
+    float3 albedo[kSharcBounces];  // and of the light that comes to it
     float3 direct[kSharcBounces];  // the sun's and the lamps' light on each
     bool keeps[kSharcBounces];     // a static surface: the cache keeps its light
     float3 room[kSharcBounces];    // what a closed room's own light brings each along its way on (rt_room_light)
@@ -185,12 +217,20 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
             left = true;
             break;
         }
-        float3 a;
-        own[k] = sharc_vertex(h, seed, a, direct[k]);
-        albedo[k] = a;
         at[k] = h.at;
         normal[k] = h.ns;
         keeps[k] = (h.item_flags & kItemDynamic) == 0u && !h.glows;
+        own[k] = albedo[k] = direct[k] = float3(0.0f, 0.0f, 0.0f);
+        [branch] if (k != 0u || keeps[k]) {
+            SharcSeen seen = (SharcSeen)0;
+            if (k == 0u) {
+                seen = sharc_seen(int2(g_viewport.xy + pixel));
+            }
+            float3 a, d;
+            own[k] = sharc_vertex(h, k == 0u, seen, seed, a, d);
+            albedo[k] = a;
+            direct[k] = d;
+        }
         surfaces = k + 1u;
         room[k] = float3(0.0f, 0.0f, 0.0f);
         [branch] if (k != 0u && rt_room_lit()) {

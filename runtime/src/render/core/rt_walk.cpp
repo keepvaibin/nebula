@@ -223,8 +223,8 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
             node.shader == RtShader::SunBlur);
 }
 // A node a plan with raw signals leaves out (RtPlan::raw) besides the denoiser's own and what reads its pictures
-// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce that
-// reads that filter's first image (indirect-raw reads the last), and the clear layer's where the outside denoiser takes that layer too.
+// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce and the
+// cache's paths that read that filter's first image (indirect-raw, sharc-update-raw read the last), and the clear layer's where the outside denoiser takes that layer too.
 constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     if (node.guides) {
         return false;
@@ -232,6 +232,7 @@ constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     switch (node.shader) {
     case RtShader::Sun: return !node.clear;
     case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: return true;
+    case RtShader::SharcUpdate: return true;
     case RtShader::ClearTime: return !clear_apart;
     default: return false;
     }
@@ -1878,7 +1879,8 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
         binds.sharc_data_write = sharc_data_[to];
     }
     if (node.cache == RtCache::Read || node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve) {
-        const std::uint32_t from = node.shader == RtShader::SharcResolve ? other : rest;
+        const bool resolved = node.shader == RtShader::SharcResolve || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect;
+        const std::uint32_t from = resolved ? other : rest;
         binds.sharc_hash_read = sharc_hash_[from];
         binds.sharc_data_read = sharc_data_[from];
     }
@@ -2751,6 +2753,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::LineLight) {
                 pc.pass[2] = history && lines_before_ ? 1u : 0u;  // g_pass.z bit 0: the ratios of the walk before are there
+            }
+            if (node.shader == RtShader::SharcUpdate) {
+                pc.pass[2] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.z: the sun as traced, the lamps' light are there to read
             }
             if (node.shader == RtShader::Indirect) {
                 // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 its light on the screen (DiffuseOut), 2 the dome's counts,

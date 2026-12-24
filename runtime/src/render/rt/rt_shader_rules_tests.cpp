@@ -2789,6 +2789,17 @@ bool the_hot_passes_ask_for_less() {
                  "the raw signals another denoiser reads: of the pixel's own surface");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
+    // Nor a ray for its sun and its lamps, which the screen's passes found, nor its textures and its closure: it gives nothing back to a cell. The pixel is
+    // one the lamps' checkerboard lit. Planted: the first surface lit as the others are; its light asked for on a thing that keeps none.
+    const auto starts_lit = [](const std::string& text) {
+        const std::string vertex = body(text, "float3 sharc_vertex("), update = body(text, "void sharc_update(");
+        const std::size_t ends = vertex.find("if (first) {\n        return none;"), read = vertex.find("rt_hit_surface(");
+        return ends != std::string::npos && read != std::string::npos && ends < read && holds(vertex, "[branch] if (!(seen.sun.a > 0.0f)) {") && holds(vertex, "[branch] if (!(seen.lamps.a > 0.0f)) {") &&
+               holds(update, "[branch] if (k != 0u || keeps[k]) {") && holds(update, "if (k == 0u) {\n                seen = sharc_seen(int2(g_viewport.xy + pixel));") &&
+               holds(update, "own[k] = sharc_vertex(h, k == 0u, seen, seed, a, d);") && holds(update, ".a < 0.0f ? 1u : 0u;\n    const float2 pixel = float2(lit);");
+    };
+    ok &= expect(starts_lit(sharc) && !starts_lit(changed(sharc, "if (k == 0u) {\n                seen", "if (false) {\n                seen")) && !starts_lit(changed(sharc, "if (k != 0u || keeps[k]) {", "if (true) {")),
+                 "rt_sharc.hlsl: a path's first surface takes the screen's sun and lamps, and is read no further");
     ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "if (!open_sheet && !sheet) {\n                    own_met = own_face(") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
                      constant(clear, "kShellsLeast") == 0.08,
                  "the water's passes: an open sheet's own faces and a faint mirror's shells are not asked");

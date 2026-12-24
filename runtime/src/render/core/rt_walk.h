@@ -225,10 +225,8 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
      {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
-    // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather reads it.
+    // (RtWalk::frame runs it then alone); the gather and the reflections read the table the frame before's resolve wrote.
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
-    {RtShader::SharcUpdate, "sharc-update", {}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
-    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
       RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunRaw},
@@ -245,6 +243,11 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseOutBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
       RtRes::None, RtRes::GuideBefore},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
+    // The cache's update rays, then each cell's mean, which the clear layer and the apply read. Their paths begin on what the screen shows, by the sun and
+    // the lamps as traced there (the raw node as the gather's), so they come after the lamps; before the gather, all its rays waited for the lines' and the lamps'.
+    {RtShader::SharcUpdate, "sharc-update", {RtRes::SunRaw, RtRes::LightsRaw}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
+    {RtShader::SharcUpdate, "sharc-update-raw", {RtRes::SunOut, RtRes::LightsRaw}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true, false, false, false, false, true},
+    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     // The built-in denoiser (rt::BuiltInDenoiser): both signals together, five passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
@@ -438,6 +441,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
            (node.shader == RtShader::DenoisePreblur && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
+           (node.shader == RtShader::SharcUpdate && res != RtRes::None) ||
            (node.shader == RtShader::Transmit && (raw || denoised)) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
@@ -1982,7 +1986,7 @@ private:
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     // The radiance cache's two tables, so that no pass reads the one being written (rt_sharc.hlsl): the update reads the table
     // at rest and adds to the other; the resolve reads that and writes the one at rest, which every later pass reads. They
-    // change places after each resolve.
+    // change places after each resolve, so the bounce and the reflections, which come before the update, read the other.
     std::uint32_t sharc_hash_[2] = {rt::kNoBuffer, rt::kNoBuffer}, sharc_data_[2] = {rt::kNoBuffer, rt::kNoBuffer};
     std::uint32_t sharc_rest_ = 0u;
     std::uint32_t clear_counts_ = rt::kNoBuffer;  // the clear tiles' groups (RtClearTiles)
