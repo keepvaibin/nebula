@@ -61,12 +61,12 @@ float4 lines_light(int2 pixel, LineOn on) {
     }
     return float4(sum.rgb, sum.a > 0.0f ? min(dot(sum.rgb, kLuminance) / sum.a, kNoOccluder) : kNoOccluder);
 }
-// Their highlight, and one of those segments drawn by it (`u` a number from 0 to 1, what is left of it after). `laid`: what they lay there.
-float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint pick) {
+// Their highlight, and one of the lines drawn by it (`u` a number from 0 to 1, what is left of it after). `laid`: what they lay there.
+float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint shown_) {
     const bool under = (g_more.z & 4096u) != 0u;
     float3 shine = float3(0.0f, 0.0f, 0.0f);
     float all = 0.0f, near_ = 0.0f;
-    pick = kLineNone;
+    shown_ = kLineNone;
     const float3 mirror = on.face.n * (2.0f * dot(on.face.n, on.face.to_eye)) - on.face.to_eye;
     const PbrSurface turned = pbr_lit_on(on.made, 0.0f, on.face.turn.by);
     const float2 alphas = pbr_alphas(turned.roughness, turned.anisotropy);
@@ -91,8 +91,7 @@ float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint pi
             walk.level = word.y >> (20u + quarter * 3u) & 7u;
             const uint until = min(walk.piece + (1u << walk.level), line_.count);
             [loop] while (walk.piece < until) {
-                const uint at_ = rt_strand_at(walk);
-                const RtSeen seen = rt_segment_seen(at_, on.s.at);
+                const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.s.at);
                 if (!line_takes(walk, seen, line_shines(seen, mirror, 0.0f, sharp, dull, 0.0f, r), least, line_.reach2)) {
                     continue;
                 }
@@ -106,7 +105,7 @@ float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint pi
                     near_ += bright / way;
                     const float chance = bright / all;
                     if (u < chance) {
-                        pick = at_ | (word.x & 0xFFFF0000u);
+                        shown_ = word.x >> 16u;
                         u /= chance;
                     } else {
                         u = (u - chance) / max(1.0f - chance, 1e-6f);
@@ -117,26 +116,23 @@ float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint pi
     }
     return float4(shine, near_ > 0.0f ? min(all / near_, kNoOccluder) : kNoOccluder);
 }
-// The piece of a joint a shadow ray goes to: down its tree, to each half as often as it lays light there (a joint's own middle may be far from its pieces: a
-// ring's is the hole in it).
-uint line_piece(uint pick, LineOn on, uint seed) {
-    const LampLine line_ = lamp_line(pick >> 16u);
-    RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, pick & 0xFFFFu);
-    [loop] while (walk.level != 0u) {
-        const RtSeen whole = rt_segment_seen(rt_strand_at(walk), on.s.at);
-        if (whole.stray <= kRtStrandFine * max(length(whole.foot + whole.way * whole.s) - whole.half_, 1.0f)) {
-            break;
-        }
-        --walk.level;
-        RtStrandWalk other = walk;
-        other.piece += 1u << walk.level;
-        if (other.piece < line_.count) {
-            const float a = line_lays(line_, rt_strand_at(walk), on.s.at, on.s.smooth_).share, b = line_lays(line_, rt_strand_at(other), on.s.at, on.s.smooth_).share;
-            seed = rt_hash(seed);
-            walk.piece = rt_unit(seed) * (a + b) < b ? other.piece : walk.piece;
+// The segment of line `index` its highlight's shadow ray goes to: one by what it lays there, as for its light, so a line has one shadow.
+uint line_shade(uint index, LineOn on, uint seed) {
+    const LampLine line_ = lamp_line(index);
+    RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, on.s.smooth_, kRtStrandDull, kRtStrandRayFine);
+    uint pick = kLineNone;
+    float sum = 0.0f;
+    [loop] while (walk.piece < line_.count) {
+        const RtSeen seen = rt_strand_next(walk, on.s.at, line_.r2, line_.reach2);
+        RtStrandLight lays = rt_strand_none();
+        rt_strand_lay(lays, seen, on.s.smooth_, line_.r2, line_.reach2);
+        sum += lays.share;
+        seed = rt_hash(seed);
+        if (rt_unit(seed) * sum < lays.share) {
+            pick = walk.at | index << 16u;
         }
     }
-    return rt_strand_at(walk) | (pick & 0xFFFF0000u);
+    return pick;
 }
 // A segment by what it lays there: a few of the tile's, each by the tile's chance of it, and one of them by what it lays here over that chance.
 uint line_draw(int2 pixel, uint many, LineOn on, uint seed) {
@@ -179,7 +175,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const uint many = line_word(pixel, kLineHead).x;
     float4 light = float4(0.0f, 0.0f, 0.0f, kNoOccluder), shine = light;
-    uint pick = kLineNone;
+    uint pick = kLineNone, shown_ = kLineNone;
     [branch] if (guide.a != 0.0f && many != 0u) {
         const float4 material = g_material.Load(int3(pixel, 0));
         const uint item = g_item_map.Load(int3(pixel, 0)).x;
@@ -196,15 +192,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         light = lines_light(pixel, on);
         float u = rt_sample(id.xy, g_more.y, kSampleLightDisc | kSampleSecond).x;
         [branch] if (on.shines) {
-            shine = lines_shine(pixel, on, dot(light.rgb, kLuminance), u, pick);
+            shine = lines_shine(pixel, on, dot(light.rgb, kLuminance), u, shown_);
             shine.rgb = rt_radiance(shine.rgb * on.mirrored, 32.0f) / on.mirrored;
         }
         const float body = dot(light.rgb, kLuminance) * on.body, faces = dot(shine.rgb * on.mirrored, kLuminance);
-        [branch] if (body > 0.0f && (pick == kLineNone || rt_unit(rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 6151u)) * (body + faces) < body)) {
-            const uint drawn = line_draw(pixel, many, on, rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 12289u));
-            pick = drawn != kLineNone ? drawn : pick;
-        } else if (pick != kLineNone) {
-            pick = line_piece(pick, on, rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 24593u));
+        [branch] if (body > 0.0f && (shown_ == kLineNone || rt_unit(rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 6151u)) * (body + faces) < body)) {
+            pick = line_draw(pixel, many, on, rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 12289u));
+        }
+        if (pick == kLineNone && shown_ != kLineNone) {
+            pick = line_shade(shown_, on, rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 24593u));
         }
     }
     g_light[id.xy] = rt_finite(light);
