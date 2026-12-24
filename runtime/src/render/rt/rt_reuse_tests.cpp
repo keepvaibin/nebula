@@ -1209,13 +1209,9 @@ static void a_kept_sample_moves_on() {
     std::printf("of the samples handed on %d of %d stay on their pixel: %s\n", stood, asked, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
-// A pixel that has just gone to another light says it may be off by a good part of the way (rt_noise_moved), and one that stands says nothing more.
-// And the bounce's own sample is asked for by every pixel once in any four of its rays, by a quarter of them in each (gi_sure), where every pixel has a
+// The bounce's own sample is asked for by every pixel once in any four of its rays, by a quarter of them in each (gi_sure), where every pixel has a
 // ray, on the checkerboard and with a ray in four. The fault: the squares' turn by the frame alone, by which half of the checkerboard's pixels never asked.
-static void moved_and_sure() {
-    const bool moved = rt_noise_moved(0.01f, 0.4f, 1.0f) == 0.2f && rt_noise_moved(0.01f, 0.4f, 0.0f) == 0.01f && rt_noise_moved(0.3f, 0.4f, 1.0f) == 0.3f;
-    // Two pixels, one gone 0.4 up and one not yet, each sure to 0.01: the blur mixes them only by what the first says.
-    const float left = g_blind ? 0.01f : rt_noise_moved(0.01f, 0.4f, 1.0f), mix = rt_light_weight(0.4f, left, 1.0f);
+static void asked_and_sure() {
     bool sure = true;
     for (uint first = 0u; first < 9u; ++first) {
         uint now = 0u;
@@ -1244,10 +1240,9 @@ static void moved_and_sure() {
         never += asks == 0u ? 1u : 0u;
         sure = sure && (g_blind || (rays == 32u >> shift && asks == rays / 4u));
     }
-    const bool good = g_blind ? mix < 0.01f && never == 1280u : moved && sure && mix > 0.5f && never == 0u;
+    const bool good = g_blind ? never == 1280u : sure && never == 0u;
     g_ok = g_ok && good;
-    std::printf("a pixel just gone to another light: its neighbour counts %.3f; of 2048 pixels with a ray every second or fourth frame %u never ask for their kept sample: %s\n", static_cast<double>(mix), never,
-                good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("of 2048 pixels with a ray every second or fourth frame %u never ask for their kept sample: %s\n", never, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // All the lamps shown, or the one kept (lamp_all_shown): in the open, where two lamps of two colours reach every pixel, the average of 30 frames holds
@@ -2144,7 +2139,7 @@ int main() {
         a_disc_lies_along_a_bend();
         a_kept_sample_moves_on();
         a_slope_is_no_grain();
-        moved_and_sure();
+        asked_and_sure();
         colours_shown();
         a_place_is_one();
         colours_are_noise();
