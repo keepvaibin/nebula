@@ -553,20 +553,23 @@ constexpr int kWide = 64;
 enum class Fault { None, Box, Long, Own };
 struct Memory {
     std::vector<RtMemory> was = std::vector<RtMemory>(kWide * kWide, RtMemory{{}, {}, 0.0f, 0.0f, 0.0f}), next = was;
-    // What the pixels far about say of the light (rt_denoise_temporal.hlsl wide_tap): sixteen over a disc of 24
-    // for one pixel of each 4 x 4, and the four of a group of 8 x 8 together for each of its pixels.
+    // What the pixels far about say of the light (rt_denoise_temporal.hlsl wide_tap): thirty-two over a disc of 24
+    // at each corner of a group of 8 x 8, and its pixels between the four corners' answers.
     uint turns = 0u;  // 0: they are not asked
     void follow(const std::vector<float3>& now) {
         struct Taps {
             float3 sum, fast, slow, off_now, off_kept;
         };
-        std::vector<Taps> found(kWide * kWide / 64);
-        for (int kin = 0; kin < kWide * kWide / 16; ++kin) {
+        struct Change {
+            float3 lately, kept;
+        };
+        std::vector<Change> found(kWide * kWide / 64);
+        for (int corner = 0; corner < kWide * kWide / 64; ++corner) {
             const float turn = 6.2831853f * rt_random(turns);
-            const int px = kin % (kWide / 4) * 4 + static_cast<int>(rt_random(turns) * 4.0f), py = kin / (kWide / 4) * 4 + static_cast<int>(rt_random(turns) * 4.0f);
-            Taps& all = found[static_cast<size_t>(py / 8 * (kWide / 8) + px / 8)];
-            for (int k = 0; k < 16; ++k) {
-                const float angle = static_cast<float>(k) * 2.39996323f + turn, away = 24.0f * std::sqrt((static_cast<float>(k) + 0.5f) / 16.0f);
+            const int px = corner % (kWide / 8) * 8, py = corner / (kWide / 8) * 8;
+            Taps all;
+            for (int k = 0; k < 32; ++k) {
+                const float angle = static_cast<float>(k) * 2.39996323f + turn, away = 24.0f * std::sqrt((static_cast<float>(k) + 0.5f) / 32.0f);
                 const int x = px + static_cast<int>(std::floor(away * std::cos(angle) + 0.5f)), y = py + static_cast<int>(std::floor(away * std::sin(angle) + 0.5f));
                 const size_t at = static_cast<size_t>((y + kWide) % kWide * kWide + (x + kWide) % kWide);
                 const float3 a = now[at] - was[at].fast, b = was[at].fast - was[at].slow;
@@ -576,18 +579,27 @@ struct Memory {
                 all.off_now = all.off_now + a * a;
                 all.off_kept = all.off_kept + b * b;
             }
+            const RtMemory& own = was[static_cast<size_t>(py * kWide + px)];
+            found[static_cast<size_t>(corner)] = {rt_wide_change(all.sum, all.fast, all.off_now, 32.0f, rt_unperceived(own.spread, rt_ycocg_luma(own.slow)), kRtWideSureNow),
+                                                  rt_wide_change(all.fast, all.slow, all.off_kept, 32.0f, 0.0f, kRtWideSureKept)};
         }
         std::vector<RtMemory> after = was;
         for (int i = 0; i < kWide * kWide; ++i) {
-            const Taps& all = found[static_cast<size_t>(i / kWide / 8 * (kWide / 8) + i % kWide / 8)];
-            float3 about;
+            const int groups = kWide / 8, gx = i % kWide / 8, gy = i / kWide / 8;
+            const float4 near = rt_corner_shares(uint2(static_cast<uint>(i % kWide % 8), static_cast<uint>(i / kWide % 8)));
+            const float shares[4] = {near.x, near.y, near.z, near.w};
+            float3 about, lately, kept;
+            for (int c = 0; c < 4; ++c) {
+                const Change& there = found[static_cast<size_t>((gy + c / 2) % groups * groups + (gx + c % 2) % groups)];
+                lately = lately + there.lately * shares[c];
+                kept = kept + there.kept * shares[c];
+            }
             for (int k = 0; k < 9; ++k) {
                 about = about + now[static_cast<size_t>((i / kWide + k / 3 - 1 + kWide) % kWide * kWide + (i % kWide + k % 3 - 1 + kWide) % kWide)] * (1.0f / 9.0f);
             }
             RtMemory& m = after[static_cast<size_t>(i)];
             if (m.frames >= 0.5f) {
-                m = rt_widely_followed(m, rt_wide_change(all.sum, all.fast, all.off_now, 64.0f, rt_unperceived(m.spread, rt_ycocg_luma(m.slow)), kRtWideSureNow),
-                                       rt_wide_change(all.fast, all.slow, all.off_kept, 64.0f, 0.0f, kRtWideSureKept), about);
+                m = rt_widely_followed(m, lately, kept, about);
             }
         }
         was.swap(after);
@@ -1120,6 +1132,23 @@ static void a_slope_is_no_grain() {
     const bool level = slope < 0.01, good = g_blind ? !level : level && share > 0.97 && share < 1.03;
     g_ok = g_ok && good;
     std::printf("a smooth slope's grain %.4f, pure noise's %.2f of its spread: %s\n", slope, share, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// Groups of 8 x 8 side by side answer alike where they meet (rt_corner_shares): between corners that say all, none, none, all the answer goes from
+// pixel to pixel by an eighth at most. The fault: a group's four corners in equal shares, and its square stands in a moving shadow.
+static void a_group_shows_no_square() {
+    const auto at = [](int x) {
+        const float says[4] = {1.0f, 0.0f, 0.0f, 1.0f};  // the corners along a line, each above another that says the same
+        const float4 near = g_blind ? float4(0.25f, 0.25f, 0.25f, 0.25f) : rt_corner_shares(uint2(static_cast<uint>(x % 8), 3u));
+        return (near.x + near.z) * says[x / 8] + (near.y + near.w) * says[x / 8 + 1];
+    };
+    float step = 0.0f;
+    for (int x = 1; x < 24; ++x) {
+        step = std::max(step, std::abs(at(x) - at(x - 1)));
+    }
+    const bool good = g_blind ? step > 0.3f : step < 0.126f && at(0) == 1.0f;
+    g_ok = g_ok && good;
+    std::printf("the most a group's answer steps from pixel to pixel %.3f: %s\n", static_cast<double>(step), good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A mirror's pixel is filtered by how far its surface turns within it (rt_curved_rough): a bevel three pixels wide as a wide lobe, a flat mirror and
@@ -2110,6 +2139,7 @@ int main() {
         a_hollow_at_its_focus();
         blur_over_space();
         noise_of_held_samples();
+        a_group_shows_no_square();
         a_bevel_is_a_wide_lobe();
         a_disc_lies_along_a_bend();
         a_kept_sample_moves_on();
