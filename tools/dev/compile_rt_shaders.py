@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
-"""The tracer's shaders, compiled at build into one header: compile_rt_shaders.py dxil|dxil69|spirv DXC OUT.h
+"""The tracer's shaders, compiled at build into one header: compile_rt_shaders.py dxil|spirv DXC OUT.h
 
 Each shader is kept by content in OUT's folder (shader_cache.py): a build compiles the ones whose own sources changed.
-compile_rt_shaders.py dev dxil|dxil69|spirv DXC OUT.bin writes the table as dev/rt_shaders.bin instead, which a program started
+compile_rt_shaders.py dev dxil|spirv DXC OUT.bin writes the table as dev/rt_shaders.bin instead, which a program started
 with --diagnostics reads in place of its linked shaders (no link for a shader edit; the `extra` rows stay the linked ones).
-compile_rt_shaders.py includes dxil|dxil69|spirv DXC OUT.h checks that no shader reads a file its key leaves out (dxc -M).
+compile_rt_shaders.py includes dxil|spirv DXC OUT.h checks that no shader reads a file its key leaves out (dxc -M).
 
 runtime/shaders/rt/shaders.tsv lists them (name, file, entry, use). The rows whose use is `table` are the shader table, in
 RtShader's order (galaxy/render/rt/rt_shaders.h): the header's kRtShaders holds exactly those, and rt_shaders.cpp refuses
@@ -15,9 +15,6 @@ renderer draws with (shader model 6.6 pixel shaders), in kRtRasterShaders by nam
 drawn by each draw's own programs in their vis form (program.hlsli NATIVE_VIS). One HLSL source serves every back end: dxc writes DXIL
 (shader model 6.6) for Direct3D 12 and SPIR-V (Vulkan 1.2) for Vulkan; Metal translates the SPIR-V
 (tools/dev/translate_rt_shaders_msl.py). Every shader compiles with warnings as errors.
-
-dxil69 is the table a second time in shader model 6.9 (rt_query.hlsli NEBULA_SM69: ray queries that meet opacity micromaps), as kRtShaders69 and
-nothing else: Direct3D 12 runs it in place of the 6.6 one where the device has both DXR 1.2 and shader model 6.9 (rt_backend_d3d12.cpp micromaps_off).
 
 Vulkan: registers keep their numbers within a kind (rt_bindings.hlsli): t at 0, s at 100, u at 200, b at 300 of the set
 their space names.
@@ -56,7 +53,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCES = os.path.join(ROOT, "runtime", "shaders", "rt")
 HOST_BINDINGS = os.path.join(ROOT, "runtime", "src", "render", "rt", "rt_bindings.hlsli")
 PROFILE = "cs_6_6"
-PROFILE_69 = "cs_6_9"
 RASTER_PROFILE = "ps_6_6"
 # DXC inlines a whole shader before it packs the ids again, and the reference picture's passes the 4,194,303 ids it allows
 # by default ("ID overflow"). This raises that limit for the compile alone; the module written is compact (129,225 ids).
@@ -431,18 +427,16 @@ def units_of(backend, rows, work, nonce):
     units = []
     for name, file, entry, use in rows:
         named = entry + "_cold" + nonce if nonce else entry
-        options = ["-nologo", "-T", RASTER_PROFILE if use == "raster" else PROFILE_69 if backend == "dxil69" else PROFILE, "-E", named, "-O3", "-WX", "-HV", "2021"]
+        options = ["-nologo", "-T", RASTER_PROFILE if use == "raster" else PROFILE, "-E", named, "-O3", "-WX", "-HV", "2021"]
         if nonce:
             options += ["-D", "%s=%s" % (entry, named)]
-        if backend == "dxil69":
-            options += ["-D", "NEBULA_SM69=1"]
         if backend == "spirv":
             # Every module's entry point is `main` in SPIR-V, whatever its HLSL name (rt_vk_backend.cpp makes each pipeline
             # with pName "main"; the SHaRC passes' entries are named sharc_clear, sharc_update, sharc_resolve).
             options += ["-spirv", *SPIRV_ROOM, "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
                         "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
         units.append(("%s %s (%s)" % (file, entry, backend), os.path.join(SOURCES, file), options,
-                      os.path.join(work, name + (".spv" if backend == "spirv" else ".dxil"))))
+                      os.path.join(work, name + (".dxil" if backend == "dxil" else ".spv"))))
     folders = [SOURCES, os.path.join(SOURCES, "..", "water"), os.path.join(SOURCES, "..", "pbr")]
     return units, shader_cache.Sources([SOURCES], folders)
 
@@ -468,21 +462,14 @@ def dev_file(table):
     return b"NBRTSH01" + struct.pack("<I", len(table)) + b"".join(places) + b"".join(parts)
 
 
-def write_header(out, lines, units, sources, backend, said):
-    shader_cache.write_if_changed(out, ("\n".join(lines) + "\n").encode())
-    shader_cache.write_depfile(out + ".d", out, [path for unit in units for path in sources.closure(unit[1])[0]])
-    print("%s: %s" % (backend, said))
-    return 0
-
-
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "query":
         return check_query(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     if len(sys.argv) >= 3 and sys.argv[1] == "gate":
         return check_gate(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     form = sys.argv.pop(1) if len(sys.argv) == 5 and sys.argv[1] in ("dev", "includes") else "header"
-    if len(sys.argv) != 4 or sys.argv[1] not in ("dxil", "dxil69", "spirv"):
-        sys.stderr.write("compile_rt_shaders.py [dev|includes] dxil|dxil69|spirv DXC OUT\n")
+    if len(sys.argv) != 4 or sys.argv[1] not in ("dxil", "spirv"):
+        sys.stderr.write("compile_rt_shaders.py [dev|includes] dxil|spirv DXC OUT\n")
         return 2
     backend, dxc, out = sys.argv[1], sys.argv[2], sys.argv[3]
     problem = same_bindings()
@@ -492,8 +479,6 @@ def main():
     work = os.path.splitext(out)[0] + "_objects"
     os.makedirs(work, exist_ok=True)
     rows = rows_of(os.path.join(SOURCES, "shaders.tsv"))
-    if backend == "dxil69":
-        rows = [row for row in rows if row[3] == "table"]  # (the guide packers cast no ray: the 6.6 ones serve)
     # A cold start's timing (RTQA-051): RT_SHADER_NONCE set (letters and digits) compiles each entry under a name that
     # carries it, so every module's bytes are new and no driver's cache of an earlier build's pipelines can match them;
     # what each shader does is unchanged. Test builds alone: a release build leaves it unset.
@@ -525,20 +510,17 @@ def main():
         print("%s dev: %s" % (backend, said))
         return 0
     lines = ["// Generated by tools/dev/compile_rt_shaders.py (" + backend + "); do not edit.", "#include <cstddef>", ""]
-    held, table_name = ("g_rt69_", "kRtShaders69") if backend == "dxil69" else ("g_rt_", "kRtShaders")
     for (name, _, _, _), (data, _) in zip(rows, made):
-        lines.append("alignas(4) static const unsigned char %s%s[] = {" % (held, name))
+        lines.append("alignas(4) static const unsigned char g_rt_%s[] = {" % name)
         lines.append(byte_lines(data))
         lines.append("};")
     lines.append("")
     lines.append("// The shader table, in RtShader's order.")
-    lines.append("static const struct { const unsigned char* data; std::size_t size; } %s[] = {" % table_name)
+    lines.append("static const struct { const unsigned char* data; std::size_t size; } kRtShaders[] = {")
     for name, _, _, use in rows:
         if use == "table":
-            lines.append("    {%s%s, sizeof(%s%s)}," % (held, name, held, name))
+            lines.append("    {g_rt_%s, sizeof(g_rt_%s)}," % (name, name))
     lines.append("};")
-    if backend == "dxil69":
-        return write_header(out, lines, units, sources, backend, said)
     lines.append("")
     lines.append("// The guide packers a denoiser tier binds on its own, by name.")
     lines.append("[[maybe_unused]] static const struct { const char* name; const unsigned char* data; std::size_t size; } kRtExtraShaders[] = {")
@@ -555,7 +537,10 @@ def main():
     if not raster:
         lines.append("    {nullptr, nullptr, 0u},")
     lines.append("};")
-    return write_header(out, lines, units, sources, backend, said)
+    shader_cache.write_if_changed(out, ("\n".join(lines) + "\n").encode())
+    shader_cache.write_depfile(out + ".d", out, [path for unit in units for path in sources.closure(unit[1])[0]])
+    print("%s: %s" % (backend, said))
+    return 0
 
 
 sys.exit(main())
