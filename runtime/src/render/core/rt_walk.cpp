@@ -2563,8 +2563,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The bounce light's and the reflections' (an outside denoiser of the raw signals takes a reflection ray at every pixel).
-    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect);
-    const bool reflect_halved = !plan.guides && rt_half_rays(in.parts, kPartReflect);
+    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, std::uint64_t{in.width} * in.height, plan.guides);
+    const bool reflect_halved = !plan.guides && rt_half_rays(in.parts, kPartReflect), wide_halved = !plan.guides && rt_half_wide_lobes(in.parts);
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
     // has for it) and recorded (dispatched, and what it wrote noted). A level of the schedule is staged whole, its
@@ -2691,15 +2691,15 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
                 // frame before's.
                 pc.pass[1] = indirect_mode;
-                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u);
+                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u) | (indirect_quartered ? 32u : 0u);
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::Reflect) {
                 // g_pass.y 3 Ultra, 2 High, 1 below it; z bit 0 the walk before's light on the screen (DiffuseOut), 2 the lamps' highlights
-                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 4 another denoiser reads where every hit stood; w
+                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 4 another denoiser reads where every hit stood, 5 half the pixels of the wide lobes; w
                 // the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
-                pc.pass[2] = (denoised_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u);
+                pc.pass[2] = (denoised_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u) | (wide_halved ? 32u : 0u);
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::DenoisePreblur) {
                 // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's specular is its own.
@@ -2745,8 +2745,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(wide, 8u), groups_y = ceil_div(high, 8u);
             if ((checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) ||
-                (indirect_halved && node.shader == RtShader::Indirect) || (reflect_halved && node.shader == RtShader::Reflect)) {
-                groups_x = ceil_div(ceil_div(wide, 2u), 8u);  // half of each row a frame
+                (indirect_halved && node.shader == RtShader::Indirect) || ((reflect_halved || wide_halved) && node.shader == RtShader::Reflect)) {
+                groups_x = ceil_div(ceil_div(wide, indirect_quartered && node.shader == RtShader::Indirect ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
             } else if (node.shader == RtShader::Lights && !node.clear && lights_level(in.parts) == 1u) {
                 // Low's checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
                 groups_x = ceil_div(ceil_div(wide, 2u), 8u);
