@@ -167,6 +167,22 @@ bool metal_reflects_metal() {
     ok &= expect(constant(text, "kDullRough") == 0.65 && constant(text, "kDullLeast") == 0.02 &&
                      holds(main_, "if (mirrors < kDullLeast && made.roughness > kDullRough && !(shares.coat > 0.0f)) {"),
                  "no ray for a dull wide lobe");
+    // Below High a mirror ray's hit sends no ray on and asks no lamp's shadow, and a lobe is traced to 0.45 at Medium and 0.25 at Low, a metal's a tenth further.
+    // Planted: Medium's lamps shadowed as High's; every surface held to the metals' limit.
+    const auto lighter = [](const std::string& text_) {
+        return constant(text_, "kTracedRoughMediumPreset") == 0.45 && constant(text_, "kTracedRoughLow") == 0.25 && constant(text_, "kTracedRoughMetal") == 0.1 &&
+               holds(body(text_, "float traced_rough(float metalness)"), "(metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f);") &&
+               holds(body(text_, "bool reflects(float4 material, uint item)"), "(material.r <= traced_rough(material.g) || mirror_coated(item));") &&
+               holds(text_, "const uint lamp_ray = g_pass.y >= 2u ? kRtShadeLightRay : 0u;");
+    };
+    const auto planted_in = [&](const std::string& what, const char* to) {
+        std::string other = text;
+        const std::size_t at = other.find(what);
+        return at == std::string::npos ? other : other.replace(at, what.size(), to);
+    };
+    ok &= expect(lighter(text) && !lighter(planted_in("lamp_ray = g_pass.y >= 2u ?", "lamp_ray = g_pass.y >= 1u ?")) &&
+                     !lighter(planted_in("(metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f)", "kTracedRoughMetal")),
+                 "rt_reflect.hlsl: what the presets below High spare");
     // A twin: a polished saucer (0.1, metal 1) bounces, brushed steel past the limit and a painted wall do not.
     const auto bounces = [&](double r, double m) { return m >= metal && r < rough; };
     ok &= expect(bounces(0.1, 1.0) && !bounces(0.6, 1.0) && !bounces(0.1, 0.0), "which hits bounce");
@@ -2502,7 +2518,7 @@ bool a_traced_mirror_takes_the_skys_place() {
     // shows, both the sun's ray. Planted: each of the two words left out.
     const auto metals_flags = [](const std::string& text) {
         const std::string call = text.substr(std::min(text.find("rt_hit_radiance_with(bounce,"), text.size()), 400u), ask = call.substr(0u, call.find("metal_hit ? o : bounce_o"));
-        return holds(ask, "metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown");
+        return holds(ask, "metal_hit ? kRtShadeSunRay | lamp_ray | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown");
     };
     const auto without = [](std::string text, const std::string& word) {
         const std::size_t at = text.find(word, text.find("rt_hit_radiance_with(bounce,"));
@@ -2512,7 +2528,7 @@ bool a_traced_mirror_takes_the_skys_place() {
     const std::string bounce = body(mirror, "void reflect_at(uint2 px");
     return expect(holds(lit, "const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(") && holds(lit, "given = (options & kRtShadeMirrorGiven) != 0u;"),
                   "rt_shade.hlsli: the light a mirror's ray brought is what the mirror shows") &
-           expect(holds(mirror, "given = kRtShadeMirrorGiven;") && metals_flags(mirror) && !metals_flags(without(mirror, "kRtShadeLightRay | given")) && !metals_flags(without(mirror, " | kRtShadeLampsShown")),
+           expect(holds(mirror, "given = kRtShadeMirrorGiven;") && metals_flags(mirror) && !metals_flags(without(mirror, "lamp_ray | given")) && !metals_flags(without(mirror, " | kRtShadeLampsShown")),
                   "rt_reflect.hlsl: a metal whose mirror way was traced says so, and the lamps on it are seen") &
            expect(constant(shade, "kRtShadeMirrorGiven") == 64.0 && constant(shade, "kRtShadeLampsShown") == 128.0 && !bounce.empty(), "each option its own bit");
 }
@@ -2692,7 +2708,7 @@ bool the_hot_passes_ask_for_less() {
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
     // a second, paler highlight beside the lamp's own. Both are asked by one test. Planted: one of the two asked whatever the lobe.
     const auto fine_lobes = [](const std::string& text) {
-        return constant(text, "kFineRough") == 0.1 && constant(text, "kBounceRough") == 0.35 && constant(text, "kFineLeast") == 0.04 && holds(text, "const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = roughness <= kBounceRough && mirrors >= kFineLeast;") &&
+        return constant(text, "kFineRough") == 0.1 && constant(text, "kBounceRough") == 0.35 && constant(text, "kFineLeast") == 0.04 && holds(text, "const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = g_pass.y >= 2u && roughness <= kBounceRough && mirrors >= kFineLeast;") &&
                holds(text, "g_look_shells = fine;") && holds(text, "[branch] if (fine) {\n        seen = mirror_sprites(");
     };
     const auto swapped = [](std::string text, const std::string& from, const std::string& to) {

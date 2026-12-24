@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reflections: the specular lobe of every lit surface of the opaque layer, traced up to a roughness (High and
-// Ultra 0.7, Medium 0.55, Low 0.35: past it the lobe is so wide that the sky and bounce light I stands for it; brushed and
+// Ultra 0.7, Medium 0.55 on metal and 0.45 on all else, Low 0.35 and 0.25: past it the lobe is so wide that the sky and bounce light I stands for it; brushed and
 // glossy metal, a saucer at 0.3, is traced; glass and water at any). One ray along the view turned at the smooth normal, a
 // mirror's own under roughness 0.03, else about a normal of the GGX distribution as the view sees it (Heitz 2018), from the
 // frame's blue noise, drawn again where it falls under the smooth or the geometric surface. Every pixel its own at High and
@@ -12,7 +12,8 @@
 // where it meets nothing, the sky's dome along it as the eye sees it (the miss rule). The sun's mirror image is its highlight
 // (rt_reflect_out.hlsl), never a ray's.
 // A surface under a clear coat mirrors twice, its coat's lobe and its own: a ray takes either by the light it carries
-// (rt_mirror.hlsli mirror_choose). A glowing body of the lamps' list shows here by the share its lamp's highlight leaves
+// (rt_mirror.hlsli mirror_choose). Below High a ray's hit takes the lamps' light without a shadow ray of its own, where neither the screen nor the
+// light cache knows it, and a metal it meets sends no further ray. A glowing body of the lamps' list shows here by the share its lamp's highlight leaves
 // (shade_core.hlsli shade_lamp_share).
 // Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_reflect_out.hlsl), a the
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
@@ -45,25 +46,27 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_hit_info : register(u1);
 
 static const float kReflectReach = 4000000.0f;
 static const uint kLobeDraws = 4u;  // draws of the lobe before the mirror's own direction
+static const float kMetalInMetalMetal = 0.5f;  // a metal: a surface this metallic or more
 
-// The roughness up to which the presets below High trace a lobe (the task w7-rt-unified-passes): Medium 0.55, Low 0.35
-// (past it the sky and bounce light I stands for what the lobe mirrors, as past High's kTracedRoughHigh).
-static const float kTracedRoughMediumPreset = 0.55f, kTracedRoughLow = 0.35f;
+// The roughness up to which the presets below High trace a lobe: past it the sky and bounce light I stands for what the lobe mirrors, as past High's
+// kTracedRoughHigh. A metal is seen by its mirror alone and keeps its rays further than paint, stone or wood, whose lobe holds a twentieth of the light.
+static const float kTracedRoughMediumPreset = 0.45f, kTracedRoughLow = 0.25f, kTracedRoughMetal = 0.1f;
 
 // The roughness the reflections trace up to: High's (g_pass.y 2 and 3), else by the reflections' own level (Medium 2,
 // Low 1).
-float traced_rough() {
-    return g_pass.y >= 2u ? kTracedRoughHigh : rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow;
+float traced_rough(float metalness) {
+    return g_pass.y >= 2u ? kTracedRoughHigh
+                          : (rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow) + (metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f);
 }
 
 // Whether the reflections pass writes a surface's reflection under the preset: glass and water always, any lit
 // class up to the preset's roughness (traced_rough) or under a clear coat.
-bool reflects(uint bits, float roughness, uint item) {
-    const uint klass = bits & 15u;
+bool reflects(float4 material, uint item) {
+    const uint bits = uint(material.b * 255.0f + 0.5f), klass = bits & 15u;
     if (klass == kRtGlass || klass == kRtWater) {
         return true;
     }
-    return mirror_lit(bits) && (roughness <= traced_rough() || mirror_coated(item));
+    return mirror_lit(bits) && (material.r <= traced_rough(material.g) || mirror_coated(item));
 }
 
 bool half_enough(float roughness, uint item) {
@@ -91,7 +94,6 @@ static const float kDullRough = 0.65f, kDullLeast = 0.02f;
 // sphere in a chrome floor reflects the world twice, as it does to the eye. Up to the roughness the reflections
 // themselves trace a lobe at for metal (the saucer's 0.3); past it the metal's lobe is wide enough for the cache.
 static const float kMetalInMetalRough = 0.3f;
-static const float kMetalInMetalMetal = 0.5f;  // a hit this metallic or more
 
 bool rt_metal_in_metal(RtHit h) {
     return !(h.glows && !h.glow_body) && h.metal >= kMetalInMetalMetal && h.roughness < kMetalInMetalRough;
@@ -186,7 +188,7 @@ void reflect_at(uint2 px, int2 size) {
     const float4 material = g_material.Load(here);
     const uint item = g_item_map.Load(here).x;
     g_hit_info[px] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    if (guide.a == 0.0f || !reflects(uint(material.b * 255.0f + 0.5f), material.r, item)) {
+    if (guide.a == 0.0f || !reflects(material, item)) {
         g_raw[px] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
@@ -222,7 +224,7 @@ void reflect_at(uint2 px, int2 size) {
     }
     const float3 from = rt_ray_origin(s, dir);
     const float cone = abs(g_ray.x) + 0.5f * roughness;
-    const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = roughness <= kBounceRough && mirrors >= kFineLeast;
+    const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = g_pass.y >= 2u && roughness <= kBounceRough && mirrors >= kFineLeast;
     // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
     // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
     // way to the first thing met (kReflectReach where none).
@@ -282,6 +284,7 @@ void reflect_at(uint2 px, int2 size) {
                 o = sky;
             }
         }
+        const uint lamp_ray = g_pass.y >= 2u ? kRtShadeLightRay : 0u;
         const float4 sun_known = s_rt_sun_seen;  // (the thing met's, not that of what a metal of it mirrors)
         [loop] for (uint shade = first; shade < 2u; ++shade) {
             const bool metal_hit = shade == 1u;
@@ -289,7 +292,7 @@ void reflect_at(uint2 px, int2 size) {
                 bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
             }
             s_rt_sun_seen = metal_hit ? sun_known : float4(0.0f, 0.0f, 0.0f, 0.0f);
-            const float3 sent = rt_hit_radiance_with(bounce, rt_sun_solid() | (metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown),
+            const float3 sent = rt_hit_radiance_with(bounce, rt_sun_solid() | (metal_hit ? kRtShadeSunRay | lamp_ray | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown),
                                                      metal_hit ? o : bounce_o, metal_hit && shown, lamps, seed);
             if (metal_hit) {
                 end = sent;
@@ -330,7 +333,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
             const int3 there = int3(other, 0);
             const float4 material = g_material.Load(there);
             const uint item = g_item_map.Load(there).x;
-            const bool none = g_guide.Load(there).a == 0.0f || !reflects(uint(material.b * 255.0f + 0.5f), material.r, item);
+            const bool none = g_guide.Load(there).a == 0.0f || !reflects(material, item);
             both = !none && !half_enough(material.r, item);
             if (!both) {
                 g_raw[other] = float4(0.0f, 0.0f, 0.0f, none ? 0.0f : -1.0f);

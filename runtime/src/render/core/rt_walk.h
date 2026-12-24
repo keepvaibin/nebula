@@ -162,10 +162,11 @@ inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
 // The cache's update rays a frame: one pixel in a stride by stride block, by the sky and bounce light's level
 // (rt_sharc_stride, after the parts word's helpers): High and Ultra one pixel in 36 (kRtSharcWideStride, the nearest
-// square stride to one in 32), below one in 64 (kRtSharcLowStride). The cache's cells are world-sized (by their distance
+// square stride to one in 32), Medium one in 64, Low one in 144. The cache's cells are world-sized (by their distance
 // from the eye, rt_sharc.hlsli), so the paths a frame set how fast each fills.
 inline constexpr unsigned kRtSharcWideStride = 6u;
-inline constexpr unsigned kRtSharcLowStride = 8u;
+inline constexpr unsigned kRtSharcMediumStride = 8u;
+inline constexpr unsigned kRtSharcLowStride = 12u;
 
 // One pass of the frame graph. `reads` and `writes` are by register: reads[i] is t(9 + i), writes[i] u(i); None leaves
 // the register unbound. The blue noise is bound at t20 for every pass (rt_sample.hlsli), and the renderer's depth and the
@@ -776,9 +777,11 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
-//           bounce (no traced bounce); no volume;
-//   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
-//           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
+//           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
+//           clear layer read, by the fewest paths;
+//   Medium  every part at medium: the same rays as High's from as many pixels, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
+//           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
+//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache;
 //   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
 //           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
@@ -842,10 +845,11 @@ struct RtPartsRequest {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
 }
-// The radiance cache's update stride by the sky and bounce light's level (part 2): High and Ultra 6, below (and off: the
-// cache then serves the reflections and the clear layer alone) 8.
+// The radiance cache's update stride by the sky and bounce light's level (part 2): High and Ultra 6, Medium 8, and 12 where no bounce reads it
+// (Low and off: the cache then serves the reflections and the clear layer alone).
 [[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
-    return rt_part_level(parts, 2u) >= 3u ? kRtSharcWideStride : kRtSharcLowStride;
+    const unsigned level = rt_part_level(parts, 2u);
+    return level >= 3u ? kRtSharcWideStride : level == 2u ? kRtSharcMediumStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
 // level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections below Ultra, the bounce light at every level, where its rays
@@ -854,11 +858,11 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, part);
     return level >= 1u && (part == 2u || level <= 3u);
 }
-// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): at Medium and High, and at Ultra where a
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, and at Ultra where a
 // half is plenty: native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
 [[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
-    return !raw && level >= 2u && (level <= 3u || pixels >= kRtHalfIsPlenty);
+    return !raw && level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
 }
 // Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
 // where a half is plenty, but for the pixels whose highlights are sharp. `raw` as above; Low's own is the pass's at any size.

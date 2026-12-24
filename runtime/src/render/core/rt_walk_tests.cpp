@@ -1878,8 +1878,8 @@ bool the_presets_trace_from_fewer_pixels() {
     bool ok = true;
     constexpr std::uint64_t kQ = 2560u * 1440u, kK = 3840u * 2160u;
     ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 8u &&
-                     rt_sharc_stride(kRtPartsLow) == 8u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 8u,
-                 "the cache: High and Ultra 1 in 36, below and with no traced bounce 1 in 64");
+                     rt_sharc_stride(kRtPartsLow) == 12u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 12u,
+                 "the cache: High and Ultra 1 in 36, Medium 1 in 64, with no traced bounce 1 in 144");
     for (const std::uint32_t parts : {kRtPartsLow, kRtPartsMedium, kRtPartsHigh, kRtPartsUltra}) {
         const bool ultra = parts == kRtPartsUltra;
         ok &= expect(rt_half_rays(parts, 2u) && rt_half_rays(parts, 3u) == !ultra && rt_half_wide_lobes(parts) == ultra &&
@@ -1888,8 +1888,9 @@ bool the_presets_trace_from_fewer_pixels() {
     }
     for (const std::uint64_t pixels : {kQ, kK}) {
         ok &= expect(rt_quarter_bounce(kRtPartsMedium, pixels, false) && rt_quarter_bounce(kRtPartsHigh, pixels, false) &&
-                         rt_quarter_bounce(kRtPartsUltra, pixels, false) == (pixels == kK) && !rt_quarter_bounce(kRtPartsLow, pixels, false),
-                     "the bounce at a pixel in four: Medium, High, and Ultra at native 4K");
+                         rt_quarter_bounce(kRtPartsUltra, pixels, false) == (pixels == kK) && rt_quarter_bounce(kRtPartsLow, pixels, false) &&
+                         !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), pixels, false),
+                     "the bounce, and Low's sky light, at a pixel in four: Low to High, and Ultra at native 4K");
         ok &= expect(rt_half_lamps(kRtPartsLow, pixels, false) && rt_half_lamps(kRtPartsMedium, pixels, false) &&
                          rt_half_lamps(kRtPartsHigh, pixels, false) && rt_half_lamps(kRtPartsUltra, pixels, false) == (pixels == kK),
                      "the lamps at every other pixel: Low to High, and Ultra at native 4K");
