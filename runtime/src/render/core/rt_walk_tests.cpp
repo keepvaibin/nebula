@@ -1948,17 +1948,14 @@ bool the_presets_trace_from_fewer_pixels() {
                          !rt_half_rays(rt_parts_without(parts, 2u), 2u) && !rt_half_wide_lobes(rt_parts_without(parts, 3u)),
                      "half the pixels: the bounce everywhere, the reflections below Ultra, there their wide lobes alone; none of a part that is off");
     }
+    ok &= expect(rt_half_lamps(kRtPartsLow) && rt_half_lamps(kRtPartsMedium) && rt_half_lamps(kRtPartsHigh) && !rt_half_lamps(kRtPartsUltra) &&
+                     !rt_half_lamps(rt_parts_without(kRtPartsHigh, 1u)),
+                 "the lamps and the glowing lines at every other pixel from Low to High, at every one on Ultra");
     for (const std::uint64_t pixels : {kQ, kK}) {
         ok &= expect(rt_quarter_bounce(kRtPartsMedium, pixels, false) && rt_quarter_bounce(kRtPartsHigh, pixels, false) &&
                          rt_quarter_bounce(kRtPartsUltra, pixels, false) == (pixels == kK) && rt_quarter_bounce(kRtPartsLow, pixels, false) &&
                          !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), pixels, false),
                      "the bounce, and Low's sky light, at a pixel in four: Low to High, and Ultra at native 4K");
-        ok &= expect(rt_half_lamps(kRtPartsLow, pixels) && rt_half_lamps(kRtPartsMedium, pixels) &&
-                         rt_half_lamps(kRtPartsHigh, pixels) && rt_half_lamps(kRtPartsUltra, pixels) == (pixels == kK),
-                     "the lamps at every other pixel: Low to High, and Ultra at native 4K");
-        ok &= expect(rt_quarter_lamps(kRtPartsLow, false) && rt_quarter_lamps(kRtPartsMedium, false) && !rt_quarter_lamps(kRtPartsHigh, false) &&
-                         !rt_quarter_lamps(kRtPartsUltra, false) && !rt_quarter_lamps(kRtPartsMedium, true),
-                     "the lamps at a pixel in four: Low and Medium, never for another denoiser");
         ok &= expect(!rt_quarter_bounce(kRtPartsHigh, pixels, true),
                      "another denoiser takes the bounce at half the pixels, never a quarter");
     }

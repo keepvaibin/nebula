@@ -2635,7 +2635,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The bounce light's and the reflections'. Where another denoiser takes them raw the composite fills the rest (rt_denoise_common.hlsli denoise_raw).
     const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, std::uint64_t{in.width} * in.height, plan.guides);
     const bool reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);
-    const bool lamps_halved = rt_half_lamps(in.parts, std::uint64_t{in.width} * in.height), lamps_quartered = lamps_halved && rt_quarter_lamps(in.parts, plan.guides);
+    const bool lamps_halved = rt_half_lamps(in.parts);
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
     // has for it) and recorded (dispatched, and what it wrote noted). A level of the schedule is staged whole, its
@@ -2772,7 +2772,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)
             }
             if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight) {
-                pc.pass[1] = lamps_quartered ? 2u : lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
+                pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
             }
             if (node.shader == RtShader::SharcUpdate) {
                 pc.pass[2] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.z: the sun as traced, the lamps' light are there to read
@@ -2847,9 +2847,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if ((indirect_halved && bounce_rays) || ((reflect_halved || wide_halved) && node.shader == RtShader::ReflectTrace)) {
                 groups_x = ceil_div(ceil_div(wide, indirect_quartered && bounce_rays ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
             } else if (lamps_halved && !node.clear && node.shader == RtShader::Lights) {
-                // The lamps' checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main), or, one in four, a block of 2 x 2.
-                groups_x = ceil_div(ceil_div(wide, 2u), 8u);
-                groups_y = lamps_quartered ? ceil_div(ceil_div(high, 2u), 8u) : groups_y;
+                groups_x = ceil_div(ceil_div(wide, 2u), 8u);  // the lamps' checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main)
             } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(wide, 16u);
                 groups_y = ceil_div(high, 16u);

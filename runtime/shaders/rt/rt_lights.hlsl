@@ -330,7 +330,7 @@ void lights_at(uint3 id, out float4 held) {
     // The checkerboard on the opaque layer, the other half each frame. A pixel left out carries on the reservoir its point had a frame ago, its light
     // renumbered into this frame's list, and marks its share (a -1): the denoiser's first pass takes its neighbours'.
     s_lamps_frame = g_more.y;
-    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), guide, material, here)) {
+    if (!second && lamps_left_out(pixel, g_guide, int2(width, height), guide)) {
         g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         float4 there, theirs;
@@ -501,11 +501,11 @@ void lights_at(uint3 id, out float4 held) {
 // The checkerboard (lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the one lit and then the one
 // that carries its reservoir from the frame before, on a grid half the width (the walk's dispatch), so every wave traces whole;
 // a thread a pixel left half of each wave's lanes waiting on the others' rays. Else, and on the second layer, a thread a pixel.
-// One in four: a thread a block of 2 x 2, on a grid half as wide and half as high. (One call of lights_at in every case: the pass's code once.)
+// (One call of lights_at in every case: the pass's code once.)
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
-    const uint every = rt_second_layer() || g_pass.y == 0u ? 1u : g_pass.y == 2u ? 4u : 2u;
-    const uint2 across = uint2(every > 1u ? 16u : 8u, every == 4u ? 16u : 8u), first = thread.xy / 8u * across, corner = thread.xy * (across >> 3u);
+    const uint every = rt_second_layer() || g_pass.y == 0u ? 1u : 2u;
+    const uint2 across = uint2(8u * every, 8u), first = thread.xy / 8u * across, corner = uint2(thread.x * every, thread.y);
     const uint2 run = lamp_run(first);
     const bool crowded = run.y > kLampsAsked;
     if (flat < 16u) {
@@ -518,7 +518,7 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     if (crowded) {
         [loop] for (uint p = 0u; p < every; ++p) {
-            const float4 shows = g_guide.Load(int3(corner + uint2(p & 1u, p >> 1u), 0));
+            const float4 shows = g_guide.Load(int3(corner + uint2(p, 0u), 0));
             if (shows.a != 0.0f) {
                 InterlockedMin(s_nearest, asuint(max(shows.r, 0.0f)));
                 InterlockedMax(s_farthest, asuint(max(shows.r, 0.0f)));
@@ -533,9 +533,9 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_lights.GetDimensions(width, height);
     // The one lit first.
-    const uint2 lit = every == 4u ? lamps_turn(thread.xy) : uint2(every == 2u ? (thread.y ^ g_more.y) & 1u : 0u, 0u);
+    const uint lit = every == 2u ? (thread.y ^ g_more.y) & 1u : 0u;
     [loop] for (uint k = 0u; k < every; ++k) {
-        const uint2 at = corner + (lit ^ uint2(k & 1u, k >> 1u));
+        const uint2 at = corner + uint2(lit ^ k, 0u);
         float4 held;
         lights_at(uint3(at, thread.z), held);
         if (at.x < width && at.y < height) {

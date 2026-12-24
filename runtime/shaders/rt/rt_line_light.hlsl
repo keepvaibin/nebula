@@ -53,9 +53,10 @@ uint line_asked(int2 pixel, uint head, int2 size) {
         alone &= ~pairs;
     }
     [branch] if (alone != 0u) {
-        const float4 guide = g_guide.Load(int3(pixel, 0)), material = g_material.Load(int3(pixel, 0));
-        const uint item = g_item_map.Load(int3(pixel, 0)).x;
-        [branch] if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide, material, item)) {
+        const float4 guide = g_guide.Load(int3(pixel, 0));
+        [branch] if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide)) {
+            const float4 material = g_material.Load(int3(pixel, 0));
+            const uint item = g_item_map.Load(int3(pixel, 0)).x;
             const LineFour four = line_four(pixel, head, g_line_tiles, g_guide, g_material, size, guide, material);
             int2 from[4];
             float share[4];
