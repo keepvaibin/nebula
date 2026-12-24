@@ -51,6 +51,7 @@ static const float kLineShows = 0.0005f;  // of what the lines show there: a seg
 static const float kLineBends = 0.02f;    // the same, for `bent` (line_whole)
 struct LineShines {
     float most, bent;
+    float over;  // `most` over the square of the lobe's scale there: how fast it turns with the way (line_bends)
 };
 LineShines line_shines(RtSeen seen, float3 mirror, float spread, float sharp, float dull, float room, float r) {
     const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, along = dot(mirror, seen.way), up = dot(mirror, seen.foot), p2 = dot(seen.foot, seen.foot);
@@ -61,6 +62,7 @@ LineShines line_shines(RtSeen seen, float3 mirror, float spread, float sharp, fl
     const float least = max(sqrt(p2 + nearest * nearest) - room - seen.stray, 0.0f);
     LineShines shines;
     shines.most = line_faced(seen, r * r, room) * lobe * lobe;
+    shines.over = shines.most / (off * off + sharp * sharp);
     shines.bent = shines.most * seen.stray / sqrt((least * least + r * r) * (off * off + sharp * sharp));
     return shines;
 }
@@ -80,6 +82,16 @@ bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
 static const float kLineOnes = 0.005f;  // of what the lines show there
 float line_small(LineShines shines, float least) {
     return clamp(sqrt(kLineOnes * least / max(shines.most, 1e-20f)), kStrandOneSmall, 1.0f);
+}
+
+// How far off a segment's highlight is at most where it is taken from four pixels of a patch of 8 x 8 (rt_lines.hlsli line_own), over what the surface mirrors:
+// the half vector turns by no more than this over the patch (`turn` its normals', `room` its places' `eye` from the eye), and the lobe bends with the square of it.
+static const float kLineSmooth = 0.02f;  // of what the lines show there, all segments together: under it four pixels stand for the patch
+static const float kLinePairs = 0.16f;    // one pixel of each 2 x 2: as far off, by the square of how far apart they lie
+float line_bends(RtSeen seen, LineShines shines, float turn, float room, float eye) {
+    const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), way = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - seen.stray - room, room);
+    const float turns = turn + 0.5f * room * (1.0f / way + 1.0f / eye);
+    return min(2.0f * shines.over * turns * turns, shines.most);
 }
 
 #endif

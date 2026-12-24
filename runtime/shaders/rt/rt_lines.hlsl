@@ -28,6 +28,8 @@ groupshared float s_chance[kLineMost];
 groupshared uint s_lays[4], s_close[4u * kLineWords], s_show[8u * kLineWords];  // what they lay on each quarter, in 65536ths; which are near, which show (as s_sharp has them)
 groupshared uint s_rows[kLineMost];  // the rows of the tree their highlights are summed from: 3 bits a quarter, wide lobes then sharp ones
 groupshared float4 s_sum[48];
+groupshared uint s_item_low[4], s_item_high[4];  // the items in each quarter (0: the sky, or past the picture)
+groupshared uint s_bends[8];  // how far off four pixels would be for each quarter, in 65536ths of what the lines show: its light and its wide lobes, then its sharp ones
 groupshared uint s_near;  // whether a line reaches the tile at all: where none does nothing but its places is looked at
 
 // A float as a number that sorts as it does, and back.
@@ -69,10 +71,13 @@ void place_look(uint2 pixel, uint q) {
 void line_look(uint2 pixel, uint q) {
     const float4 guide = g_guide.Load(int3(pixel, 0));
     if (guide.a == 0.0f) {
+        InterlockedMin(s_item_low[q], 0u);
         return;
     }
     const RtSurface s = rt_surface(int2(pixel), guide, g_normals.Load(int3(pixel, 0)), 0.0f);
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
+    InterlockedMin(s_item_low[q], item);
+    InterlockedMax(s_item_high[q], item);
     const float4 material = g_material.Load(int3(pixel, 0));
     const bool shines = line_mirrors(material);
     const float3 look = normalize(s.at), way = look - s.smooth_ * (2.0f * dot(s.smooth_, look));
@@ -167,8 +172,8 @@ void line_find(uint thread, float4 ball, uint cut) {
 }
 // The row of the tree a quarter takes segment `at` from in a highlight (`lobe` 0 its wide lobes', 4 its sharp ones'): the highest joint over it that stands for
 // its pieces wherever in the quarter, or shows nowhere in it; else a row under it, as fine as the lobe asks. x the row; y whether it is to be summed, by this
-// segment (a joint's first: the same joint is found from all under it).
-uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, float least) {
+// segment (a joint's first: the same joint is found from all under it). `bends`: line_bends of that joint.
+uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, float least, out float bends) {
     const float3 low = float3(s_low[q * 3u], s_low[q * 3u + 1u], s_low[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float3 high = float3(s_high[q * 3u], s_high[q * 3u + 1u], s_high[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float sharp = asfloat(s_sharp[q + lobe]), dull = max(asfloat(s_dull[q + lobe]), sharp);
@@ -181,6 +186,7 @@ uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, flo
         const bool shows = shines.most > kLineShows * least;
         if (!shows || walk.level == own || line_whole(seen, shines, least, line_.reach2)) {
             uint row = walk.level;
+            bends = shows ? line_bends(seen, shines, patch_.turn, patch_.room, length(patch_.at)) : 0.0f;
             [loop] while (shows && row != 0u && !line_whole(seen, shines, least, line_.reach2)) {
                 shines.bent *= 0.25f;  // (half as long, a bend strays a quarter as far)
                 seen.half_ *= 0.5f;
@@ -189,6 +195,16 @@ uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, flo
             return uint2(row, shows && walk.piece == piece ? 1u : 0u);
         }
     }
+}
+
+// How densely a quarter's pixels are worked out (rt_lines.hlsli line_own): bits 0-1 for its light and its wide lobes, 2-3 for its sharp ones. Four pixels stand for
+// it where it is one item's, as rough all over, and what the lines show bends little over it.
+uint line_rates(uint q) {
+    const uint2 wide = uint2(s_sharp[q], s_dull[q]), sharp = uint2(s_sharp[q + 4u], s_dull[q + 4u]);
+    const bool one = s_item_low[q] == s_item_high[q] && s_item_low[q] != 0u && (wide.y == 0u || sharp.y == 0u || mirror_coated(s_item_low[q]));
+    const bool even = one && (wide.y == 0u || asfloat(wide.x) >= 0.96f * asfloat(wide.y)), fine = one && (sharp.y == 0u || asfloat(sharp.x) >= 0.96f * asfloat(sharp.y));
+    const float limit = kLineSmooth * 65536.0f;
+    return (even && float(s_bends[q]) <= limit ? 2u : 1u) | (fine && float(s_bends[q + 4u]) <= limit ? 2u : fine && kLinePairs * float(s_bends[q + 4u]) <= limit ? 1u : 0u) << 2u;
 }
 
 [numthreads(8, 8, 1)]
@@ -210,6 +226,8 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     }
     if (flat < 4u) {
         s_self_low[flat] = 0xFFFFFFFFu;
+        s_item_low[flat] = 0xFFFFFFFFu;
+        s_item_high[flat] = s_bends[flat] = s_bends[flat + 4u] = 0u;
         s_self_high[flat] = s_gloss[flat] = s_lays[flat] = s_all[flat] = s_room[flat] = s_turn[flat] = s_rise[flat] = 0u;
     }
     if (flat == 0u) {
@@ -233,6 +251,8 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                     } else {
                         patch_look(pixel, quarter);
                     }
+                } else if (look == 1u) {
+                    InterlockedMin(s_item_low[quarter], 0u);
                 }
             }
         }
@@ -303,16 +323,21 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 const RtSeen seen = rt_segment_seen(s_word[k] & 0xFFFFu, patches[q].at);
                 const float faced = power * line_faced(seen, line_.r2, patches[q].room), laid = max(float(s_lays[q]) / 65536.0f, kLineFaint);
                 const bool own = line_.slot >= s_self_low[q] && line_.slot <= s_self_high[q];
-                if (own || faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) > kLineShows * laid) {
+                const float off = faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) / laid;
+                if (own || off > kLineShows) {
+                    InterlockedAdd(s_bends[q], uint(min(off, 1.0f) * 65536.0f));
                     InterlockedOr(s_close[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
                 }
                 [unroll] for (uint lobe = 0u; lobe < 8u; lobe += 4u) {
                     // (What the mirrors' rays show of the line's body its highlight does not: all of it in a polished face.)
                     const float share = s_dull[q + lobe] != 0u ? shade_lamp_share(line_.met, sqrt(asfloat(s_dull[q + lobe]))) : 0.0f;
                     if (share > 0.0f) {
-                        const uint2 start = line_row(q, lobe, line_, s_word[k] & 0xFFFFu, patches[q], laid / max(power * asfloat(s_gloss[q]) * share, 1e-20f));
+                        const float least = laid / max(power * asfloat(s_gloss[q]) * share, 1e-20f);
+                        float bends;
+                        const uint2 start = line_row(q, lobe, line_, s_word[k] & 0xFFFFu, patches[q], least, bends);
                         rows |= start.x << (q * 3u + lobe * 3u);
                         if (start.y != 0u) {
+                            InterlockedAdd(s_bends[q + lobe], uint(min(bends / least, 1.0f) * 65536.0f));
                             InterlockedOr(s_show[(q + lobe) * kLineWords + (k >> 5u)], 1u << (k & 31u));
                         }
                     }
@@ -339,7 +364,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     }
     GroupMemoryBarrierWithGroupSync();
     if (flat == 63u) {
-        g_tiles_out[line_texel(group.xy, kLineHead)] = uint2(many, 0u);
+        g_tiles_out[line_texel(group.xy, kLineHead)] = uint2(many, line_rates(0u) | line_rates(1u) << 4u | line_rates(2u) << 8u | line_rates(3u) << 12u);
     }
     if (many == 0u) {
         return;
