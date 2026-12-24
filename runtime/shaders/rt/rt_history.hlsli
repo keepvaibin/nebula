@@ -143,7 +143,7 @@ float3 rt_wide_change(float3 now, float3 before, float3 square, float n, float o
     return float3(lerp(1.0f, clamp((now.x + dark) / (before.x + dark), 0.1f, 10.0f), is), lerp(1.0f, clamp((now.y + dark) / (before.y + dark), 0.1f, 10.0f), is),
                   lerp(1.0f, clamp((now.z + dark) / (before.z + dark), 0.1f, 10.0f), is));
 }
-// The shares of the four corners of a group of 8 x 8 in its pixel `local`: a corner's is the same in all the groups that meet at it.
+// The shares of the four corners of a square of 8 x 8 in its pixel `local`: a corner's is the same in all the squares that meet at it.
 float4 rt_corner_shares(uint2 local) {
     const float x = float(local.x) / 8.0f, y = float(local.y) / 8.0f;
     return float4((1.0f - x) * (1.0f - y), x * (1.0f - y), (1.0f - x) * y, x * y);

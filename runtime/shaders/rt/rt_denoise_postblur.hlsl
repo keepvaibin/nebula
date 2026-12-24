@@ -8,6 +8,7 @@
 // composite takes (rt_apply.hlsl, rt_reflect_out.hlsl); the next frame's rays read DiffuseOut where they meet what the screen showed.
 // Pass constants: g_pass.w bit 0 the frame before's two are there.
 #include "rt_denoise_common.hlsli"
+#define RT_TILE_GROUP 8
 #include "rt_denoise_tile.hlsli"
 
 Texture2D<float4> g_diffuse : register(t9);    // rgb, a the frames
