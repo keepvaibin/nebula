@@ -1541,8 +1541,16 @@ bool the_lines_ratios_fit() {
 // The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
 // that are worked out and those that take from them ask the one function, and the checkerboard keeps no pixel for them but the ones it says.
 bool the_lines_pixels_take_turns() {
-    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl");
-    return expect(holds(list, "return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);") && holds(list, "const LineGrid grid = line_grid_now(pixel);") &&
+    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl");
+    // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
+    const auto low_is_plain = [&](const std::string& text) {
+        return holds(text, "return rt_part(kPartLights) >= 2u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
+               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "(line_mirrors(material) ? kLineIsShiny << 8u : 0u)");
+    };
+    std::string planted = list;
+    const std::size_t at = planted.find("rt_part(kPartLights) >= 2u && ");
+    return expect(low_is_plain(list) && !low_is_plain(planted.erase(std::min(at, planted.size()), 30u)), "rt_lines.hlsli: Low's lines light bodies alone") &
+           expect(holds(list, "return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);") && holds(list, "const LineGrid grid = line_grid_now(pixel);") &&
                       holds(list, "if (every || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
                       holds(light, "const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
                   "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");

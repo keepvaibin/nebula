@@ -431,8 +431,8 @@ void lights_at(uint3 id, out float4 held) {
             others[o].at = others[o].n = others[o].from = float3(0.0f, 0.0f, 0.0f);
             others[o].own = false;
         }
-        // The frame before's own reservoir and one beside it. Low too: with its own alone its few
-        // candidates (four a frame, half the pixels) reached a street of lamps one by one, and every stone flickered.
+        // The frame before's own reservoir and one beside it. Low too: by its own alone, asked at half the pixels, every stone of a street of lamps
+        // flickered.
         [loop] for (uint j = 0u; j < kLampOthers; ++j) {
             // Its own memory is enough once it is long; the one beside it is for what has just come into sight.
             if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {
