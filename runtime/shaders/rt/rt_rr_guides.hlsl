@@ -56,6 +56,7 @@
 #endif
 #include "rt_shade.hlsli"  // the item table, the triangle a pixel names (rt_corners)
 #include "rt_rr_motion.hlsli"
+#include "rt_denoise_common.hlsli"  // denoise_raw
 #include "../pbr/display_transform.hlsli"
 
 Texture2D<float4> g_material : register(t9);   // S.material: r roughness, b the class and its flags (bytes)
@@ -302,7 +303,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         guide_normal = normalize(float3(dot(g_pass_value[0].xyz, eye_normal), dot(g_pass_value[1].xyz, eye_normal),
                                         dot(g_pass_value[2].xyz, eye_normal)));
         guide_roughness = pbr_mirrors_rough(made, shares);
-#if !RT_GUIDES_METALFX
+#if RT_GUIDES_METALFX
+        // A pixel the checkerboard left out: the length of the ray the composite takes for it.
+        float4 taken;
+        if ((g_pass.w & 1u) != 0u && denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)) {
+            hit = taken.a;
+        }
+#else
         RrLobe lobe;
         lobe.way = hit;
         lobe.moves = 0.0f;

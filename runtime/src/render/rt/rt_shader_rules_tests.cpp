@@ -2802,6 +2802,10 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(holds(common, "[branch] if (!found) {\n        const uint first = uint(4.0f * frac(0.61803399f * float(g_more.y >> 1u & 1023u)));") &&
                      holds(common, "light = there;\n                from = at;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
                  "a pixel without a ray takes one beside it whole");
+    ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);") &&
+                     holds(shader("rt_rr_guides.hlsl"), "denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)") &&
+                     holds(shader("rt_rr_guides.hlsl"), "held = own < 0.0f ? 1.0f : held;"),
+                 "the reflections are halved for another denoiser too, and its guides fill what is left out");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
     ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "if (!open_sheet && !sheet) {\n                    own_met = own_face(") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
