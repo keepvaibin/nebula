@@ -603,6 +603,38 @@ inline constexpr std::uint32_t kRtItemClassGlass = 3u, kRtItemClassWater = 9u, k
     }
     return false;
 }
+// Whether an item of the table may be a shell of a mirror's look by its class (rt_shade.hlsli rt_look_shells_met: what adds light, glass,
+// a translucent thing; paint is told by rt_items_hold_paint): a look walks the blended things only where there is some (kRtHasShells).
+[[nodiscard]] inline bool rt_items_hold_shells(std::span<const std::uint32_t> items) noexcept {
+    constexpr std::uint32_t adds = 1u << 27u, translucent = 8u;  // rt_glue.cpp kRtItemAdds; rt_frame.hlsli kClassTranslucent
+    for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
+        const std::uint32_t klass = items[at + kRtItemClassWord] & 255u;
+        if (klass == kRtItemClassGlass || klass == translucent || (items[at + 1u] & adds) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+// Item word 14 bit 25 (rt_glue.cpp rt_keep_glow_lamps): the item is the body of a lamp of this frame's list, whose own shadow rays pass it.
+inline constexpr std::size_t kRtItemGlowWord = 14u;
+inline constexpr std::uint32_t kRtItemGlowBody = 1u << 25u;
+// How an instance of item `id` stands in the scene, by the frame's finished table: its mask, and whether the hits on it are candidates the
+// ray's shader decides (rt::kInstanceNotOpaque). Water is met by the rays that look for water alone too (rt::kMaskWater). Blended draws are
+// candidates, but those the eye's ray is to find (kRtItemRinged: rt_water_vis.hlsli culls the others); of the solid ones only a lamp's own body
+// is, so every other lets the hardware end a shadow ray by itself (rt_common.hlsli shadow_walk).
+struct RtPlacedAs {
+    std::uint32_t mask = 0u;
+    bool candidate = false;
+};
+[[nodiscard]] inline RtPlacedAs rt_placed_as(std::span<const std::uint32_t> items, std::uint32_t id, std::uint32_t mask) noexcept {
+    const std::size_t at = std::size_t{id} * kRtItemWords;
+    const bool known = at + kRtItemWords <= items.size();
+    if ((mask & rt::kMaskBlended) != 0u) {
+        const bool water = known && (items[at + kRtItemClassWord] & 255u) == kRtItemClassWater;
+        return {mask | (water ? rt::kMaskWater : 0u), !known || (items[at + 1u] & kRtItemRinged) == 0u};
+    }
+    return {mask, known && (items[at + kRtItemGlowWord] & kRtItemGlowBody) != 0u};
+}
 // Whether an item of the table is a bubble (class glass): one no raster word names (kRtItemRinged: an effect's sphere, a cut bubble), or
 // a body of air in water (item word 15 bits 12-19, the index's hundredths over 1: up to kRtAirMost, rt_common.hlsli).
 [[nodiscard]] inline bool rt_items_hold_bubbles(std::span<const std::uint32_t> items) noexcept {
@@ -734,6 +766,8 @@ inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
 inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
 // RtFrameInput::pass_counts (rt_common.hlsli kRtPassCounts).
 inline constexpr std::uint32_t kRtPassCounts = 1u << 29u;
+// The frame's items hold a shell of a mirror's look (rt_items_hold_shells, or paint).
+inline constexpr std::uint32_t kRtHasShells = 1u << 30u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.

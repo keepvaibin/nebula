@@ -1778,7 +1778,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
             continue;
         }
         const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
-        scene_.place_in_view_at(place, items.id[ring.owner], rt::kMaskBlended, name, rt::Faces::Both);
+        scene_.place_in_view_at(place, items.id[ring.owner], rt_placed_as(in.items, items.id[ring.owner], rt::kMaskBlended).mask, name, rt::Faces::Both);
         bodies.push_back(ring.body);
         if (item_rings_[ring.owner] == 0u) {
             item_rings_[ring.owner] = static_cast<std::uint32_t>(bodies.size());
@@ -2134,11 +2134,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
-    // What blends and is not for the eye's ray to find (kRtItemRinged).
-    const auto passed = [&in](std::uint32_t id, std::uint32_t mask) {
-        const std::size_t flags = std::size_t{id} * kRtItemWords + 1u;
-        return (mask & rt::kMaskBlended) != 0u && (flags >= in.items.size() || (in.items[flags] & kRtItemRinged) == 0u);
-    };
     for (std::size_t n = 0; n < in.instances.size(); ++n) {
         const RtInstanceIn& instance = in.instances[n];
         const std::uint8_t owner = water_items.instances[n];
@@ -2152,9 +2147,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             continue;
         }
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
-        scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : instance.mask, name, instance.faces,
-                     instance.kind);
-        if (passed(instance.id, instance.mask)) {
+        const RtPlacedAs as = rt_placed_as(in.items, instance.id, instance.mask);
+        scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : as.mask, name, instance.faces, instance.kind);
+        if (as.candidate) {
             scene_.mark_not_opaque();
         }
         if (instance.mirror_view) {
@@ -2172,9 +2167,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             continue;
         }
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
-        scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
-                             in.skins[i].kind);
-        if (passed(in.skins[i].id, in.skins[i].mask)) {
+        const RtPlacedAs as = rt_placed_as(in.items, in.skins[i].id, in.skins[i].mask);
+        scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : as.mask, name, in.skins[i].faces, in.skins[i].kind);
+        if (as.candidate) {
             scene_.mark_not_opaque();
         }
         if (in.skins[i].mirror_view) {
@@ -2516,6 +2511,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
                   (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold(in.items, kRtItemClassWater) ? kRtHasWater : 0u) |
                   (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u) | (rt_items_hold_bubbles(in.items) ? kRtHasBubbles : 0u) |
+                  (rt_items_hold_shells(in.items) || rt_items_hold_paint(in.items) ? kRtHasShells : 0u) |
                   (in.pass_counts ? kRtPassCounts : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];

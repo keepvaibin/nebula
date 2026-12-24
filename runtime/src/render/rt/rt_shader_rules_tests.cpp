@@ -433,6 +433,35 @@ bool no_ray_looks_for_water_that_is_not_there() {
     return ok;
 }
 
+// A shadow ray is ended by the hardware at the first solid it meets: no ray of a lamp forces every triangle on its way through the shader, and
+// what must be asked (a cutout, a lamp's own body) is a candidate by the scene's own marks (rt_walk.h rt_placed_as). The rays that look for
+// water alone meet nothing else. Planted: the walk as it was, every hit asked; a lamp's body no longer passed over; water looked for in all
+// that blends.
+bool a_shadow_ray_ends_by_itself() {
+    const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli");
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? std::string() : text.replace(at, what.size(), to);
+    };
+    const auto ends = [](const std::string& text) {
+        const std::string walk = body(text, "bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body)");
+        return holds(walk, "any_own && !body ? RAY_FLAG_FORCE_NON_OPAQUE : any_own || (mask & kMaskCutout) != 0u ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE;") &&
+               holds(walk, "RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;") &&
+               holds(walk, "g_items.Load(at) == own && (!body || (g_items.Load(at + 56u) >> 25u & 1u) != 0u);");
+    };
+    bool ok = expect(ends(common) && !ends(changed(common, "any_own && !body ? RAY_FLAG_FORCE_NON_OPAQUE", "any_own ? RAY_FLAG_FORCE_NON_OPAQUE")) &&
+                         !ends(changed(common, "(!body || (g_items.Load(at + 56u) >> 25u & 1u) != 0u);", "!body;")),
+                     "the hardware ends a lamp's shadow ray, which passes the lamp's own body");
+    const auto alone = [](const std::string& text) {
+        return holds(body(text, "float3 rt_water_way("), "RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);") &&
+               holds(body(text, "bool rt_water_nearest("), "RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);") &&
+               holds(body(text, "RtShellsMet rt_look_shells_met("), "RAY_FLAG_FORCE_NON_OPAQUE, shells ? kMaskBlended : kMaskWater, ray);");
+    };
+    ok &= expect(alone(shade) && !alone(changed(shade, "RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);", "RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);")),
+                 "a ray that looks for water alone meets water alone");
+    return ok;
+}
+
 // A hit off the screen that only lights something takes the sun's and the lamps' light from its cell of the light cache, and casts no ray for either:
 // the cell's second half is added to, held down and let go with the first, the sun is never laid on twice, and no thing that moves, glows or lets light
 // through takes it. A mirror takes it only where its lobe is wider there than the cell.
@@ -844,6 +873,7 @@ bool a_look_walks_the_blended_once() {
     const std::string text = shader("rt_shade.hlsli");
     bool ok = expect(!text.empty(), "rt_shade.hlsli is read");
     const std::string met = body(text, "RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from)");
+    ok &= expect(holds(met, "if (!(to_t > 0.0f) || !(shells || (water_wanted && (g_more.z & kRtHasWater) != 0u))) {"), "no ray in a scene with neither");
     ok &= expect(holds(met, "if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {"),
                  "the nearest water face by rt_water_nearest's test, from its start");
     ok &= expect(holds(met, "if (!(at_t < s.t[slot])) {") && !holds(met, "query.Abort();"),
@@ -2942,6 +2972,7 @@ int main(int argc, char** argv) {
     ok &= a_gathered_ray_reads_the_skys_picture();
     ok &= a_bounce_reads_the_sun_the_screen_shows();
     ok &= no_ray_looks_for_water_that_is_not_there();
+    ok &= a_shadow_ray_ends_by_itself();
     ok &= a_cell_holds_the_direct_light();
     ok &= a_sea_of_lava_gives_bounded_light();
     ok &= no_pass_veils_lava();

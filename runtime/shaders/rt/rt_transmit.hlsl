@@ -1966,10 +1966,8 @@ void transmit_pixel(uint3 id, bool lone) {
                         ray = ray_reach > 1.0f;  // rt_grid_light_whole's: a reach of 1 or less lets the light through
                     }
                     float3 through = float3(1.0f, 1.0f, 1.0f);
-                    // rt_through's walk for a light (its own body passed over, its model beyond its sphere shadowing it),
-                    // rt_through_of's for the sun.
-                    if (ray && shadow_walk(ray_from, ray_dir, ray_reach, ray_mask, ray_self, !sun_turn,
-                                           place, ray_self == 0xFFFFFFFFu)) {
+                    // rt_through's walk for a light (its own body passed over, its model's other parts shadowing it), rt_through_of's for the sun.
+                    if (ray && shadow_walk(ray_from, ray_dir, ray_reach, ray_mask, ray_self, !sun_turn)) {
                         through = float3(0.0f, 0.0f, 0.0f);
                     }
                     if (!sun_turn) {

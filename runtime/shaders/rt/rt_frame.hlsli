@@ -251,21 +251,6 @@ static const uint kPartSun = 0u, kPartLights = 1u, kPartIndirect = 2u, kPartRefl
 uint rt_part(uint part) {
     return g_more.w >> (part * 2u) & 3u;
 }
-// How far a lamp's shadow ray from `from` along `dir` (toward a point `far_` off, within the lamp's sphere `place`: xyz
-// its centre, w its radius) goes before that sphere begins: what lies inside a lamp's bound is the source itself (its
-// casing, its bulb's cage), never its shadow. At least 10 units short of the point; 0 from inside the sphere (unshadowed).
-// A fixed 60 units short let a lamp wider than that (a beacon, a large glowing part) shadow itself by its own casing.
-float rt_short_of_light(float3 from, float3 dir, float far_, float4 place) {
-    const float3 oc = from - place.xyz;
-    const float b = dot(oc, dir);
-    const float c = dot(oc, oc) - place.w * place.w;
-    if (c <= 0.0f) {
-        return 0.0f;
-    }
-    const float h = b * b - c;
-    const float enter = h > 0.0f ? -b - sqrt(h) : far_ - max(place.w, 10.0f);
-    return min(enter, far_ - 10.0f);
-}
 // The part at Ultra (high with its Ultra bit, core::kRtPartUltraShift): the sun two rays to its disc (rt_sun.hlsl), the
 // air two rays to the sun (rt_volume.hlsl). How many pixels a part's rays start from is the walk's (core::rt_half_rays).
 bool rt_part_ultra(uint part) {

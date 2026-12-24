@@ -70,7 +70,7 @@ RefLit ref_line(PbrSurface s, PbrLook o, uint index, float3 at, float3 from, flo
     const float4 body = float4(middle.x, middle.y, middle.z, max(thick * shown, 1.0f));
     const float3 toward = rt_toward_light(body, start, u, open_);
     const float3 light = colour * (thick * thick / (far2 + thick * thick) * ends * ends * abs(facing) * float(count)) *
-                         (open_ > 1.0f ? rt_through(start, toward, open_, slot, body) : float3(1.0f, 1.0f, 1.0f));
+                         (open_ > 1.0f ? rt_through(start, toward, open_, slot) : float3(1.0f, 1.0f, 1.0f));
     if (far_side) {
         r.body = o.behind * light;
         return r;
@@ -113,7 +113,7 @@ RefLit ref_lamp(PbrSurface s, PbrLook o, float3 at, float3 from, float3 n, float
     const float3 start = far_side ? at - (from - at) : from;
     float reach;
     const float3 toward = rt_toward_light(place, start, u, reach);
-    light *= (reach > 1.0f ? rt_through(start, toward, reach, slot, place) : float3(1.0f, 1.0f, 1.0f)) * float(count);
+    light *= (reach > 1.0f ? rt_through(start, toward, reach, slot) : float3(1.0f, 1.0f, 1.0f)) * float(count);
     if (far_side) {
         r.body = o.behind * light;
         return r;

@@ -25,7 +25,7 @@ float through_sheets(float3 from, float3 toward, float first, uint met, uint own
     for (uint layer = 1u; layer < kSheetLayers && share > 0.0f; ++layer) {
         past += kCardClear;
         uint next;
-        const float more = occluder_at_but(from + toward * past, toward, 200000.0f, kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false, own, next);
+        const float more = occluder_at_but(from + toward * past, toward, 200000.0f, kMaskSolid | kMaskCutout | kMaskGlow, false, own, next);
         if (more < 0.0f) {
             break;
         }

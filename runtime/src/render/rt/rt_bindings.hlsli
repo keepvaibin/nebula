@@ -49,7 +49,7 @@ static const uint kMaskSolid = 8u;
 static const uint kMaskGlow = 16u;  // a glowing body: the rays that see and the sun's shadow rays meet it, the lamps' pass it
 static const uint kMaskCutout = 32u;
 static const uint kMaskSky = 64u;
-static const uint kMaskShadowOnly = 128u;  // a draw only the tracer sees: the sun's and the lamps' shadow rays alone
+static const uint kMaskWater = 128u;  // water, beside kMaskBlended: a ray that looks for water alone asks this and meets no glass, shell or decal
 // What a ray that sees meets of the opaque draws.
 static const uint kMaskSeen = kMaskOpaque | kMaskSolid | kMaskCutout | kMaskGlow;
 // Every draw's bit, the particles' not: a ray that meets whatever a draw left asks this, never 0xFF (rt_scene.h kMaskDraws).

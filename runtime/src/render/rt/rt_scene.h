@@ -35,9 +35,9 @@ inline constexpr std::uint32_t kMaskSolid = 8u;    // opaque and no cutout: ever
 inline constexpr std::uint32_t kMaskGlow = 16u;    // opaque, a glowing body (a Luma, a Li'l Cinder, a star): seen, the sun's shadow, no lamp's
 inline constexpr std::uint32_t kMaskSky = 64u;     // the sky's dome: stops no light, is what a mirror shows where nothing else stands
 inline constexpr std::uint32_t kMaskCutout = 32u;  // opaque where its texture's alpha says so (an alpha test): a ray asks at each hit
-inline constexpr std::uint32_t kMaskShadowOnly = 128u;  // drawn for the tracer alone (a traced draw): only shadow rays meet it
+inline constexpr std::uint32_t kMaskWater = 128u;  // water, beside kMaskBlended (core::rt_placed_as): a ray that looks for water alone asks this
 // Every bit a draw's instance may take (all but the particles'), and what an instance mask is made of: one bit each.
-inline constexpr std::uint32_t kMaskDraws = kMaskOpaque | kMaskBlended | kMaskSolid | kMaskGlow | kMaskCutout | kMaskSky | kMaskShadowOnly;
+inline constexpr std::uint32_t kMaskDraws = kMaskOpaque | kMaskBlended | kMaskSolid | kMaskGlow | kMaskCutout | kMaskSky | kMaskWater;
 inline constexpr std::uint32_t kMaskAll = kMaskDraws | kMaskParticles;
 static_assert((kMaskDraws & kMaskParticles) == 0u && kMaskAll == 0xFFu, "the particles' bit is their own; eight bits in all");
 // What an instance is, read back at a hit: bits kItemBits-23 of its id, the one field of an instance a ray query reads
@@ -161,7 +161,7 @@ public:
             placed_.back().marks |= kPlacedMirrorView;
         }
     }
-    // The instance placed last is a candidate to every ray: the eye's ray for the water's rings culls it (rt_water_vis.hlsli).
+    // The instance placed last is a candidate to every ray that does not force it opaque (core::rt_placed_as says which are).
     void mark_not_opaque() noexcept {
         if (!placed_.empty()) {
             placed_.back().flags |= kInstanceNotOpaque << 24u;

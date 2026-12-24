@@ -222,6 +222,8 @@ static const uint kRtHasPaint = 1u << 27u;
 static const uint kRtHasBubbles = 1u << 28u;
 // The log-only counters are read this frame (rt_walk.h kRtPassCounts; --diagnostics rt-frame-counts, rt-items).
 static const uint kRtPassCounts = 1u << 29u;
+// The frame's items hold a shell of a mirror's look (rt_walk.h kRtHasShells): a look walks the blended things for one (rt_shade.hlsli).
+static const uint kRtHasShells = 1u << 30u;
 static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 
@@ -1275,43 +1277,32 @@ bool blocked(float3 origin, float3 direction, float reach, uint mask, bool any, 
     return occluder_at(origin, direction, reach, mask, any, met) >= 0.0f;
 }
 
-// Whether anything of `mask` but the items of slot `own` stands on the ray before `reach`. With `body` (a light's
-// shadow), of that slot the items that glow this frame (item word 14 bit 25) are passed over, and its other items only
-// inside the light's own sphere (`sphere`: its centre and radius, the emitter's place): a light is one a model, made of
-// its glowing parts (rt_walk.cpp rt_emitter), whose sphere is the source itself (a skinned glowing body's light at the
-// middle of its joints, a glowing shell about a plain core); beyond it the model's other parts (the rock about a lava
-// sea) shadow it. Without `body`, every item of the slot (a clump's sun ray). The walk ends at the first such hit:
-// every candidate is offered (forced non-opaque); a cutout's only where its texture is there (a
-// railing's holes let the lamp through).
-// `plain`: blocked's walk instead, the same answer as blocked(origin, direction, reach, mask, true, met) (`own`, `body`
-// and `sphere` unread): forced opaque unless the mask holds cutouts, the first hit ends it, a cutout's only where its
-// texture is there. One walk for both, so a caller that picks between them by its `own` traces one ray query, not two.
+// Whether anything of `mask` but the items of slot `own` (0xFFFFFFFF: none passed over) stands on the ray before `reach`. With `body` (a
+// light's shadow), of that slot the items that glow this frame (item word 14 bit 25) are passed over: a light is one a model, made of its
+// glowing parts (rt_walk.cpp rt_emitter), and the model's other parts (the rock about a lava sea) shadow it. Inside the light's own sphere
+// they are the source itself, and there no such ray goes: it ends where it enters the sphere (rt_body_light.hlsli rt_short_of_light). Without
+// `body`, every item of the slot (a clump's sun ray).
+// The first hit ends it, found by the hardware alone: the ray's shader is asked at what may let it through and nowhere else. That is a
+// cutout (there only where its texture is: a railing's holes let the lamp through) and a lamp's own body, which the scene marks so
+// (rt_walk.h rt_placed_as). Of a clump's sun ray every hit is asked, which needs no mark.
 static float s_shadow_at = -1.0f;  // how far the last walk went to what stopped it; under 0: nothing did
-bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere, bool plain) {
+bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
     ray.TMin = 0.0f;
     ray.TMax = reach;
-    const uint flags = plain ? ((mask & kMaskCutout) != 0u ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE) |
-                                   RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH
-                             : RAY_FLAG_FORCE_NON_OPAQUE;
-    RayQuery<RAY_FLAG_NONE> query;
+    const bool any_own = own != 0xFFFFFFFFu;
+    const uint flags = any_own && !body ? RAY_FLAG_FORCE_NON_OPAQUE : any_own || (mask & kMaskCutout) != 0u ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE;
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
     query.TraceRayInline(g_scene, flags, mask, ray);
     while (query.Proceed()) {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) {
             continue;
         }
         const uint id = query.CandidateInstanceID();
-        bool passed = false;
         const uint at = g_at.x + rt_hit_item(id) * kItemBytes;
-        if (!plain && g_items.Load(at) == own) {
-            passed = !body || (g_items.Load(at + 56u) >> 25u & 1u) != 0u;
-            if (!passed) {  // a plain part of the light's model: inside the light's sphere it is the source
-                const float3 from_light = ray.Origin + ray.Direction * query.CandidateTriangleRayT() - sphere.xyz;
-                passed = dot(from_light, from_light) < sphere.w * sphere.w;
-            }
-        }
+        const bool passed = any_own && g_items.Load(at) == own && (!body || (g_items.Load(at + 56u) >> 25u & 1u) != 0u);
         if (!passed && ((rt_hit_kind(id) & kKindCutout) == 0u ||
                         cutout_there(rt_hit_item(id), query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(),
                                      ray.Origin + ray.Direction * query.CandidateTriangleRayT()))) {
@@ -1323,15 +1314,17 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
     s_shadow_at = stopped ? query.CommittedRayT() : -1.0f;
     return stopped;
 }
-bool blocked_but(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere) {
-    return shadow_walk(origin, direction, reach, mask, own, body, sphere, false);
+// The same as rt_lights.hlsl's one call has it, whose sphere and choice of walk are no longer read; it goes with that call.
+static const uint kMaskShadowOnly = 0u;
+bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere, bool plain) {
+    return shadow_walk(origin, direction, reach, mask, own, body);
 }
 
 // What an emitter adds at a surface unshadowed, as a share of the surface's own colour: its intensity over the
 // distance squared and its own size squared, by the surface's facing max(n.l, 0) (no wrap),
 // ending at its reach without a step. Nothing on the thing it belongs to (`self`: the receiver's slot where it
 // is a light's body, 0xFFFFFFFF none: a light of no body, slot NEBULA_NONE32, is no receiver's own) nor past its reach.
-// `place`: the light's centre and radius, for its own-body sphere (shadow_walk), its shadow ray's spread
+// `place`: the light's centre and radius, for where its shadow ray ends (rt_short_of_light), that ray's spread
 // (rt_toward_light) and a highlight's widening, a disc's too.
 // A lamp's beam (rt_emitters.h kRtEmitterBeam): lit from the disc's point over the surface, along its way only, as
 // wide as the disc and the spread (its kind word's bits 16-31, 1/4096 each) a unit along it, with an edge that softens

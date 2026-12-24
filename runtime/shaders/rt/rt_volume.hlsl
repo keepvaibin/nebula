@@ -133,7 +133,7 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
         float reach;
         const float3 toward = rt_toward_light(kept_place, at, rt_random2(seed), reach);
         if (reach > 1.0f) {
-            estimate *= rt_through(at, toward, reach, kept_slot, kept_place);
+            estimate *= rt_through(at, toward, reach, kept_slot);
         }
     }
     return estimate;

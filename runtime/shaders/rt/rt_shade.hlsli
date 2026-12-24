@@ -91,25 +91,23 @@ bool rt_closest(float3 origin, float3 direction, float reach, uint mask, out uin
 // Whether the ray reaches `reach` with nothing solid (or a cutout where it is there) on it, the thing of slot `self`
 // aside (a clump's own triangles). 0 or 1 today; translucent tints make it rgb.
 // The first hit ends it (a shadow ray wants no nearest); with a `self`, that thing's triangles are passed over and the
-// walk goes on past them (blocked_but), so what stands behind it still shadows. Both by one walk (shadow_walk's
-// `plain` without a `self`).
+// walk goes on past them, so what stands behind it still shadows (shadow_walk).
 float3 rt_through_of(float3 origin, float3 direction, float reach, uint self, uint mask) {
-    const bool shut = shadow_walk(origin, direction, reach, mask, self, false, float4(0.0f, 0.0f, 0.0f, 0.0f), self == 0xFFFFFFFFu);
+    const bool shut = shadow_walk(origin, direction, reach, mask, self, false);
     return shut ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);
 }
 
-// A light's shadow ray (`self`: the light's slot, rt_emitter_light's; `place`: its place, centre and radius): its own
-// body (the glowing parts of its model) passed over, the model's other parts shadow it beyond the light's radius
-// (blocked_but's `body` and `sphere`); without a `self`, blocked's walk.
-float3 rt_through(float3 origin, float3 direction, float reach, uint self, float4 place) {
-    const bool shut = shadow_walk(origin, direction, reach, kMaskSolid | kMaskCutout, self, true, place, self == 0xFFFFFFFFu);
+// A light's shadow ray, to where it enters the light's sphere (`reach`: rt_short_of_light's; `self`: the light's slot, rt_emitter_light's):
+// its own body (the glowing parts of its model) passed over, the model's other parts shadow it (shadow_walk's `body`).
+float3 rt_through(float3 origin, float3 direction, float reach, uint self) {
+    const bool shut = shadow_walk(origin, direction, reach, kMaskSolid | kMaskCutout, self, true);
     return shut ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);
 }
 
 // What stands in the sun's way of a surface met by a ray: everything solid, a painted surface's as a lit one's (its
 // paint's shadows are lifted by the cook's partial debake; every rock, bridge and tree casts the traced sun's shadow).
 uint rt_sun_mask(bool lit) {
-    return kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow;  // a glowing body stands in the sun's way (rt_sun.hlsl)
+    return kMaskSolid | kMaskCutout | kMaskGlow;  // a glowing body stands in the sun's way (rt_sun.hlsl)
 }
 
 // Where a ray that leaves a surface starts (rt_offset.hlsli offset_ray_toward): off it along the geometric normal, on the
@@ -180,13 +178,13 @@ bool rt_room_point(RtSurface s, float3 n) {
     }
     return true;
 }
-// The water a gathered ray crosses within `reach`: sheets within kWaterLayer are one layer, the
+// The water a gathered ray crosses within `reach` (kMaskWater: it meets nothing else): sheets within kWaterLayer are one layer, the
 // medium's extinction over the way under water (shade_core.hlsli shade_water), 1 - F head on once. Two layers or more:
 // the ray crosses a body, the way between the outer two; one: it starts under it going up (the player's up: out, the
 // way to it) or ends under it going down (from the bank to the bed, the way past it). 1 where it meets no water.
 float3 rt_water_way(float3 origin, float3 dir, float reach) {
     if ((g_more.z & kRtHasWater) == 0u) {
-        return float3(1.0f, 1.0f, 1.0f);  // no water in the scene: its glass and shells are not walked for it
+        return float3(1.0f, 1.0f, 1.0f);  // no water in the scene
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -194,13 +192,10 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
     ray.TMin = 0.0f;
     ray.TMax = reach;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);
     uint waters = 0u;
     float nearest = 3.0e38f, farthest = 0.0f;
     while (query.Proceed()) {
-        if ((g_items.Load(g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes + 44u) & 255u) != kClassWater) {
-            continue;
-        }
         const float t = query.CandidateTriangleRayT();
         if (waters == 0u || (abs(t - nearest) > kWaterLayer && abs(t - farthest) > kWaterLayer)) {
             ++waters;
@@ -217,8 +212,7 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
 
 // The nearest water face on a ray within [from_t, reach] (a body drawn as several sheets: its nearest is its surface):
 // its item, triangle (rt_hit_triangle: a traced ring's number for a hit on one), the weights of its second and third
-// corners and its distance. Water is blended (kMaskBlended, the
-// geometry built opaque: every candidate offered), its class item word 11's.
+// corners and its distance. Water's instances alone are asked (kMaskWater; the geometry is built opaque: every candidate offered).
 // A body of water a look has just left through its own surface (the eye under it, looking out through Snell's window):
 // its faces are not met again. The traced sheet and the surface the screen shows stand apart by its waves and its
 // facets, so the look out could start under its own sheet: it met it as water entered from the air, and the deep
@@ -245,7 +239,7 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     where_ = float2(0.0f, 0.0f);
     t = reach;
     if ((g_more.z & kRtHasWater) == 0u) {
-        return false;  // no water in the scene: its glass and shells are not walked for it, as rt_water_way
+        return false;  // no water in the scene, as rt_water_way
     }
     if (!(reach > from_t)) {
         return false;  // what stands nearer than the search's start ends it: a ray past its own end is undefined
@@ -256,7 +250,7 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     ray.TMin = from_t;
     ray.TMax = reach;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);
     uint instance = 0u;
     bool found = false;
     while (query.Proceed()) {
@@ -1505,7 +1499,7 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
         float reach;
         const float3 toward = rt_toward_light(kept_place, from, rt_random2(seed), reach);
         if (reach > 1.0f) {
-            estimate *= rt_through(from, toward, reach, kept_slot, kept_place);
+            estimate *= rt_through(from, toward, reach, kept_slot);
         }
     }
     return estimate;
@@ -1658,7 +1652,7 @@ float3 rt_grid_light_one(float3 at, float3 n, uint self, inout uint seed) {
     if (!rt_grid_one(at, n, self, seed, light, from, dir, reach, slot, place)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    return reach > 1.0f ? light * rt_through(from, dir, reach, slot, place) : light;
+    return reach > 1.0f ? light * rt_through(from, dir, reach, slot) : light;
 }
 float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     RtGridWhole g = rt_grid_whole_begin(at, n, shadowed);
@@ -1668,7 +1662,7 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
         uint slot;
         float4 place;
         if (rt_grid_whole_light(g, k, self, light, dir, reach, slot, place)) {
-            rt_grid_whole_took(g, light, reach > 1.0f ? rt_through(g.from, dir, reach, slot, place) : float3(1.0f, 1.0f, 1.0f));
+            rt_grid_whole_took(g, light, reach > 1.0f ? rt_through(g.from, dir, reach, slot) : float3(1.0f, 1.0f, 1.0f));
         }
     }
     return rt_grid_whole_end(g);
@@ -1769,7 +1763,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         const float reach = rt_short_of_light(from, l, far_, place);
         float3 seen = open_glint;
         if (reach > 1.0f) {
-            seen *= rt_through(from, l, reach, slot, place);
+            seen *= rt_through(from, l, reach, slot);
         }
         lit += rt_lum(seen);
         sum += seen;
@@ -2114,7 +2108,8 @@ static const uint kLookShellsMost = 4u;
 // cache, 4.6 s and 6.2 s without it (RTQA-051).
 // The same walk of the blended instances finds the leg's nearest water face where `water_wanted` (rt_water_nearest's,
 // from `water_from`: the leg's water, read once its shells are), so a leg walks them once: walked once for the shells
-// and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's M6 at 2560x1440, 42 in one walk.
+// and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's M6 at 2560x1440, 42 in one walk. Where the scene holds
+// no shell at all (kRtHasShells) the walk is of its water alone, and none is made where no water is wanted either.
 // The nearest bubble along a ray that only looks (a ray bent into water, or out of a glass), between `from_t` and `to_t`: a sphere drawn
 // anew from an effect's particle, or a body of air's mesh, blended, which the solid walk never meets. A bubble is glass no raster word
 // names, or glass of air's index (rt_walk.h rt_items_hold_bubbles); a frame with none (kRtHasBubbles) sends no ray.
@@ -2182,7 +2177,8 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
     s.w_triangle = 0u;
     s.w_where = float2(0.0f, 0.0f);
     s.w_t = to_t;
-    if (!(to_t > 0.0f)) {
+    const bool shells = (g_more.z & kRtHasShells) != 0u;
+    if (!(to_t > 0.0f) || !(shells || (water_wanted && (g_more.z & kRtHasWater) != 0u))) {
         return s;
     }
     uint w_instance = 0u;
@@ -2192,7 +2188,7 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
     ray.TMin = 0.0f;
     ray.TMax = to_t;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, shells ? kMaskBlended : kMaskWater, ray);
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
         const float at_t = query.CandidateTriangleRayT();

@@ -1166,6 +1166,36 @@ bool water_is_told_by_the_items() {
     return ok;
 }
 
+// How an instance stands in the scene (rt_placed_as): water is asked for by its own bit beside the blended one, a blended draw is a candidate
+// to the rays that ask unless the eye's ray is to find it, and of the solid ones a lamp's own body alone is, so any other ends a shadow ray
+// without a word of shader. Planted: a table in which every solid glows for the lamp, and one short of the item.
+bool an_instance_is_asked_only_where_it_must_be() {
+    std::vector<std::uint32_t> items(5u * kRtItemWords, 0u);
+    items[1u * kRtItemWords + kRtItemClassWord] = kRtItemClassWater | 0x00560000u;
+    items[2u * kRtItemWords + kRtItemClassWord] = kRtItemClassGlass;
+    items[3u * kRtItemWords + kRtItemGlowWord] = kRtItemGlowBody | 7u;
+    items[4u * kRtItemWords + kRtItemGlowWord] = ~kRtItemGlowBody;
+    constexpr std::uint32_t wall = rt::kMaskOpaque | rt::kMaskSolid, leaves = wall | rt::kMaskCutout;
+    const auto as = [&items](std::uint32_t id, std::uint32_t mask) { return rt_placed_as(items, id, mask); };
+    bool ok = expect(as(1u, rt::kMaskBlended).mask == (rt::kMaskBlended | rt::kMaskWater) && as(1u, rt::kMaskBlended).candidate, "water is met as water and as blended");
+    ok &= expect(as(2u, rt::kMaskBlended).mask == rt::kMaskBlended && as(2u, rt::kMaskBlended).candidate, "glass is no water, and lets through what the ray's shader says");
+    items[1u * kRtItemWords + 1u] = kRtItemRinged;
+    ok &= expect(as(1u, rt::kMaskBlended).mask == (rt::kMaskBlended | rt::kMaskWater) && !as(1u, rt::kMaskBlended).candidate, "water the eye's ray finds is met by it");
+    for (const std::uint32_t mask : {wall, leaves}) {
+        ok &= expect(as(0u, mask).mask == mask && !as(0u, mask).candidate && !as(4u, mask).candidate && !as(1u, mask).candidate, "a solid ends a shadow ray by itself");
+        ok &= expect(as(3u, mask).mask == mask && as(3u, mask).candidate, "a lamp's own body is asked for by the lamp's own ray");
+    }
+    ok &= expect(as(9u, wall).mask == wall && !as(9u, wall).candidate && as(9u, rt::kMaskBlended).candidate, "an item past the table is as drawn");
+    ok &= expect(!rt_items_hold_shells({}) && rt_items_hold_shells(items), "glass is a shell of a mirror's look");
+    items[2u * kRtItemWords + kRtItemClassWord] = 1u;
+    ok &= expect(!rt_items_hold_shells(items), "water and solids are none");
+    items[4u * kRtItemWords + 1u] = 1u << 27u;
+    ok &= expect(rt_items_hold_shells(items), "a cone of light is");
+    items[4u * kRtItemWords + 1u] = 0u;
+    items[4u * kRtItemWords + kRtItemClassWord] = 8u;
+    return ok & expect(rt_items_hold_shells(items), "a ghost is");
+}
+
 // Water has no holes: a water draw whose program leaves pixels out by their alpha is found by the eye's ray, whole, and no ray asks that test;
 // a fall's torn edge, a froth's and a grating keep theirs. The Star Festival's moat keeps the game's test, 'at most 160 or else at least 40'.
 bool water_has_no_holes() {
@@ -3471,7 +3501,7 @@ bool the_particles_box_holds_every_square() {
 bool the_particles_are_placed_under_their_own_bit() {
     bool ok = true;
     const std::uint32_t bits[] = {rt::kMaskOpaque, rt::kMaskBlended, rt::kMaskParticles, rt::kMaskSolid,
-                                  rt::kMaskGlow,   rt::kMaskCutout,  rt::kMaskSky,       rt::kMaskShadowOnly};
+                                  rt::kMaskGlow,   rt::kMaskCutout,  rt::kMaskSky,       rt::kMaskWater};
     std::uint32_t seen = 0u;
     bool single = true;
     for (const std::uint32_t bit : bits) {
@@ -3480,9 +3510,9 @@ bool the_particles_are_placed_under_their_own_bit() {
     }
     ok &= expect(single && seen == 0xFFu, "eight mask bits, one each, none shared");
     ok &= expect((rt::kMaskParticles & (rt::kMaskOpaque | rt::kMaskBlended | rt::kMaskSolid | rt::kMaskCutout | rt::kMaskGlow |
-                                         rt::kMaskSky | rt::kMaskShadowOnly)) == 0u &&
+                                         rt::kMaskSky | rt::kMaskWater)) == 0u &&
                      (rt::kMaskDraws & rt::kMaskParticles) == 0u,
-                 "the particles' bit is none of the opaque, clear, shadow or sky bits");
+                 "the particles' bit is none of the opaque, clear, water or sky bits");
     rt::fake::ScopedRtOn on;
     rt::fake::reset_log();
     World world;
@@ -5120,6 +5150,7 @@ int main(int argc, char** argv) {
     ok &= the_timed_passes_tile_the_walk();
     ok &= the_first_traced_frame_finds_its_things_made();
     ok &= water_is_told_by_the_items();
+    ok &= an_instance_is_asked_only_where_it_must_be();
     ok &= water_has_no_holes();
     ok &= each_layer_takes_its_own_build();
     ok &= the_water_rings_are_traced_under_their_draw();
