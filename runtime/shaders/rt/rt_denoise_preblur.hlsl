@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The unified denoiser's first pass: this frame's rays made two clean signals before any history sees them.
-//   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its roughness
-//   allows, none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
+//   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its lobe
+//   covers (rt_first_reach), none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
 //   whole here. Every ray counts whole: a lone one far over the others is held once, by what the history knows (rt_followed).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
@@ -34,7 +34,6 @@ RT_FORMAT(rg16f) RWTexture2D<float2> g_hits : register(u1);        // how far of
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
 
 static const uint kTaps = 7u;  // the pixel and six about it
-static const float kReach = 3.5f;  // pixels
 static const float kStandIn = 1e-4f;  // the weight of a tap that faces another way: next to nothing beside one that does not
 
 // A pixel of a surface: its two signals made.
@@ -56,7 +55,7 @@ void gather_pixel(uint2 id, int2 size) {
     const bool fill_diffuse = own_d.a < 0.0f || own_i.a < 0.0f;
     const bool traced = own_r.a != 0.0f;  // its lobe is a traced one
     const bool fill_specular = own_r.a < 0.0f || (!traced && own_i.a < 0.0f);
-    const float reach = kReach * smoothstep(0.03f, 0.3f, rough);
+    const float reach = rt_first_reach(rough, guide.r, max(own_r.a, 0.0f), abs(g_ray.x));
     Sum d = (Sum)0, i = (Sum)0, r = (Sum)0, s = (Sum)0;
     float2 bodies = float2(0.0f, 0.0f);
     float met = 0.0f, asked = 0.0f;
@@ -64,7 +63,7 @@ void gather_pixel(uint2 id, int2 size) {
     // One disc for both signals: the specular takes the taps its lobe reaches. (k 0: the pixel's own, the diffuse's taken below.)
     const bool fill = fill_diffuse || fill_specular;
     [loop] for (uint k = 0u; k < kTaps; ++k) {
-        const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kReach;
+        const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kRtFirstReach;
         const int2 beside = k == 1u ? int2(-1, 0) : k == 2u ? int2(1, 0) : k == 3u ? int2(0, -1) : int2(0, 1);
         const bool direct = fill && k >= 1u && k <= 4u;
         const int2 at = direct ? pixel + beside : pixel + int2(floor(disc + 0.5f));

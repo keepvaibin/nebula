@@ -253,6 +253,13 @@ float rt_specular_radius(float rough, float away, float hit, float pixel, float 
     const float most = lerp(1.5f, kRtSpecularMost, smoothstep(0.03f, 0.2f, rough));
     return min(0.5f * lobe, most) * lerp(0.35f, 1.0f, saturate(noise));
 }
+// The first pass's disc over the raw rays (rt_denoise_preblur.hlsl), pixels: whole from a roughness of 0.3 on, and as far as the lobe's own footprint
+// where a ray went `hit`. By the roughness alone no pixel beside its own counted under 0.12, though the lobe of a polished dark metal is many
+// pixels wide where it meets the room: one ray's grain went into the memory as it was. A mirror's is under a pixel, and it keeps its own.
+static const float kRtFirstReach = 3.5f;
+float rt_first_reach(float rough, float away, float hit, float pixel) {
+    return max(kRtFirstReach * smoothstep(0.03f, 0.3f, rough), min(rt_specular_radius(rough, away, hit, pixel, 1.0f), kRtFirstReach));
+}
 // The roughness a mirror's pixel is filtered by where its surface turns by `turn` (radians) within it: a bevel three pixels wide shows a
 // whole room in each of them, a wide lobe for all the smoothness of its metal. None of that on a face that is flat or gently round.
 static const float kRtCurvedLeast = 0.03f, kRtCurvedMost = 0.35f;

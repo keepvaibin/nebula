@@ -1200,6 +1200,25 @@ static void blur_over_space() {
                 static_cast<double>(wide(0.3f, 1000.0f, 1.0f)), static_cast<double>(wide(0.3f, 2.0f, 1.0f)), good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// The first pass over the raw rays (rt_first_reach): polished metal, a roughness of 0.05 to 0.12, takes the pixels beside its own where its ray went into
+// the room, at every size of the picture; a mirror and a contact do not. The fault: the reach by the roughness alone, none under 0.12.
+static void polished_metal_has_neighbours() {
+    const float nearest = kRtFirstReach * std::sqrt(0.5f / 6.0f) - 0.25f;  // the disc's innermost tap, and the room the pass gives it
+    bool metal = true, others = true;
+    for (const float lines : {1080.0f, 1440.0f, 2160.0f}) {
+        const float pixel = 2.0f * 0.41421356f / lines;
+        const auto reach = [&](float rough, float hit) { return g_blind ? kRtFirstReach * smoothstep(0.03f, 0.3f, rough) : rt_first_reach(rough, 600.0f, hit, pixel); };
+        for (int k = 0; k <= 7; ++k) {
+            metal = metal && reach(0.05f + 0.01f * static_cast<float>(k), 2000.0f) >= nearest;
+        }
+        others = others && reach(0.02f, 1e5f) < nearest && reach(0.0f, 1e5f) == 0.0f && reach(0.08f, 5.0f) < nearest && reach(0.08f, 0.0f) < nearest &&
+                 reach(0.3f, 0.0f) == kRtFirstReach && reach(1.0f, 1e5f) == kRtFirstReach;
+    }
+    const bool good = g_blind ? !metal : metal && others;
+    g_ok = g_ok && good;
+    std::printf("the first pass on polished metal: %s\n", good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // The noise an average is thought to hold (rt_noise_left) against what it holds, where a reservoir shows one sample for several frames: the
 // slow average of 30 frames, 4000 pixels each a row of lights drawn at random and kept for 8 frames. And two ages in one half float, all of
 // them. The fault: every frame taken for a light of its own, and the specks a still view keeps are called the picture.
@@ -2255,6 +2274,7 @@ int main() {
         bent_mirrors();
         a_hollow_at_its_focus();
         blur_over_space();
+    polished_metal_has_neighbours();
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();
         a_disc_lies_along_a_bend();
