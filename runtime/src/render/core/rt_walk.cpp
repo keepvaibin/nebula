@@ -57,6 +57,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Full, true},
     {"gi-weights-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Indirect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Light Seen", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"light-seen-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Hit Info", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Diffuse Pre", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -221,15 +223,15 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
             node.shader == RtShader::SunBlur);
 }
 // A node a plan with raw signals leaves out (RtPlan::raw) besides the denoiser's own and what reads its pictures
-// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce that
-// reads that filter's first image (indirect-raw reads the last), and the clear layer's where the outside denoiser takes that layer too.
+// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce and the
+// reflections, whose hits take the light the screen showed from the built-in one's pictures (indirect-raw and reflect-raw from LightSeen), and the clear layer's where the outside denoiser takes that layer too.
 constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     if (node.guides) {
         return false;
     }
     switch (node.shader) {
     case RtShader::Sun: return !node.clear;
-    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: return true;
+    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: case RtShader::Reflect: return true;
     case RtShader::ClearTime: return !clear_apart;
     default: return false;
     }
@@ -552,6 +554,9 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         }
         if (rt_denoises(kRtNodes[i]) && !(plan.lamps || plan.indirect || plan.reflect)) {
             continue;  // no signal of its was traced
+        }
+        if (kRtNodes[i].shader == RtShader::LightSeen && (!plan.cache || !(plan.lamps || plan.indirect))) {
+            continue;  // no light to keep, or no ray that would ask for it
         }
         if (plan.guides && rt_takes_denoised(kRtNodes[i])) {
             continue;  // the signals go out raw: the composite's raw nodes run
@@ -2597,6 +2602,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::array<std::uint8_t, kRtResCount> written{};
     const bool indirect_history = history && indirect_before_;
     const bool denoised_history = history && denoised_before_;  // the denoiser's histories, and the light its picture had
+    const bool lit_history = plan.guides ? history && seen_before_ : denoised_history;  // the light on what the frame before showed
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
@@ -2743,20 +2749,21 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
             }
             if (node.shader == RtShader::Indirect) {
-                // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 its light on the screen (DiffuseOut), 2 the dome's counts,
+                // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 the light on what it showed, 2 the dome's counts,
                 // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
                 // frame before's.
                 pc.pass[1] = indirect_mode;
-                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u) | (indirect_quartered ? 32u : 0u);
+                pc.pass[2] = (indirect_history ? 1u : 0u) | (lit_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u) | (indirect_quartered ? 32u : 0u);
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::Reflect) {
-                // g_pass.y 3 Ultra, 2 High, 1 below it; z bit 0 the walk before's light on the screen (DiffuseOut), 2 the lamps' highlights
-                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 4 another denoiser reads where every hit stood, 5 half the pixels of the wide lobes; w
-                // the shading frame.
+                // g_pass.y 3 Ultra, 2 High, 1 below it; z bit 0 the light on what the walk before showed, 2 the lamps' highlights
+                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 5 half the pixels of the wide lobes; w the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
-                pc.pass[2] = (denoised_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u) | (wide_halved ? 32u : 0u);
+                pc.pass[2] = (lit_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (wide_halved ? 32u : 0u);
                 pc.pass[3] = shade_at;
+            } else if (node.shader == RtShader::LightSeen) {
+                pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.w bit 0 the lamps' rays ran, 1 the bounce's
             } else if (node.shader == RtShader::DenoisePreblur) {
                 // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's specular is its own.
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);
@@ -3084,6 +3091,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     lamps_before_ = written[static_cast<std::size_t>(RtRes::Reservoirs)] != 0u;
     // Its last pass writes both pictures or none; the path tracer's stand in their images too, but are no history of it.
     denoised_before_ = !plan.paths && written[static_cast<std::size_t>(RtRes::DiffuseOut)] != 0u;
+    seen_before_ = written[static_cast<std::size_t>(RtRes::LightSeen)] != 0u;
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;

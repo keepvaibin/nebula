@@ -332,7 +332,7 @@ bool the_indirect_light_plans_its_passes() {
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
-                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (signal || picture)) ||
+                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (picture || res == RtRes::LightSeen)) || (node.shader == RtShader::LightSeen && signal) ||
                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
@@ -1911,38 +1911,41 @@ bool the_presets_trace_from_fewer_pixels() {
     return ok;
 }
 
-// A pixel the bounce light's checkerboard leaves out holds no light (IndirectRaw, a under 0). What stands behind glass takes the
-// screen's light (rt_transmit.hlsl), in DLSS Ray Reconstruction's plan straight from that picture: rt_screen_cache gives a neighbour's
-// on the same thing or says no, never the zeros. Good Egg's capsule was 21 levels too dark, in dots, with them.
+// A pixel the checkerboards leave out holds no light (LightsRaw, IndirectRaw, a under 0). No ray that meets a thing the screen shows reads those
+// pictures: it takes the light from one where such a pixel has its neighbours' on its own surface, or says it has none (LightSeen; the built-in
+// denoiser's own). Good Egg's capsule was 21 levels too dark, in dots, with the zeros. Planted: the marks not asked.
 bool a_left_out_pixel_is_no_light() {
-    bool reads = false;
+    bool ok = expect(rt_res_info(RtRes::LightSeen).history, "the light on what the screen shows is kept for the next frame's rays");
     for (const RtNode& node : kRtNodes) {
-        reads = reads || (node.shader == RtShader::Transmit && std::ranges::find(node.reads, RtRes::IndirectRaw) != std::ranges::end(node.reads));
+        const auto reads = [&node](RtRes res) { return std::ranges::find(node.reads, res) != std::ranges::end(node.reads); };
+        const bool meets = node.shader == RtShader::Indirect || node.shader == RtShader::Reflect || node.shader == RtShader::Transmit;
+        ok &= expect(!meets || !(reads(RtRes::LightsRaw) || reads(RtRes::IndirectRaw)), "no ray's hit takes its light from a picture with holes in it");
+        ok &= expect(!meets || !node.guides || reads(node.shader == RtShader::Transmit ? RtRes::LightSeen : RtRes::LightSeenBefore),
+                     "with the signals raw each of them reads the light the screen shows");
     }
-    bool ok = expect(reads, "the glass reads the bounce light as traced in one plan, so its left-out pixels come before rt_screen_cache");
-    const std::filesystem::path hlsli =
-        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders" / "rt" / "rt_shade.hlsli";
-    std::ifstream file(hlsli, std::ios::binary);
-    std::stringstream text;
-    text << file.rdbuf();
-    const std::string source = text.str();
-    const std::size_t light = source.find("bool rt_screen_light("), cache = source.find("bool rt_screen_cache(");
-    const std::size_t before = source.find("bool rt_screen_cache_before(");
-    ok &= expect(light != std::string::npos && cache != std::string::npos && before != std::string::npos && light < cache && cache < before,
-                 "rt_shade.hlsli has rt_screen_light, then rt_screen_cache in its two forms");
-    if (!ok) {
-        return false;
-    }
-    const std::string one = source.substr(light, cache - light), both = source.substr(cache, before - cache);
-    ok &= expect(one.find("[branch] if (light.a < 0.0f) {") != std::string::npos && one.find("return light.a >= 0.0f;") != std::string::npos,
-                 "a left-out pixel is asked for by its mark, and is no light when no neighbour has any");
-    ok &= expect(one.find("there.g == here.g && there.b == here.b") != std::string::npos, "the neighbour is of the same thing");
-    std::size_t calls = 0u;
-    for (std::size_t at = both.find("return rt_screen_light(guide, sky, p, o);"); at != std::string::npos;
-         at = both.find("return rt_screen_light(guide, sky, p, o);", at + 1u)) {
-        ++calls;
-    }
-    ok &= expect(calls == 2u && both.find("sky.Load(") == std::string::npos, "both forms of rt_screen_cache take their light by rt_screen_light alone");
+    const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders" / "rt";
+    const auto text_of = [&shaders](const char* name) {
+        std::ifstream file(shaders / name, std::ios::binary);
+        std::stringstream text;
+        text << file.rdbuf();
+        return text.str();
+    };
+    const std::string shade = text_of("rt_shade.hlsli"), seen = text_of("rt_light_seen.hlsl");
+    const auto marked = [](const std::string& text) {
+        std::size_t asked = 0u;
+        for (std::size_t at = text.find("return seen.a >= 0.0f;"); at != std::string::npos; at = text.find("return seen.a >= 0.0f;", at + 1u)) {
+            ++asked;
+        }
+        return asked == 2u;
+    };
+    std::string planted = shade;
+    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return seen.a >= 0.0f;"), 22u, "return true;")), "a hit asks both pictures whether they have a light there");
+    const auto filled = [](const std::string& text) {
+        return text.find("rt_same_surface_now(guide, g_guide.Load(int3(at, 0)))") != std::string::npos && text.find("if (ray.a >= 0.0f) {") != std::string::npos &&
+               text.find("float4 seen = float4(0.0f, 0.0f, 0.0f, -1.0f);") != std::string::npos && text.find("if (lit && about) {") != std::string::npos;
+    };
+    planted = seen;
+    ok &= expect(filled(seen) && !filled(planted.replace(planted.find("if (ray.a >= 0.0f) {"), 20u, "if (true) {")), "a pixel without a ray takes those of its own surface about it, or has none");
     return ok;
 }
 
@@ -3019,7 +3022,11 @@ bool the_denoiser_reads_only_its_own_history() {
     const auto raw = [](RtFrameInput& in) { in.guides = true; };
     const Told first_raw = frame(raw), second_raw = frame(raw);
     ok &= expect(first_raw.ran == kRays && second_raw.ran == kRays, "raw signals: the rays alone, no denoiser pass");
-    ok &= expect(first_raw.history == 0u && second_raw.history == 0u, "and with no picture of the denoiser's kept, none is read: the radiance cache answers");
+    ok &= expect(first_raw.history == 0u && second_raw.history == kRays, "the first of them has no light of the frame before's to read, the next the first's (LightSeen)");
+    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::LightSeen);
+    (void)frame(raw);
+    ok &= expect(frame(raw).history == 0u, "that pass refused, none is read: the radiance cache answers");
+    rt::fake::log().refuse_shader = ~0u;
     ok &= expect(none(frame(plain)) && there(frame(plain)), "the denoiser after raw signals starts again, once");
     // Any of its passes refused, every other pass as before (so the walk keeps its history): its pictures are an older frame's.
     for (const RtShader refused : {RtShader::DenoisePreblur, RtShader::DenoiseTemporal, RtShader::DenoiseHistoryFix, RtShader::DenoiseBlur, RtShader::DenoisePostblur}) {
@@ -3105,8 +3112,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 5u && with.count + 8u == without.count && at_out < at_guides,
-                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it and the composite, and none of the denoiser's five or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 7u && with.count + 7u == without.count && at_out < at_guides,
+                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it, the reflections, the light their hits take and the composite, and none of the denoiser's five or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }

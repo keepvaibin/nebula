@@ -2820,11 +2820,15 @@ bool the_hot_passes_ask_for_less() {
         ok &= expect(laid(text) && !laid(changed(text, "across_s = rt_across_bend(", "across_s = (")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
                      (std::string(file) + ": its disc lies along a bend").c_str());
     }
-    // Where every hit stood is found for another denoiser, and for the built-in one where the thing moves by itself. Planted: never for the still.
-    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {"); };
-    const std::string walk = shader("../../src/render/core/rt_walk.cpp");
-    ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(plan.guides ? 16u : 0u) | (wide_halved ? 32u : 0u);"),
-                 "rt_reflect.hlsl: every hit's place told where another denoiser reads it");
+    // Where a hit stood is found for a thing that moves by itself alone: no reader asks it of a still one (each asks z first, 1 where it moves), whose
+    // image a denoiser follows by the ray's length. Planted: found for every hit; a reader that asks no z.
+    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {\n                g_hit_info[px] = "); };
+    ok &= expect(told(mirror) && !told(changed(mirror, "look_.met && (look_.h.item_flags & kItemDynamic) != 0u", "look_.met")), "rt_reflect.hlsl: a hit's place then, of what moves by itself");
+    const std::string guides = shader("rt_rr_guides.hlsl");
+    const auto by_moves = [](const std::string& text) {
+        return holds(text, "lobe.moves = own > 0.0f && met.z > 0.5f ? 1.0f : 0.0f;") && holds(text, "if (same && there.z > 0.5f) {\n                motion += there.xy;");
+    };
+    ok &= expect(by_moves(guides) && !by_moves(changed(guides, "if (same && there.z > 0.5f) {", "if (same) {")), "rt_rr_guides.hlsl: a still thing's image goes by the ray's length");
     ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
     // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
     // grey haze. Planted: all of it taken for the bounce.

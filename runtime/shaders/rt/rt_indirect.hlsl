@@ -22,8 +22,8 @@
 // A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
 // Writes I raw (rgb the light, a the kept sample's way from the surface, kNoOccluder where nothing stands there), and the reservoirs: the
 // sample's place (float bits, eye space of this frame) with its normal and M in Rgba32ui, its radiance and W in Rgba16f.
-// Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs count, bit 1 the frame before's light on the screen
-// (t15, DiffuseOut: the lamps' and the bounce's in one) is there to read at hits, bit 2 the host reads the dome's and the hits' counts
+// Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs count, bit 1 the light on what the frame before
+// showed (t15: the lamps' and the bounce's in one, DiffuseOut, or LightSeen where another denoiser follows) is there to read at hits, bit 2 the host reads the dome's and the hits' counts
 // (rt_dome_read), bit 3 half the pixels (the checkerboard: a thread a pair of pixels side by side), bit 5 a quarter (a thread four in a row); g_pass.w the shading
 // frame's first byte in t4; g_pass_value[0..2] this frame's eye space from the frame before's (3x4 rows).
 #define NEBULA_RT_SHARC 1
@@ -36,7 +36,7 @@ Texture2D<float4> g_motion : register(t11);
 Texture2D<float4> g_material : register(t12);
 Texture2D<uint4> g_reservoirs_before : register(t13);
 Texture2D<float4> g_weights_before : register(t14);
-Texture2D<float4> g_shown_before : register(t15);  // the frame before's DiffuseOut: the light on what the screen showed
+Texture2D<float4> g_shown_before : register(t15);  // the light on what the frame before showed (g_pass.z bit 1)
 Texture2D<float4> g_guide_before : register(t16);
 Texture2D<float4> g_sun_v : register(t17);  // this frame's V as traced, where g_pass.z bit 4 says a pass wrote it
 RT_FORMAT(rgba32ui) RWTexture2D<uint4> g_reservoirs : register(u0);

@@ -64,7 +64,7 @@ Texture2D<uint2> g_drawn_items : register(t17);  // the opaque layer's item map 
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
 // The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_light): its guide and the light on it, the lamps'
-// and the bounce's in one (DiffuseOut); I alone, as traced, where another denoiser follows (raw signals).
+// and the bounce's in one (DiffuseOut; LightSeen where another denoiser follows).
 Texture2D<float4> g_screen_guide : register(t15);
 Texture2D<float4> g_screen_light : register(t16);
 Texture2D<float2> g_shape : register(t12);  // the second layer's smooth normal whole (rt_surface.hlsl g_shape)
@@ -678,8 +678,8 @@ float3 transmit_light(RtHit h, bool screen, out bool lit) {
         return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
     }
     if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, o)) {
-        lit = (g_more.z & 2048u) == 0u;
-        return max(o, 0.0f);
+        lit = true;
+        return o;
     }
     return rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
 }

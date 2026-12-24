@@ -18,12 +18,12 @@
 // Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_reflect_out.hlsl), a the
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
 // mirror image moved on the picture since the frame before, pixels (previous less current, as the surface's motion); z 1 where it
-// is a thing that moves or bends by itself; w how surely the image is that one point's: 1 for a mirror, falling as the lobe widens, 0
-// where nothing was met, and for the built-in denoiser where a still thing was. A reflection followed by the move of what it shows does not smear a walking body over a floor.
+// is a thing that moves or bends by itself; w how surely the image is that one point's: 1 for a mirror, falling as the lobe widens. All 0
+// where nothing was met or a still thing was: what stands still a denoiser follows by the ray's length (rt_rr_motion.hlsli, rt_denoise_preblur.hlsl). A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: g_pass.y 3 Ultra, 2 High (the lights shadowed at hits), 1 below High (Medium and Low, by the part's level: their
-// roughness, traced_rough); g_pass.z bit 0 the frame before's light on the screen (t13, DiffuseOut: the lamps' and the bounce's in
-// one) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 3 half
-// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 4 another denoiser reads ReflectHitInfo of every hit, bit 5 the
+// roughness, traced_rough); g_pass.z bit 0 the light on what the frame before showed (t13: the lamps' and the bounce's in one,
+// DiffuseOut, or LightSeen where another denoiser follows) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 3 half
+// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 5 the
 // checkerboard for wide lobes alone (kHalfRough): a smooth mirror has its ray at every pixel;
 // g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
@@ -37,7 +37,7 @@ Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_motion : register(t11);
 Texture2D<float4> g_material : register(t12);
-Texture2D<float4> g_shown_before : register(t13);  // the frame before's DiffuseOut: the light on what the screen showed
+Texture2D<float4> g_shown_before : register(t13);  // the light on what the frame before showed (g_pass.z bit 0)
 Texture2D<float4> g_normals_before : register(t14);
 Texture2D<float4> g_base : register(t15);
 Texture2D<float4> g_guide_before : register(t18);
@@ -263,8 +263,7 @@ void reflect_at(uint2 px, int2 size) {
                 o = min(o, known);
                 lamps = known - o;
             }
-            // (The built-in denoiser asks it of a thing that moves by itself alone: the rest it follows by the ray's length.)
-            if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {
+            if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {
                 g_hit_info[px] = rt_finite(hit_told(int2(px), guide, n, roughness, look_.h, dir, look_.far_, size));
             }
         }

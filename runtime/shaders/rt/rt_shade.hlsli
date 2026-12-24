@@ -1799,43 +1799,18 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
-// The light a picture of this frame holds at a pixel. One the bounce light's checkerboard left out (IndirectRaw, a under 0: what DLSS Ray
-// Reconstruction's plan reads here) holds none: then a pixel's beside it on the same thing, as far away, each of which has a ray. False:
-// neither is, and the caller asks the radiance cache. Read as light, the zeros darkened what stands behind glass, every other pixel of it.
-bool rt_screen_light(Texture2D<float4> guide, Texture2D<float4> sky, int3 p, out float3 o) {
-    float4 light = sky.Load(p);
-    [branch] if (light.a < 0.0f) {
-        const float4 here = guide.Load(p);
-        [unroll] for (int k = 0; k < 2; ++k) {
-            const int3 q = p + int3((p.x & 1) == k ? 1 : -1, 0, 0);
-            const float4 there = guide.Load(q);
-            if (light.a < 0.0f && there.a != 0.0f && there.g == here.g && there.b == here.b && abs(there.r - here.r) <= 0.02f * here.r + 2.0f) {
-                light = sky.Load(q);
-            }
-        }
-    }
-    o = max(light.rgb, 0.0f);
-    return light.a >= 0.0f;
-}
-
-// The light a picture of THIS frame (`sky`, `guide` its surface guide) holds where the hit is on the screen and the screen shows
-// that very surface: this frame's I (rt_transmit.hlsl, rt_reflect.hlsl). A picture of the frame before is rt_screen_cache_before's.
-bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, float3 at, out float3 o) {
-    o = float3(1.0f, 1.0f, 1.0f);
-    int3 p;
-    if (!rt_screen_pixel(guide, at, p)) {
-        return false;
-    }
-    return rt_screen_light(guide, sky, p, o);
-}
-// The same for a hit, matched by its thing and side as well (rt_screen_pixel with the slot): the form to call.
-bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, out float3 o) {
-    o = float3(1.0f, 1.0f, 1.0f);
+// The light a picture of this frame (`light`: DiffuseOut, or LightSeen where another denoiser takes the signals raw; `guide` its surface guide) holds
+// where the hit is on the screen and the screen shows that very thing and side: the lamps' and the bounce's in one (rt_transmit.hlsl). False: it
+// does not, or the picture has none there (a under 0), and the caller asks the light cache. A picture of the frame before is rt_screen_cache_before's.
+bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> light, RtHit h, out float3 lit) {
+    lit = float3(0.0f, 0.0f, 0.0f);
     int3 p;
     if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
         return false;
     }
-    return rt_screen_light(guide, sky, p, o);
+    const float4 seen = light.Load(p);
+    lit = max(seen.rgb, 0.0f);
+    return seen.a >= 0.0f;
 }
 
 // The same from the frame before's pictures (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
@@ -1843,7 +1818,7 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, ou
 // the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
 // smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
 // within the limits, or not at all (the radiance cache then). `guide_before`, `lit_before`: the frame before's surface guide and
-// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0).
+// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0), and where that picture holds no light (a under 0).
 bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot, float3 n, out int3 p) {
     p = int3(0, 0, 0);
     const float4 here = float4(at, 1.0f);
@@ -1868,31 +1843,9 @@ bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<float4> li
     if (!rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
         return false;
     }
-    lit = max(lit_before.Load(p).rgb, 0.0f);
-    return true;
-}
-
-// The local lights' share at a hit the screen shows: the walk before's lamps' light there (`added`: RtRes::LampsSeen,
-// which the apply writes for the opaque layer's pixels alone, every lamp shadowed, through the lights' filters). The
-// clear layer's lights never reach it (the clear pass lights its own surfaces), so a pixel the guide matches holds the
-// opaque surface's lamps and nothing of a blended layer over it. False: the world light grid stands in.
-bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, float3 at, out float3 d) {
-    d = float3(0.0f, 0.0f, 0.0f);
-    int3 p;
-    if (!rt_screen_pixel(guide, at, p)) {
-        return false;
-    }
-    d = added.Load(p).rgb;
-    return true;
-}
-bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, RtHit h, out float3 d) {
-    d = float3(0.0f, 0.0f, 0.0f);
-    int3 p;
-    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
-        return false;
-    }
-    d = added.Load(p).rgb;
-    return true;
+    const float4 seen = lit_before.Load(p);
+    lit = max(seen.rgb, 0.0f);
+    return seen.a >= 0.0f;
 }
 
 // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
