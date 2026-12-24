@@ -50,7 +50,6 @@
 #include "galaxy/render/rt/rt_water_device.h"
 #include "galaxy/render/rt/rt_water_scene.h"
 #include "galaxy/render/rt/vis_buffer.h"
-#include "render/core/fade_stencil.h"
 #include "render/core/rt_records.h"
 #include "render/core/rt_emitters.h"
 #include "render/rt/rt_geometry.h"
@@ -1369,11 +1368,6 @@ void rt_sky_axis_step(RtSkyAxis& axis, std::uint32_t stage, std::uint32_t world_
 // from this frame's (before_from_eye, where a point of this frame stood for the frame before's eye). Both the identity
 // when the frame before's view is not known or either view has no inverse (C1: g_before took eye_from_before, the
 // wrong way, and every pass that reprojects by the camera alone looked twice the camera's move away from the point).
-// A draw's state for its depth alone (RenderCore::rt_fall_pipeline): its tests kept, no blend, no colour, no stencil.
-[[nodiscard]] constexpr std::uint32_t rt_depth_alone(std::uint32_t state) noexcept {
-    constexpr std::uint32_t kBlend = 0x3FFu, kStencil = 3u << 20u | 3u << 22u | 1u << 26u;
-    return state & ~(kStateRendererBits | kBlend | kStencil | NEBULA_STATE_COLOR_WRITE | NEBULA_STATE_ALPHA_WRITE | NEBULA_STATE_ALPHA_PASS);
-}
 // A draw's state drawn again over its own depth (the player's stencil-zero form, rt_zero_pipeline): its depth test passes
 // on equal (LESS to LEQUAL, GREATER to GEQUAL; bits 11-13, NEBULA_COMPARE_*), every other test and bit as it was.
 [[nodiscard]] constexpr std::uint32_t rt_zero_depth_func(std::uint32_t state) noexcept {
@@ -1679,8 +1673,6 @@ public:
     std::vector<std::uint32_t> frame_held_overlays;
     // The player's visible draws drawn again before the held fill, the stencil set to 0 (RenderCore::rt_zero_pipeline).
     std::vector<std::uint32_t> frame_zero_items;
-    // The falls' sheets the game draws with their depth (RenderCore::rt_draw_fall_depth), in the list's order.
-    std::vector<std::uint32_t> frame_fall_items;
     // The game's fill draws (held, RenderCore::rt_fill_pipeline); whether this walk parked their bit at their place.
     std::vector<std::uint32_t> frame_fill_items;
     bool frame_fill_parked = false;

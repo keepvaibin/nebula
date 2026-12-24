@@ -290,7 +290,16 @@ NativeVaryings native_vs(ShapeVertexIn input) {
     particle_out(uv.xy, uv.z, st, prm, env, o);
     if ((view_flags & 8u) != 0u) {
         const float3 key = float3(dot(vx, material.key_way.xyz), dot(vy, material.key_way.xyz), dot(vz, material.key_way.xyz));
-        o.uv[2] = float4(particle_light(row_times_point(view, float4(middle, 1.0)), normal, key), min(material.substance.w, reach));
+        float fade = min(material.substance.w, reach);
+        const uint soft = uint(material.ambient.w);
+        if ((soft & 16u) != 0u && (soft & 3u) != 0u && shape >= KIND_BILLBOARD && shape <= KIND_D_BILLBOARD) {
+            // White water facing the eye is a cloud as deep as it is wide (particle.hlsl particle_cloud): its depth is its near side's.
+            const float deep = min(1.4142 * reach, 0.5 * max(o.pos.w, 0.0));
+            const float side = PARTICLE_NEAR * deep;
+            o.pos.z = min(o.pos.z + projection[2][3] * side / max(o.pos.w - side, 1.0e-3), max(o.pos.z, o.pos.w));
+            fade = -deep;
+        }
+        o.uv[2] = float4(particle_light(row_times_point(view, float4(middle, 1.0)), normal, key), fade);
     }
     // A point or line is at least a pixel wide; a thinner one shows by as much less, so it neither breaks up nor crawls.
     if (wide == 1u) {
