@@ -2764,7 +2764,7 @@ bool the_hot_passes_ask_for_less() {
     const auto levels = [](const std::string& text) {
         return holds(text, "const float3 along = own || (was.g == guide.g && was.b == guide.b) ? goes * gi_along(o.r.at, o.at) :") &&
                holds(text, "kRtShadeSunRay | kRtShadeLighting | (mode == kModeHigh ? kRtShadeLightRay : 0u);") &&
-               holds(text, "if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, h, known)) {");
+               holds(text, "if ((g_pass.z & 2u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, there, lately)) {\n                    o = lately.rgb;");
     };
     ok &= expect(levels(indirect) && !levels(changed(indirect, "own || (was.g == guide.g && was.b == guide.b) ? goes", "true ? goes")) &&
                      !levels(changed(indirect, "(mode == kModeHigh ? kRtShadeLightRay : 0u)", "kRtShadeLightRay")) &&
@@ -2830,6 +2830,15 @@ bool the_hot_passes_ask_for_less() {
     };
     ok &= expect(by_moves(guides) && !by_moves(changed(guides, "if (same && there.z > 0.5f) {", "if (same) {")), "rt_rr_guides.hlsl: a still thing's image goes by the ray's length");
     ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
+    // What a hit takes from the frame before is the denoiser's short memory; where a narrow mirror shows the place itself, the shown light held to it.
+    // Planted: the shown light as it is, half a second old; the short memory's grain in a mirror.
+    const auto lately = [](const std::string& text) {
+        return holds(text, "known = (g_pass.z & 16u) != 0u && roughness <= kFineRough ? rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb;");
+    };
+    ok &= expect(lately(mirror) && !lately(changed(mirror, "rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb", "g_shown_before.Load(at_then).rgb : lately.rgb")) &&
+                     !lately(changed(mirror, "(g_pass.z & 16u) != 0u && roughness <= kFineRough ? ", "false ? ")) &&
+                     holds(shade, "return clamp(shown, lately.rgb - room, lately.rgb + room);"),
+                 "rt_reflect.hlsl: a hit's light is not the light of half a second ago");
     // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
     // grey haze. Planted: all of it taken for the bounce.
     const auto apart = [](const std::string& text) { return holds(text, "o = min(o, known);\n                lamps = known - o;") && holds(text, "metal_hit && shown, lamps, seed);"); };

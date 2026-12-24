@@ -233,7 +233,7 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunRaw},
+      RtRes::DiffuseFastBefore, RtRes::GuideBefore, RtRes::SunRaw},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true},
     // The same with the signals raw (RtPlan::raw): the sun as traced stands in SunOut there. (Never the filtered sun: the bounce would wait
     // for the whole of its filter, five passes one after another.)
@@ -241,10 +241,11 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
       RtRes::LightSeenBefore, RtRes::GuideBefore, RtRes::SunOut},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
+    // (The light on what the frame before showed: the denoiser's short memory of it, DiffuseFast. The long one's lag went round again by every hit.)
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
     // cache, which run for them whatever the sky and bounce light's part).
     {RtShader::Reflect, "reflect",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseOutBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseFastBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::DiffuseOutBefore,
       RtRes::None, RtRes::GuideBefore},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     {RtShader::Reflect, "reflect-raw",
@@ -430,7 +431,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
         return true;
     }
     for (const RtRes res : node.reads) {
-        if (res >= RtRes::DiffusePre && res <= RtRes::SpecularOutBefore && res != RtRes::DiffuseOutBefore) {
+        if (res >= RtRes::DiffusePre && res <= RtRes::SpecularOutBefore) {
             return true;
         }
     }

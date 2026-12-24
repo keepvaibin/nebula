@@ -2758,9 +2758,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::Reflect) {
                 // g_pass.y 3 Ultra, 2 High, 1 below it; z bit 0 the light on what the walk before showed, 2 the lamps' highlights
-                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 5 half the pixels of the wide lobes; w the shading frame.
+                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels, 4 that light as the denoiser showed it too, 5 half the pixels of the wide lobes; w the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
-                pc.pass[2] = (lit_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (wide_halved ? 32u : 0u);
+                pc.pass[2] = (lit_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (denoised_history && !plan.guides ? 16u : 0u) | (wide_halved ? 32u : 0u);
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::LightSeen) {
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.w bit 0 the lamps' rays ran, 1 the bounce's

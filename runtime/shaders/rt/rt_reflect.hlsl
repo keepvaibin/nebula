@@ -21,9 +21,9 @@
 // is a thing that moves or bends by itself; w how surely the image is that one point's: 1 for a mirror, falling as the lobe widens. All 0
 // where nothing was met or a still thing was: what stands still a denoiser follows by the ray's length (rt_rr_motion.hlsli, rt_denoise_preblur.hlsl). A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: g_pass.y 3 Ultra, 2 High (the lights shadowed at hits), 1 below High (Medium and Low, by the part's level: their
-// roughness, traced_rough); g_pass.z bit 0 the light on what the frame before showed (t13: the lamps' and the bounce's in one,
-// DiffuseOut, or LightSeen where another denoiser follows) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 3 half
-// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 5 the
+// roughness, traced_rough); g_pass.z bit 0 the light on what the frame before showed (t13: the lamps' and the bounce's in one:
+// the denoiser's short memory, DiffuseFast, or LightSeen where another follows) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 3 half
+// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 4 what the denoiser showed of that light is there too (t16), bit 5 the
 // checkerboard for wide lobes alone (kHalfRough): a smooth mirror has its ray at every pixel;
 // g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
@@ -37,9 +37,10 @@ Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_motion : register(t11);
 Texture2D<float4> g_material : register(t12);
-Texture2D<float4> g_shown_before : register(t13);  // the light on what the frame before showed (g_pass.z bit 0)
+Texture2D<float4> g_lately_before : register(t13);  // the light on what the frame before showed, as it is lately (g_pass.z bit 0)
 Texture2D<float4> g_normals_before : register(t14);
 Texture2D<float4> g_base : register(t15);
+Texture2D<float4> g_shown_before : register(t16);  // the same as the denoiser showed it (DiffuseOut; g_pass.z bit 4)
 Texture2D<float4> g_guide_before : register(t18);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_hit_info : register(u1);
@@ -251,6 +252,8 @@ void reflect_at(uint2 px, int2 size) {
             // what the thing mirrors is the sky as far as the bounce says it is open to it, and the lamps'. All of it taken for the
             // bounce, a black floor mirrored the lit room about it as a grey haze.
             float3 known;
+            float4 lately;
+            int3 at_then;
             if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                 o = known;
             }
@@ -258,8 +261,10 @@ void reflect_at(uint2 px, int2 size) {
             // A smooth mirror shows a shadow's own edge, and casts its rays.
             if (s_rt_lobe_wide * look_.far_ > s_sharc_size && rt_hit_direct_known(look_.h, lamps)) {
                 shown = true;
-            } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, look_.h, known)) {
+            } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, look_.h, at_then, lately)) {
                 shown = true;
+                // A lobe is a mean over many places and takes the short memory as it is; a narrow one shows the place itself, and would its grain.
+                known = (g_pass.z & 16u) != 0u && roughness <= kFineRough ? rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb;
                 o = min(o, known);
                 lamps = known - o;
             }

@@ -1920,6 +1920,9 @@ bool a_left_out_pixel_is_no_light() {
         const auto reads = [&node](RtRes res) { return std::ranges::find(node.reads, res) != std::ranges::end(node.reads); };
         const bool meets = node.shader == RtShader::Indirect || node.shader == RtShader::Reflect || node.shader == RtShader::Transmit;
         ok &= expect(!meets || !(reads(RtRes::LightsRaw) || reads(RtRes::IndirectRaw)), "no ray's hit takes its light from a picture with holes in it");
+        ok &= expect(!meets || !node.clear || !reads(RtRes::DiffuseOutBefore), "the glass reads this frame's light");
+        ok &= expect(!(node.shader == RtShader::Indirect || node.shader == RtShader::Reflect) || node.guides || reads(RtRes::DiffuseFastBefore),
+                     "the next frame's rays read the denoiser's short memory: the long one's lag went round again by every hit");
         ok &= expect(!meets || !node.guides || reads(node.shader == RtShader::Transmit ? RtRes::LightSeen : RtRes::LightSeenBefore),
                      "with the signals raw each of them reads the light the screen shows");
     }
@@ -1932,11 +1935,7 @@ bool a_left_out_pixel_is_no_light() {
     };
     const std::string shade = text_of("rt_shade.hlsli"), seen = text_of("rt_light_seen.hlsl");
     const auto marked = [](const std::string& text) {
-        std::size_t asked = 0u;
-        for (std::size_t at = text.find("return seen.a >= 0.0f;"); at != std::string::npos; at = text.find("return seen.a >= 0.0f;", at + 1u)) {
-            ++asked;
-        }
-        return asked == 2u;
+        return text.find("return seen.a >= 0.0f;") != std::string::npos && text.find("return lit.a >= 0.0f;") != std::string::npos;
     };
     std::string planted = shade;
     ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return seen.a >= 0.0f;"), 22u, "return true;")), "a hit asks both pictures whether they have a light there");
