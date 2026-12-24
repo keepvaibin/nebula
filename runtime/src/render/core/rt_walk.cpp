@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <numeric>
 #include <string>
 #include <string_view>
 
@@ -3102,43 +3101,40 @@ void RtWalk::CpuParts::end() noexcept {
 
 void rt_smooth_corner_normals(const std::uint32_t* places, std::uint32_t corners, float* normals) {
     corners -= corners % 3u;
-    const auto at = [&](std::uint32_t c) {
-        std::array<float, 3> p{};
-        std::memcpy(p.data(), places + std::size_t{c} * 3u, sizeof(p));
-        return p;
-    };
-    // Each face's unnormalized cross product: twice its area along its normal.
-    std::vector<std::array<float, 3>> faces(corners / 3u);
-    for (std::uint32_t f = 0; f < corners / 3u; ++f) {
-        const auto p0 = at(f * 3u), p1 = at(f * 3u + 1u), p2 = at(f * 3u + 2u);
-        const float a[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, b[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-        faces[f] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-    }
-    // The corners in order of their place's bits: one run a shared place.
-    std::vector<std::uint32_t> order(corners);
-    std::iota(order.begin(), order.end(), 0u);
-    const auto key = [&](std::uint32_t c) {
-        return std::array<std::uint32_t, 3>{places[std::size_t{c} * 3u], places[std::size_t{c} * 3u + 1u], places[std::size_t{c} * 3u + 2u]};
-    };
-    std::sort(order.begin(), order.end(), [&](std::uint32_t l, std::uint32_t r) { return key(l) < key(r); });
-    for (std::size_t first = 0; first < order.size();) {
-        std::size_t last = first + 1u;
-        while (last < order.size() && key(order[last]) == key(order[first])) {
-            ++last;
-        }
-        double sum[3] = {0.0, 0.0, 0.0};
-        for (std::size_t k = first; k < last; ++k) {
-            const auto& face = faces[order[k] / 3u];
-            sum[0] += face[0], sum[1] += face[1], sum[2] += face[2];
-        }
-        const double length = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
-        for (std::size_t k = first; k < last; ++k) {
-            float* const out = normals + std::size_t{order[k]} * 3u;
+    // The corners that share a place's bits, found in an open table at most half full: `first`, one of each. (Sorted by their places,
+    // they cost 0.2 ms a thousand, every frame.)
+    constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+    const std::uint32_t slots = std::bit_ceil(std::max(corners, 1u) * 2u);
+    std::vector<std::uint32_t> table(slots, kNone), first(corners);
+    std::vector<std::array<double, 3>> sums(corners);
+    for (std::uint32_t f = 0; f < corners; f += 3u) {
+        // The face's unnormalized cross product: twice its area along its normal.
+        float p[3][3];
+        std::memcpy(p, places + std::size_t{f} * 3u, sizeof(p));
+        const float a[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]}, b[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+        const float face[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        for (std::uint32_t c = f; c < f + 3u; ++c) {
+            const std::uint32_t* const place = places + std::size_t{c} * 3u;
+            const std::uint32_t mixed = place[0] * 0x9E3779B1u ^ place[1] * 0x85EBCA77u ^ place[2] * 0xC2B2AE3Du;
+            std::uint32_t slot = (mixed ^ mixed >> 15u) & (slots - 1u);
+            while (table[slot] != kNone && std::memcmp(places + std::size_t{table[slot]} * 3u, place, 12u) != 0) {
+                slot = (slot + 1u) & (slots - 1u);
+            }
+            if (table[slot] == kNone) {
+                table[slot] = c;
+            }
+            first[c] = table[slot];
             for (int i = 0; i < 3; ++i) {
-                out[i] = length > 1e-20 && std::isfinite(length) ? static_cast<float>(sum[i] / length) : 0.0f;
+                sums[first[c]][i] += face[i];
             }
         }
-        first = last;
+    }
+    for (std::uint32_t c = 0; c < corners; ++c) {
+        const std::array<double, 3>& sum = sums[first[c]];
+        const double length = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+        for (int i = 0; i < 3; ++i) {
+            normals[std::size_t{c} * 3u + i] = length > 1e-20 && std::isfinite(length) ? static_cast<float>(sum[i] / length) : 0.0f;
+        }
     }
 }
 
