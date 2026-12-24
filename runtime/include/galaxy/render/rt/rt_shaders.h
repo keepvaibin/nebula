@@ -74,8 +74,9 @@ inline void rt_note_slow_pass(unsigned index, std::chrono::steady_clock::time_po
 
 // The most DXIL a pass made at the start may hold (rt_caps_tests). A driver's cold compile grows faster than its size:
 // transmit at 1.05 MB (both its under-water and its other paths in one build) took 61 s on Direct3D 12 and 80 s on Vulkan,
-// at 0.73 MB 28.5 s and 35.6 s, while the passes under a third of a megabyte compile in under 5 s (RTQA-051).
-inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
+// at 0.73 MB 28.5 s and 35.6 s, while the passes under a third of a megabyte compile in under 5 s (RTQA-051). The longest
+// pass (apply_lens, 524 KB) is not the slowest: cold beside three games it took 13.0 s, transmit 35.6 s (2026-12-24).
+inline constexpr std::size_t kRtStartPassBytesMost = 528u * 1024u;
 
 // The reference path tracer's passes (core/rt_walk.cpp: dispatched only under --diagnostics rt-paths): a developer's
 // ground truth, not play. The back ends make their pipelines at their first
