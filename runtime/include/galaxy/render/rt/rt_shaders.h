@@ -274,8 +274,6 @@ struct RtShaderBytes {
 // Empty when this build holds no shaders for its back end.
 [[nodiscard]] RtShaderBytes rt_shader(RtShader shader) noexcept;
 [[nodiscard]] bool rt_shaders_present() noexcept;
-// Whether a dev run's table (dev/rt_shaders.bin) stands in for the linked one.
-[[nodiscard]] bool rt_shaders_from_dev() noexcept;
 // A shader of shaders.tsv's `extra` rows (a program of its own layout: rt_backend.h make_program) by its row's name;
 // empty when this build holds no such shader.
 [[nodiscard]] RtShaderBytes rt_extra_shader(std::string_view name) noexcept;

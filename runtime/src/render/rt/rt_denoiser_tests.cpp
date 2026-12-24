@@ -357,25 +357,6 @@ bool the_backend_runs_micromaps_with_the_69_table(const std::string& base) {
     ok &= expect(text.find("state->set->micromaps = why_off == nullptr;") != std::string::npos, "micromaps on only with nothing missing");
     ok &= expect(text.find("PRE_SM69_SHADERS;") == std::string::npos && text.find("= D3D12_PIPELINE_STATE_FLAG_RAYQUERY") == std::string::npos,
                  "the preview runtime's opt-in flag is never set");
-    // The build makes that table with a compiler that writes the model, and tells the back end so; without one the 6.6 table runs alone. A driver
-    // that refuses one of its passes gets the 6.6 ones: no failure before that. Planted: the tracer given up at once; the table never made.
-    const auto falls_back = [](const std::string& t) {
-        return t.find("state_->set->maker.result() < 0 && !state_->set->micromaps;") != std::string::npos &&
-               t.find("if (state_->set->micromaps && state_->set->maker.result() < 0) {\n        state_->plain_passes();\n        return false;") != std::string::npos;
-    };
-    std::string given_up = text;
-    const std::string kept = " && !state_->set->micromaps;";
-    const std::size_t at = given_up.find(kept);
-    ok &= expect(at != std::string::npos && falls_back(text) && !falls_back(given_up.erase(at, kept.size() - 1u)), "a refused 6.9 pass leaves the 6.6 ones to run");
-    const auto built = [](const std::string& t) {
-        return t.find("galaxy_rt_shader_header(dxil69 \"${galaxy_rt_sm69_dxc}\")") != std::string::npos && t.find("PRIVATE GALAXY_RT_DXIL69=1") != std::string::npos &&
-               t.find("galaxy_rt_takes_dxil(galaxy_render)") != std::string::npos;
-    };
-    std::string never = read_file(base + "/runtime/src/render/rt/rt_sources.cmake");
-    const bool made = built(never);
-    const std::size_t rule = never.find("galaxy_rt_shader_header(dxil69");
-    ok &= expect(made && rule != std::string::npos && !built(never.erase(rule, 30u)) && text.find("#if defined(GALAXY_RT_DXIL69)\n#include \"rt_shaders_dxil69.h\"") != std::string::npos,
-                 "the build makes the 6.9 table where a compiler writes it");
     return ok;
 }
 

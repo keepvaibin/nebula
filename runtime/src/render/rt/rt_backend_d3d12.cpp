@@ -31,11 +31,12 @@
 #include <string>
 #include <utility>
 
-// The table again as Shader Model 6.9 DXIL (compile_rt_shaders.py dxil69, made by the build where a dxc writes 6.9: rt_sources.cmake):
+// The table again as Shader Model 6.9 DXIL (compile_rt_shaders.py dxil69, made by the build where a dxc writes 6.9):
 // its ray queries meet opacity micromaps (rt_query.hlsli NEBULA_SM69). A build without it runs the 6.6 table alone and
 // leaves the micromaps off.
-#if defined(GALAXY_RT_DXIL69)
+#if defined(GALAXY_RT_DXIL) && __has_include("rt_shaders_dxil69.h")
 #include "rt_shaders_dxil69.h"
+#define NEBULA_RT_SM69_TABLE 1
 #endif
 
 namespace galaxy::render::rt {
@@ -43,16 +44,13 @@ namespace galaxy::render::rt {
 using Microsoft::WRL::ComPtr;
 
 namespace {
-#if defined(GALAXY_RT_DXIL69)
+#if defined(NEBULA_RT_SM69_TABLE)
 static_assert(sizeof(kRtShaders69) / sizeof(kRtShaders69[0]) == static_cast<std::size_t>(RtShader::Count),
               "the 6.9 table holds one entry per shader, in RtShader's order");
 #endif
-// A pass's bytes in the 6.9 table (empty in a build without it). A dev run's table stands in for both.
+// A pass's bytes in the 6.9 table (empty in a build without it).
 RtShaderBytes shader_69(unsigned index) noexcept {
-    if (rt_shaders_from_dev()) {
-        return rt_shader(static_cast<RtShader>(index));
-    }
-#if defined(GALAXY_RT_DXIL69)
+#if defined(NEBULA_RT_SM69_TABLE)
     if (index < static_cast<unsigned>(RtShader::Count)) {
         return {kRtShaders69[index].data, kRtShaders69[index].size};
     }
@@ -86,7 +84,7 @@ const char* table_69_missing() noexcept {
             return "this build has no Shader Model 6.9 shaders";
         }
         if (dxil_shader_model(static_cast<const unsigned char*>(code.data), code.size) != 69u) {
-            return rt_shaders_from_dev() ? "dev/rt_shaders.bin is not Shader Model 6.9" : "a shader of the 6.9 table is not Shader Model 6.9";
+            return "a shader of the 6.9 table is not Shader Model 6.9";
         }
     }
     return nullptr;
@@ -317,7 +315,6 @@ struct Backend::State {
 
     [[nodiscard]] bool make_passes();
     void make_start_passes();
-    void plain_passes();
     void ask_sizes_ahead() noexcept;
     // Waits for the async queue to pass `value`. False: it never did (gpu_wait.h). A removed device signals every fence.
     [[nodiscard]] bool compute_reached(std::uint64_t value) const noexcept {
@@ -461,16 +458,11 @@ Backend::~Backend() { stop(); }
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
 
-// (A refused pass of the 6.9 table is no failure yet: poll makes them all from the 6.6 one.)
-bool Backend::failed() const noexcept { return state_ != nullptr && state_->set->maker.result() < 0 && !state_->set->micromaps; }
+bool Backend::failed() const noexcept { return state_ != nullptr && state_->set->maker.result() < 0; }
 
 bool Backend::poll() noexcept {
     if (state_ == nullptr || state_->running) {
         return state_ != nullptr;
-    }
-    if (state_->set->micromaps && state_->set->maker.result() < 0) {
-        state_->plain_passes();
-        return false;
     }
     (void)state_->set->maker.resume();  // those left out while ray tracing was off
     if (state_->set->maker.result() <= 0) {
@@ -597,19 +589,6 @@ void Backend::State::ask_sizes_ahead() noexcept {
     }
 }
 
-// The driver refused a pass of the 6.9 table: every pass again from the 6.6 one, and no micromap. Nothing is traced and no structure
-// built before the passes are all made (Backend::poll), so none holds a micromap that these queries could not meet.
-void Backend::State::plain_passes() {
-    std::fprintf(stderr, "[rt] d3d12: opacity micromaps off (the driver refused a Shader Model 6.9 pass); the 6.6 passes instead\n");
-    auto plain = std::make_unique<PassSet>();
-    plain->device = set->device;
-    plain->root = set->root;
-    plain->counted = set->counted;
-    plain->flags = set->flags;
-    set = std::move(plain);  // (its threads are done: the maker told its result)
-    make_start_passes();
-}
-
 // Every pass a start makes, begun on threads of their own.
 void Backend::State::make_start_passes() {
     const auto making = std::chrono::steady_clock::now();
@@ -717,8 +696,7 @@ bool Backend::start(gpu::Device* device, void*) {
     // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
     // the driver's compile), but the reference's (rt_shader_made_on_first_use) unless a diagnostic draws them
     // (rt_shader_made_at_start): those at their first dispatch. A pass
-    // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace; a refused 6.9 pass has
-    // the 6.6 ones made first (plain_passes).
+    // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace.
     // Made side by side on threads of their own (RtMaking) while the frames go on; no pass runs until poll finds them
     // all made.
     if (std::unique_ptr<PassSet> left = take_left(state->device.Get(), state->set->micromaps, state->set->flags); left != nullptr) {
