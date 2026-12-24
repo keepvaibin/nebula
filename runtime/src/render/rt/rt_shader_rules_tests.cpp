@@ -443,20 +443,22 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
                   "a bounce takes the sun of what the screen shows from its picture, where that faces the sun");
 }
 
-// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold): each of the walks for it alone asks first. A rough mirror's ray
-// walked all the glass of a dry stage for it, one ray more a leg.
+// No ray looks for water that is not on its way (rt_water_on_way: the stage holds some, and the ray comes by the box all of it lies in): each of the
+// walks for it alone asks first. A rough mirror's ray walked all the glass of a dry stage for it, one ray more a leg.
 bool no_ray_looks_for_water_that_is_not_there() {
     const std::string shade = shader("rt_shade.hlsli");
+    const std::string on_way = body(shade, "bool rt_water_on_way(");
+    bool ok = expect(holds(on_way, "if ((g_more.z & kRtHasWater) == 0u) {") && holds(on_way, "g_water_low.xyz, g_water_high.xyz);"),
+                     "water on a ray's way: some in the stage, and its box by the ray");
     const auto asks_first = [](const std::string& walk) {
-        const std::size_t asked = walk.find("if ((g_more.z & kRtHasWater) == 0u) {"), traced = walk.find("TraceRayInline(");
+        const std::size_t asked = walk.find("rt_water_on_way(origin, dir, "), traced = walk.find("TraceRayInline(");
         return asked != std::string::npos && traced != std::string::npos && asked < traced;
     };
-    bool ok = true;
-    for (const char* name : {"bool rt_water_nearest(", "float3 rt_water_way("}) {
+    for (const char* name : {"bool rt_water_nearest(", "float3 rt_water_way(", "RtShellsMet rt_look_shells_met("}) {
         std::string walk = body(shade, name);
-        ok &= expect(asks_first(walk), (std::string(name) + ": the stage's water is asked for before a ray").c_str());
-        const std::size_t at = walk.find("(g_more.z & kRtHasWater) == 0u");
-        ok &= expect(at != std::string::npos && !asks_first(walk.replace(at == std::string::npos ? 0u : at, 30u, "false")), "the question forgotten is seen");
+        ok &= expect(asks_first(walk), (std::string(name) + ": the water on its way is asked for before a ray").c_str());
+        const std::size_t at = walk.find("rt_water_on_way(");
+        ok &= expect(at != std::string::npos && !asks_first(walk.replace(at == std::string::npos ? 0u : at, 15u, "true")), "the question forgotten is seen");
     }
     return ok;
 }
@@ -918,7 +920,7 @@ bool a_look_walks_the_blended_once() {
     const std::string text = shader("rt_shade.hlsli");
     bool ok = expect(!text.empty(), "rt_shade.hlsli is read");
     const std::string met = body(text, "RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from)");
-    ok &= expect(holds(met, "if (!(to_t > 0.0f) || !(shells || (water_wanted && (g_more.z & kRtHasWater) != 0u))) {"), "no ray in a scene with neither");
+    ok &= expect(holds(met, "if (!(to_t > 0.0f)) {") && holds(met, "if (!shells && !water_wanted) {"), "no ray where neither can be met");
     ok &= expect(holds(met, "if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {"),
                  "the nearest water face by rt_water_nearest's test, from its start");
     ok &= expect(holds(met, "if (!(at_t < s.t[slot])) {") && !holds(met, "query.Abort();"),

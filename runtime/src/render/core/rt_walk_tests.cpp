@@ -1199,6 +1199,31 @@ bool water_is_told_by_the_items() {
     return ok;
 }
 
+// The box all of a frame's water lies in (RtWaterBox): every ball's, in the tracer's world; of none, a point no ray comes by; one of no known
+// bound makes it everything, whatever is known of the others, before it or after.
+bool the_waters_box_holds_all_of_it() {
+    const float origin[3] = {1000.0f, 0.0f, -500.0f};
+    float low[4], high[4];
+    RtWaterBox box;
+    box.write(low, high);
+    bool ok = expect(low[0] == RtWaterBox::kAll && high[0] == RtWaterBox::kAll && low[2] == high[2], "no water: a point far off");
+    box.take({1100.0f, 50.0f, -500.0f, 30.0f}, origin);
+    box.take({900.0f, -50.0f, -400.0f, 10.0f}, origin);
+    box.write(low, high);
+    ok &= expect(low[0] <= -110.0f && low[0] > -115.0f && high[0] >= 130.0f && high[0] < 135.0f, "two pools, across, off the anchor");
+    ok &= expect(low[1] <= -60.0f && high[1] >= 80.0f && low[2] <= -30.0f && high[2] >= 110.0f && high[2] < 115.0f, "and up and along");
+    RtWaterBox unknown = box;
+    unknown.take({0.0f, 0.0f, 0.0f, -1.0f}, origin);
+    unknown.take({0.0f, 0.0f, 0.0f, 5.0f}, origin);
+    unknown.write(low, high);
+    ok &= expect(low[0] == -RtWaterBox::kAll && high[1] == RtWaterBox::kAll && low[2] == -RtWaterBox::kAll, "one that is not known: everything");
+    RtWaterBox broken = box;
+    broken.take({std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 5.0f}, origin);
+    broken.write(low, high);
+    ok &= expect(low[0] == -RtWaterBox::kAll && high[0] == RtWaterBox::kAll, "nor one whose place is no number");
+    return ok;
+}
+
 // How an instance stands in the scene (rt_placed_as): water is asked for by its own bit beside the blended one, a blended draw is a candidate
 // to the rays that ask unless the eye's ray is to find it, and of the solid ones a lamp's own body alone is, so any other ends a shadow ray
 // without a word of shader. Planted: a table in which every solid glows for the lamp, and one short of the item.
@@ -1439,6 +1464,19 @@ bool the_water_rings_are_traced_under_their_draw() {
         ok &= expect(rt_water_moves(false, false, 3.0f, 3.0f), "played, the water moves with the display");
         ok &= expect(!rt_water_moves(false, true, 3.0f, 3.0f) && !rt_water_moves(true, false, 3.0f, 3.0f) && rt_water_moves(false, true, 3.1f, 3.0f),
                      "under a reference, as in fixed steps, it stands while the stage's time does");
+    }
+    // The frame's box of all water (g_water_low, g_water_high) holds the bowl, 125 about the world's origin, though its flat draws are met by no ray.
+    {
+        bool holds = false;
+        for (const auto& [words, bytes] : uploads) {
+            if (words != nullptr && bytes >= sizeof(RtFrameConstants) && bytes < sizeof(RtFrameConstants) + 256u) {
+                RtFrameConstants fc{};
+                std::memcpy(&fc, words, sizeof(fc));
+                holds = holds || (fc.water_low[0] < -125.0f && fc.water_high[0] > 125.0f && fc.water_low[1] < 0.0f && fc.water_high[1] > 0.0f &&
+                                  fc.water_high[0] < RtWaterBox::kAll);
+            }
+        }
+        ok &= expect(holds, "the box of the frame's water holds its rings");
     }
     // As placed: each sea's own copy with no mask (no ray meets it), each ring under its id with the sea's mask.
     std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
@@ -5783,6 +5821,7 @@ int main(int argc, char** argv) {
     ok &= the_timed_passes_tile_the_walk();
     ok &= the_first_traced_frame_finds_its_things_made();
     ok &= water_is_told_by_the_items();
+    ok &= the_waters_box_holds_all_of_it();
     ok &= an_instance_is_asked_only_where_it_must_be();
     ok &= water_has_no_holes();
     ok &= each_layer_takes_its_own_build();

@@ -1835,6 +1835,10 @@ void RtWalk::refit_water(RtFrameReport& report) {
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
+        for (unsigned k = 0; k < 3u; ++k) {
+            ring.low[k] = (&t.low.x)[k];
+            ring.high[k] = (&t.high.x)[k];
+        }
         // Other triangles than its structure was built over (the ring snapped, TracedRing::revision): built anew this frame, past the
         // moving meshes' count a frame. Refitted, it kept the tree of triangles that are gone, and a ray that asked it found no water:
         // on Vulkan two thirds of Buoy Base's sea after a fly-in.
@@ -1925,6 +1929,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         }
         const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
         scene_.place_in_view_at(place, items.id[ring.owner], rt_placed_as(in.items, items.id[ring.owner], rt::kMaskBlended).mask, name, rt::Faces::Both);
+        water_box_.take(ring.low, ring.high, in.wave_origin);
         bodies.push_back(ring.body);
         if (item_rings_[ring.owner] == 0u) {
             item_rings_[ring.owner] = static_cast<std::uint32_t>(bodies.size());
@@ -2279,6 +2284,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         cpu_parts_.mark(2u);
     }
     scene_.begin();
+    water_box_ = {};
+    const auto holds_water = [&](std::uint32_t mask, const std::array<float, 4>& at) {
+        if ((mask & rt::kMaskWater) != 0u) {
+            water_box_.take(at, in.wave_origin);
+        }
+    };
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
@@ -2296,7 +2307,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         const RtPlacedAs as = rt_placed_as(in.items, instance.id, instance.mask);
-        scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : as.mask, name, instance.faces, instance.kind);
+        const std::uint32_t mask = water_items.hidden[owner] ? 0u : as.mask;
+        scene_.place(instance.rows_at, instance.id, mask, name, instance.faces, instance.kind);
+        holds_water(mask, instance.water_at);
         if (as.candidate) {
             scene_.mark_not_opaque();
         }
@@ -2316,7 +2329,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         const RtPlacedAs as = rt_placed_as(in.items, in.skins[i].id, in.skins[i].mask);
-        scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : as.mask, name, in.skins[i].faces, in.skins[i].kind);
+        const std::uint32_t mask = water_items.hidden[owner] ? 0u : as.mask;
+        scene_.place_in_view(in.skins[i].id, mask, name, in.skins[i].faces, in.skins[i].kind);
+        holds_water(mask, in.skins[i].water_at);
         if (as.candidate) {
             scene_.mark_not_opaque();
         }
@@ -2693,6 +2708,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_body_way, in.sky_body_way, sizeof(fc.sky_body_way));
     std::memcpy(fc.room, in.room, sizeof(fc.room));
     std::memcpy(fc.sky_axis, in.sky_axis, sizeof(fc.sky_axis));
+    water_box_.write(fc.water_low, fc.water_high);
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));

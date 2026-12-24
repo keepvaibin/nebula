@@ -88,6 +88,8 @@ cbuffer FrameConstants : register(b0) {
     float4 g_water_falls[8];      // where water falls in (rt_sea.hlsli sea_falls): the falling water's centre (the world), w its reach (0: none)
     float4 g_sky_axis;      // xyz: the way the sky's mean is counted about (rt_count_dome_directions), in the world, one for a whole
                             // stage (rt_walk.h RtSkyAxis); 0: none known yet
+    float4 g_water_low;     // xyz: the box every water face a ray can meet lies in this frame, in g_world_from_eye's world
+    float4 g_water_high;    // (rt_walk.h RtWaterBox; rt_shade.hlsli rt_water_on_way); w unused
 };
 
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).

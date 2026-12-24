@@ -4314,7 +4314,12 @@ void test_rt_scene() {
         const auto& traced = scene.pass().traced();
         bool sound = !traced.empty() && traced.size() == scene.refits().size();
         std::uint32_t rings = 0u, surfaces = 0u;
+        bool boxed = true;
         for (const WaterGpuPass::TracedRing& t : traced) {
+            // Its box holds where it stands and is no wider than the largest sheet; its waves have room over and under it.
+            const Vec3 size = t.high - t.low;
+            boxed = boxed && size.x >= 2.0f * kWaterStirred && size.y >= 2.0f * kWaterStirred && size.z >= 2.0f * kWaterStirred && length(size) < 1.0e6f;
+            boxed = boxed && (t.stride != 12u || (t.translation.y > t.low.y && t.translation.y < t.high.y));
             const auto snap = std::find_if(scene.last_plan().instances.begin(), scene.last_plan().instances.end(),
                                            [&](const TlasInstanceSnap& i) { return i.body == t.body && i.ring == t.ring; });
             sound = sound && dev.buffer_of(t.vertices) != rt::kNoBuffer && t.vertex_count != 0u;
@@ -4338,6 +4343,7 @@ void test_rt_scene() {
             }
         }
         check(sound, "rt scene: each ring's refit names its gathered stream in this frame's buffer and its snapped place (TracedRing)");
+        check(boxed, "rt scene: each sheet's box holds it, with its waves' room");
     }
     end();
     // Warmed (rt_warming.h) with no time to spare: the rings are built beside it, and the first record finds the stage whole.

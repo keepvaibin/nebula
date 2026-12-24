@@ -64,11 +64,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -585,6 +587,33 @@ struct RtInstanceIn {
     std::array<float, 4> water_at{0.0f, 0.0f, 0.0f, -1.0f};  // a water's bound in the world: its middle, its radius (under 0: not known)
 };
 
+// The box every water face a ray can meet this frame lies in, in the tracer's world (rt_shade.hlsli rt_water_on_way): a ray clear of it sends no
+// ray for water. Water of no known bound makes it everything; none placed, a point no ray comes by.
+struct RtWaterBox {
+    static constexpr float kAll = 1.0e12f, kMargin = 1.0f;  // units; the margin over what the matrices' floats lose
+    float low[3] = {kAll, kAll, kAll}, high[3] = {-kAll, -kAll, -kAll};
+    // Water within `from` to `to` in the stage's world, which the tracer's stands off by `origin` (RtFrameInput::wave_origin).
+    void take(const float (&from)[3], const float (&to)[3], const float (&origin)[3]) noexcept {
+        for (unsigned k = 0; k < 3u; ++k) {
+            const bool known = std::isfinite(from[k]) && std::isfinite(to[k]) && from[k] <= to[k];
+            low[k] = known ? std::min(low[k], from[k] - origin[k] - kMargin) : -kAll;
+            high[k] = known ? std::max(high[k], to[k] - origin[k] + kMargin) : kAll;
+        }
+    }
+    void take(const std::array<float, 4>& ball, const float (&origin)[3]) noexcept {  // its middle, its radius
+        const float r = ball[3] >= 0.0f ? ball[3] : std::numeric_limits<float>::quiet_NaN();
+        take({ball[0] - r, ball[1] - r, ball[2] - r}, {ball[0] + r, ball[1] + r, ball[2] + r}, origin);
+    }
+    void write(float (&to_low)[4], float (&to_high)[4]) const noexcept {
+        const bool any = low[0] <= high[0];
+        for (unsigned k = 0; k < 3u; ++k) {
+            to_low[k] = any ? low[k] : kAll;
+            to_high[k] = any ? high[k] : kAll;
+        }
+        to_low[3] = to_high[3] = 0.0f;
+    }
+};
+
 // A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
 // skin pass (rt_skin.hlsl) from the mesh's vertices and the frame's rows into a buffer of the walk's, in the world's
 // space, and its structure refitted from them (rt::Geometry::move); its instance takes the camera's view. Nothing of
@@ -794,6 +823,7 @@ struct RtFrameConstants {
     float room[4];  // g_room: the light a closed room's own air carries
     float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
     float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
+    float water_low[4], water_high[4];  // g_water_low, g_water_high: RtWaterBox
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -809,7 +839,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 52u * 16u);
+static_assert(sizeof(RtFrameConstants) == 54u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -2081,6 +2111,7 @@ private:
         std::uint32_t body = 0u;  // the stage's
         std::uint8_t owner = 0u;  // 1 + body, as WaterItems names the draws'
         float translation[3]{};
+        float low[3]{}, high[3]{};  // the box it lies in, in the stage's world (TracedRing)
     };
     std::vector<WaterRing> water_rings_;
     std::unordered_map<std::uint64_t, std::uint64_t> ring_triangles_;  // by its key, the triangles a ring's structure was last built over (TracedRing::revision)
@@ -2105,6 +2136,7 @@ private:
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
     bool rings_placed_ = false;
+    RtWaterBox water_box_{};  // this frame's
     void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);
     // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance
     // the first is and how many there are, two words a ring, then their bodies' rows in the eye's space. A row's byte in
