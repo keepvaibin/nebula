@@ -1,14 +1,21 @@
 # SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
-"""The tracer's spatiotemporal blue noise: make_blue_noise.py turns | check
+"""The tracer's spatiotemporal blue noise: make_blue_noise.py tile | turns | check
 
+tile   makes the tile (runtime/src/render/rt/rt_blue_noise.inc), then checks.
 turns  searches the 64 slices' turns and writes them into runtime/shaders/rt/rt_noise_fill.hlsl (kTurns), then checks.
 check  measures the 64 slices as rt_noise_fill.hlsl builds them: their low bands over space and time, and what running means of
        8 and 24 frames leave of lights the search never saw, beside what the R2 turns before them left. Refuses white noise, the
-       same slices in rising order and the R2 turns themselves by the same measures (the planted faults).
+       same slices in rising order, the R2 turns themselves and a tile blue only as a whole by the same measures (the planted faults).
 
-A slice is the tile (runtime/src/render/rt/rt_blue_noise.inc: four void-and-cluster runs) plus its turn, on the circle of 256, for
-two pairs of numbers (xy, zw). Its blue holds in every slice; what a running mean over time leaves is the turns' to settle. Over a
+The tile is four void-and-cluster runs (Ulichney 1993), and what it leaves out is blue too: a pass with a ray at every second pixel
+of a checkerboard, or at one in four ((x + 2 y) & 3), reads only those pixels of a slice in a frame. Of a tile blue as a whole alone
+such a part is near white noise: its rays stood in clumps the denoiser shows as blotches that boil. Two values repel each other here
+as members of the whole, once more where both lie in one half, and once more where both lie in one quarter (pull). Measured (12-24),
+a frame's error after a blur of 3 pixels, beside a plain tile's: a ray at every pixel 1.02 of it, at every second 0.37, at one in
+four 0.49; once every pixel has had its ray the parts are the whole again: 1.02.
+
+A slice is the tile plus its turn, on the circle of 256, for two pairs of numbers (xy, zw). Its blue holds in every slice; what a running mean over time leaves is the turns' to settle. Over a
 tile whose pairs are even that error is, exactly, the sum over pairs of frames of (how much the mean weighs both) x K(the turns'
 difference), K the light's own correlation with itself moved by that much. K here is the mean over lights of the kinds the passes
 draw for (kernel()): a step in one number (ONE its weight), a step, a slope and a lamp over the cosine's disc, a lobe. The search
@@ -81,6 +88,71 @@ def search(job):
             p[0, i], p[1, i] = x, y
         heat *= cool
     return sum(share(p[0, i], p[1, i], i) for i in range(SLICES)), p.T.tolist()
+
+
+HALF, QUARTER = 0.5, 0.25  # how much the halves' and the quarters' own evenness counts beside the whole's
+
+
+def pull(half, quarter, sigma=1.9):
+    """How two values repel each other by how far apart they lie: [y][x], round the tile. A part's pixels lie further apart by the
+    root of its share, and so does what it takes for near."""
+    d = (np.arange(N) + N // 2) % N - N // 2
+    y, x = np.meshgrid(d, d, indexing="ij")
+    near = [np.exp(-(x * x + y * y) / (2.0 * share * sigma ** 2)) for share in (1, 2, 4)]
+    return near[0] + half * ((x + y) % 2 == 0) * near[1] + quarter * ((x + 2 * y) % 4 == 0) * near[2]
+
+
+def void_and_cluster(job):
+    """One run's ranks as bytes: Ulichney's, by the pull above."""
+    seed, half, quarter = job
+    k, size = pull(half, quarter), N * N
+    first = size // 10
+    on = np.zeros(size, bool)
+    on[np.random.default_rng(seed).permutation(size)[:first]] = True
+
+    def about(i):
+        return np.roll(k, (i // N, i % N), (0, 1)).ravel()
+
+    energy = sum(about(i) for i in np.flatnonzero(on))
+
+    def take():
+        i = int(np.argmax(np.where(on, energy, -np.inf)))
+        on[i] = False
+        return i, energy - about(i)
+
+    def give():
+        i = int(np.argmin(np.where(on, np.inf, energy)))
+        on[i] = True
+        return i, energy + about(i)
+
+    taken, given = 0, -1
+    while taken != given:
+        taken, energy = take()
+        given, energy = give()
+    rank, on_first, energy_first = np.zeros(size, np.int64), on.copy(), energy.copy()
+    for r in range(first - 1, -1, -1):
+        i, energy = take()
+        rank[i] = r
+    on, energy = on_first, energy_first
+    for r in range(first, size):
+        i, energy = give()
+        rank[i] = r
+    return (rank * 256 // size).reshape(N, N)
+
+
+def tile(half, quarter):
+    return np.stack([void_and_cluster((seed, half, quarter)) for seed in range(1, 5)], -1)
+
+
+def sparse(base, turn):
+    """A frame's error of each number after a blur of 3 pixels, root mean square over eight slices: with a ray at every pixel, at
+    every second, at one in four; the parts' mean over the frames that make them whole."""
+    y, x = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
+    e = np.concatenate([np.moveaxis(p, -1, 0) for p in slices(base, turn[::8])]) - 0.5
+    out = []
+    for parts in ([np.ones((N, N))], [(x + y) % 2 == p for p in (0, 1)], [(x + 2 * y) % 4 == p for p in range(4)]):
+        out.append(np.mean([np.sqrt(np.mean((blur(c * p, 3.0) / blur(p * 1.0, 3.0)) ** 2)) for c in e for p in parts]))
+    return out
 
 
 def read_tile():
@@ -159,6 +231,7 @@ def report(name, p):
 
 
 SPACE_MOST, TIME_MOST = 0.12, 0.50  # of white noise's
+SPARSE_MOST = 1.10, 0.50, 0.60  # of a plain tile's error (sparse)
 # Of the R2 turns' raw error. zw's own limit: R2's z and w already left a third less in one number than its x did.
 ONE_MOST, PAIR_MOST = {0: 0.70, 2: 1.00}, 1.10
 
@@ -175,18 +248,37 @@ def settles(name, base, turn, before):
     return good
 
 
+def even_in_parts(name, base, plain, turn):
+    shares_ = [a / b for a, b in zip(sparse(base, turn), sparse(plain, turn))]
+    print("  %s, a frame's blurred error beside a plain tile's: a ray a pixel %.2f, every second %.2f, one in four %.2f" % ((name,) + tuple(shares_)))
+    return all(a < b for a, b in zip(shares_, SPARSE_MOST))
+
+
 def check():
     base, turn = read_tile(), read_turns()
+    plain = tile(0.0, 0.0)
     p = slices(base, turn)
     before = {pair: left(slices(base, R2)[..., pair:pair + 2]) for pair in (0, 2)}
     ok = report("the noise", p)
     ok = settles("the noise", base, turn, before) and ok
+    ok = even_in_parts("the noise", base, plain, turn) and ok
     white = report("planted, white noise", np.random.default_rng(1).random((SLICES, N, N, 1)))
     rising = report("planted, the slices in rising order", np.sort(p[..., :1], axis=0))
     r2 = settles("planted, R2", base, R2, before)
-    ok = ok and not white and not rising and not r2
+    whole = even_in_parts("planted, blue only as a whole", np.roll(plain, 5, 0), plain, turn)
+    ok = ok and not white and not rising and not r2 and not whole
     print("PASS" if ok else "FAILED")
     return 0 if ok else 1
+
+
+def make_tile():
+    with open(TILE, encoding="utf-8", newline="") as f:
+        text = f.read()
+    values = tile(HALF, QUARTER).ravel()
+    rows = "".join("    " + ",".join(map(str, values[r:r + 32])) + ",\n" for r in range(0, values.size, 32))
+    with open(TILE, "w", encoding="utf-8", newline="") as f:
+        f.write(text[:text.index("{\n") + 2] + rows + "};\n")
+    return check()
 
 
 def make():
@@ -205,7 +297,7 @@ def make():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["turns"], ["check"]):
+    if sys.argv[1:] not in (["tile"], ["turns"], ["check"]):
         sys.stderr.write(__doc__ + "\n")
         sys.exit(2)
-    sys.exit(make() if sys.argv[1] == "turns" else check())
+    sys.exit({"tile": make_tile, "turns": make, "check": check}[sys.argv[1]]())
