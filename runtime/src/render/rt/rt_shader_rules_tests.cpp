@@ -1330,7 +1330,8 @@ bool a_passes_groups_are_its_grids() {
         for (const char c : walk.substr(at + 11u, end - at - 11u)) {
             file += c >= 'A' && c <= 'Z' ? std::string("_") + static_cast<char>(c - 'A' + 'a') : std::string(1u, c);
         }
-        file = file == "rt_transmit_reference" ? "rt_transmit" : file;  // (the reference's is transmit's own main)
+        // (The reference's is transmit's own main, and the short denoiser's last pass the blur's.)
+        file = file == "rt_transmit_reference" ? "rt_transmit" : file == "rt_denoise_blur_last" ? "rt_denoise_blur" : file;
         const std::string text = shader((file + ".hlsl").c_str());
         const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u);") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
         ++nodes;

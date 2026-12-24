@@ -553,8 +553,8 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         if (for_lines(kRtNodes[i]) ? !plan.lines : for_lamps(kRtNodes[i]) && !plan.lamps) {
             continue;
         }
-        if (rt_denoises(kRtNodes[i]) && !(plan.lamps || plan.indirect || plan.reflect)) {
-            continue;  // no signal of its was traced
+        if (rt_denoises(kRtNodes[i]) && (!(plan.lamps || plan.indirect || plan.reflect) || !rt_denoises_so(kRtNodes[i], in.short_denoiser))) {
+            continue;  // no signal of its was traced, or the other form's
         }
         if (plan.guides && rt_takes_denoised(kRtNodes[i])) {
             continue;  // the signals go out raw: the composite's raw nodes run
@@ -1999,6 +1999,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.volume = in.air && volume_level(in.parts) != 0u;
+    plan_in.short_denoiser = rt_short_denoiser(in.parts);
     release_retired(in.frame_index);
     last_frame_ = in.frame_index;
     backend_.frame(in.frame_slot);
@@ -2272,6 +2273,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // way, rt_scatter.hlsl: its scattered light and the lamps' glow in it, in a stage with no air too), and wherever a
     // beam's cone shines (its own dust lit in a stage with no air).
     plan_in.volume = ((in.air > 0.0f && std::isfinite(in.air)) || in.under_water || in.beams) && volume_level(in.parts) != 0u;
+    plan_in.short_denoiser = rt_short_denoiser(in.parts);
     const RtPlan plan = rt_plan(plan_in);
     first_mark(3u);
     if (plan.count == 0u) {
@@ -2776,9 +2778,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::DenoiseConfidence) {
-                pc.pass[3] = (denoised_history ? 1u : 0u) | (takes(0u) ? 2u : 0u);
+                pc.pass[3] = (denoised_history && sure_before_ ? 1u : 0u) | (takes(0u) ? 2u : 0u);
             } else if (node.shader == RtShader::DenoiseTemporal) {
-                pc.pass[3] = denoised_history ? 1u : 0u;
+                pc.pass[3] = (denoised_history ? 1u : 0u) | (takes(8u) ? 2u : 0u);
             } else if (node.shader == RtShader::ClearTime) {
                 pc.pass[1] = checker;  // the pixels the checkerboard left out, which it fills
                 pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
@@ -3108,6 +3110,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;
     probes_before_ = written[static_cast<std::size_t>(RtRes::ProbePlace)] != 0u;
+    sure_before_ = written[static_cast<std::size_t>(RtRes::SignalsSure)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;
     // The reactive pass's reads, for the scene's end (reactive()): what changed this frame, where it ran.

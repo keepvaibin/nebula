@@ -9,6 +9,8 @@
 // A pixel new on the picture (uncovered, or its light just changed) has a frame or two of rays behind it and would show their grain. Until it has four its
 // disc is wider, up to sixteen pixels, and has sixteen taps, which count by the frames behind them, and it itself for less. By its light a tap is then
 // asked against what one frame strays by there (rt_noise_root): where a ray in forty brings the light its first frame is black, and its neighbours' is no other.
+// NEBULA_RT_BLUR_LAST: the short denoiser's (rt_denoise_blur_last.hlsl), which writes what the composite takes as the last pass does. No pass after it steadies
+// the disc's turns, so there it stands still.
 #include "rt_denoise_common.hlsli"
 
 Texture2D<uint2> g_slow : register(t9);     // the two averages (rt_denoise_packed.hlsli)
@@ -17,7 +19,12 @@ Texture2D<float4> g_normals : register(t11);
 Texture2D<float4> g_move : register(t12);   // z the lobe's roughness
 Texture2D<uint2> g_told : register(t13);    // the noise left in the two, the frames behind them
 Texture2D<float2> g_hits : register(t14);   // how far off the diffuse's source is, and the specular's image
+#ifdef NEBULA_RT_BLUR_LAST
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);   // a: the frames behind it
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);  // a: how far off its image stands
+#else
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals_out : register(u0);
+#endif
 
 static const uint kTaps = 8u, kTapsYoung = 16u;
 static const float kAnyLight = 1.0e3f;  // the noise of a pixel with nothing behind it: whatever light its surface has is its own
@@ -50,7 +57,11 @@ void blur_pixel(uint2 id, int2 size) {
     const float curve = denoise_lay(g_guide, pixel, guide, size, normal, pixel_wide, side, up);
     const float across_d = rt_across_bend(radius_d * pixel_wide, curve, 0.4f, pixel_wide);
     const float across_s = rt_across_bend(radius_s * pixel_wide, curve, 0.02f + 0.75f * rough * rough, pixel_wide);
+#ifdef NEBULA_RT_BLUR_LAST
+    const float turn = denoise_turn_wide(2u);
+#else
     const float turn = denoise_turn_wide(g_more.y + 2u);
+#endif
     float weight_d = young_d ? (0.25f + frames_d) / kRtYoungFrames : 1.0f, weight_s = young_s ? (0.25f + frames_s) / kRtYoungFrames : 1.0f;
     float3 sum_d = diffuse * weight_d, sum_s = specular * weight_s;
     const uint taps = young_d || young_s ? kTapsYoung : kTaps;
@@ -94,18 +105,32 @@ void blur_pixel(uint2 id, int2 size) {
             }
         }
     }
+#ifdef NEBULA_RT_BLUR_LAST
+    g_diffuse_out[id] = rt_finite(float4(sum_d / weight_d, frames_d));
+    g_specular_out[id] = rt_finite(float4(sum_s / weight_s, hits.y));
+#else
     g_signals_out[id] = uint2(denoise_packed(sum_d / weight_d), denoise_packed(sum_s / weight_s));
+#endif
 }
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
+#ifdef NEBULA_RT_BLUR_LAST
+    g_diffuse_out.GetDimensions(width, height);
+#else
     g_signals_out.GetDimensions(width, height);
+#endif
     if (id.x < width && id.y < height) {
         if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
             blur_pixel(id.xy, int2(width, height));
         } else {
+#ifdef NEBULA_RT_BLUR_LAST
+            g_diffuse_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_specular_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+#else
             g_signals_out[id.xy] = uint2(kNoLight, kNoLight);
+#endif
         }
     }
 }

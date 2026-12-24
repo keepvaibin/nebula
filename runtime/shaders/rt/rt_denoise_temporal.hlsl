@@ -11,7 +11,7 @@
 // A memory lasts for as long as the light about it is sure to stand (rt_denoise_confidence.hlsl).
 // Writes the averages, and for the blurs how far each signal strays from frame to frame and pixel to pixel, both together: the variance
 // about the pixel is never dropped, however old its history.
-// Pass constants: g_pass.w bit 0 the frame before's averages are there.
+// Pass constants: g_pass.w bit 0 the frame before's averages are there, bit 1 the third pass's answer is (t17; else kRtShortSure).
 #include "rt_denoise_common.hlsli"
 #include "rt_denoise_tile.hlsli"
 
@@ -306,8 +306,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
         const uint2 own = s_light[middle];
         const float rate = rt_history_scale(), most = rt_lasts(kRtSlowFrames, rate);
-        float2 sure = float2(1.0f, 1.0f);
-        [branch] if (was.stood.away > 0.0f) {
+        float2 sure = float2(kRtShortSure, kRtShortSure);
+        [branch] if (was.stood.away > 0.0f && (g_pass.w & 2u) != 0u) {
             uint blocks_wide, blocks_high;
             g_sure.GetDimensions(blocks_wide, blocks_high);
             sure = g_sure.SampleLevel(g_linear, (float2(pixel) + 0.5f) / (3.0f * float2(blocks_wide, blocks_high)), 0.0f);

@@ -267,6 +267,10 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::SignalsBlur, RtRes::Guide, RtRes::Motion, RtRes::DenoiseMove, RtRes::DenoiseNoise, RtRes::SignalsHit, RtRes::DiffuseOutBefore,
       RtRes::SpecularOutBefore},
      {RtRes::DiffuseOut, RtRes::SpecularOut}, RtCache::None, RtGrid::Pixels, 0u, 1u},
+    // The short denoiser's blur, its last pass (rt_short_denoiser), in place of the two above.
+    {RtShader::DenoiseBlurLast, "denoise-blur-last",
+     {RtRes::SignalsSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseMove, RtRes::DenoiseNoise, RtRes::SignalsHit}, {RtRes::DiffuseOut, RtRes::SpecularOut},
+     RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The path-traced reference (RtPlan::paths): the path tracer adds this frame's paths to the frame before's means
     // (none where the view moved or the frame before was not the reference's); its means as the denoiser's images. The
     // real-time ReflectOut and Apply follow.
@@ -414,7 +418,14 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
 // Whether a node is the built-in denoiser's.
 [[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
     return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseGradient || node.shader == RtShader::DenoiseConfidence ||
-           node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseBlur || node.shader == RtShader::DenoisePostblur;
+           node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseBlur || node.shader == RtShader::DenoisePostblur ||
+           node.shader == RtShader::DenoiseBlurLast;
+}
+// Whether it runs in this form of the denoiser: the short one (rt_short_denoiser) traces nothing again and has one blur.
+[[nodiscard]] constexpr bool rt_denoises_so(const RtNode& node, bool short_form) noexcept {
+    return node.shader == RtShader::DenoiseBlurLast ? short_form
+           : short_form                             ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal
+                                                    : rt_denoises(node);
 }
 // Whether a node takes or makes the built-in denoiser's pictures: none of them is planned where an outside denoiser takes the signals raw
 // (RtPlan::guides); the composite's raw nodes run in their place.
@@ -439,6 +450,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
     return (node.shader == RtShader::Apply && (raw || denoised || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
            (node.shader == RtShader::DenoisePreblur && raw) || (node.shader == RtShader::DenoiseConfidence && res == RtRes::SignalsGradient) ||
+           (node.shader == RtShader::DenoiseTemporal && res == RtRes::SignalsSure) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::Transmit && (raw || denoised)) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
@@ -841,6 +853,12 @@ struct RtPartsRequest {
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at Ultra, whose smooth mirrors have a ray at
 // every pixel.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 4u; }
+
+// Whether the built-in denoiser takes its short form (rt_denoises_so): where every signal it filters, the lamps', the bounce light and the reflections, is at
+// low or off, as on Low.
+[[nodiscard]] constexpr bool rt_short_denoiser(std::uint32_t parts) noexcept {
+    return rt_part_level(parts, 1u) <= 1u && rt_part_level(parts, 2u) <= 1u && rt_part_level(parts, 3u) <= 1u;
+}
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
 // below Ultra the light through water, glass and crystals (the transmit and clear passes) is traced at half the
@@ -2026,6 +2044,7 @@ private:
     bool clear_before_ = false;       // the frame before ran the clear layer's filter: its average and guide are its
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs are there
     bool probes_before_ = false;    // the frame before ran the denoiser's gradients: its samples are there
+    bool sure_before_ = false;      // the frame before said how sure the memories are
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
     bool paths_before_ = false;     // the frame before ran the path tracer: its means are its history
     float paths_began_[3][4]{};     // the view (world_from_eye) the path tracer's means began at (rt_view_held_since)
@@ -2120,6 +2139,7 @@ struct RtPlanInput {
     // sun unshadowed and the passes are not planned. Each part plans its own passes alone:
     // the radiance cache and the shading frame run wherever any part that shades hits does (RtPlan::cache).
     bool sun = true;
+    bool short_denoiser = false;  // rt_short_denoiser
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
