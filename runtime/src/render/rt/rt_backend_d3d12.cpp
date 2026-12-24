@@ -191,6 +191,8 @@ struct Backend::State {
         gpu::Use use = gpu::Use::ComputeRead;
         std::uint32_t depth = 1u;  // above 1: a volume
         bool prepared = false;     // put in its pass's use by prepare for this level: the dispatch changes nothing
+        bool begun = false;        // on its way from `use` to `coming` (prepare's `ahead`): touched by nothing before take ends that
+        gpu::Use coming = gpu::Use::ComputeRead;
         std::uint64_t heap_at = 0u, heap_bytes = 0u;  // the part of its heap a placed one takes (image_heap)
     };
     std::vector<Image> images;
@@ -206,15 +208,15 @@ struct Backend::State {
     std::vector<std::uint32_t> image_heap;  // by image
     HeapHolders holders;                    // alias's, and its barriers, kept so a frame allocates nothing new
     std::vector<D3D12_TEXTURE_BARRIER> alias_barriers;
-    // The async compute queue (begin_async): its commands a frame slot, one list, its timeline fence and the value each
-    // slot last signalled (the slot's allocator is reset only once the queue has passed it).
+    // The async compute queue (begin_async): its commands a submission of the frame and frame slot, one list, its timeline fence and the value each
+    // last signalled (an allocator is reset only once the queue has passed it).
     ComPtr<ID3D12CommandQueue> compute_queue;
-    ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight];
+    ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight][kAsyncLanes];
     ComPtr<ID3D12GraphicsCommandList4> compute_list;
     ComPtr<ID3D12Fence> compute_fence, follows_fence;  // follows_fence: the graphics queue's, for async_follows alone
     std::uint64_t compute_value = 0u, follows_value = 0u;
-    std::uint64_t compute_slot_value[kFramesInFlight]{};
-    unsigned compute_slot = 0u;
+    std::uint64_t compute_slot_value[kFramesInFlight][kAsyncLanes]{};
+    unsigned compute_slot = 0u, compute_lane = 0u;
     bool compute_open = false;
     DescriptorRing* descriptors = nullptr;
     std::unique_ptr<PassSet> set = std::make_unique<PassSet>();  // its passes and who makes them; kept past a stop while busy
@@ -230,13 +232,14 @@ struct Backend::State {
     ComPtr<ID3D12Resource> times_read;
     const std::uint64_t* times_mapped = nullptr;
     bool timed[kFramesInFlight][kTimedStretches]{};
+    bool timed_async[kFramesInFlight][kTimedStretches]{};  // marked in the async queue's commands, whose ticks may be others
     double ms_per_tick = 0.0;  // the direct queue's timestamp frequency (0: none known)
-    // The async submission's two timestamps a frame slot (begin_async, end_async), resolved into `async_times_read` on
+    // Each async submission's two timestamps a frame slot (begin_async, end_async), resolved into `async_times_read` on
     // the compute queue's own list; its queue's frequency (queue_times puts both queues on the CPU's clock).
     ComPtr<ID3D12QueryHeap> async_times;
     ComPtr<ID3D12Resource> async_times_read;
     const std::uint64_t* async_times_mapped = nullptr;
-    bool async_timed[kFramesInFlight]{};
+    bool async_timed[kFramesInFlight][kAsyncLanes]{};
     std::uint64_t async_frequency = 0u;
     // prepare's UAV barriers (an image written again with no read between), kept so a frame allocates nothing new.
     std::vector<D3D12_RESOURCE_BARRIER> written_again;
@@ -244,6 +247,16 @@ struct Backend::State {
         for (Image& image : images) {
             image.prepared = false;
         }
+    }
+    // `image` put in the use `to`: a change begun ahead ended first, then what is left to change (nothing, where it was begun for this use).
+    static void take(BarriersD3D12& uses, Image& image, gpu::Use to) {
+        if (image.begun) {
+            uses.end_texture(image.texture.Get(), image.use, image.coming);
+            image.use = image.coming;
+            image.begun = false;
+        }
+        uses.texture(image.texture.Get(), image.use, to);
+        image.use = to;
     }
     // Buffers passes write and builds read.
     struct OwnBuffer {
@@ -738,9 +751,9 @@ bool Backend::start(gpu::Device* device, void*) {
         bool made = SUCCEEDED(state->device->CreateCommandQueue(&compute_desc, IID_PPV_ARGS(&state->compute_queue))) &&
                     SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence))) &&
                     SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->follows_fence)));
-        for (unsigned slot = 0; made && slot < kFramesInFlight; ++slot) {
+        for (unsigned at = 0; made && at < kFramesInFlight * kAsyncLanes; ++at) {
             made = SUCCEEDED(state->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE,
-                                                                   IID_PPV_ARGS(&state->compute_allocators[slot])));
+                                                                   IID_PPV_ARGS(&state->compute_allocators[at / kAsyncLanes][at % kAsyncLanes])));
         }
         made = made && SUCCEEDED(state->device->CreateCommandList1(0u, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_FLAG_NONE,
                                                                    IID_PPV_ARGS(&state->compute_list)));
@@ -750,7 +763,7 @@ bool Backend::start(gpu::Device* device, void*) {
             // Its timestamps (a compute queue writes them as a direct one does), for the queues' spans.
             D3D12_QUERY_HEAP_DESC async_desc{};
             async_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-            async_desc.Count = 2u * kFramesInFlight;
+            async_desc.Count = 2u * kFramesInFlight * kAsyncLanes;
             void* mapped = nullptr;
             if (SUCCEEDED(state->compute_queue->GetTimestampFrequency(&state->async_frequency)) && state->async_frequency != 0u &&
                 SUCCEEDED(state->device->CreateQueryHeap(&async_desc, IID_PPV_ARGS(&state->async_times)))) {
@@ -769,8 +782,10 @@ bool Backend::start(gpu::Device* device, void*) {
             state->compute_fence.Reset();
             state->follows_fence.Reset();
             state->compute_list.Reset();
-            for (ComPtr<ID3D12CommandAllocator>& allocator : state->compute_allocators) {
-                allocator.Reset();
+            for (auto& of_slot : state->compute_allocators) {
+                for (ComPtr<ID3D12CommandAllocator>& allocator : of_slot) {
+                    allocator.Reset();
+                }
             }
         }
         std::fprintf(stderr, "[rt] d3d12: async compute queue %s\n", made ? "on" : "off (the graphics queue runs the async steps)");
@@ -1282,6 +1297,14 @@ void Backend::alias(std::uint32_t image) {
     State::Image& next = s.images[image];
     // Every image that held any of the memory: several, where it took the place of more than one.
     const std::vector<std::uint32_t>& ended = s.holders.take(image, s.image_heap[image], next.heap_at, next.heap_bytes);
+    // (One begun for a pass that then was not recorded: its change ends while the memory is still its own.)
+    BarriersD3D12 begun{s.commands.Get()};
+    for (const std::uint32_t held : ended) {
+        if (s.images[held].begun) {
+            State::take(begun, s.images[held], s.images[held].coming);
+        }
+    }
+    begun.issue();
     ComPtr<ID3D12GraphicsCommandList7> enhanced;
     if (BarrierPath::enhanced() && SUCCEEDED(s.commands.As(&enhanced))) {
         // Each earlier holder closed from the use it is in (its writes out of the caches, then no access), then the new
@@ -1346,26 +1369,27 @@ void Backend::alias(std::uint32_t image) {
 
 bool Backend::async_compute() const noexcept { return state_ != nullptr && state_->compute_queue != nullptr; }
 
-void* Backend::begin_async(unsigned frame_slot) {
+void* Backend::begin_async(unsigned frame_slot, unsigned lane) {
     State& s = *state_;
-    if (s.compute_queue == nullptr) {
+    if (s.compute_queue == nullptr || lane >= kAsyncLanes) {
         return nullptr;
     }
     if (s.compute_open) {
         return s.compute_list.Get();
     }
     const unsigned slot = frame_slot % kFramesInFlight;
-    // The slot's allocator is reset only once the queue has passed what it last recorded there.
-    if (!s.compute_reached(s.compute_slot_value[slot])) {
+    // The allocator is reset only once the queue has passed what it last recorded there.
+    if (!s.compute_reached(s.compute_slot_value[slot][lane])) {
         throw std::runtime_error("device lost: the async compute queue never finished its work");
     }
-    if (FAILED(s.compute_allocators[slot]->Reset()) || FAILED(s.compute_list->Reset(s.compute_allocators[slot].Get(), nullptr))) {
+    if (FAILED(s.compute_allocators[slot][lane]->Reset()) || FAILED(s.compute_list->Reset(s.compute_allocators[slot][lane].Get(), nullptr))) {
         return nullptr;
     }
     s.compute_slot = slot;
+    s.compute_lane = lane;
     s.compute_open = true;
     if (s.async_times != nullptr) {
-        s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2u);
+        s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (slot * kAsyncLanes + lane) * 2u);
     }
     return s.compute_list.Get();
 }
@@ -1377,7 +1401,7 @@ std::uint64_t Backend::end_async() {
     }
     s.compute_open = false;
     if (s.async_times != nullptr) {
-        const UINT at = s.compute_slot * 2u;
+        const UINT at = (s.compute_slot * kAsyncLanes + s.compute_lane) * 2u;
         s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at + 1u);
         s.compute_list->ResolveQueryData(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at, 2u, s.async_times_read.Get(),
                                          std::uint64_t{at} * 8u);
@@ -1397,8 +1421,8 @@ std::uint64_t Backend::end_async() {
         return 0u;
     }
     ++s.compute_value;
-    s.compute_slot_value[s.compute_slot] = s.compute_value;
-    s.async_timed[s.compute_slot] = s.async_times != nullptr;
+    s.compute_slot_value[s.compute_slot][s.compute_lane] = s.compute_value;
+    s.async_timed[s.compute_slot][s.compute_lane] = s.async_times != nullptr;
     return s.compute_value;
 }
 
@@ -1476,9 +1500,8 @@ void* Backend::image_to_copy(std::uint32_t image) {
     }
     State::Image& target = state_->images[image];
     BarriersD3D12 uses{state_->commands.Get()};
-    uses.texture(target.texture.Get(), target.use, gpu::Use::CopySource);
+    State::take(uses, target, gpu::Use::CopySource);
     uses.issue();
-    target.use = gpu::Use::CopySource;
     target.prepared = false;
     return target.texture.Get();
 }
@@ -1489,9 +1512,8 @@ void* Backend::image_to_sample(std::uint32_t image) {
     }
     State::Image& target = state_->images[image];
     BarriersD3D12 uses{state_->commands.Get()};
-    uses.texture(target.texture.Get(), target.use, gpu::Use::ShaderRead);
+    State::take(uses, target, gpu::Use::ShaderRead);
     uses.issue();
-    target.use = gpu::Use::ShaderRead;
     target.prepared = false;
     return target.texture.Get();
 }
@@ -1501,12 +1523,9 @@ void* Backend::image_to_write(std::uint32_t image) {
         return nullptr;
     }
     State::Image& target = state_->images[image];
-    if (target.use != gpu::Use::ComputeWrite) {
-        BarriersD3D12 uses{state_->commands.Get()};
-        uses.texture(target.texture.Get(), target.use, gpu::Use::ComputeWrite);
-        uses.issue();
-        target.use = gpu::Use::ComputeWrite;
-    }
+    BarriersD3D12 uses{state_->commands.Get()};
+    State::take(uses, target, gpu::Use::ComputeWrite);
+    uses.issue();
     target.prepared = false;
     return target.texture.Get();
 }
@@ -1545,19 +1564,17 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         UINT again_count = 0u;
         for (const std::uint32_t read : binds.reads) {
             if (State::Image* image = image_of(read); image != nullptr && !image->prepared) {
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeRead);
-                image->use = gpu::Use::ComputeRead;
+                State::take(uses, *image, gpu::Use::ComputeRead);
             }
         }
         for (const std::uint32_t write : binds.writes) {
             if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
-                if (image->use == gpu::Use::ComputeWrite && !binds.write_apart) {
+                if (image->use == gpu::Use::ComputeWrite && !image->begun && !binds.write_apart) {
                     again[again_count].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                     again[again_count].UAV.pResource = image->texture.Get();
                     ++again_count;
                 }
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeWrite);
-                image->use = gpu::Use::ComputeWrite;
+                State::take(uses, *image, gpu::Use::ComputeWrite);
             }
         }
         uses.issue();
@@ -1761,10 +1778,10 @@ double Backend::ms_per_tick() const noexcept {
     return state_ != nullptr && state_->times != nullptr ? state_->ms_per_tick : 0.0;
 }
 
-void Backend::prepare(const PassBinds* passes, std::size_t count) {
+void Backend::prepare(const PassBinds* passes, std::size_t count, std::span<const ImageUse> ahead) {
     State& s = *state_;
     s.forget_prepared();  // the level before's, recorded or not
-    if (passes == nullptr || count < 2u || s.commands == nullptr) {
+    if (passes == nullptr || (count < 2u && ahead.empty()) || s.commands == nullptr) {
         return;  // a level of one pass: its dispatch places its own barriers
     }
     const auto image_of = [&](std::uint32_t image) -> State::Image* {
@@ -1775,8 +1792,7 @@ void Backend::prepare(const PassBinds* passes, std::size_t count) {
     for (std::size_t p = 0; p < count; ++p) {
         for (const std::uint32_t read : passes[p].reads) {
             if (State::Image* image = image_of(read)) {
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeRead);
-                image->use = gpu::Use::ComputeRead;
+                State::take(uses, *image, gpu::Use::ComputeRead);
                 image->prepared = true;
             }
         }
@@ -1784,22 +1800,49 @@ void Backend::prepare(const PassBinds* passes, std::size_t count) {
     for (std::size_t p = 0; p < count; ++p) {
         for (const std::uint32_t write : passes[p].writes) {
             if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
-                if (image->use == gpu::Use::ComputeWrite) {
+                if (image->use == gpu::Use::ComputeWrite && !image->begun) {
                     D3D12_RESOURCE_BARRIER again{};
                     again.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                     again.UAV.pResource = image->texture.Get();
                     s.written_again.push_back(again);
                 }
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeWrite);
-                image->use = gpu::Use::ComputeWrite;
+                State::take(uses, *image, gpu::Use::ComputeWrite);
                 image->prepared = true;
             }
+        }
+    }
+    for (const ImageUse& later : ahead) {
+        const gpu::Use to = later.write ? gpu::Use::ComputeWrite : gpu::Use::ComputeRead;
+        if (State::Image* image = image_of(later.image); image != nullptr && !image->prepared && !image->begun && image->use != to) {
+            uses.begin_texture(image->texture.Get(), image->use, to);
+            image->coming = to;
+            image->begun = true;
         }
     }
     uses.issue();
     if (!s.written_again.empty()) {
         s.commands->ResourceBarrier(static_cast<UINT>(s.written_again.size()), s.written_again.data());
     }
+}
+
+void Backend::change(std::span<const ImageUse> uses) {
+    State& s = *state_;
+    if (s.commands == nullptr) {
+        return;
+    }
+    s.forget_prepared();
+    BarriersD3D12 changes{s.commands.Get()};
+    for (State::Image& image : s.images) {
+        if (image.texture != nullptr && image.begun) {
+            State::take(changes, image, image.coming);
+        }
+    }
+    for (const ImageUse& next : uses) {
+        if (next.image < s.images.size() && s.images[next.image].texture != nullptr) {
+            State::take(changes, s.images[next.image], next.write ? gpu::Use::ComputeWrite : gpu::Use::ComputeRead);
+        }
+    }
+    changes.issue();
 }
 
 void Backend::time_mark(unsigned stretch, bool end) {
@@ -1813,6 +1856,7 @@ void Backend::time_mark(unsigned stretch, bool end) {
         return;
     }
     s.timed[s.frame_slot][stretch] = true;
+    s.timed_async[s.frame_slot][stretch] = s.compute_open && s.commands.Get() == s.compute_list.Get();
     // A copy between two dispatches holds them apart (1.5 ms of a 4K walk): the passes' marks are copied out with the walk's own.
     const unsigned passes_end = kTimedPassFirst + kTimedPasses;
     for (unsigned n = stretch == kTimedWalk ? kTimedPassFirst : passes_end; n < passes_end; ++n) {
@@ -1833,7 +1877,11 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     }
     s.timed[slot][stretch] = false;
     const std::uint64_t* const at = s.times_mapped + std::size_t{slot * kTimedStretches + stretch} * 2u;
-    return at[1] > at[0] ? at[1] - at[0] : 0u;
+    const std::uint64_t ticks = at[1] > at[0] ? at[1] - at[0] : 0u;
+    if (s.timed_async[slot][stretch] && s.async_frequency != 0u && s.ms_per_tick > 0.0) {  // in the direct queue's ticks (ms_per_tick)
+        return static_cast<std::uint64_t>(static_cast<double>(ticks) * 1000.0 / (static_cast<double>(s.async_frequency) * s.ms_per_tick) + 0.5);
+    }
+    return ticks;
 }
 
 std::uint64_t Backend::timed_since(unsigned from, unsigned to, unsigned frame_slot) const {
@@ -1879,12 +1927,16 @@ bool Backend::queue_times(unsigned frame_slot, void* graphics_queue, QueueTimes&
         !cpu_ms_of(queue, graphics_frequency, graphics[1], out.graphics_end_ms)) {
         return false;
     }
-    if (s.async_timed[slot]) {
-        s.async_timed[slot] = false;
-        const std::uint64_t* const async = s.async_times_mapped + std::size_t{slot} * 2u;
-        out.async = async[1] > async[0] && cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[0], out.async_begin_ms) &&
-                    cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[1], out.async_end_ms);
-    }
+    const auto async_span = [&](unsigned lane, double& begin_ms, double& end_ms) {
+        if (!std::exchange(s.async_timed[slot][lane], false)) {
+            return false;
+        }
+        const std::uint64_t* const async = s.async_times_mapped + std::size_t{slot * kAsyncLanes + lane} * 2u;
+        return async[1] > async[0] && cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[0], begin_ms) &&
+               cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[1], end_ms);
+    };
+    out.async = async_span(kAsyncWater, out.async_begin_ms, out.async_end_ms);
+    out.aside = async_span(kAsyncWalk, out.aside_begin_ms, out.aside_end_ms);
     if (s.timed[slot][kTimedAhead]) {
         s.timed[slot][kTimedAhead] = false;
         const std::uint64_t* const ahead = s.times_mapped + std::size_t{slot * kTimedStretches + kTimedAhead} * 2u;

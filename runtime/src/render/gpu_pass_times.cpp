@@ -95,6 +95,7 @@ constexpr BucketName kBucketOf[] = {
     // The water's async submission beside the tracer's graphics work (core/rt_walk.cpp read_pass_times): the spectrum,
     // ripples, clipmap displacement and refits.
     {"water async", FrameBucket::AsyncSimulation},
+    {"tracer async", FrameBucket::WorldCache},  // the radiance cache's update (rt_walk.h RtSchedule::aside)
 };
 
 std::size_t index(FrameBucket bucket) noexcept {
