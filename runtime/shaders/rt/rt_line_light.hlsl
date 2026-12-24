@@ -96,10 +96,11 @@ float4 lines_shine(int2 pixel, LineOn on, bool fine, float laid, inout float u, 
                 line_ = lamp_line(last);
                 face.shares = float2(body ? shade_lamp_share(line_.met, on.made.roughness) : 0.0f, over ? shade_lamp_share(line_.met, on.made.coat_roughness) : 0.0f);
             }
-            if (line_.slot == on.self) {
+            const float share = max(face.shares.x, face.shares.y);  // (none where the mirror's rays show all of the line's body)
+            if (line_.slot == on.self || !(share > 0.0f)) {
                 continue;
             }
-            const float r = sqrt(line_.r2), least = laid / max(dot(line_.colour, kLuminance) * gloss, 1e-20f);
+            const float r = sqrt(line_.r2), least = laid / max(dot(line_.colour, kLuminance) * gloss * share, 1e-20f);
             // (The patch says how finely: every pixel of it takes the same segments, so its threads stay together.)
             RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, word.x & 0xFFFFu);
             const uint row = fine ? line_sharp_row(word, quarter) : line_wide_row(word, quarter), until = min(walk.piece + (1u << max(walk.level, row)), line_.count);

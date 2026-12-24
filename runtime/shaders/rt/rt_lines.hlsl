@@ -306,10 +306,11 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 if (own || faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) > kLineShows * laid) {
                     InterlockedOr(s_close[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
                 }
-                const float least = laid / max(power * asfloat(s_gloss[q]), 1e-20f);
                 [unroll] for (uint lobe = 0u; lobe < 8u; lobe += 4u) {
-                    if (s_dull[q + lobe] != 0u) {
-                        const uint2 start = line_row(q, lobe, line_, s_word[k] & 0xFFFFu, patches[q], least);
+                    // (What the mirrors' rays show of the line's body its highlight does not: all of it in a polished face.)
+                    const float share = s_dull[q + lobe] != 0u ? shade_lamp_share(line_.met, sqrt(asfloat(s_dull[q + lobe]))) : 0.0f;
+                    if (share > 0.0f) {
+                        const uint2 start = line_row(q, lobe, line_, s_word[k] & 0xFFFFu, patches[q], laid / max(power * asfloat(s_gloss[q]) * share, 1e-20f));
                         rows |= start.x << (q * 3u + lobe * 3u);
                         if (start.y != 0u) {
                             InterlockedOr(s_show[(q + lobe) * kLineWords + (k >> 5u)], 1u << (k & 31u));
