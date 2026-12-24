@@ -211,6 +211,11 @@ bool ray_reconstruction_takes_linear_light() {
                      holds(guides, "RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);"),
                  "the albedo guides are half floats (R6)");
     ok &= expect(!holds(body(guides, "void main(uint3 id"), "rt_tone("), "no guide is tone-mapped");
+    // The specular albedo is what the composite multiplies the reflection by, the paint's colour under a coat too.
+    ok &= expect(holds(shader("rt_reflect_out.hlsl"), "mirror_in_paint(made, shares, mirrors * seen + broad, i)") &&
+                     holds(guides, "mirrors = mirror_in_paint(made, shares, mirrors * shown, about) / shown;") &&
+                     holds(guides, "specular = lit ? saturate(rr_in_paint("),
+                 "the specular albedo is in the paint's colour where the composite's mirror is");
     // The albedos and the light in one set of primaries, whichever a denoiser asks for; Metal's own program in MetalFX's form.
     ok &= expect(holds(guides, "const bool rec709 = (g_pass.w & 16u) != 0u;") &&
                      holds(guides, "rec709 ? rt_brought_in(specular) : pbr_rec709_to_rec2020(specular)") &&

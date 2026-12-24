@@ -5,8 +5,8 @@
 // from the surface pass's images of this frame, at the picture's size:
 //   diffuse albedo: what the body sends back (the closure's diffuse, sheen and through shares); white where the sky is and
 //     on a surface that shows itself;
-//   specular albedo: what its faces mirror, its own and its clear coat's (pbr_mirrors of rt_mirror.hlsli mirror_surface), the
-//     weight the composite puts on R (rt_reflect_out.hlsl); 0 at the sky;
+//   specular albedo: what its faces mirror, its own and its clear coat's (pbr_mirrors of rt_mirror.hlsli mirror_surface), in its
+//     paint's colour as far as the composite puts it so (rr_in_paint): the weight on R (rt_reflect_out.hlsl); 0 at the sky;
 //   normal and roughness: the shading normal in the world (S.normal's, whole, where g_pass.w bit 1 says it is bound at
 //     t13; else the guide's packed one; rows of the eye-to-world turn in g_pass_value), the roughness of the faces that
 //     mirror (pbr_mirrors_rough) in w (Streamline's packed mode);
@@ -88,6 +88,30 @@ Texture2D<float2> g_layer_item2 : register(t18);  // its item from 1, in two hal
 Texture2D<float4> g_motion : register(t19);       // S.motion: xy the point's move in pixels to the frame before, z its
                                                   // distance there (0: not known)
 Texture2D<float4> g_motion2 : register(t20);      // the same of the clear layer's point, where g_pass.w bit 3
+
+// What the faces mirror, as the composite weighs it (rt_reflect_out.hlsl): under a clear coat in the paint's colour, as far as the paint's own light
+// covers it (mirror_in_paint). Given white there, a red pipe's red veil was no light its guides explain. How far is asked of all the rays about the pixel, each
+// the less the brighter it is: of its own ray alone the guide would hold that ray's noise. The sun's highlight is not in it.
+float3 rr_in_paint(int2 pixel, int2 size, float4 guide, PbrSurface made, PbrLook shares) {
+    float3 mirrors = pbr_mirrors(shares);
+    [branch] if (shares.coat > 0.0f && made.metalness < 1.0f) {
+        const float3 facing = rt_unpack_normal(guide.a);
+        float4 light = float4(0.0f, 0.0f, 0.0f, 0.0f), seen = light;
+        [loop] for (int k = 0; k < 9; ++k) {
+            const int3 at = int3(clamp(pixel + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), size - 1), 0);
+            const float4 theirs = g_guide.Load(at);
+            if (denoise_same_item(guide, theirs) && dot(rt_unpack_normal(theirs.a), facing) >= 0.9f) {
+                const float4 i = float4(max(g_indirect_raw.Load(at).rgb, 0.0f), 1.0f), r = float4(max(g_reflect_raw.Load(at).rgb, 0.0f), 1.0f);
+                light += (g_pass.w & 4u) != 0u && g_indirect_raw.Load(at).a >= 0.0f ? i / (1.0f + pbr_luminance(i.rgb)) : 0.0f;
+                seen += (g_pass.w & 1u) != 0u && g_reflect_raw.Load(at).a > 0.0f ? r / (1.0f + pbr_luminance(r.rgb)) : 0.0f;
+            }
+        }
+        const float3 about = light.a > 0.0f ? light.rgb / light.a : max(g_sky_light.rgb, 0.0f);
+        const float shown = max(pbr_luminance(mirrors * (seen.a > 0.0f ? seen.rgb / seen.a : about)) / max(pbr_luminance(mirrors), 1e-6f), 1e-6f);
+        mirrors = mirror_in_paint(made, shares, mirrors * shown, about) / shown;
+    }
+    return mirrors;
+}
 
 // What the mirrors show, from frame to frame (rt_rr_motion.hlsli). Every motion here is in pixels, from this frame to the one
 // before. Where the camera alone carried `at` (this frame's eye space), or 0 where it stood behind the eye then.
@@ -300,7 +324,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const PbrLook shares = mirror_look(g_item_map.Load(here).x, made, dot(eye_normal, -look), 0.0f, kRtFlat);
         hit = (g_pass.w & 1u) != 0u ? max(g_reflect_raw.Load(here).a, 0.0f) : 0.0f;
         diffuse = lit ? saturate(shares.diffuse + shares.sheen + shares.behind) : float3(1.0f, 1.0f, 1.0f);
-        specular = lit ? saturate(pbr_mirrors(shares)) : float3(0.0f, 0.0f, 0.0f);
+        specular = lit ? saturate(rr_in_paint(int2(id.xy), int2(int(width), int(height)), guide, made, shares)) : float3(0.0f, 0.0f, 0.0f);
         guide_normal = normalize(float3(dot(g_pass_value[0].xyz, eye_normal), dot(g_pass_value[1].xyz, eye_normal),
                                         dot(g_pass_value[2].xyz, eye_normal)));
         guide_roughness = pbr_mirrors_rough(made, shares);
