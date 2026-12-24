@@ -320,8 +320,11 @@ float rt_specular_facing(float facing, float rough) {
 // sample frame after frame (for as many seconds at any `rate`), and thirty frames of it say no more than a few. Taken for thirty, the specks a still view keeps were
 // thought to be the picture, and the blur left them.
 static const float kRtHeldDiffuse = 8.0f, kRtHeldSpecular = 4.0f;
+float rt_noise_root(float frames, float held, float rate) {
+    return sqrt(max(min(2.0f * frames - 1.0f, 2.0f * rt_lasts(kRtSlowFrames, rate)) / rt_lasts(held, rate), 1.0f));
+}
 float rt_noise_left(float spread, float frames, float held, float rate) {
-    return spread / sqrt(max(min(2.0f * frames - 1.0f, 2.0f * rt_lasts(kRtSlowFrames, rate)) / rt_lasts(held, rate), 1.0f));
+    return spread / rt_noise_root(frames, held, rate);
 }
 // The spread of nine pixels about a smooth slope through them, from their variance about their mean and the slope (`across`, `down`: a
 // pixel's step): what of it is grain. A highlight's flank, a penumbra, taken for noise, was blurred by a turning disc, which laid its own
@@ -338,6 +341,10 @@ float rt_age_other(float kept) {
 }
 float rt_age_one(float kept) {
     return kept - 32.0f * rt_age_other(kept);
+}
+// How much of a neighbour's lobe a lobe is, by their roughnesses: a polished ring takes nothing of the dull plate behind it.
+float rt_lobes_alike(float rough, float other) {
+    return saturate(1.0f - 8.0f * abs(other - rough));
 }
 // How much a tap `apart` (rt_apart) from the pixel weighs where noise of `left` is what parts them; `light` the pixel's perceived luma.
 float rt_light_weight(float apart, float left, float light) {
@@ -413,11 +420,13 @@ float rt_moved_frames(float most, float moved, float rate) {
 // ---- A mirror image's place.
 // The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
 // and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
-// blots. A smooth lobe's ray is hardly random, so it needs no memory while it slides; a wide one keeps a few frames (NRD and FidelityFX cap a
-// mirror's memory alike). It falls smoothly with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
-static const float kRtSlidingSmooth = 1.0f, kRtSlidingWide = 8.0f;
+// blots. A true mirror's ray is not random, so it needs no memory while it slides; a polished metal's is, and keeps kRtSlidingFew: by one alone the
+// Observatory's gold and red metal had each frame's grain, for what steadies it (rt_denoise_postblur.hlsl) holds as many; a wide one keeps a few more (NRD
+// and FidelityFX cap a mirror's memory alike). It falls smoothly with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
+static const float kRtSlidingMirror = 1.0f, kRtSlidingFew = 3.0f, kRtSlidingWide = 8.0f;
 float rt_frames_sliding(float frames, float slide, float rough, float rate) {
-    const float held = rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
+    const float few = lerp(kRtSlidingMirror, kRtSlidingFew, smoothstep(0.03f, 0.08f, rough));
+    const float held = rt_lasts(lerp(few, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
     return lerp(frames, min(frames, held), smoothstep(0.1f, 1.0f, slide * rate));
 }
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in

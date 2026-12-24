@@ -931,6 +931,40 @@ static void an_uncovered_patch_stays_smooth() {
     std::printf("an uncovered patch: grain %.3f on its fifth frame, %.3f on its eighth, %.3f settled; the old light shown counts %.2f after a change: %s\n", fifth, eighth, settled, static_cast<double>(old),
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
+// What fills a young pixel (rt_denoise_history_fix.hlsl): eight older taps of its surface, each by its light against what one frame strays by there
+// (rt_noise_root). A wall that few rays light keeps its light though most pixels' first frame is dark; on a metal whose rays agree next to nothing of another
+// image, four times as bright, runs in. The fault: the taps count whatever their light.
+static void a_young_pixel_is_filled_with_its_own_light() {
+    uint seed = 57u;
+    const auto filled = [&](float chance, float other, float share) {  // `chance` a ray is bright; `other` the light of `share` of the taps, over the wall's own
+        double sum = 0.0;
+        constexpr int kPixels = 20000;
+        for (int p = 0; p < kPixels; ++p) {
+            const auto ray = [&]() {  // the first pass's: seven rays' mean, one in ten bright
+                float v = 0.0f;
+                for (int k = 0; k < 7; ++k) {
+                    v += (chance == 1.0f ? 0.4f + 0.2f * rt_random(seed) : rt_random(seed) < chance ? 4.6f : 0.0444f) / 7.0f;
+                }
+                return v;
+            };
+            const float own = ray(), light = rt_perceived(own), grain = rt_perceived(0.5f) * (chance == 1.0f ? 0.05f : 0.6f), left = rt_noise_left(grain, 30.0f, kRtHeldDiffuse, 1.0f);
+            float weight = 0.25f + 1.0f, all = own * weight;
+            for (int k = 0; k < 8; ++k) {
+                const float there = (rt_random(seed) < share ? other : 1.0f) * (0.5f + 0.1f * (rt_random(seed) - 0.5f));
+                const float by = 4.0f * (g_blind ? 1.0f : rt_light_weight(std::abs(rt_perceived(there) - light), left * rt_noise_root(30.0f, kRtHeldDiffuse, 1.0f), light));
+                all += there * by;
+                weight += by;
+            }
+            sum += static_cast<double>(all / weight) / kPixels;
+        }
+        return sum / 0.5;
+    };
+    const double wall = filled(0.1f, 1.0f, 0.0f), beside = filled(1.0f, 4.0f, 0.5f);
+    const bool good = g_blind ? beside > 2.0 : std::abs(wall - 1.0) < 0.02 && std::abs(beside - 1.0) < 0.02;
+    g_ok = g_ok && good;
+    std::printf("a young pixel filled from a wall that few rays light shows %.3f of its light; a metal's, where half of the taps are another image's, %.3f: %s\n", wall, beside,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
 // One ray far over its eight neighbours is shared with them, none of its light lost (rt_lone, rt_denoise_temporal.hlsl): a wall of dim rays, one in 400
 // of them 60 times as bright. How far the pixels stray from the wall's light, and the wall's mean. A slope, an edge and a wall of grain are none. The
 // fault: the ray in its own mean and spread, as it was: never past them.
@@ -1056,11 +1090,13 @@ static void over_time() {
     const bool same = off < 0.001f && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f && black.x == 0.0f && black.y == 0.0f && black.z == 0.0f;
     g_ok = g_ok && same;
     std::printf("a colour perceived and back: off by %.5f of it: %s\n", static_cast<double>(off), same ? "ok" : "FAIL");
-    // A mirror image that slides (rt_frames_sliding): a smooth metal holds this frame's rays alone, a wide lobe eight frames, and what stands all of its own.
-    const float gold = rt_frames_sliding(30.0f, 4.0f, 0.14f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
-    const bool slides = gold == 1.0f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
+    // A mirror image that slides (rt_frames_sliding): a true mirror holds this frame's rays alone, a polished metal three frames, as many as the last pass
+    // steadies its light by, a wide lobe eight, and what stands all of its own.
+    const float glass = rt_frames_sliding(30.0f, 4.0f, 0.02f, 1.0f), gold = rt_frames_sliding(30.0f, 4.0f, 0.14f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
+    const bool slides = glass == 1.0f && gold == 3.0f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
     g_ok = g_ok && slides;
-    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on smooth metal, %.0f on dull: %s\n", static_cast<double>(gold), static_cast<double>(deck), slides ? "ok" : "FAIL");
+    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on a mirror, %.0f on polished metal, %.0f on dull: %s\n", static_cast<double>(glass), static_cast<double>(gold),
+                static_cast<double>(deck), slides ? "ok" : "FAIL");
     // A body breathes toward its own other finger, 5 units off, 0.4 units a frame (gi_along): what the sample weighs stays. Planted: it is left standing.
     const float3 finger = {0.0f, 0.0f, 5.0f};
     const auto weighed = [&](bool goes) {
@@ -2236,6 +2272,7 @@ int main() {
         a_light_that_goes_on_changing_is_not_held_long();
         a_pixel_alone_keeps_its_memory();
         an_uncovered_patch_stays_smooth();
+        a_young_pixel_is_filled_with_its_own_light();
         a_lone_ray_is_shared();
         another_things_image();
         a_shadow_is_blurred_by_its_penumbra();

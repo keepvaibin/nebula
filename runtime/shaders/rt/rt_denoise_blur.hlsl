@@ -72,7 +72,7 @@ void blur_pixel(uint2 id, int2 size) {
                     weight_d += w;
                 }
             } else {
-                w *= rt_specular_facing(facing, rough) * saturate(1.0f - 8.0f * abs(g_move.Load(int3(at, 0)).z - rough));
+                w *= rt_specular_facing(facing, rough) * rt_lobes_alike(rough, g_move.Load(int3(at, 0)).z);
                 if (w > 0.0f) {
                     const float4 s = g_specular.Load(int3(at, 0));
                     w *= rt_light_weight(rt_apart(rt_perceive(s.rgb), own_s), max(left_s, s.a), own_s.x);
