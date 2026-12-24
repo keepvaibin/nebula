@@ -3020,9 +3020,11 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(in_turn(air) && !in_turn(changed(air, "known && (froxel.x", "(froxel.x")) && !in_turn(changed(air, "float(turns) / rt_history", "1.0f / rt_history")),
                  "rt_volume.hlsl: half of the air's rays below High, and no froxel without light");
     // One neighbour, but in the turn all pixels look at their own kept samples again (rt_reuse_tests.cpp a_light_that_changes); between, the pixel's own is asked
-    // for its sight by gi_sure. Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change.
+    // for its sight by gi_sure. The neighbour lies where the blue noise says: of a white one's noise twice as much was left after a blur of three pixels.
+    // Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change; a white place.
     const auto asks = [](const std::string& text) {
         return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u || again ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame, every);") &&
+               holds(text, "const float2 u = rt_sample(id, slice_frame, kSampleIndirectNear);") && !holds(text, "rt_random2(") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);") && holds(text, "if (r.stands && gi_looks_again(gi_slice())) {") &&
                holds(text, "r.dir = r.again ? normalize(o.r.at - r.x) : r.dir;") && holds(text, "fresh = gi_again(o, fresh, steady, x, n, gi_most(), given);") &&
                holds(text, "steady = shown || whole;") && holds(text, "gi_end(sums, fresh, given, x, n, gi_most(), shown, seed);");
@@ -3033,7 +3035,7 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
     ok &= expect(asks(indirect) && !asks(changed(indirect, "|| again ? 0u : 1u;", "|| again ? 0u : 0u;")) && !asks(changed(indirect, "7u || again ?", "7u ?")) &&
                      !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, every)", "own")) && !asks(changed(indirect, "r.stands && gi_looks_again(gi_slice())", "false")) &&
-                     !asks(changed(indirect, "steady = shown || whole;", "")) &&
+                     !asks(changed(indirect, "steady = shown || whole;", "")) && !asks(changed(indirect, "rt_sample(id, slice_frame, kSampleIndirectNear)", "rt_random2(seed)")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's one neighbour and the faint glints stay");
     // A body that moves by itself takes its own samples along and not the floor's beside it; the lamps' light at a hit is shadowed from High up, and what the

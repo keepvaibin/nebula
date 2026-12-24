@@ -127,7 +127,8 @@ GiRay gi_ray(int2 pixel, int2 size, bool reuses) {
     r.s = rt_surface(pixel, r.guide, g_normals.Load(here), r.motion.w);
     r.n = r.s.smooth_;
     r.x = gi_stands(pixel, r.guide.r);
-    // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.
+    // The ray's direction from the frame's blue noise (rt_sample.hlsli: even over the pixels one frame's rays leave from, at a half and a quarter of them
+    // too), as the neighbour's place is; the reservoirs' picks from the hash.
     r.dir = rt_cosine(r.n, rt_sample(uint2(pixel), gi_slice(), kSampleIndirect));
     // The frame before's reservoirs: the pixel's own where its point stood in that picture (`stands`), and near it. In its turn the ray goes to its own
     // kept sample in place of a new way (`again`), and no neighbour is asked.

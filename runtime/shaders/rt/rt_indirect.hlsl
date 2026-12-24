@@ -223,7 +223,7 @@ void indirect_at(int2 pixel, int2 size, RtRayHit hit) {
             const bool own = k == 0u;
             float2 offset = float2(0.0f, 0.0f);
             if (!own) {
-                const float2 u = rt_random2(seed);
+                const float2 u = rt_sample(id, slice_frame, kSampleIndirectNear);
                 offset = sqrt(u.x) * kReuseRadius * float2(cos(2.0f * kRtPi * u.y), sin(2.0f * kRtPi * u.y));
             }
             const int2 at = int2(floor(centre + offset));
