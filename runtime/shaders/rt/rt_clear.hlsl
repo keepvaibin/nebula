@@ -49,6 +49,14 @@ Texture2D<float4> g_sun_soft : register(t16);  // the sun's visibility on it, fi
 Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.hlsl, rt_air_seen), where g_pass.z bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
+// Whose pixels this build draws: 1 water's, and those of no surface emptied (clear); 2 glass's, crystals', ice's and bubbles' (clear_glass);
+// 3 falls' (clear_fall). Told as a constant, so a compiler leaves the others' paths out (rt_transmit.hlsl kBuildClass).
+#ifndef RT_CLEAR_PIXELS
+#define RT_CLEAR_PIXELS 1
+#endif
+static const uint kBuildClass = RT_CLEAR_PIXELS == 2 ? kClassGlass : RT_CLEAR_PIXELS == 3 ? kClassWaterFoam : kClassWater;
+static const uint kBuildTiles = RT_CLEAR_PIXELS == 2 ? kTilesGlass : RT_CLEAR_PIXELS == 3 ? kTilesFall : kTilesAny;
+
 static const float kShellsLeast = 0.08f;  // the Fresnel share from which water mirrors the shells on its mirror ray's way
 static const float kSpritesLeast = 0.04f;  // and the particles (rt_reflect.hlsl kFineLeast)
 
@@ -299,10 +307,13 @@ void clear_pixel(uint3 id, bool lone) {
     const uint item = g_item_map.Load(here).x;
     const float4 through = g_through.Load(here);
     const uint at = g_at.x + (max(item, 1u) - 1u) * kItemBytes;
-    const uint klass = g_items.Load(at + 44u) & 255u;
+    const uint klass = guide.a != 0.0f && item != 0u ? g_items.Load(at + 44u) & 255u : 0u;
     const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;  // (no other class has a T)
-    if (guide.a == 0.0f || item == 0u || !refracts || through.a == 0.0f) {
+    if ((RT_CLEAR_PIXELS == 1 && !refracts) || (klass == kBuildClass && through.a == 0.0f)) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        return;
+    }
+    if (klass != kBuildClass) {
         return;
     }
     // The census of items (rt_apply.hlsl): the clear layer's item counts its pixels too, so the census names a glass, a
@@ -314,8 +325,8 @@ void clear_pixel(uint3 id, bool lone) {
         InterlockedAdd(g_counters[census_at + 1u], (id.x >> 3u) * stands_for);
         InterlockedAdd(g_counters[census_at + 2u], (id.y >> 3u) * stands_for);
     }
-    const bool water = klass == kClassWater;
-    const bool foam = klass == kClassWaterFoam;
+    const bool water = kBuildClass == kClassWater;
+    const bool foam = kBuildClass == kClassWaterFoam;
     const bool sun_traced = (g_more.z & 1u) != 0u;
     const float3 sun = sun_traced ? max(g_sun_light.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
@@ -522,7 +533,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float4 froth_layer = water && rt_optics(at).body > 0.0f ? g_layer_base.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float froth_sheet = rt_froth_cover(froth_layer.a);
     const float plunge_waves = saturate(struck + wave_foam * (1.0f - struck));
-    const bool ice = mode == kOpticIce && klass == kClassGlass;
+    const bool ice = mode == kOpticIce;
     const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves));
     if (foam) {
         [branch] if ((g_items.Load(at + 4u) & kItemAlphaTested) != 0u) {
@@ -714,7 +725,7 @@ void clear_pixel(uint3 id, bool lone) {
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
     // Every pixel of its tile, or this frame's half of the checkerboard (rt_checker.hlsli).
-    const uint3 id = rt_checker_pixel(clear_tile_thread(kTilesAny, group.xy, within.xy, g_pass.y != 0u));
+    const uint3 id = rt_checker_pixel(clear_tile_thread(kBuildTiles, group.xy, within.xy, g_pass.y != 0u));
     uint width, height;
     g_out.GetDimensions(width, height);
     // Its row partner, left out with no traced pixel of its surface beside it, traced here too. One call in a loop: the

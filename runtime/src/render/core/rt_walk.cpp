@@ -2828,11 +2828,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 second.sharc_data_write = sharc_data_[sharc_rest_ ^ 1u];
                 done = backend_.dispatch(RtShader::SharcClear, second, staged.groups[0], staged.groups[1]);
             }
-            // Glass and falls each have a build of transmit (rt_transmit.hlsl RT_TRANSMIT_PIXELS), with its binds, on their own tiles, timed
-            // apart (kRtTimedExtraNames). One refused, T is not written: half of it is not one the clear pass may read.
+            // Glass and falls each have a build of transmit and of clear (RT_TRANSMIT_PIXELS, RT_CLEAR_PIXELS), with its binds, on their own
+            // tiles, timed apart (kRtTimedExtraNames, in this order). One refused, the image is not written: half of it is none a pass may read.
             unsigned last_stretch = stretch;
-            const std::pair<RtShader, RtClearTiles> further[] = {{RtShader::TransmitGlass, RtClearTiles::Glass}, {RtShader::TransmitFall, RtClearTiles::Fall}};
-            for (std::size_t k = 0; done && node.shader == RtShader::Transmit && k < std::size(further); ++k) {
+            static constexpr struct {
+                RtShader after, shader;
+                RtClearTiles tiles;
+            } kFurther[] = {{RtShader::Transmit, RtShader::TransmitGlass, RtClearTiles::Glass}, {RtShader::Transmit, RtShader::TransmitFall, RtClearTiles::Fall},
+                            {RtShader::Clear, RtShader::ClearGlass, RtClearTiles::Glass}, {RtShader::Clear, RtShader::ClearFall, RtClearTiles::Fall}};
+            static_assert(std::size(kFurther) == std::size(kRtTimedExtraNames));
+            for (std::size_t k = 0; done && k < std::size(kFurther); ++k) {
+                if (kFurther[k].after != node.shader) {
+                    continue;
+                }
                 const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(kRtNodeCount + k);
                 if (timing_) {
                     backend_.time_mark(last_stretch, true);
@@ -2840,8 +2848,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 }
                 last_stretch = own;
                 rt::PassBinds other = binds;
-                other.groups_at = tile_groups(further[k].second, checker != 0u ? 1u : 2u);
-                done = backend_.dispatch(further[k].first, other, staged.groups[0], staged.groups[1]);
+                other.groups_at = tile_groups(kFurther[k].tiles, checker != 0u ? 1u : 2u);
+                done = backend_.dispatch(kFurther[k].shader, other, staged.groups[0], staged.groups[1]);
             }
             if (timing_ && done) {
                 backend_.time_mark(last_stretch, true);

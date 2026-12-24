@@ -1970,6 +1970,7 @@ void test_shader_guard() {
                                    {"rt/rt_transmit_ref.hlsl", {}},    {"rt/rt_transmit_glass.hlsl", {}},
                                    {"rt/rt_transmit_fall.hlsl", {}},
                                    {"rt/rt_clear.hlsl", {}},           {"rt/rt_clear_time.hlsl", {}},
+                                   {"rt/rt_clear_glass.hlsl", {}},     {"rt/rt_clear_fall.hlsl", {}},
                                    {"rt/rt_waves.hlsli", {}},          {"water/water_optics.hlsli", {}},
                                    {"water/water_meniscus.hlsli", {}}, {"rt/rt_surface.hlsl", {}},
                                    {"rt/rt_sea.hlsli", {}}};

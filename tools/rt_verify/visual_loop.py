@@ -93,7 +93,7 @@ CANDIDATE_ONLY = (
 REFERENCE_ENTRIES = (
     "runtime/shaders/rt/rt_primary_vis.hlsl", "runtime/shaders/rt/rt_surface.hlsl", "runtime/shaders/rt/rt_reference.hlsl",
     "runtime/shaders/rt/rt_reference_out.hlsl", "runtime/shaders/rt/rt_reflect_out.hlsl", "runtime/shaders/rt/rt_apply.hlsl",
-    "runtime/shaders/rt/rt_sun.hlsl", "runtime/shaders/rt/rt_clear.hlsl", "runtime/shaders/rt/rt_transmit_ref.hlsl",
+    "runtime/shaders/rt/rt_sun.hlsl", "runtime/shaders/rt/rt_clear.hlsl", "runtime/shaders/rt/rt_clear_glass.hlsl", "runtime/shaders/rt/rt_clear_fall.hlsl", "runtime/shaders/rt/rt_transmit_ref.hlsl",
     "runtime/shaders/rt/rt_volume_ref.hlsl", "runtime/shaders/rt/rt_scatter.hlsl", "runtime/shaders/rt/rt_sharc.hlsl",
     "runtime/shaders/rt/rt_surface_clear.hlsl", "runtime/shaders/rt/rt_apply_lens.hlsl", "runtime/shaders/rt/rt_sun_soft.hlsl",
 )
