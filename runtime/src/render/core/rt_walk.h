@@ -92,8 +92,7 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
-    // Where many show, how much of their weights' sum the few drawn found, a texel each 2 x 2 pixels, held over the frames (rt_line_light.hlsl).
-    LineTiles, LineLight, LineShine, LinePick, LineRatios, LineRatiosBefore,
+    LineTiles, LineLight, LineShine, LinePick,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
@@ -163,7 +162,8 @@ enum class RtCache : std::uint8_t { None, Write, Read, Add };
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
 // ClearTiles: the tiles that hold any of the clear layer or did the frame before (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
 // RaySquares: 32 x 32 of a pass's rays a group (rt_hit_order.hlsl). Thirds: 8 x 8 texels a group, each a block of 3 x 3 pixels (RtSize::Thirds).
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares, Thirds };
+// TilePairs: two tiles of 16 x 16 pixels side by side a group (rt_line_light.hlsl).
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares, Thirds, TilePairs };
 // The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
@@ -229,9 +229,8 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, false, false, true},
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::LineLight, "line-light",
-     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles, RtRes::Motion, RtRes::GuideBefore, RtRes::LineRatiosBefore},
-     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick, RtRes::LineRatios}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::LineLight, "line-light", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles},
+     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::TilePairs, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
@@ -522,7 +521,7 @@ static_assert(kRtPathsMost % kRtPathsEach == 0u);
 // Reference: full size, made only while the reference picture is asked for.
 // Froxel: kRtFroxels, a volume. ClearTiles: a texel a tile of 16 x 16 pixels, once a kind (RtClearTiles).
 // Guides: full size, made only while an outside denoiser asks for its guides. Thirds: a texel a block of 3 x 3 pixels.
-enum class RtSize : std::uint8_t { Full, Half, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles, Thirds };
+enum class RtSize : std::uint8_t { Full, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles, Thirds };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -533,7 +532,6 @@ struct RtResInfo {
 // The resource a `Before` is the frame before's image of; the resource itself otherwise.
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
-           : res == RtRes::LineRatiosBefore  ? RtRes::LineRatios
            : res == RtRes::NormalsBefore     ? RtRes::Normals
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
@@ -878,18 +876,19 @@ inline constexpr std::uint32_t kRtHasTints = 1u << 31u;
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
-//   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
-//           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
-//           clear layer read, by the fewest paths;
-//   Medium  every part at medium: the same rays as High's, the lamps' at one pixel in four, but reflections up to roughness 0.45 (rt_reflect_ray.hlsli
-//           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
-//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache, the denoiser's short form;
-//   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
-//           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
+//   Low     the sun traced at medium; the lamps, reflections and clear things at low: the lamps and the glowing lines light bodies alone, reflections up to
+//           roughness 0.25, one turn in glass; the sky's light alone for the bounce, how open each place is to it (one short ray, no light at its hit);
+//           no air, no light cache, the denoiser's short form;
+//   Medium  every part at medium: the same rays as High's, but four lamps tried at a pixel (rt_lights_reuse.hlsli kLampTries), reflections up to roughness
+//           0.45 (rt_reflect_ray.hlsli kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a
+//           bounce lands, no lamp ray behind glass (its light is the cache's), fewer paths for the light cache, half the air's cells a frame;
+//   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits, two turns in glass and the two strongest lamps' rays
+//           behind it; the reflections, the lamps, the glowing lines and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
 //           disc), the reflections (a second ray where the average over time is short of frames: kRtPartsTwoRays,
-//           rt_reflect.hlsl second_ray_wanted), the air (two sun rays), the bounce (half the pixels) and
-//           the clear layer: twice High's pixels, but where a half is still a whole 2560 x 1440 or more (kRtHalfIsPlenty).
+//           rt_reflect.hlsl second_ray_wanted; their wide lobes alone at half the pixels), the air (two sun rays), the glass (four turns), the lamps and
+//           the glowing lines (every pixel), the bounce (half the pixels) and the clear layer: twice High's pixels, but where a half is still a whole
+//           2560 x 1440 or more (kRtHalfIsPlenty).
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
@@ -973,14 +972,12 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, 2u);
     return !raw && level >= 1u && level <= 3u;
 }
-// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
-// where a half is plenty, but for the pixels whose highlights are sharp. Another denoiser is given them so too.
-[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, std::uint64_t pixels) noexcept {
+// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, which has
+// it at every pixel of a picture of any size. Another denoiser is given them so too.
+[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts) noexcept {
     const unsigned level = rt_part_level(parts, 1u);
-    return level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
+    return level >= 1u && level <= 3u;
 }
-// Whether they are at one pixel in four (g_pass.y 2): below High. `raw`: as rt_quarter_bounce's.
-[[nodiscard]] constexpr bool rt_quarter_lamps(std::uint32_t parts, bool raw) noexcept { return !raw && rt_part_level(parts, 1u) <= 2u; }
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at Ultra, whose smooth mirrors have a ray at
 // every pixel.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 4u; }
@@ -2184,7 +2181,6 @@ private:
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
-    bool lines_before_ = false;  // and the glowing lines' own: their ratios are there
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
     bool seen_before_ = false;        // the frame before kept the light on what it showed for another denoiser's frames (LightSeen)

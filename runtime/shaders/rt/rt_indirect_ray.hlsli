@@ -21,8 +21,7 @@ static const float kMostM = 20.0f, kMostQuarterM = 14.0f;  // what the frame bef
 
 bool gi_sees(float3 at, float3 n, float3 sample_at);
 #include "rt_indirect_reuse.hlsli"
-#include "rt_history.hlsli"  // rt_shuffled
-#include "rt_rr_motion.hlsli"  // rr_jitter_step
+#include "rt_history.hlsli"  // rt_lasts
 #include "rt_same_surface.hlsli"
 #include "rt_hit_record.hlsli"
 
@@ -80,23 +79,6 @@ float3 gi_goes(int2 pixel, float away, float4 motion, float3x4 now_from_before) 
                : float3(0.0f, 0.0f, 0.0f);
 }
 
-// The pixel of the frame before whose reservoir is the pixel's own, `at` where its point stood, and that one's guide.
-int2 gi_own_from(int2 at, int2 size, float4 motion, out float4 was) {
-    was = g_guide_before.Load(int3(at, 0));
-    // Raw signals: rt_shuffled. Not where the point is still (it has moved by less than a quarter of a pixel in the picture, the upscaler's jitter aside):
-    // there the exchange is all that changes, and the other denoiser shows it as a shimmer.
-    const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);
-    [branch] if ((g_more.z & 2048u) != 0u && !still) {
-        const int2 beside = clamp(rt_shuffled(at, rt_hash(g_more.y)), int2(0, 0), size - 1);
-        const float4 other = g_guide_before.Load(int3(beside, 0));
-        if (other.a != 0.0f && other.g == was.g && other.b == was.b &&
-            rt_same_piece(dot(rt_unpack_normal(other.a), rt_unpack_normal(was.a)), was.r, other.r)) {
-            at = beside;
-            was = other;
-        }
-    }
-    return at;
-}
 // The frame before's reservoir at `at`, whose guide is `was`, and the receiver that drew it, moved into this frame, facing as this one does: the pixel's own
 // surface where the point stood (`own`), else in the receiver's plane. (Its own was drawn from a pixel's middle up to half a pixel off: it is moved
 // as a neighbour's is.) False: another surface's.
@@ -145,7 +127,8 @@ GiRay gi_ray(int2 pixel, int2 size, bool reuses) {
     r.s = rt_surface(pixel, r.guide, g_normals.Load(here), r.motion.w);
     r.n = r.s.smooth_;
     r.x = gi_stands(pixel, r.guide.r);
-    // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.
+    // The ray's direction from the frame's blue noise (rt_sample.hlsli: even over the pixels one frame's rays leave from, at a half and a quarter of them
+    // too), as the neighbour's place is; the reservoirs' picks from the hash.
     r.dir = rt_cosine(r.n, rt_sample(uint2(pixel), gi_slice(), kSampleIndirect));
     // The frame before's reservoirs: the pixel's own where its point stood in that picture (`stands`), and near it. In its turn the ray goes to its own
     // kept sample in place of a new way (`again`), and no neighbour is asked.
@@ -154,10 +137,9 @@ GiRay gi_ray(int2 pixel, int2 size, bool reuses) {
     r.stands = reuses && r.motion.z > 0.0f && all(r.stood >= 0.0f) && all(r.stood < float2(size));
     r.again = false;
     [branch] if (r.stands && gi_looks_again(gi_slice())) {
-        float4 was;
-        const int2 at = gi_own_from(int2(floor(r.stood)), size, r.motion, was);
+        const int2 at = int2(floor(r.stood));
         GiOther o;
-        r.again = gi_other(at, was, true, r.guide, r.motion, r.x, r.n, r.s.away, gi_goes(pixel, r.guide.r, r.motion, r.now_from_before), r.now_from_before, o) && gi_may_look(o, r.x, r.n);
+        r.again = gi_other(at, g_guide_before.Load(int3(at, 0)), true, r.guide, r.motion, r.x, r.n, r.s.away, gi_goes(pixel, r.guide.r, r.motion, r.now_from_before), r.now_from_before, o) && gi_may_look(o, r.x, r.n);
         r.dir = r.again ? normalize(o.r.at - r.x) : r.dir;
     }
     r.from = rt_ray_origin(r.s, r.dir);

@@ -14,7 +14,8 @@
 //                 from x's bit 25 and on from y's bit 15 (line_sharp_row)
 //   kLinePatches  kLinePatch a quarter: its middle and room, its normal, how far that turns and what the lines lay there; the six points; a bit for each
 //                 segment that is near, for each whose highlight can show in a wide lobe, and for each in a sharp one
-//   kLineHead     x how many segments; y how densely each quarter is worked out, 4 bits a quarter (rt_lines.hlsl line_rates, line_own)
+//   kLineHead     x how many segments; y how densely each quarter is worked out, 4 bits a quarter (rt_lines.hlsl line_rates, line_own), and from bits kLineEven,
+//                 kLineFine and kLineThere on a bit a quarter for what its pixels are (rt_lines.hlsl line_marks)
 #ifndef NEBULA_RT_LINES_HLSLI
 #define NEBULA_RT_LINES_HLSLI
 
@@ -39,15 +40,13 @@ uint2 line_pack(float4 v) {
 float4 line_unpack(uint2 word) {
     return float4(f16tof32(word.x & 0xFFFFu), f16tof32(word.x >> 16u), f16tof32(word.y & 0xFFFFu), f16tof32(word.y >> 16u));
 }
-// A sum of light in halves (`over` what its rgb are to be taken times), `a` its brightness over how far off it is: kept as how far, the other may be too small for
-// a half.
-uint2 line_part(float4 sum, float3 over) {
-    const float bright = dot(sum.rgb * over, kLuminance);
-    return line_pack(float4(min(sum.rgb, 65000.0f), sum.a > 0.0f ? clamp(bright / sum.a, 1e-3f, 65000.0f) : 65000.0f));
+// A sum of light in halves, `a` its brightness over how far off it is: kept as how far, the other may be too small for a half.
+uint2 line_part(float4 sum) {
+    return line_pack(float4(min(sum.rgb, 65000.0f), sum.a > 0.0f ? clamp(dot(sum.rgb, kLuminance) / sum.a, 1e-3f, 65000.0f) : 65000.0f));
 }
-float4 line_parted(uint2 part, float3 over) {
+float4 line_parted(uint2 part) {
     const float4 sum = line_unpack(part);
-    return float4(sum.rgb, dot(sum.rgb * over, kLuminance) / sum.a);
+    return float4(sum.rgb, dot(sum.rgb, kLuminance) / sum.a);
 }
 uint2 line_texel(uint2 tile, uint n) {
     return tile * 16u + uint2(n & 15u, n >> 4u);
@@ -65,26 +64,15 @@ bool line_mirrors(float4 material) {
 bool line_sharp(float4 material, uint item) {
     return line_mirrors(material) && !mirror_wide(material.r, item);
 }
-// The lamps' checkerboard (g_pass.y 1 half the pixels, rt_walk.h rt_half_lamps; 2 one in four, rt_quarter_lamps: one of each 2 x 2, and each pixel has one of
-// them beside it): whether a pixel is left out this frame. Never, at Ultra, one whose highlights are sharp, nor one with no pixel of its own face beside it for
-// the denoiser to fill it from (a sliver a pixel wide would blink).
+// The lamps' checkerboard (g_pass.y 1: rt_walk.h rt_half_lamps, below Ultra): whether a pixel is left out this frame. Never one with no pixel of its own face
+// beside it for the denoiser to fill it from (a sliver a pixel wide would blink).
 // s_lamps_frame: the number its blue noise goes by, of the frames it is lit on.
 static uint s_lamps_frame = 0u;
-// The pixel of a block of 2 x 2 whose turn it is where one in four is worked out: x + 2 y is one of four numbers all over the picture, the bounce's of two frames
-// on (rt_indirect_ray.hlsli gi_pixel), so that a pixel has one of the two every other frame.
-uint2 lamps_turn(uint2 block) {
-    static const uint kTurns[4] = {1u, 3u, 0u, 2u};
-    const uint turn = kTurns[g_more.y & 3u];
-    return uint2(turn & 1u, (turn >> 1u ^ block.x) & 1u);
-}
-bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 material, uint item) {
-    const bool half_ = g_pass.y != 0u && (!rt_part_ultra(kPartLights) || !line_mirrors(material) || mirror_wide(material.r, item));
-    const bool quarter = g_pass.y == 2u;
-    s_lamps_frame = half_ ? g_more.y >> (quarter ? 2u : 1u) : g_more.y;
-    if (!half_ || (quarter ? all(uint2(pixel & 1) == lamps_turn(uint2(pixel) >> 1u)) : ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u)) {
+bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 guide) {
+    s_lamps_frame = g_pass.y != 0u ? g_more.y >> 1u : g_more.y;
+    if (g_pass.y == 0u || ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u) {
         return false;
     }
-    const float4 guide = guides.Load(int3(pixel, 0));
     static const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
     bool lone = guide.a != 0.0f;
     [unroll] for (uint k = 0u; k < 4u; ++k) {
@@ -103,21 +91,57 @@ uint line_level() {  // kLineSmooth's: 0 at Ultra, 1 at High
 // The lines' light is an integral, without noise, and mostly runs straight over a few pixels of one face; so it is worked out at some pixels and taken by the
 // others from the four about them (`from`, by `share`). How densely, the tile says for each patch (rt_lines.hlsl line_rates), for the light with the wide
 // highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,
-// where that holds between those; 3 the same where it may not, on the lamps' checkerboard alone, whose turns the denoiser joins; 0 every one. One of a 2 x 2 is
-// taken by those that face as it does and are as rough. True: the pixel is worked out itself. Below Ultra no patch asks for more than one of each 2 x 2.
+// where that holds between those; 0 every one. One of a 2 x 2 is taken by those that face as it does and are as rough. True: the pixel is worked out itself.
 // On the lamps' checkerboard, which leaves out half the pixels, half of those ones are left out too: one of every second 2 x 2 (rt_line_fit.hlsli
-// line_grid).
+// line_grid). Which pixels these are never changes.
 static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
-LineGrid line_grid_now(int2 pixel) {
-    const bool thin = g_pass.y != 0u;
-    return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);  // (at Ultra without the checkerboard nothing moves from frame to frame)
+// Of the head's y, a bit a quarter: its pixels are all alike, as line_four would find them; one of them has a sharp lobe; there is a surface at any of them.
+static const uint kLineEven = 16u, kLineFine = 20u, kLineThere = 24u;
+uint line_quarter_of(int2 pixel) {
+    return (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
 }
-uint line_rate(Texture2D<uint2> tiles, int2 pixel, uint lobe) {
-    const uint quarter = (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
-    return tiles.Load(int3(line_texel(uint2(pixel) >> 4u, kLineHead), 0)).y >> (quarter * 4u + lobe * 2u) & 3u;
+bool line_marked(uint head, uint mark, uint quarter) {
+    return (head >> (mark + quarter) & 1u) != 0u;
 }
-bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> guides, Texture2D<float4> materials, int2 size, float4 guide, float4 material, out int2 from[4], out float share[4]) {
-    const uint rate = line_rate(tiles, pixel, lobe);
+uint2 line_head(Texture2D<uint2> tiles, int2 pixel) {
+    return tiles.Load(int3(line_texel(uint2(pixel) >> 4u, kLineHead), 0));
+}
+// The four pixels of the grid about one (rt_line_fit.hlsli line_grid), and which of them it takes from: read once for both kinds of light.
+struct LineFour {
+    LineGrid grid;
+    uint rates;   // its quarter's: bits 0-1 for the light with the wide highlight, 2-3 for the sharp one
+    uint2 takes;  // for either, a bit for each of the four that is worked out, faces as it does and is as rough
+};
+LineFour line_four(int2 pixel, uint head, Texture2D<uint2> tiles, Texture2D<float4> guides, Texture2D<float4> materials, int2 size, float4 guide, float4 material) {
+    const uint quarter = line_quarter_of(pixel);
+    LineFour four;
+    four.grid = line_grid(pixel, g_pass.y != 0u);
+    four.rates = head >> (quarter * 4u) & 15u;
+    four.takes = uint2(0u, 0u);
+    [branch] if (((four.rates & 3u) == 1u || (four.rates >> 2u == 1u && line_marked(head, kLineFine, quarter))) && any(four.grid.part != 0.0f)) {
+        const bool even = line_marked(head, kLineEven, quarter);
+        const float3 n = rt_unpack_normal(guide.a);
+        [unroll] for (uint k = 0u; k < 4u; ++k) {
+            const int2 from = line_from(four.grid, k);
+            const bool there = all(from >= 0) && all(from < size) && line_share(four.grid, k) > 0.0f, beside = there && all((from >> 3) == (pixel >> 3));
+            bool alike = beside && even;
+            [branch] if (there && !alike) {
+                const float4 theirs = guides.Load(int3(from, 0)), made = materials.Load(int3(from, 0));
+                alike = theirs.a != 0.0f && theirs.g == guide.g && theirs.b == guide.b && dot(rt_unpack_normal(theirs.a), n) >= kLineAlike &&
+                        abs(theirs.r - guide.r) < 0.02f * guide.r + 1.0f && abs(made.r - material.r) < kLineAsRough && (made.r >= kHalfRough) == (material.r >= kHalfRough) &&
+                        line_mirrors(made) == line_mirrors(material);
+            }
+            uint rates = 5u;  // (one of its own quarter: the light that asks for it is worked out as here)
+            [branch] if (alike && !beside) {
+                rates = (all((from >> 4) == (pixel >> 4)) ? head : line_head(tiles, from).y) >> (line_quarter_of(from) * 4u) & 15u;
+            }
+            four.takes |= alike ? uint2((rates & 3u) != 2u ? 1u << k : 0u, rates >> 2u != 2u ? 1u << k : 0u) : uint2(0u, 0u);
+        }
+    }
+    return four;
+}
+bool line_own(LineFour four, int2 pixel, uint lobe, out int2 from[4], out float share[4]) {
+    const uint rate = four.rates >> (lobe * 2u) & 3u;
     [branch] if (rate == 2u) {
         const int2 at = pixel & 7;
         const float2 t = float2(at - 1) / 5.0f;
@@ -127,38 +151,19 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
             from[c] = pixel - at + 1 + side * 5;
             share[c] = near_.x * near_.y;
         }
-        return all((at - 1) * (at - 6) == 0);
+        return line_stands(pixel);
     }
-    const bool every = rate == 0u || (rate == 3u && g_pass.y == 0u);
-    const LineGrid grid = line_grid_now(pixel);
-    if (every || all(grid.part == 0.0f)) {
-        [unroll] for (uint c = 0u; c < 4u; ++c) {
-            from[c] = pixel;
-            share[c] = c == 0u ? 1.0f : 0.0f;
-        }
-        return true;
-    }
-    const float3 n = rt_unpack_normal(guide.a);
+    const uint takes = lobe == 0u ? four.takes.x : four.takes.y;
     float all_ = 0.0f;
     [unroll] for (uint k = 0u; k < 4u; ++k) {
-        const int2 step_ = int2(k & 1u, k >> 1u);
-        from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;
-        const float2 near_ = lerp(1.0f - grid.part, grid.part, float2(step_));
-        share[k] = near_.x * near_.y;
-        if (share[k] > 0.0f) {
-            const float4 theirs = all(from[k] >= 0) && all(from[k] < size) ? guides.Load(int3(from[k], 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-            const float rough = materials.Load(int3(from[k], 0)).r;
-            const bool alike = theirs.a != 0.0f && theirs.g == guide.g && theirs.b == guide.b && dot(rt_unpack_normal(theirs.a), n) >= kLineAlike &&
-                               abs(theirs.r - guide.r) < 0.02f * guide.r + 1.0f && abs(rough - material.r) < kLineAsRough && (rough >= kHalfRough) == (material.r >= kHalfRough) &&
-                               (all((from[k] ^ pixel) < 8) || line_rate(tiles, from[k], lobe) != 2u);
-            share[k] = alike ? share[k] : 0.0f;
-            all_ += share[k];
-        }
+        from[k] = line_from(four.grid, k);
+        share[k] = (takes >> k & 1u) != 0u ? line_share(four.grid, k) : 0.0f;
+        all_ += share[k];
     }
     [unroll] for (uint j = 0u; j < 4u; ++j) {
         share[j] /= max(all_, 1e-6f);
     }
-    return all_ < 0.45f;
+    return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;
 }
 
 struct LampLine {

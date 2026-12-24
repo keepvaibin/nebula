@@ -1735,35 +1735,21 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
-// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli): its one round lobe, as bright as a lamp's there (shade_highlight).
 float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
-    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
-    rt_in_frame(n, v, n, eye, foot);
-    const float3 up = float3(0.0f, 0.0f, 1.0f);
-    const float r = sqrt(r2);
+    const float f0d = pbr_f0_of(m.ior);
+    const float3 one = float3(1.0f, 1.0f, 1.0f), f0 = lerp(float3(f0d, f0d, f0d), m.base, m.metal);
+    RtStrandFace face;
+    rt_strand_frame(face, n, v, float2(1.0f, 0.0f));
+    face.body = rt_strand_lobe(lobes.mirror, m.rough, 0.0f, float2(0.0f, 0.0f));
+    face.body.shows = float2(pbr_luminance(f0 * lobes.boost), pbr_luminance((one - f0) * lobes.boost)) * (1.0f / max(pbr_luminance(lobes.mirror), 1e-6f));
+    face.coat = face.body;
+    face.shares = float2(1.0f, 0.0f);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
     RtStrandWalk walk = rt_strand_walk(first, count, n * (2.0f * dot(n, v)) - v, 2.0f * m.rough * m.rough, kRtStrandFine);
     [loop] while (walk.piece < count) {
         const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
-        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
-        if (!(lit.share > 0.0f)) {
-            continue;
-        }
-        [loop] for (uint cut = 0u; cut < 2u; ++cut) {
-            const RtSeen part = rt_segment_piece(seen, n, r, cut);
-            if (!(part.half_ > 0.0f)) {
-                continue;
-            }
-            rt_in_frame(n, v, part.foot, eye, foot);
-            rt_in_frame(n, v, part.way, eye, way);
-            const float p = max(length(foot), 0.03f * r), x0 = atan2(part.s - part.half_, p), across = atan2(part.s + part.half_, p) - x0;
-            const uint pieces = rt_arc_pieces(across);
-            [loop] for (uint j = 0u; j < pieces; ++j) {
-                const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
-                const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
-                const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
-                sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
-            }
-        }
+        sum += rt_strand_shine_of(seen, face, 0.0f, r2, reach2);
     }
     return sum;
 }
