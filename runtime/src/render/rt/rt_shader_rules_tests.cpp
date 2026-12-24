@@ -1310,7 +1310,8 @@ bool a_passes_groups_are_its_grids() {
             file += c >= 'A' && c <= 'Z' ? std::string("_") + static_cast<char>(c - 'A' + 'a') : std::string(1u, c);
         }
         file = file == "rt_transmit_reference" ? "rt_transmit" : file;  // (the reference's is transmit's own main)
-        const int side = side_of(shader((file + ".hlsl").c_str()));
+        const std::string text = shader((file + ".hlsl").c_str());
+        const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u)") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
         ++nodes;
         wide += asked == 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;

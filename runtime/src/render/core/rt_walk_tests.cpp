@@ -314,7 +314,7 @@ bool the_indirect_light_plans_its_passes() {
         any = any || kRtNodes[plan.nodes[n]].indirect;
     }
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
-    // The reads a pass may go without: a signal whose part is off, at the denoiser's first pass and at the composites; the denoiser's pictures
+    // The reads a pass may go without: the glowing lines' at the lamps' where the frame has none; a signal whose part is off, at the denoiser's first pass and at the composites; the denoiser's pictures
     // at the composites and at the light through glass; the specular picture and the air at the apply; the clear layer's surfaces at the opaque
     // layer's (g_pass.y, rt_surface.hlsl hidden_by_water). None between the denoiser's own passes. The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
@@ -324,6 +324,7 @@ bool the_indirect_light_plans_its_passes() {
             const bool allowed =
                 (node.shader == RtShader::Apply && (signal || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
                 (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
+                (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                 (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (signal || picture)) ||
@@ -3048,7 +3049,7 @@ bool the_denoiser_reads_only_its_own_history() {
 }
 
 // Raw signals (RtPlan::guides, kRtRawSignals): none of the denoiser's five passes, nor any pass that reads or writes one of its pictures; the
-// raw nodes stand in for the composite's, one for one; and the whole plan with every part on is at most twenty-two passes but for the ones the
+// raw nodes stand in for the composite's, one for one; and the whole plan with every part on is at most twenty-four passes but for the ones the
 // opaque picture's sun and the clear layer's filter have (what those cost under raw signals is not the denoiser's: they are counted apart
 // here so that the count holds whether or not the plan leaves them out). Planted: the same plan without raw signals.
 bool raw_signals_skip_the_denoiser() {
@@ -3068,7 +3069,7 @@ bool raw_signals_skip_the_denoiser() {
         const std::uint32_t own = planned(raw, [](const RtNode& node) {
             return !(node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::SunBlur || node.shader == RtShader::ClearTime);
         }).first;
-        ok &= expect(own <= 22u, "at most twenty-two passes");
+        ok &= expect(own <= 24u, "at most twenty-four passes");
         for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply, RtShader::Transmit}) {
             const auto is = [shader](const RtNode& node) { return node.shader == shader; };
             ok &= expect(planned(raw, is).first == planned(filtered, is).first, "each composite pass once, raw or not");
@@ -4559,18 +4560,18 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
         ok &= expect(rt_node_needs(reads_sun, writes_sun), "a read after a write waits for the write");
         ok &= expect(!rt_node_needs(also_reads, reads_sun) && !rt_node_needs(reads_sun, also_reads), "two readers do not wait");
     }
-    // The whole real-time graph: the sun and the lamps start side by side after the surfaces.
+    // The whole real-time graph: the sun and the glowing lines start side by side after the surfaces.
     RtPlanInput all{true, true, true};
     all.lamps = all.indirect = all.reflect = all.clear = all.volume = true;
     const RtPlan plan = rt_plan(all);
     const RtSchedule schedule = rt_schedule(plan);
-    int sun_level = -1, lights_level = -1;
+    int sun_level = -1, lines_level = -1;
     for (std::uint32_t n = 0; n < schedule.count; ++n) {
         const std::string_view name = kRtNodes[schedule.nodes[n]].name;
         sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
-        lights_level = name == "lights" ? static_cast<int>(schedule.level[n]) : lights_level;
+        lines_level = name == "lines" ? static_cast<int>(schedule.level[n]) : lines_level;
     }
-    ok &= expect(sun_level >= 0 && sun_level == lights_level, "the sun and the lamps share a level");
+    ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
     std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
 
