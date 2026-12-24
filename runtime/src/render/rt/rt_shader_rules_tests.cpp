@@ -2686,16 +2686,18 @@ bool the_hot_passes_ask_for_less() {
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's one neighbour and the faint glints stay");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
-    // Planted: from the pixel's own; from any surface.
+    // The lamps' not where the point stands in the picture. Planted: from the pixel's own; from any surface; where it stands too; the jitter taken for a move.
     const auto shuffles = [](const std::string& text) {
         return holds(text, "if (own && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
                holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
     };
     const auto lamps_shuffle = [](const std::string& text) {
-        return holds(text, "if (j == 0u && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled") && holds(text, "ours = lamp_was_here(then, beside, there, theirs);");
+        return holds(text, "if (j == 0u && (g_more.z & 2048u) != 0u && !then.stands) {") && holds(text, "ours = lamp_was_here(then, beside, there, theirs);") &&
+               holds(text, "then.stands = then.away > 0.0f && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
     };
     ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "own && (g_more.z & 2048u) != 0u", "false")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
-                     lamps_shuffle(lights) && !lamps_shuffle(changed(lights, "j == 0u && (g_more.z & 2048u) != 0u", "false")) && !lamps_shuffle(changed(lights, "ours = lamp_was_here(then, beside, there, theirs);", "ours = true;")),
+                     lamps_shuffle(lights) && !lamps_shuffle(changed(lights, "j == 0u && (g_more.z & 2048u) != 0u", "false")) && !lamps_shuffle(changed(lights, "ours = lamp_was_here(then, beside, there, theirs);", "ours = true;")) &&
+                     !lamps_shuffle(changed(lights, " && !then.stands", "")) && !lamps_shuffle(changed(lights, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
                  "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
     // A lamp's reservoir is taken over from the pixel's own surface alone, by one test and in one place: its item, its plane, its facing, its stuff; by the
     // own point, the one beside it and the pixel the checkerboard leaves out. Planted: each of the four not asked; the pixel left out asks nothing.
