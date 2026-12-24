@@ -148,7 +148,6 @@ struct DenoiseGuides {
     // not run on the scene's target, which holds the display's values.
     void* light = nullptr;
     void* light_out = nullptr;
-    void* light_before = nullptr;  // `light` without what was drawn over the traced picture (sparks, glows, smoke); null where it is not asked for
     float world_to_view[12] = {};      // the scene camera, rows of a 3x4 matrix (the eye looks down -z)
     bool valid = false;
 };
@@ -176,7 +175,6 @@ struct GuideForm {
     // Albedos and light in Rec.709, else in Rec.2020. Light may lie outside Rec.709: cut to it, or paled until it fits, a cyan lamp's comes
     // back another colour. So the way in has an exact way out (rt_light_wide.hlsli rt_light_given, rt_light_answered). DLSS Ray Reconstruction asks for it.
     bool rec709 = false;
-    bool light_before = false;  // it takes DenoiseGuides::light_before too
     friend bool operator==(const GuideForm&, const GuideForm&) = default;
 };
 

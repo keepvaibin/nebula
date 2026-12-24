@@ -1280,7 +1280,6 @@ struct RtLightInput {
     std::uint64_t frame_index = 0u;
     rt::ScenePicture scene{};
     bool rec709 = false;  // the light in Rec.709 (rt::GuideForm::rec709)
-    bool before = false;  // the light before what is drawn over it too (rt::GuideForm::light_before)
     RtAllocate allocate;
 };
 
@@ -2162,12 +2161,12 @@ private:
     unsigned reactive_size_[2]{};
     bool reactive_told_ = false;  // the log has said once what the reactive pass takes
     // The light boundary's images (rt_light_boundary.hlsl), kept while an outside denoiser takes light: 0 what it takes, 1 what
-    // it gives, 2 what it takes without what is drawn over the traced picture.
+    // it gives.
     struct LightImage {
         std::uint32_t image = rt::kNoImage;
         unsigned width = 0u, height = 0u;
     };
-    LightImage light_images_[3]{};
+    LightImage light_images_[2]{};
     // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to; and
     // the guides' diffuse albedo, whose open sky that way fills.
     std::uint32_t traced_[3] = {rt::kNoImage, rt::kNoImage, rt::kNoImage};

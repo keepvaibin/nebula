@@ -220,7 +220,6 @@ bool ray_reconstruction_takes_linear_light() {
     for (const char* file : {"/runtime/src/render/streamline_bridge.cpp", "/runtime/src/render/vk/streamline_vk.cpp"}) {
         const std::string rr = body(source(file), "bool evaluate_rr(");
         ok &= expect(holds(source(file), "guide_form() const noexcept override { return rt::dlssd_guide_form(); }"), (std::string(file) + ": Ray Reconstruction in Rec.709").c_str());
-        ok &= expect(holds(rr, "sl::ResourceTag(&before, sl::kBufferTypeColorBeforeTransparency"), (std::string(file) + ": the denoiser is told the light before sparks and glows").c_str());
         ok &= expect(holds(rr, "guides.light") && holds(rr, "guides.light_out") && !holds(rr, "in.color") && !holds(rr, "in.output,"),
                      (std::string(file) + ": the denoiser takes and gives light, never the scene's own targets").c_str());
     }
@@ -261,15 +260,13 @@ bool ray_reconstruction_takes_linear_light() {
                      holds(guides, "g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);") &&
                      holds(guides, "g_diffuse[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(diffuse) : pbr_rec709_to_rec2020(diffuse), lit ? sends : layer ? 2.0f : 0.0f));"),
                  "a finished picture is marked, a lit surface and a clear layer are not");
-    ok &= expect(holds(boundary, "mark = g_albedo[id.xy].a;\n            if (mark == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
+    ok &= expect(holds(boundary, "if (mark == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
                  "a marked pixel's albedo is its own light, brought under 1");
     // Over an albedo of 0 the denoiser takes sparks and glows for noise. The traced picture's own noise stays out of it.
-    ok &= expect(holds(boundary, "const float3 over = max(drawn - traced, 0.0f);") &&
+    ok &= expect(holds(boundary, "const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);") &&
                      holds(boundary, "const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f) * rt_laid_share(mark);") &&
                      holds(boundary, "g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));"),
                  "what is drawn over a black surface is in the albedo, brought under 1");
-    ok &= expect(holds(boundary, "const bool over = mark > 0.0f && mark <= 1.0f && any(") && holds(boundary, "g_light_before[id.xy] = over ? rt_finite(float4(rec709 ? rt_light_given(under) : under, 1.0f)) : given;"),
-                 "the light before it is the very light where nothing is laid over, and where no traced picture lies under it");
     return ok;
 }
 

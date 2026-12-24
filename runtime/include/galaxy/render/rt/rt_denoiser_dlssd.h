@@ -27,12 +27,10 @@
 
 namespace galaxy::render::rt {
 
-// The form it takes its guides and its light in: Rec.709, the primaries it was made with, and the light before sparks and glows (its guide's
-// Color Before Transparency).
+// The form it takes its guides and its light in: Rec.709, the primaries it was made with.
 inline GuideForm dlssd_guide_form() noexcept {
     GuideForm form;
     form.rec709 = true;
-    form.light_before = true;
     return form;
 }
 
