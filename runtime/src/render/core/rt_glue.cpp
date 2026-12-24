@@ -1000,7 +1000,7 @@ std::string rt_environment_missing_why(core::Registries& registries, const Nebul
     return "none of " + std::to_string(mesh.form_maps_count) + " forms is the draw's programs";
 }
 
-// A draw's fog block (rt_fog; rt_common.hlsli rt_fogged): its start, end, near and far (floats), its colour a byte a
+// A draw's fog block (rt_fog; rt_common.hlsli rt_fog_of): its start, end, near and far (floats), its colour a byte a
 // channel with its type in bits 24-31, three spare.
 constexpr std::uint32_t kRtFogWords = 8u;
 constexpr std::uint32_t kRtMapIndex = (1u << 20u) - 1u;

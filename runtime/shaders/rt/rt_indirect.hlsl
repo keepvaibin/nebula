@@ -238,7 +238,7 @@ void indirect_at(int2 pixel, int2 size) {
                     o = known;
                     celled = true;
                 }
-                // (Where it is known whole its mirror shows that light too: rt_hit_radiance_lit's rule.)
+                // (Where it is known whole its mirror shows that light too.)
                 s_rt_sun_seen = (g_pass.z & 16u) != 0u ? rt_sun_on_screen(g_guide, g_sun_v, h) : float4(0.0f, 0.0f, 0.0f, 0.0f);
                 whole = !shown && rt_hit_direct_known(h, d);  // off the screen: what its cell of the cache holds
                 fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown || whole, d, seed);

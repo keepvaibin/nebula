@@ -70,16 +70,6 @@ static const uint kRtDielectric = 0u, kRtGloss = 1u, kRtMetal = 2u, kRtGlass = 3
 #endif
 static const float kRtFarAway = 200000.0f;
 
-// How many frames a history holds, as a share of what it holds at 60 a second (rt_history_scale, rt_frame.hlsli:
-// every history lasts the same time at any frame rate); 1 before that is in the frame's constants.
-float fb_history_scale() {
-#ifdef NEBULA_RT_HISTORY_SCALE
-    return rt_history_scale();
-#else
-    return 1.0f;
-#endif
-}
-
 float rt_lum(float3 c) {
     return dot(c, kLuminance);
 }
@@ -138,12 +128,6 @@ float3 rt_start(float3 at, float3 ng, float3 dir) {
 float3 rt_ray_origin(RtSurface s, float3 dir) {
     const bool lifted = dot(dir, s.normal) >= 0.0f || rt_second_layer();
     return rt_start(lifted ? s.at + s.normal * lift_toward(s.lift, dot(dir, s.normal), s.away) : s.at, s.normal, dir);
-}
-
-// The near field's reach (COMPLETENESS 1): 1 % of the eye distance, 20 to 60 units. rt_near.hlsl sees 0..r at
-// full size, the half-size gather (High) from r on.
-float rt_near_reach(float away) {
-    return clamp(0.01f * away, 20.0f, 60.0f);
 }
 
 // A ray that gathers light: the nearest solid or cut-out thing within kIndirectReach; past that the sky's
@@ -401,9 +385,8 @@ struct RtFace {
     float3 clean;       // what takes the light painted into that colour out again, 1 for none
     float vertex_alpha;
     float3 along_u, along_v;  // the surface's way a unit of the coordinate's
-    // The point in the mesh's own space, in the world's units, and one frame of the triangle in both spaces (rt_own_way): what
-    // lies in a thing moves with it.
-    float3 own, own_side, own_up, side;
+    // The point in the mesh's own space, in the world's units (what lies in a thing moves with it).
+    float3 own;
 };
 // `back`: toward where the surface is seen from. `grey`: what a vertex colour's white is (kVertexGrey for a colour that was
 // read against a mid grey, else 1).
@@ -438,12 +421,9 @@ RtFace rt_face(RtCorners c, float3 weight, float3 back, float grey) {
     const float over = abs(det) > 1e-12f ? 1.0f / det : 0.0f;
     f.along_u = (e0 * m2.y - e1 * m1.y) * over;
     f.along_v = (e1 * m1.x - e0 * m2.x) * over;
-    const float3 o0 = c.own[1] - c.own[0], o1 = c.own[2] - c.own[0], up = cross(o0, o1);
+    const float3 o0 = c.own[1] - c.own[0];
     const float grown = sqrt(dot(e0, e0) / max(dot(o0, o0), 1e-12f));
     f.own = (c.own[0] * weight.x + c.own[1] * weight.y + c.own[2] * weight.z) * grown;
-    f.side = rt_safe_normalize(e0, float3(1.0f, 0.0f, 0.0f));
-    f.own_side = rt_safe_normalize(o0, float3(1.0f, 0.0f, 0.0f));
-    f.own_up = rt_safe_normalize(up, float3(0.0f, 1.0f, 0.0f)) * (dot(n, back) < 0.0f ? -1.0f : 1.0f);
     return f;
 }
 
@@ -870,7 +850,7 @@ float3 rt_worn_normal(uint at, RtMaterial m, RtFace face, float2 uv, float4 step
     const float3 rise = (over_u * r.slope.x + over_v * r.slope.y) * (kWornRise / a_unit);
     return thick_faced(normalize(face.ns - (rise - face.ns * dot(rise, face.ns))), face.back, face.ns);
 }
-// The whole of a thick liquid's look for the hit being read (thick_look), as the surface pass has it: rt_apply.hlsl own_light.
+// The whole of a thick liquid's look for the hit being read (thick_seen), as the surface pass has it: rt_apply.hlsl own_light.
 static bool g_thick_whole = false;
 // Which map that is: the colour's, or the one in the emission's place where the lines lie on another layer of the model
 // (materials.tsv thick=KIND:HOLLOW:RIDGE:PICTURE).
@@ -888,7 +868,7 @@ bool rt_lava_twice(RtMaterial m) {
     return thick_kind(m.height) == kThickLava && all(pbr_texture_wraps(rt_thick_map(m)) == 1u);
 }
 // How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
-// (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
+// (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's, else a hit's.
 // The normal comes back in the eye's space.
 ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 place, float3 view, float width, bool whole) {
     // The coordinate's gradient over the face, dual to its two ways along it, then as the draw moves the coordinate.
@@ -925,13 +905,6 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
 float rt_rough_with(float rough, float slope_lost) {
     const float own = rough * rough;
     return sqrt(sqrt(saturate(own * own + slope_lost)));
-}
-// A way of the eye's space in the mesh's own space, by the triangle's frame in both; and back.
-float3 rt_own_way(RtFace f, float3 way) {
-    return f.own_side * dot(way, f.side) + cross(f.own_up, f.own_side) * dot(way, cross(f.ng, f.side)) + f.own_up * dot(way, f.ng);
-}
-float3 rt_way_of_own(RtFace f, float3 own) {
-    return f.side * dot(own, f.own_side) + cross(f.ng, f.side) * dot(own, cross(f.own_up, f.own_side)) + f.ng * dot(own, f.own_up);
 }
 // ---- Ice (rt_ice.hlsli). Its picture (the one the game bends its painted sky by: frost, scratches, facets) says where it is
 // frosted; its colour is the ice's own.
@@ -1076,13 +1049,11 @@ struct RtHit {
     float paint_alpha;     // the alpha the game blends it by (of paint, its cover, where the pass lays it: RT_LOOK_PAINT); -1 where nothing blends it
     float3 emission;       // its own light, linear
     float roughness, metal, share, ior, thickness;
-    uint metal_kind;       // 0: a metal's colour is `base`
     float far;             // the ray's length to it
     float3 view;           // toward where the ray came from
     bool glows;            // it sends back nothing but its own light
     bool listed;           // that light is one of the lamps' list: a ray that lights something takes it there
     bool glow_body;        // a lit body that glows (word 14 bit 25)
-    bool being;            // a glowing body that is a being (item word 1 bit 30)
     bool gold;             // a gold with a light of its own (rt_material.hlsli): seen, and lights nothing
     float through;         // the sun's share on its far side (a crown, a cloud, a thin sheet); its sun ray passes its own item
     float lift;            // how far over its facet its round surface stands (rt_lift): a ray toward a light leaves from there
@@ -1112,7 +1083,6 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
     h.paint_alpha = -1.0f;
     h.gold = false;
     h.emission = float3(0.0f, 0.0f, 0.0f);
-    h.metal_kind = 0u;
     // A clear thing's index (word 15 bits 12-19, (n - 1) x 100; 0 its class's own) and thickness (word 17, units).
     const uint ior_bits = h.klass == kRtMetal ? 0u : w3.w >> 12u & 255u;
     h.ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : h.klass == kRtWater ? kShadeIorWater : kShadeIorDefault;
@@ -1121,7 +1091,6 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
     const bool area = (w0.y & kRtItemArea) != 0u;
     h.listed = (w3.z >> 24u & 1u) != 0u && !area;
     h.glow_body = (w3.z >> 25u & 1u) != 0u;
-    h.being = (h.glow_body || area) && (w0.y & kRtItemBeing) != 0u;
     h.glows = h.klass == kRtEmissive || (w0.y & kRtItemHot) != 0u;
     const float cooked_through = float(w3.z >> 26u) / 63.0f;
     h.through = cooked_through > 0.0f ? cooked_through : rt_item_through(at, w0.y);
@@ -1892,8 +1861,7 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, ou
 // the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
 // smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
 // within the limits, or not at all (the radiance cache then). `guide_before`, `lit_before`: the frame before's surface guide and
-// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), the hit is shaded by
-// rt_hit_radiance_lit and no lamp is added to it. False with no frame before (g_kept.z 0).
+// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0).
 bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot, float3 n, out int3 p) {
     p = int3(0, 0, 0);
     const float4 here = float4(at, 1.0f);
@@ -2061,13 +2029,6 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
 }
 float3 rt_hit_radiance(RtHit h, uint options, float3 o, inout uint seed) {
     return rt_hit_radiance_with(h, options, o, false, float3(0.0f, 0.0f, 0.0f), seed);
-}
-
-// A hit whose light but the sun's is known whole: `lit` its lamps', its sky's and its bounce's in one (rt_screen_cache_before of a
-// picture that holds D + I). No lamp of the grid is added, and its mirror shows `lit` as well: the open sky's share told from it
-// (rt_open_share) would take a lamp for the sky.
-float3 rt_hit_radiance_lit(RtHit h, uint options, float3 lit, inout uint seed) {
-    return rt_hit_radiance_with(h, options | kRtShadeMirrorGiven, lit, true, float3(0.0f, 0.0f, 0.0f), seed);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water, which

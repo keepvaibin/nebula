@@ -142,7 +142,7 @@ cbuffer PassConstants : register(b1) {
 
 // The item table (rt_walk.cpp rt_tables: thirty-two uints an item, kItemBytes; word 28 its cutout states (rt_common.hlsli
 // cutout_state); word 27 its colour map's level bias (a
-// float: rt_map_bias); word 26 its fog (rt_fogged); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
+// float: rt_map_bias); word 26 its fog (rt_fog_of); words 23 and 24 its optics and reflection tint (rt_common.hlsli rt_optics, rt_env_tint); word 21 its painted reflection's block, a byte in this buffer, 0 none: rt_glue.cpp rt_environment). Flags (word 1): bit 0 lit (its program sums the key
 // at the pixel), 1 takes the game's drop shadows, 2 a surface of the scene, 3 a sheet drawn from both sides, 4 the sky
 // (shown as it is); bits 8 up its light set from 1.
 static const uint kItemBytes = 128u;  // rt_walk.h kRtItemWords
@@ -222,7 +222,6 @@ bool rt_second_layer() {
 
 // Pictures a second against 60: clamp(pictures a second / 60, 0.5, 4). Whatever remembers light from picture to picture holds it for as many
 // seconds at any rate by this (rt_history.hlsli rt_lasts): the denoiser's averages, the reservoirs, the radiance cache, the clear layer, the air.
-#define NEBULA_RT_HISTORY_SCALE 1
 float rt_history_scale() {
     const float scale = asfloat(g_kept.w);
     return scale > 0.0f ? scale : 1.0f;

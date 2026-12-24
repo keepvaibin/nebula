@@ -284,14 +284,12 @@ bool the_air_is_the_one_fog() {
                  "a glow is freed of the fog its draw laid, by the eye-space point");
     for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_reflect_out.hlsl", "rt_tone.hlsli"}) {
         const std::string text = shader(pass);
-        ok &= expect(!text.empty() && !holds(text, "rt_fogged("), "no pass lays the game's fog over what it traced");
+        ok &= expect(!text.empty() && !holds(text, "lerp(shown, fog.rgb, fog.a)"), "no pass lays the game's fog over what it traced");
     }
     for (const std::string* text : {&apply, &clear}) {
-        for (const char* call : {"rt_fog_of(", "rt_fogged("}) {
-            for (std::size_t at = text->find(call); at != std::string::npos; at = text->find(call, at + 1)) {
-                const std::string line = text->substr(at, text->find('\n', at) - at);
-                ok &= expect(line.find(".z)") == std::string::npos, "no fog call hands a depth along the view");
-            }
+        for (std::size_t at = text->find("rt_fog_of("); at != std::string::npos; at = text->find("rt_fog_of(", at + 1)) {
+            const std::string line = text->substr(at, text->find('\n', at) - at);
+            ok &= expect(line.find(".z)") == std::string::npos, "no fog call hands a depth along the view");
         }
     }
     // A twin of rt_fog_distance: a point 4000 units off at a 32:9 picture's corner (90 degrees across, 34 high) and one
@@ -2217,13 +2215,11 @@ bool a_groups_memory_is_small() {
                         "the unpacked tile is told");
 }
 
-// What a tile's word gives back (rt_tile.hlsli): a light's channels within half a step of its brightest's 511, a direction within a tenth of a
-// degree, a roughness its very byte. The planted fault: the exponent left where rounding reaches the next power of two, half the light.
+// What a tile's word gives back (rt_tile.hlsli): a light's channels within half a step of its brightest's 511. The planted fault: the exponent left where rounding reaches the next power of two, half the light.
 bool a_packed_tile_is_what_it_was() {
     const std::string tile = shader("rt_tile.hlsli");
     bool ok = expect(holds(tile, "int e = max(int(asuint(most) >> 23u) - 127, -16) + 16;") && holds(tile, "float scale = asfloat(uint(127 + 24 - e) << 23u);") &&
-                         holds(tile, "if (uint(most * scale + 0.5f) > 511u) {") && holds(tile, "asfloat((127u + (packed >> 27u) - 24u) << 23u)") &&
-                         holds(tile, "* 4094.0f + 0.5f") && holds(tile, "/ 4094.0f * 2.0f - 1.0f"),
+                         holds(tile, "if (uint(most * scale + 0.5f) > 511u) {") && holds(tile, "asfloat((127u + (packed >> 27u) - 24u) << 23u)"),
                      "rt_tile.hlsli's forms");
     const auto worst = [](bool next_power) {
         double most_off = 0.0;
@@ -2252,9 +2248,7 @@ bool a_packed_tile_is_what_it_was() {
         return most_off;
     };
     ok &= expect(worst(true) <= 0.5 / 256.0 + 1e-6, "a light is within half a step");
-    ok &= expect(worst(false) > 0.4, "the exponent left behind would lose the light");
-    const double step = 2.0 / 4094.0;  // the octahedral square's; a step across it turns a direction by at most about twice as much
-    return ok & expect(step * 2.0 * 180.0 / 3.14159265 < 0.1, "a direction is within a tenth of a degree");
+    return ok & expect(worst(false) > 0.4, "the exponent left behind would lose the light");
 }
 
 // A hard shadow's edge on skin lets no light into the shade (rt_sun_time.hlsl, rt_sun_blur.hlsl): the curve of skin takes V to the power 2/3

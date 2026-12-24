@@ -33,7 +33,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
 // word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 the mesh's later coordinate its record's pictures lie by (rt_shade.hlsli rt_corners, 0: the first); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
-// 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare: g_items, above.
+// 26 its fog (rt_fog_of); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare: g_items, above.
 #if !defined(NEBULA_RT_DFG_BUFFER)
 ByteAddressBuffer g_items : register(t1);
 #endif
@@ -53,7 +53,7 @@ float rt_map_bias(uint at_item) {
 // eye-space position's length (radial: the same distance at the screen's sides as at its middle, so an ultrawide
 // picture's edges fog as its centre does and turning the camera moves no fog); an orthographic type (10-15) reads the
 // depth between its near and far, which for the camera's own planes is the depth along the view.
-// rt_fog_of: the fog's colour (rgb) and amount (a, 0 none) at `eye`, the point in eye space; rt_fogged lays it.
+// rt_fog_of: the fog's colour (rgb) and amount (a, 0 none) at `eye`, the point in eye space.
 float rt_fog_distance(uint type, float3 eye) {
     return (type & 8u) != 0u ? -eye.z : length(eye);
 }
@@ -74,10 +74,6 @@ float4 rt_fog_of(uint at_item, float3 eye) {
     default: break;
     }
     return float4(float(tint & 255u), float(tint >> 8u & 255u), float(tint >> 16u & 255u), 255.0f * f) / 255.0f;
-}
-float3 rt_fogged(uint at_item, float3 shown, float3 eye) {
-    const float4 fog = rt_fog_of(at_item, eye);
-    return lerp(shown, fog.rgb, fog.a);
 }
 // The waves' world (rt_waves.hlsli): a point of the eye's space in the world's, g_world_from_eye from its anchor plus
 // the anchor (g_look.xyz), so every body of water shares one field whatever its model's matrix; a direction each way
@@ -437,24 +433,6 @@ float3 rt_ring_normal(uint triangle_, float3 at) {
     }
     const float3 mixed = lerp(normal, asfloat(g_items.Load3(row + 48u)), share);
     return mixed * rsqrt(max(dot(mixed, mixed), 1e-12f));
-}
-// The rail at `at` (the world's ways): along it, across it (as the channel's mesh is swept: water_geometry.cpp build_channel),
-// and how far `at` stands by each. False where the body has none.
-bool rt_ring_rail(uint triangle_, float3 at_world, out float3 tangent, out float3 side, out float along, out float across) {
-    const float3 at = rt_eye_place(at_world);
-    uint row;
-    float share;
-    tangent = side = float3(0.0f, 0.0f, 0.0f);
-    across = 0.0f;
-    if (!rt_ring_stretch(triangle_, at, row, share, along)) {
-        return false;
-    }
-    const float3 from = asfloat(g_items.Load3(row)), to = asfloat(g_items.Load3(row + 32u));
-    const float3 way = normalize(to - from), across_ = normalize(cross(rt_ring_normal(triangle_, at), way));
-    across = dot(at - lerp(from, to, share), across_);
-    tangent = rt_world_dir(way);
-    side = rt_world_dir(across_);
-    return true;
 }
 #include "rt_sea.hlsli"
 
@@ -981,12 +959,11 @@ bool rt_star(uint at) {
     return (named & kRtRecordFlag) != 0u && g_items.Load((named & ~kRtRecordFlag) * 64u + 36u) == kRtStarScatter;
 }
 
-// A clear thing's optics (item word 23, rt_record.h rt_look_of_record, from RTMT transmission, body and shine): the share
-// of its face that is clear (transmission); the share of that its painted body covers, lit as a plain surface (body: 0
+// A clear thing's optics (item word 23, rt_record.h rt_look_of_record, from RTMT body and shine): the share of its face
+// that its painted body covers, lit as a plain surface (body: 0
 // the class's own, all clear: a jewel, a pane; the Ice Basa Basa 0.5, half clear); the gain on its sun's glint (shine,
 // 0 to 16: 1 the class's own; a cage's panes 2, whose painted sheen showed against dark space).
 struct RtOptics {
-    float clear_;
     float body;
     float shine;
 };
@@ -994,7 +971,6 @@ RtOptics rt_optics(uint at) {
     const uint word = g_items.Load(at + 92u);
     const uint body = word >> 8u & 255u, shine = word >> 16u & 255u;
     RtOptics o;
-    o.clear_ = float(word & 255u) / 255.0f;
     o.body = body != 0u ? float(body - 1u) / 254.0f : 0.0f;
     o.shine = shine != 0u ? float(shine - 1u) / 254.0f * 16.0f : 1.0f;
     return o;
