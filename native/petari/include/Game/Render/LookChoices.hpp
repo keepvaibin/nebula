@@ -44,8 +44,9 @@ namespace LookChoices {
         return look < cTraced;
     }
 
-    // White smoke, steam and dust keep their white under a coloured light in the traced look (ParticleSubstance::whiten); the others draw them as before.
-    inline bool whitensSmoke(u32 look) {
+    // Sprites take the light of the place in the traced look (ParticleLighting). The others draw them as painted: with it the white spray over Gusty
+    // Garden's fountain stood grey in the enhanced look.
+    inline bool lightsSprites(u32 look) {
         return look == cTraced;
     }
 }  // namespace LookChoices
