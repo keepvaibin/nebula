@@ -1968,6 +1968,7 @@ void test_shader_guard() {
     };
     std::vector<Source> sources = {{"rt/rt_transmit.hlsl", {}},        {"rt/rt_transmit_under.hlsl", {}},
                                    {"rt/rt_transmit_ref.hlsl", {}},    {"rt/rt_transmit_glass.hlsl", {}},
+                                   {"rt/rt_transmit_fall.hlsl", {}},
                                    {"rt/rt_clear.hlsl", {}},           {"rt/rt_clear_time.hlsl", {}},
                                    {"rt/rt_waves.hlsli", {}},          {"water/water_optics.hlsli", {}},
                                    {"water/water_meniscus.hlsli", {}}, {"rt/rt_surface.hlsl", {}},
@@ -3607,7 +3608,7 @@ void test_sea_layers() {
     const std::string lit = squash(transmit);
     const auto still = [](const std::string& text) {
         return text.find("constfloat3up=bed?water_still(int2(id.xy),at,s.at,look):n;") != std::string::npos && text.find("toward=water_sun(up);") != std::string::npos &&
-               text.find("bed_sun_way(last.l.h,up,toward,") != std::string::npos && text.find("bed_sun(last.l.h.at,up,toward,") != std::string::npos;
+               text.find("bed_sun_way(last.l.h,up,toward,") != std::string::npos && text.find("bed_sun(up,toward,") != std::string::npos;
     };
     std::string by_the_wave = lit;
     if (const std::size_t at_sun = by_the_wave.find("toward=water_sun(up);"); at_sun != std::string::npos) {
@@ -3620,8 +3621,8 @@ void test_sea_layers() {
     const float drawn = shader_constant(traced, "kCausticDrawn")[0], shown = shader_constant(traced, "kCausticShown")[0];
     check(drawn >= 1.0f && drawn <= 2.0f && shown > 0.0f && shown < 1.0f &&
               squash(function_body(transmit, "float bed_caustic(")).find("max(disc,kCausticDrawn*drawn),depth);") != std::string::npos &&
-              lit.find("water,drawn,2.0f*g_sun.w*max(depth,0.0f));") != std::string::npos &&
-              squash(function_body(transmit, "float3 bed_sun(")).find("constfloatdrawn=-h_at.z*sea_drawn_angle()/max(abs(dot(normalize(h_at),up)),0.25f);") != std::string::npos,
+              lit.find("drawn,deep_net?0.0f:2.0f*g_sun.w*lit_depth);") != std::string::npos &&
+              lit.find("constfloatdrawn=-last.l.h.at.z*sea_drawn_angle()/max(abs(dot(normalize(last.l.h.at),up)),0.25f);") != std::string::npos,
           "bed light: no line finer than the finest wave drawn, and softer than the whole of it");
     // The water the eye looks at (rt_sea.hlsli sea_drawn_angle): no wave finer than a few pixels at 1440 lines is drawn, at every size of
     // picture the same; both kinds of water, their slopes read by a smooth curve.
@@ -4824,9 +4825,9 @@ void test_still_pools() {
     check(body.find("returntriangle_==0u||(w.body!=0u&&sea_still_kind(g_items.Load<SeaBody>(w.body).kind));") != std::string::npos &&
               body.find("returnkind==4u||kind==6u||kind==7u;") != std::string::npos &&
               walk.find("still=bed&&!rt_eye_under()&&still_pool(rt_item_ring(at));") != std::string::npos &&
-              walk.find("constfloatshade=max(1.0f-saturate(rt_lum(v)),still?skylight/max(skylight+sunlight,1e-4f):0.0f);") != std::string::npos &&
+              walk.find("constfloatshade=turn==0u?1.0f:max(1.0f-saturate(rt_lum(v)),still?skylight/max(skylight+sunlight,1e-4f):0.0f);") != std::string::npos &&
               walk.find("own*=lerp(1.0f,net_whole,kPoolNet);") != std::string::npos &&
-              walk.find("still?max(lit_depth,kPoolFocus):lit_depth,") != std::string::npos && walk.find("drawn,still?0.0f:2.0f*g_sun.w*lit_depth);") != std::string::npos &&
+              walk.find("constbooldeep_net=still&&turn!=0u;") != std::string::npos && walk.find("deep_net?max(lit_depth,kPoolFocus):lit_depth,") != std::string::npos &&
               face.find("constfloatbed=lerp(met,max(met,kPoolFloor),painted_pool(0u,level,met));") != std::string::npos &&
               walk.find("share=max(share*lerp(water_edge_share(way),1.0f,pool),1.0f/255.0f);") != std::string::npos,
           "still pool: its light, its net, its waves and its surface are taken by it");
@@ -5016,19 +5017,13 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     const Blob round_pak = ring_blob(round, true, 9);
     check(load_water_pak(round_pak.span(), rounded) == PakError::None && scene.load(dev, round_pak.span()) == PakError::None, "ring course: a closed round loads");
     // A slide's track (the loop) bends the look through it by every wave the pixel draws, as it did on 12-22 at 13:43; a ring that lies level (the round,
-    // Sea Slide's) does not come into that case. Read as rt_sea.hlsli ring_is_slide reads the rows. Planted: the look bent by the bed's rule alone,
+    // Sea Slide's) does not come into that case. Planted: the look bent by the bed's rule alone,
     // which measures its throw to the open sky and left no wave at all: Loopdeeswoop's drop was a clear pane with the sky's blue in hard blocks.
     const auto slides = [&rounded](const ChannelDesc& channel) {
-        const std::vector<rt::RtWaterRow> rows = rt::rt_water_rows(rounded.body_desc(1), channel);
-        float least = 1.0f;
-        for (std::size_t k = 1; k < 8u && rows.size() >= 9u; ++k) least = std::min(least, dot(normalize(rows[0].normal), normalize(rows[rows.size() * k / 8u].normal)));
-        return least < 0.5f;
+        return rt::rt_water_slide(rt::rt_water_rows(rounded.body_desc(1), channel));
     };
     check(slides(course) && !slides(rt::rt_channel_of(rounded, 1)), "slide: a track that turns over is one, a ring that lies level is none");
-    const std::string sea_text = strip_comments(shader_source("rt/rt_sea.hlsli")), through = strip_comments(shader_source("rt/rt_transmit.hlsl"));
-    const std::string is_slide = squash(function_body(sea_text, "bool ring_is_slide("));
-    check(is_slide.find("if(body.y<9u){returnfalse;}") != std::string::npos && is_slide.find("(body.y*k/8u)*32u+16u") != std::string::npos && is_slide.find("returnleast<0.5f;") != std::string::npos,
-          "slide: the shaders ask the same rows");
+    const std::string through = strip_comments(shader_source("rt/rt_transmit.hlsl"));
     const auto every_wave = [](const std::string& face) {
         const std::size_t own = face.find("if(ring_is_slide(ring)){returnn;}"), left_out = face.find("constfloatwidth=kBendThrown*thrown");
         return own != std::string::npos && left_out != std::string::npos && own < left_out;
@@ -5063,7 +5058,7 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     check(!as_the_game(0.0f), "slide: planted: clear water alone, as dark as the sky behind it, is refused");
     check(squash(function_body(through, "float3 slide_water(")).find("kSlideBody*(sun+sky)*net,kSlideAir)") != std::string::npos, "slide: its body is lit by the sun and the sky, no lamp of its own");
     // Its rows are fewer than its bends: the eye never meets the still track flatter than kSlideFacing, and its two sides meet at one height.
-    const float facing = shader_constant(sea_text, "kSlideFacing")[0];
+    const float facing = shader_constant(strip_comments(shader_source("rt/rt_sea.hlsli")), "kSlideFacing")[0];
     check(facing >= 0.25f && facing <= 0.5f &&
               squash(function_body(strip_comments(shader_source("rt/rt_surface.hlsl")), "float3 ring_normal(")).find("still=ring_still(ring,place);") != std::string::npos &&
               squash(function_body(through, "float3 water_still(")).find("ring_still(ring,place)") != std::string::npos &&

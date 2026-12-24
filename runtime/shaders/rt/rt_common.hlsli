@@ -369,7 +369,7 @@ uint3 vertex_rows3(uint arena, uint base, uint first_row, uint stream, uint3 cor
 // The water's table, after the items (g_sky_faces.z its first byte in the items' buffer as a uint's bits, 0: no water's):
 // the scene's instance the first ring is, how many follow it in order, where the sea's words lie (rt_sea.hlsli SeaField; a byte
 // from the table's first, 0 none), a word free; then four words a ring: its body's first row (a byte from the table's first),
-// how many, its body's words (SeaBody; 0 none), a word free. A row is eight floats, in the eye's space: a place of the surface,
+// how many, its body's words (SeaBody; 0 none), 1 for a slide's track (ring_is_slide). A row is eight floats, in the eye's space: a place of the surface,
 // how far along its rail it stands, its normal there, a word free. One row: a flat body (its normal), or a round one (no
 // normal: the row's place is its centre); more: a channel's rail, in order.
 static const uint kRingHit = 0x80000000u;
@@ -393,7 +393,12 @@ uint rt_item_ring(uint at) {
     return ring != 0u ? kRingHit | (ring - 1u) : 0u;
 }
 // Where `at` (the eye's space) stands by its ring's rail: the nearest stretch's row, its share of it and how far along the rail
-// that is. False for a body without a rail (one row).
+// that is. False for a body without a rail (one row). The last place found is kept: a pixel asks at one place for the still surface, the
+// swell and what the bank leaves of each reading of the waves, and a channel's 64 rows were gone through for each.
+static const float kRailSame = 0.1f;  // units: places no farther apart are one (rt_eye_place's rounding)
+static uint s_rail_ring = 0u, s_rail_row = 0u;
+static float3 s_rail_at = float3(0.0f, 0.0f, 0.0f);
+static float s_rail_share = 0.0f, s_rail_along = 0.0f;
 bool rt_ring_stretch(uint triangle_, float3 at, out uint row, out float share, out float along) {
     const uint table = g_at.x + asuint(g_sky_faces.z);
     const uint2 body = g_items.Load2(table + 16u + (triangle_ & ~kRingHit) * 16u);
@@ -402,23 +407,31 @@ bool rt_ring_stretch(uint triangle_, float3 at, out uint row, out float share, o
     if (body.y < 2u) {
         return false;
     }
-    uint from_row = row;
-    float4 from = asfloat(g_items.Load4(from_row));
-    float nearest = 3.0e38f;
-    [loop] for (uint k = 1u; k < body.y; ++k) {
-        const float4 to = asfloat(g_items.Load4(from_row + 32u));
-        const float3 way = to.xyz - from.xyz;
-        const float s = saturate(dot(at - from.xyz, way) / max(dot(way, way), 1e-6f));
-        const float3 off = at - from.xyz - way * s;
-        if (dot(off, off) < nearest) {
-            nearest = dot(off, off);
-            row = from_row;
-            share = s;
-            along = lerp(from.w, to.w, s);
+    const float3 apart = at - s_rail_at;
+    [branch] if (s_rail_ring != triangle_ || dot(apart, apart) > kRailSame * kRailSame) {
+        uint from_row = row;
+        float4 from = asfloat(g_items.Load4(from_row));
+        float nearest = 3.0e38f;
+        [loop] for (uint k = 1u; k < body.y; ++k) {
+            const float4 to = asfloat(g_items.Load4(from_row + 32u));
+            const float3 way = to.xyz - from.xyz;
+            const float s = saturate(dot(at - from.xyz, way) / max(dot(way, way), 1e-6f));
+            const float3 off = at - from.xyz - way * s;
+            if (dot(off, off) < nearest) {
+                nearest = dot(off, off);
+                s_rail_row = from_row;
+                s_rail_share = s;
+                s_rail_along = lerp(from.w, to.w, s);
+            }
+            from = to;
+            from_row += 32u;
         }
-        from = to;
-        from_row += 32u;
+        s_rail_ring = triangle_;
+        s_rail_at = at;
     }
+    row = s_rail_row;
+    share = s_rail_share;
+    along = s_rail_along;
     return true;
 }
 // The normal of the still surface of the ring's body at the place `at` (the eye's space), away from the water.
@@ -797,7 +810,7 @@ static const float kWaterClear = 6000.0f;
 // With the eye under water the stage's own (rt_stages.tsv water clear, g_look.w; default 1770) times kWaterClarity: how far a swimmer sees.
 static const float kWaterClarity = 7.0f;
 float rt_water_clear() {
-    return (g_more.z & 4096u) == 0u ? kWaterClear : (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
+    return !rt_eye_under() ? kWaterClear : (g_look.w > 0.0f ? g_look.w : 1770.0f) * kWaterClarity;
 }
 static const float kWaterLayer = 2.0f;  // water hits this near one another are one sheet of it drawn twice
 // Water's absorption against green's: red's 1/e way 22 metres, green's 60, blue's 150 (kWaterClear), so its colour comes of the way through it alone: none
@@ -837,7 +850,7 @@ static const float kWaterLongestLook = 20000.0f;
 // A swimmer's eye is used to the light under water: of the red a beam loses on its way down he sees this share gone.
 static const float kUnderUsed = 0.3f;
 float3 rt_water_absorb(float way) {
-    return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));
+    return rt_water_taken(min(way, kWaterLongestWay) * (rt_eye_under() ? kUnderUsed : 1.0f));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
@@ -849,7 +862,7 @@ float rt_water_particle_ways() {
 }
 // What `way` units under water let through of a bed's picture to the eye: the absorption and the particles' scatter.
 float3 rt_water_view(float way) {
-    const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;
+    const float held = rt_eye_under() ? min(way, kWaterLongestLook) : way;
     return rt_water_taken(held) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));
 }
 // What the water itself scatters back over `way` units of it (what it takes from the bed's picture is what it sends
@@ -892,9 +905,6 @@ float3 rt_water_scattered(float way, float3 v) {
 static const float kUnderBackscatter = 0.3f;
 static const float kUnderForward = 0.75f;
 static const float kUnderScatterWay = 0.5f;
-bool rt_eye_under() {
-    return (g_more.z & 4096u) != 0u;
-}
 float3 rt_under_scattered(float way, float3 v) {
     return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }
