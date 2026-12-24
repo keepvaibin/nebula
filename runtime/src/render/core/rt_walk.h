@@ -832,10 +832,10 @@ struct RtPartsRequest {
     return !raw && level >= 2u && (level <= 3u || pixels >= kRtHalfIsPlenty);
 }
 // Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
-// where a half is plenty, but for the pixels whose highlights are sharp. `raw` as above; Low's own is the pass's at any size.
-[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
+// where a half is plenty, but for the pixels whose highlights are sharp. Another denoiser is given them so too.
+[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, std::uint64_t pixels) noexcept {
     const unsigned level = rt_part_level(parts, 1u);
-    return level == 1u || (level > 1u && !raw && (level <= 3u || pixels >= kRtHalfIsPlenty));
+    return level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
 }
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at Ultra, whose smooth mirrors have a ray at
 // every pixel.

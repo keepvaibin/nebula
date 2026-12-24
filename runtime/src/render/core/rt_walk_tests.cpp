@@ -1863,11 +1863,11 @@ bool the_presets_trace_from_fewer_pixels() {
         ok &= expect(rt_quarter_bounce(kRtPartsMedium, pixels, false) && rt_quarter_bounce(kRtPartsHigh, pixels, false) &&
                          rt_quarter_bounce(kRtPartsUltra, pixels, false) == (pixels == kK) && !rt_quarter_bounce(kRtPartsLow, pixels, false),
                      "the bounce at a pixel in four: Medium, High, and Ultra at native 4K");
-        ok &= expect(rt_half_lamps(kRtPartsLow, pixels, false) && rt_half_lamps(kRtPartsMedium, pixels, false) &&
-                         rt_half_lamps(kRtPartsHigh, pixels, false) && rt_half_lamps(kRtPartsUltra, pixels, false) == (pixels == kK),
+        ok &= expect(rt_half_lamps(kRtPartsLow, pixels) && rt_half_lamps(kRtPartsMedium, pixels) &&
+                         rt_half_lamps(kRtPartsHigh, pixels) && rt_half_lamps(kRtPartsUltra, pixels) == (pixels == kK),
                      "the lamps at every other pixel: Low to High, and Ultra at native 4K");
-        ok &= expect(!rt_quarter_bounce(kRtPartsHigh, pixels, true) && !rt_half_lamps(kRtPartsHigh, pixels, true) && rt_half_lamps(kRtPartsLow, pixels, true),
-                     "another denoiser takes the signals as they are");
+        ok &= expect(!rt_quarter_bounce(kRtPartsHigh, pixels, true),
+                     "another denoiser takes the bounce at half the pixels, never a quarter");
     }
     return ok;
 }
