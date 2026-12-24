@@ -834,19 +834,7 @@ TransmitFace transmit_face(uint item, uint triangle_, float2 where_, float far_,
     return f;
 }
 
-// Where a crystal's way inside leaves it: the place, the way there and the face's normal (inside), the way so far, its first chord and its
-// placement's hue (transmit_pixel).
-struct GemWay {
-    float3 from, dir, ns, placement;
-    float inside, chord;
-};
-// Out of a stone by a colour's own index, by the middle one's where its own turns back at the edge of the critical angle.
-float3 gem_out(float3 dir, float3 ns, float middle, float own) {
-    const float3 out_ = refract(dir, ns, own);
-    return dot(out_, out_) > 0.0f ? out_ : refract(dir, ns, middle);
-}
-
-// The walks (one a pixel; a crystal's colours part at its way out), as steps: each step at most one query of the pixel's own instance
+// The walks (one a pixel; crystal one a colour), as steps: each step at most one query of the pixel's own instance
 // (own_face) and one look (transmit_look), then the walk's one shading of the look it ends on (transmit_shade). One
 // textual call of each, so the pass holds one copy of each walk's ray queries (each call of a function that traces is
 // inlined whole). kWalkSteps: the longest walk, a body's (kPanesHigh inside, then out).
@@ -1449,10 +1437,6 @@ void transmit_pixel(uint3 id, bool lone) {
         }
     }
     const uint looks = foam ? kFallLooks : colours;
-    // A crystal's three colours go one way inside (the middle index's) and part where it leaves the stone: the first walks it, the other
-    // two go on from there. Not parted (ended on what the stone holds, or trapped in it), it is every colour's.
-    bool parted = false;
-    GemWay gem_way = (GemWay)0;
     [loop] for (uint c = 0u; c < looks; ++c) {
         n = foam ? fall_side[c] : n_eye;
         // Glass bends by its index against the medium about it (rt_ior_seen); water by its own; a body of air met from
@@ -1511,15 +1495,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 // thickness turns nothing; its facets' edges no longer show).
                 dir = normalize(lerp(look, fall_refract(look, n, shape_eye, c_ior), fall_w.water));
             }
-        } else if (parted) {
-            from = gem_way.from;
-            out_normal = -gem_way.ns;
-            inside = gem_way.inside;
-            chord = gem_way.chord;
-            placement = gem_way.placement;
-            dir = gem_out(gem_way.dir, gem_way.ns, seen_ior, c_ior);
         } else {
-            // A globe (water_body) turns no way: a hollow shell (kGlobeIor).
+            // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
+            // globe (water_body) does not: a hollow shell (kGlobeIor).
             dir = gem_sheet ? look : refract(look, n, 1.0f / seen_ior);
             // In along the face's own (geometric) normal: by the smooth normal, tilted at a bevel, the refracted way
             // could point out of the face and the step past the skin land outside a convex corner.
@@ -1553,8 +1531,12 @@ void transmit_pixel(uint3 id, bool lone) {
             // Turned back whole at the face (air in water past the critical angle): nothing passes; the mirror is
             // rt_clear.hlsl's (its Fresnel share 1 there).
             if (dot(dir, dir) < 0.5f) {
-                t = float3(0.0f, 0.0f, 0.0f);
-                break;
+                if (colours == 3u) {
+                    t[c] = 0.0f;
+                } else {
+                    t = float3(0.0f, 0.0f, 0.0f);
+                }
+                continue;
             }
         }
         const float3 went_in = dir;
@@ -1582,7 +1564,7 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
         const uint walk_steps = foam ? 1u : inside_segments + 1u;
         g_look_bare = foam;
-        if (foam || gem_sheet || parted) {
+        if (foam || gem_sheet) {
             phase = kStepLast;
         }
         const bool open_sheet = way_kind == kWayWater && !rt_eye_under() && rt_item_ring(at) != 0u;
@@ -1844,19 +1826,12 @@ void transmit_pixel(uint3 id, bool lone) {
                 out_normal = -h.ns;  // h.ns faces the ray, inside
                 // Whether the way leaves or turns back by the middle index, so a crystal's colours take one way inside
                 // (each by its own index, the walks met other faces and turned back at others: the stone torn into red,
-                // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire).
+                // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire), the middle's way
+                // where its own turns back at the edge of the critical angle.
                 const float3 bent = refract(dir, h.ns, seen_ior);
                 if (dot(bent, bent) > 0.0f) {
-                    if (crystal) {
-                        parted = true;
-                        gem_way.from = from;
-                        gem_way.dir = dir;
-                        gem_way.ns = h.ns;
-                        gem_way.placement = placement;
-                        gem_way.inside = inside;
-                        gem_way.chord = chord;
-                    }
-                    dir = gem_out(dir, h.ns, seen_ior, c_ior);
+                    const float3 own_bent = refract(dir, h.ns, c_ior);
+                    dir = dot(own_bent, own_bent) > 0.0f ? own_bent : bent;
                     phase = kStepLast;
                 } else if (crystal && !deep_stone && segment + 1u >= inside_segments && rt_optics(at).body < kGemClearMost) {
                     // A clear stone's last way goes out as it runs: its facets show what stands there. By the sky's mean they were
@@ -2214,11 +2189,11 @@ void transmit_pixel(uint3 id, bool lone) {
                 passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), (shown < 1.0f ? kGemOwnClear : lerp(kGemOwnHue, kGemOwnMost, against)) * held * tint_share);
                 passed += tint_share * min(rim, 1.0f) * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
-            if (!parted) {
+            if (colours == 3u) {
+                t[c] = passed[c];
+            } else {
                 t = passed;
-                break;
             }
-            t[c] = passed[c];
         }
     }
     n = n_eye;
