@@ -1847,14 +1847,14 @@ bool the_clear_layer_is_checkered_below_ultra() {
 bool the_presets_trace_from_fewer_pixels() {
     bool ok = true;
     constexpr std::uint64_t kQ = 2560u * 1440u, kK = 3840u * 2160u;
-    ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 6u &&
+    ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 8u &&
                      rt_sharc_stride(kRtPartsLow) == 8u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 8u,
-                 "the cache: Medium to Ultra 1 in 36, Low and no traced bounce 1 in 64");
+                 "the cache: High and Ultra 1 in 36, below and with no traced bounce 1 in 64");
     for (const std::uint32_t parts : {kRtPartsLow, kRtPartsMedium, kRtPartsHigh, kRtPartsUltra}) {
-        const bool below_high = parts == kRtPartsLow || parts == kRtPartsMedium;
-        ok &= expect(rt_half_rays(parts, 2u) && rt_half_rays(parts, 3u) == below_high && rt_half_wide_lobes(parts) == !below_high &&
+        const bool ultra = parts == kRtPartsUltra;
+        ok &= expect(rt_half_rays(parts, 2u) && rt_half_rays(parts, 3u) == !ultra && rt_half_wide_lobes(parts) == ultra &&
                          !rt_half_rays(rt_parts_without(parts, 2u), 2u) && !rt_half_wide_lobes(rt_parts_without(parts, 3u)),
-                     "half the pixels: the bounce everywhere, the reflections below High, their wide lobes alone from High; none of a part that is off");
+                     "half the pixels: the bounce everywhere, the reflections below Ultra, there their wide lobes alone; none of a part that is off");
     }
     for (const std::uint64_t pixels : {kQ, kK}) {
         ok &= expect(rt_quarter_bounce(kRtPartsMedium, pixels, false) && rt_quarter_bounce(kRtPartsHigh, pixels, false) &&
