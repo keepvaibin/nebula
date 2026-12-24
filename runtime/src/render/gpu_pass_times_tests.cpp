@@ -133,7 +133,7 @@ void test_tracer_buckets() {
                                   "transmit-raw", "reflect-out-raw", "apply-raw",
                                   "sun-clear", "sun-soft-1", "sun-soft-2", "surface-clear", "primary-vis-clear", "clear-time",
                                   // transmit's further dispatches, timed apart (core/rt_walk.h kRtTimedExtraNames)
-                                  "transmit-under", "transmit-glass", "transmit-fall"};
+                                  "transmit-glass", "transmit-fall"};
     for (const char* name : tracer) {
         check(frame_bucket(name) != FrameBucket::Count, name);
     }

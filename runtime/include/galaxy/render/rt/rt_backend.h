@@ -192,6 +192,8 @@ struct PassBinds {
     bool counters = false;                     // u8
     std::uint32_t write_buffer = kNoBuffer;    // u9: a buffer of the tracer's, whole (make_buffer)
     bool write_apart = false;                  // u9's dispatches so marked each write a range of their own: they run side by side
+    std::uint32_t groups = kNoBuffer;          // a buffer of the tracer's in read use whose three uint32 at byte `groups_at` are the
+    std::uint32_t groups_at = 0u;              // dispatch's groups, counted by a pass before it; none: the groups `dispatch` is given
     std::uint32_t sharc_hash_read = kNoBuffer;   // t30: a buffer of the tracer's, whole (make_buffer), in read use (buffer_for)
     std::uint32_t sharc_data_read = kNoBuffer;   // t31: the same
     std::uint32_t sharc_hash_write = kNoBuffer;  // u10: a buffer of the tracer's, whole, in write use

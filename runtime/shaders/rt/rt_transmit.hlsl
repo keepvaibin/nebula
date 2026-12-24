@@ -47,6 +47,7 @@
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 #include "rt_sample.hlsli"
 // The waterline and the falls' aeration (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's water.
 #include "../water/water_meniscus.hlsli"
@@ -1112,35 +1113,33 @@ void water_under_faces(int2 px, uint at, float3 place, float3 look, float3 turns
 #if RT_TRANSMIT_PIXELS != 0
 static const uint kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;
 #endif
+static const uint kBuildTiles = RT_TRANSMIT_PIXELS == 0 ? kTilesAny : RT_TRANSMIT_PIXELS == 3 ? kTilesGlass : RT_TRANSMIT_PIXELS == 4 ? kTilesFall : kTilesWater;
 static const bool kMeetsGlass = RT_TRANSMIT_PIXELS == 0 || RT_TRANSMIT_PIXELS == 3;
-// What this build does at a pixel, read before anything is traced: nothing (off the picture, or another build's pixel:
-// left as that build writes it), T cleared (no clear surface of the classes refracted), or traced.
-static const uint kTransmitNone = 0u, kTransmitClear = 1u, kTransmitTraced = 2u;
-// One exit (each early return of an inlined function is another OpSwitch in its SPIR-V).
-uint transmit_kind(uint3 id) {
+// Whether this build traces a pixel, asked before anything is: its clear surface is of the build's class. (One exit: each early return of an
+// inlined function is another OpSwitch in its SPIR-V.)
+bool transmit_takes(uint3 id) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    uint kind = kTransmitNone;
+    bool takes = false;
     if (id.x < width && id.y < height) {
+#if RT_TRANSMIT_REFERENCE
+        g_t_mean[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
+#endif
         const int3 here = int3(id.xy, 0);
         const uint item = g_item_map.Load(here).x;
-        kind = RT_TRANSMIT_PIXELS > 1 ? kTransmitNone : kTransmitClear;  // T is cleared once, by the first
-        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {
+        if (g_guide.Load(here).a != 0.0f && item != 0u) {
             const uint klass = g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u;
-            const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #if RT_TRANSMIT_PIXELS == 0
-            const bool mine = true;
+            takes = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #else
-            const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;
-            const bool mine = klass == kBuildClass && from_under == (RT_TRANSMIT_PIXELS == 2);
+            takes = klass == kBuildClass;
 #endif
-            kind = !refracts ? kind : mine ? kTransmitTraced : kTransmitNone;
         }
     }
-    return kind;
+    return takes;
 }
 
-// A pixel transmit_kind gives as traced.
+// A pixel transmit_takes.
 void transmit_pixel(uint3 id, bool lone) {
     const int3 here = int3(id.xy, 0);
     const float4 guide = g_guide.Load(here);
@@ -2251,37 +2250,24 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
 }
 
-// A pixel told apart before the loop: T cleared where nothing is traced (the reference's sums too); whether it is traced.
-bool transmit_take(uint3 px, uint width, uint height) {
-#if RT_TRANSMIT_REFERENCE
-    if (px.x < width && px.y < height) {
-        g_t_mean[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // no T here: no sums (a traced pixel writes its own)
-    }
-#endif
-    const uint kind = transmit_kind(px);
-    if (kind == kTransmitClear) {
-        g_out[px.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    }
-    return kind == kTransmitTraced;
-}
-
 // The pixels a thread traces: its own, and on the checkerboard its row partner where the board left it out with no
 // traced pixel of its surface beside it (rt_checker_lone). One call in a loop: the body inlined once (twice, the SPIR-V
 // of rt_transmit.hlsl overflows its ids). Each pixel is told apart (transmit_kind) before the loop, which runs only for
 // the traced: told apart inside it, a pixel with no clear surface still paid the loop's set-up, and a stage with almost
 // none (Sand Clock) took 9.7 ms of transmit a frame on Apple's M6 at 2560x1440.
 [numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
-    const uint3 id = rt_checker_pixel(thread);  // every pixel, or this frame's half of the checkerboard (rt_checker.hlsli)
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
+    // Every pixel of its tile, or this frame's half of the checkerboard (rt_checker.hlsli).
+    const uint3 id = rt_checker_pixel(clear_tile_thread(kBuildTiles, group.xy, within.xy, g_pass.y != 0u));
     uint width, height;
     g_out.GetDimensions(width, height);
     const uint3 partner = rt_checker_partner(id);
     const bool also = g_pass.y != 0u && partner.x < width && partner.y < height &&
                       rt_checker_lone(int2(partner.xy), g_guide, width, height);
-    const bool mine = transmit_take(id, width, height);
+    const bool mine = transmit_takes(id);
     bool theirs = false;
     if (also) {
-        theirs = transmit_take(partner, width, height);
+        theirs = transmit_takes(partner);
     }
     const uint traced = (mine ? 1u : 0u) | (theirs ? 2u : 0u);  // bit 0 its own pixel, bit 1 its partner
     [loop] for (uint n = (traced & 1u) != 0u ? 0u : 1u; n < ((traced & 2u) != 0u ? 2u : 1u); ++n) {

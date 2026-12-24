@@ -22,6 +22,7 @@
 #endif
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #include "rt_shade.hlsli"
+#include "rt_clear_tiles.hlsli"
 #include "../pbr/exact_hit.hlsli"
 #include "../pbr/surface_height.hlsli"
 #include "../pbr/surface_decal_core.hlsli"
@@ -541,7 +542,12 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
 #endif
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID) {
+#if NEBULA_RT_SURFACE_CLEAR
+    const uint3 id = rt_second_layer() ? clear_tile_thread(kTilesAny, group.xy, within.xy, false) : thread;
+#else
+    const uint3 id = thread;
+#endif
     uint width, height;
     g_guide.GetDimensions(width, height);
     if (id.x < width && id.y < height) {

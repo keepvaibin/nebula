@@ -17,6 +17,7 @@
 #include "rt_sheets.hlsli"
 #include "rt_history.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -214,7 +215,10 @@ bool sun_beside(uint place, uint item, out float4 v) {
 }
 
 [numthreads(16, 16, 1)]
-void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
+void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat : SV_GroupIndex) {
+    const bool layer_two = rt_second_layer();
+    const uint2 corner = (layer_two ? clear_tile(kTilesAny, group.y * kTileRow + group.x) : group.xy) * kGroupSide;
+    const uint3 id = uint3(corner + within.xy, 0u);
     uint width, height;
     g_sun_raw.GetDimensions(width, height);
     if (flat == 0u) {
@@ -225,7 +229,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     s_first[flat] = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 pixel = int2(id.xy);
-    const bool layer_two = rt_second_layer();
     const uint item = id.x < width && id.y < height ? g_item_map.Load(int3(pixel, 0)).x : 0u;
     bool asked = false, first = false, second = false;
     float was = -1.0f;  // its V in the walk before's average
@@ -259,7 +262,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
             g_sun_raw[id.xy] = rt_finite(v);
         }
     }
-    const int2 corner = int2(group.xy * kGroupSide);
     float4 taken = float4(0.0f, 0.0f, 0.0f, 0.0f);
     bool own = first;  // it traces a ray of its own; else it has `taken`
     uint begun = 0u;
@@ -277,7 +279,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
         const uint rays = s_count;
         [loop] for (uint e = begun + flat; e < rays; e += kGroupThreads) {
             const uint ray = s_rays[e];
-            const float4 seen = sun_ray(corner + int2(ray & 15u, ray >> 4u & 15u), (ray & kRaySecond) != 0u);
+            const float4 seen = sun_ray(int2(corner) + int2(ray & 15u, ray >> 4u & 15u), (ray & kRaySecond) != 0u);
             s_seen[ray] = uint2(f32tof16(seen.r) | f32tof16(seen.g) << 16u, f32tof16(seen.b) | f32tof16(seen.a) << 16u);
             const uint shade = uint(255.0f * saturate(sun_mean(seen.rgb)));
             InterlockedMin(s_least, shade);

@@ -76,7 +76,7 @@ constexpr BucketName kBucketOf[] = {
     {"primary-vis-clear", FrameBucket::Water}, {"surface-clear", FrameBucket::Water},
     {"sun-clear", FrameBucket::Water}, {"sun-soft-1", FrameBucket::Water}, {"sun-soft-2", FrameBucket::Water},
     {"transmit", FrameBucket::Water}, {"transmit-raw", FrameBucket::Water}, {"transmit-paths", FrameBucket::Water},
-    {"transmit-under", FrameBucket::Water}, {"transmit-glass", FrameBucket::Water}, {"transmit-fall", FrameBucket::Water},
+    {"transmit-glass", FrameBucket::Water}, {"transmit-fall", FrameBucket::Water},
     {"clear", FrameBucket::Water}, {"apply", FrameBucket::Finish}, {"apply-raw", FrameBucket::Finish},
     {"apply-reference", FrameBucket::Finish}, {"reflect-out", FrameBucket::Finish}, {"reflect-out-raw", FrameBucket::Finish},
     {"paths-out", FrameBucket::Finish}, {"accumulate-first", FrameBucket::Finish},

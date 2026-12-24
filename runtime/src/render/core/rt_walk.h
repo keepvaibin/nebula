@@ -120,7 +120,7 @@ enum class RtRes : std::uint8_t {
     // denoiser that takes it so and neither of the two before it (rt_guide_made).
     RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion, RrRoughness,
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
-    // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
+    // buffer, the tiles that hold any of it (rt_clear_tiles.hlsli), its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
     // traced, SunSoftRows2 and SunSoft2 as rt_sun_soft.hlsl filters it, along the rows and then down the columns), T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
     // its alpha (rt_clear.hlsl: a 1 where it covers; RenderCore::rt_clear_over): rgb light where its filter over time follows, which
@@ -129,7 +129,7 @@ enum class RtRes : std::uint8_t {
     // guide keeps the frame before's for its test of the same surface. Shape2 is the surface's smooth normal whole
     // (octahedral, two halves): the guide's packed one is 1.5 degree steps, and a fall's sheet bent by its ribs against
     // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
-    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoftRows2, SunSoft2, Transmit, Clear,
+    ItemMap2, ClearTiles, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoftRows2, SunSoft2, Transmit, Clear,
     ClearAverage, ClearAverageBefore, ClearShown,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
@@ -148,7 +148,12 @@ enum class RtCache : std::uint8_t { None, Write, Read };
 // texels. Cells: 64 of the radiance cache's slots a group (rt::kSharcCells);
 // Sparse: 8 x 8 of one pixel in kRtSharcStride by kRtSharcStride (the cache's update rays).
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns };
+// ClearTiles: the tiles that hold any of the clear layer (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles };
+// The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
+// (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
+enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
+inline constexpr std::uint32_t kRtTileKinds = static_cast<std::uint32_t>(RtClearTiles::Count), kRtTileCountBytes = 40u;
 // The light volume's cells across, down and in depth (rt_volume.hlsl, rt_scatter.hlsl kCells).
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr unsigned kRtSharcStride = 4u;
@@ -186,12 +191,12 @@ struct RtNode {
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
 // (rt_walk_tests.cpp checks it for every node).
 inline constexpr RtNode kRtNodes[] = {
-    {RtShader::PrimaryVis, "primary-vis", {}, {RtRes::ItemMap}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::PrimaryVis, "primary-vis", {}, {RtRes::ItemMap}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     // The clear layer's surfaces before the opaque layer's: the ground water hides whole is named no surface (rt_surface.hlsl).
-    {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+    {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2, RtRes::ClearTiles, RtRes::Guide2}, RtCache::None, RtGrid::Tiles, 0u, 0u, false, false, false, true},
     {RtShader::Surface, "surface-clear", {},
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem, RtRes::Shape2}, RtCache::None,
-     RtGrid::Pixels,
+     RtGrid::ClearTiles,
      0u, 0u, false, false, false, true},
     {RtShader::Surface, "surface", {RtRes::Guide2, RtRes::Material2}, {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Base}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Sun, "sun",
@@ -288,28 +293,28 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Scatter, "scatter", {RtRes::Volume, RtRes::VolumeLights}, {RtRes::Scatter}, RtCache::None, RtGrid::FroxelColumns, 0u, 0u,
      false, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
-     RtGrid::Tiles, 0u, 0u, false, false, false, true},
-    {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::Pixels, 1u, 0u, false, false, false, true},
-    {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::Pixels, 2u, 1u, false, false, false, true},
+     RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
+    {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::ClearTiles, 1u, 0u, false, false, false, true},
+    {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::ClearTiles, 2u, 1u, false, false, false, true},
     // T's last hit through glass takes the light on the opaque layer where the screen shows it (t15 the guide, t16 DiffuseOut where it was
     // made this frame: rt_optional_read; I as traced in the raw node), as a mirror's hit does. t17 the opaque layer's item
     // map: whether what stands behind the water moves.
     {RtShader::Transmit, "transmit",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap},
-     {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+     {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     {RtShader::Transmit, "transmit-raw",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::IndirectRaw, RtRes::ItemMap},
-     {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, false, true},
+     {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
     {RtShader::TransmitReference, "transmit-paths",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2, RtRes::None, RtRes::ItemMap},
-     {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
+     {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::None, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
-     RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+     RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
     // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
     {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
@@ -376,8 +381,8 @@ inline constexpr RtNode kRtNodes[] = {
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 // Stretches timed beside the nodes' own: transmit's further dispatches (rt_walk.cpp record), each a line of its own in the pass
-// times and the benchmark's table. "transmit" is then the water seen from over it alone.
-inline constexpr const char* kRtTimedExtraNames[] = {"transmit-under", "transmit-glass", "transmit-fall"};
+// times and the benchmark's table. "transmit" is then the water, seen from over it or from under it.
+inline constexpr const char* kRtTimedExtraNames[] = {"transmit-glass", "transmit-fall"};
 inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
 inline constexpr const char* rt_timed_name(std::size_t n) {
     return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];
@@ -385,9 +390,10 @@ inline constexpr const char* rt_timed_name(std::size_t n) {
 // The build of its shader a node takes this frame: a black hole's bent rays and the waves' normals are in builds of their own (rt_apply_lens.hlsl,
 // rt_surface_clear.hlsl), so a frame or a layer without them runs the passes without them. `lens`: a black hole is in view. `clear_on`: the
 // clear layer's part is on, which takes every water however the game draws it; off, water drawn opaque is the opaque layer's.
-[[nodiscard]] constexpr RtShader rt_node_shader(const RtNode& node, bool lens, bool clear_on) noexcept {
+[[nodiscard]] constexpr RtShader rt_node_shader(const RtNode& node, bool lens, bool clear_on, bool under_water) noexcept {
     return node.shader == RtShader::Apply && lens                            ? RtShader::ApplyLens
            : node.shader == RtShader::Surface && (node.clear || !clear_on) ? RtShader::SurfaceClear
+           : node.shader == RtShader::Transmit && under_water              ? RtShader::TransmitUnder
                                                                              : node.shader;
 }
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
@@ -449,9 +455,9 @@ static_assert(kRtPathsMost % kRtPathsEach == 0u);
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
 // frame's parity).
 // Reference: full size, made only while the reference picture is asked for.
-// Froxel: kRtFroxels, a volume.
+// Froxel: kRtFroxels, a volume. ClearTiles: a texel a tile of 16 x 16 pixels, once a kind (RtClearTiles).
 // Guides: full size, made only while an outside denoiser asks for its guides.
-enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference, Froxel, Guides };
+enum class RtSize : std::uint8_t { Full, Tiles, Noise, Reference, Froxel, Guides, ClearTiles };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -576,11 +582,10 @@ inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // marked so is an effect's bubbles (rt_glue.cpp): no raster draws them, the eye's ray finds their own triangles. Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
-// Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass, kClassWater, kClassWaterFoam; rt_transmit.hlsl transmit_kind).
+// Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass, kClassWater, kClassWaterFoam; rt_transmit.hlsl transmit_takes).
 inline constexpr std::size_t kRtItemClassWord = 11u;
 inline constexpr std::uint32_t kRtItemClassGlass = 3u, kRtItemClassWater = 9u, kRtItemClassFall = 10u;
-// Whether an item of the table is of a class: glass (a crystal, a bubble) and falls have a pass of their own (transmit_glass,
-// transmit_fall), recorded only for a table that holds some; a gathered ray looks for water (kRtHasWater).
+// Whether an item of the table is of a class: a gathered ray looks for water only where there is some (kRtHasWater).
 [[nodiscard]] inline bool rt_items_hold(std::span<const std::uint32_t> items, std::uint32_t klass) noexcept {
     for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
         if ((items[at] & 255u) == klass) {
@@ -1939,7 +1944,6 @@ private:
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
     // whose rings wait for their first build keeps its drawn water.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
-    bool frame_glass_ = false, frame_falls_ = false;  // the frame's item table holds them (rt_items_hold): their pass is recorded
     std::array<bool, kRtWaterOwners> ring_bodies_placed_{};
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
@@ -1956,6 +1960,7 @@ private:
     // change places after each resolve.
     std::uint32_t sharc_hash_[2] = {rt::kNoBuffer, rt::kNoBuffer}, sharc_data_[2] = {rt::kNoBuffer, rt::kNoBuffer};
     std::uint32_t sharc_rest_ = 0u;
+    std::uint32_t clear_counts_ = rt::kNoBuffer;  // the clear tiles' groups (RtClearTiles)
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;
     std::uint32_t skin_buffer_ = rt::kNoBuffer;  // the skinned draws' posed vertices (12 bytes each), rewritten each frame
