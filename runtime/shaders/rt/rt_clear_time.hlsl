@@ -199,10 +199,10 @@ float2 far_place(float3 on, float3 look, float way, float2 own) {
     float2 at;
     return rr_seen_before(g_ray_before, rr_before(g_before[0], g_before[1], g_before[2], on + look * way), at) ? at : own;
 }
-// How far off what the water mirrors at a pixel stands. One left out this frame takes a traced neighbour's of its surface.
-float mirrored_way(int2 pixel, float4 guide, int2 size) {
-    float way = g_mirror_way.Load(int3(pixel, 0));
-    [branch] if (!(way > 0.0f) && rt_checker_skipped(uint2(pixel))) {
+// How far off what the water mirrors at a pixel stands. One left out this frame (`skipped`: nothing was written there) takes a traced neighbour's of its surface.
+float mirrored_way(int2 pixel, float4 guide, int2 size, bool skipped) {
+    float way = skipped ? 0.0f : g_mirror_way.Load(int3(pixel, 0));
+    [branch] if (skipped) {
         const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
         [unroll] for (int i = 0; i < 4; ++i) {
             const int2 at = pixel + sides[i];
@@ -223,7 +223,7 @@ float glass_slides(int2 pixel, float4 guide, float4 motion) {
 // Where the frame before showed what a pixel of water shows: `under` the bed's picture, `over` the mirror's, each by its share of the light. Returns how far
 // it slides over the water in ways the two do not follow (rt_clear_frames): by the waves' lean, which throws the mirror's picture twice as far and the bed's by a
 // quarter of its depth.
-float water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Place under, inout Place over) {
+float water_places(int2 pixel, float4 guide, float4 motion, int2 size, bool skipped, inout Place under, inout Place over) {
     const float2 centre = float2(pixel) + 0.5f, own = centre + motion.xy;
     const float3 on = rt_eye_ray(g_ray, centre) * guide.r, look = normalize(on);
     const float4 faces = g_normals.Load(int3(pixel, 0));
@@ -255,7 +255,7 @@ float water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Pla
     }
     // The mirror: its picture stands as far off as its ray went; the waves' own bend draws it to them (a ripple holds the sky's picture in itself).
     [branch] if (over.share > 0.0f) {
-        const float rough = g_material.Load(int3(pixel, 0)).r, way = mirrored_way(pixel, guide, size);
+        const float rough = g_material.Load(int3(pixel, 0)).r, way = mirrored_way(pixel, guide, size, skipped);
         const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], on + reflect(look, waves) * way);
         const float2 flat = far_place(on, look, way, own) - own;
         const float2 bent = flat + denoise_bent(g_guide, g_normals, pixel, guide, size, waves, rt_normal_before(waves), on_then, seen,
@@ -339,7 +339,7 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
             // The two pictures in the water; a pixel with no ray about it holds what the surface itself showed, and its cover.
             [branch] if (klass == kClassWater && raw.a > 0.0f) {
                 Place under = (Place)0, over = (Place)0;
-                slides = water_places(pixel, guide, motion, size, under, over);
+                slides = water_places(pixel, guide, motion, size, skipped, under, over);
                 held_add(was_held, under, size, guide);
                 held_add(was_held, over, size, guide);
             }

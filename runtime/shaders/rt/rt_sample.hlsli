@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where every random number of the tracer comes from: 64 slices of 128 x 128 texels of four numbers, blue over the picture in
-// every slice, so a pass's error is spread as fine grain the filters take out, and each pixel's 64 in an order whose running
-// mean settles soonest, so the frames' errors differ and an average over time converges (rt_noise_fill.hlsl makes them,
-// tools/dev/make_blue_noise.py their order and its check). The slices stand eight by eight in one image, for a texture of
+// every slice (at its whole, half and quarter grids), so a pass's error is spread as fine grain the filters take out, and even over
+// each pixel's 64, so the frames' errors differ and an average over time converges (rt_noise_fill.hlsl makes them,
+// tools/dev/make_blue_noise.py the volume and its check). The slices stand eight by eight in one image, for a texture of
 // layers is another binding on every API. A frame takes the next slice; a use takes its own place in it (a fixed offset) and
 // its own slice, so two uses at one pixel do not move together. rt_hash stays for integer picks that need many numbers (a
 // reservoir's choice).
