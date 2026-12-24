@@ -1736,11 +1736,37 @@ void test_strand_walk_is_all_its_pieces() {
     expect(4u * read_light < 2u * pieces, "a walk reads half of a strand's pieces at most");
 }
 
+// The joints a patch takes for a highlight are fine enough for its every pixel, over a body's edge too. Planted: as its middle alone would take them.
+void test_highlight_joints_of_a_patch() {
+    using namespace galaxy::pbr;
+    AnyNumber any{71u};
+    int whole = 0, coarse = 0, coarse_middle = 0;
+    for (int trial = 0; trial < 20000; ++trial) {
+        lay_out(ring_strand(any(200.0f, 1600.0f), any(-60.0f, 900.0f), 64));
+        const float3 middle = {any(-1600.0f, 1600.0f), any(-1600.0f, 1600.0f), any(0.0f, 600.0f)}, mirror = normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f)));
+        const float room = trial % 2 ? any(1.0f, 20.0f) : any(200.0f, 900.0f), sharp = any(0.01f, 0.4f), least = any(0.0f, 1e-3f);
+        const float3 at = middle + normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f))) * (room * any(0.0f, 1.0f));
+        RtStrandWalk walk = rt_strand_walk(0u, g_pieces, mirror, kRtStrandDull, kRtStrandFine);
+        walk.level = static_cast<uint>(trial / 2 % 4) + 1u;
+        walk.piece = static_cast<uint>(trial % 64) >> walk.level << walk.level;
+        const auto takes = [&](float3 from, float round) {
+            const RtSeen seen = rt_segment_seen(rt_strand_at(walk), from);
+            return line_whole(seen, line_shines(seen, mirror, 0.0f, sharp, sharp, round, 12.0f), least, 1.6e7f);
+        };
+        const bool fine = !takes(at, 0.0f);
+        whole += takes(middle, room) ? 1 : 0;
+        coarse += takes(middle, room) && fine ? 1 : 0;
+        coarse_middle += takes(middle, 0.0f) && fine ? 1 : 0;
+    }
+    std::printf("a patch's highlight joints: %d whole, %d of them too coarse for a pixel (by the middle alone, planted: %d)\n", whole, coarse, coarse_middle);
+    expect(whole > 1000 && coarse == 0 && coarse_middle > 100, "a patch takes joints as fine as its nearest pixel needs");
+}
+
 void test_strand_drawn_by_about() {
     using namespace galaxy::pbr;
     AnyNumber any{53u};
     std::vector<double> ratio;
-    int missed = 0;
+    int missed = 0, missed_top = 0;
     double read = 0.0;
     for (int trial = 0; trial < 20000; ++trial) {
         const float size = any(200.0f, 1600.0f);
@@ -1750,6 +1776,9 @@ void test_strand_drawn_by_about() {
         g_segments_read = 0u;
         const double about = rt_strand_about(0u, g_pieces, at, face, 144.0f, 9.0e6f).share;
         read += g_segments_read;
+        RtStrandLight top = rt_strand_none();  // (planted: the light of the tree's top joint, as if it were the line)
+        rt_strand_lay(top, rt_segment_seen(g_pieces, at), face, 144.0f, 9.0e6f);
+        missed_top += light > 1e-9 && !(top.share > 0.0f) ? 1 : 0;
         missed += light > 1e-9 && !(about > 0.0) ? 1 : 0;
         if (light > 1e-5) {
             ratio.push_back(light / about);
@@ -1757,8 +1786,8 @@ void test_strand_drawn_by_about() {
     }
     std::sort(ratio.begin(), ratio.end());
     const auto part = [&](double p) { return ratio[static_cast<std::size_t>(p * static_cast<double>(ratio.size() - 1u))]; };
-    std::printf("a strand's light over what it is drawn by, %zu places: %.2f %.2f %.2f %.2f, %.2f at most, %d drawn never, %.1f segments read\n", ratio.size(), part(0.05), part(0.5), part(0.95), part(0.99), ratio.back(), missed, read / 20000.0);
-    expect(missed == 0 && ratio.back() < 8.0 * part(0.5), "a strand is drawn about as often as it lights, and never not at all");
+    std::printf("a strand's light over what it is drawn by, %zu places: %.2f %.2f %.2f %.2f, %.2f at most, %d drawn never (by its top joint, planted: %d), %.1f segments read\n", ratio.size(), part(0.05), part(0.5), part(0.95), part(0.99), ratio.back(), missed, missed_top, read / 20000.0);
+    expect(missed == 0 && missed_top > 100 && ratio.back() < 8.0 * part(0.5), "a strand is drawn about as often as it lights, and never not at all");
 }
 
 void test_strand_in_the_air() {
@@ -2567,6 +2596,7 @@ int main() {
     test_strand_walk_is_all_its_pieces();
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
+    test_highlight_joints_of_a_patch();
     test_strand_drawn_by_about();
     test_strand_in_the_air();
     test_strand_point();

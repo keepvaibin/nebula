@@ -45,7 +45,8 @@ float line_faced(RtSeen seen, float r2, float room) {
 }
 // ---- Which segments a highlight takes. `most`: a bound on one's highlight, over what the surface mirrors (line_gloss): the lobe about `mirror` at the
 // segment's place nearest to that way (`spread`: the way is any within so much of it), as wide (`sharp` to `dull`, GGX's alphas) as makes it brightest.
-// `bent`: how much of that a joint, straight where its pieces stray from it, may have wrong: how far they stray over how far off the lobe's scale is there.
+// `bent`: how much of that a joint, straight where its pieces stray from it, may have wrong: how far they stray over how far off the lobe's scale is there, from the nearest
+// place of the patch (over the edge of a body `room` is wide, and all its pixels take the joints its nearest needs).
 static const float kLineShows = 0.0005f;  // of what the lines show there: a segment whose `most` is under it is left out
 static const float kLineBends = 0.02f;    // the same, for `bent` (line_whole)
 struct LineShines {
@@ -57,9 +58,10 @@ LineShines line_shines(RtSeen seen, float3 mirror, float spread, float sharp, fl
     const float far_ = max(length(to), 1.0f), nearest = max(u0, min(u1, 0.0f));
     const float off = 0.5f * max(length(to / far_ - mirror) - spread - (room + seen.stray + r) / max(far_ - room - seen.stray, r), 0.0f);  // of the half vector
     const float a = max(sharp, min(off, dull)), lobe = a / (a * a + off * off);
+    const float least = max(sqrt(p2 + nearest * nearest) - room - seen.stray, 0.0f);
     LineShines shines;
     shines.most = line_faced(seen, r * r, room) * lobe * lobe;
-    shines.bent = shines.most * seen.stray / sqrt((p2 + nearest * nearest + r * r) * (off * off + sharp * sharp));
+    shines.bent = shines.most * seen.stray / sqrt((least * least + r * r) * (off * off + sharp * sharp));
     return shines;
 }
 float line_gloss(float mirrors, float body, float facing) {
