@@ -1,4 +1,4 @@
-// PlacedTextureAllocator (gpu_placed_textures.h): first-fit ranges in D3D12 heaps, committed fallback.
+// PlacedTextureAllocator (gpu_placed_textures.h): ranges in D3D12 heaps, committed fallback.
 
 #include "galaxy/render/gpu_placed_textures.h"
 #include "barriers_d3d12.h"
@@ -259,7 +259,7 @@ HRESULT PlacedTextureAllocator::create(const D3D12_RESOURCE_DESC& desc,
     const bool render_target = (desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET |
                                               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
     D3D12_RESOURCE_ALLOCATION_INFO info{};
-    if (!render_target && desc.SampleDesc.Count <= 1u) {
+    if (!render_target && desc.SampleDesc.Count <= 1u && desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
         placed_desc.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
         info = device->GetResourceAllocationInfo(0u, 1u, &placed_desc);
     }

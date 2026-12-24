@@ -2143,22 +2143,18 @@ bool rt_nearest_bubble(float3 origin, float3 dir, float from_t, float to_t, out 
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     bool met = false;
-    uint instance = 0u, primitive = 0u;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());
         if (query.CandidateTriangleRayT() < t && rt_item_is_bubble(g_at.x + candidate * kItemBytes)) {
             t = query.CandidateTriangleRayT();
             item = candidate;
-            instance = query.CandidateInstanceIndex();
-            primitive = query.CandidatePrimitiveIndex();
+            triangle_ = query.CandidatePrimitiveIndex();
             where_ = query.CandidateTriangleBarycentrics();
             met = true;
             query.CommitNonOpaqueTriangleHit();
         }
     }
-    if (met) {
-        triangle_ = rt_hit_triangle(instance, primitive);
-    }
+    triangle_ &= ~kRingHit;  // glass, no ring's: a reader's compiler leaves the ring's face out
     return met;
 }
 struct RtShellsMet {
@@ -2610,5 +2606,5 @@ float3 rt_coat_studio(float3 dir, float3 n, out float above) {
 // air's else. Under 1 (air in water) light from outside turns back whole past the critical angle (asin of it, 48.6
 // degrees for an air bubble): its rim a bright mirror, its middle clear.
 float rt_ior_seen(float ior) {
-    return (g_more.z & 4096u) != 0u || ior < kRtAirMost ? rt_ior_in_water(ior) : ior;
+    return rt_eye_under() || ior < kRtAirMost ? rt_ior_in_water(ior) : ior;
 }

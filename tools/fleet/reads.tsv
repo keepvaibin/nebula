@@ -148,6 +148,7 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface_clear.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_tile.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_tone.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit_fall.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit_glass.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit_ref.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit_under.hlsl
@@ -277,6 +278,7 @@ galaxy_water_tests	runtime/shaders/rt/rt_frame.hlsli
 galaxy_water_tests	runtime/shaders/rt/rt_sea.hlsli
 galaxy_water_tests	runtime/shaders/rt/rt_surface.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit.hlsl
+galaxy_water_tests	runtime/shaders/rt/rt_transmit_fall.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit_glass.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit_ref.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit_under.hlsl

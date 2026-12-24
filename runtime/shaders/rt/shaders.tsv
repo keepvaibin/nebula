@@ -21,6 +21,7 @@ transmit	rt_transmit.hlsl	main	table
 transmit_ref	rt_transmit_ref.hlsl	main	table
 transmit_under	rt_transmit_under.hlsl	main	table
 transmit_glass	rt_transmit_glass.hlsl	main	table
+transmit_fall	rt_transmit_fall.hlsl	main	table
 omm	rt_omm.hlsl	main	table
 sharc_clear	rt_sharc.hlsl	sharc_clear	table
 sharc_update	rt_sharc.hlsl	sharc_update	table

@@ -50,6 +50,7 @@ Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.h
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
 static const float kShellsLeast = 0.08f;  // the Fresnel share from which water mirrors the shells on its mirror ray's way
+static const float kSpritesLeast = 0.04f;  // and the particles (rt_reflect.hlsl kFineLeast)
 
 static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWaterIor (1.333)
 // The glint's roughness: water's own film is smooth, and the waves below a pixel's size are in its material already
@@ -461,7 +462,7 @@ void clear_pixel(uint3 id, bool lone) {
     // 27), and Metal made no pipeline of this pass. The same light on every API.
     const float3 shaded = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | (water ? kRtShadeLightOne : kRtShadeLightWhole), o, seed);  // (in glass one lamp's grain shows)
     float3 r = mirror_traced ? shaded : rt_sky_light(dir);
-    if (mirror_traced && !under_look) {
+    if (mirror_traced && !under_look && (!water || paths.fresnel >= kSpritesLeast)) {
         // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
