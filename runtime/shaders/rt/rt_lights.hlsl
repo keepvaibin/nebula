@@ -4,15 +4,15 @@
 // each pixel's surface, by spatiotemporal reservoir resampling (ReSTIR DI: Bitterli et al. 2020; resampled importance
 // sampling: Talbot et al. 2005). A pixel keeps ONE light, chosen in proportion to what each would add here unshadowed,
 // out of:
-//   this frame's candidates: of the tile's lights those that reach what its 8 x 8 pixels show (group_lamps); up to eight each for
-//   certain, past eight as many drawn by what each shows at the pixel (lamp_weighs, lamp_tried);
-//   the reservoirs of the frame before at the pixel's own point (found by its motion) and at two points near it, where
+//   this frame's candidates: every light of the tile's that reaches what its 8 x 8 pixels show (group_lamps), each weighed once and one drawn in
+//   the same walk (lamp_drawn), so the sum of them all, unshadowed, is known without noise;
+//   the reservoirs of the frame before at the pixel's own point (found by its motion) and at one near it, where
 //   the surface there is the pixel's own kind (in its plane, facing its way): each stands for all the candidates it
 //   was itself chosen among, so a pixel sees what hundreds of tries would find.
 // What a light adds is what the pixel would SHOW of it: its light on the body and its highlight on the faces, both unshadowed
 // (lamp_shows). Chosen by the light on the body alone, a smooth floor seldom drew the lamp whose highlight it shows.
 // The reservoirs are shared by what each of the two could have kept of a light, shadow and all (rt_lights_reuse.hlsli), so on
-// average a pixel gets the sum of every light with its shadow, at a cost that does not grow with the lights: a ray for this
+// average a pixel gets the sum of every light with its shadow, by as many rays however many lights there are: one for this
 // frame's sample, one from each neighbour that sample might have come from, one more where the kept light is another's. The denoiser
 // (rt_denoise_preblur.hlsl) takes what noise is left. Not on itself.
 // Where all of them arrive whole it shows the sum of what they lay there, by the share that arrives (lamp_all_shown): the one it kept says how
@@ -139,10 +139,7 @@ bool lamp_reaches(float3 leaves, float4 place, uint slot, uint point_) {
 // ---- The group's lamps. A tile lists every lamp whose reach covers it in the picture, at any depth: hundreds in the Observatory, of which a few
 // reach the wall behind. The lamps near the eye's way were its four strongest and laid nothing there, and the one that lit the wall was tried
 // by chance. So the group's 64 threads hold each of them once against the ball about what its pixels show.
-static const uint kMostTries = 8u;
-uint lamp_tries(uint lights, uint level) {
-    return min(lights, level >= 2u ? 8u : 4u);
-}
+static const uint kLampsAsked = 8u;  // a tile's list up to this long is asked whole
 groupshared uint s_reach[16];  // a bit for each of the tile's lamps (kRtMostEmitters at most)
 groupshared uint s_nearest, s_farthest;  // the eye's distances of what the group shows, a float's bits
 uint2 lamp_run(uint2 pixel) {
@@ -166,35 +163,6 @@ void group_lamps(uint thread, uint2 first, uint2 across, uint lamps, uint2 run) 
         }
     }
 }
-// About how much brighter the pixel's faces show a lamp than its body does, a chance to draw by: `l` the way to it, `spread` its radius over
-// how far it is.
-float lamp_gloss(float roughness, float3 n, float3 v, float3 l, float spread) {
-    const float alpha = min(roughness * roughness + 0.5f * spread + 0.002f, 1.0f), a2 = alpha * alpha;
-    const float nh = saturate(dot(n, rt_safe_normalize(l + v, n))), d = nh * nh * (a2 - 1.0f) + 1.0f;
-    return 0.25f * a2 / max(d * d, 1e-9f);
-}
-
-// How bright the pixel shows the lamp of `record`: what it lays there (emitter_light, none on its own body, behind a disc, beside a beam: a lamp
-// that brings nothing takes no try from those that do), and about its highlight. `v` the way to the eye; `faces` how much the pixel's face
-// mirrors (x) and how much of a glowing body's highlight the lamps bring to it (y; the rays bring the rest), and its coat's two (z, w).
-float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, float4 faces) {
-    float4 place;
-    uint slot;
-    const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);
-    float shows = on.body;
-    [branch] if (faces.x + faces.z > 0.0f && lays > 0.0f) {
-        const float3 to = place.xyz - at;
-        const float far_ = max(length(to), 1e-3f);
-        const float2 share = min(faces.y, faces.w) < 1.0f && (g_drops.Load(record + 36u) & 0xFFFFu) == 1u ? faces.yw : float2(1.0f, 1.0f);
-        shows += faces.x * share.x * lamp_gloss(on.s.roughness, n, v, to / far_, place.w / far_);
-        // (A coat is the sharper of the two: by the body's lobe its small bright highlight was a rare find.)
-        [branch] if (faces.z > 0.0f) {
-            shows += faces.z * share.y * lamp_gloss(on.s.coat_roughness, n, v, to / far_, place.w / far_);
-        }
-    }
-    return lays * shows;
-}
-
 // ---- The glowing lines (rt_lines.hlsli): all of them, as whole of them arrives as the one segment drawn finds open, at a point drawn by what it lays.
 static const float kLineAsks = 0.02f;  // of the pixel's other lamps' light and highlight: under it all lines together ask no ray
 // Whether the pixel's tile has any of them: where it has none nothing is written for it (rt_line_light.hlsl).
@@ -312,7 +280,7 @@ void lights_at(uint3 id, out float4 held) {
         return;
     }
     g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    const uint level = rt_part(kPartLights);  // off: none; low: four candidates, the frame before's and one beside it
+    const uint level = rt_part(kPartLights);  // off: none
     if (level == 0u) {
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, kNoOccluder);
         return;
@@ -370,114 +338,49 @@ void lights_at(uint3 id, out float4 held) {
         on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);  // (a hit in a mirror reads a metal's light too)
         on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
         uint seed = rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 4099u);
-        // This frame's candidates: the canonical reservoir (RIS: its contribution weight W, the sum of the candidates'
-        // weights over their count and its light's target here).
+        // This frame's sample, the canonical one: its weight is what all of them show here over what it does.
         g_lamp_self = self;
-        const uint tries = lamp_tries(lights, level);
-        uint picked[kMostTries];  // each candidate's place in the tile's list
-        float stands_[kMostTries];  // and what it stands for
-        uint picks = tries;
-        [unroll] for (uint m = 0u; m < kMostTries; ++m) {
-            picked[m] = m;
-            stands_[m] = 1.0f;
-        }
-        [branch] if (lights > tries) {
-            uint reaching = 0u;
-            [unroll] for (uint c = 0u; c < 16u; ++c) {
-                reaching += countbits(s_reach[c]);
-            }
-            picks = 0u;
-            [branch] if (reaching <= tries) {
-                [loop] for (uint word = 0u; word < 16u; ++word) {
-                    uint bits = s_reach[word];
-                    [loop] while (bits != 0u) {
-                        picked[picks++] = word * 32u + firstbitlow(bits);
-                        bits &= bits - 1u;
-                    }
-                }
-            } else {
-                const float4 faces = on.shines ? float4(dot(on.look.mirror, kLuminance), shade_lamp_share(true, on.s.roughness), on.look.coat, shade_lamp_share(true, on.s.coat_roughness)) :
-                                                 float4(0.0f, 1.0f, 0.0f, 1.0f);
-                float until[16], all = 0.0f;  // what the lamps lay, added up to each word's end
-                [loop] for (uint word = 0u; word < 16u; ++word) {
-                    uint bits = s_reach[word];
-                    [loop] while (bits != 0u) {
-                        const uint k = word * 32u + firstbitlow(bits);
-                        bits &= bits - 1u;
-                        all += lamp_weighs(on, g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u, s.at, s.smooth_, -look, faces);
-                    }
-                    until[word] = all;
-                }
-                const float step_ = all / float(tries), first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
-                uint taken = 0u;
-                [loop] for (uint again = 0u; again < 16u && all > 0.0f && taken < tries; ++again) {
-                    if (lamp_tried(until[again], step_, first, tries) <= taken) {
-                        continue;
-                    }
-                    uint bits = s_reach[again];
-                    float so_far = again != 0u ? until[again - 1u] : 0.0f;
-                    [loop] while (bits != 0u && taken < tries) {
-                        const uint k = again * 32u + firstbitlow(bits);
-                        bits &= bits - 1u;
-                        const float w = lamp_weighs(on, g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u, s.at, s.smooth_, -look, faces);
-                        so_far += w;
-                        const uint before = lamp_tried(so_far, step_, first, tries);
-                        if (before > taken && w > 0.0f) {
-                            picked[picks] = k;
-                            stands_[picks] = float(before - taken) * step_ / w;
-                            ++picks;
-                            taken = before;
-                        }
-                    }
-                }
-            }
-        }
-        float sum = 0.0f;
+        float sum = 0.0f, u = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
         LampSample canon;
         canon.index = 0xFFFFFFFFu;
         canon.point_ = min(uint(rt_sample(id.xy, s_lamps_frame, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
         canon.weight = canon.shows = 0.0f;
-        canon.count = float(tries);
+        canon.count = min(float(lights), kLampsStand);
         canon.light = float3(0.0f, 0.0f, 0.0f);
         canon.place = float4(0.0f, 0.0f, 0.0f, 0.0f);
         canon.slot = 0u;
         g_lamp_on = on;
-        // What all the lamps would lay on the body and show on the faces, unshadowed, by the candidates (lamp_all_shown); the highlight's
-        // way by nearness.
+        // What all the lamps would lay on the body and show on the faces, unshadowed (lamp_all_shown); the highlight's way by nearness.
         const bool under = (g_more.z & 4096u) != 0u;
         float3 all_light = float3(0.0f, 0.0f, 0.0f), all_shine = float3(0.0f, 0.0f, 0.0f);
         float shine_near = 0.0f;
-        [loop] for (uint k = 0u; k < picks; ++k) {
-            const float stands = stands_[k];
-            const uint index = g_tiles.Load(g_glow.z + (run.x + picked[k]) * 4u);
-            float4 place;
-            uint slot;
-            float3 light;
-            const float mine = lamp_shows(index, s.at, s.smooth_, light, place, slot);
-            if (!(mine > 0.0f)) {
-                continue;
-            }
-            {
+        [loop] for (uint word = 0u; word < min((lights + 31u) >> 5u, 16u); ++word) {
+            uint bits = s_reach[word];
+            [loop] while (bits != 0u) {
+                const uint index = g_tiles.Load(g_glow.z + (run.x + word * 32u + firstbitlow(bits)) * 4u);
+                bits &= bits - 1u;
+                float4 place;
+                uint slot;
+                float3 light;
+                const float mine = lamp_shows(index, s.at, s.smooth_, light, place, slot);
+                if (!(mine > 0.0f)) {
+                    continue;
+                }
                 const float way = max(length(place.xyz - s.at), 1.0f);
-                const float3 through = under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f);
-                const float3 shine = g_lamp_shine * through * stands;
-                all_light += light * through * stands;
+                const float3 through = under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f), shine = g_lamp_shine * through;
+                all_light += light * through;
                 all_shine += shine;
                 shine_near += dot(shine, kLuminance) / way;
-            }
-            // Its weight: what it shows here by how many of the list it stands for, as a share of the candidates.
-            const float w = mine * stands * canon.count;
-            sum += w;
-            seed = rt_hash(seed + k * 7919u + 1u);
-            if (rt_unit(seed) * sum < w) {
-                canon.index = index;
-                canon.light = light;
-                canon.shows = mine;
-                canon.place = place;
-                canon.slot = slot;
+                if (lamp_drawn(mine, sum, u)) {
+                    canon.index = index;
+                    canon.light = light;
+                    canon.shows = mine;
+                    canon.place = place;
+                    canon.slot = slot;
+                }
             }
         }
-        canon.weight = canon.index != 0xFFFFFFFFu ? sum / (canon.count * canon.shows) : 0.0f;
+        canon.weight = canon.index != 0xFFFFFFFFu ? sum / canon.shows : 0.0f;
         // The frame before's reservoirs at the pixel's point and near it, where the surface there is the pixel's own kind:
         // each its light (this frame's number; none where it kept none, its light is gone, or it found it in shadow), its
         // contribution weight, its confidence (the candidates behind it) and its surface, taken into this frame's eye space
@@ -574,7 +477,7 @@ void lights_at(uint3 id, out float4 held) {
             if (under) {
                 kept.light *= rt_water_absorb(length(kept.place.xyz - s.at));
             }
-            const float arrives = kept.weight * kept.shows * canon.count / max(sum, 1e-20f), all_shown = lamp_all_shown(arrives);
+            const float arrives = kept.weight * kept.shows / max(sum, 1e-20f), all_shown = lamp_all_shown(arrives);
             // Far over what a picture shows is cut.
             added = min(lerp(kept.light * kept.weight, all_light * arrives, all_shown), float3(32.0f, 32.0f, 32.0f));
             wide = clamp(length(kept.place.xyz - s.at), 1.0f, kNoOccluder);
@@ -604,18 +507,17 @@ void lights_at(uint3 id, out float4 held) {
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     const bool pairs = g_pass.y != 0u && !rt_second_layer();
-    // The group's lamps, where the tile lists more than a pixel tries.
+    const uint2 across = uint2(pairs ? 16u : 8u, 8u), first = thread.xy / 8u * across;
+    const uint2 run = lamp_run(first);
+    const bool crowded = run.y > kLampsAsked;
     if (flat < 16u) {
-        s_reach[flat] = 0u;
+        s_reach[flat] = !crowded && flat == 0u ? (1u << run.y) - 1u : 0u;
     }
     if (flat == 0u) {
         s_nearest = 0x7F7FFFFFu;
         s_farthest = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint2 across = uint2(pairs ? 16u : 8u, 8u), first = thread.xy / 8u * across;
-    const uint2 run = lamp_run(first);
-    const bool crowded = run.y > lamp_tries(run.y, rt_part(kPartLights));
     if (crowded) {
         [loop] for (uint p = 0u; p < (pairs ? 2u : 1u); ++p) {
             const float4 shows = g_guide.Load(int3(pairs ? int2(thread.x * 2u + p, thread.y) : int2(thread.xy), 0));

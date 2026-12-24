@@ -1353,10 +1353,10 @@ static void lamps_shown() {
 }
 
 // A crowded tile (rt_lights.hlsl): one lamp that lights the wall and many that hardly do, four of those the tile's strongest by its middle ray.
-// Eight tries a frame, drawn by about what each lamp lays, and every pixel is handed its own reservoir. The light is there whole and calm in
-// every frame, however many are listed. The fault is what was there: the four strongest for certain, the rest by chance, and what a pixel was
-// handed held to twice its group's mean, which had not found the lamp either: every find was cut to their dark, and whole tiles of a red
-// wall stood black.
+// Each is weighed once a frame by what it lays and one drawn in the same walk (lamp_drawn), and every pixel is handed its own reservoir. The light is
+// there whole and calm in every frame, however many are listed. The fault is what was there: the four strongest for certain, the rest by chance, and
+// what a pixel was handed held to twice its group's mean, which had not found the lamp either: every find was cut to their dark, and whole tiles of a
+// red wall stood black.
 static void a_crowded_tile_keeps_its_lamp() {
     constexpr int kFrames = 400, kWarm = 60;
     double least = 1.0e9, greatest = 0.0, grain = 0.0, fair = 0.0;
@@ -1371,16 +1371,13 @@ static void a_crowded_tile_keeps_its_lamp() {
         std::fill(before, before + 64, nothing);
         const float3 at = {1.5f, 0.0f, 0.0f};
         g_pixel = at;
-        std::vector<float> lays(listed), about(listed);
-        std::vector<double> stood(listed);
+        std::vector<double> drawn(listed);
         double got = 0.0, truth = 0.0, square_off = 0.0;
         for (uint k = 0u; k < listed; ++k) {
             float3 light;
             float4 place;
             uint slot;
-            lays[k] = lamp_shows(k, at, kUp, light, place, slot);
-            truth += static_cast<double>(lays[k]);
-            about[k] = lays[k] * (k % 3u == 0u ? 0.7f : 1.0f);  // (its highlight by an estimate)
+            truth += static_cast<double>(lamp_shows(k, at, kUp, light, place, slot));
         }
         for (int f = 0; f < kFrames; ++f) {
             float brings[64], sum = 0.0f, count = 0.0f;
@@ -1389,38 +1386,29 @@ static void a_crowded_tile_keeps_its_lamp() {
                 LampSample canon = nothing;
                 canon.count = 8.0f;
                 canon.point_ = std::min(static_cast<uint>(rt_random(seed) * static_cast<float>(kPoints)), kPoints - 1u);
-                const float each = static_cast<float>(listed - 4u) / 4.0f, tried = rt_random(seed);
-                uint picked[8];
-                float stands[8], weighed = 0.0f, all = 0.0f;
-                for (uint k = 0u; k < 8u; ++k) {
-                    const float inside = tried + static_cast<float>(k) * 0.618034f;
-                    picked[k] = k < 4u ? k : 4u + std::min(static_cast<uint>((static_cast<float>(k - 4u) + inside - std::floor(inside)) * each), listed - 5u);
-                    stands[k] = k < 4u ? 1.0f : each;
-                }
-                for (uint n = 0u; n < listed; ++n) {
-                    weighed += about[n];
-                }
-                float so_far = 0.0f;
-                for (uint n = 0u, taken = 0u; n < listed && !g_blind; ++n) {
-                    so_far += about[n];
-                    const uint tries = lamp_tried(so_far, weighed / 8.0f, tried, 8u);
-                    for (; taken < tries; ++taken) {
-                        picked[taken] = n;
-                        stands[taken] = weighed / (about[n] * 8.0f);
-                    }
-                }
-                for (uint k = 0u; k < 8u; ++k) {
-                    stood[picked[k]] += static_cast<double>(stands[k]) / (64.0 * kFrames);
+                const float each = static_cast<float>(listed - 4u) / 4.0f;
+                float u = rt_random(seed), all = 0.0f;
+                for (uint k = 0u; k < (g_blind ? 8u : listed); ++k) {
+                    const float inside = u + static_cast<float>(k) * 0.618034f;
+                    const uint index = !g_blind || k < 4u ? k : 4u + std::min(static_cast<uint>((static_cast<float>(k - 4u) + inside - std::floor(inside)) * each), listed - 5u);
                     float3 light;
                     float4 place;
                     uint slot;
-                    const float mine = lamp_shows(picked[k], at, kUp, light, place, slot), w = mine * stands[k] * canon.count;
-                    all += w;
-                    if (rt_random(seed) * all < w) {
-                        canon = {picked[k], canon.point_, 0.0f, canon.count, mine, light, place, slot};
+                    const float mine = lamp_shows(index, at, kUp, light, place, slot);
+                    bool taken = false;
+                    if (g_blind) {
+                        const float w = mine * (k < 4u ? 1.0f : each);
+                        all += w;
+                        taken = rt_random(seed) * all < w;
+                    } else {
+                        taken = lamp_drawn(mine, all, u);
+                    }
+                    if (taken) {
+                        canon = {index, canon.point_, 0.0f, canon.count, mine, light, place, slot};
                     }
                 }
-                canon.weight = all / (canon.count * canon.shows);
+                drawn[canon.index] += 1.0 / (64.0 * kFrames);
+                canon.weight = all / canon.shows;
                 LampOther others[kLampOthers] = {};
                 const LampSample& was = before[p];
                 others[0] = {was.index, was.point_, was.weight, was.count, at, kUp, at, true};
@@ -1445,22 +1433,21 @@ static void a_crowded_tile_keeps_its_lamp() {
         least = std::min(least, got / truth);
         greatest = std::max(greatest, got / truth);
         grain = std::max(grain, std::sqrt(square_off));
-        // A lamp's tries stand for it once, on average, weak or strong.
-        double faint = 0.0;
-        for (uint k = 0u; k < listed; ++k) {
-            faint += k == lamp ? 0.0 : stood[k] / (listed - 1u);
-        }
-        fair = std::max({fair, std::abs(stood[lamp] - 1.0), std::abs(faint - 1.0)});
+        // The lamp is drawn as often as its share of the light.
+        float3 light;
+        float4 place;
+        uint slot;
+        fair = std::max(fair, std::abs(drawn[lamp] - static_cast<double>(lamp_shows(lamp, at, kUp, light, place, slot)) / truth));
     }
-    const bool good = g_blind ? least < 0.6 && grain > 1.0 : least > 0.98 && greatest < 1.02 && grain < 0.1 && fair < 0.1;
+    const bool good = g_blind ? least < 0.6 && grain > 1.0 : least > 0.98 && greatest < 1.02 && grain < 0.02 && fair < 0.01;
     g_ok = g_ok && good;
-    std::printf("a crowded tile's lamp: %.0f to %.0f %% of its light, %.0f %% off in a frame, a lamp's tries stand for it within %.0f %%: %s\n", least * 100.0, greatest * 100.0,
-                grain * 100.0, fair * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("a crowded tile's lamp: %.0f to %.0f %% of its light, %.1f %% off in a frame, drawn within %.2f %% of its share: %s\n", least * 100.0, greatest * 100.0, grain * 100.0,
+                fair * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A thin thing before a far wall, in one group of 8 x 8 pixels: a lamp by the thing that does not reach the wall, one by the wall that does not reach
-// the thing, six as strong that reach both, 365 more that lay next to nothing. Each pixel draws its tries by what the lamps lay on ITS surface,
-// so the thing's lamp, over an eighth of its light, is among them in every frame. The fault: one draw for the group, by the most two of
+// the thing, six as strong that reach both, 365 more that lay next to nothing. Each pixel draws by what the lamps lay on ITS surface, so every
+// frame has all of its light and the thing's lamp is drawn as often as its share, a seventh. The fault: one draw for the group, by the most two of
 // its pixels see of a lamp. Where neither of the two is the thing's, its lamp was tried once in hundreds of frames and stood for as many
 // then: sparks along every outline.
 static void a_thin_thing_keeps_its_lamp() {
@@ -1480,83 +1467,117 @@ static void a_thin_thing_keeps_its_lamp() {
                 whole += chance[k];
             }
             for (int p = 0; p < thin; ++p) {
-                const float tried = rt_random(seed);
-                float weighs[kListed], all = 0.0f, so_far = 0.0f;
+                float u = rt_random(seed), all = 0.0f, by = 1.0f;
+                uint held = 0u;
                 for (uint n = 0u; n < kListed; ++n) {
-                    weighs[n] = g_blind ? chance[n] + 0.15f * whole / static_cast<float>(kListed) : lays(p, n);
-                    all += weighs[n];
+                    const float weighs = g_blind ? chance[n] + 0.15f * whole / static_cast<float>(kListed) : lays(p, n);
+                    if (weighs > 0.0f && lamp_drawn(weighs, all, u)) {
+                        held = n;
+                        by = weighs;
+                    }
                 }
-                double got = 0.0;
-                bool there = false;
-                for (uint n = 0u, taken = 0u; n < kListed; ++n) {
-                    so_far += weighs[n];
-                    const uint tries = lamp_tried(so_far, all / 8.0f, tried, 8u);
-                    got += static_cast<double>(lays(p, n) * static_cast<float>(tries - taken) * all / (weighs[n] * 8.0f));
-                    there = there || (n == kNear && tries > taken);
-                    taken = tries;
-                }
+                const double got = static_cast<double>(lays(p, held) * all / by);
                 square += (got / truth - 1.0) * (got / truth - 1.0);
-                found += there ? 1u : 0u;
+                found += held == kNear ? 1u : 0u;
                 ++asked;
             }
         }
         least = std::min(least, static_cast<double>(found) / asked);
         stray = std::max(stray, std::sqrt(square / asked));
     }
-    const bool good = g_blind ? least < 0.3 && stray > 1.0 : least == 1.0 && stray < 0.01;
+    const bool good = g_blind ? least < 0.05 && stray > 1.0 : least > 0.13 && stray < 0.001;
     g_ok = g_ok && good;
-    std::printf("a thin thing's lamp: tried in %.1f %% of the frames, %.1f %% off in one: %s\n", least * 100.0, stray * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("a thin thing's lamp: drawn in %.1f %% of the frames, %.1f %% off in one: %s\n", least * 100.0, stray * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
-// A lamp whose highlight the draw thinks little of (rt_lights.hlsl lamp_gloss): a quarter of what the pixel shows, for a chance of one frame in 625. Seldom
-// tried, it must stand for all of its light over time. Its place along the sum lies between two of the blue noise's 256 numbers. The fault: the tries
-// start at those numbers alone, and the lamp is tried in no frame.
+// The walk that draws (rt_lights_reuse.hlsli lamp_drawn): out of one lamp or the 512 of a full list, alike or a thousand times apart, the strongest first,
+// last or anywhere, each is drawn as often as its share of what they show, and their sum is theirs. The fault: the walk's number is not made even again
+// after an answer.
+static void a_walk_draws_each_by_its_share() {
+    constexpr uint kDraws = 400000u;
+    double worst = 0.0, summed = 0.0;
+    uint seed = 97u;
+    for (const uint listed : {1u, 2u, 9u, 64u, 512u}) {
+        for (const uint order : {0u, 1u, 2u, 3u}) {
+            std::vector<float> shows(listed);
+            double truth = 0.0;
+            for (uint k = 0u; k < listed; ++k) {
+                const float along = (static_cast<float>(order == 1u ? listed - 1u - k : k) + 0.5f) / static_cast<float>(listed);
+                shows[k] = order == 0u ? 0.37f : order == 3u ? std::pow(1000.0f, rt_random(seed)) : std::pow(1000.0f, along);
+                truth += static_cast<double>(shows[k]);
+            }
+            std::vector<double> drawn(listed);
+            for (uint d = 0u; d < kDraws; ++d) {
+                const float first = lamp_first((static_cast<float>(d & 255u) + 0.5f) / 256.0f, rt_hash(d + 71u));
+                float u = first, sum = 0.0f;
+                uint held = 0u;
+                for (uint k = 0u; k < listed; ++k) {
+                    held = lamp_drawn(shows[k], sum, u) ? k : held;
+                    u = g_blind ? first : u;
+                    g_ok = g_ok && u >= 0.0f && u < 1.0f;
+                }
+                drawn[held] += 1.0 / kDraws;
+                summed = std::max(summed, std::abs(static_cast<double>(sum) / truth - 1.0));
+            }
+            // (Eighths of the list, by their lamps together: a single one of 512 is drawn too seldom to judge.)
+            for (uint part = 0u; part < std::min(listed, 8u); ++part) {
+                double got = 0.0, due = 0.0;
+                for (uint k = part * listed / std::min(listed, 8u); k < (part + 1u) * listed / std::min(listed, 8u); ++k) {
+                    got += drawn[k];
+                    due += static_cast<double>(shows[k]) / truth;
+                }
+                worst = std::max(worst, std::abs(got - due));
+            }
+        }
+    }
+    const bool good = g_blind ? worst > 0.1 : worst < 0.004 && summed < 1e-4;
+    g_ok = g_ok && good;
+    std::printf("a walk over up to 512 lamps: each part drawn within %.2f %% of its share, their sum within %.4f %%: %s\n", worst * 100.0, summed * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// A lamp that shows a two thousandth of what the pixel does: drawn as seldom as that, and shown for all of it then. The fault: the draw starts at the blue
+// noise's 256 numbers alone, and the lamp is drawn in no frame.
 static void a_seldom_lamp_is_not_lost() {
-    constexpr float kWeighs[3] = {0.375375f, 0.0002f, 0.624425f}, kShows[3] = {0.28f, 0.25f, 0.47f};
+    constexpr float kShows[3] = {0.375375f, 0.0005f, 0.624125f};
     constexpr uint kWithin = 4096u;
     double got = 0.0;
     for (uint b = 0u; b < 256u; ++b) {
         for (uint k = 0u; k < kWithin; ++k) {
-            const float drawn = (static_cast<float>(b) + 0.5f) / 256.0f, first = g_blind ? drawn : lamp_first(drawn, (k << 20u) + (1u << 19u));
-            float so_far = 0.0f;
-            for (uint n = 0u, taken = 0u; n < 3u; ++n) {
-                so_far += kWeighs[n];
-                const uint tries = lamp_tried(so_far, 1.0f / 8.0f, first, 8u);
-                got += static_cast<double>(kShows[n] * static_cast<float>(tries - taken) / (8.0f * kWeighs[n]));
-                taken = tries;
+            const float drawn = (static_cast<float>(b) + 0.5f) / 256.0f;
+            float u = g_blind ? drawn : lamp_first(drawn, (k << 20u) + (1u << 19u)), sum = 0.0f;
+            uint held = 0u;
+            for (uint n = 0u; n < 3u; ++n) {
+                held = lamp_drawn(kShows[n], sum, u) ? n : held;
             }
+            got += held == 1u ? static_cast<double>(sum) : 0.0;
         }
     }
-    got /= 256.0 * kWithin;
-    const bool good = g_blind ? got < 0.8 : std::abs(got - 1.0) < 0.002;
+    got /= 256.0 * kWithin * static_cast<double>(kShows[1]);
+    const bool good = g_blind ? got < 0.1 : std::abs(got - 1.0) < 0.02;
     g_ok = g_ok && good;
-    std::printf("a lamp tried once in 625 frames: %.1f %% of the light over time: %s\n", got * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("a lamp drawn once in 2000 frames: %.1f %% of its light over time: %s\n", got * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
-// What a draw goes by is what each lamp lays, not a guess by how near and how strong it is (rt_lights.hlsl lamp_weighs). A glowing body's face: its own
+// What a draw goes by is what each lamp shows, not a guess by how near and how strong it is (rt_lights.hlsl lamp_shows). A glowing body's face: its own
 // lamp, the nearest of all, lights nothing there; a beam from far off lays the most; 200 small ones lay a little. The fault: the guess. The own
-// lamp takes nearly every try and brings nothing, and the beam, a thousandth of what it lays by the guess, is a rare find.
-static void a_lamp_that_brings_nothing_takes_no_try() {
+// lamp is drawn nearly always and brings nothing, and the beam, a thousandth of what it lays by the guess, is a rare find.
+static void a_lamp_that_brings_nothing_is_not_drawn() {
     constexpr uint kListed = 202u, kOwn = 40u, kBeam = 170u, kFrames = 20000u;
-    float lays[kListed], weighs[kListed], all = 0.0f;
+    float lays[kListed], weighs[kListed];
     double truth = 0.0, mean = 0.0, square = 0.0;
     for (uint k = 0u; k < kListed; ++k) {
         lays[k] = k == kOwn ? 0.0f : k == kBeam ? 1.0f : 0.002f;
         weighs[k] = !g_blind ? lays[k] : k == kOwn ? 5.0f : k == kBeam ? 0.001f : 0.002f;
-        all += weighs[k];
         truth += static_cast<double>(lays[k]);
     }
     uint seed = 41u;
     for (uint f = 0u; f < kFrames; ++f) {
-        const float first = rt_random(seed);
-        float so_far = 0.0f;
-        double got = 0.0;
-        for (uint k = 0u, taken = 0u; k < kListed; ++k) {
-            so_far += weighs[k];
-            const uint tries = lamp_tried(so_far, all / 8.0f, first, 8u);
-            got += tries > taken ? static_cast<double>(lays[k] * static_cast<float>(tries - taken) * all / (weighs[k] * 8.0f)) : 0.0;
-            taken = tries;
+        float u = rt_random(seed), all = 0.0f;
+        uint held = 0u;
+        for (uint k = 0u; k < kListed; ++k) {
+            held = weighs[k] > 0.0f && lamp_drawn(weighs[k], all, u) ? k : held;
         }
+        const double got = static_cast<double>(lays[held] * all / weighs[held]);
         mean += got / truth / kFrames;
         square += (got / truth - 1.0) * (got / truth - 1.0) / kFrames;
     }
@@ -2162,7 +2183,8 @@ int main() {
         lamps_shown();
         a_crowded_tile_keeps_its_lamp();
         a_thin_thing_keeps_its_lamp();
-        a_lamp_that_brings_nothing_takes_no_try();
+        a_lamp_that_brings_nothing_is_not_drawn();
+        a_walk_draws_each_by_its_share();
         a_seldom_lamp_is_not_lost();
         a_memory_lasts_as_long_at_any_rate();
         a_quiet_light_is_shown_as_it_comes();

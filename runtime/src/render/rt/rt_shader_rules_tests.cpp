@@ -2645,7 +2645,8 @@ bool the_hot_passes_ask_for_less() {
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    ok &= expect(holds(lights, "min(lights, level >= 2u ? 8u : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
+    ok &= expect(holds(lights, "for (uint word = 0u; word < min((lights + 31u) >> 5u, 16u); ++word) {") && holds(lights, "canon.count = min(float(lights), kLampsStand);"),
+                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19)");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
@@ -2706,21 +2707,22 @@ bool the_hot_passes_ask_for_less() {
                holds(text, "all_shown = lamp_all_shown(arrives);");
     };
     ok &= expect(all_shown(lights) && !all_shown(changed(lights, "lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
-    // A crowded tile's lamps: the group's threads sort out those that reach what it shows, in step, before any pixel draws; and each pixel draws by what
-    // they lay on its own surface (rt_reuse_tests.cpp has the light it gives). Planted: drawn evenly; from 256 places alone; drawn before the group is done.
+    // The lamps: where a tile lists many the group's threads sort out those that reach what it shows, in step, before any pixel draws; and each pixel weighs
+    // each of those once, by what it shows there, and draws one in the same walk (rt_reuse_tests.cpp has the light it gives). Planted: drawn before the
+    // group is done; a short list not marked; from the blue noise's 256 places alone; the weight of one of many.
     const auto weighed = [](const std::string& text) {
-        const std::string pass = body(text, "void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {");
+        const std::string pass = body(text, "void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {"), each = body(text, "void lights_at(uint3 id, out float4 held) {");
         const std::size_t sorted = pass.find("group_lamps(flat, first, across, run.y, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
+        const std::size_t shows = each.find("const float mine = lamp_shows(index, s.at, s.smooth_, light, place, slot);"), took = each.find("if (lamp_drawn(mine, sum, u)) {");
         return sorted != std::string::npos && in_step != std::string::npos && drawn != std::string::npos && in_step < drawn && holds(text, "InterlockedOr(s_reach[k >> 5u], 1u << (k & 31u));") &&
-               holds(text, "const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);") &&
-               text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, ") &&
-               holds(text, "lamp_gloss(on.s.coat_roughness, ") &&
-               holds(text, "const uint before = lamp_tried(so_far, step_, first, tries);") && holds(text, "stands_[picks] = float(before - taken) * step_ / w;");
+               holds(pass, "s_reach[flat] = !crowded && flat == 0u ? (1u << run.y) - 1u : 0u;") && each.find("g_lamp_self = self;") < shows && each.find("g_lamp_on = on;") < shows && shows < took &&
+               took != std::string::npos && each.find("lamp_shows(", shows + 60u) == std::string::npos &&
+               holds(text, "u = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, ") && holds(text, "canon.weight = canon.index != 0xFFFFFFFFu ? sum / canon.shows : 0.0f;");
     };
-    ok &= expect(weighed(lights) && !weighed(changed(lights, "stands_[picks] = float(before - taken) * step_ / w;", "stands_[picks] = 1.0f;")) &&
+    ok &= expect(weighed(lights) && !weighed(changed(lights, "? sum / canon.shows : 0.0f;", "? 1.0f : 0.0f;")) && !weighed(changed(lights, "!crowded && flat == 0u ? (1u << run.y) - 1u : 0u", "0u")) &&
                      !weighed(changed(lights, "lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x")) &&
                      !weighed(changed(lights, "        group_lamps(flat, first, across, run.y, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run.y, run);\n    }")),
-                 "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
+                 "rt_lights.hlsl: every lamp that reaches a pixel is weighed once, by what it shows there");
     // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
     for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
         const std::string text = shader(file);

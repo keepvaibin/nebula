@@ -21,15 +21,20 @@ static const uint kLampOthers = 3u;
 // chance stayed for as long.
 static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a memory that needs no neighbour's (High)
 
-// This frame's candidates where more lamps reach a pixel than it tries: what each lays there added up, and the tries at even steps along that sum,
-// `first` of a step in. How many of them lie before `until`: one that brings an eighth of the light is among eight tries in every frame, one that
-// brings half takes four and is worked out once. (Taken in one walk, each try by the lamp's share of the sum so far, tries fell into step where
-// many lamps lay alike, and a lamp that brought nearly all of it was missed in one frame of thousands.)
-uint lamp_tried(float until, float step_, float first, uint tries) {
-    return min(uint(max(ceil(until / step_ - first), 0.0f)), tries);
+// This frame's sample out of every lamp that reaches the pixel, in one walk: a lamp that shows `mine` there takes the place of the one held by its share of
+// what has been seen so far (weighted sampling with a reservoir of one: Chao 1982; Bitterli et al. 2020, algorithm 3, with every lamp a candidate). One
+// lamp is held at the end by its share of them all, and `sum` is what they show together, without noise. One number, `u`, serves the whole walk: what is
+// left of it after each answer is even again.
+bool lamp_drawn(float mine, RT_INOUT(float) sum, RT_INOUT(float) u) {
+    sum += mine;
+    const float share = mine / sum;
+    const bool taken = u < share;
+    u = min(taken ? u / share : (u - share) / max(1.0f - share, 1e-7f), 0.99999994f);
+    return taken;
 }
-// Where in the first step they start: the blue noise's number (`drawn`, the middle of one of 256 steps) and a place within that step (`number`, a
-// hash). By the 256 alone a lamp whose share of the sum fell between two of them was tried in no frame, and what it lays was missing for good.
+static const float kLampsStand = 8.0f;  // the candidates such a sample stands for beside the memory's, at most
+// That number: the blue noise's (`drawn`, the middle of one of 256 steps) and a place within that step (`number`, a hash). By the 256 alone a lamp
+// whose share fell between two of them was drawn in no frame, and what it lays was missing for good.
 float lamp_first(float drawn, uint number) {
     return drawn + ((float(number >> 8u) + 0.5f) / 16777216.0f - 0.5f) / 256.0f;
 }
