@@ -2107,6 +2107,7 @@ struct RtPlanInput {
     bool signals = false;      // the signals' measure: every signal whose passes run (--diagnostics rt-signals)
     std::uint32_t signal = 0u;  // one signal shown alone (rt-signal-*), 0 none
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights pass
+    bool lines = false;  // a glowing line is among them: the lines' two passes
     bool indirect = false;  // the sky and bounce light's part is on: the gather
     bool reflect = false;   // the reflections' part is on: R traced
     bool clear = false;     // the frame holds water or glass and the clear layer's part is on
@@ -2127,6 +2128,7 @@ struct RtPlan {
     bool raw = false;
     bool roughness_apart = false;
     bool lamps = false;
+    bool lines = false;
     bool indirect = false;
     bool reflect = false;
     bool clear = false;

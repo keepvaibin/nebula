@@ -209,7 +209,7 @@ constexpr bool in_paths(const RtNode& node) noexcept {
            (node.shader == RtShader::Apply && !node.reference) || node.shader == RtShader::Scatter;
 }
 
-// The glowing lines' nodes (rt_lines.hlsli): dispatched on a frame with a line alone.
+// The glowing lines' nodes (rt_lines.hlsli): planned on a frame with a line alone.
 constexpr bool for_lines(const RtNode& node) noexcept { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight; }
 // The game's lamps' nodes (rt_lights.hlsl), the lines' with them: planned on a frame with emitters alone.
 constexpr bool for_lamps(const RtNode& node) noexcept { return node.shader == RtShader::Lights || for_lines(node); }
@@ -534,6 +534,7 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     }
     plan.reference = in.reference;
     plan.lamps = in.lamps && !in.reference;
+    plan.lines = plan.lamps && in.lines;
     // Each part on its own: reflections, the clear layer and the air shade what their rays meet with the shading frame
     // and the radiance cache, which run for whichever of them is on (not only with the sky and bounce light).
     plan.indirect = in.indirect && !in.reference;
@@ -546,7 +547,7 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.roughness_apart = plan.guides && in.roughness_apart;
     plan.raw = plan.guides;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
-        if (for_lamps(kRtNodes[i]) && !plan.lamps) {
+        if (for_lines(kRtNodes[i]) ? !plan.lines : for_lamps(kRtNodes[i]) && !plan.lamps) {
             continue;
         }
         if (rt_denoises(kRtNodes[i]) && !(plan.lamps || plan.indirect || plan.reflect)) {
@@ -1968,7 +1969,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.guides = in.guides;
     plan_in.roughness_apart = in.guide_form.roughness_apart;
     plan_in.clear_apart = in.guide_form.clear_apart;
-    plan_in.lamps = in.lamps && lights_level(in.parts) != 0u;
+    plan_in.lamps = plan_in.lines = in.lamps && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
@@ -2235,6 +2236,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.signals = in.signals;
     plan_in.signal = in.signal;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
+    plan_in.lines = plan_in.lamps && in.emitters->strands() != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     if (timing_) {
         cpu_parts_.mark(3u);
@@ -2600,7 +2602,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         Staged staged;
         staged.node = node_index;
         const RtNode& node = kRtNodes[node_index];
-        bool ready = !for_lines(node) || (lamps != nullptr && lamps->strands() != 0u);
+        bool ready = true;
         for (const RtRes res : node.reads) {
             if (res == RtRes::None || is_before(res) || rt_optional_read(node, res)) {
                 continue;  // a frame with no history binds the pair's other image; the shader reads none (g_kept.z 0)
