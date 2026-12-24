@@ -26,6 +26,8 @@ inline constexpr bool kRtCompiledIn = true;
 #if defined(NEBULA_GPU_D3D11) || defined(__ANDROID__)
 inline void set_rt_wanted(bool) noexcept {}
 [[nodiscard]] constexpr bool rt_wanted() noexcept { return false; }
+inline void set_rt_ahead(bool) noexcept {}
+[[nodiscard]] constexpr bool rt_makes_pipelines() noexcept { return false; }
 [[nodiscard]] constexpr bool rt_active() noexcept { return false; }
 [[nodiscard]] constexpr bool rt_start_allowed(const char*) noexcept { return false; }
 [[nodiscard]] constexpr bool rt_will_trace() noexcept { return false; }
@@ -38,6 +40,12 @@ inline void note_backend_stopped() noexcept {}
 void set_rt_wanted(bool wanted) noexcept;
 [[nodiscard]] bool rt_wanted() noexcept;
 
+// The setting is off and the first start makes the tracer's pipelines all the same, for the driver's cache alone: a back end may
+// start (rt_start_allowed) and nothing is traced. Set before it starts, off when it stops.
+void set_rt_ahead(bool ahead) noexcept;
+// Wanted or made ahead, on a device that can trace: the raster's visibility forms are made with the tracer's.
+[[nodiscard]] bool rt_makes_pipelines() noexcept;
+
 // The back end is started and makes its structures, images and water ahead while the raster draws (core/rt_warming.h): held from
 // before the back end starts until that is done, so no renderer takes a frame for a traced one before. Off when it stops.
 void set_rt_warming(bool warming) noexcept;
@@ -47,7 +55,7 @@ void set_rt_warming(bool warming) noexcept;
 // is on.
 [[nodiscard]] bool rt_active() noexcept;
 
-// A back end's start() asks this first: the setting is on and the device's record says it can trace. False logs why (once
+// A back end's start() asks this first: the setting is on (or its pipelines are made ahead, set_rt_ahead) and the device's record says it can trace. False logs why (once
 // a call, to stderr) and the back end makes nothing. `api` names the back end in the line.
 [[nodiscard]] bool rt_start_allowed(const char* api);
 

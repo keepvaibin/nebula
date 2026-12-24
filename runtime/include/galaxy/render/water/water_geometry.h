@@ -76,18 +76,24 @@ inline constexpr float kMorphEnd = 30.0f;
 // snap is the ring's TLAS instance transform (O8): the vertices are ring-local and do not move when the ring follows
 // the eye within its cell.
 [[nodiscard]] Vec2 ring_centre(std::uint32_t ring, Vec2 eye) noexcept;
+// The eye that six rings built for an eye at `built` are drawn for: `eye`, held inside their cell. The snaps nest, so ring 0's cell
+// gives every ring's, and rings behind the eye fit together and morph as they did for an eye a little behind.
+[[nodiscard]] Vec2 net_eye(Vec2 built, Vec2 eye) noexcept;
 
 // A clipmap vertex, ring-local (24 bytes; water_displace_clipmap.hlsl ClipVertex).
 struct ClipVertex {
     Vec2 local{};          // ring-local frame-plane position
     Vec2 morph_target{};   // ring-local position at full morph (itself when pinned)
-    float clearance = 0.0f;  // how far the displaced vertex may move sideways and stay inside (units)
+    float clearance = 0.0f;  // how far the displaced vertex may move sideways and stay inside (units, kClearanceMost at most)
     std::uint32_t flags = 0;
     static constexpr std::uint32_t kOnBoundary = 1u << 0;   // made by the clip: on the wall, never morphs
     static constexpr std::uint32_t kOuterEdge = 1u << 1;    // on the ring's outer edge: always fully morphed
     static constexpr std::uint32_t kPinned = 1u << 2;       // its morph target would leave the body: no morph
 };
 static_assert(sizeof(ClipVertex) == 24);
+
+// Ten times the farthest the sea draws a vertex. Held to it, a ring no shore is near has the same vertices wherever it lies.
+inline constexpr float kClearanceMost = 512.0f;
 
 struct ClipmapRing {
     std::uint32_t ring = 0;

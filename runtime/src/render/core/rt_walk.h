@@ -375,12 +375,9 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
-// Stretches timed beside the nodes' own: transmit's second and third dispatches, the water seen from under it
-// (TransmitUnder, the camera under water) and glass, crystals and bubbles (TransmitGlass), each a line of its own in the
-// pass times and the benchmark's table, so the water's three parts are told apart (rt_walk.cpp record). "transmit" is
-// then the water and falls alone.
-inline constexpr const char* kRtTimedExtraNames[] = {"transmit-under", "transmit-glass"};
-inline constexpr std::size_t kRtTimedTransmitUnder = kRtNodeCount, kRtTimedTransmitGlass = kRtNodeCount + 1u;
+// Stretches timed beside the nodes' own: transmit's further dispatches (rt_walk.cpp record), each a line of its own in the pass
+// times and the benchmark's table. "transmit" is then the water seen from over it alone.
+inline constexpr const char* kRtTimedExtraNames[] = {"transmit-under", "transmit-glass", "transmit-fall"};
 inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
 inline constexpr const char* rt_timed_name(std::size_t n) {
     return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];
@@ -580,25 +577,14 @@ inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // marked so is an effect's bubbles (rt_glue.cpp): no raster draws them, the eye's ray finds their own triangles. Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
-// Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass and the rest; rt_transmit.hlsl transmit_kind).
+// Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass, kClassWater, kClassWaterFoam; rt_transmit.hlsl transmit_kind).
 inline constexpr std::size_t kRtItemClassWord = 11u;
-inline constexpr std::uint32_t kRtItemClassGlass = 3u;
-// Whether an item of the table is glass, a crystal or a bubble (class glass): transmit_glass's pixels are the clear layer's
-// pixels of those items alone, so a frame whose table holds none has none of them, and that pass is not recorded (every
-// other pixel's T is transmit's, which writes the same cleared T where no clear surface is).
-[[nodiscard]] inline bool rt_items_hold_glass(std::span<const std::uint32_t> items) noexcept {
+inline constexpr std::uint32_t kRtItemClassGlass = 3u, kRtItemClassWater = 9u, kRtItemClassFall = 10u;
+// Whether an item of the table is of a class: glass (a crystal, a bubble) and falls have a pass of their own (transmit_glass,
+// transmit_fall), recorded only for a table that holds some; a gathered ray looks for water (kRtHasWater).
+[[nodiscard]] inline bool rt_items_hold(std::span<const std::uint32_t> items, std::uint32_t klass) noexcept {
     for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
-        if ((items[at] & 255u) == kRtItemClassGlass) {
-            return true;
-        }
-    }
-    return false;
-}
-// Whether an item of the table is water (rt_frame.hlsli kClassWater): a gathered ray looks for it (kRtHasWater).
-inline constexpr std::uint32_t kRtItemClassWater = 9u;
-[[nodiscard]] inline bool rt_items_hold_water(std::span<const std::uint32_t> items) noexcept {
-    for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
-        if ((items[at] & 255u) == kRtItemClassWater) {
+        if ((items[at] & 255u) == klass) {
             return true;
         }
     }
@@ -822,6 +808,14 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, part);
     return level >= 1u && level <= (part == 2u ? 3u : 2u);
 }
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): where they are halved and the picture's half is still a
+// whole 2560 x 1440 or more. Native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
+[[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
+    return !raw && rt_half_rays(parts, 2u) && pixels >= 2u * 2560u * 1440u;
+}
+// Whether the reflections' wide lobes alone are (rt_reflect.hlsl kHalfRough; g_pass.z bit 5): at High and Ultra, whose smooth mirrors have a ray at
+// every pixel.
+[[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 3u; }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
 // at Low or Medium the light through water, glass and crystals (the transmit and clear passes) is traced at half the
@@ -1954,7 +1948,7 @@ private:
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
     // whose rings wait for their first build keeps its drawn water.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
-    bool frame_glass_ = false;  // the frame's item table holds glass (rt_items_hold_glass): transmit_glass recorded
+    bool frame_glass_ = false, frame_falls_ = false;  // the frame's item table holds them (rt_items_hold): their pass is recorded
     std::array<bool, kRtWaterOwners> ring_bodies_placed_{};
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)

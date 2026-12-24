@@ -22,7 +22,8 @@
 // Pass constants: g_pass.y 3 Ultra, 2 High (the lights shadowed at hits), 1 below High (Medium and Low, by the part's level: their
 // roughness, traced_rough); g_pass.z bit 0 the frame before's light on the screen (t13, DiffuseOut: the lamps' and the bounce's in
 // one) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 3 half
-// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 4 another denoiser reads ReflectHitInfo of every hit;
+// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 4 another denoiser reads ReflectHitInfo of every hit, bit 5 the
+// checkerboard for wide lobes alone (kHalfRough): a smooth mirror has its ray at every pixel;
 // g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define RT_LOOK_PAINT 1  // its sharp mirrors show the paint on a surface
@@ -63,6 +64,13 @@ bool reflects(uint bits, float roughness, uint item) {
         return true;
     }
     return mirror_lit(bits) && (roughness <= traced_rough() || mirror_coated(item));
+}
+
+// A lobe this wide shows nothing a pixel wide, and the denoiser's first pass takes its light over a disc: a ray at every other pixel a frame says the
+// same. A clear coat's mirror is smooth whatever lies under it.
+static const float kHalfRough = 0.25f;
+bool half_enough(float roughness, uint item) {
+    return (g_pass.z & 8u) != 0u || ((g_pass.z & 32u) != 0u && roughness >= kHalfRough && !mirror_coated(item));
 }
 
 #include "rt_mirror_sprites.hlsli"  // mirror_sprites: the particles on a mirror ray's way
@@ -201,7 +209,7 @@ void reflect_at(uint2 px, int2 size) {
     float roughness;
     float3 lobe_weight;
     // The blue noise's slice: on the checkerboard by the frames the pixel is traced on (rt_indirect.hlsl).
-    const uint slice_frame = (g_pass.z & 8u) != 0u ? g_more.y >> 1u : g_more.y;
+    const uint slice_frame = half_enough(material.r, item) ? g_more.y >> 1u : g_more.y;
     mirror_choose(made, shares, shares.coat > 0.0f ? rt_sample(px, slice_frame, kSampleCoat).x : 0.0f, roughness, lobe_weight);
     // A direction of the lobe, as often as the surface sends light along it (rt_ggx_way): with one ray a pixel the
     // estimate is the lobe's mean.
@@ -315,20 +323,28 @@ void main(uint3 thread : SV_DispatchThreadID) {
         return;
     }
     const int2 size = int2(width, height);
-    uint2 px = thread.xy;
-    if ((g_pass.z & 8u) != 0u) {
+    uint2 px = thread.xy, other = thread.xy;
+    bool both = false;
+    if ((g_pass.z & 40u) != 0u) {
         const uint turn = (thread.y ^ g_more.y) & 1u;  // the one of the pair whose (x ^ y ^ frame) & 1 is 0
         px = uint2(thread.x * 2u + turn, thread.y);
-        const uint2 other = uint2(thread.x * 2u + 1u - turn, thread.y);
+        other = uint2(thread.x * 2u + 1u - turn, thread.y);
         if (other.x < width && other.y < height) {
             const int3 there = int3(other, 0);
             const float4 material = g_material.Load(there);
-            const bool none = g_guide.Load(there).a == 0.0f || !reflects(uint(material.b * 255.0f + 0.5f), material.r, g_item_map.Load(there).x);
-            g_raw[other] = float4(0.0f, 0.0f, 0.0f, none ? 0.0f : -1.0f);
-            g_hit_info[other] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            const uint item = g_item_map.Load(there).x;
+            const bool none = g_guide.Load(there).a == 0.0f || !reflects(uint(material.b * 255.0f + 0.5f), material.r, item);
+            both = !none && !half_enough(material.r, item);
+            if (!both) {
+                g_raw[other] = float4(0.0f, 0.0f, 0.0f, none ? 0.0f : -1.0f);
+                g_hit_info[other] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            }
         }
     }
-    if (px.x < width && px.y < height) {
-        reflect_at(px, size);
+    [loop] for (uint k = 0u; k < (both ? 2u : 1u); ++k) {  // (a loop: the pass holds one copy of it)
+        const uint2 at = k == 0u ? px : other;
+        if (at.x < width && at.y < height) {
+            reflect_at(at, size);
+        }
     }
 }

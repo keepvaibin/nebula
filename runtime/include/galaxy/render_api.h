@@ -116,6 +116,9 @@ struct PipelineProgress {
 [[nodiscard]] PipelineProgress pipeline_progress() noexcept;
 // While a scene's load waits for its pipelines: the pipeline workers at the normal priority, not the lowest. Any thread.
 void set_pipelines_hurried(bool hurried) noexcept;
+// The first start's preparing screen is over. With ray tracing off on a device that can trace, a first start (or the first after an
+// update or a new driver) makes the tracer's pipelines behind it too, so turning it on later finds them in the driver's cache.
+void set_start_prepared() noexcept;
 // Deterministic runs, at a scene's load gate: the render thread makes every pipeline registered so far and every form left
 // for a load before its next picture (the workers hurried, the render thread waiting), so the scene's pictures find them made. Any thread.
 void drain_pipelines() noexcept;

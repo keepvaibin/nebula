@@ -12,6 +12,7 @@ namespace galaxy::render::rt {
 namespace {
 
 std::atomic<bool> s_wanted{false};
+std::atomic<bool> s_ahead{false};
 std::atomic<int> s_started{0};
 std::atomic<bool> s_warming{false};
 
@@ -20,6 +21,8 @@ std::atomic<bool> s_warming{false};
 void set_rt_wanted(bool wanted) noexcept { s_wanted.store(wanted, std::memory_order_relaxed); }
 
 bool rt_wanted() noexcept { return s_wanted.load(std::memory_order_relaxed); }
+
+void set_rt_ahead(bool ahead) noexcept { s_ahead.store(ahead, std::memory_order_relaxed); }
 
 bool rt_active() noexcept {
     return s_started.load(std::memory_order_relaxed) > 0 && !s_warming.load(std::memory_order_relaxed) && s_wanted.load(std::memory_order_relaxed) &&
@@ -30,11 +33,15 @@ void set_rt_warming(bool warming) noexcept { s_warming.store(warming, std::memor
 
 bool rt_warming() noexcept { return s_warming.load(std::memory_order_relaxed) && s_started.load(std::memory_order_relaxed) > 0; }
 
+bool rt_makes_pipelines() noexcept {
+    return rt_will_trace() || (s_ahead.load(std::memory_order_relaxed) && rt_capable(rt_caps()));
+}
+
 bool rt_will_trace() noexcept { return s_wanted.load(std::memory_order_relaxed) && rt_capable(rt_caps()); }
 
 bool rt_start_allowed(const char* api) {
     const char* why = nullptr;
-    if (!s_wanted.load(std::memory_order_relaxed)) {
+    if (!s_wanted.load(std::memory_order_relaxed) && !s_ahead.load(std::memory_order_relaxed)) {
         why = "the setting is off";
     } else {
         why = rt_refusal(rt_caps());

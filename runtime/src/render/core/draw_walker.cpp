@@ -2898,11 +2898,11 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
 }
 
 void RenderCore::follow_vis_forms() {
-    // On while the player wants ray tracing on a device that traces, off with the setting. Asked for here, before the
+    // On while the player wants ray tracing on a device that traces (or a first start makes its pipelines ahead), off with the setting. Asked for here, before the
     // frame's pipelines are queued, they are made beside the tracer's own passes, and the start's set that a load waits
     // for holds them. Asked for by the first scene that drew the visibility buffer, as they once were, they came after
     // that scene: on a cold driver cache its first pictures lacked hundreds of draws.
-    const bool want = rt::rt_will_trace() && renderer_.draws_vis();
+    const bool want = rt::rt_makes_pipelines() && renderer_.draws_vis();
     // The raster's own stay made and drawn with, and a start waits for the visibility forms (rt_ready_told).
     if (want != pipelines_.vis_forms()) {
         pipelines_.set_vis_forms(want);

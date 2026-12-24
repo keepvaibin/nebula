@@ -97,11 +97,20 @@ float3 rt_lin(float3 c) {
     return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
 }
 
-// The way toward the sun's middle where the eye is: under water (g_more.z bit 12) bent down through the surface by Snell's law, so a low sun still
+// The camera stands under water (g_more.z bit 12): a constant in a build made for one side of the surface (RT_EYE_UNDER).
+bool rt_eye_under() {
+#ifdef RT_EYE_UNDER
+    return RT_EYE_UNDER;
+#else
+    return (g_more.z & 4096u) != 0u;
+#endif
+}
+
+// The way toward the sun's middle where the eye is: under water bent down through the surface by Snell's law, so a low sun still
 // stands 41 degrees up there and lights a bed from over it. By its way in the air Beach Bowl's sand took it all but edge on, dim, under long shadows.
 float3 rt_sun_axis() {
     const float l2 = dot(g_up.xyz, g_up.xyz);
-    if ((g_more.z & 4096u) == 0u || l2 <= 0.25f) {
+    if (!rt_eye_under() || l2 <= 0.25f) {
         return g_sun.xyz;
     }
     const float3 up = g_up.xyz * rsqrt(l2);

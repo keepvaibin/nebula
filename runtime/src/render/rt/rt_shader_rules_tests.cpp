@@ -17,7 +17,7 @@
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
 //   title screen's far Earth;
 //   the clear layer's refraction tells a pixel's work apart before the loop that traces it (rt_transmit.hlsl
-//   transmit_kind): each pixel is written by one of transmit, transmit_under and transmit_glass, the loop runs for the
+//   transmit_kind): each pixel is written by one of transmit, transmit_under, transmit_glass and transmit_fall, the loop runs for the
 //   traced alone, and the glass build's class is a constant (its water and falls paths left out of it);
 //   a look's leg walks the blended instances once for its shells and its water (rt_shade.hlsli rt_look_shells_met);
 //   a cutout's ray asks the cook's states before its alpha map (rt_common.hlsli cutout_there, E2E P1-4);
@@ -414,7 +414,7 @@ bool a_bounce_reads_the_sun_the_screen_shows() {
                   "a bounce takes the sun of what the screen shows from its picture, where that faces the sun");
 }
 
-// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold_water): each of the walks for it alone asks first. A rough mirror's ray
+// No ray looks for water in a stage that holds none (rt_walk.h rt_items_hold): each of the walks for it alone asks first. A rough mirror's ray
 // walked all the glass of a dry stage for it, one ray more a leg.
 bool no_ray_looks_for_water_that_is_not_there() {
     const std::string shade = shader("rt_shade.hlsli");
@@ -766,26 +766,26 @@ bool no_ray_starts_past_its_end() {
 // The clear layer's refraction (rt_transmit.hlsl): which build writes a pixel is told apart (transmit_kind) before the
 // loop that traces it. Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame
 // over Sand Clock on Apple's M6 at 2560x1440. A twin of transmit_kind over every class, the eye above and under water:
-// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3), cleared where no class
+// each pixel is traced by one build alone (transmit 1, transmit_under 2, transmit_glass 3, transmit_fall 4), cleared where no class
 // refracts, and a pixel of another build's left alone.
 bool transmit_tells_its_pixels_apart_first() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
     const std::string kind = body(text, "uint transmit_kind(uint3 id)");
-    ok &= expect(holds(kind, "kind = kTransmitClear;\n        if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
-                 "no clear surface: T cleared");
+    ok &= expect(holds(kind, "kind = RT_TRANSMIT_PIXELS > 1 ? kTransmitNone : kTransmitClear;") &&
+                     holds(kind, "if (g_pass.x != 0u && g_guide.Load(here).a != 0.0f && item != 0u) {"),
+                 "no clear surface: T cleared, by the first build alone");
     ok &= expect(holds(kind, "const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;") &&
                      holds(kind, "const bool from_under = klass == kClassWater && (g_more.z & 4096u) != 0u;"),
                  "water, falls and glass refract; water seen from under it by the frame's flag");
-    ok &= expect(holds(kind, "#if RT_TRANSMIT_PIXELS == 3\n            kind = klass == kClassGlass ? kTransmitTraced : kTransmitNone;") &&
-                     holds(kind, "#elif RT_TRANSMIT_PIXELS == 2\n            kind = !refracts ? kTransmitClear : from_under ? kTransmitTraced : kTransmitNone;") &&
-                     holds(kind, "kind = klass == kClassGlass || from_under ? kTransmitNone : refracts ? kTransmitTraced : kTransmitClear;\n#else\n"
-                                 "            kind = refracts ? kTransmitTraced : kTransmitClear;"),
+    ok &= expect(holds(kind, "const bool mine = klass == kBuildClass && from_under == (RT_TRANSMIT_PIXELS == 2);") &&
+                     holds(kind, "kind = !refracts ? kind : mine ? kTransmitTraced : kTransmitNone;") &&
+                     holds(text, "kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;"),
                  "each build's pixels (the twin's rules below)");
     ok &= expect(kind.find("return ") == kind.rfind("return "), "one exit (each early return is another OpSwitch)");
     const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
-    ok &= expect(holds(pixel, "#if RT_TRANSMIT_PIXELS == 3\n    const uint klass = kClassGlass;"),
-                 "the glass build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
+    ok &= expect(holds(pixel, "#else\n    const uint klass = kBuildClass;"),
+                 "a build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
     ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
     ok &= expect(text.find("fall_place(rt_wave_world") == text.rfind("fall_place(rt_wave_world") &&
                      holds(pixel, "[branch] if (foam && !flecks) {") && holds(pixel, "sea's\n            fp = fall_place(rt_wave_world(s.at));"),
@@ -803,25 +803,16 @@ bool transmit_tells_its_pixels_apart_first() {
     // The twin: 0 none, 1 cleared, 2 traced.
     constexpr std::uint32_t kGlass = 3u, kWater = 9u, kFoam = 10u;
     const auto twin = [](int build, std::uint32_t klass, bool under) -> int {
-        if (build == 3 && klass != kGlass) {
-            return 0;
-        }
-        if (build == 1 && klass == kGlass) {
-            return 0;
-        }
         if (klass != kWater && klass != kFoam && klass != kGlass) {
-            return 1;
+            return build == 1 ? 1 : 0;
         }
         const bool from_under = klass == kWater && under;
-        if ((build == 2 && !from_under) || (build == 1 && from_under)) {
-            return 0;
-        }
-        return 2;
+        return klass == (build == 3 ? kGlass : build == 4 ? kFoam : kWater) && from_under == (build == 2) ? 2 : 0;
     };
     for (std::uint32_t klass = 0u; klass <= 12u; ++klass) {
         for (const bool under : {false, true}) {
             int traced = 0, cleared = 0;
-            for (const int build : {1, 2, 3}) {
+            for (const int build : {1, 2, 3, 4}) {
                 if (build == 2 && !under) {
                     continue;  // the walk dispatches transmit_under only with the eye under water
                 }
@@ -829,7 +820,7 @@ bool transmit_tells_its_pixels_apart_first() {
                 cleared += twin(build, klass, under) == 1 ? 1 : 0;
             }
             const bool refracts = klass == kWater || klass == kFoam || klass == kGlass;
-            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared >= 1,
+            ok &= expect(refracts ? traced == 1 && cleared == 0 : traced == 0 && cleared == 1,
                          "each refracting pixel traced by one build, every other cleared");
         }
     }
@@ -1808,50 +1799,73 @@ bool a_turned_faces_sun_is_no_sample() {
 // was taken, the rays' mean passed for surer than it is and a still shadow's edge forgot.
 bool the_suns_rays_are_counted_as_taken() {
     const std::string sun = shader("rt_sun.hlsl"), time = shader("rt_sun_time.hlsl");
-    bool ok = expect(holds(sun, "rt_part_ultra(kPartSun) && second_ray_wanted(pixel, guide, int2(width, height))") &&
-                         holds(sun, "return rt_toss_twice(was.a > 0.0f ? dot(was.rgb, (1.0f / 3.0f).xxx) : -1.0f);") &&
+    bool ok = expect(holds(sun, "second = !layer_two && rt_part_ultra(kPartSun) && rt_toss_twice(was);") &&
+                         holds(sun, "return was.a > 0.0f ? sun_mean(was.rgb) : -1.0f;") &&
                          holds(time, "rt_part_ultra(kPartSun) && rt_toss_twice(was_there) ? 2.0f : 1.0f"),
                      "the second ray is asked and counted by the same rule");
     ok &= expect(holds(sun, "int2(floor(float2(px) + motion.xy + 0.5f))") && holds(time, "int2(floor(float2(at) + motion.xy + 0.5f))"), "and at the same place of the history");
     return ok && expect(holds(sun, "if (g_pass.w == 0u || (g_more.z & 2048u) != 0u || !rt_history()) {"), "without a history of its own it takes both");
 }
 
-// The sun's rays in a group's list (rt_sun.hlsl main): each pixel's one or two, every one traced once, the two of a pixel
-// side by side so its first finds its second; the waves but the last whole. The planted fault: the threads take the list once and not
-// again, and a group where every pixel takes two loses half of them.
+// The sun's rays in a group's list (rt_sun.hlsl main): taken in two turns, every ray traced once. The planted fault: the second turn
+// begins at the list's first ray again.
 bool a_groups_rays_are_each_traced_once() {
     const std::string sun = shader("rt_sun.hlsl");
-    bool ok = expect(holds(sun, "for (uint e = flat; e < rays; e += kGroupThreads) {") && holds(sun, "for (uint w = flat; w < rays; w += kGroupThreads) {") &&
-                     holds(sun, "s_rays[at + 1u] = place | kRaySecond;") && holds(sun, "sun_unpacked(s_seen[w + 1u])") && constant(sun, "kGroupSide") == 16.0 &&
-                     holds(sun, "s_rays[2u * kGroupThreads];"),
-                 "rt_sun.hlsl: the group's list is traced whole, a pixel's two rays side by side");
-    const unsigned threads = static_cast<unsigned>(constant(sun, "kGroupSide") * constant(sun, "kGroupSide"));
-    ok &= expect(threads == 256u, "a group of 16 x 16");
-    const auto lost = [&](unsigned every, bool again) {
-        std::vector<unsigned> list, traced;
-        for (unsigned px = 0u; px < threads; ++px) {
-            list.push_back(px);
-            if (px % every == 0u) {
-                list.push_back(px | 1u << 10u);
-            }
-        }
-        traced.assign(list.size(), 0u);
-        for (unsigned thread = 0u; thread < threads; ++thread) {
-            for (std::size_t e = thread; e < list.size(); e += threads) {
-                ++traced[e];
-                if (!again) {
-                    break;
+    bool ok = expect(holds(sun, "for (uint e = begun + flat; e < rays; e += kGroupThreads) {") && holds(sun, "begun = rays;") &&
+                         holds(sun, "s_rays[at + 1u] = flat | kRaySecond;") && holds(sun, "s_seen[flat | kRaySecond]") && constant(sun, "kGroupSide") == 16.0 &&
+                         holds(sun, "s_rays[2u * kGroupThreads];"),
+                     "rt_sun.hlsl: the group's list is traced whole, turn after turn");
+    constexpr std::size_t kThreads = 256u;
+    const auto once = [](std::size_t first, std::size_t both, bool goes_on) {
+        std::vector<unsigned> traced(both, 0u);
+        std::size_t begun = 0u;
+        for (const std::size_t rays : {first, both}) {
+            for (std::size_t thread = 0u; thread < kThreads; ++thread) {
+                for (std::size_t e = begun + thread; e < rays; e += kThreads) {
+                    ++traced[e];
                 }
             }
+            begun = goes_on ? rays : 0u;
         }
-        bool paired = true;
-        for (std::size_t e = 0u; e < list.size(); ++e) {
-            paired = paired && ((list[e] >> 10u) == 0u || (e > 0u && list[e - 1u] == (list[e] & 1023u)));
-        }
-        return paired ? std::count(traced.begin(), traced.end(), 0u) + std::count_if(traced.begin(), traced.end(), [](unsigned n) { return n > 1u; }) : -1;
+        return std::all_of(traced.begin(), traced.end(), [](unsigned n) { return n == 1u; });
     };
-    ok &= expect(lost(1u, true) == 0 && lost(7u, true) == 0 && lost(1000u, true) == 0, "every ray once, however many pixels take two");
-    return ok && expect(lost(1u, false) == 256, "taken once by each thread, half the rays would be lost");
+    ok &= expect(once(128u, 128u, true) && once(128u, 256u, true) && once(300u, 511u, true) && once(0u, 512u, true), "every ray once, however many each turn adds");
+    return ok && expect(!once(128u, 256u, false), "planted: begun again, the first turn's rays are traced twice");
+}
+
+// A pixel takes its neighbours' sun only where all of them agree and its own history holds the same (rt_sun.hlsl sun_beside, kSunHeld): over a
+// line of shadow a pixel wide and in a half shade every pixel traces its own ray, in the open sun half of them. The planted fault: without the
+// history a line's pixels take the sun beside them.
+bool the_suns_answer_is_shared_where_it_is_one() {
+    const std::string sun = shader("rt_sun.hlsl");
+    const double alike = constant(sun, "kSunAlike"), held = constant(sun, "kSunHeld");
+    bool ok = expect(holds(sun, "alike = alike && s_first[other] == item;") && holds(sun, "return alike && all(most.rgb - least.rgb <= kSunAlike);") &&
+                         holds(sun, "own = !sun_beside(flat, item + 1u, taken) || (!layer_two && abs(sun_mean(taken.rgb) - was) > kSunHeld);"),
+                     "rt_sun.hlsl: the rule");
+    std::uint32_t seed = 7u;
+    const auto taken = [&](double (*history)(int, int), bool asks_history) {
+        std::vector<double> ray(256u);
+        for (int p = 0; p < 256; ++p) {
+            seed = seed * 1664525u + 1013904223u;
+            ray[static_cast<std::size_t>(p)] = static_cast<double>(seed >> 8u) / 16777216.0 < history(p & 15, p >> 4) ? 1.0 : 0.0;
+        }
+        int count = 0;
+        for (int y = 1; y < 15; ++y) {
+            for (int x = 1 + (y & 1); x < 15; x += 2) {
+                const double beside[] = {ray[y * 16 + x - 1], ray[y * 16 + x + 1], ray[(y - 1) * 16 + x], ray[(y + 1) * 16 + x]};
+                const auto [least, most] = std::minmax_element(std::begin(beside), std::end(beside));
+                count += *most - *least <= alike && (!asks_history || std::fabs(*most - history(x, y)) <= held) ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    const auto open_sun = [](int, int) { return 1.0; };
+    const auto half_shade = [](int, int) { return 0.5; };
+    const auto line = [](int x, int y) { return x + y == 15 ? 0.0 : 1.0; };  // on the pixels that ask last, the lit ones beside it asked first
+    ok &= expect(taken(open_sun, true) == 98, "in the open sun every second pixel takes its neighbours' answer");
+    ok &= expect(taken(half_shade, true) == 0, "in a half shade every pixel traces its own");
+    const int beside_line = taken(line, true);
+    return ok && expect(taken(line, false) > beside_line, "planted: without its history a line one pixel wide is lost to the light beside it");
 }
 
 // One cell of the light cache drawn at its weight (rt_sharc.hlsli rt_sharc_find_drawn) gives over its draws the light the eight
@@ -2042,9 +2056,9 @@ bool a_pools_froth_is_beside_its_mirror() {
 bool the_seas_light_counts_a_shallows_way() {
     const std::string text = shader("rt_common.hlsli");
     bool ok = expect(holds(text, "static const float kWaterLongestWay = 1500.0f;") &&
-                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));") &&
+                         holds(text, "return rt_water_taken(min(way, kWaterLongestWay) * (rt_eye_under() ? kUnderUsed : 1.0f));") &&
                          holds(text, "static const float kWaterLongestLook = 20000.0f;") &&
-                         holds(text, "const float held = (g_more.z & 4096u) != 0u ? min(way, kWaterLongestLook) : way;") &&
+                         holds(text, "const float held = rt_eye_under() ? min(way, kWaterLongestLook) : way;") &&
                          holds(text, "const float3 whole = rt_water_taken(way) * exp(-way / (rt_water_clear() * rt_water_particle_ways()));"),
                      "rt_common.hlsli: the absorption holds its way, the cover takes the whole of it");
     // Beach Bowl's clear way (4000 x 7) and the sea's ratios: a bed's sun keeps over 7/10 of its red and 9/10 of green.
@@ -2908,6 +2922,7 @@ int main(int argc, char** argv) {
     ok &= a_turned_faces_sun_is_no_sample();
     ok &= the_suns_rays_are_counted_as_taken();
     ok &= a_groups_rays_are_each_traced_once();
+    ok &= the_suns_answer_is_shared_where_it_is_one();
     ok &= whole_rows_are_read_wide();
     ok &= a_shadow_rays_start_is_the_hosts();
     ok &= a_turned_faces_ray_goes_by_its_body();

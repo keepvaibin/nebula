@@ -7,7 +7,9 @@
 // What a hit sends is the shared model's (rt_hit_radiance: shade_core.hlsli), as on screen.
 //
 // Every pixel its own ray, or on the levels the walk halves (g_pass.z bit 3) every other pixel of a checkerboard that turns each frame
-// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. Modes (g_pass.y, from rt_quality):
+// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. A picture whose half is still a
+// whole 2560 x 1440 or more (native 4K) has a ray at one pixel in four (g_pass.z bit 5): (x + 2 y) & 3 is the frame's, so each of the other
+// three has one that has a ray right beside it. Modes (g_pass.y, from rt_quality):
 //   0 Low: sky only: one ray within kSkyReach; a hit sends nothing, no texture read, no reservoir (traced ambient
 //     occlusion in the sky's light, no bounce);
 //   1 Medium: one ray within kIndirectReach, the hit shaded (rt_hit_radiance: the sun traced from it), ReSTIR GI
@@ -22,7 +24,7 @@
 // sample's place (float bits, eye space of this frame) with its normal and M in Rgba32ui, its radiance and W in Rgba16f.
 // Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs count, bit 1 the frame before's light on the screen
 // (t15, DiffuseOut: the lamps' and the bounce's in one) is there to read at hits, bit 2 the host reads the dome's and the hits' counts
-// (rt_dome_read), bit 3 half the pixels (the checkerboard: a thread a pair of pixels side by side); g_pass.w the shading
+// (rt_dome_read), bit 3 half the pixels (the checkerboard: a thread a pair of pixels side by side), bit 5 a quarter (a thread four in a row); g_pass.w the shading
 // frame's first byte in t4; g_pass_value[0..2] this frame's eye space from the frame before's (3x4 rows).
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
@@ -43,7 +45,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u2);
 
 static const uint kModeSky = 0u, kModeMedium = 1u, kModeHigh = 2u;
 static const float kSkyReach = 800.0f;
-static const float kMostM = 20.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most, at 60 pictures a second
+static const float kMostM = 20.0f, kMostQuarterM = 14.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most, at 60 pictures a second
 static const float kReuseRadius = 24.0f;    // pixels
 static const float kMostWeight = 60000.0f;  // W in a half float
 
@@ -57,7 +59,7 @@ uint gi_pack(float3 n, float m) {
 }
 
 float gi_most() {
-    return rt_lasts(g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : kMostM, rt_history_scale());
+    return rt_lasts(g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : (g_pass.z & 32u) != 0u ? kMostQuarterM : kMostM, rt_history_scale());
 }
 
 GiReservoir gi_load(int2 at, float3x4 now_from_before) {
@@ -152,7 +154,7 @@ void indirect_at(int2 pixel, int2 size) {
     const uint mode = g_pass.y;
     // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash. On the checkerboard
     // (g_pass.z bit 3) a pixel is traced on frames of one parity: by the frame's own number it read every second slice alone.
-    const uint slice_frame = (g_pass.z & 8u) != 0u ? g_more.y >> 1u : g_more.y;
+    const uint slice_frame = g_more.y >> ((g_pass.z & 32u) != 0u ? 2u : (g_pass.z & 8u) != 0u ? 1u : 0u);
     const float3 dir = rt_cosine(n, rt_sample(id, slice_frame, kSampleIndirect));
     const float3 origin = rt_ray_origin(s, dir);
 
@@ -308,7 +310,7 @@ void indirect_at(int2 pixel, int2 size) {
             }
             o.r = gi_load(at, now_from_before);
             o.own = own;
-            o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);  // at Ultra a ray asks every frame
+            o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame, false);  // at Ultra a ray asks every frame
             if (o.r.m > 0.0f) {
                 gi_add(sums, fresh, o, x, n, seed);
             }
@@ -326,7 +328,7 @@ void indirect_at(int2 pixel, int2 size) {
     g_raw[id] = rt_finite(float4(rt_radiance(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
 }
 
-// The checkerboard: a thread a pair of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave
+// The checkerboard: a thread a pair (at a quarter: four) of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave
 // traces whole; a thread a pixel left half of each wave's lanes waiting on the others' rays. Else a thread a pixel.
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID) {
@@ -342,7 +344,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     const int2 size = int2(width, height);
     int2 pixel = int2(thread.xy);
-    if ((g_pass.z & 8u) != 0u) {
+    if ((g_pass.z & 32u) != 0u) {
+        static const uint kTurns[4] = {0u, 2u, 1u, 3u};
+        const uint turn = (kTurns[g_more.y & 3u] + 2u * thread.y) & 3u;
+        pixel = int2(thread.x * 4u + turn, thread.y);
+        [loop] for (uint k = 1u; k < 4u; ++k) {
+            const int2 other = int2(thread.x * 4u + ((turn + k) & 3u), thread.y);
+            if (all(other < size)) {
+                left_out(other, size);
+            }
+        }
+    } else if ((g_pass.z & 8u) != 0u) {
         const uint turn = (thread.y ^ g_more.y) & 1u;  // the one of the pair whose (x ^ y ^ frame) & 1 is 0
         pixel = int2(thread.x * 2u + turn, thread.y);
         const int2 other = int2(thread.x * 2u + 1u - turn, thread.y);

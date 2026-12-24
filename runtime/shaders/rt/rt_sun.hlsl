@@ -10,11 +10,13 @@
 // A surface turned from the sun takes none of its key whatever V is (but where light wanders inside it, whose shade's
 // edge takes some: kPbrWrapMost past it, the ray asked as on the lit side): no ray, V = 1 and no occluder, so the filter
 // draws no edge there; the light pass puts the facing in (rt_apply.hlsl).
-// Pass constants: g_pass.w 1: the walk before's average and guide are this filter's own (t13, t14: second_ray_wanted).
+// Pass constants: g_pass.w 1: the walk before's average and guide are this filter's own (t13, t14: sun_before); g_pass.y the clear
+// layer's checkerboard (rt_checker.hlsli), 0 on the opaque layer.
 #include "rt_common.hlsli"
 #include "rt_same_surface.hlsli"
 #include "rt_sheets.hlsli"
 #include "rt_history.hlsli"
+#include "rt_checker.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -30,20 +32,22 @@ static const float kFarthestOccluder = 65472.0f;
 // A place within the pixel keeps this much of its triangle's least weight (rt_on_triangle): clear of its edges.
 static const float kWithinEdge = 0.02f;
 
-// Ultra's second ray: where the surface's own average says rays part (rt_toss_twice), or has nothing to say: the clear layer, a
-// reference, raw signals. The place read is rt_sun_time.hlsl was_at's, which counts the rays by the same rule.
-bool second_ray_wanted(int2 px, float4 guide, int2 size) {
+// A V's one number, as the filter's (rt_sun_time.hlsl).
+float sun_mean(float3 v) { return dot(v, (1.0f / 3.0f).xxx); }
+// The pixel's V in the average of the walk before, or under 0 where it has none of its own: the clear layer, a reference, raw signals. The
+// place read is rt_sun_time.hlsl was_at's, which counts the rays by the same rule (rt_toss_twice).
+float sun_before(int2 px, float4 guide, int2 size) {
     if (g_pass.w == 0u || (g_more.z & 2048u) != 0u || !rt_history()) {
-        return true;
+        return -1.0f;
     }
     const float4 motion = g_motion.Load(int3(px, 0));
     const int2 from = int2(floor(float2(px) + motion.xy + 0.5f));
     if (motion.z <= 0.0f || any(from < 0) || any(from >= size) ||
         !rt_same_surface_before(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
-        return true;
+        return -1.0f;
     }
     const float4 was = g_average_before.Load(int3(from, 0));
-    return rt_toss_twice(was.a > 0.0f ? dot(was.rgb, (1.0f / 3.0f).xxx) : -1.0f);
+    return was.a > 0.0f ? sun_mean(was.rgb) : -1.0f;
 }
 
 // What the sun is asked of a pixel's surface, and the way to it.
@@ -176,14 +180,45 @@ float4 sun_ray(int2 pixel, bool second) {
 
 // The pixels of a group in a list of rays (as rt_reflect.hlsl's): each of 16 x 16 threads names the rays its pixel takes, then the
 // threads trace the list, so a wave's lanes do not wait on one pixel's second ray, nor on the sky and the faces turned away.
+// Two turns of it. First every second pixel (the opaque layer's by the frame, the clear layer's those its passes show this frame:
+// rt_checker.hlsli), and each one whose history finds rays that part, at once with both of Ultra's. Then the others: one whose pixels
+// left, right, over and under it lie on its surface and all found the same, which is what its own history holds, takes their answer;
+// any other traces its own. A penumbra, an edge and a thing thinner than a pixel differ by themselves, there or in the history.
 static const uint kGroupSide = 16u, kGroupThreads = kGroupSide * kGroupSide;
-static const uint kRaySecond = 1u << 8u, kRayPaired = 1u << 9u;  // a ray: its pixel's place in the group (4 bits across, 4 down)
+static const uint kRaySecond = kGroupThreads;     // a ray: its pixel's place in the group (4 bits across, 4 down)
+static const float kSunAlike = 0.02f, kSunHeld = 0.1f;  // answers that are one; and how near that one the history's lies
 groupshared uint s_count;
 groupshared uint s_rays[2u * kGroupThreads];
-groupshared uint2 s_seen[2u * kGroupThreads];  // its V (three halves), its distance
+groupshared uint2 s_seen[2u * kGroupThreads];  // by ray: its V (three halves), its distance
+groupshared uint s_first[kGroupThreads];       // by place: the item (from 1) of a pixel traced in the first turn; 0 none
+groupshared uint s_least, s_most;              // of the first turn's V: the group's
 
 float4 sun_unpacked(uint2 packed) {
     return f16tof32(uint4(packed.x, packed.x >> 16u, packed.y, packed.y >> 16u));
+}
+
+// What the pixels beside `place` found, where they agree (kSunAlike) and lie on `item`: their mean; else false.
+bool sun_beside(uint place, uint item, out float4 v) {
+    static const int2 kBeside[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    const int2 at = int2(place & 15u, place >> 4u);
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f), least = float4(1.0f, 1.0f, 1.0f, kNoOccluder), most = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float count = 0.0f;
+    bool alike = true;
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        const int2 q = at + kBeside[k];
+        if (all(q >= 0) && all(q < int(kGroupSide))) {
+            const uint other = uint(q.y) << 4u | uint(q.x);
+            const float4 seen = sun_unpacked(s_seen[other]);
+            alike = alike && s_first[other] == item;
+            sum += seen;
+            least = min(least, seen);
+            most = max(most, seen);
+            count += 1.0f;
+        }
+    }
+    v = sum / count;  // (a group's corner has two of them)
+    v.w = most.w >= kNoOccluder ? kNoOccluder : v.w;
+    return alike && all(most.rgb - least.rgb <= kSunAlike);
 }
 
 [numthreads(16, 16, 1)]
@@ -192,21 +227,25 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     g_sun_raw.GetDimensions(width, height);
     if (flat == 0u) {
         s_count = 0u;
+        s_least = 255u;
+        s_most = 0u;
     }
+    s_first[flat] = 0u;
     GroupMemoryBarrierWithGroupSync();
     const int2 pixel = int2(id.xy);
     const bool layer_two = rt_second_layer();
-    const uint layer_item = layer_two && id.x < width && id.y < height ? g_item_map.Load(int3(pixel, 0)).x : 1u;
-    if (id.x < width && id.y < height && layer_item != 0u) {
+    const uint item = id.x < width && id.y < height ? g_item_map.Load(int3(pixel, 0)).x : 0u;
+    bool asked = false, first = false, second = false;
+    float was = -1.0f;  // its V in the walk before's average
+    if (id.x < width && id.y < height && (!layer_two || item != 0u)) {
         const float4 guide = g_guide.Load(int3(pixel, 0));
         const bool none = guide.a == 0.0f || (g_more.z & 1u) == 0u || rt_part(kPartSun) == 0u;
         if (layer_two) {
-            const bool layer_water = (g_items.Load(g_at.x + (layer_item - 1u) * kItemBytes + 44u) & 255u) == kClassWater;
+            const bool layer_water = (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u) == kClassWater;
             rt_count_occluder(layer_water, guide.a == 0.0f || (g_more.z & 1u) == 0u ? kOccluderNoSurface : kOccluderLayerTwo);
-            rt_count_layer_item(layer_water, layer_item - 1u);
+            rt_count_layer_item(layer_water, item - 1u);
         }
         float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);
-        bool asked = false;
         // (The sun's part off, where only the clear layer's pass runs: the sun unshadowed, no ray.)
         if (!none) {
             const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
@@ -223,42 +262,66 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
             }
         }
         if (asked) {
-        // Ultra: a second ray to another point of the sun's disc, the two averaged (half the noise in a penumbra before
-        // the filters), its blended things' tint its own; the distance the nearer of the two's, a solid's or a blended
-        // thing's, whichever ray met it (kNoOccluder, past every distance, where neither met a thing): by the first ray's
-        // own wherever it had one, a penumbra's width depended on which of the two rays was drawn first.
-            // Only where the pixel's history finds rays that part (second_ray_wanted): deep in light or shade both met the same.
-            const bool two = rt_part_ultra(kPartSun) && second_ray_wanted(pixel, guide, int2(width, height));
-            uint at;
-            InterlockedAdd(s_count, two ? 2u : 1u, at);
-            const uint place = (id.x & 15u) | (id.y & 15u) << 4u;
-            s_rays[at] = place | (two ? kRayPaired : 0u);
-            if (two) {
-                s_rays[at + 1u] = place | kRaySecond;
-            }
+            was = sun_before(pixel, guide, int2(width, height));
+            // Ultra: a second ray to another point of the sun's disc where the pixel's history finds rays that part, the two averaged (half
+            // the noise in a penumbra before the filters), its blended things' tint its own; the distance the nearer of the two's, a solid's
+            // or a blended thing's, whichever ray met it (kNoOccluder, past every distance, where neither met a thing): by the first ray's
+            // own wherever it had one, a penumbra's width depended on which of the two rays was drawn first. The clear layer keeps no
+            // history: its second waits for what the group's first ones find.
+            second = !layer_two && rt_part_ultra(kPartSun) && rt_toss_twice(was);
+            first = layer_two ? !rt_checker_skipped(id.xy) : ((id.x + id.y + g_more.y) & 1u) == 0u || rt_toss_twice(was);
         } else {
             g_sun_raw[id.xy] = rt_finite(v);
         }
     }
-    GroupMemoryBarrierWithGroupSync();
-    const uint rays = s_count;
     const int2 corner = int2(group.xy * kGroupSide);
-    [loop] for (uint e = flat; e < rays; e += kGroupThreads) {
-        const uint ray = s_rays[e];
-        const float4 seen = sun_ray(corner + int2(ray & 15u, ray >> 4u & 15u), (ray & kRaySecond) != 0u);
-        s_seen[e] = uint2(f32tof16(seen.r) | f32tof16(seen.g) << 16u, f32tof16(seen.b) | f32tof16(seen.a) << 16u);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    [loop] for (uint w = flat; w < rays; w += kGroupThreads) {
-        const uint ray = s_rays[w];
-        if ((ray & kRaySecond) != 0u) {
-            continue;  // its pixel's first ray writes both
+    float4 taken = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    bool own = first;  // it traces a ray of its own; else it has `taken`
+    uint begun = 0u;
+    bool asks_first = first, asks_second = second;
+    [loop] for (uint turn = 0u; turn < 2u; ++turn) {
+        if (asks_first || asks_second) {
+            uint at;
+            InterlockedAdd(s_count, (asks_first ? 1u : 0u) + (asks_second ? 1u : 0u), at);
+            s_rays[at] = flat | (asks_first ? 0u : kRaySecond);
+            if (asks_first && asks_second) {
+                s_rays[at + 1u] = flat | kRaySecond;
+            }
         }
-        float4 v = sun_unpacked(s_seen[w]);
-        if ((ray & kRayPaired) != 0u) {
-            const float4 other = sun_unpacked(s_seen[w + 1u]);
+        GroupMemoryBarrierWithGroupSync();
+        const uint rays = s_count;
+        [loop] for (uint e = begun + flat; e < rays; e += kGroupThreads) {
+            const uint ray = s_rays[e];
+            const float4 seen = sun_ray(corner + int2(ray & 15u, ray >> 4u & 15u), (ray & kRaySecond) != 0u);
+            s_seen[ray] = uint2(f32tof16(seen.r) | f32tof16(seen.g) << 16u, f32tof16(seen.b) | f32tof16(seen.a) << 16u);
+            const uint shade = uint(255.0f * saturate(sun_mean(seen.rgb)));
+            InterlockedMin(s_least, shade);
+            InterlockedMax(s_most, shade);
+        }
+        begun = rays;
+        if (first) {
+            s_first[flat] = item + 1u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        asks_first = false;
+        asks_second = false;
+        if (turn == 0u && asked) {
+            if (!first) {
+                own = !sun_beside(flat, item + 1u, taken) || (!layer_two && abs(sun_mean(taken.rgb) - was) > kSunHeld);
+                asks_first = own;
+            }
+            if (layer_two && own && rt_part_ultra(kPartSun) && float(s_most - min(s_least, s_most)) > 255.0f * kSunAlike) {
+                second = true;
+                asks_second = true;
+            }
+        }
+    }
+    if (asked) {
+        float4 v = own ? sun_unpacked(s_seen[flat]) : taken;
+        if (second) {
+            const float4 other = sun_unpacked(s_seen[flat | kRaySecond]);
             v = float4(0.5f * (v.rgb + other.rgb), min(v.w, other.w));
         }
-        g_sun_raw[corner + int2(ray & 15u, ray >> 4u & 15u)] = rt_finite(v);
+        g_sun_raw[id.xy] = rt_finite(v);
     }
 }

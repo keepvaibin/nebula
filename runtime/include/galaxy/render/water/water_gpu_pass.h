@@ -308,18 +308,24 @@ struct WaterFrameState {
     float open_cap = 0.0f;           // WaveSpectrum amplitude_cap_open (0: the full spectrum)
 };
 
-// The water geometry the caller builds for its draws and the planner counted (WaterComputeBody's vertex counts): a
-// clipmap body's six rings and their BLAS slot maps, or a surface body's mesh. The pass uploads what changed.
+// A clipmap body's ring and its BLAS slot map.
+struct NetRing {
+    ClipmapRing ring;
+    RingBlasSlots slots;
+};
+// A surface body's vertices as displace_surface reads them (place, across; normal, along), its triangles, and its mean edge: the
+// shortest wave those can carry is twice it.
+struct SurfaceStream {
+    std::vector<std::array<float, 8>> vertices;
+    std::vector<std::uint32_t> indices;
+    float spacing = 0.0f;
+};
+[[nodiscard]] SurfaceStream surface_stream(SurfaceMesh mesh, FluidBodyKind kind);
+// The water geometry the caller builds for its draws and the planner counted (WaterComputeBody's vertex counts): a clipmap body's six
+// rings, or a surface body's mesh. What was uploaded stays uploaded for as long as the same ring or surface is given.
 struct WaterBodyGeometry {
-    std::array<const ClipmapRing*, kClipmapRings> rings{};
-    std::array<const RingBlasSlots*, kClipmapRings> slots{};
-    const SurfaceMesh* surface = nullptr;
-    // The producer's revision of each ring and of the surface (RB-03), raised only when their vertices, triangles or slots
-    // changed: one equal to the revision last uploaded leaves the streams as they are, neither copied nor hashed (a still
-    // camera copied and hashed 3.5 to 7.7 MB of rings a frame). 0: no revision kept (the tests, the probe): the streams'
-    // bytes are hashed as before.
-    std::array<std::uint64_t, kClipmapRings> ring_revisions{};
-    std::uint64_t surface_revision = 0u;
+    std::array<std::shared_ptr<const NetRing>, kClipmapRings> rings{};
+    std::shared_ptr<const SurfaceStream> surface;
 };
 
 // The pass's own tuning of the falls (waterfall_ribbon.hlsl): the splash records a frame holds, and the plunge's ring wave.
@@ -414,7 +420,6 @@ struct WaterGpuStats {
     std::uint32_t refused = 0u;         // a dispatch the device refused (its pipeline not made yet)
     std::uint32_t refits = 0u;          // structure refits handed to the tracer (BlasRefit)
     std::uint32_t barriers = 0u;
-    std::uint64_t stream_bytes = 0u;    // ring and surface vertices copied and hashed by upload_streams (RB-03)
 };
 
 class WaterGpuPass {
@@ -462,8 +467,8 @@ public:
         WaterHandle indices = kNoWaterHandle;
         std::uint32_t index_count = 0u;
         Vec3 translation{};
-        // Which triangles these are: another number once the stream's own vertices, slots or triangles were replaced (a ring snapped to a
-        // new place as the eye moved, its slots handed to other triangles). A structure refitted over them would keep the old ones' tree.
+        // Which triangles these are: another number once the stream's own vertices, slots or triangles were replaced (a ring cut otherwise
+        // where the eye moved it, its slots handed to other triangles). A structure refitted over them would keep the old ones' tree.
         std::uint64_t revision = 0u;
     };
     [[nodiscard]] const std::vector<TracedRing>& traced() const noexcept { return traced_; }
@@ -479,21 +484,21 @@ public:
                                                                          const WaterComputeInput& input, const WaterFrameState& frame) const;
 
 private:
-    // A stream of the body's (a ring's or its surface's): its source's fingerprint, the vertices, the BLAS slot
+    // A stream of the body's (a ring's or its surface's): what it was uploaded from, the vertices, the BLAS slot
     // corners, and the double-buffered displaced vertices and BLAS vertices.
     struct Stream {
-        std::uint64_t key = 0u;
-        std::uint64_t revision = 0u;  // WaterBodyGeometry's, as last uploaded (0: none)
+        std::shared_ptr<const void> source;
+        std::uint64_t revision = 0u;  // TracedRing's
         WaterHandle vertices = kNoWaterHandle;
         std::uint32_t vertex_count = 0u;
+        std::uint32_t room = 0u;      // the vertices `displaced` holds
         WaterHandle corners = kNoWaterHandle;
         std::uint32_t slots = 0u;
         std::array<WaterHandle, 2> displaced{kNoWaterHandle, kNoWaterHandle};
         std::array<WaterHandle, 2> blas{kNoWaterHandle, kNoWaterHandle};
         WaterHandle indices = kNoWaterHandle;  // a surface's triangles (its structure's index list)
         std::uint32_t index_count = 0u;
-        Vec2 centre{};
-        float spacing = 0.0f;  // a surface's mean edge: the shortest wave its triangles can carry is twice it
+        float spacing = 0.0f;  // SurfaceStream's
     };
     struct Body {
         FluidBodyDesc desc{};
@@ -509,6 +514,7 @@ private:
     bool upload_streams(WaterGpuDevice& device, const WaterComputePlan& plan, const std::vector<WaterBodyGeometry>& geometry);
     void retire(WaterHandle handle);
     void free_retired(WaterGpuDevice& device, bool all);
+    std::uint64_t uploads_ = 0u;  // the last revision given a stream: never given twice, whatever the stage
     std::vector<std::pair<std::uint64_t, WaterHandle>> retired_;
     std::uint64_t frame_ = 0u;
 
