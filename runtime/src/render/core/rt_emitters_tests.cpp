@@ -52,6 +52,7 @@ inline uint firstbithigh(uint v) { return static_cast<uint>(std::bit_width(v)) -
 inline uint firstbitlow(uint v) { return static_cast<uint>(std::countr_zero(v)); }
 using shader_text::rt_reach_window;
 #include "../../../shaders/rt/rt_strand_shine.hlsli"
+#include "../../../shaders/rt/rt_line_fit.hlsli"
 static std::vector<RtSegment> g_segments;  // the strand's pieces, then their joints
 static uint g_pieces = 0u, g_segments_read = 0u;
 RtSegment rt_segment(uint n) {
@@ -61,9 +62,33 @@ RtSegment rt_segment(uint n) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
-// A strand's highlight and a point of it, as the lamps' pass takes them of its group's segments (rt_lights.hlsl lines_at): here of the whole tree.
-float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2) {
-    return rt_strand_shine_under(first, count, count > 1u ? first + count : first, at, rt_strand_face(n, to_eye, s, wide, turn, shares), r2, reach2);
+// A strand's highlight by the joints a patch of one pixel takes (rt_lines.hlsl line_row); `loose` times as much left out (planted). And a point of it.
+static uint g_shone = 0u;  // segments summed
+float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2, float loose = 1.0f) {
+    const RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
+    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
+    const float coat = s.coat > 0.0f ? s.coat_roughness * s.coat_roughness : alphas.x;
+    const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
+    const float gloss = line_gloss(dot(pbr_mirrors(wide), float3(0.2126f, 0.7152f, 0.0722f)), 0.3f, dot(n, to_eye));
+    const float least = loose * rt_strand_light(first, count, at, n, r2, reach2).share / gloss;
+    float3 sum = {0.0f, 0.0f, 0.0f};
+    RtStrandWalk walk = rt_strand_walk(first, count, n, kRtStrandDull, kRtStrandFine);
+    while (walk.piece < count) {
+        const RtSeen seen = rt_segment_seen(rt_strand_at(walk), at);
+        const LineShines shines = line_shines(seen, n * (2.0f * dot(n, to_eye)) - to_eye, 0.0f, sharp, dull, 0.0f, std::sqrt(r2));
+        const bool shows = shines.most > kLineShows * least;
+        if (shows && walk.level != 0u && !line_whole(seen, shines, least, reach2)) {
+            --walk.level;
+            continue;
+        }
+        if (shows) {
+            sum += rt_strand_shine_of(seen, face, r2, reach2);
+            ++g_shone;
+        }
+        walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
+        walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
+    }
+    return sum;
 }
 float3 rt_strand_point(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float share, float u) {
     RtStrandDraw drawn = rt_strand_draw(u * share);
@@ -1443,7 +1468,7 @@ void test_strand_shines_as_its_line() {
     using namespace galaxy::pbr;
     AnyNumber any{11u};
     const float3 up = {0.0f, 0.0f, 1.0f};
-    double most = 0.0, all_off = 0.0, all = 0.0, coated = 0.0;
+    double most = 0.0, all_off = 0.0, all = 0.0, coated = 0.0, off_loose = 0.0, shone = 0.0;
     PbrTurn still{};
     still.way = {1.0f, 0.0f};
     for (const float rough : {0.2f, 0.3f, 0.5f, 0.65f, 0.9f}) {
@@ -1458,8 +1483,11 @@ void test_strand_shines_as_its_line() {
             const PbrSurface s = satin(rough, trial % 4 == 0 ? 1.0f : 0.0f, trial % 5 == 0 ? 0.6f : 0.0f);
             const PbrLook wide = pbr_look(s, eye.z, 0.0f, 1e6f);
             const LineSum sum = line_sum(at, eye, s, wide, r, 4000.0f, ring ? 1500 : 24000);
+            g_shone = 0u;
             const double got = rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f).x;
             off += std::fabs(got - sum.shine);
+            shone += g_shone;
+            off_loose += std::fabs(double{rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f, 100.0f).x} - sum.shine);
             whole += sum.shine;
             if (sum.shine > 0.02 * sum.body) {  // where it is seen beside the body's light
                 worst = std::max(worst, std::fabs(got / sum.shine - 1.0));
@@ -1472,7 +1500,9 @@ void test_strand_shines_as_its_line() {
         all_off += off;
         all += whole;
     }
+    std::printf("of %.1f segments a highlight; a hundred times as much left out (planted): off %.4f\n", shone / 600.0, off_loose / all);
     expect(all_off < 0.01 * all && most < 0.05, "a strand's highlight is its line's integral to 1 %");
+    expect(off_loose > 5.0 * all_off, "planted: with coarse joints it is not");
     // A satin floor shows a ring as one ring: along the highlight its light keeps its strength. The same ring as points of light (planted) is a row of them.
     const auto along = [&](bool points) {
         double low = 1e30, high = 0.0;
@@ -1535,6 +1565,105 @@ void test_strand_shines_as_its_line() {
                 apart / high, apart_few / high, even[0], even[1], even[2]);
     expect(apart < 0.007 * high, "64 segments are a ring");
     expect(even[0] < 0.02 && even[1] < 0.02 && even[2] < 0.02, "a ring of 64 segments lights every circle about it evenly");
+}
+
+// A crowded tile leaves the trees' lowest rows out (rt_lines.hlsl): as many segments as it counted for that, and still all of the light.
+void test_strand_walk_from_a_higher_row() {
+    using namespace galaxy::pbr;
+    AnyNumber any{43u};
+    double light[4] = {};
+    bool counted = true;
+    for (int trial = 0; trial < 500; ++trial) {
+        const float size = any(150.0f, 1500.0f);
+        lay_out(ring_strand(size, any(30.0f, 300.0f), 64 - trial % 23, 0.3f));
+        const float3 at = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, 0.0f};
+        uint many[4] = {}, first[4] = {};
+        for (uint cut = 0u; cut < 4u; ++cut) {
+            RtStrandWalk walk = rt_strand_walk(0u, g_pieces, at, kRtStrandDull, kRtStrandFine);
+            walk.least = std::min(cut, walk.top);
+            RtStrandLight lays = rt_strand_none();
+            while (walk.piece < g_pieces) {
+                const uint piece = walk.piece;
+                rt_strand_lay(lays, rt_strand_next(walk, at, 144.0f, 1.6e7f), {0.0f, 0.0f, 1.0f}, 144.0f, 1.6e7f);
+                ++many[cut];
+                for (uint c = 0u; cut == 0u && c < 4u; ++c) {
+                    first[c] += (piece & ((1u << c) - 1u)) == 0u ? 1u : 0u;
+                }
+            }
+            light[cut] += double{lays.share};
+        }
+        counted = counted && std::equal(many, many + 4, first);
+    }
+    std::printf("a strand's light from the rows 1, 2, 3 of its tree: %.4f %.4f %.4f of it\n", light[1] / light[0], light[2] / light[0], light[3] / light[0]);
+    expect(counted, "a strand's walk to a higher row meets as many segments as were counted for it");
+    expect(std::fabs(light[1] / light[0] - 1.0) < 0.01 && std::fabs(light[3] / light[0] - 1.0) < 0.05, "a strand from a higher row still lays all its light");
+}
+
+// The lines' light on a patch by the six points of it and the near segments (rt_line_fit.hlsli, as rt_lines.hlsl sorts them) is all segments' at the pixel.
+void test_line_light_on_a_patch() {
+    using namespace galaxy::pbr;
+    AnyNumber any{47u};
+    double off = 0.0, off_planted = 0.0, all = 0.0, near_ones = 0.0, segments = 0.0;
+    std::vector<double> worst;
+    for (int trial = 0; trial < 3000; ++trial) {
+        const float size = any(300.0f, 1600.0f), r = any(8.0f, 30.0f), room = any(1.0f, 20.0f), turn = trial % 3 == 0 ? 1e-3f : any(0.001f, 0.2f), rise = turn * room;
+        lay_out(ring_strand(size, trial % 2 == 0 ? any(0.0f, 40.0f) : any(100.0f, 900.0f), 64, any(0.0f, 1.0f)));
+        const float3 middle = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, 0.0f}, n = {0.0f, 0.0f, 1.0f};
+        const auto lays = [&](uint k, float3 at, float3 face) {
+            RtStrandLight sum = rt_strand_none();
+            rt_strand_lay(sum, rt_segment_seen(k, at), face, r * r, 1.6e7f);
+            return sum.share;
+        };
+        const auto faces = [&](float x, float y) { return normalize(n + float3{x, y, 0.0f} * turn); };
+        float whole = 0.0f;
+        for (uint k = 0u; k < g_pieces; ++k) {
+            whole += lays(k, middle, n);
+        }
+        if (whole < 1e-4f) {
+            continue;
+        }
+        float corners[kLineCorners] = {}, planted[kLineCorners] = {};
+        std::vector<bool> close(g_pieces);
+        for (uint k = 0u; k < g_pieces; ++k) {
+            const RtSeen seen = rt_segment_seen(k, middle);
+            const float along = std::clamp(0.0f, seen.s - seen.half_, seen.s + seen.half_), clear_ = std::max(std::sqrt(dot(seen.foot, seen.foot) + along * along) - room, 0.0f);
+            close[k] = seen.share * r * r / (clear_ * clear_ + r * r) * line_fit_off(seen, n, r, room, turn, rise) > 0.0005f * whole;
+            near_ones += close[k] ? 1.0 : 0.0;
+            segments += 1.0;
+            for (uint c = 0u; c < kLineCorners; ++c) {
+                const LineCorner corner = line_corner(c);
+                const float light = lays(k, middle + corner.place * room, faces(corner.turn.x, corner.turn.y));
+                corners[c] += close[k] ? 0.0f : light;
+                planted[c] += light;
+            }
+        }
+        for (int pixel = 0; pixel < 8; ++pixel) {
+            float3 place = {any(-1.0f, 1.0f), any(-1.0f, 1.0f), 0.0f};
+            place = place * (1.0f / std::max(length(place), 1.0f));
+            const float a = any(0.0f, 6.28f), much = any(0.0f, 1.0f), x = much * std::cos(a), y = much * std::sin(a);
+            const float3 face = faces(x, y);
+            float got = 0.0f, got_planted = 0.0f, truth = 0.0f;
+            for (uint c = 0u; c < kLineCorners; ++c) {
+                const float share = line_corner_share(c, place, {x, y});
+                got += corners[c] * share;
+                got_planted += planted[c] * share;
+            }
+            for (uint k = 0u; k < g_pieces; ++k) {
+                const float light = lays(k, middle + place * room, face);
+                truth += light;
+                got += close[k] ? light : 0.0f;
+            }
+            off += std::fabs(got - truth);
+            off_planted += std::fabs(got_planted - truth);
+            all += truth;
+            worst.push_back(std::fabs(got - truth) / std::max(truth, 0.2f * whole));
+        }
+    }
+    std::sort(worst.begin(), worst.end());
+    std::printf("a ring's light on a patch by its six points: off %.5f of all of it, %.4f at 99 of 100 pixels, %.4f at most; %.1f of %.1f segments near; none near (planted) %.4f\n", off / all,
+                worst[worst.size() * 99u / 100u], worst.back(), near_ones / (segments / 64.0), 64.0, off_planted / all);
+    expect(off < 0.002 * all && worst[worst.size() * 99u / 100u] < 0.015, "the light on a patch by its six points is every segment's");
+    expect(off_planted > 5.0 * off, "planted: with every segment by the six points it is not");
 }
 
 // A strand's walk takes joints: against every piece of it one by one, its light and its highlight are the same, for a fraction of the segments.
@@ -1605,6 +1734,60 @@ void test_strand_walk_is_all_its_pieces() {
                 64.0 * static_cast<double>(read_light) / static_cast<double>(pieces), 64.0 * static_cast<double>(read_shine) / static_cast<double>(pieces));
     expect(body < 0.003 * body_all && body_most < 0.02, "a strand's walk lights as its pieces do");
     expect(4u * read_light < 2u * pieces, "a walk reads half of a strand's pieces at most");
+}
+
+// The joints a patch takes for a highlight are fine enough for its every pixel, over a body's edge too. Planted: as its middle alone would take them.
+void test_highlight_joints_of_a_patch() {
+    using namespace galaxy::pbr;
+    AnyNumber any{71u};
+    int whole = 0, coarse = 0, coarse_middle = 0;
+    for (int trial = 0; trial < 20000; ++trial) {
+        lay_out(ring_strand(any(200.0f, 1600.0f), any(-60.0f, 900.0f), 64));
+        const float3 middle = {any(-1600.0f, 1600.0f), any(-1600.0f, 1600.0f), any(0.0f, 600.0f)}, mirror = normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f)));
+        const float room = trial % 2 ? any(1.0f, 20.0f) : any(200.0f, 900.0f), sharp = any(0.01f, 0.4f), least = any(0.0f, 1e-3f);
+        const float3 at = middle + normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f))) * (room * any(0.0f, 1.0f));
+        RtStrandWalk walk = rt_strand_walk(0u, g_pieces, mirror, kRtStrandDull, kRtStrandFine);
+        walk.level = static_cast<uint>(trial / 2 % 4) + 1u;
+        walk.piece = static_cast<uint>(trial % 64) >> walk.level << walk.level;
+        const auto takes = [&](float3 from, float round) {
+            const RtSeen seen = rt_segment_seen(rt_strand_at(walk), from);
+            return line_whole(seen, line_shines(seen, mirror, 0.0f, sharp, sharp, round, 12.0f), least, 1.6e7f);
+        };
+        const bool fine = !takes(at, 0.0f);
+        whole += takes(middle, room) ? 1 : 0;
+        coarse += takes(middle, room) && fine ? 1 : 0;
+        coarse_middle += takes(middle, 0.0f) && fine ? 1 : 0;
+    }
+    std::printf("a patch's highlight joints: %d whole, %d of them too coarse for a pixel (by the middle alone, planted: %d)\n", whole, coarse, coarse_middle);
+    expect(whole > 1000 && coarse == 0 && coarse_middle > 100, "a patch takes joints as fine as its nearest pixel needs");
+}
+
+void test_strand_drawn_by_about() {
+    using namespace galaxy::pbr;
+    AnyNumber any{53u};
+    std::vector<double> ratio;
+    int missed = 0, missed_top = 0;
+    double read = 0.0;
+    for (int trial = 0; trial < 20000; ++trial) {
+        const float size = any(200.0f, 1600.0f);
+        lay_out(trial % 3 == 0 ? strand_of({{-size, 0.0f, 80.0f}, {0.0f, any(-200.0f, 200.0f), 80.0f}, {size, 0.0f, 80.0f}}, false) : ring_strand(size, any(-60.0f, 900.0f), trial % 3 == 1 ? 64 : 41));
+        const float3 at = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, any(-300.0f, 300.0f)}, face = normalize(float3(any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f)));
+        const double light = rt_strand_light(0u, g_pieces, at, face, 144.0f, 9.0e6f, kRtStrandRayFine).share;
+        g_segments_read = 0u;
+        const double about = rt_strand_about(0u, g_pieces, at, face, 144.0f, 9.0e6f).share;
+        read += g_segments_read;
+        RtStrandLight top = rt_strand_none();  // (planted: the light of the tree's top joint, as if it were the line)
+        rt_strand_lay(top, rt_segment_seen(g_pieces, at), face, 144.0f, 9.0e6f);
+        missed_top += light > 1e-9 && !(top.share > 0.0f) ? 1 : 0;
+        missed += light > 1e-9 && !(about > 0.0) ? 1 : 0;
+        if (light > 1e-5) {
+            ratio.push_back(light / about);
+        }
+    }
+    std::sort(ratio.begin(), ratio.end());
+    const auto part = [&](double p) { return ratio[static_cast<std::size_t>(p * static_cast<double>(ratio.size() - 1u))]; };
+    std::printf("a strand's light over what it is drawn by, %zu places: %.2f %.2f %.2f %.2f, %.2f at most, %d drawn never (by its top joint, planted: %d), %.1f segments read\n", ratio.size(), part(0.05), part(0.5), part(0.95), part(0.99), ratio.back(), missed, missed_top, read / 20000.0);
+    expect(missed == 0 && missed_top > 100 && ratio.back() < 8.0 * part(0.5), "a strand is drawn about as often as it lights, and never not at all");
 }
 
 void test_strand_in_the_air() {
@@ -2411,6 +2594,10 @@ int main() {
     test_strand_is_the_integral();
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
+    test_strand_walk_from_a_higher_row();
+    test_line_light_on_a_patch();
+    test_highlight_joints_of_a_patch();
+    test_strand_drawn_by_about();
     test_strand_in_the_air();
     test_strand_point();
     test_a_rod_lights_the_floor_it_lies_in();

@@ -68,6 +68,7 @@ constexpr BucketName kBucketOf[] = {
     {"tlas", FrameBucket::TopLevel}, {"builds", FrameBucket::AsyncSimulation},
     {"primary-vis", FrameBucket::Visibility}, {"surface", FrameBucket::Surface},
     {"sun", FrameBucket::DirectLight}, {"lights", FrameBucket::DirectLight},
+    {"lines", FrameBucket::DirectLight}, {"line-light", FrameBucket::DirectLight},
     {"sharc-clear", FrameBucket::WorldCache}, {"sharc-update", FrameBucket::WorldCache},
     {"sharc-resolve", FrameBucket::WorldCache},
     {"indirect", FrameBucket::Paths}, {"indirect-raw", FrameBucket::Paths},

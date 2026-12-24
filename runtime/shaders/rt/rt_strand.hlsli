@@ -168,6 +168,7 @@ struct RtStrandWalk {
     float3 mirror;  // where the lobe points, and how wide it is (kRtStrandDull: a body's light)
     float wide, fine;
     float room;     // the place is a ball so wide: fine enough for all of it
+    uint least;     // the row it goes down to at most
 };
 static const float kRtStrandDull = 1e3f;
 RtStrandWalk rt_strand_walk(uint first, uint count, float3 mirror, float wide, float fine) {
@@ -175,6 +176,7 @@ RtStrandWalk rt_strand_walk(uint first, uint count, float3 mirror, float wide, f
     walk.first = first;
     walk.at = first;
     walk.room = 0.0f;
+    walk.least = 0u;
     walk.count = count;
     walk.top = count > 1u ? firstbithigh(count - 1u) + 1u : 0u;
     walk.piece = 0u;
@@ -184,9 +186,9 @@ RtStrandWalk rt_strand_walk(uint first, uint count, float3 mirror, float wide, f
     walk.fine = fine;
     return walk;
 }
-// The walk of what stands under a segment `at` of the list alone (a piece or a joint of the strand), while walk.piece < `until`.
-RtStrandWalk rt_strand_walk_under(uint first, uint count, uint at, float3 mirror, float wide, float fine, RT_OUT(uint) until) {
-    RtStrandWalk walk = rt_strand_walk(first, count, mirror, wide, fine);
+// A walk that stands at the segment `at` of the list (a piece or a joint of the strand).
+RtStrandWalk rt_strand_walk_from(uint first, uint count, uint at) {
+    RtStrandWalk walk = rt_strand_walk(first, count, float3(0.0f, 0.0f, 0.0f), kRtStrandDull, kRtStrandFine);
     const uint nth = at - first;
     walk.piece = nth;
     walk.level = 0u;
@@ -195,17 +197,19 @@ RtStrandWalk rt_strand_walk_under(uint first, uint count, uint at, float3 mirror
         walk.level = walk.top - firstbithigh(joint);
         walk.piece = (joint << walk.level) - (1u << walk.top);
     }
-    until = min(walk.piece + (1u << walk.level), count);
     return walk;
+}
+// Where the list holds the segment a walk stands at.
+uint rt_strand_at(RtStrandWalk walk) {
+    return walk.first + (walk.level == 0u ? walk.piece : walk.count + (((1u << walk.top) + walk.piece) >> walk.level) - 1u);
 }
 // The next segment (while walk.piece < walk.count).
 RtSeen rt_strand_next(RT_INOUT(RtStrandWalk) walk, float3 at, float r2, float reach2) {
     RtSeen seen;
     for (;;) {
-        const uint joint = ((1u << walk.top) + walk.piece) >> walk.level;
-        walk.at = walk.first + (walk.level == 0u ? walk.piece : walk.count + joint - 1u);
+        walk.at = rt_strand_at(walk);
         seen = rt_segment_seen(walk.at, at);
-        if (walk.level == 0u) {
+        if (walk.level == walk.least) {
             break;
         }
         const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), far_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - walk.room, 0.0f);
@@ -248,6 +252,28 @@ RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, 
     while (walk.piece < count) {
         const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
         rt_strand_lay(sum, seen, facing, r2, reach2);
+    }
+    return sum;
+}
+// About what the strand lays there, by a few joints: a chance to draw one light of many by, never a light shown. Never none where rt_strand_light gives any:
+// a joint's pieces lie up to `stray` nearer, and higher over the face, than it does.
+static const float kRtStrandAboutFine = 0.4f;
+RtStrandLight rt_strand_about(uint first, uint count, float3 at, float3 facing, float r2, float reach2) {
+    RtStrandLight sum = rt_strand_none();
+    RtStrandWalk walk = rt_strand_walk(first, count, facing, kRtStrandDull, kRtStrandAboutFine);
+    const float r = sqrt(r2);
+    while (walk.piece < count) {
+        const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
+        const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, nearest = max(u0, min(u1, 0.0f)), p2 = dot(seen.foot, seen.foot);
+        const float far_ = max(sqrt(nearest * nearest + p2) - seen.stray, 0.0f), h = dot(facing, seen.foot), k = dot(facing, seen.way), slack = seen.stray + r;
+        const float end = k > 0.0f ? u1 : u0, m2 = p2 + r2 + seen.stray * seen.stray, m = sqrt(m2);
+        const float turned = max(saturate((h + k * nearest + slack) / (far_ + slack)), 0.5f * saturate((h + k * end + slack) / (sqrt(end * end + p2) + slack)));
+        const float mine = seen.share * turned * atan2(m * (u1 - u0), m2 + u0 * u1) * r2 / (m * 2.0f * seen.half_) * rt_reach_window(far_ * far_, reach2);
+        sum.share += mine;
+        if (mine > sum.most) {
+            sum.most = mine;
+            sum.to = seen.foot + seen.way * nearest;
+        }
     }
     return sum;
 }
