@@ -462,7 +462,7 @@ bool a_shadow_ray_ends_by_itself() {
     const auto ends = [](const std::string& text) {
         const std::string walk = body(text, "bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body)");
         return holds(walk, "any_own && !body ? RAY_FLAG_FORCE_NON_OPAQUE : any_own || (mask & kMaskCutout) != 0u ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE;") &&
-               holds(walk, "RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;") &&
+               holds(walk, "NEBULA_RAY_QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) query;") &&
                holds(walk, "g_items.Load(at) == own && (!body || (g_items.Load(at + 56u) >> 25u & 1u) != 0u);");
     };
     bool ok = expect(ends(common) && !ends(changed(common, "any_own && !body ? RAY_FLAG_FORCE_NON_OPAQUE", "any_own ? RAY_FLAG_FORCE_NON_OPAQUE")) &&
@@ -473,6 +473,14 @@ bool a_shadow_ray_ends_by_itself() {
                holds(body(text, "bool rt_water_nearest("), "RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);") &&
                holds(body(text, "RtShellsMet rt_look_shells_met("), "RAY_FLAG_FORCE_NON_OPAQUE, shells ? kMaskBlended : kMaskWater, ray);");
     };
+    // Every query of the passes is of one form (rt_query.hlsli), which names the triangles and, where the device has them, the micromaps.
+    const std::string form = shader("rt_query.hlsli");
+    ok &= expect(holds(form, "#define NEBULA_RAY_QUERY(ray_flags) RayQuery<(ray_flags) | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS>") &&
+                     holds(form, "#define NEBULA_RAY_QUERY(ray_flags) RayQuery<(ray_flags) | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>"),
+                 "rt_query.hlsli: the form names the triangles alone");
+    for (const char* file : {"rt_common.hlsli", "rt_shade.hlsli", "rt_transmit.hlsl", "rt_clear.hlsl", "rt_surface.hlsl", "rt_mirror_sprites.hlsli", "rt_water_vis.hlsli"}) {
+        ok &= expect(!holds(shader(file), "RayQuery<") && holds(shader(file), "NEBULA_RAY_QUERY("), "a pass asks by the one form");
+    }
     ok &= expect(alone(shade) && !alone(changed(shade, "RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);", "RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);")),
                  "a ray that looks for water alone meets water alone");
     return ok;

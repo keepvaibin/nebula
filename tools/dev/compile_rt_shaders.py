@@ -62,16 +62,16 @@ ID_BOUND = 0x3FFFFF
 USES = ("table", "extra", "raster")
 QUERY_HEADER = os.path.join(SOURCES, "rt_query.hlsli")
 
-# The query check's kernel: a nearest and an any query through rt_query.hlsli, a candidate tested by an alpha read.
+# The query check's kernel: a nearest and an any query of rt_query.hlsli's form, a candidate tested by an alpha read.
 QUERY_KERNEL = r"""
 RaytracingAccelerationStructure g_scene : register(t0);
 ByteAddressBuffer g_alpha : register(t1);
 RWByteAddressBuffer g_out : register(u0);
 #include "rt_query.hlsli"
-bool rt_query_candidate(RtQueryCandidate c) {
-    const uint at = (c.instance_id * 4096u + c.primitive) * 4u;
-    const float alpha = asfloat(g_alpha.Load(at)) * (1.0f - c.barycentrics.x - c.barycentrics.y) +
-                        asfloat(g_alpha.Load(at + 4u)) * c.barycentrics.x + asfloat(g_alpha.Load(at + 8u)) * c.barycentrics.y;
+bool there(uint instance_id, uint primitive, float2 where_) {
+    const uint at = (instance_id * 4096u + primitive) * 4u;
+    const float alpha = asfloat(g_alpha.Load(at)) * (1.0f - where_.x - where_.y) + asfloat(g_alpha.Load(at + 4u)) * where_.x +
+                        asfloat(g_alpha.Load(at + 8u)) * where_.y;
     return alpha >= 0.5f;
 }
 [numthreads(64, 1, 1)]
@@ -81,10 +81,25 @@ void main(uint3 id : SV_DispatchThreadID) {
     ray.Direction = float3(0.0f, 0.0f, 1.0f);
     ray.TMin = 0.0f;
     ray.TMax = 1000.0f;
-    const RtQueryHit near_hit = rt_query_nearest(g_scene, ray, 0xFFu, (id.x & 1u) != 0u);
-    const bool blocked = rt_query_any(g_scene, ray, 0x0Fu);
-    g_out.Store4(id.x * 16u, uint4(near_hit.hit ? near_hit.primitive : 0xFFFFFFFFu, asuint(near_hit.t), blocked ? 1u : 0u,
-                                   kRtQueryMicromaps ? 1u : 0u));
+    NEBULA_RAY_QUERY(RAY_FLAG_NONE) near_;
+    near_.TraceRayInline(g_scene, (id.x & 1u) != 0u ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE, 0xFFu, ray);
+    while (near_.Proceed()) {
+        if (near_.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            there(near_.CandidateInstanceID(), near_.CandidatePrimitiveIndex(), near_.CandidateTriangleBarycentrics())) {
+            near_.CommitNonOpaqueTriangleHit();
+        }
+    }
+    NEBULA_RAY_QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) any_;
+    any_.TraceRayInline(g_scene, RAY_FLAG_NONE, 0x0Fu, ray);
+    while (any_.Proceed()) {
+        if (any_.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            there(any_.CandidateInstanceID(), any_.CandidatePrimitiveIndex(), any_.CandidateTriangleBarycentrics())) {
+            any_.CommitNonOpaqueTriangleHit();
+        }
+    }
+    const bool hit = near_.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    g_out.Store4(id.x * 16u, uint4(hit ? near_.CommittedPrimitiveIndex() : 0xFFFFFFFFu, hit ? asuint(near_.CommittedRayT()) : 0u,
+                                   any_.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 1u : 0u, 0u));
 }
 """
 
@@ -112,8 +127,12 @@ def check_query(dxc, spirv_val):
     import tempfile
     failures = []
     for path in [os.path.join(SOURCES, n) for n in sorted(os.listdir(SOURCES)) if n.endswith((".hlsl", ".hlsli"))]:
-        if "RAY_FLAG_FORCE_OMM_2_STATE" in source_text(path):
+        code = source_text(path)
+        if "RAY_FLAG_FORCE_OMM_2_STATE" in code:
             failures.append("%s forces micromaps to two states (RAY_FLAG_FORCE_OMM_2_STATE)" % os.path.basename(path))
+        # A query of another form than rt_query.hlsli's meets no micromap (the device check, which has none, is its own).
+        if "RayQuery<" in code and os.path.basename(path) not in ("rt_query.hlsli", "rt_probe.hlsl"):
+            failures.append("%s: a ray query not of rt_query.hlsli's form (NEBULA_RAY_QUERY)" % os.path.basename(path))
     if not os.path.exists(QUERY_HEADER):
         failures.append("rt_query.hlsli is missing")
     work = tempfile.mkdtemp(prefix="rt_query_")

@@ -192,7 +192,7 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
     ray.Direction = dir;
     ray.TMin = 0.0f;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);
     uint waters = 0u;
     float nearest = 3.0e38f, farthest = 0.0f;
@@ -250,7 +250,7 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     ray.Direction = dir;
     ray.TMin = from_t;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);
     uint instance = 0u;
     bool found = false;
@@ -730,7 +730,7 @@ RtPainted rt_paint_layers(float3 origin, float3 dir, float reach, float cone) {
     ray.Direction = dir;
     ray.TMin = 0.0f;
     ray.TMax = reach + reach * (1.0f / 32768.0f);  // one laid on the surface itself is on it, by the floats' steps
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskBlended, ray);
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
@@ -2123,7 +2123,7 @@ bool rt_nearest_bubble(float3 origin, float3 dir, float from_t, float to_t, out 
     ray.Direction = dir;
     ray.TMin = from_t;
     ray.TMax = to_t;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     bool met = false;
     while (query.Proceed()) {
@@ -2175,7 +2175,7 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
     ray.Direction = dir;
     ray.TMin = 0.0f;
     ray.TMax = to_t;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, shells ? kMaskBlended : kMaskWater, ray);
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());

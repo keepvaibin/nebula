@@ -792,7 +792,7 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
     ray.Direction = dir;
     ray.TMin = least;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     while (query.Proceed()) {
         const uint met = rt_hit_item(query.CandidateInstanceID());
@@ -957,7 +957,7 @@ float water_nearest(float3 from, float3 dir, float least, float reach, bool movi
     ray.Direction = dir;
     ray.TMin = least;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskSeen, ray);
     while (query.Proceed()) {
         if (((g_items.Load(g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes + 4u) & kItemMoves) != 0u) == moving) {

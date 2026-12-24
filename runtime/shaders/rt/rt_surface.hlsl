@@ -98,7 +98,7 @@ float water_bed(float3 from, float3 dir, float reach, out float level) {
     ray.Direction = dir;
     ray.TMin = 0.0f;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_OPAQUE, kMaskSolid, ray);
     query.Proceed();
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {

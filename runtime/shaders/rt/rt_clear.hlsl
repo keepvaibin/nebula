@@ -271,7 +271,7 @@ float3 ice_shard_lean(uint self, float3 from, float3 look, float3 skin) {
     ray.Direction = ice_way(-look, skin).dir;
     ray.TMin = 0.01f;
     ray.TMax = kIceShardReach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     while (query.Proceed()) {
         const uint met = g_at.x + rt_hit_item(query.CandidateInstanceID()) * kItemBytes;

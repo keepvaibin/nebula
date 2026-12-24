@@ -9,6 +9,7 @@
 #include "rt_waves.hlsli"
 
 #include "rt_bindings.hlsli"
+#include "rt_query.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
 #include "rt_offset.hlsli"
@@ -739,7 +740,7 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
     const uint flags = (own_whole ? RAY_FLAG_FORCE_NON_OPAQUE
                         : (mask & kMaskCutout) != 0u || own != 0xFFFFFFFFu ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE) |
                        (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | cull | g_ray_cull;
-    RayQuery<RAY_FLAG_NONE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_NONE) query;
     query.TraceRayInline(g_scene, flags, mask, ray);
     while (query.Proceed()) {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) {
@@ -1173,7 +1174,7 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     ray.Direction = direction;
     ray.TMin = 0.0f;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     float3 tint = float3(1.0f, 1.0f, 1.0f);
     // The four nearest layers the ray passes: rgb what one lets through, a its distance. The walk offers faces in an order
@@ -1299,7 +1300,7 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
     ray.TMax = reach;
     const bool any_own = own != 0xFFFFFFFFu;
     const uint flags = any_own && !body ? RAY_FLAG_FORCE_NON_OPAQUE : any_own || (mask & kMaskCutout) != 0u ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) query;
     query.TraceRayInline(g_scene, flags, mask, ray);
     while (query.Proceed()) {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) {
