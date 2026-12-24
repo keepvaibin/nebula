@@ -359,6 +359,100 @@ bool a_narrow_rim_keeps_its_picture() {
     return ok & expect(worst < 0.6f && least_flat > 10.0f && rr_turn_share(0.01f) == 1.0f && rr_turn_share(1.0f) == 0.0f, "and is told so; as a flat mirror's it was looked for far off");
 }
 
+// The bed under still water, seen from two eyes (rr_seen_under, rr_seen_through): in each the way of the light from the bed's point to the eye is worked out whole by
+// halvings, in doubles. The place told is that one to a twentieth of a pixel, from a hand over the water to far out, at every slant, looking into water and out of it;
+// an eye at rest is given its own pixel. The water's own motion, which the memory went by, is pixels off.
+bool a_bed_is_seen_through_its_water() {
+    const float3 up = {0.0f, 1.0f, 0.0f};
+    float worst = 0.0f, rest = 0.0f, by_surface = 0.0f;
+    int seen = 0, thrown = 0;
+    for (const float ior : {1.333f, 0.75f}) {
+        for (const float high : {30.0f, 200.0f, 900.0f, 4000.0f}) {
+            for (const float out : {10.0f, 300.0f, 2000.0f, 9000.0f}) {
+                for (const float deep : {5.0f, 60.0f, 400.0f}) {
+                    for (int step = 0; step < 4; ++step) {
+                        const float3 aim = {0.3f * out, 0.0f, -out};
+                        const Eye now = eye_at({0.0f, high, 0.0f}, aim);
+                        const float3 went = step == 0   ? float3(0.0f, 0.0f, 0.0f)
+                                            : step == 1 ? float3(14.0f, 0.0f, 0.0f)
+                                            : step == 2 ? float3(0.0f, 9.0f, -20.0f)
+                                                        : float3(-30.0f, -6.0f, 25.0f);
+                        const Eye then = eye_at(now.at + went, aim + went * 0.5f);
+                        const float3 on = now.from_world(aim), look = normalize(on), n = now.from_world(now.at + up);
+                        bool through = false;
+                        const float3 bed = rr_seen_under(on, look, n, deep, ior, through);
+                        const float slant = 1.0f + dot(look, n) * dot(look, n) * -1.0f;
+                        if (!through) {
+                            thrown += slant > ior * ior * 0.999f ? 1 : 1000;
+                            continue;
+                        }
+                        const float3 under = bed - on, lateral = under - n * dot(under, n);
+                        const float3 bed_world = now.to_world(bed), on_then = then.from_world(aim), n_then = then.from_world(then.at + up);
+                        const float3 told = rr_seen_through(on_then, n_then, then.from_world(bed_world), ior, length(lateral));
+                        // The way worked out whole.
+                        const double h = then.at.y, d = -static_cast<double>(bed_world.y), dx = bed_world.x - then.at.x, dz = bed_world.z - then.at.z, far_ = std::sqrt(dx * dx + dz * dz);
+                        double a = 0.0, b = far_;
+                        for (int k = 0; k < 80; ++k) {
+                            const double m = 0.5 * (a + b), l = far_ - m;
+                            (m / std::sqrt(m * m + h * h) > ior * l / std::sqrt(l * l + d * d) ? b : a) = m;
+                        }
+                        const double share = 0.5 * (a + b) / far_;
+                        const float3 truth = {static_cast<float>(then.at.x + dx * share), 0.0f, static_cast<float>(then.at.z + dz * share)};
+                        const float2 is = pixel_of(then.from_world(truth)), says = pixel_of(told), surface = pixel_of(on_then);
+                        const float off = std::hypot(says.x - is.x, says.y - is.y);
+                        worst = std::max(worst, off);
+                        if (step == 0) {
+                            rest = std::max(rest, std::hypot(says.x - surface.x, says.y - surface.y));
+                        } else {
+                            by_surface = std::max(by_surface, std::hypot(surface.x - is.x, surface.y - is.y));
+                        }
+                        ++seen;
+                    }
+                }
+            }
+        }
+    }
+    std::printf("a bed through its water: %d looks, at the worst %.4f pixels off, %.4f at rest; the water's own motion up to %.0f off; thrown back %d\n", seen, worst, rest, by_surface, thrown);
+    bool ok = expect(worst < 0.05f && rest < 0.05f && by_surface > 20.0f && seen > 200 && thrown > 0 && thrown < 1000, "the bed is found where the eye saw it");
+    // Clear water shows its bed, thick water its own light from near the surface; between them it only falls.
+    float last = 1000.0f;
+    for (int k = 0; k <= 100; ++k) {
+        const float is = rr_light_deep(100.0f, 1.0f - 0.01f * static_cast<float>(k));
+        ok &= is <= last && is > 0.0f;
+        last = is;
+    }
+    return ok & expect(std::fabs(rr_light_deep(100.0f, 1.0f) - 100.0f) < 0.1f && last < 10.0f, "the light of a thick water stands near its surface");
+}
+
+// A sea's own waves do not cost it its memory (rr_on_water): crests 20 units high on a swell of 300, seen from low and high, read at the places beside a pixel's
+// own; a pool a storey under it, or a fall's face at its rim, is another water. The rule it replaced, two hundredths and a unit along the eye's ray and 26 degrees
+// of its facing, lost it.
+bool a_wave_is_its_own_sea() {
+    const float turn = 6.2831853f / 300.0f, tall = 10.0f;
+    const auto rise = [&](float x, float z) { return tall * std::sin(turn * x) * std::cos(0.7f * turn * z); };
+    const auto facing = [&](float x, float z) {
+        return normalize(float3(-tall * turn * std::cos(turn * x) * std::cos(0.7f * turn * z), 1.0f, 0.7f * tall * turn * std::sin(turn * x) * std::sin(0.7f * turn * z)));
+    };
+    int asked = 0, kept = 0, old = 0, other = 0;
+    for (const float high : {60.0f, 200.0f, 800.0f}) {
+        for (int k = 0; k < 400; ++k) {
+            const float x = 7.3f * static_cast<float>(k % 20), z = -200.0f - 11.7f * static_cast<float>(k);
+            const float3 eye = {0.0f, high, 0.0f}, on = float3(x, rise(x, z), z) - eye, n = facing(x, z);
+            for (const float2 by : {float2{12.0f, 0.0f}, float2{0.0f, 30.0f}, float2{-25.0f, -40.0f}}) {
+                const float3 there = float3(x + by.x, rise(x + by.x, z + by.y), z + by.y) - eye, faces = facing(x + by.x, z + by.y);
+                ++asked;
+                kept += rr_on_water(there, faces, on, n, length(on)) ? 1 : 0;
+                // Along the ray: how far the pixel there was, against where the pixel's own plane says.
+                const float along = dot(normalize(there), n), away = dot(on, n) / along;
+                old += along < 0.0f && std::fabs(length(there) - away) < 0.02f * away + 1.0f && dot(faces, n) >= 0.9f ? 1 : 0;
+                other += rr_on_water(there - float3(0.0f, 0.1f * length(on) + 60.0f, 0.0f), faces, on, n, length(on)) || rr_on_water(there, float3(1.0f, 0.0f, 0.0f), on, n, length(on)) ? 1 : 0;
+            }
+        }
+    }
+    std::printf("a sea's waves: %d of %d places keep their memory, %d by the old rule; another water taken for it %d times\n", kept, asked, old, other);
+    return expect(kept == asked && old < asked * 9 / 10 && other == 0, "a wave is its own sea's");
+}
+
 bool what_cannot_be_seen() {
     float2 was = {7.0f, 7.0f};
     bool ok = expect(!rr_seen_before(ray_terms(), {0.0f, 0.0f, 5.0f}, was) && was.x == 0.0f && was.y == 0.0f, "nothing is seen behind the eye");
@@ -376,8 +470,8 @@ int main() {
     const bool steps = an_eye_that_steps(), moves = a_mirror_that_moves(), sky = the_open_sky(), lobe = the_lobe_widens(),
                unseen = what_cannot_be_seen(), rough = a_rough_face_does_not_flicker(),
                still = the_jitter_is_no_motion(), layer = a_clear_layer_comes_in_slowly(),
-               rim = a_narrow_rim_keeps_its_picture();
-    const bool ok = steps && moves && sky && lobe && unseen && rough && still && layer && rim;
+               rim = a_narrow_rim_keeps_its_picture(), bed = a_bed_is_seen_through_its_water(), wave = a_wave_is_its_own_sea();
+    const bool ok = steps && moves && sky && lobe && unseen && rough && still && layer && rim && bed && wave;
     std::puts(ok ? "reflection motion tests passed" : "reflection motion tests FAILED");
     return ok ? 0 : 1;
 }

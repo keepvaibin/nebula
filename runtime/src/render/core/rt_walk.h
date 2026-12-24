@@ -326,7 +326,8 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
     // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
-    {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
+    {RtShader::ClearTime, "clear-time",
+     {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2, RtRes::Normals2, RtRes::Material2},
      {RtRes::ClearAverage, RtRes::ClearShown}, RtCache::None, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
     // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:

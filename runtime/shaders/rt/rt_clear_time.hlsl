@@ -4,6 +4,10 @@
 // each light a pixel and frame, its stipple plain on shallow water and on a bubble's film) averaged with what the same
 // surface point showed in the frames before, found by where it was (the clear layer's motion) and taken only where the
 // pixel there was the same item at the same depth (its guide's: a moving edge, a bubble that pops, leaves no trail).
+// Water shows two pictures and neither lies on it: the bed, which slides under the surface as the eye goes by, and the sky and shore it mirrors, which go with
+// the eye. Each is looked for where the eye saw it a frame ago (rt_rr_motion.hlsl rr_seen_through; the mirror's as every reflection's, denoise_bent), and the
+// two memories count by the water's mirror share there (rr_layer_share). By the surface's own motion both trailed behind a moving eye. A fall and foam
+// show themselves and go by their own motion, as glass and crystals do.
 // What is averaged is light: the tone is laid on the average, at the end (g_shown), not on each frame's
 // one ray. Averaged after them, a glint's thousand counted as one, and water and crystal read darker the noisier they were.
 // The history is held inside what this frame shows over three by three pixels of the same item and face (kFacetAgree), their mean give or
@@ -26,12 +30,16 @@
 #include "rt_checker.hlsli"
 #include "rt_clear_tiles.hlsli"
 #include "rt_counters.hlsli"
+#include "rt_denoise_common.hlsli"  // denoise_bent
+#include "rt_rr_motion.hlsli"
 
 Texture2D<float4> g_clear : register(t9);         // rt_clear.hlsl: rgb light, a the cover
 Texture2D<float4> g_history : register(t10);      // the frame before's g_out
 Texture2D<float4> g_guide : register(t11);        // the clear layer's surfaces: r the distance, g b the item, a the normal
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);       // xy the move in pixels, z the distance before (0: not known)
+Texture2D<float4> g_normals : register(t14);      // rg how the surface faces, its waves too, b a without the small ones (octahedral)
+Texture2D<float4> g_material : register(t15);     // r the roughness
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);    // rgb light over time, a the frames held and the cover (clear_pack)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_shown : register(u1);  // as the renderer draws it: toned, fogged, a this frame's cover
 // Pass constants: g_pass.y the checkerboard (rt_checker.hlsli); g_pass.w 1: the clear layer ran the frame before (its
@@ -104,6 +112,96 @@ float4 filled(int2 pixel, float4 guide, uint width, uint height, out bool own) {
     return weight > 0.0f ? sum / weight : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+// ---- Where in the frame before a pixel's light is looked for, and what is taken there.
+struct Place {
+    float2 at;      // pixels
+    float share;    // how much of the pixel's light it speaks for
+    uint taken;     // which of the four pixels about it showed the pixel's surface
+};
+struct Held {
+    float3 light;   // sums over the four, by their shares
+    float weight, cover, frames;
+};
+float tap_share(float2 part, int2 offset) {
+    return (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
+}
+void held_add(inout Held h, Place p) {
+    const float2 centre = p.at - 0.5f, corner = floor(centre), part = centre - corner;
+    [unroll] for (int tap = 0; tap < 4; ++tap) {
+        const int2 offset = int2(tap & 1, tap >> 1);
+        [branch] if ((p.taken >> uint(tap) & 1u) != 0u) {
+            const float w = tap_share(part, offset) * p.share;
+            const float4 before = g_history.Load(int3(int2(corner) + offset, 0));
+            const float2 held = clear_unpack(before.a);
+            h.light += before.rgb * w;
+            h.cover += held.y * w;
+            h.frames += held.x * w;
+            h.weight += w;
+        }
+    }
+}
+
+// The pixels about `at` that showed the pixel's own water: its item, on the sheet through `on` facing `normal` (rr_on_water).
+uint water_there(float2 at, float4 guide, int2 size, float3 on, float3 normal, float away) {
+    const int2 corner = int2(floor(at - 0.5f));
+    uint taken = 0u;
+    [unroll] for (int tap = 0; tap < 4; ++tap) {
+        const int2 from = corner + int2(tap & 1, tap >> 1);
+        if (all(from >= 0) && all(from < size)) {
+            const float4 before = g_guide_before.Load(int3(from, 0));
+            const float3 there = rt_eye_ray(g_ray_before, float2(from) + 0.5f) * before.r;
+            taken |= same_item(guide, before) && rr_on_water(there, rt_unpack_normal(before.a), on, normal, away) ? 1u << uint(tap) : 0u;
+        }
+    }
+    return taken;
+}
+
+// Where the frame before showed what a pixel of water shows: `under` the bed's picture, `over` the mirror's, each by its share of the light.
+void water_places(int2 pixel, float4 guide, float4 motion, int2 size, out Place under, out Place over) {
+    const float2 centre = float2(pixel) + 0.5f, own = centre + motion.xy;
+    const float3 on = rt_eye_ray(g_ray, centre) * guide.r, look = normalize(on);
+    const float4 faces = g_normals.Load(int3(pixel, 0));
+    float3 waves = rt_unoct(faces.rg), level = rt_unoct(faces.ba);
+    waves = dot(waves, look) < 0.0f ? waves : waves * -1.0f;
+    level = dot(level, look) < 0.0f ? level : level * -1.0f;
+    const float3 on_then = rt_eye_ray(g_ray_before, own) * motion.z, level_then = rt_normal_before(level);
+    // From under the water its face is all window: what it throws back is not in the picture (rt_clear.hlsl).
+    const bool below = rt_eye_under();
+    over.share = below ? 0.0f : rr_layer_share(0.02f + 0.98f * pow(1.0f - saturate(-dot(waves, look)), 5.0f));
+    under.share = 1.0f - over.share;
+    under.at = own;
+    over.at = own;
+    // The bed: the ground drawn there, or nothing as far down as a look goes; its picture as deep as the light the water lets by has come from.
+    [branch] if (under.share > 0.0f) {
+        const float3 bed = place_at(pixel);
+        const float deep = bed.z < 0.0f ? max(dot(on - bed, level), 0.0f) : kWaterLongestLook;
+        const float3 clear = below ? float3(1.0f, 1.0f, 1.0f) : rt_water_view(deep / max(-dot(look, level), 0.1f));
+        const float ior = below ? 1.0f / kShadeIorWater : kShadeIorWater;
+        bool through;
+        const float3 seen = rr_seen_under(on, look, level, rr_light_deep(deep, max(clear.r, max(clear.g, clear.b))), ior, through);
+        const float3 down = seen - on, beside = down - level * dot(down, level);
+        float2 at;
+        if (through && rr_seen_before(g_ray_before, rr_seen_through(on_then, level_then, rr_before(g_before[0], g_before[1], g_before[2], seen), ior, length(beside)), at)) {
+            under.at = at;
+        }
+    }
+    // The mirror: its rays' lengths are kept nowhere, so its picture is far off; the waves' own bend draws it to them (a ripple holds the sky's picture in itself).
+    [branch] if (over.share > 0.0f) {
+        const float rough = g_material.Load(int3(pixel, 0)).r;
+        float2 at;
+        if (rr_seen_before(g_ray_before, rr_before(g_before[0], g_before[1], g_before[2], on + look * kRrFarImage), at)) {
+            const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], on + reflect(look, waves) * kRrFarImage);
+            const float2 flat = at - own;
+            const float2 bent = flat + denoise_bent(g_guide, g_normals, pixel, guide, size, waves, rt_normal_before(waves), on_then, seen, rt_lobe_tells(rough, kRrFarImage, most_frames()));
+            // In a trough near its focus the picture runs off without end: no farther than twice a flat water's.
+            const float most = 2.0f * length(flat) + 1.0f;
+            over.at = own + bent * min(1.0f, most / max(length(bent), 1e-6f)) * rr_mirror_share(rough);
+        }
+    }
+    under.taken = under.share > 0.0f ? water_there(under.at, guide, size, on_then, level_then, motion.z) : 0u;
+    over.taken = over.share > 0.0f ? water_there(over.at, guide, size, on_then, level_then, motion.z) : 0u;
+}
+
 // On the tiles that hold any of the layer, and those that did the frame before (rt_primary_vis.hlsl held_before): there it leaves the picture empty.
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
@@ -154,34 +252,34 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
             taps += 1.0f;
         }
     }
-    float3 sum = float3(0.0f, 0.0f, 0.0f);
-    float weight = 0.0f, sum_cover = 0.0f, frames = 0.0f;  // sum_cover: the history's cover over the same taps
+    const uint in_item = g_item_map.Load(int3(pixel, 0)).x;
+    const uint klass = in_item != 0u ? g_items.Load(g_at.x + (in_item - 1u) * kItemBytes + 44u) & 255u : 0u;
+    Held was_held = (Held)0;
     if (rt_history() && g_pass.w != 0u) {
         const float4 motion = g_motion.Load(int3(pixel, 0));
         if (motion.z > 0.0f) {
-            const float2 at = float2(id.xy) + motion.xy;
-            const float2 corner = floor(at);
-            const float2 part = at - corner;
-            // Its surface there: the same item at the distance it had (2 % and a unit), facing within kFacetAgree of what it faced then.
-            float3 then;
-            const uint taken = rt_footprint(g_guide_before, int2(corner), int2(width, height), guide, motion.z, rt_normal_before(normal),
-                                            rt_surface_moves(pixel, guide.r, motion), kFacetAgree, then);
-            for (int tap = 0; tap < 4; ++tap) {
-                if ((taken >> uint(tap) & 1u) == 0u) {
-                    continue;
-                }
-                const int2 offset = int2(tap & 1, tap >> 1);
-                const int2 from = int2(corner) + offset;
-                const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
-                const float4 before = g_history.Load(int3(from, 0));
-                sum += before.rgb * w;
-                const float2 held = clear_unpack(before.a);
-                sum_cover += held.y * w;
-                frames += held.x * w;
-                weight += w;
+            // The two pictures in the water; a pixel with no ray about it holds what the surface itself showed, and its cover.
+            [branch] if (klass == kClassWater && raw.a > 0.0f) {
+                Place under, over;
+                water_places(pixel, guide, motion, int2(width, height), under, over);
+                held_add(was_held, under);
+                held_add(was_held, over);
+            }
+            [branch] if (was_held.weight < 0.01f) {
+                // Its surface there: the same item at the distance it had (2 % and a unit), facing within kFacetAgree of what it faced then.
+                Place own_place;
+                own_place.at = float2(id.xy) + 0.5f + motion.xy;
+                own_place.share = 1.0f;
+                float3 then;
+                own_place.taken = rt_footprint(g_guide_before, int2(floor(own_place.at - 0.5f)), int2(width, height), guide, motion.z, rt_normal_before(normal),
+                                               rt_surface_moves(pixel, guide.r, motion), kFacetAgree, then);
+                was_held = (Held)0;
+                held_add(was_held, own_place);
             }
         }
     }
+    const float3 sum = was_held.light;
+    const float weight = was_held.weight, sum_cover = was_held.cover, frames = was_held.frames;  // sum_cover: the history's cover over the same taps
     const bool known = weight >= 0.01f;
     // The pixel's own ray, first held to what a ray brings there (a filled pixel is its neighbours' mean already).
     float3 here = raw.rgb;
@@ -197,8 +295,6 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
     const float3 mean = first / taps;
     // The room beside the spread is a hundredth of white in the light, and on glass a fortieth of the light itself in the dark: a hundredth there is
     // all a dark mirror floor shows, and a running body's old image stayed in it. Water keeps its own (its waves' light moves by more).
-    const uint in_item = g_item_map.Load(int3(pixel, 0)).x;
-    const uint klass = in_item != 0u ? g_items.Load(g_at.x + (in_item - 1u) * kItemBytes + 44u) & 255u : 0u;
     const float3 least = klass == kClassWater || klass == kClassWaterFoam ? float3(0.01f, 0.01f, 0.01f) : min(0.025f * mean + 1e-4f, 0.01f);
     const float3 room = 1.25f * sqrt(max(square / taps - mean * mean, 0.0f)) + least;
     // A pixel with no cover this frame holds the history's only where the history covers it there (sum_cover > 0): an
