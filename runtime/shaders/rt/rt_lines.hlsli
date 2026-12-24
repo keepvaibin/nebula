@@ -86,10 +86,12 @@ uint line_level() {  // kLineSmooth's: 0 at Ultra, 1 at High
 // highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,
 // where that holds between those; 3 the same where it may not, on the lamps' checkerboard alone, whose turns the denoiser joins; 0 every one. One of a 2 x 2 is
 // taken by those that face as it does and are as rough. True: the pixel is worked out itself. Below Ultra no patch asks for more than one of each 2 x 2.
+// On the lamps' checkerboard, which leaves out half the pixels, half of those ones are left out too: one of every second 2 x 2 (rt_line_fit.hlsli
+// line_grid).
 static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
-int2 line_turn() {
-    const uint turn = g_pass.y != 0u || line_level() != 0u ? g_more.y & 3u : 0u;  // (at Ultra without the checkerboard nothing moves from frame to frame)
-    return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));
+LineGrid line_grid_now(int2 pixel) {
+    const bool thin = g_pass.y != 0u;
+    return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);  // (at Ultra without the checkerboard nothing moves from frame to frame)
 }
 uint line_rate(Texture2D<uint2> tiles, int2 pixel, uint lobe) {
     const uint quarter = (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
@@ -109,9 +111,8 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
         return all((at - 1) * (at - 6) == 0);
     }
     const bool every = rate == 0u || (rate == 3u && g_pass.y == 0u);
-    const int2 off = pixel - line_turn(), base = pixel - (off & 1);
-    const float2 part = 0.5f * float2(off & 1);
-    if (every || all((off & 1) == 0)) {
+    const LineGrid grid = line_grid_now(pixel);
+    if (every || all(grid.part == 0.0f)) {
         [unroll] for (uint c = 0u; c < 4u; ++c) {
             from[c] = pixel;
             share[c] = c == 0u ? 1.0f : 0.0f;
@@ -122,8 +123,8 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
     float all_ = 0.0f;
     [unroll] for (uint k = 0u; k < 4u; ++k) {
         const int2 step_ = int2(k & 1u, k >> 1u);
-        from[k] = base + step_ * 2;
-        const float2 near_ = lerp(1.0f - part, part, float2(step_));
+        from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;
+        const float2 near_ = lerp(1.0f - grid.part, grid.part, float2(step_));
         share[k] = near_.x * near_.y;
         if (share[k] > 0.0f) {
             const float4 theirs = all(from[k] >= 0) && all(from[k] < size) ? guides.Load(int3(from[k], 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);

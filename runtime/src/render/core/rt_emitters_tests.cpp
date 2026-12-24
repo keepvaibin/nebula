@@ -2147,6 +2147,44 @@ void test_few_pixels_of_a_patch() {
     expect(most(planted.light) > 0.1 && most(planted.shine) > 0.1, "without a limit four pixels would not do");
 }
 
+// The pixels the lines are worked out at where one of each 2 x 2 is (rt_line_fit.hlsli line_grid), and on the lamps' checkerboard half of those: exactly that many
+// in each frame, each pixel once in four frames or in eight, and the four about a pixel are such pixels and give light that runs straight as it is.
+// Planted: the last frame's grid asked for this one's.
+void test_the_lines_grid() {
+    using namespace galaxy::pbr;
+    const auto right = [](bool thin, uint late) {
+        const int frames = thin ? 8 : 4;
+        std::vector<int> own(32 * 32, 0);
+        bool ok = true;
+        for (int frame = 0; frame < 2 * frames; ++frame) {
+            int many = 0;
+            for (int n = 0; n < 32 * 32; ++n) {
+                const int2 pixel = {n % 32, n / 32};
+                const LineGrid grid = line_grid(pixel, static_cast<uint>(frame), thin);
+                const bool mine = grid.part.x == 0.0f && grid.part.y == 0.0f;
+                many += mine;
+                own[static_cast<std::size_t>(n)] += mine;
+                ok = ok && (!mine || (grid.base.x == pixel.x && grid.base.y == pixel.y));
+                double light = 0.0, shares = 0.0;
+                for (int k = 0; k < 4; ++k) {
+                    const int a = k & 1, b = k >> 1;
+                    const int2 from = {grid.base.x + grid.along.x * a + grid.across.x * b, grid.base.y + grid.along.y * a + grid.across.y * b};
+                    const double share = (a != 0 ? grid.part.x : 1.0f - grid.part.x) * double{b != 0 ? grid.part.y : 1.0f - grid.part.y};
+                    const LineGrid theirs = line_grid(from, static_cast<uint>(frame) + late, thin);
+                    ok = ok && (share == 0.0 || (theirs.part.x == 0.0f && theirs.part.y == 0.0f && std::abs(from.x - pixel.x) <= 3 && std::abs(from.y - pixel.y) <= 3));
+                    light += share * (3.0 * from.x - 5.0 * from.y);
+                    shares += share;
+                }
+                ok = ok && std::fabs(shares - 1.0) < 1e-9 && std::fabs(light - (3.0 * pixel.x - 5.0 * pixel.y)) < 1e-6;
+            }
+            ok = ok && many == 32 * 32 / frames;
+        }
+        return ok && std::all_of(own.begin(), own.end(), [](int n) { return n == 2; });
+    };
+    expect(right(false, 0u) && right(true, 0u), "the lines' pixels: a quarter of all, on the checkerboard an eighth, by turns, and straight between");
+    expect(!right(false, 1u) && !right(true, 1u), "planted: another frame's grid");
+}
+
 void test_strand_in_the_air() {
     using namespace galaxy::pbr;
     AnyNumber any{23u};
@@ -2959,6 +2997,7 @@ int main() {
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
     test_highlight_joints_of_a_patch();
+    test_the_lines_grid();
     test_few_pixels_of_a_patch();
     test_strand_in_the_air();
     test_strand_point();

@@ -382,7 +382,7 @@ uint line_asked(int2 pixel) {
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
     int2 from[4];
     float share[4];
-    const bool stays = all(((pixel - line_turn()) & 1) == 0) || !lamps_left_out(pixel, g_guide, size, material, item);
+    const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);
     const bool fine = line_sharp(material, item) && line_own(pixel, 1u, g_line_tiles, g_guide, g_material, size, guide, material, from, share) &&
                       (line_rate(g_line_tiles, pixel, 1u) == 2u || stays);
     // (One the lamps' pass leaves out this frame asks for none, but for those the others take it from.)

@@ -1537,39 +1537,14 @@ bool the_lines_ratios_fit() {
     return ok && straight && expect(holds(text, "sum & 0xFFFFFu) / 4096.0f") && holds(text, "g_ratios[texel] = float4(line_celled(held.x), line_celled(held.y));"), "rt_line_light.hlsl: a texel is read back as it was summed");
 }
 
-// The glowing lines at one pixel of four (rt_lines.hlsli line_own): over four frames each pixel is worked out once, and between them the four about a pixel
-// give light that runs straight as it is. Planted: the turn left out of where they lie.
+// The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
+// that are worked out and those that take from them ask the one function, and the checkerboard keeps no pixel for them but the ones it says.
 bool the_lines_pixels_take_turns() {
-    const std::string text = shader("rt_lines.hlsli");
-    bool ok = expect(holds(text, "return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));") && holds(text, "const int2 off = pixel - line_turn(), base = pixel - (off & 1);") &&
-                         holds(text, "const float2 part = 0.5f * float2(off & 1);"),
-                     "rt_lines.hlsli: the turn and the four about a pixel");
-    const auto straight = [](bool by_turn) {
-        int own[4] = {};
-        bool right = true;
-        for (int frame = 0; frame < 4; ++frame) {
-            const int turn[2] = {frame & 1, (frame >> 1) ^ (frame & 1)};
-            for (int p = 0; p < 64; ++p) {
-                const int at[2] = {8 + p % 8, 8 + p / 8};
-                double light = 0.0;
-                for (int k = 0; k < 4; ++k) {
-                    double share = 1.0;
-                    int from[2] = {};
-                    for (int c = 0; c < 2; ++c) {
-                        const int off = (at[c] - turn[c]) & 1, step = (k >> c) & 1;
-                        from[c] = at[c] - (by_turn ? off : at[c] & 1) + 2 * step;
-                        share *= step != 0 ? 0.5 * off : 1.0 - 0.5 * off;
-                    }
-                    right = right && (share == 0.0 || (((from[0] - turn[0]) | (from[1] - turn[1])) & 1) == 0);
-                    light += share * (3.0 * from[0] - 5.0 * from[1]);
-                }
-                right = right && std::abs(light - (3.0 * at[0] - 5.0 * at[1])) < 1e-9;
-            }
-            ++own[turn[1] * 2 + turn[0]];
-        }
-        return right && std::all_of(own, own + 4, [](int n) { return n == 1; });
-    };
-    return ok & expect(straight(true) && !straight(false), "each pixel's lines are worked out one frame of four, and lie straight between");
+    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl");
+    return expect(holds(list, "return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);") && holds(list, "const LineGrid grid = line_grid_now(pixel);") &&
+                      holds(list, "if (every || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
+                      holds(light, "const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
+                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
 }
 
 // A reflection's history is read where its image stood (rt_denoise_temporal.hlsl): the specular by the image's own move, on a point of the
