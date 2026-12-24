@@ -9,7 +9,7 @@
 //   rt_lights.hlsl      the shadow ray, to one segment drawn by what it shows.
 // A tile's 256 texels of RtRes::LineTiles:
 //   from 0        a segment each: x its place in the list, from bit 16 its line; y the tile's chance to draw it, added up to it, of kLineChances; from bit 20
-//                 the row of the line's tree its highlight starts at, 3 bits a quarter
+//                 the row of the line's tree its highlight is summed from, 3 bits a quarter
 //   kLinePatches  kLinePatch a quarter: its middle and room, its normal, how far that turns; the six points; a bit for each segment that is near, then for each
 //                 whose highlight can show
 //   kLineHead     x how many segments

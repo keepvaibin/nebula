@@ -87,12 +87,13 @@ float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint sh
             const float r = sqrt(line_.r2), least = laid / max(dot(line_.colour, kLuminance) * gloss, 1e-20f);
             RtStrandFace face = on.face;
             face.shares = float2(shade_lamp_share(line_.met, on.made.roughness), shade_lamp_share(line_.met, on.made.coat_roughness));
+            // (The patch says how finely: every pixel of it takes the same segments, so its threads stay together.)
             RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, word.x & 0xFFFFu);
-            walk.level = word.y >> (20u + quarter * 3u) & 7u;
-            const uint until = min(walk.piece + (1u << walk.level), line_.count);
-            [loop] while (walk.piece < until) {
+            const uint row = word.y >> (20u + quarter * 3u) & 7u, until = min(walk.piece + (1u << max(walk.level, row)), line_.count);
+            walk.level = row;
+            [loop] for (; walk.piece < until; walk.piece += 1u << row) {
                 const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.s.at);
-                if (!line_takes(walk, seen, line_shines(seen, mirror, 0.0f, sharp, dull, 0.0f, r), least, line_.reach2)) {
+                if (!(line_shines(seen, mirror, 0.0f, sharp, dull, 0.0f, r).most > kLineShows * least)) {
                     continue;
                 }
                 const float way = max(length(seen.foot + seen.way * max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f))), 1.0f);

@@ -26,7 +26,7 @@ groupshared uint s_found;           // how many stand in s_word
 groupshared uint s_word[kLineMost];
 groupshared float s_chance[kLineMost];
 groupshared uint s_lays[4], s_close[4u * kLineWords], s_show[4u * kLineWords];  // what they lay on each quarter, in 65536ths; which are near, which show
-groupshared uint s_rows[kLineMost];  // the row of the tree a highlight starts at, 3 bits a quarter
+groupshared uint s_rows[kLineMost];  // the row of the tree a highlight is summed from, 3 bits a quarter
 groupshared float4 s_sum[48];
 
 // A float as a number that sorts as it does, and back.
@@ -147,24 +147,28 @@ void line_find(uint thread, float4 ball, uint cut) {
         }
     }
 }
-// The highest joint over segment `at` a highlight in a quarter may start at: it is taken whole at the quarter's middle, or shows nowhere in it. x the joint's row;
-// y whether it is to be summed, by this segment (the joint's first: the same joint is found from all of them).
-uint2 line_start(uint q, LampLine line_, uint at, LinePatch patch_, float least) {
+// The row of the tree a quarter takes segment `at` from in a highlight: the highest joint over it that stands for its pieces wherever in the quarter, or shows
+// nowhere in it; else a row under it, as fine as the lobe asks. x the row; y whether it is to be summed, by this segment (a joint's first: the same joint is
+// found from all under it).
+uint2 line_row(uint q, LampLine line_, uint at, LinePatch patch_, float least) {
     const float3 low = float3(s_low[q * 3u], s_low[q * 3u + 1u], s_low[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float3 high = float3(s_high[q * 3u], s_high[q * 3u + 1u], s_high[q * 3u + 2u]) / 32767.0f - 1.0f;
-    const float3 mirror = 0.5f * (low + high);
-    const float spread = 0.5f * length(high - low), sharp = asfloat(s_sharp[q]), dull = asfloat(s_dull[q]), r = sqrt(line_.r2);
     RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, at);
     const uint piece = walk.piece, own = walk.level;
-    walk.level = walk.top;
-    [loop] for (;;) {
+    [loop] for (walk.level = walk.top;; --walk.level) {
         walk.piece = piece >> walk.level << walk.level;
-        const RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
-        const bool shows = line_shines(seen, mirror, spread, sharp, dull, patch_.room, r).most > kLineShows * least;
-        if (!shows || walk.level == own || line_whole(seen, line_shines(seen, mirror, 0.0f, sharp, dull, 0.0f, r), least, line_.reach2)) {
-            return uint2(walk.level, shows && walk.piece == piece ? 1u : 0u);
+        RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
+        LineShines shines = line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), asfloat(s_sharp[q]), asfloat(s_dull[q]), patch_.room, sqrt(line_.r2));
+        const bool shows = shines.most > kLineShows * least;
+        if (!shows || walk.level == own || line_whole(seen, shines, least, line_.reach2)) {
+            uint row = walk.level;
+            [loop] while (shows && row != 0u && !line_whole(seen, shines, least, line_.reach2)) {
+                shines.bent *= 0.25f;  // (half as long, a bend strays a quarter as far)
+                seen.half_ *= 0.5f;
+                --row;
+            }
+            return uint2(row, shows && walk.piece == piece ? 1u : 0u);
         }
-        --walk.level;
     }
 }
 
@@ -263,7 +267,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 if (own || faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) > kLineShows * laid) {
                     InterlockedOr(s_close[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
                 }
-                const uint2 start = s_dull[q] != 0u ? line_start(q, line_, s_word[k] & 0xFFFFu, patches[q], laid / max(power * asfloat(s_gloss[q]), 1e-20f)) : uint2(0u, 0u);
+                const uint2 start = s_dull[q] != 0u ? line_row(q, line_, s_word[k] & 0xFFFFu, patches[q], laid / max(power * asfloat(s_gloss[q]), 1e-20f)) : uint2(0u, 0u);
                 rows |= start.x << (q * 3u);
                 if (start.y != 0u) {
                     InterlockedOr(s_show[q * kLineWords + (k >> 5u)], 1u << (k & 31u));

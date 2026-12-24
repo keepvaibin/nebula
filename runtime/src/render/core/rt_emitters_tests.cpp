@@ -62,7 +62,7 @@ RtSegment rt_segment(uint n) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
-// A strand's highlight as a pixel sums it (rt_line_light.hlsl lines_shine), from the top of its tree; `loose` times as much left out (planted). And a point of it.
+// A strand's highlight by the joints a patch of one pixel takes (rt_lines.hlsl line_row); `loose` times as much left out (planted). And a point of it.
 static uint g_shone = 0u;  // segments summed
 float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2, float loose = 1.0f) {
     const RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
@@ -71,14 +71,22 @@ float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_ey
     const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
     const float gloss = line_gloss(dot(pbr_mirrors(wide), float3(0.2126f, 0.7152f, 0.0722f)), 0.3f, dot(n, to_eye));
     const float least = loose * rt_strand_light(first, count, at, n, r2, reach2).share / gloss;
-    RtStrandWalk walk = rt_strand_walk_from(first, count, count > 1u ? first + count : first);
     float3 sum = {0.0f, 0.0f, 0.0f};
+    RtStrandWalk walk = rt_strand_walk(first, count, n, kRtStrandDull, kRtStrandFine);
     while (walk.piece < count) {
         const RtSeen seen = rt_segment_seen(rt_strand_at(walk), at);
-        if (line_takes(walk, seen, line_shines(seen, n * (2.0f * dot(n, to_eye)) - to_eye, 0.0f, sharp, dull, 0.0f, std::sqrt(r2)), least, reach2)) {
+        const LineShines shines = line_shines(seen, n * (2.0f * dot(n, to_eye)) - to_eye, 0.0f, sharp, dull, 0.0f, std::sqrt(r2));
+        const bool shows = shines.most > kLineShows * least;
+        if (shows && walk.level != 0u && !line_whole(seen, shines, least, reach2)) {
+            --walk.level;
+            continue;
+        }
+        if (shows) {
             sum += rt_strand_shine_of(seen, face, r2, reach2);
             ++g_shone;
         }
+        walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
+        walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
     }
     return sum;
 }
