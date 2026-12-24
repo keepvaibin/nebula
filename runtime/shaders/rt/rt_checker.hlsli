@@ -50,8 +50,12 @@ bool rt_checker_lone(int2 pixel, Texture2D<float4> guide_map, uint width, uint h
     const int2 sides[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
     for (int i = 0; i < 4; ++i) {
         const int2 at = pixel + sides[i];
-        if (at.x >= 0 && at.y >= 0 && at.x < int(width) && at.y < int(height) &&
-            rt_checker_same_surface(guide, guide_map.Load(int3(at, 0)))) {
+        if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
+            continue;
+        }
+        // One that something drawn stands in front of shows nothing of the surface to fill from.
+        const float4 other = guide_map.Load(int3(at, 0));
+        if (rt_checker_same_surface(guide, other) && !rt_clear_hidden(at, other.r)) {
             return false;
         }
     }

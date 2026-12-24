@@ -515,6 +515,12 @@ float rt_step_on_triangle(uint item, uint triangle_, float3 at_, float3 step_, f
 // How far behind the opaque depth a clear sheet may stand and still be the clear layer's: a share of the depth (in front of
 // the eye), at least a unit (rt_primary_vis.hlsl names it, rt_transmit.hlsl keeps it: one test).
 static const float kClearSlack = 0.005f;
+// Whether the clear surface `away` in front of the eye stands behind what is drawn at the pixel (rt_transmit.hlsl main's test).
+bool rt_clear_hidden(int2 pixel, float away) {
+    const float depth = g_depth_map.Load(int3(pixel, 0));
+    const float drawn_z = -rt_eye_z(g_depth, depth);
+    return !rt_far(g_depth, depth) && away > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f;
+}
 // The share of that slack a shore's edge eases over: a clear surface behind the drawn ground by more is hidden by it
 // (rt_transmit.hlsl main's share), and never named the clear layer's in place of a nearer one (rt_primary_vis.hlsl).
 static const float kShoreEdge = 0.25f;
