@@ -70,6 +70,15 @@ float rt_lone(float top, float first, float square, float count) {
     return count > 2.5f ? saturate((top - mean - room) / room) : 0.0f;
 }
 
+// A lone ray as a denoiser with no such test of its own is handed it (rt_denoise_common.hlsli denoise_raw): the light, by luma, that is left of a ray of
+// `light` where the `count` others about it have the sums `first` and `square` of rt_perceived luma and the mean luma `others`. A ray no more than twice
+// white over them is left whole, however alone: a lamp's light that one ray in ten finds is made of such rays, and all of it stays.
+static const float kRtLoneWhite = 2.0f;
+float rt_lone_left(float light, float others, float first, float square, float count) {
+    const float most = others + kRtLoneWhite, seen = rt_perceived(light);
+    return light > most ? lerp(light, most, rt_lone(seen, first + seen, square + seen * seen, count + 1.0f)) : light;
+}
+
 struct RtMemory {
     float3 slow, fast;
     float frames;  // behind the slow one; 0: nothing is remembered

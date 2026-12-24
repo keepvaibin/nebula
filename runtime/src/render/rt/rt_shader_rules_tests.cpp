@@ -2788,19 +2788,19 @@ bool the_hot_passes_ask_for_less() {
     // Planted: a signal read as it is; the normal not asked.
     const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl"), mirrored = shader("rt_reflect_out.hlsl");
     const auto fed = [](const std::string& body_, const std::string& spec) {
-        return holds(body_, "denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, raw)") && holds(body_, "denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, raw)") &&
-               holds(spec, "denoise_raw(g_bounce, g_guide, pixel, guide, size, false, raw)") && holds(spec, "denoise_raw(g_reflect, g_guide, pixel, guide, size, true, raw)") &&
-               holds(spec, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, raw)") && !holds(body_, "g_lamps.Load(") && !holds(spec, "g_lights_spec.Load(");
+        return holds(body_, "denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, true, raw)") && holds(body_, "denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, true, raw)") &&
+               holds(spec, "denoise_raw(g_bounce, g_guide, pixel, guide, size, false, true, raw)") && holds(spec, "denoise_raw(g_reflect, g_guide, pixel, guide, size, true, rough, raw)") &&
+               holds(spec, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)") && !holds(body_, "g_lamps.Load(") && !holds(spec, "g_lights_spec.Load(");
     };
     const auto surface = [](const std::string& text) {
         return holds(text, "if (!denoise_same_item(guide, theirs) || there.a < 0.0f") && holds(text, "facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off;");
     };
-    ok &= expect(fed(apply, mirrored) && !fed(apply, changed(mirrored, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, raw)", "true")) && surface(common) &&
+    ok &= expect(fed(apply, mirrored) && !fed(apply, changed(mirrored, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)", "true")) && surface(common) &&
                      !surface(changed(common, "facing >= kRtSameFacing && off < 1.0f ? 8.0f - float(k) : facing - off", "facing - off")),
                  "the raw signals another denoiser reads: of the pixel's own surface");
     // One ray whole for a pixel with none, and no other asked where it has its own: a mean of those beside it makes a cross of each bright one.
     ok &= expect(holds(common, "[branch] if (!found) {\n        const uint first = uint(4.0f * frac(0.61803399f * float(g_more.y >> 1u & 1023u)));") &&
-                     holds(common, "light = there;\n                found = true;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
+                     holds(common, "light = there;\n                from = at;") && !holds(body(common, "bool denoise_raw("), "sum_mean("),
                  "a pixel without a ray takes one beside it whole");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");

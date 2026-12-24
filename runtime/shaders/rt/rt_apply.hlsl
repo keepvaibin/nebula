@@ -581,10 +581,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_guide.GetDimensions(across, high);
         const int2 size = int2(across, high);
         float4 raw;
-        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, raw)) {
+        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, true, raw)) {
             light = max(raw.rgb, 0.0f);
         }
-        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, raw)) {
+        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, true, raw)) {
             light += max(raw.rgb, 0.0f);
         }
     }

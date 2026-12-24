@@ -946,6 +946,53 @@ static void a_young_pixel_is_filled_with_its_own_light() {
     std::printf("a young pixel filled from a wall that few rays light shows %.3f of its light; a metal's, where half of the taps are another image's, %.3f: %s\n", wall, beside,
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
+// What another denoiser is handed of a lone ray (rt_lone_left). One of 45 times white in 400 on a wall lit at .2 leaves little more than twice white of itself, every
+// other ray whole; a lamp's light that one ray in ten finds, .9 of white each, keeps every bit, by all of its 5 x 5 or a checkerboard's half
+// of them; and so does one whose rays are three times white where a third of them find it. The fault: the ray is held to the
+// others wherever it is alone, and the lamp's light goes.
+static void a_spark_is_held_and_a_lamp_is_not() {
+    const auto kept = [](float share, float bright, float dim, int step, float& most) {  // of the wall's light, and the brightest ray left
+        uint seed = 47u;
+        std::vector<float> wall(kWide * kWide);
+        for (float& at : wall) {
+            at = rt_random(seed) < share ? bright : dim * (0.5f + rt_random(seed));
+        }
+        double before = 0.0, after = 0.0;
+        most = 0.0f;
+        for (int y = 2; y + 2 < kWide; ++y) {
+            for (int x = 2; x + 2 < kWide; ++x) {
+                float others = 0.0f, first = 0.0f, square = 0.0f, count = 0.0f;
+                for (int k = 0; k < 25; ++k) {
+                    if (k == 12 || (step == 2 && k % 2 == 1)) {
+                        continue;
+                    }
+                    const float there = wall[static_cast<size_t>((y + k / 5 - 2) * kWide + x + k % 5 - 2)], seen = rt_perceived(there);
+                    others += there;
+                    first += seen;
+                    square += seen * seen;
+                    count += 1.0f;
+                }
+                const float own = wall[static_cast<size_t>(y * kWide + x)], seen = rt_perceived(own), mean = others / count;
+                const float left = g_blind ? lerp(own, min(own, mean), rt_lone(seen, first + seen, square + seen * seen, count + 1.0f)) : rt_lone_left(own, mean, first, square, count);
+                before += static_cast<double>(own);
+                after += static_cast<double>(left);
+                most = std::max(most, left);
+            }
+        }
+        return after / before;
+    };
+    float spark = 0.0f, other = 0.0f;
+    double lamp = 1.0;
+    kept(0.0025f, 45.0f, 0.2f, 1, spark);
+    for (const int step : {1, 2}) {
+        lamp = std::min({lamp, kept(0.1f, 0.9f, 0.0f, step, other), kept(0.33f, 3.0f, 0.0f, step, other)});
+    }
+    const bool good = g_blind ? lamp < 0.8 : spark < 2.6f && lamp > 0.99;
+    g_ok = g_ok && good;
+    std::printf("a lone ray of 45 times white is handed on as %.2f, a lamp few rays find keeps %.1f %% of its light at least: %s\n", static_cast<double>(spark), lamp * 100.0,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // One ray far over its eight neighbours is shared with them, none of its light lost (rt_lone, rt_denoise_temporal.hlsl): a wall of dim rays, one in 400
 // of them 60 times as bright. How far the pixels stray from the wall's light, and the wall's mean. A slope, an edge and a wall of grain are none. The
 // fault: the ray in its own mean and spread, as it was: never past them.
@@ -2229,6 +2276,7 @@ int main() {
         an_uncovered_patch_stays_smooth();
         a_young_pixel_is_filled_with_its_own_light();
         a_lone_ray_is_shared();
+        a_spark_is_held_and_a_lamp_is_not();
         another_things_image();
         a_shadow_is_blurred_by_its_penumbra();
         shadow_passes();

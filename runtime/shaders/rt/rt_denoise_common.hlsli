@@ -158,8 +158,10 @@ int2 denoise_side(uint way) {
     return way < 2u ? int2(int(way) * 2 - 1, 0) : int2(0, int(way) * 2 - 5);
 }
 // False: no pixel about it has a ray. a: how far off what brings the light stands. `lobes`: a 0 there is a face whose lobe no ray was cast
-// for (R), and is no light to take; else it is a light of none.
-bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size, bool lobes, out float4 light) {
+// for (R), and is no light to take; else it is a light of none. `sparks`: a ray over twice white and alone among the 5 x 5 about it on its surface is held
+// to them (rt_lone_left), which only a pixel with such a ray asks for; false on a mirror, whose small bright things are what it shows.
+bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size, bool lobes, bool sparks, out float4 light) {
+    int2 from = pixel;
     light = raw.Load(int3(pixel, 0));
     bool found = light.a >= 0.0f;
     [branch] if (!found) {
@@ -181,9 +183,30 @@ bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, fl
             if (like > likest) {
                 likest = like;
                 light = there;
+                from = at;
                 found = true;
             }
         }
+    }
+    const float bright = rt_ycocg_luma(max(light.rgb, 0.0f));
+    [branch] if (found && sparks && bright > kRtLoneWhite) {
+        const float3 normal = rt_unpack_normal(guide.a);
+        float others = 0.0f, first = 0.0f, square = 0.0f, count = 0.0f;
+        [loop] for (int k = 0; k < 25; ++k) {
+            const int2 at = pixel + int2(k % 5 - 2, k / 5 - 2);
+            if (all(at == from) || any(at < 0) || any(at >= size)) {
+                continue;
+            }
+            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
+            if (denoise_same_item(guide, theirs) && dot(rt_unpack_normal(theirs.a), normal) >= kRtSameFacing && there.a >= 0.0f) {
+                const float luma = rt_ycocg_luma(max(there.rgb, 0.0f)), seen = rt_perceived(luma);
+                others += luma;
+                first += seen;
+                square += seen * seen;
+                count += 1.0f;
+            }
+        }
+        light.rgb *= rt_lone_left(bright, others / max(count, 1.0f), first, square, count) / bright;
     }
     return found;
 }
