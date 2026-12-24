@@ -17,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <span>
 #include <unordered_map>
 #include <utility>
 
@@ -212,9 +213,15 @@ Polygon clip_half_plane(const Polygon& poly, P2 n, double d) {
 // A triangle clipped where the field is <= 0 (the shoreline: the minimum depth minus the water depth). Each crossing
 // is found on the field itself along its edge (bisection on the canonical direction, to 1e-6 of the edge), and the
 // wet end of the last bracket is kept, so every vertex the clip makes lies in the water.
+struct ShoreCut {
+    std::array<Corner, 4> corners;
+    std::size_t count = 0;
+    void push_back(const Corner& c) { corners[count++] = c; }
+    operator std::span<const Corner>() const noexcept { return {corners.data(), count}; }
+};
 template <typename Field>
-Polygon clip_shore(const Polygon& tri, const double f[3], const Field& field) {
-    Polygon out;
+ShoreCut clip_shore(const std::array<Corner, 3>& tri, const double (&f)[3], const Field& field) {
+    ShoreCut out;
     for (int i = 0; i < 3; ++i) {
         const int j = (i + 1) % 3;
         const double fa = f[i];
@@ -357,18 +364,22 @@ float depth_at(const DepthField& field, Vec2 p) noexcept {
         fy > static_cast<float>(field.height) - 0.5f) {
         return kNoBedDepth;
     }
-    const auto at = [&](int x, int y) {
-        x = std::clamp(x, 0, static_cast<int>(field.width) - 1);
-        y = std::clamp(y, 0, static_cast<int>(field.height) - 1);
-        const std::uint16_t v = field.fine[static_cast<std::size_t>(y) * field.width + static_cast<std::size_t>(x)];
-        return v == DepthField::kDeep ? 4000.0f : static_cast<float>(v) * DepthField::kQuarter;
+    // (The floor by hand: a net asks 30,000 of these, and std::floor is a call. From -0.5 on, only -0 to -0.5 round up.)
+    const auto below = [](float f) {
+        const int whole = static_cast<int>(f);
+        return f < static_cast<float>(whole) ? whole - 1 : whole;
     };
-    const int x0 = static_cast<int>(std::floor(fx));
-    const int y0 = static_cast<int>(std::floor(fy));
+    const int x0 = below(fx);
+    const int y0 = below(fy);
+    const std::size_t left = static_cast<std::size_t>(std::max(x0, 0));
+    const std::size_t right = static_cast<std::size_t>(std::min(x0 + 1, static_cast<int>(field.width) - 1));
+    const std::uint16_t* const near_row = field.fine.data() + static_cast<std::size_t>(std::max(y0, 0)) * field.width;
+    const std::uint16_t* const far_row = field.fine.data() + static_cast<std::size_t>(std::min(y0 + 1, static_cast<int>(field.height) - 1)) * field.width;
+    const auto depth = [](std::uint16_t v) { return v == DepthField::kDeep ? 4000.0f : static_cast<float>(v) * DepthField::kQuarter; };
     const float tx = fx - static_cast<float>(x0);
     const float ty = fy - static_cast<float>(y0);
-    const float a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
-    const float c = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+    const float a = depth(near_row[left]) + (depth(near_row[right]) - depth(near_row[left])) * tx;
+    const float c = depth(far_row[left]) + (depth(far_row[right]) - depth(far_row[left])) * tx;
     return a + (c - a) * ty;
 }
 
@@ -421,6 +432,13 @@ Vec2 ring_centre(std::uint32_t ring, Vec2 eye) noexcept {
     return {std::floor(eye.x / cell) * cell, std::floor(eye.y / cell) * cell};
 }
 
+Vec2 net_eye(Vec2 built, Vec2 eye) noexcept {
+    const Vec2 low = ring_centre(0u, built);
+    constexpr float kMost = 2.0f * kClipmapInnerQuad - 0.02f;  // short of the far side, which is the next cell's
+    const Vec2 now = ring_centre(0u, eye);
+    return now.x == low.x && now.y == low.y ? eye : Vec2{std::clamp(eye.x, low.x, low.x + kMost), std::clamp(eye.y, low.y, low.y + kMost)};
+}
+
 namespace {
 
 // The vertices by their place: an open table, half full at the most. (A std::unordered_map allocates for each vertex, half of a
@@ -431,7 +449,7 @@ struct VertexTable {
         std::uint64_t key = 0;
         std::uint32_t index = kNone;
     };
-    std::vector<Slot> slots = std::vector<Slot>(std::size_t{1} << 14);
+    std::vector<Slot> slots = std::vector<Slot>(std::size_t{1} << 10);
     std::size_t used = 0;
 
     // The slot of `key`: its own, or the empty one it would take.
@@ -459,6 +477,35 @@ struct VertexTable {
     }
 };
 
+// A ring's own grid of quads, and where its points lie: what a triangle of it asks, asked once a point (six triangles meet in one).
+struct RingGrid {
+    static constexpr int kHalf = static_cast<int>(kClipmapQuads / 2);
+    static constexpr std::size_t kAcross = kClipmapQuads + 1u;
+    // Inside the disc and the box; of those, in the water; past one side or another of the walls' bounds.
+    enum : std::uint8_t { kInWalls = 1u, kWet = 2u, kLeft = 4u, kRight = 8u, kUnder = 16u, kOver = 32u, kPast = kLeft | kRight | kUnder | kOver };
+    std::array<std::uint32_t, kAcross * kAcross> index{};  // the point's vertex, one up; 0: none yet
+    std::array<float, kAcross * kAcross> shore{};           // Boundary::shore_value, where inside the walls
+    std::array<std::uint8_t, kAcross * kAcross> state{};
+
+    [[nodiscard]] static std::size_t at(int ix, int iy) noexcept {
+        return static_cast<std::size_t>(iy + kHalf) * kAcross + static_cast<std::size_t>(ix + kHalf);
+    }
+    // The point a ring-local place is, or null: a point's place is its number times the quad, exactly.
+    [[nodiscard]] static bool find(Vec2 local, float quad, std::size_t& point) noexcept {
+        constexpr float kReach = static_cast<float>(kHalf);
+        const float jx = local.x / quad, jy = local.y / quad;
+        if (!(jx >= -kReach && jx <= kReach && jy >= -kReach && jy <= kReach)) {
+            return false;
+        }
+        const int ix = static_cast<int>(jx), iy = static_cast<int>(jy);
+        if (static_cast<float>(ix) * quad != local.x || static_cast<float>(iy) * quad != local.y) {
+            return false;
+        }
+        point = at(ix, iy);
+        return true;
+    }
+};
+
 struct RingBuilder {
     const Boundary& boundary;
     bool clip;
@@ -467,14 +514,67 @@ struct RingBuilder {
     Vec2 centre;
     std::vector<ClipVertex> vertices;
     std::vector<std::uint32_t> indices;
-    VertexTable welded;
+    VertexTable welded;                 // those off the ring's own grid
     std::vector<std::uint8_t> touched;  // per vertex: in a clipped triangle
     // The arc's sagitta for this ring's (or apron square's) triangles: the boundary's (ring 0's) times the quad over
     // ring 0's, so the error is a like share of each ring's distance from the eye, a like fraction of a pixel on screen.
     double arc_tolerance = 0.0;
+    RingGrid grid;
+    std::vector<std::uint32_t> ids{};  // emit_polygon's own
+
+    // Every point of the grid against the walls (`lo` to `hi`: their bounds) and the bed.
+    void place_grid(P2 lo, P2 hi) {
+        for (int iy = -RingGrid::kHalf; iy <= RingGrid::kHalf; ++iy) {
+            for (int ix = -RingGrid::kHalf; ix <= RingGrid::kHalf; ++ix) {
+                const std::size_t k = RingGrid::at(ix, iy);
+                const P2 p{static_cast<double>(static_cast<float>(ix) * quad) + centre.x, static_cast<double>(static_cast<float>(iy) * quad) + centre.y};
+                if (!clip) {
+                    grid.state[k] = RingGrid::kInWalls | RingGrid::kWet;
+                } else if (in_walls(p)) {
+                    grid.shore[k] = boundary.shore != nullptr ? boundary.shore_value({static_cast<float>(p.x), static_cast<float>(p.y)}) : 0.0f;
+                    grid.state[k] = grid.shore[k] <= 0.0f ? RingGrid::kInWalls | RingGrid::kWet : RingGrid::kInWalls;
+                } else {
+                    grid.state[k] = static_cast<std::uint8_t>((p.x < lo.x ? RingGrid::kLeft : p.x > hi.x ? RingGrid::kRight : 0u) |
+                                                              (p.y < lo.y ? RingGrid::kUnder : p.y > hi.y ? RingGrid::kOver : 0u));
+                }
+            }
+        }
+    }
+
+    // A triangle of the grid, its corners' points: most lie whole in the water, on dry land or past a wall.
+    void grid_triangle(const P2 (&p)[3], const std::size_t (&points)[3], const std::uint32_t flags[3]) {
+        const std::uint8_t all = grid.state[points[0]] & grid.state[points[1]] & grid.state[points[2]];
+        if ((all & RingGrid::kWet) != 0u) {
+            for (int k = 0; k < 3; ++k) {
+                indices.push_back(vertex_at(points[k], {static_cast<float>(p[k].x), static_cast<float>(p[k].y)}, flags[k]));
+            }
+        } else if ((all & RingGrid::kInWalls) != 0u) {
+            const P2 off{centre.x, centre.y};
+            shore_triangle({{{p[0] + off}, {p[1] + off}, {p[2] + off}}},
+                           {static_cast<double>(grid.shore[points[0]]), static_cast<double>(grid.shore[points[1]]), static_cast<double>(grid.shore[points[2]])},
+                           flags, false, p);
+        } else if ((all & RingGrid::kPast) == 0u) {
+            triangle(p[0], p[1], p[2], flags);
+        }
+    }
+
+    std::uint32_t vertex_at(std::size_t point, Vec2 local, std::uint32_t flags) {
+        std::uint32_t& index = grid.index[point];
+        if (index != 0u) {
+            vertices[index - 1u].flags |= flags;
+            return index - 1u;
+        }
+        vertices.push_back({local, local, 0.0f, flags});
+        touched.push_back(0);
+        index = static_cast<std::uint32_t>(vertices.size());
+        return index - 1u;
+    }
 
     std::uint32_t vertex(P2 local_d, bool made, std::uint32_t flags_in) {
         const Vec2 local{static_cast<float>(local_d.x), static_cast<float>(local_d.y)};
+        if (std::size_t point = 0; RingGrid::find(local, quad, point)) {
+            return vertex_at(point, local, flags_in | (made ? ClipVertex::kOnBoundary : 0u));
+        }
         const std::uint64_t k = key_of(local.x, local.y);
         VertexTable::Slot& slot = welded.at(k);
         if (slot.index != VertexTable::kNone) {
@@ -499,13 +599,12 @@ struct RingBuilder {
     // The region test in ring-local coordinates (the boundary is in frame-plane coordinates).
     Vec2 world(Vec2 local) const { return {local.x + centre.x, local.y + centre.y}; }
 
-    void emit_polygon(const Polygon& poly, const std::uint32_t grid_flags[3], bool was_clipped,
+    void emit_polygon(std::span<const Corner> poly, const std::uint32_t grid_flags[3], bool was_clipped,
                       const P2 grid_local[3]) {
         if (poly.size() < 3) {
             return;
         }
-        std::vector<std::uint32_t> ids;
-        ids.reserve(poly.size());
+        ids.clear();
         for (const Corner& c : poly) {
             std::uint32_t flags = 0;
             if (!c.made) {
@@ -534,22 +633,24 @@ struct RingBuilder {
         }
     }
 
+    bool in_walls(P2 k) const {
+        if (boundary.has_disc) {
+            const P2 d = k - P2{boundary.disc_centre.x, boundary.disc_centre.y};
+            const double r = boundary.disc_radius;
+            if (!(dot2(d, d) <= r * r)) {
+                return false;
+            }
+        }
+        return !boundary.has_box || (k.x >= boundary.box_min.x && k.x <= boundary.box_max.x && k.y >= boundary.box_min.y && k.y <= boundary.box_max.y);
+    }
+
     // Whether a triangle (frame-plane coordinates) lies inside every wall and in the water, so the clip would leave it as it is.
     bool whole(const P2 (&p)[3]) const {
         if (!clip) {
             return true;
         }
-        for (const P2& k : p) {
-            if (boundary.has_disc) {
-                const P2 d = k - P2{boundary.disc_centre.x, boundary.disc_centre.y};
-                const double r = boundary.disc_radius;
-                if (!(dot2(d, d) <= r * r)) {
-                    return false;
-                }
-            }
-            if (boundary.has_box && !(k.x >= boundary.box_min.x && k.x <= boundary.box_max.x && k.y >= boundary.box_min.y && k.y <= boundary.box_max.y)) {
-                return false;
-            }
+        if (!in_walls(p[0]) || !in_walls(p[1]) || !in_walls(p[2])) {
+            return false;
         }
         for (const P2& k : p) {
             if (boundary.shore != nullptr && !(boundary.shore_value({static_cast<float>(k.x), static_cast<float>(k.y)}) <= 0.0f)) {
@@ -579,14 +680,14 @@ struct RingBuilder {
             return;
         }
         if (whole(placed)) {
-            std::uint32_t ids[3];
+            std::uint32_t at[3];
             for (int k = 0; k < 3; ++k) {
                 const P2 local = placed[k] - off;
-                ids[k] = vertex(local, false, local.x == grid_local[k].x && local.y == grid_local[k].y ? flags[k] : 0u);
+                at[k] = vertex(local, false, local.x == grid_local[k].x && local.y == grid_local[k].y ? flags[k] : 0u);
             }
-            const Vec2 first = vertices[ids[0]].local;
-            if (cross(vertices[ids[1]].local - first, vertices[ids[2]].local - first) > 0.0f) {
-                indices.insert(indices.end(), {ids[0], ids[1], ids[2]});
+            const Vec2 first = vertices[at[0]].local;
+            if (cross(vertices[at[1]].local - first, vertices[at[2]].local - first) > 0.0f) {
+                indices.insert(indices.end(), {at[0], at[1], at[2]});
             }
             return;
         }
@@ -626,86 +727,84 @@ struct RingBuilder {
         }
         // The shoreline: each fan triangle by the depth linear over it.
         for (std::size_t i = 1; i + 1 < poly.size(); ++i) {
-            Polygon tri{poly[0], poly[i], poly[i + 1]};
+            const std::array<Corner, 3> tri{poly[0], poly[i], poly[i + 1]};
             double f[3];
-            bool all_in = true;
-            for (int k = 0; k < 3; ++k) {
-                const Vec2 p{static_cast<float>(tri[static_cast<std::size_t>(k)].p.x),
-                             static_cast<float>(tri[static_cast<std::size_t>(k)].p.y)};
-                f[k] = static_cast<double>(boundary.shore_value(p));
-                all_in = all_in && f[k] <= 0.0;
+            for (std::size_t k = 0; k < 3; ++k) {
+                f[k] = static_cast<double>(boundary.shore_value({static_cast<float>(tri[k].p.x), static_cast<float>(tri[k].p.y)}));
             }
-            if (all_in) {
-                emit_polygon(tri, flags, clipped, grid_local);
-            } else {
-                const auto field = [&](P2 q) {
-                    return static_cast<double>(boundary.shore_value({static_cast<float>(q.x), static_cast<float>(q.y)}));
-                };
-                emit_polygon(clip_shore(tri, f, field), flags, true, grid_local);
-            }
+            shore_triangle(tri, f, flags, clipped, grid_local);
         }
     }
 
-    // The morph target: the grid vertex on the next ring's grid (odd index -> the even one below it), kept only when
-    // the morph stays inside the body.
-    void set_morph(std::uint32_t last_ring) {
+    // A triangle inside the walls, its corners' shore values given: whole, or cut at the shoreline.
+    void shore_triangle(const std::array<Corner, 3>& tri, const double (&f)[3], const std::uint32_t flags[3], bool clipped, const P2 grid_local[3]) {
+        if (f[0] <= 0.0 && f[1] <= 0.0 && f[2] <= 0.0) {
+            emit_polygon(tri, flags, clipped, grid_local);
+        } else if (f[0] <= 0.0 || f[1] <= 0.0 || f[2] <= 0.0) {
+            const auto field = [&](P2 q) {
+                return static_cast<double>(boundary.shore_value({static_cast<float>(q.x), static_cast<float>(q.y)}));
+            };
+            emit_polygon(clip_shore(tri, f, field), flags, true, grid_local);
+        }
+    }
+
+    // Boundary::clearance, or below 0 outside the body (Boundary::inside without a tolerance): the bed asked once for both.
+    float room(Vec2 p) const {
+        const float walls = std::max(boundary.disc_value(p), boundary.box_value(p));
+        if (walls > 0.0f) {
+            return -1.0f;
+        }
+        const float to_wall = std::max(0.0f, -walls);
+        const float d = boundary.shore != nullptr ? depth_at(*boundary.shore, p) : kNoBedDepth;
+        if (d >= kNoBedDepth) {
+            return to_wall;
+        }
+        const float deep = d + boundary.shore_level - Boundary::kShoreMinDepth;
+        return Boundary::kShoreMinDepth - (d + boundary.shore_level) <= 0.0f ? std::min(to_wall, std::max(0.0f, deep) / boundary.shore_slope) : -1.0f;
+    }
+
+    // Each vertex's morph target, the grid vertex on the next ring's grid (odd index -> the even one below it), kept only when the
+    // morph stays inside the body, and its clearance: the least over the way it morphs.
+    void set_morph_and_clearance(std::uint32_t last_ring) {
+        constexpr int kSteps = 8;  // of the way to the target, the bed asked at each
         for (std::size_t i = 0; i < vertices.size(); ++i) {
             ClipVertex& v = vertices[i];
-            if (ring == last_ring || (v.flags & ClipVertex::kOnBoundary) != 0) {
-                v.morph_target = v.local;
-                continue;
-            }
-            const float jx = std::round(v.local.x / quad);
-            const float jy = std::round(v.local.y / quad);
-            const bool on_grid = std::fabs(jx * quad - v.local.x) < 1e-3f * quad &&
-                                 std::fabs(jy * quad - v.local.y) < 1e-3f * quad;
-            if (!on_grid) {
-                v.morph_target = v.local;
-                v.flags |= ClipVertex::kPinned;
-                continue;
-            }
-            const auto odd = [](float j) { return std::fmod(std::fabs(j), 2.0f) == 1.0f; };
-            Vec2 target{odd(jx) ? (jx - 1.0f) * quad : v.local.x, odd(jy) ? (jy - 1.0f) * quad : v.local.y};
-            const bool outer = (v.flags & ClipVertex::kOuterEdge) != 0;
-            bool keep = clip ? boundary.inside(world(target), 0.0f) : true;
-            if (keep && clip && boundary.shore != nullptr) {
-                for (int s = 1; s < 8 && keep; ++s) {
-                    const float t = static_cast<float>(s) / 8.0f;
-                    keep = boundary.inside(world(v.local + (target - v.local) * t), 0.0f);
+            const bool on_boundary = (v.flags & ClipVertex::kOnBoundary) != 0;
+            Vec2 target = v.local;
+            bool keep = false;
+            if (ring != last_ring && !on_boundary) {
+                // Vertices of clipped triangles do not morph (no folds against the wall), unless on the outer edge, which
+                // must meet the next ring.
+                std::size_t point = 0;
+                keep = (touched[i] == 0 || (v.flags & ClipVertex::kOuterEdge) != 0) && RingGrid::find(v.local, quad, point);
+                if (keep) {
+                    const auto even = [this](float at) {
+                        const int j = static_cast<int>(at / quad);
+                        return (j & 1) != 0 ? static_cast<float>(j - 1) * quad : at;
+                    };
+                    target = {even(v.local.x), even(v.local.y)};
                 }
             }
-            // Vertices of clipped triangles do not morph (no folds against the wall), unless on the outer edge, which
-            // must meet the next ring.
-            if (touched[i] != 0 && !outer) {
-                keep = false;
-            }
-            if (!keep) {
-                v.morph_target = v.local;
-                v.flags |= ClipVertex::kPinned;
-            } else {
-                v.morph_target = target;
-            }
-        }
-    }
-
-    void set_clearance() {
-        for (ClipVertex& v : vertices) {
             if (!clip) {
                 v.clearance = std::numeric_limits<float>::max();
-                continue;
-            }
-            if ((v.flags & ClipVertex::kOnBoundary) != 0) {
-                v.clearance = 0.0f;
-                continue;
-            }
-            float c = std::min(boundary.clearance(world(v.local)), boundary.clearance(world(v.morph_target)));
-            if (boundary.shore != nullptr) {
-                for (int s = 1; s < 8; ++s) {
-                    const float t = static_cast<float>(s) / 8.0f;
-                    c = std::min(c, boundary.clearance(world(v.local + (v.morph_target - v.local) * t)));
+            } else {
+                float c = on_boundary ? 0.0f : boundary.clearance(world(v.local));
+                if (keep) {
+                    float way = room(world(target));
+                    if (target.x != v.local.x || target.y != v.local.y) {
+                        for (int s = 1; boundary.shore != nullptr && way >= 0.0f && s < kSteps; ++s) {
+                            way = std::min(way, room(world(v.local + (target - v.local) * (static_cast<float>(s) / static_cast<float>(kSteps)))));
+                        }
+                    }
+                    keep = way >= 0.0f;
+                    c = keep ? std::min(c, way) : c;
                 }
+                v.clearance = std::min(c, kClearanceMost);
             }
-            v.clearance = c;
+            v.morph_target = keep ? target : v.local;
+            if (ring != last_ring && !on_boundary && !keep) {
+                v.flags |= ClipVertex::kPinned;
+            }
         }
     }
 };
@@ -813,8 +912,12 @@ ClipmapRing build_clipmap_ring(const Boundary& boundary, Vec2 eye, std::uint32_t
     const bool bounded = boundary_bounds(boundary, lo, hi);
     const float s = ring_quad(r);
     const Vec2 c = ring_centre(r, eye);
-    RingBuilder b{boundary, options.clip, r, s, c, {}, {}, {}, {}};
+    RingBuilder b{boundary, options.clip, r, s, c, {}, {}, {}, {}, 0.0, {}};
     b.arc_tolerance = static_cast<double>(boundary.arc_tolerance) * s / kClipmapInnerQuad;
+    b.vertices.reserve(RingGrid::kAcross * RingGrid::kAcross);
+    b.touched.reserve(RingGrid::kAcross * RingGrid::kAcross);
+    b.indices.reserve(std::size_t{kClipmapQuads} * kClipmapQuads * 6u);
+    b.place_grid(lo, hi);
     const int half = static_cast<int>(kClipmapQuads / 2);
     const int x0 = -half;
     const int x1 = half;
@@ -858,17 +961,17 @@ ClipmapRing build_clipmap_ring(const Boundary& boundary, Vec2 eye, std::uint32_t
             const std::size_t before = b.indices.size();
             // One diagonal throughout (00 -> 11), counter-clockwise in (u, v).
             const std::uint32_t fa[3] = {f00, f10, f11};
-            b.triangle(p00, p10, p11, fa);
+            const std::size_t k00 = RingGrid::at(ix, iy), k10 = k00 + 1u, k01 = RingGrid::at(ix, iy + 1), k11 = k01 + 1u;
+            b.grid_triangle({p00, p10, p11}, {k00, k10, k11}, fa);
             const std::uint32_t fb[3] = {f00, f11, f01};
-            b.triangle(p00, p11, p01, fb);
+            b.grid_triangle({p00, p11, p01}, {k00, k11, k01}, fb);
             any_clip = any_clip || (b.indices.size() - before) != 6;
         }
     }
     if (r == kClipmapRings - 1 && options.far_apron && bounded) {
         any_clip = build_far_apron(b, s, c, lo, hi, options.apron_fans) || any_clip;
     }
-    b.set_morph(kClipmapRings - 1);
-    b.set_clearance();
+    b.set_morph_and_clearance(kClipmapRings - 1);
     ClipmapRing out;
     out.ring = r;
     out.centre = c;

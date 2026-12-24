@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <array>
 #include <cmath>
@@ -1967,6 +1968,7 @@ void test_shader_guard() {
     };
     std::vector<Source> sources = {{"rt/rt_transmit.hlsl", {}},        {"rt/rt_transmit_under.hlsl", {}},
                                    {"rt/rt_transmit_ref.hlsl", {}},    {"rt/rt_transmit_glass.hlsl", {}},
+                                   {"rt/rt_transmit_fall.hlsl", {}},
                                    {"rt/rt_clear.hlsl", {}},           {"rt/rt_clear_time.hlsl", {}},
                                    {"rt/rt_waves.hlsli", {}},          {"water/water_optics.hlsli", {}},
                                    {"water/water_meniscus.hlsli", {}}, {"rt/rt_surface.hlsl", {}},
@@ -2952,9 +2954,8 @@ void test_constant_layouts() {
 struct GpuScene {
     WaterGpuStage stage;
     std::vector<WaterComputeBody> bodies;
-    std::array<ClipmapRing, kClipmapRings> rings;
-    std::array<RingBlasSlots, kClipmapRings> slots;
-    SurfaceMesh surface;
+    std::map<std::uint32_t, WaterBodyGeometry> built;   // by body, and the eye it was built for
+    Vec2 eye{-1.0f, -1.0f};
     std::vector<WaterBodyGeometry> geometry;
     WaterFramePlan frame;
     WaterComputeInput input;
@@ -2983,21 +2984,29 @@ void gpu_scene(GpuScene& s, std::uint64_t frame, bool async, Vec2 eye_offset = {
             const Boundary boundary = Boundary::of_body(b.desc);
             const Vec2 eye = clipmap_eye(boundary, Vec2{100.0f, 50.0f} + eye_offset);
             s.input.body_eyes[i] = eye;
-            s.rings = build_clipmap(boundary, eye);
+            const bool moved = eye.x != s.eye.x || eye.y != s.eye.y;
+            s.eye = eye;
+            std::array<ClipmapRing, kClipmapRings> rings = build_clipmap(boundary, eye);
             for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
                 const RingBlasLayout layout = ring_blas_layout(boundary, r);
-                s.slots[r] = ring_blas_slots(s.rings[r], layout);
-                b.ring_vertices[r] = static_cast<std::uint32_t>(s.rings[r].vertices.size());
+                std::shared_ptr<const NetRing>& ring = s.built[i].rings[r];
+                if (moved) {
+                    RingBlasSlots slots = ring_blas_slots(rings[r], layout);
+                    ring = std::make_shared<const NetRing>(NetRing{std::move(rings[r]), std::move(slots)});
+                }
+                b.ring_vertices[r] = static_cast<std::uint32_t>(ring->ring.vertices.size());
                 b.ring_blas_triangles[r] = layout.triangles();
-                s.geometry[i].rings[r] = &s.rings[r];
-                s.geometry[i].slots[r] = &s.slots[r];
             }
+            s.geometry[i] = s.built[i];
             s.frame.bodies.push_back({i, true, true, true, 3.0f});
         } else {
-            s.surface = build_cube_sphere(b.desc.origin, 100.0f, 4u);
-            b.surface_vertices = static_cast<std::uint32_t>(s.surface.positions.size());
-            b.surface_triangles = static_cast<std::uint32_t>(s.surface.indices.size() / 3u);
-            s.geometry[i].surface = &s.surface;
+            std::shared_ptr<const SurfaceStream>& surface = s.built[i].surface;
+            if (surface == nullptr) {
+                surface = std::make_shared<const SurfaceStream>(surface_stream(build_cube_sphere(b.desc.origin, 100.0f, 4u), b.desc.kind));
+            }
+            b.surface_vertices = static_cast<std::uint32_t>(surface->vertices.size());
+            b.surface_triangles = static_cast<std::uint32_t>(surface->indices.size() / 3u);
+            s.geometry[i] = s.built[i];
             s.frame.bodies.push_back({i, true, true, true, 1.0f});
         }
         s.bodies.push_back(b);
@@ -3281,30 +3290,6 @@ void test_gpu_recording() {
         (void)pass.record_async(dev, p, s.bodies, s.input, s.geometry, s.state);
     }
     check(dev.freed.size() > freed_before, "gpu pass: and freed after kWaterHoldFrames");
-    {
-        // RB-03: with the producer's revisions (rt_water_scene.cpp) a frame whose rings are as uploaded copies and hashes
-        // none of them; without, or with a revision raised on unchanged rings, every ring's bytes are read again (and,
-        // the same bytes, nothing new is made).
-        const auto frame_bytes = [&](std::uint64_t f, std::uint64_t revision) {
-            dev.ops.clear();
-            gpu_scene(s, f, true, {400.0f, 0.0f});
-            for (WaterBodyGeometry& g : s.geometry) {
-                g.ring_revisions.fill(revision);
-                g.surface_revision = g.surface != nullptr ? revision : 0u;
-            }
-            s.input.last = pass.copies();
-            (void)pass.record_async(dev, plan_water_compute(s.frame, s.bodies, s.input), s.bodies, s.input, s.geometry, s.state);
-            return pass.stats().stream_bytes;
-        };
-        const std::uint64_t made_before = dev.made;
-        const std::uint64_t unknown = frame_bytes(100u, 0u);
-        const std::uint64_t first = frame_bytes(101u, 7u);
-        const std::uint64_t still = frame_bytes(102u, 7u);
-        const std::uint64_t raised = frame_bytes(103u, 8u);
-        check(unknown > 0u && first == unknown && still == 0u, "gpu pass: rings at the revision uploaded are neither copied nor hashed");
-        check(raised == unknown && dev.made == made_before, "planted: a raised revision reads every ring again, and makes nothing for the same bytes");
-    }
-
     // The window: what was drawn on one body's plane is not moved onto another's, and only the body it lies on shows it.
     {
         const auto step = [&](std::uint64_t f, std::uint32_t body, RippleConstantsC& out, std::array<float, 8>& shown) {
@@ -3623,7 +3608,7 @@ void test_sea_layers() {
     const std::string lit = squash(transmit);
     const auto still = [](const std::string& text) {
         return text.find("constfloat3up=bed?water_still(int2(id.xy),at,s.at,look):n;") != std::string::npos && text.find("toward=water_sun(up);") != std::string::npos &&
-               text.find("bed_sun_way(last.l.h,up,toward,") != std::string::npos && text.find("bed_sun(last.l.h.at,up,toward,") != std::string::npos;
+               text.find("bed_sun_way(last.l.h,up,toward,") != std::string::npos && text.find("bed_sun(up,toward,") != std::string::npos;
     };
     std::string by_the_wave = lit;
     if (const std::size_t at_sun = by_the_wave.find("toward=water_sun(up);"); at_sun != std::string::npos) {
@@ -3636,8 +3621,8 @@ void test_sea_layers() {
     const float drawn = shader_constant(traced, "kCausticDrawn")[0], shown = shader_constant(traced, "kCausticShown")[0];
     check(drawn >= 1.0f && drawn <= 2.0f && shown > 0.0f && shown < 1.0f &&
               squash(function_body(transmit, "float bed_caustic(")).find("max(disc,kCausticDrawn*drawn),depth);") != std::string::npos &&
-              lit.find("water,drawn,2.0f*g_sun.w*max(depth,0.0f));") != std::string::npos &&
-              squash(function_body(transmit, "float3 bed_sun(")).find("constfloatdrawn=-h_at.z*sea_drawn_angle()/max(abs(dot(normalize(h_at),up)),0.25f);") != std::string::npos,
+              lit.find("drawn,deep_net?0.0f:2.0f*g_sun.w*lit_depth);") != std::string::npos &&
+              lit.find("constfloatdrawn=-last.l.h.at.z*sea_drawn_angle()/max(abs(dot(normalize(last.l.h.at),up)),0.25f);") != std::string::npos,
           "bed light: no line finer than the finest wave drawn, and softer than the whole of it");
     // The water the eye looks at (rt_sea.hlsli sea_drawn_angle): no wave finer than a few pixels at 1440 lines is drawn, at every size of
     // picture the same; both kinds of water, their slopes read by a smooth curve.
@@ -4302,17 +4287,17 @@ void test_rt_scene() {
         std::printf("  (%s)\n", w.c_str());
     }
     check(first.empty() && scene.begun() && !scene.last_plan().dispatches.empty() && scene.last_plan().serial && log.dispatch_refusals == 0u &&
-              log.faults == 0u && scene.rebuilt() > 0u,
+              log.faults == 0u,
           "rt scene: the first frame begins the stage (filled into the graphics commands, so serial) and records its plan");
     std::uint32_t format = 0;
     check(scene.falls_view(dev, format) != nullptr && format == static_cast<std::uint32_t>(rt::ImageFormat::Rgba32f),
           "rt scene: the walk's falls are the stage's RGBA32F table");
     end();
     begin(2);
-    const std::uint32_t submits = log.async_submits;
-    check(scene.record(dev, view_of(2, eye)).empty() && !scene.last_plan().serial && log.async_submits == submits + 1u && scene.rebuilt() == 0u &&
+    const std::uint32_t submits = log.async_submits, fills = log.async_fills;
+    check(scene.record(dev, view_of(2, eye)).empty() && !scene.last_plan().serial && log.async_submits == submits + 1u && log.async_fills == fills &&
               log.dispatch_refusals == 0u && log.faults == 0u,
-          "rt scene: the next frame runs async, one submission, no mesh rebuilt for an eye that stayed");
+          "rt scene: the next frame runs async, one submission, no mesh uploaded for an eye that stayed");
     check(!scene.refits().empty(), "rt scene: the bowl's rings hand their refits to the tracer");
     {
         // What the tracer refits each from (water_gpu_pass.h TracedRing): a clipmap ring's gathered slots in this frame's
@@ -4347,35 +4332,67 @@ void test_rt_scene() {
         check(sound, "rt scene: each ring's refit names its gathered stream in this frame's buffer and its snapped place (TracedRing)");
     }
     end();
-    begin(3);
-    check(scene.record(dev, view_of(3, eye + Vec3{900.0f, 0.0f, 0.0f})).empty() && scene.rebuilt() > 0u && log.faults == 0u,
-          "rt scene: an eye that moved rebuilds the meshes it moved");
-    end();
-    // Warmed (rt_warming.h) with no time to spare: a ring a call, then the record finds every one built; a small move builds two.
+    // Warmed (rt_warming.h) with no time to spare: the rings are built beside it, and the first record finds the stage whole.
     {
         rt::RtWaterScene warmed;
         check(warmed.load(dev, golden) == PakError::None, "rt scene: warmed, the golden pak loads");
         const auto over = std::chrono::steady_clock::now();
-        std::uint32_t calls = 0u, rings = 0u;
-        bool one_a_call = true, done = false;
         begin(3);
-        while (!done && calls < 500u) {
-            done = warmed.warm(dev, eye, &over);
-            one_a_call = one_a_call && warmed.rebuilt_rings() <= 1u;
-            rings += warmed.rebuilt_rings();
-            ++calls;
+        while (!warmed.warm(dev, eye, &over) && std::chrono::steady_clock::now() < over + std::chrono::seconds(20)) {
+            std::this_thread::yield();
         }
-        check(done && one_a_call && rings != 0u && rings % kClipmapRings == 0u, "rt scene: warmed, a call without time builds one ring");
-        check(warmed.record(dev, view_of(3, eye)).empty() && warmed.rebuilt_rings() == 0u, "rt scene: warmed, the first record builds no ring");
-        end();
-        begin(3);
-        Vec3 beside = eye;
-        beside.x += 12.5f;
-        check(warmed.record(dev, view_of(3, beside)).empty() && warmed.rebuilt_rings() >= 2u && warmed.rebuilt_rings() < rings,
-              "rt scene: an eye one cell on builds the rings it moved, not all of them");
+        check(warmed.begun() && warmed.warm(dev, eye, &over) && warmed.record(dev, view_of(3, eye)).empty() && !warmed.pass().traced().empty(),
+              "rt scene: warmed, the stage and its rings are made, and the first record traces them");
         end();
         warmed.clear(dev);
         check(log.faults == 0u, "rt scene: warmed, nothing at fault");
+    }
+    // The rings are built beside the frames. In every frame of an eye that moves, each is given to the card as built in place for the
+    // very eye its shader is told, so no two of them ever lie for different places. That eye is the frame's own, also where it enters
+    // another cell: the rings are built for where it goes.
+    {
+        RecordingDevice card;
+        rt::RtWaterScene moving;
+        check(moving.load(card, golden) == PakError::None, "rt scene: moving, the golden pak loads");
+        const Boundary& bowl = *moving.boundary(0u);
+        const std::uint32_t vertices = *water_binding(WaterProgram::DisplaceClipmap, "g_clip");
+        std::uint32_t rings = 0u, wrong = 0u, cell_on = 0u, crossed = 0u, late = 0u;
+        Vec2 told{}, last{};
+        bool own = false;
+        for (std::uint32_t f = 0; f < 2000u && !(f >= 60u && own); ++f) {
+            const Vec3 at{100.0f - 3.0f * static_cast<float>(std::min(f, 60u)), eye.y, eye.z};
+            card.ops.clear();
+            if (!moving.record(card, view_of(1000u + f, at)).empty()) {
+                ++wrong;
+            }
+            for (const RecordedOp& op : card.ops) {
+                DisplaceConstantsC c;
+                if (op.kind != RecordedOp::Kind::Dispatch || op.program != WaterProgram::DisplaceClipmap || op.binds.constants[0].size() != sizeof c) {
+                    continue;
+                }
+                std::memcpy(&c, op.binds.constants[0].data(), sizeof c);
+                told = {c.eye[0], c.eye[1]};
+                const std::vector<std::uint8_t>& given = card.filled[op.binds.refs[vertices].handle];
+                const auto is_net_of = [&](Vec2 place) {
+                    const ClipmapRing net = build_clipmap_ring(bowl, place, c.ring);
+                    return given.size() == net.vertices.size() * sizeof(ClipVertex) && std::memcmp(given.data(), net.vertices.data(), given.size()) == 0;
+                };
+                ++rings;
+                wrong += is_net_of(told) ? 0u : 1u;
+                cell_on += c.ring == 0u && is_net_of({told.x + 2.0f * kClipmapInnerQuad, told.y}) ? 1u : 0u;
+            }
+            const Vec2 plane = clipmap_eye(bowl, rt::rt_body_plane(reference.data().body_desc(0u), at));
+            own = told.x == plane.x && told.y == plane.y;
+            crossed += f != 0u && ring_centre(0u, plane).x != ring_centre(0u, last).x ? 1u : 0u;
+            late += f < 60u && !own ? 1u : 0u;
+            last = plane;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::printf("rt scene: moving, %u rings given, %u cells entered, %u frames behind\n", rings, crossed, late);
+        check(rings != 0u && crossed > 10u && wrong == 0u, "rt scene: moving, every ring is the one built in place for the eye its shader is told");
+        check(own && late * 2u < crossed, "rt scene: moving, the rings are there when the eye is, and its own once it stands");
+        check(cell_on == 0u, "rt scene planted: moving, rings one cell on are other rings");
+        moving.clear(card);
     }
     // A ring whose rail runs before the eye while its actor's place lies far behind it (Sea Slide's, 25,000 units across): its water is
     // seen. A road of water beside it is a drawn pipe: no sheet is swept in its place.
@@ -4808,9 +4825,9 @@ void test_still_pools() {
     check(body.find("returntriangle_==0u||(w.body!=0u&&sea_still_kind(g_items.Load<SeaBody>(w.body).kind));") != std::string::npos &&
               body.find("returnkind==4u||kind==6u||kind==7u;") != std::string::npos &&
               walk.find("still=bed&&!rt_eye_under()&&still_pool(rt_item_ring(at));") != std::string::npos &&
-              walk.find("constfloatshade=max(1.0f-saturate(rt_lum(v)),still?skylight/max(skylight+sunlight,1e-4f):0.0f);") != std::string::npos &&
+              walk.find("constfloatshade=turn==0u?1.0f:max(1.0f-saturate(rt_lum(v)),still?skylight/max(skylight+sunlight,1e-4f):0.0f);") != std::string::npos &&
               walk.find("own*=lerp(1.0f,net_whole,kPoolNet);") != std::string::npos &&
-              walk.find("still?max(lit_depth,kPoolFocus):lit_depth,") != std::string::npos && walk.find("drawn,still?0.0f:2.0f*g_sun.w*lit_depth);") != std::string::npos &&
+              walk.find("constbooldeep_net=still&&turn!=0u;") != std::string::npos && walk.find("deep_net?max(lit_depth,kPoolFocus):lit_depth,") != std::string::npos &&
               face.find("constfloatbed=lerp(met,max(met,kPoolFloor),painted_pool(0u,level,met));") != std::string::npos &&
               walk.find("share=max(share*lerp(water_edge_share(way),1.0f,pool),1.0f/255.0f);") != std::string::npos,
           "still pool: its light, its net, its waves and its surface are taken by it");
@@ -5000,19 +5017,13 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     const Blob round_pak = ring_blob(round, true, 9);
     check(load_water_pak(round_pak.span(), rounded) == PakError::None && scene.load(dev, round_pak.span()) == PakError::None, "ring course: a closed round loads");
     // A slide's track (the loop) bends the look through it by every wave the pixel draws, as it did on 12-22 at 13:43; a ring that lies level (the round,
-    // Sea Slide's) does not come into that case. Read as rt_sea.hlsli ring_is_slide reads the rows. Planted: the look bent by the bed's rule alone,
+    // Sea Slide's) does not come into that case. Planted: the look bent by the bed's rule alone,
     // which measures its throw to the open sky and left no wave at all: Loopdeeswoop's drop was a clear pane with the sky's blue in hard blocks.
     const auto slides = [&rounded](const ChannelDesc& channel) {
-        const std::vector<rt::RtWaterRow> rows = rt::rt_water_rows(rounded.body_desc(1), channel);
-        float least = 1.0f;
-        for (std::size_t k = 1; k < 8u && rows.size() >= 9u; ++k) least = std::min(least, dot(normalize(rows[0].normal), normalize(rows[rows.size() * k / 8u].normal)));
-        return least < 0.5f;
+        return rt::rt_water_slide(rt::rt_water_rows(rounded.body_desc(1), channel));
     };
     check(slides(course) && !slides(rt::rt_channel_of(rounded, 1)), "slide: a track that turns over is one, a ring that lies level is none");
-    const std::string sea_text = strip_comments(shader_source("rt/rt_sea.hlsli")), through = strip_comments(shader_source("rt/rt_transmit.hlsl"));
-    const std::string is_slide = squash(function_body(sea_text, "bool ring_is_slide("));
-    check(is_slide.find("if(body.y<9u){returnfalse;}") != std::string::npos && is_slide.find("(body.y*k/8u)*32u+16u") != std::string::npos && is_slide.find("returnleast<0.5f;") != std::string::npos,
-          "slide: the shaders ask the same rows");
+    const std::string through = strip_comments(shader_source("rt/rt_transmit.hlsl"));
     const auto every_wave = [](const std::string& face) {
         const std::size_t own = face.find("if(ring_is_slide(ring)){returnn;}"), left_out = face.find("constfloatwidth=kBendThrown*thrown");
         return own != std::string::npos && left_out != std::string::npos && own < left_out;
@@ -5029,7 +5040,7 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     };
     std::string lens = squash(through);
     check(both_ways(lens), "slide: a look through it is bent on its way in and out");
-    if (const std::size_t in_ = lens.find("if(straight&&ring_is_slide("); in_ != std::string::npos) lens.replace(in_, 12u, "if(false");
+    if (const std::size_t straight = lens.find("if(straight&&ring_is_slide("); straight != std::string::npos) lens.replace(straight, 12u, "if(false");
     check(!both_ways(lens), "slide: planted: straight in and bent on the way out alone, a lens without a wave, is refused");
     // The track is light cyan over a cloud and over the sky's deep blue alike, as the game's (102 227 255 at the middle of Loopdeeswoop's drop) is, and lit.
     const std::array<float, 3> body = shader_constant(through, "kSlideBody");
@@ -5047,7 +5058,7 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     check(!as_the_game(0.0f), "slide: planted: clear water alone, as dark as the sky behind it, is refused");
     check(squash(function_body(through, "float3 slide_water(")).find("kSlideBody*(sun+sky)*net,kSlideAir)") != std::string::npos, "slide: its body is lit by the sun and the sky, no lamp of its own");
     // Its rows are fewer than its bends: the eye never meets the still track flatter than kSlideFacing, and its two sides meet at one height.
-    const float facing = shader_constant(sea_text, "kSlideFacing")[0];
+    const float facing = shader_constant(strip_comments(shader_source("rt/rt_sea.hlsli")), "kSlideFacing")[0];
     check(facing >= 0.25f && facing <= 0.5f &&
               squash(function_body(strip_comments(shader_source("rt/rt_surface.hlsl")), "float3 ring_normal(")).find("still=ring_still(ring,place);") != std::string::npos &&
               squash(function_body(through, "float3 water_still(")).find("ring_still(ring,place)") != std::string::npos &&

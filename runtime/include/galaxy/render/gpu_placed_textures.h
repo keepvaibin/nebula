@@ -1,7 +1,7 @@
 #pragma once
 
-// Sub-allocates GPU textures from large D3D12 heaps instead of creating one
-// committed resource per texture, which is much slower on some drivers.
+// Sub-allocates GPU textures (or buffers) from large D3D12 heaps instead of creating one
+// committed resource each, which is much slower on some drivers.
 //
 // A placed resource returns its range when the resource object is destroyed:
 // the allocator attaches a small COM object as private data, and D3D12
@@ -30,7 +30,7 @@ public:
 
     // `heap_flags` selects the resource class: D3D12_HEAP_FLAG_ALLOW_ONLY_
     // NON_RT_DS_TEXTURES for sampled textures, ..._ALLOW_ONLY_RT_DS_TEXTURES
-    // for render targets. `heap_bytes` is the largest heap: the first is an eighth of it, each further one twice the
+    // for render targets, ..._ALLOW_ONLY_BUFFERS for buffers. `heap_bytes` is the largest heap: the first is an eighth of it, each further one twice the
     // largest held. Requests larger than half of `heap_bytes` are committed. `properties`: the heaps' (and the committed
     // fallback's) properties; none means the DEFAULT heap type. A custom CPU-visible heap is for WriteToSubresource.
     PlacedTextureAllocator(D3D12_HEAP_FLAGS heap_flags, std::uint64_t heap_bytes,

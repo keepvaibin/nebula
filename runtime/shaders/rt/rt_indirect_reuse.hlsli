@@ -39,12 +39,11 @@ struct GiOther {
 };
 
 // Whether a pixel takes its own kept sample for one still in sight this frame: three of its rays in four (below Ultra). A quarter of the squares of
-// eight ask in each, every one once in four: what comes to stand before a sample is found within as many. A whole square at once, for the
-// card walks its pixels together: one ray among them costs near what all of theirs do. `halved`: the checkerboard, where a pixel has its ray every other
-// frame; the squares' turn goes by pairs of frames there. By the frame alone a square's turn fell on the same half of its pixels every time, and the
-// other half never asked: light from behind what had come between stood on them for as long as the sample was kept.
-bool gi_sure(uint x, uint y, uint frame, bool halved) {
-    return (((x >> 3u) + (y >> 3u) * 2u + (halved ? frame >> 1u : frame)) & 3u) != 0u;
+// eight ask in each `turn` of their pixels' rays, every one once in four: what comes to stand before a sample is found within as many. A whole square at
+// once, for the card walks its pixels together: one ray among them costs near what all of theirs do. By the frame a square's turn fell on the same half of
+// the checkerboard's pixels every time, and the other half never asked: light from behind what had come between stood on them for as long as the sample was kept.
+bool gi_sure(uint x, uint y, uint turn) {
+    return (((x >> 3u) + (y >> 3u) * 2u + turn) & 3u) != 0u;
 }
 
 // Where a sample of the sky stands: along the ray that found it, as far as a gathered ray looks. The dome is drawn around the EYE and met by a ray of its own

@@ -2472,7 +2472,6 @@ void RendererVk::rt_draw_over(vk::Texture& image, SceneUtility kind, unsigned wi
     if (pipeline == VK_NULL_HANDLE) {
         return;
     }
-    const GpuPassScope pass{*this, GpuPass::SceneAo};
     const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
     write_conversion_input(source, image.view);
     const SceneConversionShaderConstants constants = make_scene_conversion_constants(

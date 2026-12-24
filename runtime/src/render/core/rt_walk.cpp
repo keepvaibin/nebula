@@ -1792,6 +1792,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         const std::span<const rt::RtWaterRow> rows = water_scene_.body_rows(bodies[n]);
         water_table_[ring] = static_cast<std::uint32_t>(water_table_.size() * 4u);
         water_table_[ring + 1u] = static_cast<std::uint32_t>(rows.size());
+        water_table_[ring + 3u] = rt::rt_water_slide(rows) ? 1u : 0u;
         float along = 0.0f;
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const rt::RtWaterRow& row = rows[r];
@@ -2268,7 +2269,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     std::memset(items.cpu, 0, item_bytes);
-    frame_glass_ = rt_items_hold_glass(in.items);
+    frame_glass_ = rt_items_hold(in.items, kRtItemClassGlass);
+    frame_falls_ = rt_items_hold(in.items, kRtItemClassFall);
     if (!in.items.empty()) {
         std::memcpy(items.cpu, in.items.data(), in.items.size_bytes());
         // The water draws the rings take: named by no pixel of the clear layer (rt_water_vis.hlsli).
@@ -2472,7 +2474,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.landing_cue ? kRtLandingCue : 0u) |
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
                   (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
-                  (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold_water(in.items) ? kRtHasWater : 0u) |
+                  (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold(in.items, kRtItemClassWater) ? kRtHasWater : 0u) |
                   (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u) | (rt_items_hold_bubbles(in.items) ? kRtHasBubbles : 0u) |
                   (in.pass_counts ? kRtPassCounts : 0u);
     fc.more[3] = in.parts;
@@ -2657,6 +2659,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.value[0][0] = static_cast<float>(paths_each);
                 pc.value[0][1] = static_cast<float>(kRtPathsMost);
             } else if (node.shader == RtShader::Sun) {
+                // g_pass.y: the clear layer's pixels its passes show this frame are asked first (rt_sun.hlsl).
+                pc.pass[1] = node.clear ? checker : 0u;
                 // g_pass.w 1: the walk before's average is the filter's own, so it tells where Ultra's second ray is worth its time.
                 pc.pass[3] = !node.clear && !plan.reference && !plan.paths && !plan.guides && history && sun_before_ ? 1u : 0u;
             } else if (node.shader == RtShader::Surface && !node.clear) {
@@ -2792,30 +2796,23 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 second.sharc_data_write = sharc_data_[sharc_rest_ ^ 1u];
                 done = backend_.dispatch(RtShader::SharcClear, second, staged.groups[0], staged.groups[1]);
             }
-            // Transmit's three dispatches are timed apart (kRtTimedExtraNames): its own stretch ends after the water's,
-            // each of the other two has its own.
+            // Water seen from under it, glass and falls each have a build of transmit (rt_transmit.hlsl RT_TRANSMIT_PIXELS), with its
+            // binds and grid, on the frames that can hold them: a pass with none of its pixels on screen still costs .14 ms at native
+            // 4K. Each is timed apart (kRtTimedExtraNames). One refused, T is not written: half of it is not one the clear pass may read.
             unsigned last_stretch = stretch;
-            const auto timed_dispatch = [&](RtShader shader, std::size_t extra) {
-                const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(extra);
+            const std::pair<RtShader, bool> further[] = {
+                {RtShader::TransmitUnder, in.under_water}, {RtShader::TransmitGlass, frame_glass_}, {RtShader::TransmitFall, frame_falls_}};
+            for (std::size_t k = 0; done && node.shader == RtShader::Transmit && k < std::size(further); ++k) {
+                if (!further[k].second) {
+                    continue;
+                }
+                const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(kRtNodeCount + k);
                 if (timing_) {
                     backend_.time_mark(last_stretch, true);
                     backend_.time_mark(own, false);
                 }
                 last_stretch = own;
-                return backend_.dispatch(shader, binds, staged.groups[0], staged.groups[1]);
-            };
-            // The camera under water: the water seen from under its surface is transmit_under's, with transmit's binds
-            // and grid (rt_transmit.hlsl RT_TRANSMIT_PIXELS; transmit leaves those pixels). Refused, T is not written:
-            // half of it is not one the clear pass may read.
-            if (done && node.shader == RtShader::Transmit && in.under_water) {
-                done = timed_dispatch(RtShader::TransmitUnder, kRtTimedTransmitUnder);
-            }
-            // Glass, crystals and bubbles are transmit_glass's, with transmit's binds and grid (RT_TRANSMIT_PIXELS 3;
-            // transmit leaves them): one build of the walk's water and its gems compiled 19.7 s cold (RTQA-051). Only
-            // where the frame's table holds such an item (rt_items_hold_glass): the pass costs 0.14 ms at native 4K
-            // with none of its pixels on screen (Beach Bowl, 12-18), so a stage with no glass pays none of it.
-            if (done && node.shader == RtShader::Transmit && frame_glass_) {
-                done = timed_dispatch(RtShader::TransmitGlass, kRtTimedTransmitGlass);
+                done = backend_.dispatch(further[k].first, binds, staged.groups[0], staged.groups[1]);
             }
             if (timing_ && done) {
                 backend_.time_mark(last_stretch, true);

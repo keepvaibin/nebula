@@ -203,6 +203,7 @@ float sea_drawn_angle() { return max(abs(g_ray.x), 2.0f * abs(g_ray.w) / kWaveLi
 // The slopes read by a quadratic B-spline (a texel's box over the bilinear tent, the box by two-point Gauss: four reads 1 / (2 sqrt 3) of a
 // texel off), not by straight lines between the texels alone, whose kinks a mirror and a bent look draw as a lattice of small squares.
 static bool g_sea_smooth = false;
+static bool g_sea_rough = false;  // the slopes between the texels are good enough: what no picture shows
 // The share of the ripples (a swimmer's, a fall's foot) a read takes: whole, but where the look is bent (rt_transmit.hlsl).
 static float g_sea_ripples_kept = 1.0f;
 
@@ -223,7 +224,7 @@ float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, f
         float2 s = float2(0.0f, 0.0f);
         [loop] for (float t = 0.0f; t < taps; t += 1.0f) {
             const float2 on = place.at + way * (((t + 0.5f) / taps - 0.5f) * along);
-            [branch] if (g_sea_smooth) {
+            [branch] if (g_sea_smooth && !g_sea_rough) {
                 const float fine = max(lod - 0.5f, 0.0f), off = 0.28867513f * texel * exp2(fine);
                 s += 0.25f * (sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(off, off), fine) +
                               sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(-off, off), fine) +
@@ -253,23 +254,9 @@ float sea_held(SeaHead f, float3 up, float3 at, float4 shift, float ripple, floa
     return abs(whole) > 1e-6f ? capped_detail(shift.xyz, ripple, cap, slope_bound).y / whole : 1.0f;
 }
 
-// Whether a body's ring is a slide's track (Loopdeeloop's, Loopdeeswoop's): its rail falls and turns over, its rows' normals a sixth of a turn from the
-// first's or more. A ring that lies level (Sea Slide's) is none.
+// Whether a body's ring is a slide's track (rt_water_scene.h rt_water_slide).
 bool ring_is_slide(uint ring) {
-    if (ring == 0u) {
-        return false;
-    }
-    const uint table = g_at.x + asuint(g_sky_faces.z);
-    const uint2 body = g_items.Load2(table + 16u + (ring & ~kRingHit) * 16u);
-    if (body.y < 9u) {
-        return false;
-    }
-    const float3 first = normalize(asfloat(g_items.Load3(table + body.x + 16u)));
-    float least = 1.0f;
-    [loop] for (uint k = 1u; k < 8u; ++k) {
-        least = min(least, dot(first, normalize(asfloat(g_items.Load3(table + body.x + (body.y * k / 8u) * 32u + 16u)))));
-    }
-    return least < 0.5f;
+    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 28u + (ring & ~kRingHit) * 16u) != 0u;
 }
 // The still surface of the pixel's ring as the eye meets it. A slide's rows are too few for its bends: at the head of Loopdeeswoop's drop their normal
 // faced away from the eye on a stretch the eye sees from above, and what is seen through the water and mirrored in it jumped there along an edge. The
@@ -647,6 +634,7 @@ float3 sea_rise_pair(SeaWater w, float3 at, float3 n, float3 look, float width, 
         const float across = max((k == 0u ? width : wide) * kSeaFootprint, 1e-3f);
         const float3 way = k == 0u ? look : float3(0.0f, 0.0f, 0.0f);
         const float long_ = k == 0u ? stretch : 1.0f;
+        g_sea_rough = k != 0u;
         float unseen;
         SeaMeta seen;
         [branch] if (level) {
@@ -663,6 +651,7 @@ float3 sea_rise_pair(SeaWater w, float3 at, float3 n, float3 look, float width, 
             meta = seen;
         }
     }
+    g_sea_rough = false;
     whole = rises[1];
     return rises[0];
 }

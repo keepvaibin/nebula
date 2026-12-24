@@ -315,10 +315,7 @@ struct Backend::State {
                    : 0u;
     }
 
-    [[nodiscard]] ComPtr<ID3D12Resource> buffer(std::uint64_t bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state,
-                                                D3D12_RESOURCE_FLAGS flags, const wchar_t* name) const {
-        D3D12_HEAP_PROPERTIES hp{};
-        hp.Type = heap;
+    [[nodiscard]] static D3D12_RESOURCE_DESC buffer_desc(std::uint64_t bytes, D3D12_RESOURCE_FLAGS flags) noexcept {
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
         rd.Width = bytes;
@@ -328,11 +325,31 @@ struct Backend::State {
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         rd.Flags = flags;
+        return rd;
+    }
+    [[nodiscard]] ComPtr<ID3D12Resource> buffer(std::uint64_t bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_STATES state,
+                                                D3D12_RESOURCE_FLAGS flags, const wchar_t* name) const {
+        D3D12_HEAP_PROPERTIES hp{};
+        hp.Type = heap;
+        const D3D12_RESOURCE_DESC rd = buffer_desc(bytes, flags);
         ComPtr<ID3D12Resource> out;
         if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&out)))) {
             return {};
         }
         out->SetName(name);
+        return out;
+    }
+
+    // The buffers passes write and the upload copies are placed in heaps: one with memory of its own takes the driver .2 ms to make, .1 to
+    // free and a copy into it eight times as long, and a frame that moves the water's nets makes dozens.
+    static constexpr D3D12_HEAP_PROPERTIES kUploadMemory{D3D12_HEAP_TYPE_CUSTOM, D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE, D3D12_MEMORY_POOL_L0, 0u, 0u};
+    PlacedTextureAllocator own_heap{D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, 64ull << 20};
+    PlacedTextureAllocator upload_heap{D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, 64ull << 20, &kUploadMemory};
+    [[nodiscard]] ComPtr<ID3D12Resource> placed_buffer(std::uint64_t bytes, bool upload) {
+        ComPtr<ID3D12Resource> out;
+        std::uint64_t held = 0u;
+        (void)(upload ? upload_heap : own_heap).create(buffer_desc(bytes, upload ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                                                       upload ? gpu::Use::CopySource : gpu::Use::ComputeWrite, nullptr, out, held);
         return out;
     }
 };
@@ -608,6 +625,8 @@ bool Backend::start(gpu::Device* device, void*) {
     }
     ok = ok && state->make_passes();
     state->set->device = state->device;
+    state->own_heap.initialize(state->device.Get());
+    state->upload_heap.initialize(state->device.Get());
     if (!ok) {
         delete state;
         return false;
@@ -1798,8 +1817,7 @@ bool Backend::queue_times(unsigned frame_slot, void* graphics_queue, QueueTimes&
 
 std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char* name) {
     State::OwnBuffer made;
-    made.buffer = state_->buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, L"Nebula RT Vertices");
+    made.buffer = state_->placed_buffer(bytes, false);
     if (made.buffer == nullptr) {
         return kNoBuffer;
     }
@@ -1821,8 +1839,7 @@ std::uint32_t Backend::make_filled_buffer(std::span<const std::uint8_t> bytes, c
     if (bytes.empty() || s.commands == nullptr) {
         return kNoBuffer;
     }
-    ComPtr<ID3D12Resource> upload = s.buffer(bytes.size(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                             D3D12_RESOURCE_FLAG_NONE, L"Nebula RT Upload");
+    ComPtr<ID3D12Resource> upload = s.placed_buffer(bytes.size(), true);
     if (upload == nullptr) {
         return kNoBuffer;
     }
@@ -1864,8 +1881,7 @@ std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width
     UINT rows = 0u;
     UINT64 row_bytes = 0u, total = 0u;
     s.device->GetCopyableFootprints(&desc, 0u, 1u, 0u, &footprint, &rows, &row_bytes, &total);
-    ComPtr<ID3D12Resource> upload = s.buffer(total, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE,
-                                             L"Nebula RT Upload");
+    ComPtr<ID3D12Resource> upload = s.placed_buffer(total, true);
     void* mapped = nullptr;
     const D3D12_RANGE none{0u, 0u};
     if (upload == nullptr || rows != height || row_bytes != row || FAILED(upload->Map(0u, &none, &mapped)) || mapped == nullptr) {
@@ -2282,8 +2298,7 @@ std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc& desc, s
         }
         total = footprints[layer].Offset + bytes;
     }
-    ComPtr<ID3D12Resource> upload = s.buffer(total, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE,
-                                             L"Nebula RT Upload");
+    ComPtr<ID3D12Resource> upload = s.placed_buffer(total, true);
     void* mapped = nullptr;
     const D3D12_RANGE none{0u, 0u};
     if (upload == nullptr || FAILED(upload->Map(0u, &none, &mapped)) || mapped == nullptr) {
