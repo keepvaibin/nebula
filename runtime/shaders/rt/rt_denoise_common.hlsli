@@ -189,68 +189,60 @@ float4 sum_mean(Sum t) {
     return t.weight > 0.0f ? float4(t.light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
 }
 
-// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl): a pixel's own ray as it is, and
-// nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole of the twelve pixels within two of it that have one, drawn anew at
+// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl): a pixel's own ray as it is, its lone bright ones held already where
+// they were cast (rt_raw_hold.hlsl). A pixel the checkerboard left out takes one ray whole of the twelve pixels within two of it that the board traced, drawn anew at
 // every pixel and frame by a filter a pixel wide (Pharr, Wronski, Salvi, Fajardo, "Filtering After Shading With Stochastic Texture Filtering", 2024): grain, which
 // that denoiser is made for. The mean of the four beside it made a cross of every bright ray, which it kept for a thing of the scene; and the ray of one side for
 // the whole picture moved half of its pixels by one the same way, which it followed: a comb in polished metal, and an image half a pixel off after a turn.
 // Only its own surface's count, by item, facing and plane: by the item alone a body's round back, its strap and the arm before it were one; and where none is
 // its own, the likest of its item.
-// False: no pixel about it has a ray. a: how far off what brings the light stands. `lobes`: a 0 there is a face whose lobe no ray was cast
-// for (R), and is no light to take; else it is a light of none. `sparks`: a ray over twice white and alone among the 5 x 5 about it on its surface is held
-// to them (rt_lone_left), which only a pixel with such a ray asks for; false on a mirror, whose small bright things are what it shows.
-bool denoise_raw(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size, bool lobes, bool sparks, out float4 light) {
-    int2 from = pixel;
-    light = raw.Load(int3(pixel, 0));
-    bool found = light.a >= 0.0f;
-    [branch] if (!found) {
-        const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-        const float room = 0.003f * guide.r + 1.0f;
-        uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);
-        float shares = 0.0f, likest = -1.0e9f;
-        [loop] for (int k = 0; k < 25; ++k) {
-            const int2 by = int2(k % 5 - 2, k / 5 - 2), at = pixel + by;
-            if (((by.x + by.y) & 1) == 0 || any(at < 0) || any(at >= size)) {
-                continue;
-            }
-            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
-            if (!denoise_same_item(guide, theirs) || there.a < 0.0f || (lobes && there.a == 0.0f)) {
-                continue;
-            }
-            const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
-            const float share = facing >= kRtSameFacing && off < 1.0f ? exp(-0.5f * float(dot(by, by))) : 0.0f;
-            shares += share;
-            seed = rt_hash(seed);
-            const bool takes = share > 0.0f ? float(seed >> 8u) * shares < share * 16777216.0f : shares == 0.0f && facing - off > likest;
-            likest = max(likest, facing - off);
-            if (takes) {
-                light = there;
-                from = at;
-                found = true;
-            }
+// The twelve are every other of the 5 x 5 (k 1, 3 .. 23): `have` a bit each, those with a ray. False: none of them has one that may be taken.
+int2 denoise_beside(int k) {
+    return int2(k % 5 - 2, k / 5 - 2);
+}
+bool denoise_raw_from(uint have, Texture2D<float4> guides, int2 pixel, float4 guide, out int2 from) {
+    const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
+    const float room = 0.003f * guide.r + 1.0f;
+    uint seed = rt_hash(uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u);
+    float shares = 0.0f, likest = -1.0e9f;
+    bool found = false;
+    from = pixel;
+    [loop] for (int k = 1; k < 25; k += 2) {
+        if ((have >> uint(k) & 1u) == 0u) {
+            continue;
         }
-    }
-    const float bright = rt_ycocg_luma(max(light.rgb, 0.0f));
-    [branch] if (found && sparks && bright > kRtLoneWhite) {
-        const float3 normal = rt_unpack_normal(guide.a);
-        float others = 0.0f, first = 0.0f, square = 0.0f, count = 0.0f;
-        [loop] for (int k = 0; k < 25; ++k) {
-            const int2 at = pixel + int2(k % 5 - 2, k / 5 - 2);
-            if (all(at == from) || any(at < 0) || any(at >= size)) {
-                continue;
-            }
-            const float4 theirs = guides.Load(int3(at, 0)), there = raw.Load(int3(at, 0));
-            if (denoise_same_item(guide, theirs) && dot(rt_unpack_normal(theirs.a), normal) >= kRtSameFacing && there.a >= 0.0f) {
-                const float luma = rt_ycocg_luma(max(there.rgb, 0.0f)), seen = rt_perceived(luma);
-                others += luma;
-                first += seen;
-                square += seen * seen;
-                count += 1.0f;
-            }
+        const int2 by = denoise_beside(k), at = pixel + by;
+        const float4 theirs = guides.Load(int3(at, 0));
+        if (!denoise_same_item(guide, theirs)) {
+            continue;
         }
-        light.rgb *= rt_lone_left(bright, others / max(count, 1.0f), first, square, count) / bright;
+        const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
+        const float share = facing >= kRtSameFacing && off < 1.0f ? exp(-0.5f * float(dot(by, by))) : 0.0f;
+        shares += share;
+        seed = rt_hash(seed);
+        const bool takes = share > 0.0f ? float(seed >> 8u) * shares < share * 16777216.0f : shares == 0.0f && facing - off > likest;
+        likest = max(likest, facing - off);
+        from = takes ? at : from;
+        found = found || takes;
     }
     return found;
+}
+// A held signal's word at a pixel: a light, or kNoLight or kNoLobe where it has none.
+uint denoise_raw(Texture2D<uint> held, Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
+    uint word = held.Load(int3(pixel, 0));
+    [branch] if (word == kNoLight) {
+        uint have = 0u;
+        [loop] for (int k = 1; k < 25; k += 2) {
+            const int2 at = pixel + denoise_beside(k);
+            const uint theirs = all(at >= 0) && all(at < size) ? held.Load(int3(at, 0)) : kNoLight;
+            have |= theirs < kNoLobe ? 1u << uint(k) : 0u;
+        }
+        int2 from;
+        [branch] if (denoise_raw_from(have, guides, pixel, guide, from)) {
+            word = held.Load(int3(from, 0));
+        }
+    }
+    return word;
 }
 
 #endif  // NEBULA_RT_DENOISE_COMMON_HLSLI

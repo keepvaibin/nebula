@@ -98,8 +98,11 @@ enum class RtRes : std::uint8_t {
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
     // The light on what the screen shows, the lamps' and the bounce's in one, a word a pixel: what a ray that meets such a thing takes in the next frame. The
     // built-in denoiser's last pass writes it (rt_denoise_common.hlsli denoise_seen_light); where another denoiser gets the signals raw, of this frame's rays
-    // alone, a pass of its own (rt_light_seen.hlsl).
+    // alone, the pass that holds those (rt_raw_hold.hlsl).
     LightSeen, LightSeenBefore,
+    // The raw signals as that denoiser's composite takes them, a word a pixel each: the lamps' light, their highlights, the bounce, the reflections, their lone bright
+    // rays held to what is about them where they were cast.
+    LampsHeld, ShineHeld, BounceHeld, MirrorHeld,
     // The reflections (rt_reflect.hlsl): R raw (rgb the radiance seen, a the ray's length: 0 not traced, -1 no ray this frame); of what the
     // ray met: xy how far its image moved on the picture, pixels, previous less current; z 1 where it moves by itself, 2 more where it changes; w how surely the
     // image is that one point's, 0 to 1 (0: nothing met).
@@ -265,8 +268,10 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::LightSeenBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
       RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
-    // The light on what the screen shows, with the signals raw: for the next frame's rays.
-    {RtShader::LightSeen, "light-seen", {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::Guide}, {RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
+    // The raw signals' lone rays held, before the composite gives any pixel a ray of its neighbours; and the light on what the screen shows, for the next frame's rays.
+    {RtShader::RawHold, "raw-hold",
+     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo},
+     {RtRes::LampsHeld, RtRes::ShineHeld, RtRes::BounceHeld, RtRes::MirrorHeld, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
      false, false, false, false, false, false, true},
     // The cache's update rays. Their paths begin on what the screen shows, by the sun and the lamps as traced there (the raw node as the gather's), so they come
     // after the lamps, and nothing waits for them.
@@ -350,15 +355,15 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::RrRoughness},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The traced colour with its specular picture, in one pass: the denoiser's two (t14 the light on the body, t17 what the faces see), the air (t18), each
-    // read where it was written this frame (rt_optional_read). The raw node: this frame's rays (t13 the lamps', t16 the bounce's, t19 the lamps' highlights,
+    // read where it was written this frame (rt_optional_read). The raw node: this frame's rays, held (t13 the lamps', t16 the bounce's, t19 the lamps' highlights,
     // t20 the mirrors'), for an outside denoiser.
     {RtShader::Apply, "apply",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::None, RtRes::DiffuseOut, RtRes::Base, RtRes::None,
       RtRes::SpecularOut, RtRes::Scatter},
      {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::Apply, "apply-raw",
-     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::LightsRaw, RtRes::None, RtRes::Base, RtRes::IndirectRaw,
-      RtRes::None, RtRes::Scatter, RtRes::LightsSpec, RtRes::ReflectRaw},
+     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::LampsHeld, RtRes::None, RtRes::Base, RtRes::BounceHeld,
+      RtRes::None, RtRes::Scatter, RtRes::ShineHeld, RtRes::MirrorHeld},
      {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The cache's means, into the table every pass of this frame read: past them all.
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
@@ -455,9 +460,10 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool raw = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw ||
                      res == RtRes::ReflectHitInfo;
+    const bool held = res >= RtRes::LampsHeld && res <= RtRes::MirrorHeld;
     const bool denoised = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
-    return (node.shader == RtShader::Apply && (raw || denoised || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
-           ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::LightSeen) && raw) ||
+    return (node.shader == RtShader::Apply && (held || denoised || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+           ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::RawHold) && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::SharcUpdate && res != RtRes::None) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||

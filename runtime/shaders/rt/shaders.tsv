@@ -47,7 +47,7 @@ denoise_blur	rt_denoise_blur.hlsl	main	table
 denoise_blur_last	rt_denoise_blur_last.hlsl	main	table
 lines	rt_lines.hlsl	main	table
 line_light	rt_line_light.hlsl	main	table
-light_seen	rt_light_seen.hlsl	main	table
+raw_hold	rt_raw_hold.hlsl	main	table
 reflect_trace	rt_reflect_trace.hlsl	main	table
 hit_order	rt_hit_order.hlsl	main	table
 indirect_trace	rt_indirect_trace.hlsl	main	table

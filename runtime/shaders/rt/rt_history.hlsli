@@ -68,19 +68,39 @@ static const float kRtBoxSpreads = 2.5f, kRtBoxSoft = 0.1f;
 // How surely one of a pixel's nine is a lone bright ray: `top` the brightest's perceived luma, `first` and `square` the sums of all their lumas and of
 // those squared. Measured against the others alone: with the ray in its own mean and spread nothing was ever past them. All nine then show their
 // mean, so the ray's light is spread and none of it lost: the same test holds about each of the nine.
+float rt_lone_room(float mean, float strays) {  // how far over the others' mean a ray is still one of them
+    return 3.0f * strays + 0.1f * mean + 0.01f;
+}
 float rt_lone(float top, float first, float square, float count) {
     const float n = max(count - 1.0f, 1.0f), mean = (first - top) / n, strays = sqrt(max((square - top * top) / n - mean * mean, 0.0f));
-    const float room = 3.0f * strays + 0.1f * mean + 0.01f;
+    const float room = rt_lone_room(mean, strays);
     return count > 2.5f ? saturate((top - mean - room) / room) : 0.0f;
 }
 
-// A lone ray as a denoiser with no such test of its own is handed it (rt_denoise_common.hlsli denoise_raw): the light, by luma, that is left of a ray of
-// `light` where the `count` others about it have the sums `first` and `square` of rt_perceived luma and the mean luma `others`. A ray no more than twice
-// white over them is left whole, however alone: a lamp's light that one ray in ten finds is made of such rays, and all of it stays.
-static const float kRtLoneWhite = 2.0f;
-float rt_lone_left(float light, float others, float first, float square, float count) {
-    const float most = others + kRtLoneWhite, seen = rt_perceived(light);
-    return light > most ? lerp(light, most, rt_lone(seen, first + seen, square + seen * seen, count + 1.0f)) : light;
+// A window of rays as another denoiser is handed them (rt_raw_hold.hlsl): how many, and the sums of their perceived lumas and of those squared.
+struct RtRays {
+    float first, square, count;
+};
+RtRays rt_rays(float first, float square, float count) {
+    RtRays r;
+    r.first = first;
+    r.square = square;
+    r.count = count;
+    return r;
+}
+// The share of its light that one of them, `seen` its perceived luma, keeps: what stands further over the others than rt_lone_room is cut off. All of it where
+// fewer than two others are there to say.
+float rt_ray_kept(RtRays r, float seen) {
+    const float n = max(r.count - 1.0f, 1.0f), mean = max((r.first - seen) / n, 0.0f), strays = sqrt(max((r.square - seen * seen) / n - mean * mean, 0.0f));
+    const float most = mean + rt_lone_room(mean, strays);
+    return r.count > 2.5f && seen > most ? (exp2(most) - 1.0f) / (exp2(seen) - 1.0f) : 1.0f;
+}
+// The share of it that goes to the window's rays: what was cut, as far as kRtLoneGives, in white. A lamp's light that one ray in ten finds is made of such rays, and
+// all of it stays; of a ray of 45 the most is lost, for a patch as bright as that light spread would be is a speck too.
+static const float kRtLoneGives = 2.0f;
+float rt_ray_given(float seen, float kept) {
+    const float cut_ = (1.0f - kept) * (exp2(seen) - 1.0f);
+    return (1.0f - kept) * min(kRtLoneGives / max(cut_, 1e-6f), 1.0f);
 }
 
 struct RtMemory {
@@ -349,15 +369,19 @@ static const float kRtChangingFrames = 7.0f;
 float rt_frames_changing(float most, float share, float rate) {
     return lerp(most, min(most, rt_lasts(kRtChangingFrames, rate)), saturate(4.0f * share));
 }
-// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 where it changes by itself, 3 both.
-float rt_met_told(bool moves, bool changes) {
-    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f);
+// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 more where it changes by itself, 4 more where the ray was `exact`, the mirror's one way:
+// neither its way nor the coat or body it is of was drawn by chance.
+float rt_met_told(bool moves, bool changes, bool exact) {
+    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f) + (exact ? 4.0f : 0.0f);
 }
 bool rt_met_moves(float told) {
     return (uint(told + 0.5f) & 1u) != 0u;
 }
 bool rt_met_changes(float told) {
-    return told > 1.5f;
+    return (uint(told + 0.5f) & 2u) != 0u;
+}
+bool rt_met_exact(float told) {
+    return told > 3.5f;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.

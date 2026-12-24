@@ -61,6 +61,10 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Indirect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Light Seen", ImageFormat::R32ui, RtSize::Full, true},
     {"light-seen-before", ImageFormat::R32ui, RtSize::Full, false},
+    {"Nebula RT Lamps Held", ImageFormat::R32ui, RtSize::Full, false},
+    {"Nebula RT Shine Held", ImageFormat::R32ui, RtSize::Full, false},
+    {"Nebula RT Bounce Held", ImageFormat::R32ui, RtSize::Full, false},
+    {"Nebula RT Mirror Held", ImageFormat::R32ui, RtSize::Full, false},
     {"Nebula RT Reflect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Hit Info", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Hits", ImageFormat::Rgba32ui, RtSize::Full, false},
@@ -562,8 +566,8 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         if (kRtNodes[i].indirect && !rt_keeps_cache(kRtNodes[i]) && (kRtNodes[i].shader == RtShader::IndirectSky) == in.bounce) {
             continue;  // Low's sky light in one pass, or the bounce in three
         }
-        if (kRtNodes[i].shader == RtShader::LightSeen && (!plan.hits || !(plan.lamps || plan.indirect))) {
-            continue;  // no light to keep, or no ray that would ask for it
+        if (kRtNodes[i].shader == RtShader::RawHold && !(plan.lamps || plan.indirect || plan.reflect)) {
+            continue;  // no signal was traced
         }
         if (plan.guides && rt_takes_denoised(kRtNodes[i])) {
             continue;  // the signals go out raw: the composite's raw nodes run
@@ -2710,12 +2714,13 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
             const bool scatter_ran = ran(RtRes::Scatter);
             const auto takes = [&](std::size_t read) { return node.reads[read] != RtRes::None && ran(node.reads[read]); };  // bound and written
-            // g_pass.w. The apply: bit 0 the lamps' light as traced (t13), 1 the denoiser's two (t14, t17), 2 I as traced (t16), 3 the specular
-            // picture is made (rt_specular.hlsli), 4 the air's scatter (t18, rt_scatter.hlsl), 5 the sun's V (t11: its part is on), 6 the lamps' highlights
-            // as traced (t19), 7 R as traced (t20).
+            // g_pass.w. The apply: bit 0 the lamps' raw light (t13), 1 the denoiser's two (t14, t17), 2 the raw I (t16), 3 the specular
+            // picture is made (rt_specular.hlsli), 4 the air's scatter (t18, rt_scatter.hlsl), 5 the sun's V (t11: its part is on), 6 the lamps' raw highlights
+            // (t19), 7 the raw R (t20). A raw signal of a part that is off is held empty: it is not read.
             pc.pass[3] = node.shader == RtShader::Apply && !node.reference
-                             ? (takes(4u) ? 1u : 0u) | (takes(5u) && takes(8u) ? 2u : 0u) | (takes(7u) ? 4u : 0u) | 8u | (takes(9u) ? 16u : 0u) |
-                                   (takes(2u) ? 32u : 0u) | (takes(10u) ? 64u : 0u) | (takes(11u) ? 128u : 0u)
+                             ? (takes(4u) && ran(RtRes::LightsRaw) ? 1u : 0u) | (takes(5u) && takes(8u) ? 2u : 0u) | (takes(7u) && ran(RtRes::IndirectRaw) ? 4u : 0u) | 8u |
+                                   (takes(9u) ? 16u : 0u) | (takes(2u) ? 32u : 0u) | (takes(10u) && ran(RtRes::LightsSpec) ? 64u : 0u) |
+                                   (takes(11u) && ran(RtRes::ReflectRaw) ? 128u : 0u)
                          // The reference's has the sun's V alone, its samples' mean. Not told so, it showed every surface unshadowed.
                          : node.shader == RtShader::Apply ? 32u
                          : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
@@ -2791,8 +2796,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
                 pc.pass[2] = (lit_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (wide_halved ? 32u : 0u);
                 pc.pass[3] = shade_at;
-            } else if (node.shader == RtShader::LightSeen) {
-                pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.w bit 0 the lamps' rays ran, 1 the bounce's
+            } else if (node.shader == RtShader::RawHold) {
+                pc.pass[3] = (takes(0u) && takes(1u) ? 1u : 0u) | (takes(2u) ? 2u : 0u) | (takes(3u) && takes(5u) ? 4u : 0u);  // g_pass.w: the lamps' rays ran, the bounce's, the mirrors'
             } else if (node.shader == RtShader::DenoisePreblur) {
                 // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's word (SignalsHit) is its own.
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);

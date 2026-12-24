@@ -30,9 +30,9 @@
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
 // Factor and Added are one word a pixel each (rt_denoise_packed.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
-// Pass constants: g_pass.w bit 0 the lamps' light as traced (t13), bit 1 the denoiser's two (t14, t17: the raw four are not read), bit 2 I
-// as traced (t16), bit 3 the specular picture is made (not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off:
-// none), bit 6 the lamps' highlights as traced (t19), bit 7 R as traced (t20). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli
+// Pass constants: g_pass.w bit 0 the lamps' raw light (t13), bit 1 the denoiser's two (t14, t17: the raw four are not read), bit 2 the raw I (t16), bit 3 the
+// specular picture is made (not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none), bit 6 the lamps' raw
+// highlights (t19), bit 7 the raw R (t20): the four as traced this frame, their lone rays held (rt_raw_hold.hlsl). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli
 // rt_sharc_find_smooth). It draws no blue noise, whose place t20 is.
 // Two builds: NEBULA_RT_LENS 1 (rt_apply_lens.hlsl) on a frame with a black hole in view, 0 on every other, with no bent ray in it.
 #ifndef NEBULA_RT_LENS
@@ -53,14 +53,14 @@ Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_sun_v : register(t11);     // rgb V filtered (rt_sun_blur's last step)
 Texture2D<float4> g_material : register(t12);
-Texture2D<float4> g_lamps : register(t13);     // rgb D as traced (rt_lights.hlsl); bit 0
+Texture2D<uint> g_lamps : register(t13);       // D raw (rt_lights.hlsl), a word as the denoiser's; bit 0
 Texture2D<uint> g_diffuse : register(t14);     // DiffuseOut: D + I, the light on the body from all but the sun; bit 1
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
-Texture2D<float4> g_indirect : register(t16);  // rgb I as traced, the sky and bounce light (rt_indirect.hlsl); bit 2
+Texture2D<uint> g_indirect : register(t16);    // I raw, the sky and bounce light (rt_indirect.hlsl); bit 2
 Texture2D<uint> g_specular : register(t17);    // SpecularOut: R (I where no lobe is traced) and the lamps' highlights over what the surface mirrors; bit 1
 Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (rt_scatter.hlsl, rt_air_seen); bit 4
-Texture2D<float4> g_lights_spec : register(t19);  // the lamps' highlights as traced (rt_lights.hlsl), over what the surface mirrors; bit 6
-Texture2D<float4> g_reflect : register(t20);   // R as traced (rt_reflect.hlsl); bit 7
+Texture2D<uint> g_lights_spec : register(t19);  // the lamps' highlights raw (rt_lights.hlsl), over what the surface mirrors; bit 6
+Texture2D<uint> g_reflect : register(t20);     // R raw (rt_reflect.hlsl); bit 7
 // Matter Splatter's blurred edge picture (FallOutFieldDraw's mEdgeBlurred, a quarter of the frame), where g_clip.z has
 // kClipEdge.
 Texture2D<float4> g_edge_picture : register(t8);
@@ -434,8 +434,7 @@ float3 sun_lines(float3 at, float3 normal) {
 struct Lit {
     float3 body, about, faces;
 };
-// `rough`: no face of it is smooth enough to show a bright thing as small as it is.
-Lit lit_at(int2 pixel, float4 guide, bool rough) {
+Lit lit_at(int2 pixel, float4 guide) {
     Lit l;
     l.body = l.about = l.faces = max(g_sky_light.rgb, 0.0f);
     [branch] if ((g_pass.w & 2u) != 0u) {
@@ -445,18 +444,20 @@ Lit lit_at(int2 pixel, float4 guide, bool rough) {
         uint across, high;
         g_guide.GetDimensions(across, high);
         const int2 size = int2(across, high);
-        float4 raw;
-        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, g_guide, pixel, guide, size, false, true, raw)) {
-            l.body = l.about = l.faces = max(raw.rgb, 0.0f);
+        [branch] if ((g_pass.w & 4u) != 0u) {
+            const uint bounce = denoise_raw(g_indirect, g_guide, pixel, guide, size);
+            l.body = bounce < kNoLobe ? denoise_light(bounce) : l.body;
+            l.about = l.faces = l.body;
         }
-        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, g_guide, pixel, guide, size, false, true, raw)) {
-            l.body += max(raw.rgb, 0.0f);
+        [branch] if ((g_pass.w & 1u) != 0u) {
+            l.body += denoise_light(denoise_raw(g_lamps, g_guide, pixel, guide, size));
         }
-        if ((g_pass.w & 128u) != 0u && denoise_raw(g_reflect, g_guide, pixel, guide, size, true, rough, raw) && raw.a > 0.0f) {
-            l.faces = max(raw.rgb, 0.0f);
+        [branch] if ((g_pass.w & 128u) != 0u) {
+            const uint mirror = denoise_raw(g_reflect, g_guide, pixel, guide, size);
+            l.faces = mirror < kNoLobe ? denoise_light(mirror) : l.faces;
         }
-        if ((g_pass.w & 64u) != 0u && denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)) {
-            l.faces += max(raw.rgb, 0.0f);
+        [branch] if ((g_pass.w & 64u) != 0u) {
+            l.faces += denoise_light(denoise_raw(g_lights_spec, g_guide, pixel, guide, size));
         }
     }
     return l;
@@ -539,7 +540,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 n = toward ? smooth_ : rt_unoct(normals.ba);
         made = mirror_surface(own_item, material, base.rgb);
         faces = mirror_look(own_item, made, -dot(n, look), 0.0f, kRtFlat);
-        falls = lit_at(pixel.xy, guide, min(made.roughness, faces.coat > 0.0f ? made.coat_roughness : 1.0f) >= 0.1f);
+        falls = lit_at(pixel.xy, guide);
         [branch] if ((g_pass.w & 8u) != 0u && mirror_lit(flags) && (g_more.z & 128u) == 0u) {  // bit 7: the emitters alone
             mirror = rt_specular_picture(g_guide, g_normals, pixel.xy, guide, n, look, made, faces, falls.faces, falls.about,
                                          (sun_traced && sun_known ? sun_v : rt_untraced_v(falls.about)) * (1.0f - material.a));
@@ -663,7 +664,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                            : view == 2u ? rt_lin(base.rgb)
                            : view == 3u ? (square * saturate(turned) + light) * 0.5f  // the sun's, and the sky's and the lamps'
                            : view == 5u ? max(mirror.rgb, 0.0f)
-                           : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : max(g_sky_light.rgb, 0.0f)) * 0.5f
+                           : view >= 6u ? ((g_pass.w & 4u) != 0u ? denoise_light(g_indirect.Load(pixel)) : max(g_sky_light.rgb, 0.0f)) * 0.5f
                            : square * saturate(turned) * 0.5f;
         if (view == 1u) {
             apply_put(id.xy, 0.0f.xxx, rt_display(shown));  // the clear layer's walk shown

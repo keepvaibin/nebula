@@ -36,7 +36,8 @@ namespace galaxy::render {
 // (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
 // Lines finds the glowing lines' segments that light each tile, LineLight sums them at each pixel (rt_lines.hlsli).
-// LightSeen keeps the light on what the screen shows for the rays that meet it, where another denoiser takes the signals raw (rt_light_seen.hlsl); else the built-in denoiser's last pass does.
+// RawHold holds the raw signals' lone bright rays where another denoiser takes them, and keeps the light on what the screen shows for the rays that meet it (rt_raw_hold.hlsl);
+// that light is else the built-in denoiser's last pass's to keep.
 // ReflectTrace and IndirectTrace cast the mirrors' and the bounce's rays, HitOrder sorts what they met for the pass that lights it (rt_hit_record.hlsli);
 // IndirectSky is Low's sky light, whose rays are lit where they are cast.
 enum class RtShader : unsigned {
@@ -44,7 +45,7 @@ enum class RtShader : unsigned {
     Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals, SignalsLight,
     SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseBlur, DenoiseBlurLast, Lines, LineLight,
-    LightSeen, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
+    RawHold, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -54,7 +55,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "signals_light", "surface_clear",
     "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_blur", "denoise_blur_last",
-    "lines", "line_light", "light_seen", "reflect_trace", "hit_order",
+    "lines", "line_light", "raw_hold", "reflect_trace", "hit_order",
     "indirect_trace", "indirect_sky"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");

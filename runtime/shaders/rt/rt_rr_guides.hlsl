@@ -342,9 +342,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         guide_roughness = pbr_mirrors_rough(made, shares);
 #if RT_GUIDES_METALFX
         // A pixel the checkerboard left out: the length of the ray the composite takes for it.
-        float4 taken;
-        if ((g_pass.w & 1u) != 0u && denoise_raw(g_reflect_raw, g_guide, int2(id.xy), guide, int2(int(width), int(height)), true, false, taken)) {
-            hit = taken.a;
+        [branch] if ((g_pass.w & 1u) != 0u && g_reflect_raw.Load(here).a < 0.0f) {
+            uint have = 0u;
+            [loop] for (int k = 1; k < 25; k += 2) {
+                const int2 at = int2(id.xy) + denoise_beside(k);
+                const float way = all(at >= 0) && all(at < int2(int(width), int(height))) ? g_reflect_raw.Load(int3(at, 0)).a : 0.0f;
+                have |= way > 0.0f ? 1u << uint(k) : 0u;
+            }
+            int2 from;
+            hit = denoise_raw_from(have, g_guide, int2(id.xy), guide, from) ? g_reflect_raw.Load(int3(from, 0)).a : 0.0f;
         }
 #else
         RrLobe lobe;
