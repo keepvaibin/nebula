@@ -14,7 +14,8 @@
 // take 1.25 of their spread, so a wave's or a moving reflection's change is taken at once; the pixel's own ray does not widen
 // that. A spike is first brought down to what a ray brings there (rt_outlier).
 // The frames it holds are counted: a pixel just come into view is the mean of its face about it for the most part, then takes a
-// half, a third, as its frames come, where a fixed eighth kept its first ray's grain in it for as many frames. The cover (a) is this frame's: the renderer draws rgb over the scene by
+// half, a third, as its frames come, where a fixed eighth kept its first ray's grain in it for as many frames. It holds eight where the picture in it stands,
+// two or three where waves, falling water or the eye's own way move it (rt_clear_frames): eight showed each wave where it had been. The cover (a) is this frame's: the renderer draws rgb over the scene by
 // it (RenderCore::rt_clear_over), so an edge stays where it is.
 // Below High the clear layer is traced on a checkerboard (rt_checker.hlsli): a pixel it left out this frame is first
 // filled from its four neighbours that were traced, those of its item at its depth (an edge's other side is never
@@ -44,11 +45,6 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);    // rgb light ove
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_shown : register(u1);  // as the renderer draws it: toned, fogged, a this frame's cover
 // Pass constants: g_pass.y the checkerboard (rt_checker.hlsli); g_pass.w 1: the clear layer ran the frame before (its
 // history and guide hold it).
-
-// The frames the average holds at most: water's waves move its reflections every frame, so a short memory.
-float most_frames() {
-    return 8.0f * rt_history_scale();
-}
 
 // The light of a ray that does meet a light here, as a rule: the squares' sum over the light's (a light one ray in forty meets at forty
 // times the mean is forty by this, not one), from the rays about the pixel, or the history's own light, the larger.
@@ -197,8 +193,22 @@ void held_add(inout Held h, Place p, int2 size, float4 guide) {
     h.weight += weight * p.share;
 }
 
-// Where the frame before showed what a pixel of water shows: `under` the bed's picture, `over` the mirror's, each by its share of the light.
-void water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Place under, inout Place over) {
+// Where the frame before saw a thing far off that the eye sees along `look`: a mirror's sky (else `own`).
+float2 far_place(float3 on, float3 look, float2 own) {
+    float2 at;
+    return rr_seen_before(g_ray_before, rr_before(g_before[0], g_before[1], g_before[2], on + look * kRrFarImage), at) ? at : own;
+}
+// How far what glass, ice or a crystal shows slid over it since the frame before (rt_clear_frames): what stands far off, by how sharp an image its faces hold.
+float glass_slides(int2 pixel, float4 guide, float4 motion) {
+    const float2 centre = float2(pixel) + 0.5f, own = centre + motion.xy;
+    const float3 on = rt_eye_ray(g_ray, centre) * guide.r;
+    return distance(far_place(on, normalize(on), own), own) * rr_mirror_share(g_material.Load(int3(pixel, 0)).r) * rt_history_scale();
+}
+
+// Where the frame before showed what a pixel of water shows: `under` the bed's picture, `over` the mirror's, each by its share of the light. Returns how far
+// it slides over the water in ways the two do not follow (rt_clear_frames): by the waves' lean, which throws the mirror's picture twice as far and the bed's by a
+// quarter of its depth, and, the mirrored thing's distance being unknown, by the eye's way.
+float water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Place under, inout Place over) {
     const float2 centre = float2(pixel) + 0.5f, own = centre + motion.xy;
     const float3 on = rt_eye_ray(g_ray, centre) * guide.r, look = normalize(on);
     const float4 faces = g_normals.Load(int3(pixel, 0));
@@ -212,14 +222,16 @@ void water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Plac
     under.share = 1.0f - over.share;
     under.at = own;
     over.at = own;
+    float beneath = 0.0f, slides = 0.0f;
     // The bed: the ground drawn there, or nothing as far down as a look goes; its picture as deep as the light the water lets by has come from.
     [branch] if (under.share > 0.0f) {
         const float3 bed = place_at(pixel);
         const float deep = bed.z < 0.0f ? max(dot(on - bed, level), 0.0f) : kWaterLongestLook;
         const float3 clear = below ? float3(1.0f, 1.0f, 1.0f) : rt_water_view(deep / max(-dot(look, level), 0.1f));
         const float ior = below ? 1.0f / kShadeIorWater : kShadeIorWater;
+        beneath = rr_light_deep(deep, max(clear.r, max(clear.g, clear.b)));
         bool through;
-        const float3 seen = rr_seen_under(on, look, level, rr_light_deep(deep, max(clear.r, max(clear.g, clear.b))), ior, through);
+        const float3 seen = rr_seen_under(on, look, level, beneath, ior, through);
         const float3 down = seen - on, beside = down - level * dot(down, level);
         float2 at;
         if (through && rr_seen_before(g_ray_before, rr_seen_through(on_then, level_then, rr_before(g_before[0], g_before[1], g_before[2], seen), ior, length(beside)), at)) {
@@ -229,16 +241,16 @@ void water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Plac
     // The mirror: its rays' lengths are kept nowhere, so its picture is far off; the waves' own bend draws it to them (a ripple holds the sky's picture in itself).
     [branch] if (over.share > 0.0f) {
         const float rough = g_material.Load(int3(pixel, 0)).r;
-        float2 at;
-        if (rr_seen_before(g_ray_before, rr_before(g_before[0], g_before[1], g_before[2], on + look * kRrFarImage), at)) {
-            const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], on + reflect(look, waves) * kRrFarImage);
-            const float2 flat = at - own;
-            const float2 bent = flat + denoise_bent(g_guide, g_normals, pixel, guide, size, waves, rt_normal_before(waves), on_then, seen, rt_lobe_tells(rough, kRrFarImage, most_frames()));
-            // In a trough near its focus the picture runs off without end: no farther than twice a flat water's.
-            const float most = 2.0f * length(flat) + 1.0f;
-            over.at = own + bent * min(1.0f, most / max(length(bent), 1e-6f)) * rr_mirror_share(rough);
-        }
+        const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], on + reflect(look, waves) * kRrFarImage);
+        const float2 flat = far_place(on, look, own) - own;
+        const float2 bent = flat + denoise_bent(g_guide, g_normals, pixel, guide, size, waves, rt_normal_before(waves), on_then, seen,
+                                                rt_lobe_tells(rough, kRrFarImage, rt_lasts(kRtClearFrames, rt_history_scale())));
+        // In a trough near its focus the picture runs off without end: no farther than twice a flat water's.
+        const float most = 2.0f * length(flat) + 1.0f;
+        over.at = own + bent * min(1.0f, most / max(length(bent), 1e-6f)) * rr_mirror_share(rough);
+        slides = length(flat) * rr_mirror_share(rough) * over.share * rt_history_scale();
     }
+    slides += distance(waves, level) * lerp(0.25f * beneath / length(on), 2.0f, over.share) / abs(g_ray.x);
     under.sheet = true;
     under.on = on_then;
     under.normal = level_then;
@@ -249,6 +261,7 @@ void water_places(int2 pixel, float4 guide, float4 motion, int2 size, inout Plac
     over.away = motion.z;
     under.taken = under.share > 0.0f ? shows_four(size, guide, under) : 0u;
     over.taken = over.share > 0.0f ? shows_four(size, guide, over) : 0u;
+    return slides;
 }
 
 // On the tiles that hold any of the layer, and those that did the frame before (rt_primary_vis.hlsl held_before): there it leaves the picture empty.
@@ -305,15 +318,19 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
     const uint klass = in_item != 0u ? g_items.Load(g_at.x + (in_item - 1u) * kItemBytes + 44u) & 255u : 0u;
     const int2 size = int2(width, height);
     Held was_held = (Held)0;
+    float slides = kRtSlidesWhole;  // a fall and foam run by themselves
     if (rt_history() && g_pass.w != 0u) {
         const float4 motion = g_motion.Load(int3(pixel, 0));
         if (motion.z > 0.0f) {
             // The two pictures in the water; a pixel with no ray about it holds what the surface itself showed, and its cover.
             [branch] if (klass == kClassWater && raw.a > 0.0f) {
                 Place under = (Place)0, over = (Place)0;
-                water_places(pixel, guide, motion, size, under, over);
+                slides = water_places(pixel, guide, motion, size, under, over);
                 held_add(was_held, under, size, guide);
                 held_add(was_held, over, size, guide);
+            }
+            [branch] if (klass != kClassWater && klass != kClassWaterFoam) {
+                slides = glass_slides(pixel, guide, motion);
             }
             [branch] if (was_held.weight < 0.01f) {
                 // Its surface there: the same item at the distance it had (2 % and a unit), facing within kFacetAgree of what it faced then.
@@ -368,6 +385,6 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
     }
     // The history's age by how much of the reprojected footprint is the same surface: half or more keeps it whole
     // (rt_sun_time.hlsl's rule), a sliver beside a disocclusion little.
-    const float count = min(rt_revalidated(frames / weight) * saturate(weight * 2.0f) + 1.0f, most_frames());
+    const float count = min(rt_revalidated(frames / weight) * saturate(weight * 2.0f) + 1.0f, rt_clear_frames(slides, rt_history_scale()));
     put(id, guide, lerp(clamp(sum / weight, max(mean - room, 0.0f), mean + room), here, 1.0f / count), count, raw.a);
 }

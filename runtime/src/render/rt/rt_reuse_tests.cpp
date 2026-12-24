@@ -1241,6 +1241,25 @@ static void a_mark_is_as_strong_as_the_change() {
     std::printf("the upscaler's mark: no step over %.3f: %s\n", static_cast<double>(step), good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// The clear layer's memory (rt_clear_frames): a glint that runs over water by some pixels a frame, a pixel wide, shown by the average. How long the trail is
+// that holds an eightieth of its light; and still water, noisy by its one ray, keeps the long memory at every rate. The fault: eight frames for all.
+static void waves_leave_no_trail() {
+    const auto trail = [](float slides) {
+        const float frames = g_blind ? kRtClearFrames : rt_clear_frames(slides, 1.0f);
+        float light = 1.0f;
+        int k = 0;
+        for (; light / frames > 0.1f / kRtClearFrames && k < 200; ++k) {  // its share of the picture `k` frames after it went by
+            light *= 1.0f - 1.0f / frames;
+        }
+        return slides * static_cast<float>(k);
+    };
+    const float glint = trail(4.0f), slow = trail(1.0f);
+    const bool still = rt_clear_frames(0.0f, 1.0f) == 8.0f && rt_clear_frames(0.5f, 4.0f) == 32.0f && rt_clear_frames(100.0f, 1.0f) == 2.5f && rt_clear_frames(100.0f, 0.25f) == 1.0f;
+    const bool good = g_blind ? glint > 60.0f : glint <= 36.0f && slow <= 18.0f && still;
+    g_ok = g_ok && good;
+    std::printf("a glint on running water: a trail of %.0f pixels, %.0f where it runs slowly: %s\n", static_cast<double>(glint), static_cast<double>(slow), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // The noise an average is thought to hold (rt_noise_left) against what it holds, where a reservoir shows one sample for several frames: the
 // slow average of 30 frames, 4000 pixels each a row of lights drawn at random and kept for 8 frames. And two ages in one half float, all of
 // them. The fault: every frame taken for a light of its own, and the specks a still view keeps are called the picture.
@@ -2298,6 +2317,7 @@ int main() {
         blur_over_space();
         polished_metal_has_neighbours();
         a_mark_is_as_strong_as_the_change();
+        waves_leave_no_trail();
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();
         a_disc_lies_along_a_bend();

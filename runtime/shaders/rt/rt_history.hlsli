@@ -98,6 +98,15 @@ float rt_lasts(float frames, float rate) {
     return max(frames * rate, 1.0f);
 }
 
+// ---- The clear layer's memory (rt_clear_time.hlsl): kRtClearFrames where it stands still, down to kRtClearMovingFrames where what is seen in it moves over it by
+// itself: waves that bend it, a fall's water, a mirrored thing that slides as the eye goes by. `slides`: by how many pixels, a sixtieth of a second for what the
+// eye does. Under kRtSlidesLeast no pixel holds another's light; at kRtSlidesWhole a memory of eight spread a wave's glint over thirty pixels.
+static const float kRtClearFrames = 8.0f, kRtClearMovingFrames = 2.5f;
+static const float kRtSlidesLeast = 0.5f, kRtSlidesWhole = 4.0f;
+float rt_clear_frames(float slides, float rate) {
+    return rt_lasts(lerp(kRtClearFrames, kRtClearMovingFrames, smoothstep(kRtSlidesLeast, kRtSlidesWhole, slides)), rate);
+}
+
 // How much of a young average (`frames` behind it) is what the picture showed there and not its own few rays' mean: all of it up to kRtYoungFrames,
 // while the picture shows the older averages about it (rt_denoise_blur.hlsl), none from kRtShownFrames on. Kept beside the memory and never in it,
 // the smooth patch gave way to four rays' grain on its fifth frame. What was shown stands for kRtShownFrames of them (RtMemory's `stands`).
