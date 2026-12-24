@@ -104,6 +104,26 @@ bool the_gate_follows_the_start_the_setting_and_the_stop() {
     return ok;
 }
 
+// A first start with the setting off: the back end starts for its pipelines alone, and nothing is ever traced by it.
+bool made_ahead_it_draws_nothing() {
+    bool ok = true;
+    {
+        const fake::ScopedRtOn on;
+        set_rt_wanted(false);
+        Backend refused;
+        ok &= expect(!refused.start(nullptr), "the setting off: the start is refused");
+        set_rt_ahead(true);
+        Backend backend;
+        ok &= expect(backend.start(nullptr) && backend.started(), "made ahead: the back end starts");
+        ok &= expect(!rt_active() && !rt_will_trace(), "made ahead: not active, and no frame will be traced");
+        ok &= expect(rt_makes_pipelines(), "made ahead: the raster's visibility forms are made too");
+        backend.stop();
+        set_rt_ahead(false);
+        ok &= expect(!rt_makes_pipelines(), "the screen gone: nothing is made any more");
+    }
+    return ok;
+}
+
 // Turned on in play: the back end is started and the gate stays down while it warms (core/rt_warming.h), so no renderer takes a
 // frame for a traced one; then one call puts it up.
 bool the_gate_waits_for_the_warming() {
@@ -147,6 +167,7 @@ int main() {
     ok &= the_setting_off_allocates_nothing();
     ok &= a_device_that_cannot_trace_allocates_nothing();
     ok &= the_gate_follows_the_start_the_setting_and_the_stop();
+    ok &= made_ahead_it_draws_nothing();
     ok &= the_gate_waits_for_the_warming();
     ok &= two_back_ends_count();
     if (ok) {

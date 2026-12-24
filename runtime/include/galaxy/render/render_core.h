@@ -209,6 +209,7 @@ public:
                 g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
+    void set_start_prepared() noexcept { start_prepared_.store(true, std::memory_order_release); }
     // Taken by the render thread's next queueing of the registered pipelines (render_api.h).
     void drain_pipelines() noexcept { pipelines_drain_.store(true, std::memory_order_release); }
     [[nodiscard]] TextureStore& textures() noexcept { return texture_store_; }
@@ -368,6 +369,7 @@ private:
     std::chrono::steady_clock::time_point rt_chunk_from_{};  // this render chunk began, and the interval before it (the warming's share)
     double rt_chunk_interval_ms_ = 0.0;
     bool rt_hold_start_ = false;  // a hidden start waits for them once its walk has queued the raster's (rt_hold_for_start)
+    std::atomic<bool> start_prepared_{false};  // the first start's screen is over: the tracer's pipelines are made ahead no longer (rt_follow_setting)
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
     bool rt_request_refusal_told_ = false;  // a request no menu offers, named once (rt_requested_parts)
     std::uint32_t rt_waiting_told_ = 0u;  // the RtWait bits last named in the log while a start waits (rt_ready_told)

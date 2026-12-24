@@ -4523,7 +4523,10 @@ uint32_t svc_option(void*, uint32_t what) {
             return mods;
         }
 #if defined(NEBULA_HOST_RENDERER)
-        gPipelinesPrepared = gPipelinesPrepared || !pipelines_wait(true);
+        if (!gPipelinesPrepared && !pipelines_wait(true)) {
+            gPipelinesPrepared = true;
+            galaxy::render::set_start_prepared();
+        }
         return gPipelinesPrepared ? 0u : 2u;
 #else
         return 0u;
