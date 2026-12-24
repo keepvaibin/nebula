@@ -69,7 +69,7 @@ namespace {
         rLight.mKeySeen = first ? rLight.mKeyGoal : left > cShadowFollow ? rLight.mKeySeen + cShadowFollow
                                                 : left < -cShadowFollow ? rLight.mKeySeen - cShadowFollow
                                                                         : rLight.mKeyGoal;
-        if (rLight.mWhite) {
+        if (rLight.mWhite && LookChoices::whitensSmoke(NebulaHost::option(NEBULA_OPTION_LOOK))) {
             ParticleSubstance::whiten(rLight.mKey, rLight.mAmbient, rLight.mKeySeen);
         }
         rLight.mFound = true;
@@ -93,7 +93,7 @@ void ParticleLighting::start(ParticleLight* pLight, const ParticleSubstanceData*
 }
 
 void ParticleLighting::update(const EffectSystem* pSystem) {
-    if (!LookChoices::lightsSprites(NebulaHost::option(NEBULA_OPTION_LOOK)) || !::hasLights()) {
+    if (!Frame::effectLight() || !::hasLights()) {
         return;
     }
     const u32 step = NebulaFrameClock::count();
@@ -110,8 +110,8 @@ void ParticleLighting::update(const EffectSystem* pSystem) {
 
 void ParticleLighting::rows(const ParticleLight& rLight, u32 soft, f32* pOut) {
     pOut[0] = rLight.mOptics.mGain;
-    // Where no light has been found (the screen's effects, a scene without lights) it is as painted, as it is in a look that lights no sprite.
-    pOut[1] = rLight.mFound && LookChoices::lightsSprites(NebulaHost::option(NEBULA_OPTION_LOOK)) ? rLight.mOptics.mScatter : 0.0f;
+    // Where no light has been found (the screen's effects, a scene without lights) it is as painted.
+    pOut[1] = rLight.mFound ? rLight.mOptics.mScatter : 0.0f;
     pOut[2] = rLight.mOptics.mAsymmetry;
     pOut[3] = rLight.mOptics.mFade;
     for (u32 c = 0; c < 3; c++) {
