@@ -428,6 +428,17 @@ PostProcessStatus live(Aa aa, unsigned quality, AaRun ran, bool wanted = true) {
     return s;
 }
 
+void auto_follows_the_look() {
+    galaxy::render::RenderConfig config{};
+    config.aa_mode = 2u;
+    config.ray_tracing_enabled = true;
+    expect(galaxy::render::post_process_settings_from(config).aa == Aa::kAuto, "auto smooths the traced picture");
+    config.ray_tracing_enabled = false;
+    expect(galaxy::render::post_process_settings_from(config).aa == Aa::kOff, "auto leaves the original look's edges");
+    config.aa_mode = 1u;
+    expect(galaxy::render::post_process_settings_from(config).aa == Aa::kSmaa, "SMAA chosen smooths every look");
+}
+
 void texts() {
     using galaxy::render::anti_aliasing_row_text;
     using galaxy::render::post_process_caps_text;
@@ -882,6 +893,7 @@ int main() {
     hdr_output();
     plans();
     texts();
+    auto_follows_the_look();
     fallbacks();
     self_test_on_warp();
     scene_aa_on_warp();

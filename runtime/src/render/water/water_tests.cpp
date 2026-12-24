@@ -2096,6 +2096,11 @@ void test_shader_guard() {
               "water: a fall's white is streaks, more the farther it has fallen, closing into foam at its foot");
         check(of.find("w.water=max(w.white,lerp(1.0f,kFallFilm*(1.0f-side),max(w.broken,side*w.air)));") != std::string::npos,
               "water: a torn fall is open between its streaks, and frays at its sides");
+        // One smooth sheet (the owner, 12-23): no rows of streaks that all end at once, no edge of the river's bed behind it.
+        check(waves.find("y=p.y+float((seed>>8u)&0xFFFFu)/65536.0f") != std::string::npos,
+              "water: each strand of a fall begins at a time of its own");
+        check(foam_branch.find("seen=fall_river(s.at,look,fp,seen,froth,fall_w.air);t=lerp(seen,") != std::string::npos,
+              "water: behind a sheet below its lip stands the river it pours from");
         // Its face rougher as it takes up air and its sharp mirror gone to the sky's mean light, or it mirrors whole palm
         // trees as polished glass (the owner, 12-22).
         check(waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
@@ -5324,7 +5329,8 @@ void test_ring_water() {
     std::printf("ring water: the slab keeps %.3f of red against green (planted 500: %.3f)\n", red_kept(depth_), red_kept(500.0f));
     check(red_kept(depth_) < 0.8f && red_kept(depth_) > 0.5f && red_kept(500.0f) > 0.8f, "ring water: thin over the sky it still reads a slight cyan");
     // Mario shows where he is in every water (the owner, 12-23): the look at him goes straight, in and out, and a bent one passes him.
-    check(transmit.find("straight=!rt_eye_under()&&water_shows_mover(s.at,place_at(int2(id.xy)),int2(id.xy));dir=straight?look:refract(") != std::string::npos &&
+    check(transmit.find("straight=!rt_eye_under()&&water_shows_mover(s.at,look,place_at(int2(id.xy)),int2(id.xy));dir=straight?look:refract(") != std::string::npos &&
+              squash(function_body(transmit_text, "bool water_shows_mover(")).find("water_nearest(place,look,max(deep_in-slack,0.0f),deep_in+slack,true)>=0.0f") != std::string::npos &&
               transmit.find("dir=straight?look:leaves?bent:reflect(dir,h.ns);") != std::string::npos,
           "water: what moves shows where the game draws it");
     check(transmit.find("if(got.moving&&way_kind==kWayWater&&!straight&&!(past_mover>0.0f)){constfloatstill_far=water_nearest(q_from,q_dir,got.far_,q_reach,false);") != std::string::npos,

@@ -33,6 +33,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the ima
 
 static const uint kTaps = 7u;  // the pixel and six about it
 static const float kReach = 3.5f;  // pixels
+static const float kStandIn = 1e-4f;  // the weight of a tap that faces another way: next to nothing beside one that does not
 
 // A pixel of a surface: its two signals made.
 void gather_pixel(uint2 id, int2 size) {
@@ -55,15 +56,10 @@ void gather_pixel(uint2 id, int2 size) {
     const bool fill_specular = own_r.a < 0.0f || (!traced && own_i.a < 0.0f);
     const float reach = kReach * smoothstep(0.03f, 0.3f, rough);
     Sum d = (Sum)0, i = (Sum)0, r = (Sum)0, s = (Sum)0;
-    if (own_d.a >= 0.0f) {
-        sum_add(d, own_d.rgb, own_d.a, 1.0f);
-    }
-    if (own_i.a >= 0.0f) {
-        sum_add(i, own_i.rgb, own_i.a, 1.0f);
-    }
     float2 bodies = float2(0.0f, 0.0f);
     float met = 0.0f, asked = 0.0f;
-    // One disc for both signals: the specular takes the taps its lobe reaches. (k 0: the pixel's own, the diffuse's taken above.)
+    bool alone = true;  // no tap faces as the pixel does
+    // One disc for both signals: the specular takes the taps its lobe reaches. (k 0: the pixel's own, the diffuse's taken below.)
     const bool fill = fill_diffuse || fill_specular;
     [loop] for (uint k = 0u; k < kTaps; ++k) {
         const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kReach;
@@ -84,9 +80,11 @@ void gather_pixel(uint2 id, int2 size) {
             w = denoise_plane(denoise_place(at, theirs.r), place, normal, room);
             lobe = w * (direct && fill_specular ? rt_specular_facing(facing, max(rough, 0.1f)) : length(disc) <= reach + 0.25f ? rt_specular_facing(facing, rough) : 0.0f);
             w *= facing >= kRtSameFacing ? 1.0f : 0.0f;
+            alone = alone && w <= 0.0f;
+            w = max(w, kStandIn);
         }
-        const float4 around = bounce && k != 0u && (w > 0.0f || (!traced && lobe > 0.0f)) ? g_bounce.Load(there) : own_i;
-        [branch] if (w > 0.0f && k != 0u) {
+        const float4 around = bounce && k != 0u ? g_bounce.Load(there) : own_i;
+        [branch] if (k != 0u) {
             if (lamps) {
                 const float4 lamp = g_lamps.Load(there);
                 if (lamp.a >= 0.0f) {
@@ -116,6 +114,15 @@ void gather_pixel(uint2 id, int2 size) {
                 sum_add(s, shine.rgb, shine.a > 0.0f ? shine.a : kFar, lobe);
             }
         }
+    }
+    // The pixel's own: whole, or where it is alone (a finger, a blade of grass a pixel wide) one among its item's taps, whatever they face. By itself
+    // it had one ray's light, and none on the frames the checkerboard leaves it out: black and coloured specks.
+    const float own = alone ? kStandIn : 1.0f;
+    if (own_d.a >= 0.0f) {
+        sum_add(d, own_d.rgb, own_d.a, own);
+    }
+    if (own_i.a >= 0.0f) {
+        sum_add(i, own_i.rgb, own_i.a, own);
     }
     const bool have_d = d.weight > 0.0f, have_i = i.weight > 0.0f, have_r = r.weight > 0.0f, have_s = s.weight > 0.0f;
     const float4 all_d = sum_mean(d), all_r = sum_mean(r), all_s = sum_mean(s);
@@ -156,7 +163,8 @@ void gather_pixel(uint2 id, int2 size) {
     float2 move = motion.xy;
     const float rate = rt_history_scale();
     float most = rt_lasts(kRtSlowFrames, rate);
-    if (motion.z > 0.0f) {
+    // (A lobe that is not traced shows bounce light: that is the surface's own and goes with it.)
+    [branch] if (motion.z > 0.0f && (traced || !mirrors)) {
         const float share = rr_mirror_share(smooth_as);
         const float3 look = normalize(place);
         const float3 smooth_ = rt_unoct(g_normals.Load(here).rg);
@@ -181,8 +189,8 @@ void gather_pixel(uint2 id, int2 size) {
         [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
             const float3x3 turned = (float3x3)to_before;
             const float3 faced = moves ? normal_before : mul(turned, facing), along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
-            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before) -
-                     rt_image_steps(on_before, faced, along, under, none, none, seen_before);
+            const float2 flat = rt_image_steps(on_before, faced, along, under, none, none, seen_before, float2(0.0f, 0.0f), 0.0f);
+            whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before, flat, rt_lobe_tells(smooth_as, hit, most)) - flat;
         }
         // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
         // the other: at the mean of the two moves stood the image of neither.
@@ -192,7 +200,7 @@ void gather_pixel(uint2 id, int2 size) {
         const float hides = rt_lobe_hides(smooth_as, guide.r, rt_image_distance(hit, bulge), abs(g_ray.x));
         most = rt_frames_drifting(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(move, whole), hides, rt_lasts(4.0f, rate));
         most = lerp(most, min(most, kRtFreshFrames), other);
-    } else {
+    } else if (motion.z <= 0.0f) {
         most = 0.0f;
     }
     g_move[id] = rt_finite(float4(clamp(move, -30000.0f, 30000.0f), rough, most));

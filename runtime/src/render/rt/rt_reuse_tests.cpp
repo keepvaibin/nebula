@@ -553,32 +553,41 @@ constexpr int kWide = 64;
 enum class Fault { None, Box, Long, Own };
 struct Memory {
     std::vector<RtMemory> was = std::vector<RtMemory>(kWide * kWide, RtMemory{{}, {}, 0.0f, 0.0f, 0.0f}), next = was;
-    // What the pixels far about say of the light (rt_denoise_temporal.hlsl wide_change): sixteen over a disc of 24, turned a pixel and a frame.
+    // What the pixels far about say of the light (rt_denoise_temporal.hlsl wide_tap): sixteen over a disc of 24
+    // for one pixel of each 4 x 4, and the four of a group of 8 x 8 together for each of its pixels.
     uint turns = 0u;  // 0: they are not asked
     void follow(const std::vector<float3>& now) {
-        std::vector<RtMemory> after = was;
-        for (int i = 0; i < kWide * kWide; ++i) {
-            const float turn = 6.2831853f * rt_random(turns);
+        struct Taps {
             float3 sum, fast, slow, off_now, off_kept;
+        };
+        std::vector<Taps> found(kWide * kWide / 64);
+        for (int kin = 0; kin < kWide * kWide / 16; ++kin) {
+            const float turn = 6.2831853f * rt_random(turns);
+            const int px = kin % (kWide / 4) * 4 + static_cast<int>(rt_random(turns) * 4.0f), py = kin / (kWide / 4) * 4 + static_cast<int>(rt_random(turns) * 4.0f);
+            Taps& all = found[static_cast<size_t>(py / 8 * (kWide / 8) + px / 8)];
             for (int k = 0; k < 16; ++k) {
                 const float angle = static_cast<float>(k) * 2.39996323f + turn, away = 24.0f * std::sqrt((static_cast<float>(k) + 0.5f) / 16.0f);
-                const int x = i % kWide + static_cast<int>(std::floor(away * std::cos(angle) + 0.5f)), y = i / kWide + static_cast<int>(std::floor(away * std::sin(angle) + 0.5f));
+                const int x = px + static_cast<int>(std::floor(away * std::cos(angle) + 0.5f)), y = py + static_cast<int>(std::floor(away * std::sin(angle) + 0.5f));
                 const size_t at = static_cast<size_t>((y + kWide) % kWide * kWide + (x + kWide) % kWide);
                 const float3 a = now[at] - was[at].fast, b = was[at].fast - was[at].slow;
-                sum = sum + now[at];
-                fast = fast + was[at].fast;
-                slow = slow + was[at].slow;
-                off_now = off_now + a * a;
-                off_kept = off_kept + b * b;
+                all.sum = all.sum + now[at];
+                all.fast = all.fast + was[at].fast;
+                all.slow = all.slow + was[at].slow;
+                all.off_now = all.off_now + a * a;
+                all.off_kept = all.off_kept + b * b;
             }
+        }
+        std::vector<RtMemory> after = was;
+        for (int i = 0; i < kWide * kWide; ++i) {
+            const Taps& all = found[static_cast<size_t>(i / kWide / 8 * (kWide / 8) + i % kWide / 8)];
             float3 about;
             for (int k = 0; k < 9; ++k) {
                 about = about + now[static_cast<size_t>((i / kWide + k / 3 - 1 + kWide) % kWide * kWide + (i % kWide + k % 3 - 1 + kWide) % kWide)] * (1.0f / 9.0f);
             }
             RtMemory& m = after[static_cast<size_t>(i)];
             if (m.frames >= 0.5f) {
-                m = rt_widely_followed(m, rt_wide_change(sum, fast, off_now, 16.0f, rt_unperceived(m.spread, rt_ycocg_luma(m.slow)), kRtWideSureNow),
-                                       rt_wide_change(fast, slow, off_kept, 16.0f, 0.0f, kRtWideSureKept), about);
+                m = rt_widely_followed(m, rt_wide_change(all.sum, all.fast, all.off_now, 64.0f, rt_unperceived(m.spread, rt_ycocg_luma(m.slow)), kRtWideSureNow),
+                                       rt_wide_change(all.fast, all.slow, all.off_kept, 64.0f, 0.0f, kRtWideSureKept), about);
             }
         }
         was.swap(after);
@@ -777,6 +786,29 @@ static void a_swelling_light_is_followed_by_the_wall_about_it() {
     g_ok = g_ok && good;
     std::printf("a light that swells threefold in a second is shown %.1f %% off with a little grain, %.1f %% where one ray in two brings it; one in five still: %.1f %% of grain, %.1f %% with the far"
                 " pixels asked: %s\n", off[Fine] * 100.0, off[Few] * 100.0, off[Alone] * 100.0, off[Still] * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// A pixel with no neighbour of its own surface, a finger's or a strap's: its rays' noise is no change of its light (rt_grain_alone). One ray in three
+// bright: the grain it shows, and the frames it holds. The fault: a grain of none, as one pixel's spread is.
+static void a_pixel_alone_keeps_its_memory() {
+    uint seed = 19u;
+    double square = 0.0, frames = 0.0;
+    constexpr int kPixels = 2000;
+    for (int p = 0; p < kPixels; ++p) {
+        RtMemory m = {{}, {}, 0.0f, 0.0f, 0.0f};
+        for (int f = 0; f < 90; ++f) {
+            const float3 now = grey(rt_random(seed) < 0.33333f ? 1.4f : 0.3f), middle = rt_perceive(now);
+            const float3 grain = m.frames >= 1.0f && !g_blind ? rt_grain_alone(grey(0.0f), middle - rt_perceive(m.fast), 1.0f) : grey(0.0f);
+            float changed = 0.0f;
+            m = rt_remember(m, now, now, middle, grain, kRtSlowFrames, 1.0f, changed);
+        }
+        square += (static_cast<double>(m.slow.x) / 0.66667 - 1.0) * (static_cast<double>(m.slow.x) / 0.66667 - 1.0) / kPixels;
+        frames += static_cast<double>(m.frames) / kPixels;
+    }
+    const double grain = std::sqrt(square);
+    const bool good = g_blind ? grain > 0.4 : grain < 0.25 && frames > 12.0;
+    g_ok = g_ok && good;
+    std::printf("a pixel alone on its surface holds %.1f frames and shows %.0f %% of grain: %s\n", frames, grain * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A patch just uncovered: its first frames are shown filled from the older light about it (rt_denoise_history_fix.hlsl), and its memory goes on from
@@ -2013,7 +2045,7 @@ static void bent_mirrors() {
         const auto step = [&](float3 w) { return (w - look * (dot(w, n) / dot(look, n))) * pixel; };
         const auto turn = [&](float3 w) { return (w - (c.ring ? float3{0.0f, 0.0f, w.z} : float3{0.0f, 0.0f, 0.0f})) * (side / c.radius); };
         const float3 a = step(u), b = step(v), none = {0.0f, 0.0f, 0.0f};
-        const float2 bent = rt_image_steps(on - c.was, n, a, b, turn(a), turn(b), seen - c.was), flat = rt_image_steps(on - c.was, n, a, b, none, none, seen - c.was);
+        const float2 flat = rt_image_steps(on - c.was, n, a, b, none, none, seen - c.was, {0.0f, 0.0f}, 0.0f), bent = rt_image_steps(on - c.was, n, a, b, turn(a), turn(b), seen - c.was, flat, 0.0f);
         // Where the ray that is mirrored at a place of the surface passes the thing, seen from where the eye was: Newton's steps along the surface.
         float3 truth = on;
         const auto miss = [&](float3 p) {
@@ -2038,6 +2070,29 @@ static void bent_mirrors() {
     g_ok = g_ok && ok;
 }
 
+// About a hollow's focus the steps' solve has no answer: how far apart the pixels look for one image, of things from three quarters to five quarters of the
+// focus's way (hundreds of pixels: grains of a lamp strewn over a ring). A third of that way off it the lobe's say must not be felt.
+static void a_hollow_at_its_focus() {
+    const float3 eye = {0.0f, 0.0f, 600.0f}, was = {5.0f, 0.0f, 600.0f}, n = {0.0f, 0.0f, 1.0f}, a = {0.36f, 0.0f, 0.0f}, b = {0.0f, 0.36f, 0.0f}, none = {0.0f, 0.0f, 0.0f};
+    const float radius = 300.0f;  // its focus 200 off for an eye 600 away: 1 / 600 + 1 / i = 2 / 300
+    const auto steps = [&](float way, float rough) {
+        const float3 seen = reflect(normalize(eye * -1.0f), n) * way;
+        const float2 flat = rt_image_steps(was * -1.0f, n, a, b, none, none, seen - was, {0.0f, 0.0f}, 0.0f);
+        return rt_image_steps(was * -1.0f, n, a, b, a * (-1.0f / radius), b * (-1.0f / radius), seen - was, flat, g_blind ? 0.0f : rt_lobe_tells(rough, way, kRtSlowFrames)).x - flat.x;
+    };
+    float least = 1e9f, most = -1e9f;
+    for (int k = 0; k <= 20; ++k) {
+        const float x = steps(150.0f + 5.0f * static_cast<float>(k), 0.25f);
+        least = min(least, x);
+        most = max(most, x);
+    }
+    const float off = std::abs(steps(130.0f, 0.25f) - steps(130.0f, 0.0f));
+    const bool good = g_blind ? most - least > 300.0f : most - least < 70.0f && off < 0.2f;
+    g_ok = g_ok && good;
+    std::printf("a hollow about its focus: neighbours look %.1f pixels apart for one image, and %.2f off away from it: %s\n", static_cast<double>(most - least), static_cast<double>(off),
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
@@ -2051,6 +2106,7 @@ int main() {
         spikes();
         mirrors();
         bent_mirrors();
+        a_hollow_at_its_focus();
         blur_over_space();
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();
@@ -2069,6 +2125,7 @@ int main() {
         a_memory_lasts_as_long_at_any_rate();
         a_quiet_light_is_shown_as_it_comes();
         a_swelling_light_is_followed_by_the_wall_about_it();
+        a_pixel_alone_keeps_its_memory();
         an_uncovered_patch_stays_smooth();
         a_lone_ray_is_shared();
         another_things_image();
