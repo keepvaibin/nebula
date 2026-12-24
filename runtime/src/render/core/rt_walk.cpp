@@ -1892,7 +1892,7 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
 // (t1, at byte g_pass.w) into the Rgba8 image (rt_noise_fill.hlsl). False when it could not be recorded this frame (the
 // next tries again; the passes read the image as it is meanwhile).
 bool RtWalk::fill_noise(const RtFrameInput& in, const rt::PassBinds& common) {
-    static_assert(sizeof(kRtBlueNoise) == std::size_t{128u} * 128u * 4u);  // one slice; the shader makes the others from it
+    static_assert(sizeof(kRtBlueNoise) == std::size_t{64u} * 64u * 64u * 2u);  // 64 slices of two numbers; the shader lays them out
     const RtUpload bytes = in.allocate(sizeof(kRtBlueNoise), 256u);
     const RtUpload pass = in.allocate(256u, 256u);
     if (bytes.cpu == nullptr || pass.cpu == nullptr) {

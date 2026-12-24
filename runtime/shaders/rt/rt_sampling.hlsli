@@ -66,7 +66,7 @@ float3 rt_within(float3 toward, float spread, float2 u) {
 
 // A normal of the GGX distribution as the view sees it (the distribution of Heitz 2018, "Sampling the GGX
 // Distribution of Visible Normals", D_V(m) = G1(v) max(v.m, 0) D(m) / v.n), drawn by Dupuy and Benyoub 2023,
-// "Sound and Robust Visible-Normal Sampling" (the visible hemisphere as the half vectors of the view and a point of a
+// "Sampling Visible GGX Normals with Spherical Caps" (the visible hemisphere as the half vectors of the view and a point of a
 // spherical cap): the same distribution with no basis about the view, about `n`, for the view `v` (toward the eye),
 // alpha = roughness squared; the direction it reflects v to. A view under the shading horizon is taken at its horizon.
 // `bound`: how much of the cap under the horizon is kept, 1 the whole (rt_ggx_bound: what can still reflect over it).
