@@ -915,9 +915,8 @@ static void a_light_that_changes_is_told_without_a_ray() {
     const bool changes = rt_frames_changing(30.0f, 1.0f, 1.0f) >= 6.0f && rt_frames_changing(30.0f, 1.0f, 1.0f) <= 8.0f && rt_frames_changing(30.0f, 0.25f, 1.0f) == kRtChangingFrames &&
                          rt_frames_changing(30.0f, 0.0f, 1.0f) == 30.0f && rt_frames_changing(120.0f, 1.0f, 4.0f) == 4.0f * kRtChangingFrames && rt_frames_changing(3.0f, 1.0f, 1.0f) == 3.0f;
     bool told = true;
-    for (int k = 0; k < 8; ++k) {
-        const float met = rt_met_told((k & 1) != 0, (k & 2) != 0, (k & 4) != 0);
-        told = told && rt_met_moves(met) == ((k & 1) != 0) && rt_met_changes(met) == ((k & 2) != 0) && rt_met_exact(met) == ((k & 4) != 0);
+    for (int k = 0; k < 4; ++k) {
+        told = told && rt_met_moves(rt_met_told((k & 1) != 0, (k & 2) != 0)) == ((k & 1) != 0) && rt_met_changes(rt_met_told((k & 1) != 0, (k & 2) != 0)) == ((k & 2) != 0);
     }
     double least[2] = {1.0, 1.0}, behind[2] = {};
     int soon = 99;
@@ -1130,7 +1129,7 @@ static void a_lone_ray_is_shown_by_no_neighbour() {
     } signals[] = {{"the lamps' light", [&] { return 0.2f * (0.5f + draw()); }},
                    {"their highlights", [&] { return draw() < 0.25f ? 0.4f * draw() : 0.02f * draw(); }},
                    {"the bounce", [&] { return -0.15f * std::log(max(draw(), 0.02f)); }},
-                   {"a polished face's reflection", [&] { return 0.3f + 0.05f * draw(); }},
+                   {"an exact mirror's image", [&] { return 0.3f + 0.05f * draw(); }},
                    {"the glowing lines' light", [&] { return 0.3f + 0.3f * draw(); }},
                    {"the glowing lines' highlight", [&] { return 0.6f * draw() * draw(); }}};
     for (const auto& signal : signals) {

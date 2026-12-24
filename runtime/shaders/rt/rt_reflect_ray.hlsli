@@ -10,7 +10,6 @@
 #define NEBULA_RT_REFLECT_RAY_HLSLI
 #include "rt_mirror.hlsli"
 #include "rt_hit_record.hlsli"
-#include "rt_history.hlsli"  // kRtMirrorRough
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -58,7 +57,6 @@ struct MirrorRay {
     PbrSurface made;
     float mirrors;     // the share of the light its faces send back
     float roughness;   // the lobe's that was chosen
-    bool exact;        // its mirror's one way, no part of it drawn by chance
     float3 weight;     // what the ray's light is times (mirror_choose)
     float3 from, dir;
     uint seed;         // the pixel's own stream, past the draws of the lobe
@@ -66,7 +64,7 @@ struct MirrorRay {
 MirrorRay mirror_ray(uint2 px) {
     const int3 here = int3(px, 0);
     MirrorRay r;
-    r.cast_ = r.exact = false;
+    r.cast_ = false;
     r.guide = g_guide.Load(here);
     r.material = g_material.Load(here);
     r.n = float3(0.0f, 0.0f, 1.0f);
@@ -96,8 +94,7 @@ MirrorRay mirror_ray(uint2 px) {
     // A direction of the lobe, as often as the surface sends light along it (rt_ggx_way): with one ray a pixel the
     // estimate is the lobe's mean.
     float3 dir = reflect(look, r.n);
-    r.exact = r.roughness < kRtMirrorRough && !(shares.coat > 0.0f);
-    if (r.roughness >= kRtMirrorRough) {
+    if (r.roughness >= 0.03f) {
         dir = rt_ggx_way(r.n, -look, s.normal, r.roughness * r.roughness, rt_sample(px, slice_frame, kSampleReflect));
     }
     if (dot(dir, s.normal) <= kReflectLift) {

@@ -21,7 +21,7 @@
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
 // mirror image moved on the picture since the frame before, pixels (previous less current, as the surface's motion); z 1 where it
 // is a thing that moves or bends by itself, 2 more where the light it brings changes by itself (rt_history.hlsli rt_met_told: a pulsing lamp, a picture that runs
-// over its surface, water, a particle, first met or on the way), which the denoiser holds for fewer frames, 4 more where no chance chose the ray's way; w how surely the image is that one point's: 1 for a
+// over its surface, water, a particle, first met or on the way), which the denoiser holds for fewer frames; w how surely the image is that one point's: 1 for a
 // mirror, falling as the lobe widens. xy, w and the 1 are 0 where nothing was met or a still thing was: what stands still a denoiser follows by the ray's length
 // (rt_rr_motion.hlsli, rt_denoise_preblur.hlsl). A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: rt_reflect_ray.hlsli's (g_pass.y the preset: at 2 and 3 the lights are shadowed at hits; g_pass.z bits 3 and 5 the checkerboards);
@@ -248,7 +248,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
         seen = mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, seen);
         changes = changes || rt_apart(rt_perceive(seen), rt_perceive(bare)) > kSpriteTells;
     }
-    told.z = rt_met_told(told.z > 0.5f, changes, ray.exact);
+    told.z = rt_met_told(told.z > 0.5f, changes);
     g_hit_info[px] = rt_finite(told);
     // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
     // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.

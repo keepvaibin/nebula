@@ -3065,7 +3065,7 @@ bool the_hot_passes_ask_for_less() {
     const auto apart = [](const std::string& text) { return holds(text, "o = min(o, known);\n                lamps = known - o;") && holds(text, "metal_hit && shown, lamps, seed);"); };
     ok &= expect(apart(mirror) && !apart(changed(mirror, "o = min(o, known);\n                lamps = known - o;", "o = known;")), "rt_reflect.hlsl: a hit's lamps and its bounce told apart");
     // Another denoiser gets no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane, and each as it was held where it was cast.
-    // Planted: a signal read as it is; the normal not asked; a signal handed on unheld; a polished face's rays left alone; its exact mirror's held.
+    // Planted: a signal read as it is; the normal not asked; the lamps' highlights, and the mirrors' rays, handed on unheld.
     const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl");
     const auto fed = [](const std::string& text) {
         return holds(text, "denoise_raw(g_indirect, g_guide, pixel, guide, size)") && holds(text, "denoise_raw(g_lamps, g_guide, pixel, guide, size)") &&
@@ -3081,15 +3081,11 @@ bool the_hot_passes_ask_for_less() {
     const std::string hold = shader("rt_raw_hold.hlsl");
     const auto all_held = [](const std::string& text) {
         return holds(text, "held[kLamps] = held_ray(kLamps, ") && holds(text, "held[kShine] = held_ray(kShine, ") && holds(text, "held[kBounce] = held_ray(kBounce, ") &&
-               holds(text, "held[kMirror] = rt_met_exact(g_hit_info.Load(int3(id.xy, 0)).z) ? s_rays[middle][kMirror] : held_ray(kMirror, ") &&
-               holds(text, "cast_ ? rt_ray_kept(rays, top[kind]) < 1.0f : ") && !holds(text, "g_material");
+               holds(text, "held[kMirror] = held_ray(kMirror, ") && holds(text, "cast_ ? rt_ray_kept(rays, top[kind]) < 1.0f : ") && !holds(text, "g_material") && !holds(text, "g_hit_info");
     };
-    const auto by_chance = [](const std::string& text) { return holds(text, "r.exact = r.roughness < kRtMirrorRough && !(shares.coat > 0.0f);\n    if (r.roughness >= kRtMirrorRough) {"); };
     ok &= expect(all_held(hold) && !all_held(changed(hold, "held[kShine] = held_ray(kShine, ", "held[kShine] = s_rays[middle][kShine]; none = (")) &&
-                     !all_held(changed(hold, "rt_met_exact(g_hit_info.Load(int3(id.xy, 0)).z) ? s_rays[middle][kMirror] : ", "")) && by_chance(shader("rt_reflect_ray.hlsli")) &&
-                     !by_chance(changed(shader("rt_reflect_ray.hlsli"), "r.roughness < kRtMirrorRough && !(shares.coat > 0.0f)", "r.roughness < 0.1f")) &&
-                     holds(mirror, "told.z = rt_met_told(told.z > 0.5f, changes, ray.exact);"),
-                 "rt_raw_hold.hlsl: every raw signal's lone rays are held where they were cast, but an exact mirror's");
+                     !all_held(changed(hold, "held[kMirror] = held_ray(kMirror, ", "held[kMirror] = s_rays[middle][kMirror]; none = (")),
+                 "rt_raw_hold.hlsl: every raw signal's lone rays are held where they were cast, on every face");
     // One ray whole for a pixel with none, and no other asked where it has its own: a mean of those beside it makes a cross of each bright one. Drawn at each pixel
     // for itself: the ray of one side for the whole picture moves half of it by a pixel the same way. Water and glass, whose ways are no lobe's, take the mean.
     // Planted: one draw for all pixels.
@@ -3109,9 +3105,9 @@ bool the_hot_passes_ask_for_less() {
     };
     ok &= expect(own_alone(time) && !own_alone(changed(time, "if (at == middle || tile_on_plane(at, pixel, int2(x, y), place, normal)) {", "{")), "rt_denoise_temporal.hlsl: a change is told over the pixel's own surface alone");
     const auto tells = [](const std::string& text) {
-        return holds(text, "#define RT_LOOK_CHANGES 1") && holds(text, "bool changes = look_.changes;") && holds(text, "told.z = rt_met_told(told.z > 0.5f, changes, ray.exact);\n    g_hit_info[px] = rt_finite(told);");
+        return holds(text, "#define RT_LOOK_CHANGES 1") && holds(text, "bool changes = look_.changes;") && holds(text, "told.z = rt_met_told(told.z > 0.5f, changes);\n    g_hit_info[px] = rt_finite(told);");
     };
-    ok &= expect(tells(mirror) && !tells(changed(mirror, "told.z = rt_met_told(told.z > 0.5f, changes, ray.exact);", "")) && holds(shade, "l.changes = l.changes || rt_item_changes(read_item);") &&
+    ok &= expect(tells(mirror) && !tells(changed(mirror, "told.z = rt_met_told(told.z > 0.5f, changes);", "")) && holds(shade, "l.changes = l.changes || rt_item_changes(read_item);") &&
                      holds(first_pass, "rt_frames_changing(") && holds(first_pass, "rt_met_changes(") && holds(time, "rt_frames_changing(most, traits_changes(traits) ? 1.0f : 0.0f, rate)"),
                  "what changes by itself is told, and held for a few frames");
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");

@@ -369,19 +369,15 @@ static const float kRtChangingFrames = 7.0f;
 float rt_frames_changing(float most, float share, float rate) {
     return lerp(most, min(most, rt_lasts(kRtChangingFrames, rate)), saturate(4.0f * share));
 }
-// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 more where it changes by itself, 4 more where the ray was `exact`, the mirror's one way:
-// neither its way nor the coat or body it is of was drawn by chance.
-float rt_met_told(bool moves, bool changes, bool exact) {
-    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f) + (exact ? 4.0f : 0.0f);
+// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 where it changes by itself, 3 both.
+float rt_met_told(bool moves, bool changes) {
+    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f);
 }
 bool rt_met_moves(float told) {
     return (uint(told + 0.5f) & 1u) != 0u;
 }
 bool rt_met_changes(float told) {
-    return (uint(told + 0.5f) & 2u) != 0u;
-}
-bool rt_met_exact(float told) {
-    return told > 3.5f;
+    return told > 1.5f;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.
