@@ -388,9 +388,9 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
-// Stretches timed beside the nodes' own: transmit's further dispatches (rt_walk.cpp record), each a line of its own in the pass
-// times and the benchmark's table. "transmit" is then the water, seen from over it or from under it.
-inline constexpr const char* kRtTimedExtraNames[] = {"transmit-glass", "transmit-fall"};
+// Stretches timed beside the nodes' own: transmit's and clear's further dispatches (rt_walk.cpp kFirst), each a line of its own in the
+// pass times and the benchmark's table. "transmit" and "clear" are then the water, seen from over it or from under it.
+inline constexpr const char* kRtTimedExtraNames[] = {"transmit-glass", "transmit-fall", "clear-glass", "clear-fall"};
 inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
 inline constexpr const char* rt_timed_name(std::size_t n) {
     return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];
@@ -2145,7 +2145,7 @@ struct RtPlan {
 // what the earlier one wrote (the denoiser's first pass, g_pass.w: RtWalk::frame).
 [[nodiscard]] bool rt_node_needs(const RtNode& later, const RtNode& earlier) noexcept;
 // The real-time plan in the order RtWalk::frame records it: by levels of the frame graph, each node one level past the
-// last node it needs (rt_node_needs), the plan's order kept within a level. The nodes of a level need nothing of each
+// last node it needs (rt_node_needs); within a level those that cast rays first, else in the plan's order. The nodes of a level need nothing of each
 // other: they are prepared with one batch of barriers (rt::Backend::prepare) and run side by side, so the frame waits
 // once a level, not once a pass. The reference's and the path tracer's plans keep their own order (not scheduled).
 struct RtSchedule {

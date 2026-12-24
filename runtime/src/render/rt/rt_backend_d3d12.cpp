@@ -1505,7 +1505,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         }
         for (const std::uint32_t write : binds.writes) {
             if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
-                if (image->use == gpu::Use::ComputeWrite) {
+                if (image->use == gpu::Use::ComputeWrite && !binds.write_apart) {
                     again[again_count].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                     again[again_count].UAV.pResource = image->texture.Get();
                     ++again_count;
@@ -1760,11 +1760,21 @@ void Backend::time_mark(unsigned stretch, bool end) {
     if (s.times == nullptr || stretch >= kTimedStretches) {
         return;
     }
-    const UINT at = (s.frame_slot * kTimedStretches + stretch) * 2u;
-    s.commands->EndQuery(s.times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at + (end ? 1u : 0u));
-    if (end) {
-        s.commands->ResolveQueryData(s.times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at, 2u, s.times_read.Get(), std::uint64_t{at} * 8u);
-        s.timed[s.frame_slot][stretch] = true;
+    const auto at = [&](unsigned n) { return (s.frame_slot * kTimedStretches + n) * 2u; };
+    s.commands->EndQuery(s.times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at(stretch) + (end ? 1u : 0u));
+    if (!end) {
+        return;
+    }
+    s.timed[s.frame_slot][stretch] = true;
+    // A copy between two dispatches holds them apart (1.5 ms of a 4K walk): the passes' marks are copied out with the walk's own.
+    const unsigned passes_end = kTimedPassFirst + kTimedPasses;
+    for (unsigned n = stretch == kTimedWalk ? kTimedPassFirst : passes_end; n < passes_end; ++n) {
+        if (s.timed[s.frame_slot][n]) {
+            s.commands->ResolveQueryData(s.times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at(n), 2u, s.times_read.Get(), std::uint64_t{at(n)} * 8u);
+        }
+    }
+    if (stretch < kTimedPassFirst || stretch >= passes_end) {
+        s.commands->ResolveQueryData(s.times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at(stretch), 2u, s.times_read.Get(), std::uint64_t{at(stretch)} * 8u);
     }
 }
 

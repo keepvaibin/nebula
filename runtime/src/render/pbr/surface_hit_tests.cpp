@@ -353,7 +353,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     {
         const float3 map = {0.97f, 0.45f, 0.01f};
         double deep = 0.0, thin = 0.0, red_deep = 0.0, red_thin = 0.0, light_deep = 0.0, light_thin = 0.0;
-        int slid = 0, ringed = 0, lined = 0, planted = 0;
+        int slid = 0, ringed = 0, lined = 0, rings_planted = 0;
         for (int n = 0; n < 2000; ++n) {
             ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
             p.word = thick_word(kThickHoney, 5u, 31u);
@@ -369,7 +369,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             ThickKind waves = thick_kind_of(kThickHoney);
             waves.length_ = kThickFlowLength, waves.swell = kThickFlowSwell, waves.seconds = kThickFlowSeconds;
             const ThickSwell ripple = thick_swell(waves, level.place, level.smooth_, float3(level.width, 0.0f, 0.0f), float3(0.0f, 0.0f, level.width), level.seconds);
-            planted += thick_flow(normalize(level.smooth_ - ripple.rise), level.view) > 0.1f ? 1 : 0;
+            rings_planted += thick_flow(normalize(level.smooth_ - ripple.rise), level.view) > 0.1f ? 1 : 0;
             cell_side.smooth_ = normalize(float3(0.2f, 0.97f, -0.15f));
             ringed += thick_seen(field, level, true).flow > 0.1f ? 1 : 0;
             lined += thick_seen(field, cell_side, true).flow > 0.1f ? 1 : 0;
@@ -382,8 +382,8 @@ void thick_liquids_have_depth_and_a_slow_swell() {
         }
         expect(deep > thin + 600.0 && red_deep > 1.08 * red_thin && light_deep < 0.92 * light_thin, "honey is darker and redder the deeper it is");
         expect(slid > 200, "its clouds lie under its skin: " + std::to_string(slid));
-        expect(ringed == 0 && lined > 100 && planted > 20, "honey's bright lines run at a cell's sides alone: " + std::to_string(lined) + " there, " + std::to_string(ringed) +
-                                                               " near its middle, planted (the waves in full) " + std::to_string(planted));
+        expect(ringed == 0 && lined > 100 && rings_planted > 20, "honey's bright lines run at a cell's sides alone: " + std::to_string(lined) + " there, " + std::to_string(ringed) +
+                                                               " near its middle, planted (the waves in full) " + std::to_string(rings_planted));
         // Nothing laid on it is paler than its own gold: the soft light at its most leaves the blue under a tenth of the red (planted: the cream light).
         const auto blue = [&](const float3 sheen) { return (map.z + kThickHoneySheenMost * (sheen.z - map.z)) / (map.x + kThickHoneySheenMost * (sheen.x - map.x)); };
         expect(blue(kThickHoneySheen) < 0.03f && blue(float3(1.0f, 0.86f, 0.52f)) > 0.05f, "honey stays a deep gold under its own soft light");

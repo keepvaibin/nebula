@@ -31,6 +31,8 @@ primary_vis	rt_primary_vis.hlsl	main	table
 apply	rt_apply.hlsl	main	table
 accumulate	rt_accumulate.hlsl	main	table
 clear	rt_clear.hlsl	main	table
+clear_glass	rt_clear_glass.hlsl	main	table
+clear_fall	rt_clear_fall.hlsl	main	table
 volume_ref	rt_volume_ref.hlsl	main	table
 clear_time	rt_clear_time.hlsl	main	table
 pose	rt_pose.hlsl	main	table

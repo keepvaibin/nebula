@@ -367,7 +367,7 @@ VkPipelineStageFlags2 Backend::State::waits_for(const PassBinds& binds) const {
         shared = shared || (mark(read) & kWritten) != 0u;
     }
     for (const std::uint32_t write : binds.writes) {
-        shared = shared || (mark(write) & (kWritten | kRead)) != 0u;
+        shared = shared || (mark(write) & (binds.write_apart ? kRead : kWritten | kRead)) != 0u;
         copied = copied || (mark(write) & kCopied) != 0u;  // a copy read it: the write waits for the copy
     }
     if (binds.write_buffer != kNoBuffer) {

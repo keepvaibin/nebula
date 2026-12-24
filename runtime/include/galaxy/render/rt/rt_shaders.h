@@ -39,8 +39,8 @@ namespace galaxy::render {
 enum class RtShader : unsigned {
     Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
-    SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightBoundary, Signals, SurfaceClear,
-    ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Lines, LineLight, Count
+    SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
+    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Lines, LineLight, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -48,8 +48,9 @@ inline constexpr const char* kRtShaderNames[] = {
     "probe", "skin", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time", "sun_blur", "reactive", "reference",
     "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
-    "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear", "apply_lens", "sun_soft", "denoise_preblur",
-    "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur", "lines", "line_light"};
+    "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
+    "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur",
+    "lines", "line_light"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -123,13 +124,13 @@ struct RtHoldWatch {
 };
 
 // The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water, through glass, crystals and bubbles, through
-// falls, its under-water part, the layer's colour and its filter over time). Transmit is four builds of one file
-// (rt_transmit.hlsl RT_TRANSMIT_PIXELS), as one it compiled 19.7 s cold on Direct3D 12 at 382 kB of DXIL: the slowest, so
+// falls, its under-water part, the layer's colour, a build each for water, glass and falls, and its filter over time). Transmit is four
+// builds of one file (rt_transmit.hlsl RT_TRANSMIT_PIXELS), as one it compiled 19.7 s cold on Direct3D 12 at 382 kB of DXIL: the slowest, so
 // a start begins them first.
 [[nodiscard]] constexpr bool rt_shader_clear_layer(RtShader shader) noexcept {
     return shader == RtShader::Transmit || shader == RtShader::TransmitUnder || shader == RtShader::TransmitGlass ||
-           shader == RtShader::TransmitFall || shader == RtShader::Clear ||
-           shader == RtShader::ClearTime;
+           shader == RtShader::TransmitFall || shader == RtShader::Clear || shader == RtShader::ClearGlass ||
+           shader == RtShader::ClearFall || shader == RtShader::ClearTime;
 }
 
 // Each of `passes` made by `make(pass)` (true: made), the passes shared out over worker threads, up to the machine's

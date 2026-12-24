@@ -203,7 +203,6 @@ float sea_drawn_angle() { return max(abs(g_ray.x), 2.0f * abs(g_ray.w) / kWaveLi
 // The slopes read by a quadratic B-spline (a texel's box over the bilinear tent, the box by two-point Gauss: four reads 1 / (2 sqrt 3) of a
 // texel off), not by straight lines between the texels alone, whose kinks a mirror and a bent look draw as a lattice of small squares.
 static bool g_sea_smooth = false;
-static bool g_sea_rough = false;  // the slopes between the texels are good enough: what no picture shows
 // The share of the ripples (a swimmer's, a fall's foot) a read takes: whole, but where the look is bent (rt_transmit.hlsl).
 static float g_sea_ripples_kept = 1.0f;
 
@@ -224,7 +223,7 @@ float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, f
         float2 s = float2(0.0f, 0.0f);
         [loop] for (float t = 0.0f; t < taps; t += 1.0f) {
             const float2 on = place.at + way * (((t + 0.5f) / taps - 0.5f) * along);
-            [branch] if (g_sea_smooth && !g_sea_rough) {
+            [branch] if (g_sea_smooth) {
                 const float fine = max(lod - 0.5f, 0.0f), off = 0.28867513f * texel * exp2(fine);
                 s += 0.25f * (sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(off, off), fine) +
                               sea_slope(g_sea_slopes, g_wrap, tile, c, on + float2(-off, off), fine) +
@@ -634,7 +633,6 @@ float3 sea_rise_pair(SeaWater w, float3 at, float3 n, float3 look, float width, 
         const float across = max((k == 0u ? width : wide) * kSeaFootprint, 1e-3f);
         const float3 way = k == 0u ? look : float3(0.0f, 0.0f, 0.0f);
         const float long_ = k == 0u ? stretch : 1.0f;
-        g_sea_rough = k != 0u;
         float unseen;
         SeaMeta seen;
         [branch] if (level) {
@@ -651,9 +649,25 @@ float3 sea_rise_pair(SeaWater w, float3 at, float3 n, float3 look, float width, 
             meta = seen;
         }
     }
-    g_sea_rough = false;
     whole = rises[1];
     return rises[0];
+}
+
+// The slopes at one end of sea_curvature_level: two readings `across` the way they change in, where sea_slopes_seen's spline takes four. With the
+// ends kCurveEnds of the reach apart the net on the bed has the spline's contrast and lies within a tenth of it, for half the readings.
+static const float kCurveEnds = 1.16f, kCurveAcross = 0.36f;
+float2 sea_slopes_across(SeaHead f, SeaPlace place, float3 heights, float2 across, float width) {
+    const float2 way = across.x * place.by_x + across.y * place.by_z;
+    float2 sum = float2(0.0f, 0.0f);
+    [loop] for (uint c = 0u; c < kCascades; ++c) {
+        if (!(heights[c] > 0.0f)) {
+            continue;
+        }
+        const float tile = f.tile[c], fine = max(sea_lod(width, tile) - 0.5f, 0.0f);
+        const float2 off = way * (kCurveAcross * tile / float(kFftSize) * exp2(fine));
+        sum += heights[c] * (sea_slope(g_sea_slopes, g_wrap, tile, c, place.at + off, fine) + sea_slope(g_sea_slopes, g_wrap, tile, c, place.at - off, fine));
+    }
+    return sea_by_place(place, 0.5f * kWavesShown * sum);
 }
 
 // sea_curvature on a level body, its ways the body's own (side, front). What changes slowly over `reach` is read once, at its
@@ -684,13 +698,12 @@ float3 sea_curvature_level(SeaHead f, SeaBody b, float3 at, float reach) {
     const float drawn = clamp(1.0f + held * (shift.w - 1.0f), 0.4f, 2.5f);
     float2 fade = float2(0.0f, 0.0f);
     held *= b.kind == kSeaBowl ? bowl_rate(p, b.radius, kWavesRimFade, fade) : 1.0f;
-    const float off = 0.5f * reach, from = off / sqrt(drawn);
+    const float off = 0.5f * reach, from = kCurveEnds * off / sqrt(drawn);
     float2 ends[4];
     [unroll] for (uint k = 0u; k < 4u; ++k) {
         const float2 way = (k & 1u) == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f);
         const float turn = k < 2u ? 1.0f : -1.0f;
-        float unseen;
-        ends[k] = sea_slopes_seen(f, sea_beside(place, way * (turn * from)), heights, float2(0.0f, 0.0f), width, 1.0f, unseen);
+        ends[k] = sea_slopes_across(f, sea_beside(place, way * (turn * from)), heights, way.yx, width) / kCurveEnds;
         if (b.rippled > 0.0f) {
             ends[k] += ripples_shade_at(g_sea_ripples, fine, wake, here + way * (turn * off)).xy;
         }

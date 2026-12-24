@@ -765,7 +765,8 @@ bool no_ray_starts_past_its_end() {
 
 // The clear layer's refraction (rt_transmit.hlsl): whether a build traces a pixel is asked (transmit_takes) before the loop that traces it.
 // Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame over Sand Clock on Apple's M6 at
-// 2560x1440. Each class has its build, and its tiles; rt_clear.hlsl reads no T of a class with none.
+// 2560x1440. Each class has its build, and its tiles, here and in rt_clear.hlsl, which reads no T of a class with none and
+// empties the pixels of no class once, in the build that runs over every tile of the layer.
 bool transmit_tells_its_pixels_apart_first() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
@@ -774,7 +775,12 @@ bool transmit_tells_its_pixels_apart_first() {
                      holds(text, "kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;") &&
                      holds(text, "kBuildTiles = RT_TRANSMIT_PIXELS == 0 ? kTilesAny : RT_TRANSMIT_PIXELS == 3 ? kTilesGlass : RT_TRANSMIT_PIXELS == 4 ? kTilesFall : kTilesWater;"),
                  "each build's pixels and tiles: water, seen from over it or from under it, glass, falls");
-    ok &= expect(holds(shader("rt_clear.hlsl"), "|| !refracts || through.a == 0.0f) {"), "no T of another class is read");
+    const std::string clear = shader("rt_clear.hlsl"), clear_pixel = body(clear, "void clear_pixel(uint3 id");
+    ok &= expect(holds(clear, "kBuildClass = RT_CLEAR_PIXELS == 2 ? kClassGlass : RT_CLEAR_PIXELS == 3 ? kClassWaterFoam : kClassWater;") &&
+                     holds(clear, "kBuildTiles = RT_CLEAR_PIXELS == 2 ? kTilesGlass : RT_CLEAR_PIXELS == 3 ? kTilesFall : kTilesAny;") &&
+                     holds(clear_pixel, "if ((RT_CLEAR_PIXELS == 1 && !refracts) || (klass == kBuildClass && through.a == 0.0f)) {") &&
+                     holds(clear_pixel, "if (klass != kBuildClass) {\n        return;"),
+                 "no T of another class is read, and each pixel is written by one build");
     ok &= expect(takes.find("return ") == takes.rfind("return "), "one exit (each early return is another OpSwitch)");
     const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
     ok &= expect(holds(pixel, "#else\n    const uint klass = kBuildClass;"),

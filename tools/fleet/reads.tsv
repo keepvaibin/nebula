@@ -86,6 +86,8 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_apply_lens.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_bindings.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_checker.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear_fall.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear_glass.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_common.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_counters.hlsli
@@ -272,6 +274,8 @@ galaxy_walk_plan_tests	runtime/src/render/core/testdata/frame-plans/100-TeresaMa
 galaxy_water_tests	crates/nebula-import/src/cook/fluid_embed.rs
 galaxy_water_tests	runtime/include/galaxy/render/rt/rt_backend.h
 galaxy_water_tests	runtime/shaders/rt/rt_clear.hlsl
+galaxy_water_tests	runtime/shaders/rt/rt_clear_fall.hlsl
+galaxy_water_tests	runtime/shaders/rt/rt_clear_glass.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_clear_time.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_common.hlsli
 galaxy_water_tests	runtime/shaders/rt/rt_frame.hlsli
