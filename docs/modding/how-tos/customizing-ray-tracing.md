@@ -13,6 +13,7 @@ How each kind of mod interacts with ray tracing:
 
 * **HD texture packs:** Automatically replace base color (albedo) textures in both rasterized and ray-traced rendering.
 * **Custom glTF 2.0 models:** Automatically bring PBR properties (`baseColorFactor`, `metallicFactor`, `roughnessFactor`, `normalTexture`, `emissiveFactor`, and supported glTF extensions) straight into the ray tracer.
+* **A mod's own material shaders (`shaders/`):** Drawn in the Original and Enhanced looks only. The Ray Traced look does not run a mod's `surface()` function: the model is traced with its glTF material instead. Give that material the colors, maps, metalness, and roughness you want players to see with ray tracing on.
 * **RT override tables (`merge/NebulaData/*.tsv`):** Override surface substances, emissive glow emitters, water optics, and stage sky/celestial lighting on a per-row basis without conflicting with other mods.
 
 ## Prerequisites

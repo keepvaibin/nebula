@@ -13,6 +13,9 @@ Write a material shader when a surface needs procedural or dynamic behavior driv
 
 You write the shader once, and LumaLink compiles it for all Nebula graphics backends: Direct3D 12, Vulkan, and Metal.
 
+> [!NOTE]
+> The shader runs in the Original and Enhanced looks. The Ray Traced look does not run it: the model is traced with its glTF material, so give that material the colors, maps, metalness, and roughness players should see with ray tracing on. For more information, see [Customizing ray tracing](customizing-ray-tracing.md).
+
 ## Prerequisites
 
 * LumaLink and an installed copy of Nebula. For more information, see [Installing LumaLink](../get-started/installing-lumalink.md).
