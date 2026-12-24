@@ -2478,6 +2478,10 @@ bool a_number_is_told_by_its_bits() {
             }
         }
     }
+    // A distance is held inside a half float's range before it is rounded to one: over it Metal has an infinity where Direct3D has the most there is. Planted: without.
+    const std::string surface = shader("rt_surface.hlsl");
+    ok &= expect(holds(surface, "return f16tof32(f32tof16(min(away, kHalfMost)));") && !holds(surface, "f16tof32(f32tof16(hit.t))") && !holds(surface, "f16tof32(f32tof16(t))"),
+                 "rt_surface.hlsl: a far surface keeps a distance");
     return ok & expect(read > 60, "the shaders are read");
 }
 

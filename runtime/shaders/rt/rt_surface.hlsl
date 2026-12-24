@@ -279,6 +279,11 @@ struct SurfacePixel {
     float4 guide, normals, motion, material, base;
     float2 shape;  // the smooth normal, octahedral (g_shape)
 };
+// A distance as the guide's half float holds it. Past the most a half float has, Direct3D stops at the most and Metal goes to infinity, which the guide keeps as
+// 0 (rt_finite): a glass cage far off stood at the eye, before everything drawn, and was a dark dot in the picture on the Mac.
+float surface_kept(float away) {
+    return f16tof32(f32tof16(min(away, kHalfMost)));
+}
 SurfacePixel surface_none() {
     SurfacePixel p;
     p.guide = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -330,7 +335,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                                               float3(g_ray.x, 0.0f, 0.0f), float3(0.0f, g_ray.z, 0.0f));
         const float3 weight = hit.weight;
         // The clear layer has no depth: its place is the distance the guide holds, a half float's, so that is the one used.
-        const float away = second ? f16tof32(f32tof16(hit.t)) : hit.t;
+        const float away = second ? surface_kept(hit.t) : hit.t;
         const float3 place = ray * away;
         const RtMaterial m = rt_material(at, w0, w2, w3);
         const float3 view = -normalize(ray);
@@ -508,7 +513,7 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     const float3 ray = rt_eye_ray(g_ray, centre);
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
-    const float away = f16tof32(f32tof16(t));  // the clear layer's place is the guide's distance, a half float's
+    const float away = surface_kept(t);  // the clear layer's place is the guide's distance, a half float's
     const float3 place = ray * away;
     const float3 view = -normalize(ray);
     float3 facet;
