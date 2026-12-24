@@ -113,7 +113,7 @@ void lines_shine(int2 pixel, LineOn on, bool fine, uint mine, float u, inout Lin
             [loop] for (; walk.piece < until; walk.piece += 1u << row) {
                 const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.s.at);
                 const LineShines shines = line_shines(seen, mirror, 0.0f, sharp, dull, 0.0f, r);
-                if (!(shines.most > kLineShows * least)) {
+                if (!(shines.most > kLineShows[line_level()] * least)) {
                     continue;
                 }
                 const float way = max(length(seen.foot + seen.way * max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f))), 1.0f);
@@ -181,10 +181,12 @@ uint line_asked(int2 pixel) {
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
     int2 from[4];
     float share[4];
-    const bool fine = line_sharp(material, item) && line_own(pixel, 1u, g_line_tiles, g_guide, g_material, size, guide, material, from, share);
+    const bool stays = all(((pixel - line_turn()) & 1) == 0) || !lamps_left_out(pixel, g_guide, size, material, item);
+    const bool fine = line_sharp(material, item) && line_own(pixel, 1u, g_line_tiles, g_guide, g_material, size, guide, material, from, share) &&
+                      (line_rate(g_line_tiles, pixel, 1u) == 2u || stays);
     // (One the lamps' pass leaves out this frame asks for none, but for those the others take it from.)
     const bool light = line_own(pixel, 0u, g_line_tiles, g_guide, g_material, size, guide, material, from, share) &&
-                       (line_rate(g_line_tiles, pixel, 0u) == 2u || all(((pixel - line_turn()) & 1) == 0) || !lamps_left_out(pixel, g_guide, size, material, item));
+                       (line_rate(g_line_tiles, pixel, 0u) == 2u || stays);
     return (light ? 1u : 0u) | (fine ? 2u : 0u);
 }
 LineOn line_on(int2 pixel, float4 material, uint item) {

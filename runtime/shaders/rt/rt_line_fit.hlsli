@@ -47,7 +47,7 @@ float line_faced(RtSeen seen, float r2, float room) {
 // segment's place nearest to that way (`spread`: the way is any within so much of it), as wide (`sharp` to `dull`, GGX's alphas) as makes it brightest.
 // `bent`: how much of that a joint, straight where its pieces stray from it, may have wrong: how far they stray over how far off the lobe's scale is there, from the nearest
 // place of the patch (over the edge of a body `room` is wide, and all its pixels take the joints its nearest needs).
-static const float kLineShows = 0.0005f;  // of what the lines show there: a segment whose `most` is under it is left out
+static const float kLineShows[3] = {0.0005f, 0.002f, 0.006f};  // of what the lines show there, by line_level: a segment whose `most` is under it is left out
 static const float kLineBends = 0.02f;    // the same, for `bent` (line_whole)
 struct LineShines {
     float most, bent;

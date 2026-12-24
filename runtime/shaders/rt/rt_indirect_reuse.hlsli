@@ -62,6 +62,14 @@ float3 gi_place_kept(float3 at) {
     return rt_is_finite(at) ? at : float3(0.0f, 0.0f, 0.0f);
 }
 
+// How far a body that moves by itself takes a kept sample along: whole where the sample lies within kBodyNear units of the receiver, a hand's or a cap's
+// breadth, none from twice that. Such a sample lies on the body itself or on what touches it. Left standing while Mario breathed, his glove came nearer
+// to it frame by frame, each step weighed it higher for that (gi_jacobian), and the light of one finger on the next grew for six frames into a white dot.
+static const float kBodyNear = 60.0f;
+float gi_along(float3 sample_at, float3 stood) {
+    return 1.0f - smoothstep(kBodyNear, 2.0f * kBodyNear, length(sample_at - stood));
+}
+
 // The target at a receiver: the sample's light by the receiver's facing to it.
 float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
     const float3 to = sample_at - x;
@@ -69,6 +77,9 @@ float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
     return far2 > 1e-6f ? rt_lum(light) * max(dot(n, to) / sqrt(far2), 0.0f) : 0.0f;
 }
 
+// The nearest a shared sample may lie to either receiver, over how far that stands from the eye: some fifteen pixels. From nearer a step of a
+// fraction of a pixel changes what the sample weighs by half, frame after frame (ReSTIR PT's distance condition, Lin et al. 2022).
+static const float kReuseNear = 0.01f;
 // The sample seen from receiver `x` rather than from `q`: the Jacobian of the solid angle it covers, (|cos at the sample
 // toward x| / |toward q|) * (distance to q / distance to x)^2 (the reconnection shift's; ReSTIR course notes 2023 eq.
 // 6.15). Below 0 where it cannot be moved: degenerate, or outside 1 / kMostJacobian to kMostJacobian. The one rule for a sample either of them drew, so
@@ -76,7 +87,7 @@ float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
 float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     const float3 to_r = x - sample_at, to_q = q - sample_at;
     const float far_r = dot(to_r, to_r), far_q = dot(to_q, to_q);
-    if (!(far_r > 1e-6f) || !(far_q > 1e-6f)) {
+    if (!(min(far_r, far_q) > max(kReuseNear * kReuseNear * max(dot(x, x), dot(q, q)), 1e-6f))) {
         return -1.0f;
     }
     const float cos_r = abs(dot(sample_n, to_r)) / sqrt(far_r);

@@ -990,18 +990,34 @@ static void over_time() {
     const bool same = off < 0.001f && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f && black.x == 0.0f && black.y == 0.0f && black.z == 0.0f;
     g_ok = g_ok && same;
     std::printf("a colour perceived and back: off by %.5f of it: %s\n", static_cast<double>(off), same ? "ok" : "FAIL");
-    // 1440 lines of 45 degrees, a metal 6 m off under the sky.
-    const float pixel = 2.0f * 0.41421356f / 1440.0f;
-    // A history read at the surface's place while the image slides (rt_frames_drifting): its lag, a slide a frame times the frames
-    // it holds less one, stays within the lobe. The Observatory's gold rings: 0.14 metal 6 m off mirroring a lamp 3 m beyond, the
-    // eye walking 4 pixels a frame. The fault: a slide judged a frame at a time, 16 frames held and the lamp dragged 60 pixels.
-    const float ring_frames = 8.0f + 24.0f * (0.14f - 0.05f) / 0.25f, ring_hides = rt_lobe_hides(0.14f, 600.0f, 300.0f, pixel);
-    const float ring = rt_frames_drifting(ring_frames, 4.0f, ring_hides, 3.0f), lag = (ring - 1.0f) * 4.0f;
-    const bool drifts = lag <= std::max(ring_hides, 2.0f * 4.0f) + 1e-3f && ring >= 3.0f && rt_frames_drifting(ring_frames, 0.0f, ring_hides, 3.0f) == ring_frames &&
-                        rt_frames_drifting(32.0f, 1.0f, rt_lobe_hides(0.3f, 600.0f, 1e6f, pixel), 3.0f) == 32.0f;
-    g_ok = g_ok && drifts;
-    std::printf("a surface's history while its image slides 4 pixels a frame: %.1f frames, %.1f pixels behind (the lobe hides %.1f): %s\n", static_cast<double>(ring),
-                static_cast<double>(lag), static_cast<double>(ring_hides), drifts ? "ok" : "FAIL");
+    // A mirror image that slides (rt_frames_sliding): a smooth metal holds this frame's rays alone, a wide lobe eight frames, and what stands all of its own.
+    const float gold = rt_frames_sliding(30.0f, 4.0f, 0.14f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
+    const bool slides = gold == 1.0f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
+    g_ok = g_ok && slides;
+    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on smooth metal, %.0f on dull: %s\n", static_cast<double>(gold), static_cast<double>(deck), slides ? "ok" : "FAIL");
+    // A body breathes toward its own other finger, 5 units off, 0.4 units a frame (gi_along): what the sample weighs stays. Planted: it is left standing.
+    const float3 finger = {0.0f, 0.0f, 5.0f};
+    const auto weighed = [&](bool goes) {
+        float3 at = finger, stood = {0.0f, 0.0f, 0.0f};
+        float w = 1.0f;
+        for (int frame = 0; frame < 8; ++frame) {
+            const float3 step_ = {0.0f, 0.0f, 0.4f}, now = stood + step_, along = step_ * (goes ? gi_along(at, stood) : 0.0f);
+            w *= gi_jacobian(at + along, {0.0f, 0.0f, -1.0f}, now, stood + along);
+            at = at + along;
+            stood = now;
+        }
+        return w;
+    };
+    const float with = weighed(true), left = weighed(false);
+    const bool stays = std::abs(with - 1.0f) < 0.01f && left > 4.0f && gi_along({0.0f, 0.0f, 500.0f}, {0.0f, 0.0f, 0.0f}) == 0.0f;
+    g_ok = g_ok && stays;
+    // Nor is a sample shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is.
+    const float3 seen_at = {0.0f, 0.0f, 1000.0f}, back = {0.0f, 0.0f, -1.0f};
+    const auto shared = [&](float mine, float its) { return gi_jacobian(seen_at, back, seen_at - float3{0.0f, 0.0f, mine}, seen_at - float3{0.0f, 0.0f, its}); };
+    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f;
+    g_ok = g_ok && apart;
+    std::printf("a sample 5 units off, seen from 1000, is not shared; one 30 off is: %s\n", apart ? "ok" : "FAIL");
+    std::printf("the light of a finger on the next after 8 frames of breathing: %.2f of what it was, left standing %.1f: %s\n", static_cast<double>(with), static_cast<double>(left), stays ? "ok" : "FAIL");
 }
 
 // The first pass keeps all the light its rays bring: a light one ray in forty finds, and the lamp's core one in five hundred meets, which is

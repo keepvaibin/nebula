@@ -185,8 +185,11 @@ void gather_pixel(uint2 id, int2 size) {
     float2 move = motion.xy;
     const float rate = rt_history_scale();
     float most = rt_lasts(kRtSlowFrames, rate);
-    // (A lobe that is not traced shows bounce light: that is the surface's own and goes with it.)
-    [branch] if (motion.z > 0.0f && (traced || !mirrors)) {
+    // A lobe that is not traced shows bounce light, the surface's own, which goes with it, and the lamps' highlights, which slide with the eye as an image
+    // does: their part of the light says how far. Held where the metal stood, they lay beside themselves all over Cannon Fleet's decks after a turn.
+    const bool mirrored = traced || !mirrors;
+    const float lit = rt_ycocg_luma(shine), slides = mirrored ? 1.0f : lit / max(lit + rt_ycocg_luma(seen), 1e-6f);
+    [branch] if (motion.z > 0.0f && slides > 0.02f) {
         const float share = rr_mirror_share(smooth_as);
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
         const float3 on_before = rt_eye_ray(g_ray_before, centre + motion.xy) * motion.z;
@@ -204,7 +207,6 @@ void gather_pixel(uint2 id, int2 size) {
         const float3 ray = place / guide.r;
         const float square = dot(ray, facing), slope = abs(square) > 1e-3f ? 1.0f / square : 0.0f;
         const float3 across = (float3(g_ray.x, 0.0f, 0.0f) - ray * (g_ray.x * facing.x * slope)) * guide.r, down = (float3(0.0f, g_ray.z, 0.0f) - ray * (g_ray.z * facing.y * slope)) * guide.r;
-        const float bulge = rt_bulge_of(rt_bulge(across * 4.0f, turn_across * 4.0f), rt_bulge(down * 4.0f, turn_down * 4.0f));
         [branch] if (dot(turn_across, turn_across) + dot(turn_down, turn_down) > 0.0f) {
             const float3x3 turned = (float3x3)to_before;
             const float3 along = mul(turned, across), under = mul(turned, down), none = float3(0.0f, 0.0f, 0.0f);
@@ -214,11 +216,9 @@ void gather_pixel(uint2 id, int2 size) {
         // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
         // the other: at the mean of the two moves stood the image of neither.
         whole = met > 0.5f * asked ? bodies / met : whole;
-        move = lerp(motion.xy, whole, share);
-        // What the widened lobe leaves unfollowed drags behind: the frames held fall with it.
-        const float hides = rt_lobe_hides(smooth_as, guide.r, rt_image_distance(hit, bulge), abs(g_ray.x));
-        most = rt_frames_drifting(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(move, whole), hides, rt_lasts(4.0f, rate));
-        most = lerp(most, min(most, kRtFreshFrames), other);
+        move = mirrored ? lerp(motion.xy, whole, share) : motion.xy;
+        const float held = rt_frames_sliding(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(whole, motion.xy), smooth_as, rate);
+        most = lerp(most, lerp(held, min(held, kRtFreshFrames), other), slides);
     } else if (motion.z <= 0.0f) {
         most = 0.0f;
     }

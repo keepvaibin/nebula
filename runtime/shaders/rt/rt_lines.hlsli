@@ -55,12 +55,12 @@ bool line_mirrors(float4 material) {
 bool line_sharp(float4 material, uint item) {
     return line_mirrors(material) && !mirror_wide(material.r, item);
 }
-// The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. Never one whose highlights are sharp, nor one
+// The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. Never, at Ultra, one whose highlights are sharp, nor one
 // with no lit pixel of its own face beside it for the denoiser to fill it from (a sliver a pixel wide would blink).
 // s_lamps_frame: the number its blue noise goes by, of the frames it is lit on.
 static uint s_lamps_frame = 0u;
 bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 material, uint item) {
-    const bool half_ = g_pass.y != 0u && (!line_mirrors(material) || mirror_wide(material.r, item));
+    const bool half_ = g_pass.y != 0u && (!rt_part_ultra(kPartLights) || !line_mirrors(material) || mirror_wide(material.r, item));
     s_lamps_frame = half_ ? g_more.y >> 1u : g_more.y;
     if (!half_ || ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u) {
         return false;
@@ -85,10 +85,10 @@ uint line_level() {  // kLineSmooth's: 0 at Ultra, 1 at High
 // others from the four about them (`from`, by `share`). How densely, the tile says for each patch (rt_lines.hlsl line_rates), for the light with the wide
 // highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,
 // where that holds between those; 3 the same where it may not, on the lamps' checkerboard alone, whose turns the denoiser joins; 0 every one. One of a 2 x 2 is
-// taken by those that face as it does and are as rough. True: the pixel is worked out itself.
+// taken by those that face as it does and are as rough. True: the pixel is worked out itself. Below Ultra no patch asks for more than one of each 2 x 2.
 static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
 int2 line_turn() {
-    const uint turn = g_pass.y != 0u ? g_more.y & 3u : 0u;  // (without the checkerboard nothing moves from frame to frame)
+    const uint turn = g_pass.y != 0u || line_level() != 0u ? g_more.y & 3u : 0u;  // (at Ultra without the checkerboard nothing moves from frame to frame)
     return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));
 }
 uint line_rate(Texture2D<uint2> tiles, int2 pixel, uint lobe) {

@@ -183,7 +183,7 @@ uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, flo
         walk.piece = piece >> walk.level << walk.level;
         RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);
         LineShines shines = line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), sharp, dull, patch_.room, sqrt(line_.r2));
-        const bool shows = shines.most > kLineShows * least;
+        const bool shows = shines.most > kLineShows[line_level()] * least;
         if (!shows || walk.level == own || line_whole(seen, shines, least, line_.reach2)) {
             uint row = walk.level;
             bends = shows ? line_bends(seen, shines, patch_.turn, patch_.room, length(patch_.at)) : 0.0f;
@@ -205,8 +205,8 @@ uint line_rates(uint q) {
     const bool even = one && (wide.y == 0u || asfloat(wide.x) >= 0.96f * asfloat(wide.y)), fine = one && (sharp.y == 0u || asfloat(sharp.x) >= 0.96f * asfloat(sharp.y));
     const float2 bends = float2(s_bends[q], s_bends[q + 4u]) / 65536.0f;
     const uint level = line_level();
-    return (even && bends.x <= kLineSmooth[level] ? 2u : even && bends.x <= kLinePairs[level] ? 1u : 3u) |
-           (fine && bends.y <= kLineSmooth[level] ? 2u : fine && bends.y <= kLinePairs[level] ? 1u : 0u) << 2u;
+    return (even && bends.x <= kLineSmooth[level] ? 2u : (even && bends.x <= kLinePairs[level]) || level != 0u ? 1u : 3u) |
+           (fine && bends.y <= kLineSmooth[level] ? 2u : (fine && bends.y <= kLinePairs[level]) || level != 0u ? 1u : 0u) << 2u;
 }
 
 [numthreads(8, 8, 1)]
@@ -326,7 +326,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
                 const float faced = power * line_faced(seen, line_.r2, patches[q].room), laid = max(float(s_lays[q]) / 65536.0f, kLineFaint);
                 const bool own = line_.slot >= s_self_low[q] && line_.slot <= s_self_high[q];
                 const float off = faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) / laid;
-                if (own || off > kLineShows) {
+                if (own || off > kLineShows[line_level()]) {
                     InterlockedAdd(s_bends[q], uint(min(off, 1.0f) * 65536.0f));
                     InterlockedOr(s_close[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
                 }

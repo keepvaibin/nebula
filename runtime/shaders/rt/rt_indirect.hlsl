@@ -51,6 +51,7 @@ static const float kMostWeight = 60000.0f;  // W in a half float
 bool gi_sees(float3 at, float3 n, float3 sample_at);
 #include "rt_indirect_reuse.hlsli"
 #include "rt_history.hlsli"  // rt_shuffled
+#include "rt_same_surface.hlsli"
 
 uint gi_pack(float3 n, float m) {
     const float2 o = saturate(rt_oct(n) * 0.5f + 0.5f);
@@ -87,6 +88,13 @@ float3 gi_drawn_from(int2 at, float away, float3x4 now_from_before) {
     return mul(now_from_before, float4(rt_eye_ray(g_ray_before, float2(at) + 0.5f) * away, 1.0f));
 }
 
+// How far a body that moves by itself went this frame at a pixel (gi_along's); nothing where only the eye moves.
+float3 gi_goes(int2 pixel, float away, float4 motion, float3x4 now_from_before) {
+    return rt_surface_moves(pixel, away, motion)
+               ? gi_stands(pixel, away) - mul(now_from_before, float4(rt_eye_ray(g_ray_before, float2(pixel) + 0.5f + motion.xy) * motion.z, 1.0f))
+               : float3(0.0f, 0.0f, 0.0f);
+}
+
 // Whether something solid stands between the ray's origin and a sample (short of the sample itself).
 bool gi_hidden(float3 origin, float3 sample_at) {
     const float3 to = sample_at - origin;
@@ -121,8 +129,12 @@ void left_out(int2 pixel, int2 size) {
             const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
             if (was.a != 0.0f && was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.02f * motion.z + 1.0f) {
                 GiReservoir r = gi_load(at, now_from_before);
+                float3 drawn = gi_drawn_from(at, was.r, now_from_before);
+                const float3 along = gi_goes(pixel, guide.r, motion, now_from_before) * gi_along(r.at, drawn);
+                r.at += along;
+                drawn += along;
                 // Its weight goes with it to where this pixel stands: the next frame takes it for this one's.
-                const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), gi_drawn_from(at, was.r, now_from_before));
+                const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn);
                 r.w *= moved;
                 if (r.m > 0.0f && moved > 0.0f) {
                     bits = uint4(asuint(gi_place_kept(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
@@ -272,6 +284,7 @@ void indirect_at(int2 pixel, int2 size) {
         const float2 stood = float2(pixel) + 0.5f + motion.xy;
         const bool stands = motion.z > 0.0f && all(stood >= 0.0f) && all(stood < float2(size));
         const float2 centre = stands ? stood : float2(id) + 0.5f;
+        const float3 goes = stands ? gi_goes(pixel, guide.r, motion, now_from_before) : float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = stands ? 0u : 1u; k <= neighbours; ++k) {
             const bool own = k == 0u;
             float2 offset = float2(0.0f, 0.0f);
@@ -307,6 +320,9 @@ void indirect_at(int2 pixel, int2 size) {
                 continue;
             }
             o.r = gi_load(at, now_from_before);
+            const float3 along = goes * gi_along(o.r.at, o.at);
+            o.r.at += along;
+            o.at += along;
             o.own = own;
             o.sure = own && gi_sure(id.x, id.y, slice_frame);
             if (o.r.m > 0.0f) {

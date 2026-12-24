@@ -76,7 +76,7 @@ float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_ey
     while (walk.piece < count) {
         const RtSeen seen = rt_segment_seen(rt_strand_at(walk), at);
         const LineShines shines = line_shines(seen, n * (2.0f * dot(n, to_eye)) - to_eye, 0.0f, sharp, dull, 0.0f, std::sqrt(r2));
-        const bool shows = shines.most > kLineShows * least;
+        const bool shows = shines.most > kLineShows[0] * least;
         if (shows && walk.level != 0u && !line_whole(seen, shines, least, reach2)) {
             --walk.level;
             continue;
@@ -1468,7 +1468,7 @@ void test_strand_shines_as_its_line() {
     using namespace galaxy::pbr;
     AnyNumber any{11u};
     const float3 up = {0.0f, 0.0f, 1.0f};
-    double most = 0.0, all_off = 0.0, all = 0.0, coated = 0.0, off_loose = 0.0, shone = 0.0;
+    double most = 0.0, all_off = 0.0, all = 0.0, coated = 0.0, off_loose = 0.0, off_below[2] = {}, shone = 0.0;
     PbrTurn still{};
     still.way = {1.0f, 0.0f};
     for (const float rough : {0.2f, 0.3f, 0.5f, 0.65f, 0.9f}) {
@@ -1487,7 +1487,11 @@ void test_strand_shines_as_its_line() {
             const double got = rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f).x;
             off += std::fabs(got - sum.shine);
             shone += g_shone;
-            off_loose += std::fabs(double{rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f, 100.0f).x} - sum.shine);
+            const auto left_out = [&](float loose) { return std::fabs(double{rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f, loose).x} - sum.shine); };
+            off_loose += left_out(100.0f);
+            for (int below = 0; below < 2; ++below) {  // (its joints as coarse too: more than those levels leave out)
+                off_below[below] += left_out(kLineShows[below + 1] / kLineShows[0]);
+            }
             whole += sum.shine;
             if (sum.shine > 0.02 * sum.body) {  // where it is seen beside the body's light
                 worst = std::max(worst, std::fabs(got / sum.shine - 1.0));
@@ -1501,7 +1505,9 @@ void test_strand_shines_as_its_line() {
         all += whole;
     }
     std::printf("of %.1f segments a highlight; a hundred times as much left out (planted): off %.4f\n", shone / 600.0, off_loose / all);
+    std::printf("with what High and what Medium leave out: off %.4f and %.4f\n", off_below[0] / all, off_below[1] / all);
     expect(all_off < 0.01 * all && most < 0.05, "a strand's highlight is its line's integral to 1 %");
+    expect(off_below[0] < 0.02 * all && off_below[1] < 0.05 * all, "what High and Medium leave out of a highlight is not seen");
     expect(off_loose > 5.0 * all_off, "planted: with coarse joints it is not");
     // A satin floor shows a ring as one ring: along the highlight its light keeps its strength. The same ring as points of light (planted) is a row of them.
     const auto along = [&](bool points) {
@@ -1801,7 +1807,7 @@ void test_few_pixels_of_a_patch() {
         while (walk.piece < g_pieces) {
             const RtSeen seen = rt_strand_next(walk, middle, r2, 1.6e7f);
             const float off = line_faced(seen, r2, room) * line_fit_off(seen, up, 12.0f, room, turn, 0.0f) / body;
-            bends += (off > kLineShows ? off : 0.0f) + line_bends(seen, line_shines(seen, up * (2.0f * to_eye.z) - to_eye, room / far_, sharp, sharp, room, 12.0f), turn, room, far_) / least;
+            bends += (off > kLineShows[0] ? off : 0.0f) + line_bends(seen, line_shines(seen, up * (2.0f * to_eye.z) - to_eye, room / far_, sharp, sharp, room, 12.0f), turn, room, far_) / least;
         }
         // How far off (x, y) is, taken from the four that lie `wide` apart from (x0, y0).
         double light[2] = {}, shine[2] = {};

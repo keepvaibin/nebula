@@ -383,18 +383,14 @@ float rt_moved_frames(float most, float moved, float rate) {
 }
 
 // ---- A mirror image's place.
-// How far apart, pixels, two places of a history may lie and still show one blurred image: half the rays of a GGX lobe turn by less
-// than twice its alpha, seen from the eye past the surface, and a quarter of that hides. `away` the surface's distance, `image` the
-// ray's length, `pixel` a pixel's size at a distance of 1.
-static const float kRtLobePart = 0.25f;
-float rt_lobe_hides(float rough, float away, float image, float pixel) {
-    return kRtLobePart * 2.0f * rough * rough * image / ((away + image) * max(pixel, 1e-6f));
-}
-// The frames a history may hold that is read `parallax` pixels a frame off where its image went: an average of n frames lags by n - 1 of
-// those slides, so it holds no more than keeps that lag within what the lobe hides (`hides` pixels), and at least `least`. It falls
-// smoothly with the slide: no place where one history is dropped for another.
-float rt_frames_drifting(float frames, float parallax, float hides, float least) {
-    return parallax > 0.0f ? min(frames, max(min(least, frames), 1.0f + hides / parallax)) : frames;
+// The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
+// and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
+// blots. A smooth lobe's ray is hardly random, so it needs no memory while it slides; a wide one keeps a few frames (NRD and FidelityFX cap a
+// mirror's memory alike). It falls smoothly with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
+static const float kRtSlidingSmooth = 1.0f, kRtSlidingWide = 8.0f;
+float rt_frames_sliding(float frames, float slide, float rough, float rate) {
+    const float held = rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
+    return lerp(frames, min(frames, held), smoothstep(0.1f, 1.0f, slide * rate));
 }
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in
 // a plane, nearer in a bulge of curvature `curve` (one over its radius), a convex mirror's small near image: 1 / i = 1 / t + 2 / r.
@@ -433,7 +429,9 @@ float3 rt_mirror_step(float3 look, float away, float3 n, float3 step_, float3 tu
 // image strewn over the rings. So the steps leave `flat` (a flat mirror's) only as far as the lobe can tell (`blurs`, rt_lobe_tells): kRtImageSteps of
 // such a leave count for as much, a least square with a prior.
 static const float kRtImageSteps = 8.0f;
-// How far a lobe's place at `way` may slide a frame, unseen after the `frames` of a whole memory.
+// How far a lobe's place at `way` may slide a frame, unseen after the `frames` of a whole memory: half the rays of a GGX lobe turn by less than twice its
+// alpha, and a quarter of that hides.
+static const float kRtLobePart = 0.25f;
 float rt_lobe_tells(float rough, float way, float frames) {
     return kRtLobePart / frames * 2.0f * rough * rough * way;
 }
