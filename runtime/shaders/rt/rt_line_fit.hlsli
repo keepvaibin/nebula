@@ -64,14 +64,22 @@ LineShines line_shines(RtSeen seen, float3 mirror, float spread, float sharp, fl
     shines.bent = shines.most * seen.stray / sqrt((least * least + r * r) * (off * off + sharp * sharp));
     return shines;
 }
+// (Over all a face gives back, not its body alone: a metal's has next to none, and every far segment would count on it.)
 float line_gloss(float mirrors, float body, float facing) {
-    return mirrors / (4.0f * max(facing, 0.1f) * max(body, 0.02f));
+    return mirrors / (4.0f * max(facing, 0.1f) * max(body + mirrors, 0.02f));
 }
 // Whether a joint stands for its pieces in a highlight: what it may have wrong is under what an eye can tell, or a small part of what it brings itself.
 // `least`: what the lines show there, over this line's own light and line_gloss.
 static const float kLineOwn = 0.06f;  // (of its own: a hundredth of the light, by the joints' own integral)
 bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
     return shines.bent <= max(kLineBends * least, kLineOwn * shines.most) && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2;
+}
+
+// How much of the lobe's width a segment may be as one light (rt_strand_shine_of's `small_`): the less it brings, the more, for its middle is off by the
+// square of that.
+static const float kLineOnes = 0.005f;  // of what the lines show there
+float line_small(LineShines shines, float least) {
+    return clamp(sqrt(kLineOnes * least / max(shines.most, 1e-20f)), kStrandOneSmall, 1.0f);
 }
 
 #endif

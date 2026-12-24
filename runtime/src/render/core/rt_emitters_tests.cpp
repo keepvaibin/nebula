@@ -82,7 +82,7 @@ float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_ey
             continue;
         }
         if (shows) {
-            sum += rt_strand_shine_of(seen, face, r2, reach2);
+            sum += rt_strand_shine_of(seen, face, r2, reach2, line_small(shines, least));
             ++g_shone;
         }
         walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;

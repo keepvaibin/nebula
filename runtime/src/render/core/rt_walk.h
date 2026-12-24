@@ -222,7 +222,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles}, {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
-      RtRes::LineShine, RtRes::LinePick},
+      RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
      {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather reads it.
@@ -439,7 +439,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
            (node.shader == RtShader::DenoisePreblur && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::Transmit && (raw || denoised)) ||
-           (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick)) ||
+           (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem ||
@@ -2108,6 +2108,7 @@ struct RtPlanInput {
     bool signals = false;      // the signals' measure: every signal whose passes run (--diagnostics rt-signals)
     std::uint32_t signal = 0u;  // one signal shown alone (rt-signal-*), 0 none
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights pass
+    bool lines = false;  // a glowing line is among them: the lines' two passes
     bool indirect = false;  // the sky and bounce light's part is on: the gather
     bool reflect = false;   // the reflections' part is on: R traced
     bool clear = false;     // the frame holds water or glass and the clear layer's part is on
@@ -2128,6 +2129,7 @@ struct RtPlan {
     bool raw = false;
     bool roughness_apart = false;
     bool lamps = false;
+    bool lines = false;
     bool indirect = false;
     bool reflect = false;
     bool clear = false;

@@ -254,6 +254,10 @@ bool the_lamps_plan_their_passes() {
         const RtPlan plan = rt_plan(in);
         const auto [lights, at_lights] = planned(plan, is_lamps);
         ok &= expect(plan.lamps == in.lamps && lights == (in.lamps ? 1u : 0u), "the lamps' pass where they are traced");
+        const auto is_lines = [](const RtNode& node) { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight; };
+        RtPlanInput lined = in;
+        lined.lines = true;
+        ok &= expect(planned(plan, is_lines).first == 0u && planned(rt_plan(lined), is_lines).first == (in.lamps ? 2u : 0u), "the glowing lines' passes on a frame with one alone");
         std::vector<std::string_view> names;
         std::uint32_t first = ~0u, rays = 0u;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
@@ -325,7 +329,7 @@ bool the_indirect_light_plans_its_passes() {
             const bool allowed =
                 (node.shader == RtShader::Apply && (signal || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
                 (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
-                (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick)) ||
+                (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                 (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (signal || picture)) ||
@@ -2235,7 +2239,7 @@ bool the_paths_trace_once_a_frame() {
     RtPlanInput plan_in{true, true, true};
     plan_in.paths = true;
     plan_in.reference = true;
-    plan_in.indirect = plan_in.reflect = plan_in.clear = plan_in.volume = plan_in.lamps = true;
+    plan_in.indirect = plan_in.reflect = plan_in.clear = plan_in.volume = plan_in.lamps = plan_in.lines = true;
     {
         rt::fake::ScopedRtOn on;
         RtWalk started;  // active needs a started tracer
@@ -2276,7 +2280,7 @@ bool the_paths_trace_once_a_frame() {
         ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 7u,
                      "without water or glass, none of the clear layer's");
         RtPlanInput real_time{true, true, true};
-        real_time.indirect = real_time.reflect = real_time.lamps = true;
+        real_time.indirect = real_time.reflect = real_time.lamps = real_time.lines = true;
         const RtPlan normal = rt_plan(real_time);
         bool any = false;
         for (std::uint32_t n = 0; n < normal.count; ++n) {
@@ -3230,7 +3234,7 @@ bool the_signals_are_measured_only_when_asked() {
     };
     for (std::uint32_t mode = 0u; mode < 3u; ++mode) {
         RtPlanInput in{true, true, true};
-        in.lamps = in.indirect = in.reflect = in.clear = in.volume = true;
+        in.lamps = in.lines = in.indirect = in.reflect = in.clear = in.volume = true;
         in.reference = mode == 1u;
         in.paths = mode == 2u;
         ok &= expect(rt_plan(in).count != 0u && steps(rt_plan(in)) == 0u, "not asked: no pass of theirs in any plan");
@@ -4555,7 +4559,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     }
     // The whole real-time graph: the sun and the glowing lines start side by side after the surfaces.
     RtPlanInput all{true, true, true};
-    all.lamps = all.indirect = all.reflect = all.clear = all.volume = true;
+    all.lamps = all.lines = all.indirect = all.reflect = all.clear = all.volume = true;
     const RtPlan plan = rt_plan(all);
     const RtSchedule schedule = rt_schedule(plan);
     int sun_level = -1, lines_level = -1, lines_at = -1, reflect_at = -1;
