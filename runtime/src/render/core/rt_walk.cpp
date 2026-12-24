@@ -538,13 +538,14 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.lamps = in.lamps && !in.reference;
     plan.lines = plan.lamps && in.lines;
     // Each part on its own: reflections, the clear layer and the air shade what their rays meet with the shading frame
-    // and the radiance cache, which run for whichever of them is on (not only with the sky and bounce light).
+    // and, above Low, the radiance cache, which run for whichever of them is on (not only with the sky and bounce light).
     plan.indirect = in.indirect && !in.reference;
     plan.reflect = in.reflect && !in.reference;
     plan.clear = in.clear && !in.reference;
     plan.volume = in.volume && !in.reference;
     plan.sun = in.sun || in.reference;
-    plan.cache = plan.indirect || plan.reflect || plan.clear;
+    plan.hits = plan.indirect || plan.reflect || plan.clear;
+    plan.cache = plan.hits && in.cache;
     plan.guides = in.guides && !in.reference;
     plan.roughness_apart = plan.guides && in.roughness_apart;
     plan.raw = plan.guides;
@@ -555,14 +556,14 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         if (rt_denoises(kRtNodes[i]) && !(plan.lamps || plan.indirect || plan.reflect)) {
             continue;  // no signal of its was traced
         }
-        if (kRtNodes[i].shader == RtShader::LightSeen && (!plan.cache || !(plan.lamps || plan.indirect))) {
+        if (kRtNodes[i].shader == RtShader::LightSeen && (!plan.hits || !(plan.lamps || plan.indirect))) {
             continue;  // no light to keep, or no ray that would ask for it
         }
         if (plan.guides && rt_takes_denoised(kRtNodes[i])) {
             continue;  // the signals go out raw: the composite's raw nodes run
         }
         const bool cache_node = kRtNodes[i].cache == RtCache::Write;
-        if ((kRtNodes[i].indirect && !(cache_node ? plan.cache : plan.indirect)) || (kRtNodes[i].reflect && !plan.reflect) ||
+        if ((cache_node ? !plan.cache : kRtNodes[i].indirect && !plan.indirect) || (kRtNodes[i].reflect && !plan.reflect) ||
             (kRtNodes[i].clear && !plan.clear) || (kRtNodes[i].volume && !plan.volume) || (sun_chain(kRtNodes[i]) && !plan.sun)) {
             continue;
         }
@@ -1267,8 +1268,8 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     return true;
 }
 
-// The radiance cache's buffers while a part reads them. Retired with no part that does, made again (and cleared before
-// its next update: a new buffer holds nothing) when one does.
+// The radiance cache's buffers while a part has them bound (at Low bound and never read: a root descriptor holds a buffer in every back end).
+// Retired with no part that does, made again (and cleared before its next update: a new buffer holds nothing) when one does.
 bool RtWalk::ensure_cache(bool wanted, std::uint64_t frame_index) {
     bool whole = true;
     for (std::uint32_t t = 0u; t < 2u; ++t) {
@@ -1958,7 +1959,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
                         return whole ? RtWarmResult::Done : RtWarmResult::Refused;
                     }
                 case RtWarmStep::Images:
-                    if (!walk.ensure_cache(plan.cache, in.frame_index) ||
+                    if (!walk.ensure_cache(plan.hits, in.frame_index) ||
                         !walk.ensure_images(in.width, in.height, plan, in.frame_index, &until.at)) {
                         return RtWarmResult::Refused;
                     }
@@ -1999,6 +2000,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.volume = in.air && volume_level(in.parts) != 0u;
+    plan_in.cache = rt_reads_cache(in.parts);
     release_retired(in.frame_index);
     last_frame_ = in.frame_index;
     backend_.frame(in.frame_slot);
@@ -2264,6 +2266,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
+    plan_in.cache = rt_reads_cache(in.parts);
     // The light volume where the stage has air, wherever the camera is under water (the water the medium on the eye's
     // way, rt_scatter.hlsl: its scattered light and the lamps' glow in it, in a stage with no air too), and wherever a
     // beam's cone shines (its own dust lit in a stage with no air).
@@ -2276,7 +2279,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     const RtPlan layout = layout_plan(plan_in, in.parts);
-    if (!ensure_cache(plan.cache || plan.paths, in.frame_index) || !ensure_images(std::max(in.image_width, in.width), std::max(in.image_height, in.height), layout, in.frame_index)) {
+    if (!ensure_cache(plan.hits || plan.paths, in.frame_index) || !ensure_images(std::max(in.image_width, in.width), std::max(in.image_height, in.height), layout, in.frame_index)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
         give_up();
@@ -2584,6 +2587,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         fc.sharc[1] = (shading_frame ? 3u : 0u) | (rt_view_held(in) && history ? 0u : 4u);
         fc.sharc[2] = rt_sharc_stride(in.parts);
         fc.sharc[3] = kRtSharcMostSamples;
+    } else if (plan.hits) {
+        sharc_clear_ = true;  // Low: not there (g_sharc 0, rt_sharc_on), and what it held is old when a preset above has it again
     }
     std::memcpy(frame_constants.cpu, &fc, sizeof(fc));
     common.constants = {frame_constants.gpu, kRtFrameConstantBytes};
