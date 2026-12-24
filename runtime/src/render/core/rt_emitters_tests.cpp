@@ -2488,6 +2488,41 @@ void test_a_cell_shows_its_brightest() {
     }
 }
 
+// A few paths stand for a cell's glowing lines (rt_shade.hlsli rt_grid_light_of): spread evenly they fall to each line by what it lays about, evenly over
+// its part, and to none that lays nothing, the sums' rounding too.
+void test_paths_among_a_cells_lines() {
+    Random random{0x51d3u};
+    bool right = true;
+    for (unsigned trial = 0; trial < 400u; ++trial) {
+        float about[shader_text::kGridDrawn] = {}, all = 0.0f;
+        const unsigned drawn = 1u + random.next() % shader_text::kGridDrawn;
+        for (unsigned k = 0; k < drawn; ++k) {
+            about[k] = random.next() % 3u == 0u ? 0.0f : std::pow(10.0f, random.between(-6.0f, 3.0f));
+            all += about[k];
+        }
+        if (!(all > 0.0f)) {
+            continue;
+        }
+        double got[shader_text::kGridDrawn] = {}, within[shader_text::kGridDrawn] = {};
+        constexpr unsigned kPaths = 20000u;
+        for (unsigned n = 0; n <= kPaths; ++n) {  // (the last at the very end of the sum, and past it)
+            float inside = -1.0f;
+            const float left = n < kPaths ? (static_cast<float>(n) + 0.5f) / static_cast<float>(kPaths) * all : all * 1.0001f;
+            const unsigned of = shader_text::rt_grid_path_of(about, drawn, left, inside);
+            right = right && of < drawn && about[of] > 0.0f && inside >= 0.0f && inside <= about[of];
+            if (right && n < kPaths) {
+                got[of] += 1.0 / kPaths;
+                within[of] += inside / about[of] / kPaths;
+            }
+        }
+        for (unsigned k = 0; k < drawn && right; ++k) {
+            const double share = about[k] / all;
+            right = std::fabs(got[k] - share) < 2e-4 && std::fabs(within[k] - 0.5 * share) < 2e-4;
+        }
+    }
+    expect(right, "a cell's glowing lines: each has its part of the paths, evenly over it, and one that lays nothing none");
+}
+
 // Row 69: a town's lit windows are one mesh (the Star Festival's, 312 metres across, its surface 0.004 of that squared). As an
 // area light one gathered ray in some thousands met one and brought its whole light, a yellow dot each time. Each window, or
 // a few beside one another on a wall, is a lamp where it stands, facing out, as strong as its surface.
@@ -2645,6 +2680,7 @@ static void test_a_towns_whole_light() {
 
 int main() {
     test_player_shadow();
+    test_paths_among_a_cells_lines();
     test_a_towns_windows_are_lamps();
     test_a_towns_whole_light();
     test_a_cell_shows_its_brightest();

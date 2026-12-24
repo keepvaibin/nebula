@@ -33,7 +33,7 @@ bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out
     ray.Direction = rt_eye_ray(g_ray, centre);
     ray.TMin = 0.0f;
     ray.TMax = reach;
-    RayQuery<RAY_FLAG_CULL_NON_OPAQUE> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_CULL_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_CULL_NON_OPAQUE, kMaskBlended, ray);
     query.Proceed();  // no candidate is left to judge: the walk ends on the nearest
     item = 0u;

@@ -94,10 +94,15 @@ enum class RtRes : std::uint8_t {
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
+    // The light on what the screen shows, the lamps' and the bounce's in one, of this frame's rays alone (rt_light_seen.hlsl; a -1 none): what a ray
+    // that meets such a thing takes where another denoiser gets the signals raw, and no picture of the built-in one's is made.
+    LightSeen, LightSeenBefore,
     // The reflections (rt_reflect.hlsl): R raw (rgb the radiance seen, a the ray's length: 0 not traced, -1 no ray this frame); of what the
     // ray met: xy how far its image moved on the picture, pixels, previous less current; z 1 where it moves by itself; w how surely the
     // image is that one point's, 0 to 1 (0: nothing met).
     ReflectRaw, ReflectHitInfo,
+    // What each mirror ray met first (rt_hit_record.hlsli), and the order that is lit in (rt_hit_order.hlsl); the bounce rays' the same.
+    ReflectHits, ReflectOrder, IndirectHits, IndirectOrder,
     // The unified denoiser (rt_denoise_*.hlsl): the diffuse signal (the lamps' and the bounce's light in one) and the specular (the
     // reflections and the lamps' highlights in one), as its first pass leaves them; the specular image's move, the lobe's roughness and the
     // frames it may hold; the slow average (a its frames) and the fast (a the spread) of each; how far each strays (a -1 where the diffuse
@@ -133,6 +138,7 @@ enum class RtRes : std::uint8_t {
     // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
     ItemMap2, ClearTiles, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoftRows2, SunSoft2, Transmit, Clear,
     ClearAverage, ClearAverageBefore, ClearShown,
+    ClearMirror,  // how far the clear layer's mirror ray went (rt_clear.hlsl g_mirror_way), for its filter over time
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
     // then the air in front of each cell integrated from the eye (rt_scatter.hlsl: rgb the light the air scatters toward
@@ -151,7 +157,8 @@ enum class RtCache : std::uint8_t { None, Write, Read };
 // Sparse: 8 x 8 of one pixel in a square of rt_sharc_stride a side (the cache's update rays).
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
 // ClearTiles: the tiles that hold any of the clear layer (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles };
+// RaySquares: 32 x 32 of a pass's rays a group (rt_hit_order.hlsl).
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares };
 // The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
@@ -162,10 +169,11 @@ inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr std::uint32_t kRtSharcMostSamples = 32u;
 // The cache's update rays a frame: one pixel in a stride by stride block, by the sky and bounce light's level
 // (rt_sharc_stride, after the parts word's helpers): High and Ultra one pixel in 36 (kRtSharcWideStride, the nearest
-// square stride to one in 32), below one in 64 (kRtSharcLowStride). The cache's cells are world-sized (by their distance
+// square stride to one in 32), Medium one in 64, one in 144 where only the reflections or the clear layer read it; Low has none (rt_reads_cache). The cache's cells are world-sized (by their distance
 // from the eye, rt_sharc.hlsli), so the paths a frame set how fast each fills.
 inline constexpr unsigned kRtSharcWideStride = 6u;
-inline constexpr unsigned kRtSharcLowStride = 8u;
+inline constexpr unsigned kRtSharcMediumStride = 8u;
+inline constexpr unsigned kRtSharcLowStride = 12u;
 
 // One pass of the frame graph. `reads` and `writes` are by register: reads[i] is t(9 + i), writes[i] u(i); None leaves
 // the register unbound. The blue noise is bound at t20 for every pass (rt_sample.hlsli), and the renderer's depth and the
@@ -227,22 +235,42 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     {RtShader::SharcUpdate, "sharc-update", {}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
+    // Low's sky light: its rays look for the open sky alone, and no reservoir is kept (RtPlanInput::bounce).
+    {RtShader::IndirectSky, "indirect-sky", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::IndirectRaw}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, false, true},
+    // The bounce in three passes: the rays, the order of what they met, its light.
+    {RtShader::IndirectTrace, "indirect-trace",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore, RtRes::None, RtRes::GuideBefore},
+     {RtRes::IndirectHits}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, true},
+    {RtShader::HitOrder, "indirect-order", {RtRes::IndirectHits}, {RtRes::IndirectOrder}, RtCache::None, RtGrid::RaySquares, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunRaw},
+      RtRes::DiffuseFastBefore, RtRes::GuideBefore, RtRes::SunRaw, RtRes::IndirectHits, RtRes::IndirectOrder},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true},
     // The same with the signals raw (RtPlan::raw): the sun as traced stands in SunOut there. (Never the filtered sun: the bounce would wait
     // for the whole of its filter, five passes one after another.)
     {RtShader::Indirect, "indirect-raw",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunOut},
+      RtRes::LightSeenBefore, RtRes::GuideBefore, RtRes::SunOut, RtRes::IndirectHits, RtRes::IndirectOrder},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
+    // (The light on what the frame before showed: the denoiser's short memory of it, DiffuseFast. The long one's lag went round again by every hit.)
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
-    // cache, which run for them whatever the sky and bounce light's part).
+    // cache, which run for them whatever the sky and bounce light's part). Three passes: the rays, the order of what they met, its light.
+    {RtShader::ReflectTrace, "reflect-trace",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::None, RtRes::None, RtRes::Base}, {RtRes::ReflectHits}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, false, false, true},
+    {RtShader::HitOrder, "reflect-order", {RtRes::ReflectHits}, {RtRes::ReflectOrder}, RtCache::None, RtGrid::RaySquares, 0u, 0u, false, false, true},
     {RtShader::Reflect, "reflect",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseOutBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
-      RtRes::None, RtRes::GuideBefore},
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseFastBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::DiffuseOutBefore,
+      RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
+    {RtShader::Reflect, "reflect-raw",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::LightSeenBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
+      RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
+     {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true, false, false, false, true},
+    // The light on what the screen shows, with the signals raw: for the next frame's rays, and this frame's through the clear layer.
+    {RtShader::LightSeen, "light-seen", {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::Guide}, {RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
+     false, false, false, false, false, false, true},
     // The built-in denoiser (rt::BuiltInDenoiser): both signals together, five passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
@@ -303,13 +331,14 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::ClearTiles, 1u, 0u, false, false, false, true},
     {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::ClearTiles, 2u, 1u, false, false, false, true},
     // T's last hit through glass takes the light on the opaque layer where the screen shows it (t15 the guide, t16 DiffuseOut where it was
-    // made this frame: rt_optional_read; I as traced in the raw node), as a mirror's hit does. t17 the opaque layer's item
+    // made this frame: rt_optional_read; LightSeen in the raw node), as a mirror's hit does, held to the denoiser's short memory (t18). t17 the opaque layer's item
     // map: whether what stands behind the water moves.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap,
+      RtRes::DiffuseFast},
      {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     {RtShader::Transmit, "transmit-raw",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::IndirectRaw, RtRes::ItemMap},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::LightSeen, RtRes::ItemMap},
      {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
@@ -319,11 +348,12 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Clear, "clear",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::None, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
       RtRes::None, RtRes::Scatter},
-     {RtRes::Clear},
+     {RtRes::Clear, RtRes::ClearMirror},
      RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
-    // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
-    {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
+    // frame left its stipple on shallow water, a bubble's film and a crystal's edges. (t16 how far its mirror's rays went.)
+    {RtShader::ClearTime, "clear-time",
+     {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2, RtRes::None, RtRes::None, RtRes::ClearMirror},
      {RtRes::ClearAverage, RtRes::ClearShown}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
     // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:
@@ -419,7 +449,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
         return true;
     }
     for (const RtRes res : node.reads) {
-        if (res >= RtRes::DiffusePre && res <= RtRes::SpecularOutBefore && res != RtRes::DiffuseOutBefore) {
+        if (res >= RtRes::DiffusePre && res <= RtRes::SpecularOutBefore) {
             return true;
         }
     }
@@ -434,9 +464,9 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
     const bool denoised = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
     return (node.shader == RtShader::Apply && (raw || denoised || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
-           (node.shader == RtShader::DenoisePreblur && raw) ||
+           ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::LightSeen) && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
-           (node.shader == RtShader::Transmit && (raw || denoised)) ||
+           (node.shader == RtShader::Transmit && (denoised || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
@@ -487,6 +517,7 @@ struct RtResInfo {
            : res == RtRes::ReservoirsBefore    ? RtRes::Reservoirs
            : res == RtRes::GiReservoirsBefore    ? RtRes::GiReservoirs
            : res == RtRes::GiWeightsBefore       ? RtRes::GiWeights
+           : res == RtRes::LightSeenBefore       ? RtRes::LightSeen
            : res == RtRes::DiffuseSlowBefore     ? RtRes::DiffuseSlow
            : res == RtRes::DiffuseFastBefore     ? RtRes::DiffuseFast
            : res == RtRes::SpecularSlowBefore    ? RtRes::SpecularSlow
@@ -602,6 +633,50 @@ inline constexpr std::uint32_t kRtItemClassGlass = 3u, kRtItemClassWater = 9u, k
         }
     }
     return false;
+}
+// Whether an item of the table may be a shell of a mirror's look by its class (rt_shade.hlsli rt_look_shells_met: what adds light, glass,
+// a translucent thing; paint is told by rt_items_hold_paint): a look walks the blended things only where there is some (kRtHasShells).
+[[nodiscard]] inline bool rt_items_hold_shells(std::span<const std::uint32_t> items) noexcept {
+    constexpr std::uint32_t adds = 1u << 27u, translucent = 8u;  // rt_glue.cpp kRtItemAdds; rt_frame.hlsli kClassTranslucent
+    for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
+        const std::uint32_t klass = items[at + kRtItemClassWord] & 255u;
+        if (klass == kRtItemClassGlass || klass == translucent || (items[at + 1u] & adds) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+// Whether an item of the table takes some of the light that passes through it (rt_common.hlsli let_through_from): glass, water, a fall, a
+// translucent thing. What only adds light takes none.
+[[nodiscard]] inline bool rt_items_tint(std::span<const std::uint32_t> items) noexcept {
+    constexpr std::uint32_t adds = 1u << 27u, translucent = 8u;  // rt_glue.cpp kRtItemAdds; rt_frame.hlsli kClassTranslucent
+    for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
+        const std::uint32_t klass = items[at + kRtItemClassWord] & 255u;
+        if ((items[at + 1u] & adds) == 0u && (klass == kRtItemClassGlass || klass == translucent || klass == kRtItemClassWater || klass == kRtItemClassFall)) {
+            return true;
+        }
+    }
+    return false;
+}
+// Item word 14 bit 25 (rt_glue.cpp rt_keep_glow_lamps): the item is the body of a lamp of this frame's list, whose own shadow rays pass it.
+inline constexpr std::size_t kRtItemGlowWord = 14u;
+inline constexpr std::uint32_t kRtItemGlowBody = 1u << 25u;
+// How an instance of item `id` stands in the scene, by the frame's finished table: its mask, and whether the hits on it are candidates the
+// ray's shader decides (rt::kInstanceNotOpaque). Water is met by the rays that look for water alone too (rt::kMaskWater). Blended draws are
+// candidates, but those the eye's ray is to find (kRtItemRinged: rt_water_vis.hlsli culls the others); of the solid ones only a lamp's own body
+// is, so every other lets the hardware end a shadow ray by itself (rt_common.hlsli shadow_walk).
+struct RtPlacedAs {
+    std::uint32_t mask = 0u;
+    bool candidate = false;
+};
+[[nodiscard]] inline RtPlacedAs rt_placed_as(std::span<const std::uint32_t> items, std::uint32_t id, std::uint32_t mask) noexcept {
+    const std::size_t at = std::size_t{id} * kRtItemWords;
+    const bool known = at + kRtItemWords <= items.size();
+    if ((mask & rt::kMaskBlended) != 0u) {
+        const bool water = known && (items[at + kRtItemClassWord] & 255u) == kRtItemClassWater;
+        return {mask | (water ? rt::kMaskWater : 0u), !known || (items[at + 1u] & kRtItemRinged) == 0u};
+    }
+    return {mask, known && (items[at + kRtItemGlowWord] & kRtItemGlowBody) != 0u};
 }
 // Whether an item of the table is a bubble (class glass): one no raster word names (kRtItemRinged: an effect's sphere, a cut bubble), or
 // a body of air in water (item word 15 bits 12-19, the index's hundredths over 1: up to kRtAirMost, rt_common.hlsli).
@@ -734,6 +809,10 @@ inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
 inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
 // RtFrameInput::pass_counts (rt_common.hlsli kRtPassCounts).
 inline constexpr std::uint32_t kRtPassCounts = 1u << 29u;
+// The frame's items hold a shell of a mirror's look (rt_items_hold_shells, or paint).
+inline constexpr std::uint32_t kRtHasShells = 1u << 30u;
+// The frame's scene holds something a sun ray passes through and leaves with less light (rt_items_tint, or the water's rings).
+inline constexpr std::uint32_t kRtHasTints = 1u << 31u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
@@ -742,9 +821,11 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
-//           bounce (no traced bounce); no volume;
-//   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
-//           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
+//           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
+//           clear layer read, by the fewest paths;
+//   Medium  every part at medium: the same rays as High's from as many pixels, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
+//           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
+//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache;
 //   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
 //           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
@@ -808,10 +889,18 @@ struct RtPartsRequest {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
 }
-// The radiance cache's update stride by the sky and bounce light's level (part 2): High and Ultra 6, below (and off: the
-// cache then serves the reflections and the clear layer alone) 8.
+// Whether the radiance cache runs: with the bounce light, the reflections or the clear layer above Low (parts 2, 3 and 4). At Low none of them
+// is worth its rays: what they meet takes the open sky's light and the lamps of the grid.
+[[nodiscard]] constexpr bool rt_reads_cache(std::uint32_t parts) noexcept {
+    return rt_part_level(parts, 2u) >= 2u || rt_part_level(parts, 3u) >= 2u || rt_part_level(parts, 4u) >= 2u;
+}
+// Whether the sky and bounce light's part bounces: Low's rays look for the open sky alone (rt_indirect_sky.hlsl).
+[[nodiscard]] constexpr bool rt_light_bounces(std::uint32_t parts) noexcept { return rt_part_level(parts, 2u) >= 2u; }
+// The radiance cache's update stride by the sky and bounce light's level (part 2): High and Ultra 6, Medium 8, and 12 where no bounce reads it
+// (Low and off: the cache then serves the reflections and the clear layer alone).
 [[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
-    return rt_part_level(parts, 2u) >= 3u ? kRtSharcWideStride : kRtSharcLowStride;
+    const unsigned level = rt_part_level(parts, 2u);
+    return level >= 3u ? kRtSharcWideStride : level == 2u ? kRtSharcMediumStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
 // level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections below Ultra, the bounce light at every level, where its rays
@@ -820,11 +909,11 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, part);
     return level >= 1u && (part == 2u || level <= 3u);
 }
-// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): at Medium and High, and at Ultra where a
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, and at Ultra where a
 // half is plenty: native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
 [[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
-    return !raw && level >= 2u && (level <= 3u || pixels >= kRtHalfIsPlenty);
+    return !raw && level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
 }
 // Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
 // where a half is plenty, but for the pixels whose highlights are sharp. `raw` as above; Low's own is the pass's at any size.
@@ -2015,6 +2104,7 @@ private:
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
+    bool seen_before_ = false;        // the frame before kept the light on what it showed for another denoiser's frames (LightSeen)
     bool sun_before_ = false;         // the frame before ran the sun's filter: its average is the sun pass's to read
     bool clear_before_ = false;       // the frame before ran the clear layer's filter: its average and guide are its
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs are there
@@ -2106,13 +2196,15 @@ struct RtPlanInput {
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights pass
     bool lines = false;  // a glowing line is among them: the lines' two passes
     bool indirect = false;  // the sky and bounce light's part is on: the gather
+    bool bounce = true;     // and it is above Low (rt_light_bounces): what its rays meet is lit, not the open sky counted alone
     bool reflect = false;   // the reflections' part is on: R traced
     bool clear = false;     // the frame holds water or glass and the clear layer's part is on
     bool volume = false;    // the frame has air, water about the eye or a beam, and the volume's part is on
     // The sun's part is on: its rays and filter over the opaque layer. Off, the apply and the specular picture take the
     // sun unshadowed and the passes are not planned. Each part plans its own passes alone:
-    // the radiance cache and the shading frame run wherever any part that shades hits does (RtPlan::cache).
+    // the shading frame runs wherever any part that shades hits does (RtPlan::hits), the radiance cache where `cache` lets it too (RtPlan::cache).
     bool sun = true;
+    bool cache = true;  // a part above Low reads the radiance cache (rt_reads_cache)
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
@@ -2131,7 +2223,8 @@ struct RtPlan {
     bool clear = false;
     bool volume = false;
     bool sun = false;    // the sun's rays and filter over the opaque layer
-    bool cache = false;  // the radiance cache's passes (cleared, updated, resolved): the gather, the reflections or the clear layer read it
+    bool hits = false;   // the gather, the reflections or the clear layer run: passes that shade what their rays meet
+    bool cache = false;  // the radiance cache's passes (cleared, updated, resolved): one of those reads it (RtPlanInput::cache)
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;

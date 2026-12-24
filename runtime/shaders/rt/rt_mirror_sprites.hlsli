@@ -71,7 +71,7 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
     ray.Direction = dir;
     ray.TMin = 0.0f;
     ray.TMax = reach + widest * (1.0f + kSpriteReach);  // a square before the reach may have its body's far side past it
-    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES) query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskParticles, ray);
     while (query.Proceed()) {
         const uint i = query.CandidatePrimitiveIndex() / kSpriteFaces;

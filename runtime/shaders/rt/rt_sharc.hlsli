@@ -231,8 +231,9 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, float
 #endif
 
 // A cell's mean light by its key, where the cache holds it with a sample: from the table at rest, never the one being written.
-// How closed its place is, in s_sharc_closed: 0 where no cell is held; and which cell it was, with how many samples (rt_sharc_direct).
-static float s_sharc_closed = 0.0f;
+// How closed its place is, in s_sharc_closed: 0 where no cell is held; and which cell it was, with how many samples (rt_sharc_direct). s_sharc_size:
+// how wide the cell is that rt_sharc_find took, a coarser level's where its own held none.
+static float s_sharc_closed = 0.0f, s_sharc_size = 0.0f;
 static uint s_sharc_at = 0u, s_sharc_held = 0u;
 bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
@@ -278,6 +279,7 @@ bool rt_sharc_find(float3 eye_at, float3 eye_n, inout uint seed, out float3 ligh
     const float2 u = rt_random2(seed);
     [loop] for (uint coarser = 0u; coarser <= kSharcFallbackLevels; ++coarser) {
         if (rt_sharc_find_key(rt_sharc_key(eye_at, eye_n, u, coarser), light)) {
+            s_sharc_size = rt_sharc_size(min(rt_sharc_level(rt_sharc_world(eye_at)) + coarser, kSharcLevels));
             return true;
         }
     }

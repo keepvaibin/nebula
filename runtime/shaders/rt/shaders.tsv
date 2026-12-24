@@ -48,6 +48,11 @@ denoise_blur	rt_denoise_blur.hlsl	main	table
 denoise_postblur	rt_denoise_postblur.hlsl	main	table
 lines	rt_lines.hlsl	main	table
 line_light	rt_line_light.hlsl	main	table
+light_seen	rt_light_seen.hlsl	main	table
+reflect_trace	rt_reflect_trace.hlsl	main	table
+hit_order	rt_hit_order.hlsl	main	table
+indirect_trace	rt_indirect_trace.hlsl	main	table
+indirect_sky	rt_indirect_sky.hlsl	main	table
 metalfx_guides	rt_metalfx_guides.hlsl	main	extra
 vis_resolve	vis_resolve.hlsl	main	extra
 water_fft_rows	../water/water_fft_batched.hlsl	fft_rows	extra

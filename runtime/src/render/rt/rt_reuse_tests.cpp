@@ -96,6 +96,8 @@ float rsqrt(float x) { return 1.0f / std::sqrt(x); }
 #include "../../../shaders/rt/rt_history.hlsli"
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
+#include "../../../shaders/rt/rt_strong.hlsli"
+#include "../../../shaders/rt/rt_hit_record.hlsli"
 
 static const float3 kUp = {0.0f, 0.0f, 1.0f};
 static bool g_ok = true;
@@ -106,7 +108,26 @@ static GiReservoir gi_shared(GiReservoir fresh, const GiOther* others, uint coun
     for (uint k = 0u; k < count; ++k) {
         gi_add(sums, fresh, others[k], x, n, seed);
     }
-    return gi_end(sums, fresh, x, n, most, shown, seed);
+    return gi_end(sums, fresh, fresh.light, x, n, most, shown, seed);
+}
+// The pass whole, for a pixel of a row: its ray, `others` (the first its own from the frame before, where `count` is not 0 and it has one), and in the
+// pixel's turn its own kept sample looked at again in place of a new ray. `meets`: what a ray from `x` along a way finds.
+template <typename Meets>
+static GiReservoir gi_passed(const Meets& meets, GiOther* others, uint count, int pixel, int frame, float3 x, float3 n, float most, bool looks, float3& shown, uint& seed) {
+    const uint across = static_cast<uint>(pixel), turn = static_cast<uint>(frame);
+    const bool own = count != 0u && others[0].own, again = looks && own && gi_looks_again(turn) && gi_may_look(others[0], x, n);
+    GiReservoir fresh = meets(again ? normalize(others[0].r.at - x) : rt_cosine(n, rt_random2(seed)));
+    float3 given = fresh.light;
+    GiSum sums = gi_none();
+    if (again) {
+        fresh = gi_again(others[0], fresh, true, x, n, most, given);
+        count = 0u;
+    }
+    for (uint k = 0u; k < count; ++k) {
+        others[k].sure = others[k].own && gi_sure(across, 0u, turn, 1u);
+        gi_add(sums, fresh, others[k], x, n, seed);
+    }
+    return gi_end(sums, fresh, given, x, n, most, shown, seed);
 }
 
 // The mean over each span of the row against the truth's. `most`: how far off a span may be.
@@ -253,7 +274,6 @@ static void room(int frames) {
             uint seed = rt_hash(static_cast<uint>(f) * 4096u + static_cast<uint>(i) + 7u);
             const float3 at = {x[static_cast<size_t>(i)], 0.0f, 0.0f};
             g_pixel = at;
-            const GiReservoir fresh = meets(at.x, rt_cosine(kUp, rt_random2(seed)));
             GiOther others[3];
             uint count = 0u;
             for (uint k = 0; k < 2u && f > 0; ++k) {  // the pass's: its own and one neighbour
@@ -265,12 +285,11 @@ static void room(int frames) {
                 others[count].at = {x[static_cast<size_t>(j)], 0.0f, 0.0f};
                 others[count].n = kUp;
                 others[count].own = k == 0u;
-                others[count].sure = k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f));
                 ++count;
             }
             float3 shown;
             GiReservoir& r = now[static_cast<size_t>(i)];
-            r = gi_shared(fresh, others, count, at, kUp, 30.0f, shown, seed);
+            r = gi_passed([&](float3 way) { return meets(at.x, way); }, others, count, i, f, at, kUp, 30.0f, true, shown, seed);
             if (f >= warm) {
                 got[static_cast<size_t>(i)] += static_cast<double>(shown.x) / frames;
             }
@@ -320,7 +339,6 @@ static void the_sky_through_a_hole(int frames) {
         for (int i = 0; i < kRow; ++i) {
             uint seed = rt_hash(static_cast<uint>(f) * 4096u + static_cast<uint>(i) + 5u);
             const float3 at = place(i);
-            const GiReservoir fresh = meets(at, rt_cosine(kUp, rt_random2(seed)));
             GiOther others[2];
             uint count = 0u;
             for (uint k = 0; k < 2u && f > 0; ++k) {  // the pass's: its own and one neighbour
@@ -328,10 +346,10 @@ static void the_sky_through_a_hole(int frames) {
                 if (j < 0 || j >= kRow) {
                     continue;
                 }
-                others[count++] = {before[static_cast<size_t>(j)], place(j), kUp, k == 0u, k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f))};
+                others[count++] = {before[static_cast<size_t>(j)], place(j), kUp, k == 0u, false};
             }
             float3 shown;
-            now[static_cast<size_t>(i)] = gi_shared(fresh, others, count, at, kUp, 20.0f, shown, seed);
+            now[static_cast<size_t>(i)] = gi_passed([&](float3 way) { return meets(at, way); }, others, count, i, f, at, kUp, 20.0f, true, shown, seed);
             if (f >= warm) {
                 got[static_cast<size_t>(i)] += static_cast<double>(shown.x) / frames;
             }
@@ -340,7 +358,7 @@ static void the_sky_through_a_hole(int frames) {
     }
     g_roof = false;
     g_blind = fault;
-    judge("the sky through a hole in a roof", x, got, truth, {0.0f, 32.0f, 64.0f, 96.0f, 128.0f}, 0.03);
+    judge("the sky through a hole in a roof", x, got, truth, {0.0f, 32.0f, 64.0f, 96.0f, 128.0f}, 0.02);
 }
 
 // Open ground under an even light as far off as a glowing body is looked for, each pixel sharing its sample with its own of the frame before and a neighbour's: the
@@ -380,7 +398,7 @@ static void a_far_light_keeps_its_way() {
             }
             float3 shown;
             GiReservoir& kept = now[static_cast<size_t>(i)];
-            kept = gi_end(sums, fresh, at, kUp, 20.0f, shown, seed);
+            kept = gi_end(sums, fresh, fresh.light, at, kUp, 20.0f, shown, seed);
             kept.at = g_blind ? rt_finite(kept.at) : gi_place_kept(kept.at);
             if (f >= warm) {
                 side += static_cast<double>(shown.x);
@@ -505,6 +523,34 @@ static double colour_strays(uint around, uint one_in, float most, bool whole) {
     }
     return std::sqrt(square) / (static_cast<double>(warm.x - warm.z + (cold.z - cold.x) * even) * 0.5);
 }
+// What a kept sample stands for goes with what it says: twenty rays' sample that is seen from here counts twenty in the next frame, a dark one too; one hidden
+// behind the wall, or too near to be weighed here, leaves the new ray's count of one.
+static void a_count_goes_with_its_sample() {
+    const float3 sample = {-0.5f, 0.0f, kRoomHigh}, down = {0.0f, 0.0f, -1.0f};
+    const auto counted = [&](float x, float3 at, float light) {
+        GiReservoir fresh;
+        fresh.at = {x + 0.1f, 0.0f, kRoomHigh};
+        fresh.n = down;
+        fresh.light = {0.1f, 0.1f, 0.1f};
+        fresh.m = 1.0f;
+        fresh.w = 0.0f;
+        GiOther other = {fresh, {0.17f, 0.0f, 0.0f}, kUp, true, false};
+        other.r.at = at;
+        other.r.light = {light, light, light};
+        other.r.m = 19.0f;
+        other.r.w = light > 0.0f ? 1.0f : 0.0f;
+        g_pixel = other.at;
+        float3 shown;
+        uint seed = 5u;
+        return gi_shared(fresh, &other, 1u, {x, 0.0f, 0.0f}, kUp, 30.0f, shown, seed).m;
+    };
+    const float seen = counted(0.18f, sample, 1.0f), dark = counted(0.18f, sample, 0.0f), hidden = counted(0.16f, sample, 1.0f), near_ = counted(0.18f, {0.1799f, 0.0f, 0.0005f}, 1.0f);
+    const bool good = g_blind ? hidden == 20.0f : seen == 20.0f && dark == 20.0f && hidden == 1.0f && near_ == 1.0f;
+    g_ok = g_ok && good;
+    std::printf("a kept sample of nineteen and a new one: seen %.0f, dark %.0f, hidden %.0f, too near %.0f: %s\n", static_cast<double>(seen), static_cast<double>(dark), static_cast<double>(hidden),
+                static_cast<double>(near_), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 static void colours_shown() {
     const double ultra = colour_strays(2u, 1u, 30.0f, !g_blind), high = colour_strays(1u, 1u, 20.0f, !g_blind);
     const double now_and_then = colour_strays(1u, 4u, 20.0f, true), alone = colour_strays(0u, 1u, 20.0f, true);
@@ -1011,12 +1057,14 @@ static void over_time() {
     const float with = weighed(true), left = weighed(false);
     const bool stays = std::abs(with - 1.0f) < 0.01f && left > 4.0f && gi_along({0.0f, 0.0f, 500.0f}, {0.0f, 0.0f, 0.0f}) == 0.0f;
     g_ok = g_ok && stays;
-    // Nor is a sample shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is.
+    // Nor is a sample shared from nearer than a hundredth of the way to the eye (kReuseNear), whichever of the two receivers stands so near; from further it is. A place that
+    // stood still keeps its own from however near (kReuseSteps): by a step of a five hundredth of the sample's distance it is given up again.
     const float3 seen_at = {0.0f, 0.0f, 1000.0f}, back = {0.0f, 0.0f, -1.0f};
     const auto shared = [&](float mine, float its) { return gi_jacobian(seen_at, back, seen_at - float3{0.0f, 0.0f, mine}, seen_at - float3{0.0f, 0.0f, its}); };
-    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f;
+    const bool apart = shared(5.0f, 40.0f) < 0.0f && shared(40.0f, 5.0f) < 0.0f && std::abs(shared(40.0f, 40.0f) - 1.0f) < 1e-4f && std::abs(shared(30.0f, 40.0f) - 16.0f / 9.0f) < 1e-3f &&
+                       std::abs(shared(0.5f, 0.5f) - 1.0f) < 1e-3f && shared(5.0f, 5.01f) < 0.0f;
     g_ok = g_ok && apart;
-    std::printf("a sample 5 units off, seen from 1000, is not shared; one 30 off is: %s\n", apart ? "ok" : "FAIL");
+    std::printf("a sample 5 units off, seen from 1000, is not shared but by a place that stands still; one 30 off is: %s\n", apart ? "ok" : "FAIL");
     std::printf("the light of a finger on the next after 8 frames of breathing: %.2f of what it was, left standing %.1f: %s\n", static_cast<double>(with), static_cast<double>(left), stays ? "ok" : "FAIL");
 }
 
@@ -1225,40 +1273,108 @@ static void a_kept_sample_moves_on() {
     std::printf("of the samples handed on %d of %d stay on their pixel: %s\n", stood, asked, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
-// The bounce's own sample is asked for by every pixel once in any four of its rays, by a quarter of them in each (gi_sure), where every pixel has a
-// ray, on the checkerboard and with a ray in four. The fault: the squares' turn by the frame alone, by which half of the checkerboard's pixels never asked.
-static void asked_and_sure() {
-    bool sure = true;
-    for (uint first = 0u; first < 9u; ++first) {
-        uint now = 0u;
-        for (uint k = 0u; k < 64u; ++k) {
-            const uint x = (k & 7u) * 8u + first % 8u, y = (k >> 3u) * 8u + first * 3u % 8u;
-            uint asks = 0u;
-            for (uint f = first; f < first + 4u; ++f) {
-                asks += gi_sure(x, y, f) ? 0u : 1u;
+// A lamp's light on a ceiling over a dark floor goes out, or comes on: how much of the change the bounce still lacks three rays after, eight and sixteen, over
+// all pixels, and the most any pixel shows against the lit truth. The fault: no kept sample is looked at again.
+static void a_light_that_changes() {
+    constexpr int kRow = 256, kWarm = 80, kAfter = 17, kTrials = 24;
+    constexpr float kDim = 0.05f, kLamp = 10.0f;
+    double lacks[2][3] = {}, brightest = 0.0;
+    const bool looks = !std::exchange(g_blind, false);
+    for (const int on : {0, 1}) {
+        for (int trial = 0; trial < kTrials; ++trial) {
+            bool lit = on == 0;
+            const auto meets = [&](float3 at, float3 way) {
+                const float t = kRoomHigh / std::max(way.z, 1e-6f);
+                GiReservoir r;
+                r.m = 1.0f;
+                r.w = 0.0f;
+                r.at = {at.x + way.x * t, way.y * t, kRoomHigh};
+                r.n = {0.0f, 0.0f, -1.0f};
+                const float l = lit && r.at.x * r.at.x + r.at.y * r.at.y < 0.25f ? kLamp : kDim;
+                r.light = {l, l, l};
+                return r;
+            };
+            GiReservoir nothing;
+            nothing.m = nothing.w = 0.0f;
+            std::vector<GiReservoir> before(kRow, nothing), now(kRow, nothing);
+            double full = 0.0, dark = 0.0;
+            for (int i = 0; i < kRow; ++i) {
+                const float x = (static_cast<float>(i) + 0.5f) / kRow * 2.0f - 1.0f;
+                uint seed = rt_hash(static_cast<uint>(i) + 991u);
+                for (int k = 0; k < 4000; ++k) {
+                    const float2 u = {(static_cast<float>(k) + rt_random(seed)) / 4000.0f, rt_random(seed)};
+                    lit = true;
+                    full += static_cast<double>(meets({x, 0.0f, 0.0f}, rt_cosine(kUp, u)).light.x) / 4000.0 / kRow;
+                }
             }
-            now += gi_sure(x, y, first) ? 0u : 1u;
-            sure = sure && asks == 1u && gi_sure(x, y, first) == gi_sure(x & ~7u, y & ~7u, first);
-        }
-        sure = sure && now == 16u;
-    }
-    uint never = 0u;
-    for (uint pixel = 0u; pixel < 2048u; ++pixel) {  // on the checkerboard, then with a ray at a pixel in four (rt_indirect.hlsl main)
-        static constexpr uint kTurns[4] = {0u, 2u, 1u, 3u};
-        const uint x = pixel & 31u, y = pixel >> 5u & 31u, shift = 1u + (pixel >> 10u);
-        uint asks = 0u, rays = 0u;
-        for (uint f = 0u; f < 32u; ++f) {
-            if (shift == 1u ? ((x ^ y ^ f) & 1u) == 0u : ((kTurns[f & 3u] + 2u * y) & 3u) == (x & 3u)) {
-                ++rays;
-                asks += gi_sure(x, y, g_blind ? f : f >> shift) ? 0u : 1u;
+            dark = kDim;
+            for (int f = 0; f < kWarm + kAfter; ++f) {
+                lit = (f < kWarm) == (on == 0);
+                double mean = 0.0;
+                for (int i = 0; i < kRow; ++i) {
+                    uint seed = rt_hash(static_cast<uint>(f + trial * 1000) * 4096u + static_cast<uint>(i) + 17u);
+                    const float3 at = {(static_cast<float>(i) + 0.5f) / kRow * 2.0f - 1.0f, 0.0f, 0.0f};
+                    g_pixel = at;
+                    GiOther others[2];
+                    uint count = 0u;
+                    for (uint k = 0; k < 2u && f > 0; ++k) {
+                        const int j = k == 0u ? i : i + static_cast<int>(std::floor((rt_random(seed) * 2.0f - 1.0f) * 16.0f + 0.5f));
+                        if (j >= 0 && j < kRow) {
+                            others[count++] = {before[static_cast<size_t>(j)], {(static_cast<float>(j) + 0.5f) / kRow * 2.0f - 1.0f, 0.0f, 0.0f}, kUp, k == 0u, false};
+                        }
+                    }
+                    float3 shown;
+                    now[static_cast<size_t>(i)] = gi_passed([&](float3 way) { return meets(at, way); }, others, count, i, f, at, kUp, 20.0f, looks, shown, seed);
+                    mean += static_cast<double>(shown.x) / kRow;
+                    if (on == 1 && f >= kWarm) {
+                        brightest = std::max(brightest, static_cast<double>(shown.x) / full);
+                    }
+                }
+                before.swap(now);
+                const int after = f - kWarm;
+                if (after == 3 || after == 8 || after == 16) {
+                    lacks[on][after == 3 ? 0 : after == 8 ? 1 : 2] += (on == 0 ? mean - dark : full - mean) / (full - dark) / kTrials;
+                }
             }
         }
-        never += asks == 0u ? 1u : 0u;
-        sure = sure && (g_blind || (rays == 32u >> shift && asks == rays / 4u));
     }
-    const bool good = g_blind ? never == 1280u : sure && never == 0u;
+    g_blind = !looks;
+    const bool good = looks ? std::abs(lacks[0][0]) < 0.12 && std::abs(lacks[0][1]) < 0.06 && lacks[1][2] < 0.6 : lacks[0][0] > 0.5 && lacks[0][1] > 0.4;
     g_ok = g_ok && good;
-    std::printf("of 2048 pixels with a ray every second or fourth frame %u never ask for their kept sample: %s\n", never, good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("a light put out: %.1f %%, %.1f %%, %.1f %% of it still there 3, 8, 16 rays after; put on: %.1f %%, %.1f %%, %.1f %% lacking, the brightest pixel %.1f times the truth: %s\n",
+                lacks[0][0] * 100.0, lacks[0][1] * 100.0, lacks[0][2] * 100.0, lacks[1][0] * 100.0, lacks[1][1] * 100.0, lacks[1][2] * 100.0, brightest,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// How long a pixel takes its own kept sample's word for being in sight: the pictures between two rays that go to it, a look at it (gi_looks_again) or an ask
+// (gi_sure), where every pixel has a ray, on the checkerboard and with a ray at one in four: eight at most. All pixels look in one turn of their rays, and a
+// square of eight asks as one. The fault: no ask between the looks where a pixel has one ray in four.
+static void asked_and_sure() {
+    static constexpr uint kTurns[4] = {0u, 2u, 1u, 3u};
+    uint longest[3] = {};
+    bool as_one = true;
+    for (uint shift = 0u; shift < 3u; ++shift) {
+        const uint every = 1u << shift;
+        for (uint pixel = 0u; pixel < 1024u; ++pixel) {
+            const uint x = pixel & 31u, y = pixel >> 5u;
+            int last = -1;
+            for (uint f = 0u; f < 96u; ++f) {
+                if (shift == 1u ? ((x ^ y ^ f) & 1u) != 0u : shift == 2u && ((kTurns[f & 3u] + 2u * y) & 3u) != (x & 3u)) {
+                    continue;  // (rt_indirect.hlsl main)
+                }
+                const uint turn = f >> shift;
+                as_one = as_one && gi_sure(x, y, turn, every) == gi_sure(x & ~7u, y & ~7u, turn, every) && gi_looks_again(turn) == (turn % kGiLooks == 0u);
+                if (gi_looks_again(turn) || !gi_sure(x, y, turn, g_blind ? 1u : every)) {
+                    longest[shift] = last < 0 ? longest[shift] : std::max(longest[shift], f - static_cast<uint>(last));
+                    last = static_cast<int>(f);
+                }
+            }
+        }
+    }
+    const bool right = as_one && longest[0] <= 8u && longest[1] <= 8u && longest[2] <= 8u, good = g_blind ? !right : right;
+    g_ok = g_ok && good;
+    std::printf("a kept sample's sight is asked for every %u, %u, %u pictures at least (a ray at each pixel, each second, each fourth): %s\n", longest[0], longest[1], longest[2],
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // All the lamps shown, or the one kept (lamp_all_shown): in the open, where two lamps of two colours reach every pixel, the average of 30 frames holds
@@ -2134,10 +2250,182 @@ static void a_hollow_at_its_focus() {
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// Many lamps by the rays of the strongest two (rt_strong.hlsli), over a row of points past which lamps of many strengths stand, some behind
+// walls: one or two lamps are exactly themselves; any number stays within what they lay whole, is that where nothing stands between and nothing
+// where all are hidden; the order they are listed in changes nothing; and along the row the light never jumps where two lamps change places in
+// strength, whatever hides them. Planted: a lamp's own ray counting whole, however near the next one is to it.
+struct OneOfMany {
+    float x, away, light;
+    bool hidden;
+};
+static float3 by_the_strongest(const std::vector<OneOfMany>& lamps, float at, bool backward = false) {
+    RtStrong s = rt_strong_none();
+    const uint count = static_cast<uint>(lamps.size());
+    const auto lays = [&](uint k) {
+        const OneOfMany& l = lamps[k];
+        const float d = l.light / ((l.x - at) * (l.x - at) + l.away * l.away);
+        return float3{d, 0.7f * d, 0.4f * d};
+    };
+    const auto lum = [](float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
+    for (uint n = 0u; n < count; ++n) {
+        const uint k = backward ? count - 1u - n : n;
+        rt_strong_see(s, k, lays(k), lum(lays(k)));
+    }
+    if (g_blind) {
+        s.third_lum = 0.0f;
+    }
+    for (uint turn = 0u; turn < kStrongRays; ++turn) {
+        uint k = 0u;
+        if (rt_strong_asks(s, turn, k)) {
+            const float3 light = lays(k), through = lamps[k].hidden ? float3{0.0f, 0.0f, 0.0f} : float3{1.0f, 1.0f, 1.0f};
+            rt_strong_took(s, light, lum(light), through, lum(light * through));
+        }
+    }
+    return rt_strong_light(s);
+}
+static void lamps_by_the_strongest() {
+    std::mt19937 dice(4242u);
+    const auto part = [&dice] { return static_cast<float>(dice() >> 8u) * 0x1p-24f; };
+    float worst_two = 0.0f, worst_open = 0.0f, worst_order = 0.0f, most_over = 0.0f, dark = 0.0f;
+    uint steps = 0u, jumps = 0u;  // along the row, and those the light changes by a twentieth or more in
+    bool sound = by_the_strongest({}, 0.0f).x == 0.0f && by_the_strongest({{0.0f, 1.0f, 0.0f, false}}, 0.0f).x == 0.0f;
+    for (uint scene = 0u; scene < 400u; ++scene) {
+        const uint count = 1u + scene % 13u;
+        std::vector<OneOfMany> lamps(count), open_, shut;
+        for (OneOfMany& l : lamps) {
+            l = {40.0f * part() - 20.0f, 1.0f + 6.0f * part(), 0.2f + 20.0f * part() * part(), part() < 0.4f};
+        }
+        // Lamps in twos and threes as strong as one another: a street's.
+        if (scene % 3u == 0u) {
+            for (uint k = 1u; k < count; ++k) {
+                lamps[k].light = lamps[0].light;
+                lamps[k].away = lamps[0].away;
+            }
+        }
+        open_ = shut = lamps;
+        for (uint k = 0u; k < count; ++k) {
+            open_[k].hidden = false;
+            shut[k].hidden = true;
+        }
+        float before = 0.0f;
+        const float step_ = 0.002f;
+        for (uint i = 0u; i < 2000u; ++i) {
+            const float at = step_ * static_cast<float>(i) - 2.0f;
+            const float got = by_the_strongest(lamps, at).x;
+            float whole = 0.0f, seen = 0.0f;
+            for (const OneOfMany& l : lamps) {
+                const float d = l.light / ((l.x - at) * (l.x - at) + l.away * l.away);
+                whole += d;
+                seen += l.hidden ? 0.0f : d;
+            }
+            sound &= std::isfinite(got) && got >= 0.0f;
+            most_over = std::max(most_over, got / whole - 1.0f);
+            worst_open = std::max(worst_open, std::abs(by_the_strongest(open_, at).x / whole - 1.0f));
+            dark = std::max(dark, by_the_strongest(shut, at).x);
+            worst_order = std::max(worst_order, std::abs(by_the_strongest(lamps, at, true).x - got) / whole);
+            if (count <= 2u) {
+                worst_two = std::max(worst_two, std::abs(got - seen) / whole);
+            }
+            if (i != 0u) {
+                ++steps;
+                jumps += std::abs(got - before) / whole > 0.05f ? 1u : 0u;
+            }
+            before = got;
+        }
+    }
+    const bool good = g_blind ? jumps * 10000u > steps
+                              : sound && worst_two < 1e-5f && worst_open < 1e-4f && dark == 0.0f && most_over < 1e-4f && worst_order < 1e-3f && jumps * 40000u < steps;
+    g_ok = g_ok && good;
+    std::printf("the strongest two of many lamps: one or two off by %.6f, all open by %.6f, all hidden %.6f, over the whole by %.6f, the order %.6f, of %u steps along the row %u jump: %s\n",
+                static_cast<double>(worst_two), static_cast<double>(worst_open), static_cast<double>(dark), static_cast<double>(most_over), static_cast<double>(worst_order),
+                steps, jumps, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// What one pass's ray met is what the next one lights (rt_hit_record.hlsli): each word comes back, the place on a great triangle within a hair of a texel.
+// Planted: the weights in the sixteen bits a word has for each.
+static bool a_hit_comes_back(uint bits_for_a_weight) {
+    std::mt19937 random(7u);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    const float steps = static_cast<float>((1u << bits_for_a_weight) - 1u);
+    float worst = 0.0f;
+    for (uint n = 0u; n < 20000u; ++n) {
+        RtRayHit h = rt_ray_none(n % 5u);
+        h.item = n < 2u ? n * 0x1FFFFFu : random() & 0x1FFFFFu;
+        h.triangle_ = (random() & 0x0FFFFFFFu) | (n % 3u == 0u ? 0x80000000u : 0u);
+        const float u = n < 4u ? static_cast<float>(n & 1u) : unit(random), v = n < 4u ? 1.0f - u : unit(random) * (1.0f - u);
+        h.where_ = float2(std::round(u * steps) / steps, std::round(v * steps) / steps);
+        h.far_ = unit(random) * 4000000.0f;
+        const RtRayHit back = rt_hit_unpack(rt_hit_pack(h));
+        if (back.kind != h.kind || back.item != h.item || back.triangle_ != h.triangle_ || back.far_ != h.far_) {
+            return false;
+        }
+        worst = std::max(worst, std::max(std::abs(back.where_.x - u), std::abs(back.where_.y - v)));
+    }
+    const uint4 nothing = rt_hit_pack(rt_ray_none(kRayNone));
+    return worst * 100000.0f < 0.05f && (nothing.x | nothing.y | nothing.z | nothing.w) == 0u;  // a kilometre's edge: a twentieth of a unit
+}
+
+// The order the hits are lit in (rt_hit_order.hlsl, its steps one after another here): every thread of the shading pass has one ray and every ray one
+// thread, in whole squares and in the narrow ones at the picture's edge, and like stands by like. Planted: an edge square laid out as a whole one.
+static bool an_order_holds_each_ray_once(uint groups_x, uint groups_y, bool whole) {
+    const uint2 grid(groups_x * 8u, groups_y * 8u);
+    std::mt19937 random(groups_x * 31u + groups_y);
+    std::vector<uint> rays(grid.x * grid.y, 0u), kept(grid.x * grid.y, ~0u), buckets(grid.x * grid.y);
+    for (uint& b : buckets) {
+        const uint kind = random() % 5u;
+        b = order_bucket(kind, random() % 4u, random() & 0x1FFFFFu);
+        if (b >= kOrderBuckets || (kind != kRayThing) != (b >= 4u * kHitObjects)) {
+            return false;
+        }
+    }
+    const auto at = [&](uint2 p) { return p.y * grid.x + p.x; };
+    for (uint cy = 0u; cy < grid.y; cy += kOrderSide) {
+        for (uint cx = 0u; cx < grid.x; cx += kOrderSide) {
+            const uint2 size = order_size(uint2(cx, cy), grid);
+            const uint across = whole ? kOrderSide / 8u : size.x / 8u, count = size.x * size.y;
+            std::vector<uint> next(kOrderBuckets + 1u, 0u);
+            const auto placed = [&](uint k) { const uint2 p = order_thread(k, across); return uint2(cx + p.x, cy + p.y); };
+            for (uint k = 0u; k < count; ++k) {
+                if (placed(k).x >= grid.x || placed(k).y >= grid.y) {
+                    return false;
+                }
+                ++next[buckets[at(placed(k))] + 1u];
+            }
+            for (uint b = 0u; b < kOrderBuckets; ++b) {
+                next[b + 1u] += next[b];
+            }
+            for (uint k = 0u; k < count; ++k) {
+                kept[at(placed(next[buckets[at(placed(k))]]++))] = order_pack(order_thread(k, across));
+            }
+            for (uint k = 0u, last = 0u; k < count; ++k) {
+                const uint2 ray = order_ray(placed(k), kept[at(placed(k))]);
+                if (ray.x >= grid.x || ray.y >= grid.y || buckets[at(ray)] < last) {
+                    return false;
+                }
+                last = buckets[at(ray)];
+                ++rays[at(ray)];
+            }
+        }
+    }
+    return std::all_of(rays.begin(), rays.end(), [](uint n) { return n == 1u; });
+}
+static void hits_lit_apart() {
+    const bool comes = a_hit_comes_back(21u) && !a_hit_comes_back(16u);
+    bool once = !an_order_holds_each_ray_once(5u, 9u, true);
+    for (uint x = 1u; x <= 9u; ++x) {
+        for (uint y = 1u; y <= 9u; ++y) {
+            once = once && an_order_holds_each_ray_once(x, y, false);
+        }
+    }
+    std::printf("a ray's hit as the next pass reads it: %s; the order its light is worked out in: %s\n", comes ? "whole" : "BROKEN", once ? "each ray once" : "BROKEN");
+    g_ok = g_ok && comes && once;
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
     using namespace galaxy::pbr;
+    hits_lit_apart();
     for (const bool fault : {false, true}) {
         g_blind = fault;
         if (fault) {
@@ -2156,6 +2444,8 @@ int main() {
         a_kept_sample_moves_on();
         a_slope_is_no_grain();
         asked_and_sure();
+        a_light_that_changes();
+        a_count_goes_with_its_sample();
         colours_shown();
         a_place_is_one();
         colours_are_noise();
@@ -2176,6 +2466,7 @@ int main() {
         light_gone();
         shadows();
         second_toss();
+        lamps_by_the_strongest();
         thin_shadow();
         rim();
         a_highlight_lights_every_way();

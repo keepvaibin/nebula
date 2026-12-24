@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -202,7 +203,7 @@ float3 rt_emitter_light(uint index, float3 at, float3 n, uint, float4& place, ui
     return lamp.light * (lamp.radius * lamp.radius / far2 * max(dot(n, to) / sqrt(far2), 0.0f));
 }
 float3 rt_toward_light(float4 place, float3 from, float2 u, float& reach);
-float3 rt_through(float3 from, float3 dir, float reach, uint, float4) {
+float3 rt_through(float3 from, float3 dir, float reach, uint) {
     return shut(from, dir, reach) ? float3(0.0f, 0.0f, 0.0f) : float3(1.0f, 1.0f, 1.0f);
 }
 float3 rt_hit_sun(const RtHit& h, bool disc, float2 u);
@@ -236,7 +237,7 @@ float3 rt_toward_light(float4 place, float3 from, float2 u, float& reach) {
 }
 float3 rt_hit_sun(const RtHit& h, bool disc, float2 u) {
     const float3 toward = disc ? rt_within(g_scene.sun, g_scene.sun_spread, u) : g_scene.sun;
-    return rt_through(rt_off(h.at, dot(h.ng, toward) >= 0.0f ? h.ng : -h.ng), toward, 1e6f, 0u, {});
+    return rt_through(rt_off(h.at, dot(h.ng, toward) >= 0.0f ? h.ng : -h.ng), toward, 1e6f, 0u);
 }
 
 }  // namespace galaxy::pbr
@@ -679,9 +680,55 @@ static void body_that_fills_the_sky() {
     }
 }
 
+// A lamp's shadow ray never enters the lamp's own sphere (rt_body_light.hlsli rt_short_of_light), so what stands within it is asked by no ray and
+// the walk need not test for it (rt_common.hlsli shadow_walk). The shader's own text over many lamps, places and aims, the points of the way
+// against the sphere; from inside it no ray goes at all. Planted: a ray that ends ten units short of the point it aims at.
+void a_shadow_ray_ends_before_its_lamp() {
+    std::mt19937 rng(77u);
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    const auto way = [&] {
+        const float z = 2.0f * u(rng) - 1.0f, a = 6.2831853f * u(rng), r = std::sqrt(std::max(1.0f - z * z, 0.0f));
+        return float3{r * std::cos(a), r * std::sin(a), z};
+    };
+    int rays_ = 0, inside = 0, from_within = 0, planted = 0;
+    double deepest = 0.0;
+    for (int i = 0; i < 400000; ++i) {
+        const float radius = std::exp(std::log(2.0f) + u(rng) * std::log(1000.0f));  // 2 to 2000 units
+        const float away = radius * (0.5f + std::exp(u(rng) * std::log(200.0f)) - 1.0f);
+        const float3 from = way() * (3000.0f * u(rng)), centre = from + way() * away;
+        const float3 aim = centre + way() * (radius * std::cbrt(u(rng)));  // a point in the sphere, as every caller aims
+        const float far_ = length(aim - from);
+        const float3 dir = (aim - from) / std::max(far_, 1e-6f);
+        const float4 place = {centre.x, centre.y, centre.z, radius};
+        const float reach = rt_short_of_light(from, dir, far_, place);
+        if (away < radius) {
+            from_within += reach > 1.0f ? 1 : 0;
+            continue;
+        }
+        if (!(reach > 1.0f)) {
+            continue;
+        }
+        ++rays_;
+        // The way's nearest point to the centre is where it is deepest.
+        const auto depth = [&](float end) {
+            const float t = std::clamp(dot(centre - from, dir), 0.0f, end);
+            return radius - length(from + dir * t - centre);
+        };
+        const float in = depth(reach);
+        deepest = std::max(deepest, static_cast<double>(in / away));
+        inside += in > 2e-3f * std::max(away, 1.0f) ? 1 : 0;
+        planted += depth(far_ - 10.0f) > 2e-3f * std::max(away, 1.0f) ? 1 : 0;
+    }
+    const bool good = rays_ > 300000 && inside == 0 && from_within == 0 && planted > rays_ / 2;
+    g_ok = g_ok && good;
+    std::printf("a lamp's shadow ray: %d rays, %d inside its sphere (deepest %.1e of the way), %d from within; ten short: %d: %s\n", rays_, inside, deepest,
+                from_within, planted, good ? "ok" : "FAIL");
+}
+
 int main() {
     room_by_the_game();
     body_that_fills_the_sky();
+    a_shadow_ray_ends_before_its_lamp();
     cases(1.0f);
     std::printf("planted: a tenth too much\n");
     g_expect_off = true;

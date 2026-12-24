@@ -119,8 +119,8 @@ int main() {
     // What each wait is for, and how far it is.
     {
         galaxy::render::PipelineProgress cold{.done = 100u, .left = 60u, .later = 10u, .traced = 40u, .passes_done = 1u, .passes = 3u};
-        passed &= expect(cold.left_for_start() == 73u && cold.left_for_load() == 30u,
-                         "the first start waits for all of it, a scene not for what the tracer alone draws");
+        passed &= expect(cold.left_for_start() == 73u && cold.left_for_load() == 20u,
+                         "the first start waits for all of it, a scene neither for what the tracer alone draws nor for the forms left out");
         passed &= expect(cold.share() == (100u + 256u) * 10000u / (170u + 4u * 256u), "a pass counts as the pipelines made meanwhile");
         cold.warm = true;
         passed &= expect(cold.left_for_start() == 3u, "with every pipeline in the driver's cache it waits for the tracer's passes alone");

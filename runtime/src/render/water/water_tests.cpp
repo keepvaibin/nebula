@@ -2185,7 +2185,7 @@ void test_shader_guard() {
               "water: a white sheet blended over still water is froth on it, by its own alpha, never a pane in its place");
     }
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
-              walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
+              walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,rt_clear_lamp_rays(true)));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
     check(walk.find(":water_body&&!rt_eye_under()?kGlobeIor:") != std::string::npos,
           "water: a globe is a hollow shell, so what it holds is seen upright and in its place");
@@ -2204,7 +2204,8 @@ void test_shader_guard() {
           "shader guard: a fall's view bent by its flowing face (fall_refract with the flow normal), by its water alone");
     check(t.find("clear_medium(") != std::string::npos && t.find("water_light(") != std::string::npos,
           "shader guard: rt_transmit's medium is the shared clear water's");
-    check(t.find("?kPanesHigh:kPanesLow") != std::string::npos, "shader guard: two panes on Low/Medium, four on High/Ultra");
+    check(t.find("inside_segments=rt_part_ultra(kPartTransmit)?kPanesHigh:rt_part(kPartTransmit)>=2u?kPanesLow:1u;") != std::string::npos,
+          "shader guard: one pane on Low, two on Medium and High, four on Ultra");
     check(c.find("meniscus_fresnel(") != std::string::npos && c.find("decide_paths(") != std::string::npos &&
               c.find("fall_sheet_roughness(fall_w)") != std::string::npos && c.find("fall_roughness(") == std::string::npos,
           "shader guard: rt_clear's meniscus, R1 and the fall's roughness by its tearing, not its white water");

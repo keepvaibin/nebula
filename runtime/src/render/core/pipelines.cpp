@@ -600,8 +600,8 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
                 continue;
             }
             // With the wide variant listed, walk_scene_begin draws every scene wide unless the wide targets cannot be
-            // had (begin_wide_scene: memory, the camera pass): the narrow variant's motion forms are left for a load's
-            // wait (left_jobs_), made then or for such a draw, and its visibility forms for such a draw.
+            // had (begin_wide_scene: memory, the camera pass): the narrow variant's motion forms are left out of the
+            // start's set (left_jobs_), made out of play or for such a draw, and its visibility forms for such a draw.
             const bool left = (variant & kSceneVariantHdr) == 0u &&
                               std::any_of(variants.begin(), variants.end(),
                                           [](unsigned listed) { return (listed & kSceneVariantHdr) != 0u; });
@@ -693,9 +693,8 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
                 (void)wake_.wait_until(guard, std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(until)),
                                        [this] { return quit_; });
             }
-            // The left forms only once the queue is empty and while a load waits for them (set_hurried): in play no worker
-            // starts one, so no creation of theirs is in flight when a Present comes (present_gate.h).
-            const auto left_ready = [this] { return hurried_.load(std::memory_order_relaxed) && !left_jobs_.empty(); };
+            // The left forms only once the queue is empty and out of play (left_taken).
+            const auto left_ready = [this] { return left_taken() && !left_jobs_.empty(); };
             wake_.wait(guard, [&] { return quit_ || !jobs_.empty() || left_ready() || save_asked_.load(std::memory_order_relaxed); });
             if (quit_) {
                 return;
@@ -871,11 +870,11 @@ void Pipelines::defer(const Job& job) noexcept {
             left_jobs_.push_back(std::move(later));
             later_.fetch_add(1u, std::memory_order_relaxed);
         }
-        // Taken by a waiting worker only while a load waits; set_hurried wakes them.
+        // In play it waits for the next load; set_hurried wakes the workers.
     } catch (...) {
         // Out of memory for the entry: it stays to the draw that first needs it.
     }
-    if (hurried_.load(std::memory_order_relaxed)) {
+    if (left_taken()) {
         wake_.notify_one();
     }
 }

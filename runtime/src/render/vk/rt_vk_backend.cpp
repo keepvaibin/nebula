@@ -2527,6 +2527,7 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
         program.pipeline = VK_NULL_HANDLE;
         return refuse("the driver refused its pipeline");
     }
+    g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);  // the driver cache's file is written again (Pipelines::follow_saves)
     vk::Context::get().set_name(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(program.pipeline), named.c_str());
     s.programs.push_back(std::move(program));
     return static_cast<std::uint32_t>(s.programs.size() - 1u);

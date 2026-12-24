@@ -177,9 +177,10 @@ bool raw_signals_plan_no_filter() {
         in.clear_apart = apart;
         const RtPlan plan = rt_plan(in);
         std::vector<bool> written(kRtResCount, false);
-        std::uint32_t composites = 0u, suns = 0u, clear_times = 0u;
+        std::uint32_t composites = 0u, suns = 0u, clear_times = 0u, apart_rays = 0u;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
+            apart_rays += node.shader == RtShader::ReflectTrace || node.shader == RtShader::IndirectTrace || node.shader == RtShader::HitOrder ? 1u : 0u;
             ok &= expect(node.shader != RtShader::SunTiles && node.shader != RtShader::SunTime && node.shader != RtShader::SunBlur &&
                              !rt_denoises(node),
                          "raw signals: no filter over the sun, and none of the denoiser's own");
@@ -200,8 +201,9 @@ bool raw_signals_plan_no_filter() {
         std::cout << "  raw signals: " << plan.count << " passes (" << filtered << " with the filters)\n";
         ok &= expect(plan.raw && composites == 1u && suns == 1u, "raw signals: one sun pass and one specular picture");
         ok &= expect(clear_times == (apart ? 1u : 0u), "the clear layer's own filter only where the denoiser leaves that layer alone");
-        // The guides' pass and the cache's clear (a new stage's alone) counted, the clear layer's own filter apart.
-        ok &= expect(plan.count - (apart ? 1u : 0u) <= 24u, "raw signals: at most 24 passes");
+        // The guides' pass and the cache's clear (a new stage's alone) counted, the clear layer's own filter apart; the mirrors and the bounce one each, as
+        // they were before their rays and the order of what those met had passes of their own (rt_hit_record.hlsli).
+        ok &= expect(apart_rays == 4u && plan.count - apart_rays - (apart ? 1u : 0u) <= 24u, "raw signals: at most 24 passes");
         for (const RtRes made : {RtRes::SunOut, RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::ReflectHitInfo,
                                  RtRes::Mirror}) {
             ok &= expect(written[static_cast<std::size_t>(made)], "raw signals: what the composite reads is made");

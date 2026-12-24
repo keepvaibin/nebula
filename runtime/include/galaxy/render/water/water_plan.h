@@ -106,8 +106,8 @@ struct PathDecision {
 // ---------------------------------------------------------------------------------------------------------------
 // The optics' twins (water_optics.hlsli, water_meniscus.hlsli): the tracer's water takes these from the shader library; water_tests.cpp proves them here and holds the shader's numbers equal to these (its source guard).
 
-inline constexpr std::uint32_t kPanesLow = 2;    // Low and Medium: the panes a walk crosses
-inline constexpr std::uint32_t kPanesHigh = 4;   // High and Ultra
+inline constexpr std::uint32_t kPanesLow = 2;    // Medium and High: the panes a walk crosses (Low: one)
+inline constexpr std::uint32_t kPanesHigh = 4;   // Ultra
 inline constexpr float kMeniscusPixels = 1.5f;
 inline constexpr float kFallRoughnessLip = 0.05f;
 inline constexpr float kFallRoughnessAerated = 0.5f;

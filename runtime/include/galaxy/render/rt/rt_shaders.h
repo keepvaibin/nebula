@@ -36,11 +36,15 @@ namespace galaxy::render {
 // (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
 // Lines finds the glowing lines' segments that light each tile, LineLight sums them at each pixel (rt_lines.hlsli).
+// LightSeen keeps the light on what the screen shows for the rays that meet it, where another denoiser takes the signals raw (rt_light_seen.hlsl).
+// ReflectTrace and IndirectTrace cast the mirrors' and the bounce's rays, HitOrder sorts what they met for the pass that lights it (rt_hit_record.hlsli);
+// IndirectSky is Low's sky light, whose rays are lit where they are cast.
 enum class RtShader : unsigned {
     Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
-    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Lines, LineLight, Count
+    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Lines, LineLight,
+    LightSeen, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -50,7 +54,8 @@ inline constexpr const char* kRtShaderNames[] = {
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
     "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur",
-    "lines", "line_light"};
+    "lines", "line_light", "light_seen", "reflect_trace", "hit_order",
+    "indirect_trace", "indirect_sky"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -269,6 +274,8 @@ struct RtShaderBytes {
 // Empty when this build holds no shaders for its back end.
 [[nodiscard]] RtShaderBytes rt_shader(RtShader shader) noexcept;
 [[nodiscard]] bool rt_shaders_present() noexcept;
+// Whether a dev run's table (dev/rt_shaders.bin) stands in for the linked one.
+[[nodiscard]] bool rt_shaders_from_dev() noexcept;
 // A shader of shaders.tsv's `extra` rows (a program of its own layout: rt_backend.h make_program) by its row's name;
 // empty when this build holds no such shader.
 [[nodiscard]] RtShaderBytes rt_extra_shader(std::string_view name) noexcept;

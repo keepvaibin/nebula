@@ -16,7 +16,7 @@
 // a V (the light shafts' sun, 15.4). Beside it (VolumeLights, Rgba16f 3D) the parts the light in the air takes apart
 // (rt_scatter.hlsl): rgb the local lights' share alone, a s. Averaged over frames, both by one weight and one test: the
 // froxel's centre is found in the frame before's volumes (the camera's move undone), and the new values take 0.1 of the
-// sum; out of those volumes, or with no frame before, the new values alone. What
+// sum; out of those volumes, or with no frame before, the new values alone. Below High half of the froxels cast rays a frame, in turn (volume_turns). What
 // the lamps' part held of lamps no longer there is let go (air_lights `most`), and a spike meets the limit of every signal.
 // Binds: t4 the shading frame (rt_shade.hlsli), t9 the frame before's volume, t10 its lights' part, u0 this frame's
 // volume, u1 its lights' part. Pass constants:
@@ -39,6 +39,16 @@ RT_FORMAT(rgba16f) RWTexture3D<float4> g_volume : register(u0);
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_lights : register(u1);
 
 static const float kKeep = 0.9f;          // what of the sum over frames stays each frame
+// Below High every second froxel casts its rays a frame, those of the other colour of a board of cells in the next (the temporal supersampling of
+// Hillaire's "Physically Based and Unified Volumetric Rendering in Frostbite", 2015, spread over the cells): the others keep what the frame before
+// held at their place. One the frame before does not hold (a cut, the view's new edge) casts its own whatever its turn, so none is ever empty.
+uint volume_turns() {
+#if defined(RT_VOLUME_REFERENCE)
+    return 1u;
+#else
+    return g_pass.y != 1u ? 2u : 1u;
+#endif
+}
 static const float kSkyReach = 4000.0f;   // the sky ray's reach (High)
 static const float kSkyHidden = 0.25f;    // what of the sky's light a froxel keeps whose sky ray meets something
 
@@ -133,7 +143,7 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
         float reach;
         const float3 toward = rt_toward_light(kept_place, at, rt_random2(seed), reach);
         if (reach > 1.0f) {
-            estimate *= rt_through(at, toward, reach, kept_slot, kept_place);
+            estimate *= rt_through(at, toward, reach, kept_slot);
         }
     }
     return estimate;
@@ -144,19 +154,48 @@ float3 air_sun_way(float2 u) {
     return rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) : rt_within(g_sun.xyz, g_sun.w, u);
 }
 
+// What the frame before held at the froxel's centre, in its own volumes: false where its view did not reach there, or it held no numbers.
+bool volume_before(uint3 froxel, out float4 kept, out float4 kept_lamps) {
+    kept = kept_lamps = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const float3 centre = volume_place(float3(froxel) + 0.5f);
+    const float3 before = float3(dot(g_before[0].xyz, centre) + g_before[0].w, dot(g_before[1].xyz, centre) + g_before[1].w,
+                                 dot(g_before[2].xyz, centre) + g_before[2].w);
+    const float away = -before.z;
+    if ((g_pass.z & 1u) == 0u || !(away > 1.0f)) {
+        return false;
+    }
+    const float2 pixel = float2((before.x / away - g_ray_before.y) / g_ray_before.x, (before.y / away - g_ray_before.w) / g_ray_before.z);
+    const float3 cell = float3((pixel - g_viewport.xy) / g_viewport.zw * float2(kAirCells.xy), air_depth_slice(away));
+    if (!(all(cell >= 0.0f) && all(cell <= float3(kAirCells)))) {
+        return false;
+    }
+    const float3 inner = clamp(cell, 0.5f, float3(kAirCells) - 0.5f) / float3(kAirCells);
+    kept = g_before_volume.SampleLevel(g_wrap, inner, 0.0f);
+    kept_lamps = g_before_lights.SampleLevel(g_wrap, inner, 0.0f);
+    return all(kept == kept) && all(kept_lamps == kept_lamps);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint3 froxel = uint3(group.x * 8u + thread.x, (group.y % 7u) * 8u + thread.y, group.y / 7u);
     if (any(froxel >= kAirCells)) {
         return;
     }
+    float4 kept, kept_lamps;
+    const bool known = volume_before(froxel, kept, kept_lamps);
+    const uint turns = volume_turns();
+    if (known && (froxel.x + froxel.y + froxel.z + g_more.y) % turns != 0u) {
+        g_volume[froxel] = kept;
+        g_lights[froxel] = kept_lamps;
+        return;
+    }
     rt_shade_begin(g_pass.w);
-    const uint frame = g_more.y;
+    const uint frame = g_more.y / turns;  // (its own turns, one after the other in the noise)
     const uint2 noise_at = froxel.xy + uint2(froxel.z * 37u, froxel.z * 71u);
     const float2 u = rt_sample(noise_at, frame, kSampleVolume);
     const float2 u2 = rt_sample(noise_at, frame, kSampleVolume | kSampleSecond);
     const float3 at = volume_place(float3(froxel) + float3(u, u2.x));
-    uint seed = rt_seed(noise_at, frame, 8u);
+    uint seed = rt_seed(noise_at, g_more.y, 8u);
     const bool high = g_pass.y == 1u;
 
     // The sun: toward a point of its disc, a new one each frame (the sun pass's disc, so a shaft's edge is as soft as
@@ -246,52 +285,35 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     }
 #endif
 
-    // The frame before's at this froxel's centre.
-    if ((g_pass.z & 1u) != 0u) {
-        const float3 centre = volume_place(float3(froxel) + 0.5f);
-        const float3 before = float3(dot(g_before[0].xyz, centre) + g_before[0].w, dot(g_before[1].xyz, centre) + g_before[1].w,
-                                     dot(g_before[2].xyz, centre) + g_before[2].w);
-        const float away = -before.z;
-        if (away > 1.0f) {
-            const float2 pixel = float2((before.x / away - g_ray_before.y) / g_ray_before.x,
-                                        (before.y / away - g_ray_before.w) / g_ray_before.z);
-            const float3 cell = float3((pixel - g_viewport.xy) / g_viewport.zw * float2(kAirCells.xy), air_depth_slice(away));
-            if (all(cell >= 0.0f) && all(cell <= float3(kAirCells))) {
-                const float3 inner = clamp(cell, 0.5f, float3(kAirCells) - 0.5f) / float3(kAirCells);
-                float4 kept = g_before_volume.SampleLevel(g_wrap, inner, 0.0f);
-                float4 kept_lamps = g_before_lights.SampleLevel(g_wrap, inner, 0.0f);
-                if (all(kept == kept) && all(kept_lamps == kept_lamps)) {
+    if (known) {
 #if !defined(RT_VOLUME_REFERENCE)
-                    // A point of the froxel a hand from a lamp brings hundreds of times its air's light: held to what a ray
-                    // brings there (rt_history.hlsli rt_outlier, every signal's limit), in the open as under water.
-                    const float lum_kept = rt_lum(kept_lamps.rgb), lum_now = rt_lum(lamps_traced);
-                    const float limit = rt_outlier(lum_kept);
-                    if (lum_now > limit) {
-                        const float3 cut = lamps_traced * (1.0f - limit / lum_now);
-                        now.rgb -= cut;
-                        now_lamps.rgb -= cut;
-                    }
-                    // What the froxel held of lamps that are gone or have moved off goes at once: it holds no more than twice what
-                    // the lamps there now would bring with nothing in their way.
-                    if (lamps_most >= 0.0f && lum_kept > 2.0f * lamps_most + 0.02f) {
-                        const float3 gone = kept_lamps.rgb * (1.0f - (2.0f * lamps_most + 0.02f) / lum_kept);
-                        kept.rgb = max(kept.rgb - gone, 0.0f);
-                        kept_lamps.rgb -= gone;
-                    }
-#endif
-                    // Where V moved (a caster passed, the sun turned) the history gives way: kKeep to a move of 0.25,
-                    // 0.6 from 0.5 on. The lights' part by the same weight: the two stay one light.
-                    const float keep = lerp(kKeep, 0.6f, saturate((abs(now.a - kept.a) - 0.25f) / 0.25f));
-#if defined(RT_VOLUME_REFERENCE)
-                    const float held = kRefAirKeep;
-#else
-                    const float held = pow(clamp(keep, 0.6f, 0.92f), 1.0f / rt_history_scale());  // the same share gone in a second at any rate
-#endif
-                    now = lerp(now, kept, held);
-                    now_lamps = lerp(now_lamps, kept_lamps, held);
-                }
-            }
+        // A point of the froxel a hand from a lamp brings hundreds of times its air's light: held to what a ray
+        // brings there (rt_history.hlsli rt_outlier, every signal's limit), in the open as under water.
+        const float lum_kept = rt_lum(kept_lamps.rgb), lum_now = rt_lum(lamps_traced);
+        const float limit = rt_outlier(lum_kept);
+        if (lum_now > limit) {
+            const float3 cut = lamps_traced * (1.0f - limit / lum_now);
+            now.rgb -= cut;
+            now_lamps.rgb -= cut;
         }
+        // What the froxel held of lamps that are gone or have moved off goes at once: it holds no more than twice what
+        // the lamps there now would bring with nothing in their way.
+        if (lamps_most >= 0.0f && lum_kept > 2.0f * lamps_most + 0.02f) {
+            const float3 gone = kept_lamps.rgb * (1.0f - (2.0f * lamps_most + 0.02f) / lum_kept);
+            kept.rgb = max(kept.rgb - gone, 0.0f);
+            kept_lamps.rgb -= gone;
+        }
+#endif
+        // Where V moved (a caster passed, the sun turned) the history gives way: kKeep to a move of 0.25,
+        // 0.6 from 0.5 on. The lights' part by the same weight: the two stay one light.
+        const float keep = lerp(kKeep, 0.6f, saturate((abs(now.a - kept.a) - 0.25f) / 0.25f));
+#if defined(RT_VOLUME_REFERENCE)
+        const float held = kRefAirKeep;
+#else
+        const float held = pow(clamp(keep, 0.6f, 0.92f), float(turns) / rt_history_scale());  // the same share gone in a second at any rate
+#endif
+        now = lerp(now, kept, held);
+        now_lamps = lerp(now_lamps, kept_lamps, held);
     }
     g_volume[froxel] = rt_finite(now);
     g_lights[froxel] = rt_finite(now_lamps);

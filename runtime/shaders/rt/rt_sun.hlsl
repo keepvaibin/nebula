@@ -147,7 +147,7 @@ float4 sun_ray(int2 pixel, bool second) {
     g_ray_own_reach = kCharacterSkin;
     uint met;
     const float occluder = occluder_at_but(from, toward, 200000.0f,
-                                           kMaskSolid | kMaskCutout | kMaskShadowOnly | kMaskGlow, false,
+                                           kMaskSolid | kMaskCutout | kMaskGlow, false,
                                            a.item != 0u ? (a.item - 1u) | (clump ? kOwnWhole : 0u) : 0xFFFFFFFFu, met);
     const float share = occluder >= 0.0f && a.thin && a.item != 0u
                             ? through_sheets(from, toward, occluder, met, (a.item - 1u) | (clump ? kOwnWhole : 0u)) : 0.0f;

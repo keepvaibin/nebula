@@ -443,7 +443,7 @@ TextureView Backend::image_to_read(std::uint32_t image) {
     return image != kNoImage && state_ != nullptr ? TextureView{reinterpret_cast<void*>(std::uintptr_t{image} + 1u), 0u} : TextureView{};
 }
 
-bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, std::uint32_t) {
+bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     if (state_ == nullptr || !state_->descriptors || g_log.refuse_shader == static_cast<unsigned>(shader)) {
         return false;
     }
@@ -459,6 +459,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, s
         ++g_log.shader_passes[static_cast<unsigned>(shader)];
         g_log.shader_constants[static_cast<unsigned>(shader)] = binds.constants.at;
         g_log.shader_pass_constants[static_cast<unsigned>(shader)] = binds.pass_constants.at;
+        g_log.shader_groups[static_cast<unsigned>(shader)][0] = groups_x;
+        g_log.shader_groups[static_cast<unsigned>(shader)][1] = groups_y;
     }
     const std::uint32_t reads[2] = {binds.sharc_hash_read, binds.sharc_data_read};
     const std::uint32_t writes[2] = {binds.sharc_hash_write, binds.sharc_data_write};
