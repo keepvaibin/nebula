@@ -244,7 +244,7 @@ void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, 
     }
     const float4 material = g_material.Load(int3(pixel, 0));
     const uint item = g_item_map.Load(int3(pixel, 0)).x, seed = uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u;
-    uint pick, shown_;
+    uint pick, shown_, named = kLineNone;  // (`named`: the line whose highlight the ray asks for, its segment not yet drawn)
     float4 light, shine;
     lines_taken(pixel, 0u, guide, material, rt_hash(seed + 36887u), light, shine, pick);
     // The sharp highlight, and whose shadow the one ray asks for: by what each shows the eye.
@@ -257,18 +257,22 @@ void lines_at(int2 pixel, float4 guide, inout float3 added, inout float4 shown, 
             const float mirrors = dot(pbr_mirrors(look), kLuminance), faces = dot(fine.rgb, kLuminance) * mirrors;
             const float body = dot(light.rgb, kLuminance) * dot(look.diffuse + look.sheen, kLuminance) + dot(shine.rgb, kLuminance) * mirrors;
             if (pick == kLineNone || rt_unit(rt_hash(seed + 49157u)) * (body + faces) < faces) {
-                pick = line_shade(shown_, s.at, s.smooth_, rt_hash(seed + 24593u));
+                named = shown_;
             }
             const float wide_ = dot(shine.rgb, kLuminance), sharp = dot(fine.rgb, kLuminance);
             shine = float4(shine.rgb + fine.rgb, (wide_ + sharp) / max(wide_ / max(shine.a, 1.0f) + sharp / max(fine.a, 1.0f), 1e-9f));
         }
     }
-    if (pick == kLineNone) {
+    if (pick == kLineNone && named == kLineNone) {
         return;
     }
     float open_ = 1.0f;
     [branch] if (dot(light.rgb, kLuminance) > kLineAsks * dot(added, kLuminance) || dot(shine.rgb, kLuminance) > kLineAsks * dot(shown.rgb, kLuminance)) {
         const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
+        pick = named != kLineNone ? line_shade(named, s.at, s.smooth_, rt_hash(seed + 24593u)) : pick;
+        if (pick == kLineNone) {
+            return;
+        }
         const LampLine line_ = lamp_line(line_of(pick));
         const RtSeen seen = rt_segment_seen(pick & 0xFFFFu, s.at);
         const float2 u = rt_sample(uint2(pixel), s_lamps_frame, kSampleLightDisc | kSampleSecond);

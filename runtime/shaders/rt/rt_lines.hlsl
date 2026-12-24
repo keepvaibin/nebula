@@ -203,8 +203,8 @@ uint line_rates(uint q) {
     const uint2 wide = uint2(s_sharp[q], s_dull[q]), sharp = uint2(s_sharp[q + 4u], s_dull[q + 4u]);
     const bool one = s_item_low[q] == s_item_high[q] && s_item_low[q] != 0u && (wide.y == 0u || sharp.y == 0u || mirror_coated(s_item_low[q]));
     const bool even = one && (wide.y == 0u || asfloat(wide.x) >= 0.96f * asfloat(wide.y)), fine = one && (sharp.y == 0u || asfloat(sharp.x) >= 0.96f * asfloat(sharp.y));
-    const float limit = kLineSmooth * 65536.0f;
-    return (even && float(s_bends[q]) <= limit ? 2u : 1u) | (fine && float(s_bends[q + 4u]) <= limit ? 2u : fine && kLinePairs * float(s_bends[q + 4u]) <= limit ? 1u : 0u) << 2u;
+    const float2 bends = float2(s_bends[q], s_bends[q + 4u]) / (kLineSmooth * 65536.0f);
+    return (even && bends.x <= 1.0f ? 2u : even && kLinePairs * bends.x <= 1.0f ? 1u : 3u) | (fine && bends.y <= 1.0f ? 2u : fine && kLinePairs * bends.y <= 1.0f ? 1u : 0u) << 2u;
 }
 
 [numthreads(8, 8, 1)]

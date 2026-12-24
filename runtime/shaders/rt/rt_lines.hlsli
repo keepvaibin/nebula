@@ -79,11 +79,12 @@ bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 mate
 }
 // The lines' light is an integral, without noise, and mostly runs straight over a few pixels of one face; so it is worked out at some pixels and taken by the
 // others from the four about them (`from`, by `share`). How densely, the tile says for each patch (rt_lines.hlsl line_rates), for the light with the wide
-// highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 where the lamps'
-// checkerboard stands one of each 2 x 2, another each frame, taken by those that face as it does and are as rough; 0 every one. True: the pixel is worked out itself.
+// highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,
+// where that holds between those; 3 the same where it may not, on the lamps' checkerboard alone, whose turns the denoiser joins; 0 every one. One of a 2 x 2 is
+// taken by those that face as it does and are as rough. True: the pixel is worked out itself.
 static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
 int2 line_turn() {
-    const uint turn = g_more.y & 3u;
+    const uint turn = g_pass.y != 0u ? g_more.y & 3u : 0u;  // (without the checkerboard nothing moves from frame to frame)
     return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));
 }
 uint line_rate(Texture2D<uint2> tiles, int2 pixel, uint lobe) {
@@ -103,6 +104,7 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
         }
         return all((at - 1) * (at - 6) == 0);
     }
+    const bool every = rate == 0u || (rate == 3u && g_pass.y == 0u);
     const int2 off = pixel - line_turn(), base = pixel - (off & 1);
     const float2 part = 0.5f * float2(off & 1);
     const float3 n = rt_unpack_normal(guide.a);
@@ -112,12 +114,12 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
         from[k] = base + step_ * 2;
         const float2 near_ = lerp(1.0f - part, part, float2(step_));
         share[k] = near_.x * near_.y;
-        if (share[k] > 0.0f && rate != 0u && g_pass.y != 0u) {
+        if (share[k] > 0.0f && !every) {
             const float4 theirs = all(from[k] >= 0) && all(from[k] < size) ? guides.Load(int3(from[k], 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const float rough = materials.Load(int3(from[k], 0)).r;
             const bool alike = theirs.a != 0.0f && theirs.g == guide.g && theirs.b == guide.b && dot(rt_unpack_normal(theirs.a), n) >= kLineAlike &&
                                abs(theirs.r - guide.r) < 0.02f * guide.r + 1.0f && abs(rough - material.r) < kLineAsRough && (rough >= kHalfRough) == (material.r >= kHalfRough) &&
-                               (all((from[k] ^ pixel) < 8) || line_rate(tiles, from[k], lobe) < 2u);
+                               (all((from[k] ^ pixel) < 8) || line_rate(tiles, from[k], lobe) != 2u);
             share[k] = alike ? share[k] : 0.0f;
             all_ += share[k];
         }
@@ -125,7 +127,7 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
     [unroll] for (uint j = 0u; j < 4u; ++j) {
         share[j] /= max(all_, 1e-6f);
     }
-    return rate == 0u || g_pass.y == 0u || all((off & 1) == 0) || all_ < 0.45f;
+    return every || all((off & 1) == 0) || all_ < 0.45f;
 }
 
 struct LampLine {

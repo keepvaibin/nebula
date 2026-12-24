@@ -1762,7 +1762,8 @@ void test_highlight_joints_of_a_patch() {
     expect(whole > 1000 && coarse == 0 && coarse_middle > 100, "a patch takes joints as fine as its nearest pixel needs");
 }
 
-// Four pixels stand for a patch of 8 x 8 (rt_lines.hlsli line_own) only where the highlight between them is straight enough for an eye (line_bends).
+// Four pixels stand for a patch of 8 x 8 (rt_lines.hlsli line_own) only where the highlight between them is straight enough for an eye (line_bends), one of
+// each 2 x 2 where it is between those.
 // Planted: a limit a thousand times as wide.
 void test_four_pixels_of_a_patch() {
     using namespace galaxy::pbr;
@@ -1770,8 +1771,8 @@ void test_four_pixels_of_a_patch() {
     PbrTurn still{};
     still.way = {1.0f, 0.0f};
     const float3 up = {0.0f, 0.0f, 1.0f};
-    int stood = 0, off = 0, stood_wide = 0, off_wide = 0;
-    double worst = 0.0;
+    int stood = 0, off = 0, stood_wide = 0, off_wide = 0, stood_pairs = 0;
+    double worst = 0.0, worst_pairs = 0.0;
     for (int trial = 0; trial < 6000; ++trial) {
         lay_out(ring_strand(any(200.0f, 1200.0f), any(20.0f, 700.0f), 64));
         const float3 middle = {any(-1200.0f, 1200.0f), any(-1200.0f, 1200.0f), 0.0f};
@@ -1807,6 +1808,11 @@ void test_four_pixels_of_a_patch() {
                 wrong = std::max(wrong, std::fabs(double{taken} - true_) / (0.3 * body + true_));
             }
         }
+        if (kLinePairs * bends <= kLineSmooth * least) {
+            const float between = 0.25f * (shows(2.0f, 2.0f) + shows(4.0f, 2.0f) + shows(2.0f, 4.0f) + shows(4.0f, 4.0f)), true_ = shows(3.0f, 3.0f);
+            ++stood_pairs;
+            worst_pairs = std::max(worst_pairs, std::fabs(double{between} - true_) / (0.3 * body + true_));
+        }
         const bool stands = bends <= kLineSmooth * least;
         stood += stands ? 1 : 0;
         off += stands && wrong > 0.01 ? 1 : 0;
@@ -1815,6 +1821,8 @@ void test_four_pixels_of_a_patch() {
         off_wide += wrong > 0.01 ? 1 : 0;
     }
     std::printf("four pixels for a patch's highlight: %d of 6000, off by %.4f at most (by a thousand times the limit, planted: %d, %d of them past a hundredth)\n", stood, worst, stood_wide, off_wide);
+    std::printf("one pixel of each 2 x 2: %d, off by %.4f at most\n", stood_pairs, worst_pairs);
+    expect(stood_pairs > stood && worst_pairs < 0.01, "one pixel of each 2 x 2 stands for them where the highlight runs straight between those");
     expect(stood > 1000 && off == 0 && off_wide > 20, "four pixels stand for a patch where its highlight runs straight");
 }
 
