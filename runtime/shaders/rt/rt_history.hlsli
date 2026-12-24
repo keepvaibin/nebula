@@ -115,6 +115,12 @@ float rt_clear_frames(float slides, float rate) {
 float rt_clear_moved(float frames, float rate) {
     return saturate((kRtClearFrames * rate - frames) / ((kRtClearFrames - kRtClearMovingFrames) * rate));
 }
+// The upscaler's mask on a sea whose waves move: from kRtSeaMarkLeast to kRtSeaMarkMost, and none on a calm one; no less from a third of that move on.
+static const float kRtSeaMarkLeast = 0.35f, kRtSeaMarkMost = 0.5f;
+float rt_sea_mark(float frames, float rate) {
+    const float moved = rt_clear_moved(frames, rate);
+    return lerp(kRtSeaMarkLeast, kRtSeaMarkMost, moved) * saturate(3.0f * moved);
+}
 
 // How much of a young average (`frames` behind it) is what the picture showed there and not its own few rays' mean: all of it up to kRtYoungFrames,
 // while the picture shows the older averages about it (rt_denoise_blur.hlsl), none from kRtShownFrames on. Kept beside the memory and never in it,
