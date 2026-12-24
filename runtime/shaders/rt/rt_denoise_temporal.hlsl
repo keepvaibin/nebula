@@ -254,8 +254,8 @@ Kept remembered(RtMemory was, Sums sum, float4 near, uint own, float smooth_, fl
     }
     return k;
 }
-bool light_changed(Kept k, RtMemory was) {
-    return k.changed > 0.5f && was.frames >= 1.0f && rt_apart(rt_perceive(k.memory.slow), rt_perceive(was.slow)) > 0.2f;
+float light_went(Kept k, RtMemory was) {
+    return was.frames >= 1.0f ? rt_light_went(k.memory.slow, was.slow, k.changed) : 0.0f;
 }
 
 [numthreads(8, 8, 1)]
@@ -323,7 +323,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         g_diffuse_fast[id.xy] = denoise_short(have_d ? denoise_tossed(d.fast, tosses) : kNoLight, d.memory.frames, d.memory.spread);
         g_specular_fast[id.xy] = denoise_short(have_s ? denoise_tossed(s.fast, others) : kNoLight, s.memory.frames, s.memory.spread);
         g_told[id.xy] = denoise_told(rt_noise_left(d.stray, d.memory.frames, kRtHeldDiffuse, rate), rt_noise_left(s.stray, s.memory.frames, kRtHeldSpecular, rate), d.memory.frames,
-                                     s.memory.frames, was.stood.taken, was.image, light_changed(d, was.diffuse), light_changed(s, was.specular));
+                                     s.memory.frames, was.stood.taken, was.image, max(light_went(d, was.diffuse), light_went(s, was.specular)));
     } else if (inside) {
         g_slow[id.xy] = uint2(kNoLight, kNoLight);
         g_diffuse_fast[id.xy] = uint2(kNoLight, 0u);

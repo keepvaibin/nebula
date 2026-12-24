@@ -36,10 +36,10 @@ float short_spread(uint2 kept) {
 
 // What the pass over time tells the ones after it, of both signals (RtRes::DenoiseNoise): x the noise left in each, perceived, two half floats; y the whole
 // frames behind them, a byte each, the frame before's pixels that showed the pixel's surface about where it stood and about where its image did
-// (rt_footprint's four bits each, from bit 16), and whether each light has changed (from bit 24).
-uint2 denoise_told(float left_d, float left_s, float frames_d, float frames_s, uint stood, uint seen, bool changed_d, bool changed_s) {
+// (rt_footprint's four bits each, from bit 16), and how far the light of the two that changed more went (rt_light_went, a byte from bit 24).
+uint2 denoise_told(float left_d, float left_s, float frames_d, float frames_s, uint stood, uint seen, float went) {
     const uint ages = uint(clamp(frames_d, 0.0f, 255.0f)) | uint(clamp(frames_s, 0.0f, 255.0f)) << 8u;
-    return uint2(rt_halves(rt_finite(left_d), rt_finite(left_s)), ages | (stood & 15u) << 16u | (seen & 15u) << 20u | (changed_d ? 1u << 24u : 0u) | (changed_s ? 1u << 25u : 0u));
+    return uint2(rt_halves(rt_finite(left_d), rt_finite(left_s)), ages | (stood & 15u) << 16u | (seen & 15u) << 20u | uint(255.0f * saturate(went) + 0.5f) << 24u);
 }
 float2 told_left(uint2 told) {
     return f16tof32(uint2(told.x, told.x >> 16u));
@@ -53,8 +53,8 @@ uint told_stood(uint2 told) {
 uint told_seen(uint2 told) {
     return told.y >> 20u & 15u;
 }
-bool told_changed(uint2 told) {
-    return (told.y >> 24u & 3u) != 0u;
+float told_went(uint2 told) {
+    return float(told.y >> 24u) / 255.0f;
 }
 
 #endif  // NEBULA_RT_DENOISE_PACKED_HLSLI

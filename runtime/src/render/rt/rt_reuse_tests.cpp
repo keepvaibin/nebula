@@ -1219,6 +1219,28 @@ static void polished_metal_has_neighbours() {
     std::printf("the first pass on polished metal: %s\n", good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// The upscaler's mark (rt_light_went) is as strong as the change: a flash whole, a step of a twentieth, or a light not sure to be another, none, and between
+// them it only rises, at no place by a jump. The fault: one mark for every light sure to have gone by a seventh.
+static void a_mark_is_as_strong_as_the_change() {
+    const float3 was = {0.5f, 1.0f, 0.25f};
+    const auto mark = [&](float times, float changed) {
+        const float3 now = was * times;
+        return g_blind ? (changed > 0.5f && rt_apart(rt_perceive(now), rt_perceive(was)) > 0.2f ? 1.0f : 0.0f) : rt_light_went(now, was, changed);
+    };
+    float last = 0.0f, step = 0.0f;
+    bool rises = true;
+    for (int k = 0; k <= 400; ++k) {
+        const float m = mark(1.0f + 0.01f * static_cast<float>(k), 1.0f);
+        rises = rises && m >= last;
+        step = std::max(step, m - last);
+        last = m;
+    }
+    const bool ends = mark(4.0f, 1.0f) == 1.0f && mark(1.05f, 1.0f) == 0.0f && mark(4.0f, 0.0f) == 0.0f && mark(0.2f, 1.0f) > 0.4f && mark(1.3f, 1.0f) < 0.2f;
+    const bool good = g_blind ? step > 0.5f : rises && ends && step < 0.02f;
+    g_ok = g_ok && good;
+    std::printf("the upscaler's mark: no step over %.3f: %s\n", static_cast<double>(step), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // The noise an average is thought to hold (rt_noise_left) against what it holds, where a reservoir shows one sample for several frames: the
 // slow average of 30 frames, 4000 pixels each a row of lights drawn at random and kept for 8 frames. And two ages in one half float, all of
 // them. The fault: every frame taken for a light of its own, and the specks a still view keeps are called the picture.
@@ -2274,7 +2296,8 @@ int main() {
         bent_mirrors();
         a_hollow_at_its_focus();
         blur_over_space();
-    polished_metal_has_neighbours();
+        polished_metal_has_neighbours();
+        a_mark_is_as_strong_as_the_change();
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();
         a_disc_lies_along_a_bend();

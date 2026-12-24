@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The upscaler's reactive mask where the added light changed: the denoiser's pass over time tells of both signals
-// whether they left their histories (rt_denoise_packed.hlsli told_changed); there FSR 3, DLSS and XeSS take this
-// frame's colour (0.9: as much as AMD's guide gives a mask), so a flickering or flashing light leaves no trail behind
-// it. Run at the scene's end, after the blended draws wrote their alpha into the mask; elsewhere it is left alone.
+// The upscaler's reactive mask where the added light changed: the denoiser's pass over time tells how far the light it shows went in
+// this frame (rt_denoise_packed.hlsli told_went); by so much FSR 3, DLSS and XeSS take this frame's colour (kReactiveLight, as much as
+// AMD's guide gives a mask, for a light that halves or doubles), so a flash leaves no trail behind it and a light that settles keeps the upscaler's
+// history. Run at the scene's end, after the blended draws wrote their alpha into the mask: over that, the larger.
 // A waterfall's or foam's pixel (the second layer's item, class kClassWaterFoam or the old cook's falling water) takes
 // kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. g_pass.w bit 1: the
 // second layer's item map is bound at t6 (and the items at t1); bit 2: what the denoiser tells (t9);
@@ -24,6 +24,7 @@ ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsl
 Texture2D<uint2> g_item_map : register(t6);    // the second layer's items, from 1
 static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoam
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
+static const float kReactiveLight = 0.9f;
 
 Texture2D<uint2> g_told : register(t9);  // RtRes::DenoiseNoise
 #if !defined(NEBULA_METAL)
@@ -49,7 +50,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
 #if !defined(NEBULA_METAL)
     if ((g_more.z & 2048u) != 0u) {
-        // Read as well as written: only the adapters DLSS Ray Reconstruction runs on come here, and they read this format.
         float bias = kBiasCover * saturate(g_reactive[id.xy] / kCoverWhole);
         const uint falls = (g_pass.w & 2u) != 0u ? g_item_map.Load(int3(id.xy, 0)).x : 0u;
         if (falls != 0u && reactive_falls(falls)) {
@@ -66,22 +66,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
 #endif
-    if ((g_pass.w & 4u) != 0u && told_changed(g_told.Load(int3(id.xy, 0)))) {
-        g_reactive[id.xy] = 0.9f;
-    } else if ((g_pass.w & (2u | 8u)) != 0u) {
-        const uint item = g_item_map.Load(int3(id.xy, 0)).x;
-        if (item != 0u) {
-            if ((g_pass.w & 2u) != 0u && reactive_falls(item)) {
-                g_reactive[id.xy] = kReactiveFoam;
-            } else if ((g_pass.w & 8u) != 0u) {
-#if defined(NEBULA_METAL)
-                // Over what the blended draws wrote, the larger. Only Metal's denoiser asks for this, and a load from this mask's
-                // format is not every Direct3D 12 device's.
-                g_reactive[id.xy] = max(g_reactive[id.xy], g_pass_value[0].x);
-#else
-                g_reactive[id.xy] = g_pass_value[0].x;
-#endif
-            }
-        }
+    float own = (g_pass.w & 4u) != 0u ? kReactiveLight * told_went(g_told.Load(int3(id.xy, 0))) : 0.0f;
+    const uint item = (g_pass.w & 2u) != 0u ? g_item_map.Load(int3(id.xy, 0)).x : 0u;
+    if (item != 0u) {
+        own = max(own, reactive_falls(item) ? kReactiveFoam : (g_pass.w & 8u) != 0u ? g_pass_value[0].x : 0.0f);
+    }
+    // (Every device that traces reads the mask's format as well as it writes it: renderer_d3d12.cpp's rt.bindless.)
+    if (own > 0.0f) {
+        g_reactive[id.xy] = max(g_reactive[id.xy], own);
     }
 }

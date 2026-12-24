@@ -2406,7 +2406,8 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
                              SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model, sizeof(shader_model))) &&
                              shader_model.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
             rt.bindless = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) &&
-                          options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3;
+                          options.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_3 &&
+                          options.TypedUAVLoadAdditionalFormats != FALSE;  // rt_reactive.hlsl reads the 8-bit mask it writes
             rt.micromaps = dxr && static_cast<int>(options5.RaytracingTier) >= 12;  // D3D12_RAYTRACING_TIER_1_2
             D3D12_FEATURE_DATA_ARCHITECTURE1 architecture{};
             rt.unified_memory = SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &architecture, sizeof(architecture))) &&

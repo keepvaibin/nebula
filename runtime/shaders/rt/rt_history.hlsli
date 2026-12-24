@@ -196,6 +196,14 @@ RtMemory rt_followed(RtMemory was, float3 now, float3 about, float3 mean, float3
     m.spread = lerp(next, spread.x / 3.0f, changed);
     return m;
 }
+// How far a signal's shown light went in this frame where it is sure to be another (`changed`), 0 to 1: nothing under kRtWentLeast, whole from kRtWentWhole
+// on, a light that halves or doubles (perceived). The upscalers' reactive mask takes it (rt_reactive.hlsl): a memory follows a light that changes slowly by
+// itself, and a mark for all of a step that small threw the upscaler's history away wherever the light still settled, twice the unrest there was.
+static const float kRtWentLeast = 0.1f, kRtWentWhole = 1.0f;
+float rt_light_went(float3 slow, float3 was, float changed) {
+    return saturate(changed) * saturate((rt_apart(rt_perceive(slow), rt_perceive(was)) - kRtWentLeast) / (kRtWentWhole - kRtWentLeast));
+}
+
 // The same, or a first memory where nothing is behind the pixel.
 RtMemory rt_remember(RtMemory was, float3 now, float3 about, float3 mean, float3 spread, float most, float rate, RT_OUT(float) changed) {
     RtMemory m = was;
