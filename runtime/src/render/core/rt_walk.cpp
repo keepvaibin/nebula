@@ -2755,7 +2755,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The bounce light's and the reflections'. Where another denoiser takes them raw the composite fills the rest (rt_denoise_common.hlsli denoise_raw).
-    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, std::uint64_t{in.width} * in.height, plan.guides);
+    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, plan.guides);
     const bool reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);
     const bool lamps_halved = rt_half_lamps(in.parts, std::uint64_t{in.width} * in.height), lamps_quartered = lamps_halved && rt_quarter_lamps(in.parts, plan.guides);
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)

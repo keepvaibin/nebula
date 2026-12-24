@@ -168,12 +168,12 @@ bool metal_reflects_metal() {
     ok &= expect(constant(text, "kDullRough") == 0.65 && constant(text, "kDullLeast") == 0.02 &&
                      holds(way, "if (r.mirrors < kDullLeast && r.made.roughness > kDullRough && !(shares.coat > 0.0f)) {"),
                  "no ray for a dull wide lobe");
-    // Below High a mirror ray's hit sends no ray on and asks no lamp's shadow, and a lobe is traced to 0.45 at Medium and 0.25 at Low, a metal's a tenth further.
-    // Planted: Medium's lamps shadowed as High's; every surface held to the metals' limit.
+    // Below High a mirror ray's hit sends no ray on and asks no lamp's shadow, and a lobe is traced to 0.45 at Medium and 0.25 at Low, whatever it is of.
+    // Planted: Medium's lamps shadowed as High's; Medium's lobes traced as far as High's.
     const auto lighter = [](const std::string& text_) {
-        return constant(text_, "kTracedRoughMediumPreset") == 0.45 && constant(text_, "kTracedRoughLow") == 0.25 && constant(text_, "kTracedRoughMetal") == 0.1 &&
-               holds(body(text_, "float traced_rough(float metalness)"), "(metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f);") &&
-               holds(body(text_, "bool reflects(float4 material, uint item)"), "(material.r <= traced_rough(material.g) || mirror_coated(item));") &&
+        return constant(text_, "kTracedRoughMediumPreset") == 0.45 && constant(text_, "kTracedRoughLow") == 0.25 &&
+               holds(body(text_, "float traced_rough()"), "g_pass.y >= 2u ? kTracedRoughHigh : rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow;") &&
+               holds(body(text_, "bool reflects(float4 material, uint item)"), "(material.r <= traced_rough() || mirror_coated(item));") &&
                holds(text_, "const uint lamp_ray = g_pass.y >= 2u ? kRtShadeLightRay : 0u;");
     };
     const auto planted_in = [&](const std::string& what, const char* to) {
@@ -182,7 +182,7 @@ bool metal_reflects_metal() {
         return at == std::string::npos ? other : other.replace(at, what.size(), to);
     };
     ok &= expect(lighter(text) && !lighter(planted_in("lamp_ray = g_pass.y >= 2u ?", "lamp_ray = g_pass.y >= 1u ?")) &&
-                     !lighter(planted_in("(metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f)", "kTracedRoughMetal")),
+                     !lighter(planted_in("g_pass.y >= 2u ? kTracedRoughHigh", "g_pass.y >= 1u ? kTracedRoughHigh")),
                  "rt_reflect.hlsl: what the presets below High spare");
     // A twin: a polished saucer (0.1, metal 1) bounces, brushed steel past the limit and a painted wall do not.
     const auto bounces = [&](double r, double m) { return m >= metal && r < rough; };

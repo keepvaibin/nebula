@@ -851,15 +851,15 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
 //           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
 //           clear layer read, by the fewest paths;
-//   Medium  every part at medium: the same rays as High's, the lamps' at one pixel in four, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
+//   Medium  every part at medium: the same rays as High's, the lamps' at one pixel in four, but reflections up to roughness 0.45 (rt_reflect_ray.hlsli
 //           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
 //           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache, the denoiser's short form;
 //   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
 //           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
 //           disc), the reflections (a second ray where the average over time is short of frames: kRtPartsTwoRays,
-//           rt_reflect.hlsl second_ray_wanted), the air (two sun rays), and of the lamps, the bounce and the clear layer:
-//           twice High's pixels, but where a half is still a whole 2560 x 1440 or more (kRtHalfIsPlenty).
+//           rt_reflect.hlsl second_ray_wanted), the air (two sun rays), the bounce (half the pixels) and
+//           the clear layer: twice High's pixels, but where a half is still a whole 2560 x 1440 or more (kRtHalfIsPlenty).
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
@@ -937,11 +937,11 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, part);
     return level >= 1u && (part == 2u || level <= 3u);
 }
-// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, and at Ultra where a
-// half is plenty: native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
-[[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, whose bounce is at half the pixels of
+// a picture of any size. `raw`: another denoiser takes the signal as it is.
+[[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
-    return !raw && level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
+    return !raw && level >= 1u && level <= 3u;
 }
 // Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
 // where a half is plenty, but for the pixels whose highlights are sharp. Another denoiser is given them so too.

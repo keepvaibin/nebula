@@ -20,15 +20,14 @@ Texture2D<float4> g_base : register(t15);
 static const float kReflectReach = 4000000.0f;
 static const float kMetalInMetalMetal = 0.5f;  // a metal: a surface this metallic or more
 
-// The roughness up to which the presets below High trace a lobe: past it the sky and bounce light I stands for what the lobe mirrors, as past High's
-// kTracedRoughHigh. A metal is seen by its mirror alone and keeps its rays further than paint, stone or wood, whose lobe holds a twentieth of the light.
-static const float kTracedRoughMediumPreset = 0.45f, kTracedRoughLow = 0.25f, kTracedRoughMetal = 0.1f;
+// The roughness up to which the presets below High trace a lobe, a metal's as any other's: past it the sky and bounce light I stands for what the
+// lobe mirrors, as past High's kTracedRoughHigh.
+static const float kTracedRoughMediumPreset = 0.45f, kTracedRoughLow = 0.25f;
 
 // The roughness the reflections trace up to: High's (g_pass.y 2 and 3), else by the reflections' own level (Medium 2,
 // Low 1).
-float traced_rough(float metalness) {
-    return g_pass.y >= 2u ? kTracedRoughHigh
-                          : (rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow) + (metalness >= kMetalInMetalMetal ? kTracedRoughMetal : 0.0f);
+float traced_rough() {
+    return g_pass.y >= 2u ? kTracedRoughHigh : rt_part(kPartReflect) >= 2u ? kTracedRoughMediumPreset : kTracedRoughLow;
 }
 
 // Whether the reflections pass writes a surface's reflection under the preset: glass and water always, any lit
@@ -38,7 +37,7 @@ bool reflects(float4 material, uint item) {
     if (klass == kRtGlass || klass == kRtWater) {
         return true;
     }
-    return mirror_lit(bits) && (material.r <= traced_rough(material.g) || mirror_coated(item));
+    return mirror_lit(bits) && (material.r <= traced_rough() || mirror_coated(item));
 }
 
 bool half_enough(float roughness, uint item) {

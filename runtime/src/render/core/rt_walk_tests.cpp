@@ -1948,19 +1948,17 @@ bool the_presets_trace_from_fewer_pixels() {
                          !rt_half_rays(rt_parts_without(parts, 2u), 2u) && !rt_half_wide_lobes(rt_parts_without(parts, 3u)),
                      "half the pixels: the bounce everywhere, the reflections below Ultra, there their wide lobes alone; none of a part that is off");
     }
+    ok &= expect(rt_quarter_bounce(kRtPartsMedium, false) && rt_quarter_bounce(kRtPartsHigh, false) && rt_quarter_bounce(kRtPartsLow, false) &&
+                     !rt_quarter_bounce(kRtPartsUltra, false) && !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), false),
+                 "the bounce, and Low's sky light, at a pixel in four: Low to High; Ultra's at half of any picture");
+    ok &= expect(!rt_quarter_bounce(kRtPartsHigh, true), "another denoiser takes the bounce at half the pixels, never a quarter");
     for (const std::uint64_t pixels : {kQ, kK}) {
-        ok &= expect(rt_quarter_bounce(kRtPartsMedium, pixels, false) && rt_quarter_bounce(kRtPartsHigh, pixels, false) &&
-                         rt_quarter_bounce(kRtPartsUltra, pixels, false) == (pixels == kK) && rt_quarter_bounce(kRtPartsLow, pixels, false) &&
-                         !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), pixels, false),
-                     "the bounce, and Low's sky light, at a pixel in four: Low to High, and Ultra at native 4K");
         ok &= expect(rt_half_lamps(kRtPartsLow, pixels) && rt_half_lamps(kRtPartsMedium, pixels) &&
                          rt_half_lamps(kRtPartsHigh, pixels) && rt_half_lamps(kRtPartsUltra, pixels) == (pixels == kK),
                      "the lamps at every other pixel: Low to High, and Ultra at native 4K");
         ok &= expect(rt_quarter_lamps(kRtPartsLow, false) && rt_quarter_lamps(kRtPartsMedium, false) && !rt_quarter_lamps(kRtPartsHigh, false) &&
                          !rt_quarter_lamps(kRtPartsUltra, false) && !rt_quarter_lamps(kRtPartsMedium, true),
                      "the lamps at a pixel in four: Low and Medium, never for another denoiser");
-        ok &= expect(!rt_quarter_bounce(kRtPartsHigh, pixels, true),
-                     "another denoiser takes the bounce at half the pixels, never a quarter");
     }
     return ok;
 }
@@ -3117,7 +3115,7 @@ bool what_a_ray_meets_is_lit_apart() {
             ok &= expect(lit[0] == (size[0] + 7u) / 8u && lit[1] == (size[1] + 7u) / 8u, "a thread a pixel lights them");
             const unsigned across = rt_half_rays(parts, 3u) || rt_half_wide_lobes(parts) ? (size[0] + 1u) / 2u : size[0];
             ok &= expect(cast[0] == (across + 7u) / 8u && cast[1] == lit[1], "a thread a pixel, or a pair of them, casts them");
-            const unsigned every = !rt_half_rays(parts, 2u) ? 1u : rt_quarter_bounce(parts, std::uint64_t{size[0]} * size[1], false) ? 4u : 2u;
+            const unsigned every = !rt_half_rays(parts, 2u) ? 1u : rt_quarter_bounce(parts, false) ? 4u : 2u;
             const unsigned* bounced = groups(bounces != 0u ? RtShader::Indirect : RtShader::IndirectSky);
             const unsigned* sent = groups(bounces != 0u ? RtShader::IndirectTrace : RtShader::IndirectSky);
             ok &= expect(sent[0] == ((size[0] + every - 1u) / every + 7u) / 8u && sent[1] == lit[1] && bounced[0] == sent[0] && bounced[1] == sent[1],
