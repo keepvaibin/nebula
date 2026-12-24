@@ -143,6 +143,11 @@ float3 rt_wide_change(float3 now, float3 before, float3 square, float n, float o
     return float3(lerp(1.0f, clamp((now.x + dark) / (before.x + dark), 0.1f, 10.0f), is), lerp(1.0f, clamp((now.y + dark) / (before.y + dark), 0.1f, 10.0f), is),
                   lerp(1.0f, clamp((now.z + dark) / (before.z + dark), 0.1f, 10.0f), is));
 }
+// The shares of the four corners of a group of 8 x 8 in its pixel `local`: a corner's is the same in all the groups that meet at it.
+float4 rt_corner_shares(uint2 local) {
+    const float x = float(local.x) / 8.0f, y = float(local.y) / 8.0f;
+    return float4((1.0f - x) * (1.0f - y), x * (1.0f - y), (1.0f - x) * y, x * y);
+}
 // A memory after both: `lately` how much the light has changed since its fast average was made, `kept` how much that has moved from the slow one. Each only
 // where it brings the memory nearer to what the pixel itself has: its own nine pixels' mean this frame (`about`), its own fast average. So a lamp's edge that
 // has swept over most of the disc, and not over the pixel, changes nothing there.

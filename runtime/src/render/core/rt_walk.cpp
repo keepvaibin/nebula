@@ -879,7 +879,7 @@ bool RtWalk::start(gpu::Device* device, void* texture_layout) {
     if (!backend_.start(device, texture_layout)) {
         return false;
     }
-    clear_counts_ = backend_.make_buffer(kRtTileKinds * kRtTileCountBytes, "clear-tiles");
+    clear_counts_ = backend_.make_buffer(kRtTileKinds * (kRtTileCountBytes + 4u * kRtTileBlocks), "clear-tiles");
     if (!ensure_cache(true, 0u) || clear_counts_ == rt::kNoBuffer) {
         std::fprintf(stderr, "[rt] the device has no memory for the radiance cache (%.0f MB): ray tracing is off\n",
                      static_cast<double>(2u * (rt::kSharcHashBytes + rt::kSharcDataBytes)) / 1048576.0);
@@ -2823,30 +2823,43 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (timing_ && !begun) {
                 backend_.time_mark(stretch, false);
             }
-            done = backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u, in.under_water), binds, staged.groups[0], staged.groups[1]);
+            // Glass and falls each have a build of transmit and of clear (RT_TRANSMIT_PIXELS, RT_CLEAR_PIXELS), with its binds, on their own
+            // tiles, timed apart (kRtTimedExtraNames, in this order). They go first and the water beside them: no two write one pixel, and the
+            // few pixels whose walks are longest end under the water's many. One refused, the image is not written: half of it is none a pass may read.
+            static constexpr struct {
+                RtShader before, shader;
+                RtClearTiles tiles;
+            } kFirst[] = {{RtShader::Transmit, RtShader::TransmitGlass, RtClearTiles::Glass}, {RtShader::Transmit, RtShader::TransmitFall, RtClearTiles::Fall},
+                          {RtShader::Clear, RtShader::ClearGlass, RtClearTiles::Glass}, {RtShader::Clear, RtShader::ClearFall, RtClearTiles::Fall}};
+            static_assert(std::size(kFirst) == std::size(kRtTimedExtraNames));
+            rt::PassBinds beside = binds;
+            done = true;
+            for (std::size_t k = 0; done && k < std::size(kFirst); ++k) {
+                if (kFirst[k].before != node.shader) {
+                    continue;
+                }
+                const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(kRtNodeCount + k);
+                if (timing_) {
+                    backend_.time_mark(own, false);
+                }
+                beside.groups_at = tile_groups(kFirst[k].tiles, checker != 0u ? 1u : 2u);
+                done = backend_.dispatch(kFirst[k].shader, beside, staged.groups[0], staged.groups[1]);
+                beside.write_apart = true;
+                if (timing_ && done) {
+                    backend_.time_mark(own, true);
+                }
+            }
+            beside.groups_at = binds.groups_at;
+            done = done && backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u, in.under_water), beside,
+                                             staged.groups[0], staged.groups[1]);
             if (done && node.shader == RtShader::SharcClear) {  // the cache's other table
                 rt::PassBinds second = binds;
                 second.sharc_hash_write = sharc_hash_[sharc_rest_ ^ 1u];
                 second.sharc_data_write = sharc_data_[sharc_rest_ ^ 1u];
                 done = backend_.dispatch(RtShader::SharcClear, second, staged.groups[0], staged.groups[1]);
             }
-            // Glass and falls each have a build of transmit (rt_transmit.hlsl RT_TRANSMIT_PIXELS), with its binds, on their own tiles, timed
-            // apart (kRtTimedExtraNames). One refused, T is not written: half of it is not one the clear pass may read.
-            unsigned last_stretch = stretch;
-            const std::pair<RtShader, RtClearTiles> further[] = {{RtShader::TransmitGlass, RtClearTiles::Glass}, {RtShader::TransmitFall, RtClearTiles::Fall}};
-            for (std::size_t k = 0; done && node.shader == RtShader::Transmit && k < std::size(further); ++k) {
-                const unsigned own = rt::kTimedPassFirst + static_cast<unsigned>(kRtNodeCount + k);
-                if (timing_) {
-                    backend_.time_mark(last_stretch, true);
-                    backend_.time_mark(own, false);
-                }
-                last_stretch = own;
-                rt::PassBinds other = binds;
-                other.groups_at = tile_groups(further[k].second, checker != 0u ? 1u : 2u);
-                done = backend_.dispatch(further[k].first, other, staged.groups[0], staged.groups[1]);
-            }
             if (timing_ && done) {
-                backend_.time_mark(last_stretch, true);
+                backend_.time_mark(stretch, true);
             }
         }
         if (done) {

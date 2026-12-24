@@ -132,8 +132,8 @@ void test_tracer_buckets() {
     const char* const tracer[] = {"denoise-preblur", "denoise-temporal", "denoise-history-fix", "denoise-blur", "denoise-postblur", "clear", "transmit",
                                   "transmit-raw", "reflect-out-raw", "apply-raw",
                                   "sun-clear", "sun-soft-1", "sun-soft-2", "surface-clear", "primary-vis-clear", "clear-time",
-                                  // transmit's further dispatches, timed apart (core/rt_walk.h kRtTimedExtraNames)
-                                  "transmit-glass", "transmit-fall"};
+                                  // transmit's and clear's further dispatches, timed apart (core/rt_walk.h kRtTimedExtraNames)
+                                  "transmit-glass", "transmit-fall", "clear-glass", "clear-fall"};
     for (const char* name : tracer) {
         check(frame_bucket(name) != FrameBucket::Count, name);
     }

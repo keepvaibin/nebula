@@ -145,7 +145,7 @@ void memory_shown(Texture2D<float4> shown, float2 centre, uint taken, inout RtMe
 // How much each signal's light about a pixel has changed (rt_wide_change): by kWideTaps pixels of its surface over a disc of kWideReach, each this frame's
 // light against the fast average at the place it had, and that average against the slow one there. A glossy surface's disc is as narrow as its lobe: a
 // mirror's image is no even light.
-static const uint kWideTaps = 16u;
+static const uint kWideTaps = 32u;
 static const float kWideReach = 24.0f;
 struct Wide {
     float3 now, fast, slow, off_now, off_kept;
@@ -160,27 +160,21 @@ void wide_add(inout Wide w, float3 now, float3 fast, float3 slow) {
     w.off_kept += b * b;
     w.count += 1.0f;
 }
-void wide_join(inout Wide w, Wide more) {
-    w.now += more.now;
-    w.fast += more.fast;
-    w.slow += more.slow;
-    w.off_now += more.off_now;
-    w.off_kept += more.off_kept;
-    w.count += more.count;
-}
-// Each of the 16 pixels of a block of 4 x 4 takes one tap for one of them (`kin`, another each frame), and a pixel goes by the blocks of its group whose
-// kin shows its surface: every pixel asking for itself took two thirds of the denoiser's time, and neighbours asked the same.
+// Asked at the four corners of a group, each by the 16 pixels of a block of 4 x 4, two taps a pixel, and a pixel follows the corners that show its surface, the nearer the
+// more. Groups side by side ask the same at the corners they share: with one answer for a whole group its square stood in a moving shadow.
 static const uint kBlocks = 4u;
-groupshared uint3 s_tap_d[64], s_tap_s[64];  // now, fast, slow of each thread's tap (rt_pack_light)
-groupshared uint s_tapped[64];               // bit 0 the diffuse's is there, 1 the specular's
-groupshared Wide s_wide_d[kBlocks], s_wide_s[kBlocks];
-uint2 kin_of(uint block) {
-    const uint turn = (g_more.y * 7u) & 15u;
-    return uint2(block & 1u, block >> 1u) * 4u + uint2(turn & 3u, turn >> 2u);
+groupshared uint3 s_tap_d[128], s_tap_s[128];  // now, fast, slow of each thread's tap (rt_pack_light)
+groupshared uint s_tapped[128];              // bit 0 the diffuse's is there, 1 the specular's
+struct Change {
+    float3 lately, kept;  // rt_widely_followed's
+};
+groupshared Change s_change_d[kBlocks], s_change_s[kBlocks];
+uint2 corner_of(uint block) {
+    return uint2(block & 1u, block >> 1u) * 8u;
 }
-uint wide_tap(uint2 group, uint2 local, int2 size) {
-    const uint block = (local.x >> 2u) | (local.y >> 2u) << 1u, k = (local.x & 3u) | (local.y & 3u) << 2u, flat = local.y * 8u + local.x;
-    const int2 pixel = int2(group * 8u + kin_of(block));
+uint wide_tap(uint2 group, uint2 local, uint second, int2 size) {
+    const uint block = (local.x >> 2u) | (local.y >> 2u) << 1u, k = (local.x & 3u) | (local.y & 3u) << 2u | second << 4u, flat = second * 64u + local.y * 8u + local.x;
+    const int2 pixel = int2(group * 8u + corner_of(block));
     uint tapped = 0u;
     if (all(pixel < size)) {
         const float4 guide = g_guide.Load(int3(pixel, 0)), motion = g_motion.Load(int3(pixel, 0)), move = g_move.Load(int3(pixel, 0));
@@ -210,10 +204,16 @@ uint wide_tap(uint2 group, uint2 local, int2 size) {
     }
     return tapped;
 }
-void wide_sum(uint block) {
+Change wide_change(Wide w, float spread, float3 slow) {
+    Change c;
+    c.lately = rt_wide_change(w.now, w.fast, w.off_now, w.count, rt_unperceived(spread, rt_ycocg_luma(slow)), kRtWideSureNow);
+    c.kept = rt_wide_change(w.fast, w.slow, w.off_kept, w.count, 0.0f, kRtWideSureKept);
+    return c;
+}
+void wide_sum(uint2 group, uint block) {
     Wide d = (Wide)0, s = (Wide)0;
     [loop] for (uint k = 0u; k < kWideTaps; ++k) {
-        const uint from = ((block >> 1u) * 4u + (k >> 2u)) * 8u + (block & 1u) * 4u + (k & 3u);
+        const uint from = (k >> 4u) * 64u + ((block >> 1u) * 4u + (k >> 2u & 3u)) * 8u + (block & 1u) * 4u + (k & 3u);
         if ((s_tapped[from] & 1u) != 0u) {
             wide_add(d, rt_light_of(s_tap_d[from].x), rt_light_of(s_tap_d[from].y), rt_light_of(s_tap_d[from].z));
         }
@@ -221,12 +221,11 @@ void wide_sum(uint block) {
             wide_add(s, rt_light_of(s_tap_s[from].x), rt_light_of(s_tap_s[from].y), rt_light_of(s_tap_s[from].z));
         }
     }
-    s_wide_d[block] = d;
-    s_wide_s[block] = s;
-}
-RtMemory wide_followed(Wide w, RtMemory m, float3 about) {
-    const float own = rt_unperceived(m.spread, rt_ycocg_luma(m.slow));
-    return rt_widely_followed(m, rt_wide_change(w.now, w.fast, w.off_now, w.count, own, kRtWideSureNow), rt_wide_change(w.fast, w.slow, w.off_kept, w.count, 0.0f, kRtWideSureKept), about);
+    const int2 corner = int2(group * 8u + corner_of(block));
+    const float2 middle = float2(corner) + 0.5f;
+    const int3 stood = int3(int2(floor(middle + g_motion.Load(int3(corner, 0)).xy)), 0), seen = int3(int2(floor(middle + g_move.Load(int3(corner, 0)).xy)), 0);
+    s_change_d[block] = wide_change(d, g_diffuse_fast_before.Load(stood).a, g_diffuse_slow_before.Load(stood).rgb);
+    s_change_s[block] = wide_change(s, g_specular_fast_before.Load(seen).a, g_specular_slow_before.Load(seen).rgb);
 }
 
 // A pixel of a surface: both signals averaged.
@@ -284,18 +283,26 @@ void remember_pixel(uint2 id, uint2 local, int2 size) {
             }
             was_s.frames = found ? rt_revalidated(was_s.frames) : 0.0f;
             memory_shown(g_specular_shown_before, by_image ? seen : stood, by_image ? image : taken, was_s);
-            Wide wide_d = (Wide)0, wide_s = (Wide)0;
-            [unroll] for (uint block = 0u; block < kBlocks; ++block) {
-                if (tile_same(middle, normal, tile_at(kin_of(block)))) {
-                    wide_join(wide_d, s_wide_d[block]);
-                    wide_join(wide_s, s_wide_s[block]);
+            float4 near = rt_corner_shares(local);
+            [unroll] for (uint c = 0u; c < kBlocks; ++c) {
+                near[c] = tile_same(middle, normal, tile_at(corner_of(c))) ? near[c] : 0.0f;
+            }
+            const float all_near = dot(near, 1.0f);
+            [branch] if (all_near > 0.0f) {
+                Change by_d = (Change)0, by_s = (Change)0;
+                [unroll] for (uint block = 0u; block < kBlocks; ++block) {
+                    const float share = near[block] / all_near;
+                    by_d.lately += s_change_d[block].lately * share;
+                    by_d.kept += s_change_d[block].kept * share;
+                    by_s.lately += s_change_s[block].lately * share;
+                    by_s.kept += s_change_s[block].kept * share;
                 }
-            }
-            if (was_d.frames >= 0.5f && about_d.count > 0.0f) {
-                was_d = wide_followed(wide_d, was_d, about_d.mean);
-            }
-            if (was_s.frames >= 0.5f && about_s.count > 0.0f && move.z > 0.05f) {
-                was_s = wide_followed(wide_s, was_s, about_s.mean);
+                if (was_d.frames >= 0.5f && about_d.count > 0.0f) {
+                    was_d = rt_widely_followed(was_d, by_d.lately, by_d.kept, about_d.mean);
+                }
+                if (was_s.frames >= 0.5f && about_s.count > 0.0f && move.z > 0.05f) {
+                    was_s = rt_widely_followed(was_s, by_s.lately, by_s.kept, about_s.mean);
+                }
             }
             about_d.grain = was_d.frames >= 1.0f ? rt_grain_alone(about_d.grain, about_d.middle - rt_perceive(was_d.fast), about_d.count) : about_d.grain;
             about_s.grain = was_s.frames >= 1.0f ? rt_grain_alone(about_s.grain, about_s.middle - rt_perceive(was_s.fast), about_s.count) : about_s.grain;
@@ -331,10 +338,12 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     tile_read(group.xy, flat, int2(width, height), g_guide, g_diffuse, g_specular);
     GroupMemoryBarrierWithGroupSync();
     const bool kept = (g_pass.w & 1u) != 0u && g_kept.z != 0u;
-    s_tapped[flat] = kept ? wide_tap(group.xy, local.xy, int2(width, height)) : 0u;
+    [unroll] for (uint second = 0u; second < 2u; ++second) {
+        s_tapped[second * 64u + flat] = kept ? wide_tap(group.xy, local.xy, second, int2(width, height)) : 0u;
+    }
     GroupMemoryBarrierWithGroupSync();
     if (flat < kBlocks) {
-        wide_sum(flat);
+        wide_sum(group.xy, flat);
     }
     GroupMemoryBarrierWithGroupSync();
     if (id.x < width && id.y < height) {

@@ -765,7 +765,8 @@ bool no_ray_starts_past_its_end() {
 
 // The clear layer's refraction (rt_transmit.hlsl): whether a build traces a pixel is asked (transmit_takes) before the loop that traces it.
 // Inside the loop, a pixel with no clear surface paid the loop's set-up: 9.7 ms of transmit a frame over Sand Clock on Apple's M6 at
-// 2560x1440. Each class has its build, and its tiles; rt_clear.hlsl reads no T of a class with none.
+// 2560x1440. Each class has its build, and its tiles, here and in rt_clear.hlsl, which reads no T of a class with none and
+// empties the pixels of no class once, in the build that runs over every tile of the layer.
 bool transmit_tells_its_pixels_apart_first() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(!text.empty(), "rt_transmit.hlsl is read");
@@ -774,7 +775,12 @@ bool transmit_tells_its_pixels_apart_first() {
                      holds(text, "kBuildClass = RT_TRANSMIT_PIXELS == 3 ? kClassGlass : RT_TRANSMIT_PIXELS == 4 ? kClassWaterFoam : kClassWater;") &&
                      holds(text, "kBuildTiles = RT_TRANSMIT_PIXELS == 0 ? kTilesAny : RT_TRANSMIT_PIXELS == 3 ? kTilesGlass : RT_TRANSMIT_PIXELS == 4 ? kTilesFall : kTilesWater;"),
                  "each build's pixels and tiles: water, seen from over it or from under it, glass, falls");
-    ok &= expect(holds(shader("rt_clear.hlsl"), "|| !refracts || through.a == 0.0f) {"), "no T of another class is read");
+    const std::string clear = shader("rt_clear.hlsl"), clear_pixel = body(clear, "void clear_pixel(uint3 id");
+    ok &= expect(holds(clear, "kBuildClass = RT_CLEAR_PIXELS == 2 ? kClassGlass : RT_CLEAR_PIXELS == 3 ? kClassWaterFoam : kClassWater;") &&
+                     holds(clear, "kBuildTiles = RT_CLEAR_PIXELS == 2 ? kTilesGlass : RT_CLEAR_PIXELS == 3 ? kTilesFall : kTilesAny;") &&
+                     holds(clear_pixel, "if ((RT_CLEAR_PIXELS == 1 && !refracts) || (klass == kBuildClass && through.a == 0.0f)) {") &&
+                     holds(clear_pixel, "if (klass != kBuildClass) {\n        return;"),
+                 "no T of another class is read, and each pixel is written by one build");
     ok &= expect(takes.find("return ") == takes.rfind("return "), "one exit (each early return is another OpSwitch)");
     const std::string pixel = body(text, "void transmit_pixel(uint3 id, bool lone)");
     ok &= expect(holds(pixel, "#else\n    const uint klass = kBuildClass;"),
@@ -801,9 +807,14 @@ bool the_clear_tiles_are_all_taken() {
                          holds(tiles, "kTileCountBytes = 40u;") && holds(tiles, "clear_tile(kind, group.y / parts.y * kTileRow + group.x / parts.x)") &&
                          holds(tiles, "(tile * parts + group % parts) * 8u + within"),
                      "the lists as the walk knows them (rt_walk.h RtClearTiles)");
-    ok &= expect(holds(vis, "if (at % kTileRow == 0u) {") && holds(vis, "uint4(0u, kTileRow, 0u, 1u)") && holds(vis, "uint3(kTileRow, 0u, 1u)") &&
-                     holds(vis, "uint3(2u * kTileRow, 0u, 1u)") && holds(vis, "counts + 8u, 1u") && holds(vis, "counts + 20u, 2u") && holds(vis, "counts + 32u, 2u"),
-                 "a tile that begins a row counts the row's groups");
+    // A block's tiles are listed together, by the last of them to tell what it holds: one atomic word a kind has both.
+    ok &= expect(constant(tiles, "kTileBlock") == 4.0 && holds(vis, "if (told >> 16u != held.x * held.y || listed == 0u) {") &&
+                     holds(vis, "held = min(tiles - block * kTileBlock, kTileBlock)") && holds(vis, "if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {") &&
+                     holds(vis, "g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));"),
+                 "every tile tells its block, and the block's last lists them");
+    ok &= expect(holds(vis, "rows = (at + listed + kTileRow - 1u) / kTileRow - (at + kTileRow - 1u) / kTileRow;") && holds(vis, "uint4(0u, kTileRow, 0u, 1u)") && holds(vis, "uint3(kTileRow, 0u, 1u)") &&
+                     holds(vis, "uint3(2u * kTileRow, 0u, 1u)") && holds(vis, "counts + 8u, rows") && holds(vis, "counts + 20u, 2u * rows") && holds(vis, "counts + 32u, 2u * rows"),
+                 "the tiles that begin a row count its groups");
     const auto taken = [](unsigned listed, unsigned across, unsigned down, bool late) {  // groups a tile
         std::vector<unsigned> parts(listed, 0u);
         const unsigned rows = late ? listed / 32u : (listed + 31u) / 32u;
@@ -1537,6 +1548,13 @@ bool a_reflections_history_goes_with_its_image() {
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
     ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by what the lobe hides");
+    // Rays not of one mind about what they met ask a wider square of their own surface. Planted: a pixel goes by its few alone.
+    const auto votes = [](const std::string& text) {
+        const std::size_t asks = text.find("if (met > 0.0f && met < asked && apart > 0) {"), counts = text.find("whole = met > 0.5f * asked ? bodies / met : whole;");
+        return asks != std::string::npos && counts != std::string::npos && asks < counts && holds(text, "denoise_same_item(guide, theirs) && g_mirror.Load(there).a > 0.0f ? rt_specular_facing(");
+    };
+    std::string few = pre;
+    ok &= expect(votes(pre) && !votes(few.replace(few.find("met < asked && apart > 0"), 24u, "false")), "rt_denoise_preblur.hlsl: a mixed vote on what moves asks the surface about the pixel");
     // How a moving body faced then is read between its pixels from the whole normals, planted as the nearest pixel's packed one: a rocking hull's
     // mirror image came apart in rings.
     const auto whole = [](const std::string& text) { return holds(text, "rt_faced_then(g_guide_before, g_normals_before, centre + motion.xy, size, guide, motion.z, "); };

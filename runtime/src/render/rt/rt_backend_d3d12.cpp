@@ -1505,7 +1505,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         }
         for (const std::uint32_t write : binds.writes) {
             if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
-                if (image->use == gpu::Use::ComputeWrite) {
+                if (image->use == gpu::Use::ComputeWrite && !binds.write_apart) {
                     again[again_count].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                     again[again_count].UAV.pResource = image->texture.Get();
                     ++again_count;

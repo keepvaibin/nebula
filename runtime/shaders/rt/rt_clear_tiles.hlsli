@@ -10,6 +10,9 @@
 static const uint kTileSide = 16u, kTileRow = 32u;  // pixels a side; tiles a row of groups
 static const uint kTilesAny = 0u, kTilesWater = 1u, kTilesGlass = 2u, kTilesFall = 3u, kTileKinds = 4u;
 static const uint kTileCountBytes = 40u;  // a kind's tiles, then its groups of 16 x 16, 16 x 8 and 8 x 8 pixels (rt_walk.h)
+// Tiles are listed a block of 4 x 4 at a time: rays that start side by side run side by side. Listed one by one as their groups
+// ended, the eye's look through the sea's surface took 6.2 ms at native 4K, 5.6 over the picture's rows.
+static const uint kTileBlock = 4u;
 
 #ifndef RT_CLEAR_TILES_WRITTEN
 Texture2D<uint> g_clear_tiles : register(t19);

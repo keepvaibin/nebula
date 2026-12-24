@@ -156,6 +156,7 @@ enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels,
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
 inline constexpr std::uint32_t kRtTileKinds = static_cast<std::uint32_t>(RtClearTiles::Count), kRtTileCountBytes = 40u;
+inline constexpr std::uint32_t kRtTileBlocks = 16384u;  // the blocks of 64 x 64 pixels a picture may have (rt_primary_vis.hlsl block_words)
 // The light volume's cells across, down and in depth (rt_volume.hlsl, rt_scatter.hlsl kCells).
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr unsigned kRtSharcStride = 4u;
@@ -387,9 +388,9 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
-// Stretches timed beside the nodes' own: transmit's further dispatches (rt_walk.cpp record), each a line of its own in the pass
-// times and the benchmark's table. "transmit" is then the water, seen from over it or from under it.
-inline constexpr const char* kRtTimedExtraNames[] = {"transmit-glass", "transmit-fall"};
+// Stretches timed beside the nodes' own: transmit's and clear's further dispatches (rt_walk.cpp kFirst), each a line of its own in the
+// pass times and the benchmark's table. "transmit" and "clear" are then the water, seen from over it or from under it.
+inline constexpr const char* kRtTimedExtraNames[] = {"transmit-glass", "transmit-fall", "clear-glass", "clear-fall"};
 inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
 inline constexpr const char* rt_timed_name(std::size_t n) {
     return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];

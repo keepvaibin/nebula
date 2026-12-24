@@ -1029,6 +1029,9 @@ bool active_runs_the_graph() {
                    glass = static_cast<unsigned>(RtShader::TransmitGlass), fall = static_cast<unsigned>(RtShader::TransmitFall);
     ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 1u && log.shader_passes[fall] == 1u,
                  "the camera above water: T by transmit, transmit_glass and transmit_fall");
+    for (const RtShader part : {RtShader::Clear, RtShader::ClearGlass, RtShader::ClearFall}) {
+        ok &= expect(log.shader_passes[static_cast<unsigned>(part)] == 1u, "the layer's colour by clear, clear_glass and clear_fall");
+    }
     ++world.frame_index;
     RtFrameInput in_water = world.input();
     in_water.clear = true;
