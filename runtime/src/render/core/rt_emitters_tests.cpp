@@ -62,9 +62,25 @@ RtSegment rt_segment(uint n) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
-// A strand's highlight and a point of it, as the lamps' pass takes them of its group's segments (rt_line_light.hlsl): here of the whole tree.
-float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2) {
-    return rt_strand_shine_under(first, count, count > 1u ? first + count : first, at, rt_strand_face(n, to_eye, s, wide, turn, shares), r2, reach2);
+// A strand's highlight as a pixel sums it (rt_line_light.hlsl lines_shine), from the top of its tree; `loose` times as much left out (planted). And a point of it.
+static uint g_shone = 0u;  // segments summed
+float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2, float loose = 1.0f) {
+    const RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
+    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
+    const float coat = s.coat > 0.0f ? s.coat_roughness * s.coat_roughness : alphas.x;
+    const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
+    const float gloss = line_gloss(dot(pbr_mirrors(wide), float3(0.2126f, 0.7152f, 0.0722f)), 0.3f, dot(n, to_eye));
+    const float least = loose * rt_strand_light(first, count, at, n, r2, reach2).share / gloss;
+    RtStrandWalk walk = rt_strand_walk_from(first, count, count > 1u ? first + count : first);
+    float3 sum = {0.0f, 0.0f, 0.0f};
+    while (walk.piece < count) {
+        const RtSeen seen = rt_segment_seen(rt_strand_at(walk), at);
+        if (line_takes(walk, seen, line_shines(seen, n * (2.0f * dot(n, to_eye)) - to_eye, 0.0f, sharp, dull, 0.0f, std::sqrt(r2)), least, reach2)) {
+            sum += rt_strand_shine_of(seen, face, r2, reach2);
+            ++g_shone;
+        }
+    }
+    return sum;
 }
 float3 rt_strand_point(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float share, float u) {
     RtStrandDraw drawn = rt_strand_draw(u * share);
@@ -1444,7 +1460,7 @@ void test_strand_shines_as_its_line() {
     using namespace galaxy::pbr;
     AnyNumber any{11u};
     const float3 up = {0.0f, 0.0f, 1.0f};
-    double most = 0.0, all_off = 0.0, all = 0.0, coated = 0.0;
+    double most = 0.0, all_off = 0.0, all = 0.0, coated = 0.0, off_loose = 0.0, shone = 0.0;
     PbrTurn still{};
     still.way = {1.0f, 0.0f};
     for (const float rough : {0.2f, 0.3f, 0.5f, 0.65f, 0.9f}) {
@@ -1459,8 +1475,11 @@ void test_strand_shines_as_its_line() {
             const PbrSurface s = satin(rough, trial % 4 == 0 ? 1.0f : 0.0f, trial % 5 == 0 ? 0.6f : 0.0f);
             const PbrLook wide = pbr_look(s, eye.z, 0.0f, 1e6f);
             const LineSum sum = line_sum(at, eye, s, wide, r, 4000.0f, ring ? 1500 : 24000);
+            g_shone = 0u;
             const double got = rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f).x;
             off += std::fabs(got - sum.shine);
+            shone += g_shone;
+            off_loose += std::fabs(double{rt_strand_shine(0u, g_pieces, at, up, eye, s, wide, still, {1.0f, 1.0f}, r * r, 1.6e7f, 100.0f).x} - sum.shine);
             whole += sum.shine;
             if (sum.shine > 0.02 * sum.body) {  // where it is seen beside the body's light
                 worst = std::max(worst, std::fabs(got / sum.shine - 1.0));
@@ -1473,7 +1492,9 @@ void test_strand_shines_as_its_line() {
         all_off += off;
         all += whole;
     }
+    std::printf("of %.1f segments a highlight; a hundred times as much left out (planted): off %.4f\n", shone / 600.0, off_loose / all);
     expect(all_off < 0.01 * all && most < 0.05, "a strand's highlight is its line's integral to 1 %");
+    expect(off_loose > 5.0 * all_off, "planted: with coarse joints it is not");
     // A satin floor shows a ring as one ring: along the highlight its light keeps its strength. The same ring as points of light (planted) is a row of them.
     const auto along = [&](bool points) {
         double low = 1e30, high = 0.0;

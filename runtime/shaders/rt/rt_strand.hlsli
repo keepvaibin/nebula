@@ -186,9 +186,9 @@ RtStrandWalk rt_strand_walk(uint first, uint count, float3 mirror, float wide, f
     walk.fine = fine;
     return walk;
 }
-// The walk of what stands under a segment `at` of the list alone (a piece or a joint of the strand), while walk.piece < `until`.
-RtStrandWalk rt_strand_walk_under(uint first, uint count, uint at, float3 mirror, float wide, float fine, RT_OUT(uint) until) {
-    RtStrandWalk walk = rt_strand_walk(first, count, mirror, wide, fine);
+// A walk that stands at the segment `at` of the list (a piece or a joint of the strand).
+RtStrandWalk rt_strand_walk_from(uint first, uint count, uint at) {
+    RtStrandWalk walk = rt_strand_walk(first, count, float3(0.0f, 0.0f, 0.0f), kRtStrandDull, kRtStrandFine);
     const uint nth = at - first;
     walk.piece = nth;
     walk.level = 0u;
@@ -197,15 +197,21 @@ RtStrandWalk rt_strand_walk_under(uint first, uint count, uint at, float3 mirror
         walk.level = walk.top - firstbithigh(joint);
         walk.piece = (joint << walk.level) - (1u << walk.top);
     }
-    until = min(walk.piece + (1u << walk.level), count);
     return walk;
+}
+// Where the list holds the segment a walk stands at, and the walk's step past it.
+uint rt_strand_at(RtStrandWalk walk) {
+    return walk.first + (walk.level == 0u ? walk.piece : walk.count + (((1u << walk.top) + walk.piece) >> walk.level) - 1u);
+}
+void rt_strand_past(RT_INOUT(RtStrandWalk) walk) {
+    walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
+    walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
 }
 // The next segment (while walk.piece < walk.count).
 RtSeen rt_strand_next(RT_INOUT(RtStrandWalk) walk, float3 at, float r2, float reach2) {
     RtSeen seen;
     for (;;) {
-        const uint joint = ((1u << walk.top) + walk.piece) >> walk.level;
-        walk.at = walk.first + (walk.level == 0u ? walk.piece : walk.count + joint - 1u);
+        walk.at = rt_strand_at(walk);
         seen = rt_segment_seen(walk.at, at);
         if (walk.level == walk.least) {
             break;
@@ -219,8 +225,7 @@ RtSeen rt_strand_next(RT_INOUT(RtStrandWalk) walk, float3 at, float r2, float re
         }
         --walk.level;
     }
-    walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
-    walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
+    rt_strand_past(walk);
     return seen;
 }
 

@@ -38,4 +38,46 @@ float line_fit_off(RtSeen seen, float3 n, float r, float room, float turn, float
     return 3.0f * over * over + 2.0f * over * turn + cut;
 }
 
+// The most a segment lays on any face within `room` of where it is seen from, over its line's light.
+float line_faced(RtSeen seen, float r2, float room) {
+    const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), clear_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - room - seen.stray, 0.0f);
+    return seen.share * r2 / (clear_ * clear_ + r2);
+}
+// ---- Which segments a highlight takes. `most`: a bound on one's highlight, over what the surface mirrors (line_gloss): the lobe about `mirror` at the
+// segment's place nearest to that way (`spread`: the way is any within so much of it), as wide (`sharp` to `dull`, GGX's alphas) as makes it brightest.
+// `bent`: how much of that a joint, straight where its pieces stray from it, may have wrong: how far they stray over how far off the lobe's scale is there.
+static const float kLineShows = 0.0005f;  // of what the lines show there: a segment whose `most` is under it is left out
+static const float kLineBends = 0.02f;    // the same, for `bent`: a joint under it stands for its pieces, whatever its size
+struct LineShines {
+    float most, bent;
+};
+LineShines line_shines(RtSeen seen, float3 mirror, float spread, float sharp, float dull, float room, float r) {
+    const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, along = dot(mirror, seen.way), up = dot(mirror, seen.foot), p2 = dot(seen.foot, seen.foot);
+    const float3 to = seen.foot + seen.way * (up > 0.0f ? max(u0, min(u1, p2 * along / up)) : (along > 0.0f ? u1 : u0));
+    const float far_ = max(length(to), 1.0f), nearest = max(u0, min(u1, 0.0f));
+    const float off = 0.5f * max(length(to / far_ - mirror) - spread - (room + seen.stray + r) / max(far_ - room - seen.stray, r), 0.0f);  // of the half vector
+    const float a = max(sharp, min(off, dull)), lobe = a / (a * a + off * off);
+    LineShines shines;
+    shines.most = line_faced(seen, r * r, room) * lobe * lobe;
+    shines.bent = shines.most * seen.stray / sqrt((p2 + nearest * nearest + r * r) * (off * off + sharp * sharp));
+    return shines;
+}
+float line_gloss(float mirrors, float body, float facing) {
+    return mirrors / (4.0f * max(facing, 0.1f) * max(body, 0.02f));
+}
+// Whether a joint stands for its pieces in a highlight. `least`: what the lines show there, over this line's own light and line_gloss.
+bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
+    return shines.bent <= kLineBends * least && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2;
+}
+// Whether a highlight sums the segment a walk stands at (`seen`, `shines` as the place has them); the walk goes on, to its halves where it is no whole one.
+bool line_takes(RT_INOUT(RtStrandWalk) walk, RtSeen seen, LineShines shines, float least, float reach2) {
+    const bool shows = shines.most > kLineShows * least;
+    if (shows && walk.level != 0u && !line_whole(seen, shines, least, reach2)) {
+        --walk.level;
+        return false;
+    }
+    rt_strand_past(walk);
+    return shows;
+}
+
 #endif
