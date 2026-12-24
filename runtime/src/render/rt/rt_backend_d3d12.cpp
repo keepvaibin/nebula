@@ -646,12 +646,12 @@ bool Backend::start(gpu::Device* device, void*) {
     return true;
 }
 
-// The passes' root signature: b0 constants, t0 the scene, t1-t4 buffers (root descriptors); t5-t20 and t32-t35 textures and
+// The passes' root signature: b0 constants, t0 the scene, t1-t4 buffers (root descriptors); t5-t20 and t32-t42 textures and
 // u0-u7 images (tables); u8 the counters, u9 a buffer written, t21 up the mesh memory (root descriptors); the renderer's
 // textures (a table); b1 the pass's constants (root descriptor); t30, t31, u10, u11 the SHaRC cache (root descriptors).
 namespace {
 bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root) {
-    D3D12_DESCRIPTOR_RANGE ranges[4]{};
+    D3D12_DESCRIPTOR_RANGE ranges[5]{};
     // Every texture of the renderer's (t0 up in space1, as the draws' programs see them) and one sampler (s0).
     ranges[2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     ranges[2].NumDescriptors = UINT_MAX;
@@ -663,7 +663,11 @@ bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root
     ranges[3].NumDescriptors = kPassSea;
     ranges[3].BaseShaderRegister = kPassSeaRegister;
     ranges[3].OffsetInDescriptorsFromTableStart = kPassTextures + kPassReads;
-    const D3D12_DESCRIPTOR_RANGE reads[2] = {ranges[0], ranges[3]};
+    ranges[4] = ranges[3];  // and the read images past the twelve
+    ranges[4].NumDescriptors = kPassMore;
+    ranges[4].BaseShaderRegister = kPassMoreRegister;
+    ranges[4].OffsetInDescriptorsFromTableStart = kPassTextures + kPassReads + kPassSea;
+    const D3D12_DESCRIPTOR_RANGE reads[3] = {ranges[0], ranges[3], ranges[4]};
     ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     ranges[1].NumDescriptors = kPassWrites;
     D3D12_ROOT_PARAMETER params[kRootParams]{};
@@ -680,7 +684,7 @@ bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root
         params[6u + i].DescriptorTable.NumDescriptorRanges = 1;
         params[6u + i].DescriptorTable.pDescriptorRanges = &ranges[i];
     }
-    params[6].DescriptorTable.NumDescriptorRanges = 2;
+    params[6].DescriptorTable.NumDescriptorRanges = 3;
     params[6].DescriptorTable.pDescriptorRanges = reads;
     params[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
     params[8].Descriptor.ShaderRegister = kPassWrites;
@@ -1438,15 +1442,15 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         s.counters_bound = true;
     }
 
-    // The views: t5-t12 then u0-u3 in one run of this frame's descriptors (a slot left alone holds the null view). A
+    // The views: t5-t20, t32-t42, then u0-u7 in one run of this frame's descriptors (a slot left alone holds the null view). A
     // pass that binds none takes no descriptors.
-    constexpr unsigned kSeaAt = kPassTextures + kPassReads, kWritesAt = kSeaAt + kPassSea, kViews = kWritesAt + kPassWrites;
+    constexpr unsigned kSeaAt = kPassTextures + kPassReads, kMoreAt = kSeaAt + kPassSea, kWritesAt = kMoreAt + kPassMore, kViews = kWritesAt + kPassWrites;
     bool views = false;
     for (unsigned i = 0; i < kPassTextures; ++i) {
         views = views || binds.textures[i].texture != nullptr;
     }
-    for (unsigned i = 0; i < kPassReads; ++i) {
-        views = views || image_of(binds.reads[i]) != nullptr;
+    for (const std::uint32_t image : binds.reads) {
+        views = views || image_of(image) != nullptr;
     }
     for (const TextureView& sea : binds.sea) {
         views = views || sea.texture != nullptr;
@@ -1477,7 +1481,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             s.device->CreateShaderResourceView(static_cast<ID3D12Resource*>(binds.textures[i].texture), &read, cpu(i));
         }
     }
-    for (unsigned i = 0; views && i < kPassReads; ++i) {
+    for (unsigned i = 0; views && i < kPassReadsAll; ++i) {
         if (const State::Image* image = image_of(binds.reads[i])) {
             D3D12_SHADER_RESOURCE_VIEW_DESC own = read;
             own.Format = image->format;
@@ -1486,7 +1490,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
                 own.Texture3D = {};
                 own.Texture3D.MipLevels = 1;
             }
-            s.device->CreateShaderResourceView(image->texture.Get(), &own, cpu(kPassTextures + i));
+            s.device->CreateShaderResourceView(image->texture.Get(), &own, cpu(i < kPassReads ? kPassTextures + i : kMoreAt + i - kPassReads));
         }
     }
     for (unsigned i = 0; views && i < kPassSea; ++i) {

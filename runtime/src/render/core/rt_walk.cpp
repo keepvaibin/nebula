@@ -1867,7 +1867,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
 }
 
 bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_apart) const {
-    for (unsigned i = 0; i < rt::kPassReads; ++i) {
+    for (unsigned i = 0; i < rt::kPassReadsAll; ++i) {
         if (node.reads[i] == RtRes::None) {
             continue;
         }

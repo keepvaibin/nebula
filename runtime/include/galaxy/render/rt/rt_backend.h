@@ -141,6 +141,8 @@ struct ImageFootprint {
     std::uint64_t alignment = 0u;
 };
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
+// The images a pass reads past those twelve (t36 up): the denoiser's passes alone ask for so many.
+inline constexpr unsigned kPassMore = 7u, kPassMoreRegister = 36u, kPassReadsAll = kPassReads + kPassMore;
 // The sea's images a pass that meets water reads (t32 up, rt_sea.hlsli; water_gpu_pass.h SeaImages): the wave sets' shift, their
 // slopes and the ripples, arrays with every mip, then the stage's beds.
 inline constexpr unsigned kPassSea = 4u, kPassSeaRegister = 32u, kPassSeaArrays = 3u;
@@ -182,8 +184,9 @@ struct PassBinds {
     Structure scene{};                         // t0
     BufferView buffers[kPassBuffers]{};        // t1-t4
     TextureView textures[kPassTextures]{};     // t5-t8
-    std::uint32_t reads[kPassReads] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage,
-                                       kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // t9-t20: images of the tracer's
+    std::uint32_t reads[kPassReadsAll] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage,
+                                          kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage,   // t9-t20: images of the tracer's
+                                          kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // t36-t42: more of them
     BufferView mesh[kPassMeshBuffers]{};       // t21-t29: mesh arenas, then the rows
     std::uint32_t writes[kPassWrites] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // u0-u7
     TextureView sea[kPassSea]{};               // t32-t35: the sea's images (kPassSea)

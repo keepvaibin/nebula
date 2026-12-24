@@ -186,7 +186,7 @@ inline constexpr unsigned kRtSharcLowStride = 12u;
 struct RtNode {
     RtShader shader;
     const char* name;
-    RtRes reads[rt::kPassReads];
+    RtRes reads[rt::kPassReadsAll];
     RtRes writes[rt::kPassWrites];
     RtCache cache;
     RtGrid grid;

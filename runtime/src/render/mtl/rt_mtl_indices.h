@@ -5,7 +5,7 @@
 // Where a pass of the tracer finds each register of rt_bindings.hlsli in Metal's argument tables (rt_mtl_backend.mm binds
 // them there; the SPIR-V to MSL step places the translated shaders' resources at the same numbers). Plain constants, no
 // Objective-C, so a test on any machine reads them (rt_bindings_tests.cpp checks them against rt_backend.h).
-// A buffer index is below 31 (Metal's limit); buffers and textures are numbered apart.
+// A buffer index is below 31 and a texture index below 128 (Metal's limits on what traces rays); buffers and textures are numbered apart.
 
 #include <cstdint>
 
@@ -30,6 +30,7 @@ inline constexpr std::uint32_t kTextureRenderer = 0u;  // t5-t8 at 0-3
 inline constexpr std::uint32_t kTextureRead = 4u;      // t9-t20 at 4-15
 inline constexpr std::uint32_t kTextureWritten = 16u;  // u0-u7 at 16-23
 inline constexpr std::uint32_t kTextureSea = 24u;      // t32-t35 at 24-27
+inline constexpr std::uint32_t kTextureMore = 28u;     // t36-t42 at 28-34
 // s0 is a sampler of the text's own (linear, repeating): nothing binds it.
 
 }  // namespace galaxy::render::rt::mtl_index
