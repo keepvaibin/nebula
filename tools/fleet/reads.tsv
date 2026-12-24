@@ -94,8 +94,11 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_counters.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_blur.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_common.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_preblur.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_rays.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_short.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_temporal.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_tile.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_time.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_environment.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_frame.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_fur.hlsli

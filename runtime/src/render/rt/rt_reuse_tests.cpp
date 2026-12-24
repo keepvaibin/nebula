@@ -1273,8 +1273,13 @@ static void numbers_in_words() {
         }
         apart = apart && told_stood(told) == stood && told_seen(told) == seen_ && std::abs(told_went(told) - wide) < 0.034f;
     }
+    // How far off a ray's light stands: a byte, right to 2.2 %.
+    bool ways = rt_far_code(0.0f) == 0u && rt_far_of(0u) == 1.0f && rt_far_code(1.0e9f) == 255u;
+    for (float away = 1.0f; away < 60000.0f; away *= 1.013f) {
+        ways = ways && std::abs(rt_far_of(rt_far_code(away)) / away - 1.0f) < 0.023f;
+    }
     const float3 far_ = denoise_light(denoise_packed(float3{1.0e9f, 0.0f, 0.0f})), none = denoise_light(kNoLight);
-    const bool good = light <= 0.5f / 255.75f + 1e-6f && others < 0.0101f && apart && far_.x > 0.99f * kPackedMost && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f;
+    const bool good = light <= 0.5f / 255.75f + 1e-6f && others < 0.0101f && apart && ways && far_.x > 0.99f * kPackedMost && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f;
     g_ok = g_ok && good;
     std::printf("the denoiser's words: a light off by %.5f of its brightest, the numbers beside it by %.4f of what is asked: %s\n", static_cast<double>(light), static_cast<double>(others), good ? "ok" : "FAIL");
 }

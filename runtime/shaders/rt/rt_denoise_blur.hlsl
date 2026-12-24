@@ -288,7 +288,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     tile_read(group.xy, flat, int2(width, height), g_guide, g_slow);
     GroupMemoryBarrierWithGroupSync();
     if (id.x < width && id.y < height) {
-        const int middle = tile_at(local.xy);
+        const int middle = tile_at(int2(local.xy));
         if (s_facing[middle] != 0u) {
             blur_pixel(id.xy, middle, int2(width, height));
         } else {

@@ -2925,8 +2925,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shade_at;
             } else if (node.shader == RtShader::RawHold) {
                 pc.pass[3] = (takes(0u) && takes(1u) ? 1u : 0u) | (takes(2u) ? 2u : 0u) | (takes(3u) ? 4u : 0u);  // g_pass.w: the lamps' rays ran, the bounce's, the mirrors'
-            } else if (node.shader == RtShader::DenoisePreblur) {
-                // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's word (SignalsHit) is its own.
+            } else if (node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort) {
+                // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's word (SignalsHit), and the short form's averages, are its own.
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);
             } else if (node.shader == RtShader::DenoiseTemporal) {
                 pc.pass[3] = denoised_history ? 1u : 0u;  // the walk before's averages are its own

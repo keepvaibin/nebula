@@ -141,31 +141,28 @@ bool the_dlssd_options_pin_the_latest_model() {
     return ok;
 }
 
-// The built-in denoiser: three passes over the two signals, in their order, each its own shader and node, each writing light past a display's range.
-// Planted: a pass out of its place, a pass that writes bytes.
-bool the_builtin_denoiser_has_three_passes() {
-    bool ok = expect(kBuiltInPassCount == 3u, "three passes");
-    const BuiltInPass* p = builtin_denoiser_passes();
-    const BuiltInPass want[] = {{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
-                                {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
-                                {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::R32ui, "denoise-blur"}};
-    const auto right = [&want](const BuiltInPass* passes) {
-        for (std::size_t i = 0; i < kBuiltInPassCount; ++i) {
-            if (passes[i].step != want[i].step || passes[i].shader != want[i].shader || !holds_light(passes[i].writes) || passes[i].node == nullptr ||
-                std::strcmp(passes[i].node, want[i].node) != 0) {
-                return false;
-            }
-        }
-        return true;
+// The built-in denoiser: three passes over the two signals, and Low's short form two, in their order, each its own shader and node, each writing light past a
+// display's range. Planted: a pass out of its place, a pass that writes bytes, the long form taken for the short.
+bool the_builtin_denoisers_passes() {
+    bool ok = expect(kBuiltInPassCount == 3u && kBuiltInShortCount == 2u, "three passes, and two");
+    const std::vector<BuiltInPass> three{{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
+                                         {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
+                                         {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::R32ui, "denoise-blur"}};
+    const std::vector<BuiltInPass> two{{BuiltInStep::Short, RtShader::DenoiseShort, ImageFormat::Rg32ui, "denoise-short"},
+                                       {BuiltInStep::Blur, RtShader::DenoiseBlurLast, ImageFormat::R32ui, "denoise-blur-last"}};
+    const auto right = [](std::span<const BuiltInPass> passes, const std::vector<BuiltInPass>& want) {
+        return std::equal(passes.begin(), passes.end(), want.begin(), want.end(), [](const BuiltInPass& pass, const BuiltInPass& wanted) {
+            return pass.step == wanted.step && pass.shader == wanted.shader && holds_light(pass.writes) && pass.node != nullptr && std::strcmp(pass.node, wanted.node) == 0;
+        });
     };
-    ok &= expect(right(p), "before time, over time, over space: each its shader and node, in light");
-    BuiltInPass planted[kBuiltInPassCount];
-    std::copy(p, p + kBuiltInPassCount, planted);
+    ok &= expect(right(builtin_denoiser_passes(), three), "before time, over time, over space: each its shader and node, in light");
+    ok &= expect(right(builtin_denoiser_passes(true), two) && !right(builtin_denoiser_passes(true), three), "Low: before and over time in one, then over space");
+    std::vector<BuiltInPass> planted = three;
     std::swap(planted[1], planted[2]);
-    ok &= expect(!right(planted), "a pass out of its place is told");
+    ok &= expect(!right(planted, three), "a pass out of its place is told");
     std::swap(planted[1], planted[2]);
     planted[2].writes = ImageFormat::Rgba8;
-    ok &= expect(!right(planted), "a pass that writes bytes is told");
+    ok &= expect(!right(planted, three), "a pass that writes bytes is told");
     ok &= expect(!holds_light(ImageFormat::Rgba8) && !holds_light(ImageFormat::Rgb10a2), "the check refuses other formats");
     ok &= expect(kRtSameFacing == 0.96f, "a history or tap keeps its facing within 0.96");
     return ok;
@@ -414,7 +411,7 @@ int main(int argc, char** argv) {
     ok &= metal_has_its_own_tiers();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();
-    ok &= the_builtin_denoiser_has_three_passes();
+    ok &= the_builtin_denoisers_passes();
     ok &= the_histories_start_over_once_a_shot();
     ok &= the_retired_tier_is_gone(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();

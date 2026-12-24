@@ -55,6 +55,14 @@ float rt_doublings_of(uint code) {
     return code < 4u ? float(code) : 1.375f * float(1u << (code - 2u));
 }
 
+// How far off a thing stands in eight bits: sixteen codes an octave from 1 up to 62 757, right to 2.2 %.
+uint rt_far_code(float away) {
+    return uint(clamp(16.0f * log2(max(away, 1.0f)) + 0.5f, 0.0f, 255.0f));
+}
+float rt_far_of(uint code) {
+    return exp2(float(code) / 16.0f);
+}
+
 // A number from 0 to 1 in the codes 0 to `last`, the steps finer toward 0 (its root's are even).
 uint rt_root_code(float share, float last) {
     return uint(sqrt(saturate(share)) * last + 0.5f);
