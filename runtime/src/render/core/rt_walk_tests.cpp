@@ -344,7 +344,7 @@ bool the_indirect_light_plans_its_passes() {
     }
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
     // The reads a pass may go without: the glowing lines' at the lamps' where the frame has none; a signal whose part is off, at the denoiser's first pass and at the composites; the denoiser's pictures
-    // at the composites and at the light through glass; the specular picture and the air at the apply; the clear layer's surfaces at the opaque
+    // at the composites; the specular picture and the air at the apply; the clear layer's surfaces at the opaque
     // layer's (g_pass.y, rt_surface.hlsl hidden_by_water). None between the denoiser's own passes. The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
@@ -356,7 +356,7 @@ bool the_indirect_light_plans_its_passes() {
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
-                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (picture || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) || (node.shader == RtShader::LightSeen && signal) ||
+                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::LightSeen && signal) ||
                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
@@ -1947,11 +1947,10 @@ bool a_left_out_pixel_is_no_light() {
         const auto reads = [&node](RtRes res) { return std::ranges::find(node.reads, res) != std::ranges::end(node.reads); };
         const bool meets = node.shader == RtShader::Indirect || node.shader == RtShader::Reflect || node.shader == RtShader::Transmit;
         ok &= expect(!meets || !(reads(RtRes::LightsRaw) || reads(RtRes::IndirectRaw)), "no ray's hit takes its light from a picture with holes in it");
-        ok &= expect(!meets || !node.clear || !reads(RtRes::DiffuseOutBefore), "the glass reads this frame's light");
-        ok &= expect(!(node.shader == RtShader::Indirect || node.shader == RtShader::Reflect) || node.guides || reads(RtRes::DiffuseFastBefore),
+        ok &= expect(!meets || !(reads(RtRes::DiffuseOut) || reads(RtRes::DiffuseFast) || reads(RtRes::LightSeen)), "nor waits for this frame's light");
+        ok &= expect(!meets || node.guides || reads(RtRes::DiffuseFastBefore),
                      "the next frame's rays read the denoiser's short memory: the long one's lag went round again by every hit");
-        ok &= expect(!meets || !node.guides || reads(node.shader == RtShader::Transmit ? RtRes::LightSeen : RtRes::LightSeenBefore),
-                     "with the signals raw each of them reads the light the screen shows");
+        ok &= expect(!meets || !node.guides || reads(RtRes::LightSeenBefore), "with the signals raw each of them reads the light the screen showed");
     }
     const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders" / "rt";
     const auto text_of = [&shaders](const char* name) {
@@ -1961,12 +1960,9 @@ bool a_left_out_pixel_is_no_light() {
         return text.str();
     };
     const std::string shade = text_of("rt_shade.hlsli"), seen = text_of("rt_light_seen.hlsl");
-    const auto marked = [](const std::string& text) {
-        const std::size_t first = text.find("return lit.a >= 0.0f;");
-        return first != std::string::npos && text.find("return lit.a >= 0.0f;", first + 1u) != std::string::npos;
-    };
+    const auto marked = [](const std::string& text) { return text.find("return lit.a >= 0.0f;") != std::string::npos; };
     std::string planted = shade;
-    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return lit.a >= 0.0f;"), 21u, "return true;")), "a hit asks both pictures whether they have a light there");
+    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return lit.a >= 0.0f;"), 21u, "return true;")), "a hit asks the picture whether it has a light there");
     const auto filled = [](const std::string& text) {
         return text.find("rt_same_surface_now(guide, g_guide.Load(int3(at, 0)))") != std::string::npos && text.find("if (ray.a >= 0.0f) {") != std::string::npos &&
                text.find("float4 seen = float4(0.0f, 0.0f, 0.0f, -1.0f);") != std::string::npos && text.find("if (lit && about) {") != std::string::npos;
@@ -4571,9 +4567,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
                         ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::Signals
                     : rt_res_base(res) == res && (res == RtRes::DiffusePre || res == RtRes::SpecularPre || (res >= RtRes::DiffuseSlow && res <= RtRes::SpecularBlur))
-                        ? rt_denoises(node) || node.shader == RtShader::Signals ||
-                              // (The light through water and glass holds the shown light to the short memory: it shows none of that one's own.)
-                              (res == RtRes::DiffuseFast && node.shader == RtShader::Transmit && std::ranges::find(node.reads, RtRes::DiffuseOut) != std::ranges::end(node.reads))
+                        ? rt_denoises(node) || node.shader == RtShader::Signals
                     : res == RtRes::Clear ? node.shader == RtShader::ClearTime
                                           : true;
                 if (!filtered) {
@@ -4765,6 +4759,39 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
     ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections' rays come before the lines, which cast none");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
+    // The clear layer waits for none of this frame's lamps, bounce, mirrors and denoiser, whoever denoises: what stands behind it takes the frame
+    // before's light. All it needs, and all that needs, is gone through. Planted: the light through glass from this frame's picture.
+    for (const bool raw : {false, true}) {
+        RtPlanInput with = all;
+        with.guides = raw;
+        const RtPlan of = rt_plan(with);
+        const auto waits_for = [&of](const RtNode* swapped) {
+            std::array<bool, kRtNodeCount> needed{};
+            std::string found;
+            for (std::uint32_t j = of.count; j-- != 0u;) {
+                const RtNode& later = swapped != nullptr && kRtNodes[of.nodes[j]].shader == RtShader::Transmit ? *swapped : kRtNodes[of.nodes[j]];
+                needed[j] = needed[j] || (later.clear && later.shader != RtShader::Apply);
+                if (!needed[j]) {
+                    continue;
+                }
+                if (later.shader == RtShader::Lights || later.shader == RtShader::LightSeen || later.shader == RtShader::Reflect || rt_denoises(later) ||
+                    (later.indirect && later.cache != RtCache::Write)) {
+                    found = later.name;
+                }
+                for (std::uint32_t i = 0; i < j; ++i) {
+                    needed[i] = needed[i] || rt_node_needs(later, kRtNodes[of.nodes[i]]);
+                }
+            }
+            return found;
+        };
+        const std::string found = waits_for(nullptr);
+        ok &= expect(found.empty(), ("the clear layer waits for no light of this frame's: " + found).c_str());
+        const auto glass = std::ranges::find_if(kRtNodes, [&](const RtNode& node) { return node.shader == RtShader::Transmit && node.guides == raw; });
+        ok &= expect(glass != std::end(kRtNodes), "the light through glass has a node");
+        RtNode late = *glass;
+        late.reads[7] = raw ? RtRes::LightSeen : RtRes::DiffuseOut;
+        ok &= expect(!waits_for(&late).empty(), "planted: glass lit by this frame's picture waits for it");
+    }
     std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
 
     // The walk prepares each level of two passes or more in one batch, and records the same passes as before.

@@ -1866,20 +1866,6 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
-// The light a picture of this frame (`light`: DiffuseOut, or LightSeen where another denoiser takes the signals raw; `guide` its surface guide) holds
-// where the hit is on the screen and the screen shows that very thing and side: the lamps' and the bounce's in one (rt_transmit.hlsl). False: it
-// does not, or the picture has none there (a under 0), and the caller asks the light cache. `p` the pixel, for the caller that holds another picture
-// of it to this one (rt_light_lately). A picture of the frame before is rt_screen_cache_before's.
-bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> light, RtHit h, out int3 p, out float4 lit) {
-    lit = float4(0.0f, 0.0f, 0.0f, -1.0f);
-    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
-        return false;
-    }
-    lit = light.Load(p);
-    lit.rgb = max(lit.rgb, 0.0f);
-    return lit.a >= 0.0f;
-}
-
 // A surface's light as the denoiser shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`lately`: rgb, a how far
 // that light strays from frame to frame, perceived; rt_denoise_temporal.hlsl): a light that has changed stands in the short one long before the
 // shown one has it, and read back by the rays of the next frame the old light went round for longer still. The two agree within what the light
@@ -1889,7 +1875,7 @@ float3 rt_light_lately(float3 shown, float4 lately) {
     return clamp(shown, lately.rgb - room, lately.rgb + room);
 }
 
-// The same from the frame before's pictures (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
+// The light the frame before's pictures hold on a hit (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
 // frame's eye space (g_before), to that frame's pixel (g_ray_before), and held to that frame's guide by its distance, its thing and
 // the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
 // smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
