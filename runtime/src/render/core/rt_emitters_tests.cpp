@@ -1762,60 +1762,75 @@ void test_highlight_joints_of_a_patch() {
     expect(whole > 1000 && coarse == 0 && coarse_middle > 100, "a patch takes joints as fine as its nearest pixel needs");
 }
 
-// Four pixels stand for a patch of 8 x 8 (rt_lines.hlsli line_own) only where the highlight between them is straight enough for an eye (line_bends).
-// Planted: a limit a thousand times as wide.
-void test_four_pixels_of_a_patch() {
+// Four pixels stand for a patch of 8 x 8 (rt_lines.hlsli line_own), and one for each 2 x 2, only where the lines' light and their highlight run straight enough
+// between them for an eye, on a flat face and on a curved one (rt_lines.hlsl adds up line_fit_off and line_bends). Planted: no limit.
+void test_few_pixels_of_a_patch() {
     using namespace galaxy::pbr;
     AnyNumber any{97u};
     PbrTurn still{};
     still.way = {1.0f, 0.0f};
     const float3 up = {0.0f, 0.0f, 1.0f};
-    int stood = 0, off = 0, stood_wide = 0, off_wide = 0;
-    double worst = 0.0;
+    struct Few {
+        int stood = 0;
+        double light = 0.0, shine = 0.0;
+    } four, pairs, planted;
     for (int trial = 0; trial < 6000; ++trial) {
         lay_out(ring_strand(any(200.0f, 1200.0f), any(20.0f, 700.0f), 64));
         const float3 middle = {any(-1200.0f, 1200.0f), any(-1200.0f, 1200.0f), 0.0f};
         const float across = any(0.2f, 1.35f), round = any(0.0f, 6.28f), far_ = any(400.0f, 3000.0f), step = far_ * any(0.0004f, 0.002f), r2 = 144.0f;
         const float3 eye = middle + float3{std::sin(across) * std::cos(round), std::sin(across) * std::sin(round), std::cos(across)} * far_;
-        const float3 away = {std::cos(round), std::sin(round), 0.0f};
+        const float3 away = {std::cos(round), std::sin(round), 0.0f}, side = {-away.y, away.x, 0.0f};
         const PbrSurface surface = satin(any(0.12f, 0.8f), 0.0f);
-        const float sharp = pbr_alphas(surface.roughness, 0.0f).x;
+        const float sharp = pbr_alphas(surface.roughness, 0.0f).x, curl = trial % 2 != 0 ? any(0.0f, 0.02f) : 0.0f;  // (how far the face turns a pixel)
+        // (A floor's pixels lie further apart the flatter it is seen.)
+        const auto place = [&](float x, float y) { return middle + (away * ((y - 3.5f) / std::cos(across)) + side * (x - 3.5f)) * step; };
+        const auto face = [&](float x) { return normalize(up + side * (curl * (x - 3.5f))); };
+        const auto lays = [&](float x, float y) { return rt_strand_light(0u, g_pieces, place(x, y), face(x), r2, 1.6e7f).share; };
         const auto shows = [&](float x, float y) {
-            // (A floor's pixels lie further apart the flatter it is seen.)
-            const float3 at = middle + (away * ((y - 3.5f) / std::cos(across)) + float3{-away.y, away.x, 0.0f} * (x - 3.5f)) * step, to_eye = normalize(eye - at);
-            return rt_strand_shine(0u, g_pieces, at, up, to_eye, surface, pbr_look(surface, to_eye.z, 0.0f, 1e6f), still, {1.0f, 1.0f}, r2, 1.6e7f).x;
+            const float3 at = place(x, y), n = face(x), to_eye = normalize(eye - at);
+            return rt_strand_shine(0u, g_pieces, at, n, to_eye, surface, pbr_look(surface, dot(n, to_eye), 0.0f, 1e6f), still, {1.0f, 1.0f}, r2, 1.6e7f).x;
         };
         const float3 to_eye = normalize(eye - middle);
         const PbrLook look = pbr_look(surface, to_eye.z, 0.0f, 1e6f);
-        const float body = rt_strand_light(0u, g_pieces, middle, up, r2, 1.6e7f).share, room = 3.5f * step * std::hypot(1.0f, 1.0f / std::cos(across));
+        const float body = rt_strand_light(0u, g_pieces, middle, up, r2, 1.6e7f).share, room = 3.5f * step * std::hypot(1.0f, 1.0f / std::cos(across)), turn = 3.5f * curl;
         const float least = body / line_gloss(dot(pbr_mirrors(look), float3(0.2126f, 0.7152f, 0.0722f)), 0.3f, to_eye.z);
         float bends = 0.0f;
         RtStrandWalk walk = rt_strand_walk(0u, g_pieces, up, kRtStrandDull, kRtStrandFine);
         while (walk.piece < g_pieces) {
             const RtSeen seen = rt_strand_next(walk, middle, r2, 1.6e7f);
-            bends += line_bends(seen, line_shines(seen, up * (2.0f * to_eye.z) - to_eye, room / far_, sharp, sharp, room, 12.0f), 0.0f, room, far_);
+            const float off = line_faced(seen, r2, room) * line_fit_off(seen, up, 12.0f, room, turn, 0.0f) / body;
+            bends += (off > kLineShows ? off : 0.0f) + line_bends(seen, line_shines(seen, up * (2.0f * to_eye.z) - to_eye, room / far_, sharp, sharp, room, 12.0f), turn, room, far_) / least;
         }
-        if (bends > 1000.0f * kLineSmooth * least) {
-            continue;
-        }
-        const float corner[4] = {shows(1.0f, 1.0f), shows(6.0f, 1.0f), shows(1.0f, 6.0f), shows(6.0f, 6.0f)};
-        double wrong = 0.0;
+        // How far off (x, y) is, taken from the four that lie `wide` apart from (x0, y0).
+        const auto weigh = [&](Few& few, float x0, float y0, float wide, float x, float y) {
+            const float u = (x - x0) / wide, v = (y - y0) / wide;
+            const auto off = [&](const auto& of, float least_) {
+                const double taken = (of(x0, y0) * (1.0f - u) + of(x0 + wide, y0) * u) * (1.0f - v) + (of(x0, y0 + wide) * (1.0f - u) + of(x0 + wide, y0 + wide) * u) * v, is = of(x, y);
+                return std::fabs(taken - is) / (is + least_);
+            };
+            few.light = std::max(few.light, off(lays, 0.05f * body));
+            few.shine = std::max(few.shine, off(shows, 0.3f * body));
+        };
+        const bool as_four = bends <= kLineSmooth, as_pairs = kLinePairs * bends <= kLineSmooth;
+        four.stood += as_four ? 1 : 0;
+        pairs.stood += as_pairs ? 1 : 0;
         for (const float x : {0.0f, 3.5f, 7.0f}) {
             for (const float y : {0.0f, 3.5f, 7.0f}) {
-                const float u = (x - 1.0f) / 5.0f, v = (y - 1.0f) / 5.0f, true_ = shows(x, y);
-                const float taken = (corner[0] * (1.0f - u) + corner[1] * u) * (1.0f - v) + (corner[2] * (1.0f - u) + corner[3] * u) * v;
-                wrong = std::max(wrong, std::fabs(double{taken} - true_) / (0.3 * body + true_));
+                if (as_four) {
+                    weigh(four, 1.0f, 1.0f, 5.0f, x, y);
+                }
+                weigh(planted, 1.0f, 1.0f, 5.0f, x, y);
+                if (as_pairs) {
+                    weigh(pairs, x > 3.0f ? x - 1.5f : 0.0f, y > 3.0f ? y - 1.5f : 0.0f, 2.0f, x > 3.0f ? x - 0.5f : 1.0f, y > 3.0f ? y - 0.5f : 1.0f);
+                }
             }
         }
-        const bool stands = bends <= kLineSmooth * least;
-        stood += stands ? 1 : 0;
-        off += stands && wrong > 0.01 ? 1 : 0;
-        worst = stands ? std::max(worst, wrong) : worst;
-        ++stood_wide;
-        off_wide += wrong > 0.01 ? 1 : 0;
     }
-    std::printf("four pixels for a patch's highlight: %d of 6000, off by %.4f at most (by a thousand times the limit, planted: %d, %d of them past a hundredth)\n", stood, worst, stood_wide, off_wide);
-    expect(stood > 1000 && off == 0 && off_wide > 20, "four pixels stand for a patch where its highlight runs straight");
+    std::printf("four pixels of a patch: %d of 6000, off by %.4f of the light, %.4f of the highlight at most; one of each 2 x 2: %d, %.4f, %.4f; no limit, planted: %.2f, %.2f\n", four.stood,
+                four.light, four.shine, pairs.stood, pairs.light, pairs.shine, planted.light, planted.shine);
+    expect(four.stood > 1000 && four.light < 0.01 && four.shine < 0.01, "four pixels stand for a patch where the light and the highlight run straight");
+    expect(pairs.stood > four.stood && pairs.light < 0.01 && pairs.shine < 0.01, "one pixel of each 2 x 2 stands for them where both run straight between those");
+    expect(planted.light > 0.1 && planted.shine > 0.1, "without a limit four pixels would not do");
 }
 
 void test_strand_in_the_air() {
@@ -2625,7 +2640,7 @@ int main() {
     test_strand_walk_from_a_higher_row();
     test_line_light_on_a_patch();
     test_highlight_joints_of_a_patch();
-    test_four_pixels_of_a_patch();
+    test_few_pixels_of_a_patch();
     test_strand_in_the_air();
     test_strand_point();
     test_a_rod_lights_the_floor_it_lies_in();

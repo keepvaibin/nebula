@@ -1499,6 +1499,15 @@ bool a_checkerboard_reaches_every_pixel() {
     return ok & expect(whole(true) && !whole(false), "each pixel is traced one frame of two, with traced ones beside it");
 }
 
+// No number read from an image or a buffer may set how long a loop runs without a limit of its own: a wrong one hangs the card (12-23, a trial).
+bool the_lines_loops_end() {
+    const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
+    return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
+                      holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own = min(walk.level, walk.top);") &&
+                      holds(tiles, "const uint many = min(s_found, kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
+                  "the glowing lines' passes: every loop has a limit that no image can move");
+}
+
 // The glowing lines at one pixel of four (rt_lines.hlsli line_own): over four frames each pixel is worked out once, and between them the four about a pixel
 // give light that runs straight as it is. Planted: the turn left out of where they lie.
 bool the_lines_pixels_take_turns() {
@@ -2980,6 +2989,7 @@ int main(int argc, char** argv) {
     ok &= a_highlight_is_no_speck();
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
+    ok &= the_lines_loops_end();
     ok &= the_lines_pixels_take_turns();
     ok &= a_reflections_history_goes_with_its_image();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
