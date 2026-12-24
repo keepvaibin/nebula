@@ -2626,7 +2626,7 @@ bool the_hot_passes_ask_for_less() {
     const auto afresh = [](const std::string& text) {
         return holds(text, "light = due || (head.x >> 31u) != 0u ? float4(0.0f, 0.0f, 0.0f, -1.0f) : light_before(pixel, on.s, motion);") &&
                holds(text, "const bool due = ((tile.x + tile.y * 3u + g_more.y * 5u) & 7u) == 0u;") &&
-               holds(text, "[branch] if (on.shines) {\n            shine = lines_shine(pixel, on, u, pick);");
+               holds(text, "[branch] if (on.shines) {\n            shine = lines_shine(pixel, on, dot(light.rgb, kLuminance), u, pick);");
     };
     ok &= expect(afresh(lines) && !afresh(changed(lines, " || (head.x >> 31u) != 0u ?", " ?")) && !afresh(changed(lines, "& 7u) == 0u;", "& 7u) == 8u;")) &&
                      !afresh(changed(lines, "if (on.shines) {", "if (on.shines && due) {")),

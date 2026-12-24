@@ -56,4 +56,24 @@ RtStrandLight line_lays(LampLine line_, uint piece, float3 at, float3 n) {
     return lays;
 }
 
+// The most a segment lays on any face within `room` of where it is seen from, over its line's light.
+float line_faced(RtSeen seen, float r2, float room) {
+    const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), clear_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - room, 0.0f);
+    return seen.share * r2 / (clear_ * clear_ + r2);
+}
+// A bound on its highlight, over what the surface mirrors (line_gloss): the lobe about `mirror` at the segment's place nearest to that way (`spread`: the way
+// is any within so much of it), as wide (`sharp` to `dull`, GGX's alphas) as makes it brightest. A segment under kLineShows of what the lines show is left out.
+static const float kLineShows = 0.0005f;
+float line_shines(RtSeen seen, float3 mirror, float spread, float sharp, float dull, float faced, float room, float r) {
+    const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, along = dot(mirror, seen.way), up = dot(mirror, seen.foot);
+    const float3 to = seen.foot + seen.way * (up > 0.0f ? max(u0, min(u1, dot(seen.foot, seen.foot) * along / up)) : (along > 0.0f ? u1 : u0));
+    const float far_ = max(length(to), 1.0f);
+    const float off = 0.5f * max(length(to / far_ - mirror) - spread - (room + seen.stray + r) / far_, 0.0f);  // of the half vector
+    const float a = clamp(off, sharp, dull), lobe = a / (a * a + off * off);
+    return faced * lobe * lobe;
+}
+float line_gloss(float mirrors, float body, float facing) {
+    return mirrors / (4.0f * max(facing, 0.1f) * max(body, 0.02f));
+}
+
 #endif

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The segments of the glowing lines that light a tile of 16 x 16 pixels (rt_lines.hlsli). A group a tile, a line a thread. Little shared memory: with 23 KB
-// a group the card ran so few groups at once that they waited on memory for most of the pass.
+// The segments of the glowing lines that light a tile of 16 x 16 pixels (rt_lines.hlsli). A group a tile: its threads look at four pixels each, then walk a
+// quarter of a line's tree each, then weigh a few of the segments found each. Little shared memory: with 23 KB a group the card ran so few groups at once
+// that they waited on memory for most of the pass.
 #include "rt_common.hlsli"
 #include "rt_mirror.hlsli"
 #include "rt_lines.hlsli"
@@ -13,17 +14,16 @@ Texture2D<float4> g_base : register(t12);
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_tiles_out : register(u0);
 
 static const float kLineLeast = 0.0005f;  // of a white face's light: a line under it lays none
-static const float kLineShows = 0.0005f;  // of what the lines show there: a segment whose highlight is under it has none
 static const uint kLineCuts = 4u;         // how many rows of the trees a tile past kLineMost segments may leave out, and none
 
-groupshared uint s_nearest, s_farthest, s_changed, s_total;  // the eye's distances of what the tile shows, a float's bits
+groupshared uint s_nearest, s_farthest, s_changed;  // the eye's distances of what the tile shows, a float's bits
 // Of each quarter: a pixel of it, the box its mirrored ways lie in, the least and the most width of its lobes, the most it mirrors over what its body shows.
 groupshared uint s_pixel[4], s_low[12], s_high[12], s_sharp[4], s_dull[4], s_gloss[4];
-groupshared uint s_many[512];     // each line's segments, 7 bits a cut
-groupshared float s_lays[256];    // what each thread's lines lay on the quarters' pixels
+groupshared uint s_all[kLineCuts];  // how many segments, by how many rows are left out
+groupshared uint s_found;           // how many stand in s_word
 groupshared uint s_word[kLineMost];
 groupshared float s_chance[kLineMost];
-groupshared uint s_show[32];
+groupshared uint s_lays[4], s_show[32];  // what they lay on the quarters' pixels, in 65536ths; and which show there
 
 struct LinePlace {
     float3 at, n;
@@ -65,7 +65,7 @@ void line_look(uint2 pixel, uint quarter, uint n) {
     const float coat = s.coat > 0.0f ? s.coat_roughness * s.coat_roughness : alphas.x;
     InterlockedMin(s_sharp[quarter], asuint(max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast)));
     InterlockedMax(s_dull[quarter], asuint(max(coat, max(alphas.x, alphas.y))));
-    InterlockedMax(s_gloss[quarter], asuint(dot(pbr_mirrors(shown), kLuminance) / (4.0f * max(abs(dot(face, look)), 0.1f) * max(dot(shown.diffuse + shown.sheen, kLuminance), 0.02f))));
+    InterlockedMax(s_gloss[quarter], asuint(line_gloss(dot(pbr_mirrors(shown), kLuminance), dot(shown.diffuse + shown.sheen, kLuminance), abs(dot(face, look)))));
 }
 // The ball about the piece of the eye's view between the nearest and the farthest: its eight corners'.
 float4 tile_ball(uint2 tile) {
@@ -75,117 +75,69 @@ float4 tile_ball(uint2 tile) {
     const float room = max(length(high * far_ - middle), length(high * near_ - middle));
     return float4(middle, max(room, max(length(low * far_ - middle), length(low * near_ - middle))) * 1.02f + 0.01f * far_ + 4.0f);
 }
-RtStrandWalk line_walk(LampLine line_, float4 ball, uint cut) {
-    RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, ball.xyz, kRtStrandDull, kRtStrandFine);
-    walk.room = ball.w;
-    walk.least = min(cut, walk.top);
-    return walk;
+void line_put(uint found[16], uint many, uint line_) {
+    uint slot;
+    InterlockedAdd(s_found, many, slot);
+    [loop] for (uint k = 0u; k < many && slot + k < kLineMost; ++k) {
+        s_word[slot + k] = found[k] | line_ << 16u;
+    }
 }
-// The lines' segments counted, for each cut: one that stands for others under the cut's row counts once for all of them.
-void line_count(uint thread, float4 ball, LinePlace on[4]) {
-    float lays[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    [loop] for (uint n = thread; n < min(g_grid.w, 512u); n += 64u) {
-        const LampLine line_ = lamp_line(n);
-        const float way = length(line_.middle - ball.xyz) - ball.w, clear_ = max(way - line_.bound, 0.0f), power = dot(line_.colour, kLuminance);
+// The lines' segments for the tile, no finer than the trees' row `cut`. A thread has a quarter of a line; a joint that stands for more is the first's.
+// The first walk (`cut` 0) also counts what is left for every cut.
+void line_find(uint thread, float4 ball, uint cut) {
+    [loop] for (uint n = thread; n < min(g_grid.w, 512u) * 4u; n += 64u) {
+        const LampLine line_ = lamp_line(n >> 2u);
+        const float way = length(line_.middle - ball.xyz) - ball.w, clear_ = max(way - line_.bound, 0.0f);
         if (!(way < line_.reach)) {
             continue;
         }
         if (line_.changed) {
             InterlockedOr(s_changed, 1u);
         }
-        if (!(power * line_.r2 > kLineLeast * (clear_ * clear_ + line_.r2))) {
+        RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, ball.xyz, kRtStrandDull, kRtStrandFine);
+        const uint rows = walk.top - min(walk.top, 2u), end = min(((n & 3u) + 1u) << rows, line_.count);
+        walk.piece = (n & 3u) << rows;
+        walk.room = ball.w;
+        walk.least = min(cut, walk.top);
+        if (!(dot(line_.colour, kLuminance) * line_.r2 > kLineLeast * (clear_ * clear_ + line_.r2))) {
             continue;
         }
-        uint many = 0u;
-        RtStrandWalk walk = line_walk(line_, ball, 0u);
-        [loop] while (walk.piece < line_.count) {
+        uint found[16], many = 0u, all[kLineCuts] = {0u, 0u, 0u, 0u};
+        [loop] while (walk.piece < end) {
             const uint piece = walk.piece;
             rt_strand_next(walk, ball.xyz, line_.r2, line_.reach2);
-            [unroll] for (uint cut = 0u; cut < kLineCuts; ++cut) {
-                many += (piece & ((1u << cut) - 1u)) == 0u ? 1u << (cut * 7u) : 0u;
+            const uint covers = walk.at < line_.first + line_.count ? 1u : 1u << (walk.top - firstbithigh(walk.at - line_.first - line_.count + 1u));
+            if ((piece & (covers - 1u)) != 0u) {
+                continue;  // an earlier quarter's
             }
-            [unroll] for (uint q = 0u; q < 4u; ++q) {
-                lays[q] += on[q].there ? line_lays(line_, walk.at, on[q].at, on[q].n).share * power : 0.0f;
+            [unroll] for (uint c = 0u; c < kLineCuts; ++c) {
+                all[c] += (piece & ((1u << c) - 1u)) == 0u ? 1u : 0u;
+            }
+            found[many++] = walk.at;
+            if (many == 16u) {
+                line_put(found, many, n >> 2u);
+                many = 0u;
             }
         }
-        s_many[n] = many;
-    }
-    [unroll] for (uint q = 0u; q < 4u; ++q) {
-        s_lays[thread * 4u + q] = lays[q];
+        line_put(found, many, n >> 2u);
+        [unroll] for (uint c = 0u; c < kLineCuts && cut == 0u; ++c) {
+            InterlockedAdd(s_all[c], all[c]);
+        }
     }
 }
-// Whether a segment's highlight can show in a quarter: `lays` its light there, `shows` all of theirs. Its lobe at the way in the box nearest to it, as wide
-// as makes it brightest.
-bool line_shows(uint quarter, RtSeen seen, float lays, float shows, float room, float r) {
+// Whether a segment's highlight can show in a quarter.
+bool line_shows(uint quarter, RtSeen seen, float faced, float shows, float room, float r) {
     if (s_dull[quarter] == 0u) {
         return false;
     }
     const float3 low = float3(s_low[quarter * 3u], s_low[quarter * 3u + 1u], s_low[quarter * 3u + 2u]) / 32767.0f - 1.0f;
     const float3 high = float3(s_high[quarter * 3u], s_high[quarter * 3u + 1u], s_high[quarter * 3u + 2u]) / 32767.0f - 1.0f;
-    const float3 mirror = 0.5f * (low + high);
-    const float u0 = seen.s - seen.half_, u1 = seen.s + seen.half_, along = dot(mirror, seen.way), up = dot(mirror, seen.foot);
-    const float3 to = seen.foot + seen.way * (up > 0.0f ? max(u0, min(u1, dot(seen.foot, seen.foot) * along / up)) : (along > 0.0f ? u1 : u0));
-    const float far_ = max(length(to), 1.0f);
-    const float off = 0.5f * max(length(to / far_ - mirror) - 0.5f * length(high - low) - (room + seen.stray + r) / far_, 0.0f);
-    const float a = clamp(off, asfloat(s_sharp[quarter]), asfloat(s_dull[quarter])), lobe = a / (a * a + off * off);
-    return lays * lobe * lobe * asfloat(s_gloss[quarter]) > kLineShows * shows;
-}
-void line_list(uint thread, uint2 tile, float4 ball, LinePlace on[4]) {
-    uint all[4] = {0u, 0u, 0u, 0u};
-    const uint lines = min(g_grid.w, 512u);
-    [loop] for (uint k = 0u; k < lines; ++k) {
-        [unroll] for (uint c = 0u; c < kLineCuts; ++c) {
-            all[c] += s_many[k] >> (c * 7u) & 127u;
-        }
-    }
-    uint cut = 0u;
-    [loop] while (cut + 1u < kLineCuts && all[cut] > kLineMost) {
-        ++cut;
-    }
-    float shows[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    [loop] for (uint t = 0u; t < 64u; ++t) {
-        [unroll] for (uint q = 0u; q < 4u; ++q) {
-            shows[q] += s_lays[t * 4u + q];
-        }
-    }
-    uint from = 0u;
-    [loop] for (uint n = 0u; n < lines; ++n) {
-        const uint many = s_many[n] >> (cut * 7u) & 127u;
-        [branch] if ((n & 63u) == thread && many != 0u) {
-            const LampLine line_ = lamp_line(n);
-            const float power = dot(line_.colour, kLuminance);
-            RtStrandWalk walk = line_walk(line_, ball, cut);
-            [loop] for (uint slot = from; walk.piece < line_.count && slot < kLineMost; ++slot) {
-                rt_strand_next(walk, ball.xyz, line_.r2, line_.reach2);
-                // Its chance: what it lays on the quarters' pixels, and some of what it would lay on a face that looks at it (no pixel's segment has none).
-                const RtSeen seen = rt_segment_seen(walk.at, ball.xyz);
-                const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), clear_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - ball.w, 0.0f);
-                const float faced = power * seen.share * line_.r2 / (clear_ * clear_ + line_.r2);
-                float chance = 0.05f * faced;
-                [unroll] for (uint q = 0u; q < 4u; ++q) {
-                    if (on[q].there) {
-                        chance += line_lays(line_, walk.at, on[q].at, on[q].n).share * power;
-                        if (line_shows(q, seen, faced, shows[q], ball.w, sqrt(line_.r2))) {
-                            InterlockedOr(s_show[q * 8u + (slot >> 5u)], 1u << (slot & 31u));
-                        }
-                    }
-                }
-                s_word[slot] = walk.at | n << 16u;
-                s_chance[slot] = chance;
-            }
-        }
-        from += many;
-    }
-    if (thread == 0u) {
-        s_total = min(from, kLineMost);
-    }
+    return line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), asfloat(s_sharp[quarter]), asfloat(s_dull[quarter]), faced, room, r) * asfloat(s_gloss[quarter]) >
+           kLineShows * shows;
 }
 
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat : SV_GroupIndex) {
-    [unroll] for (uint c = 0u; c < 8u; ++c) {
-        s_many[flat * 8u + c] = 0u;
-    }
     if (flat < 32u) {
         s_show[flat] = 0u;
     }
@@ -196,11 +148,11 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     if (flat < 4u) {
         s_pixel[flat] = 256u;
         s_sharp[flat] = 0x3F800000u;
-        s_dull[flat] = s_gloss[flat] = 0u;
+        s_dull[flat] = s_gloss[flat] = s_lays[flat] = s_all[flat] = 0u;
     }
     if (flat == 0u) {
         s_nearest = 0x7F7FFFFFu;
-        s_farthest = s_changed = s_total = 0u;
+        s_farthest = s_changed = s_found = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     const uint quarter = (thread.x >> 2u) + (thread.y >> 2u) * 2u;
@@ -215,24 +167,59 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     GroupMemoryBarrierWithGroupSync();
     const bool shows = s_farthest >= s_nearest;
     const float4 ball = shows ? tile_ball(group.xy) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (shows) {
+        line_find(flat, ball, 0u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // More than the tile's room: again without the trees' lowest rows, as many as it takes.
+    uint cut = 0u;
+    [loop] while (cut + 1u < kLineCuts && s_all[cut] > kLineMost) {
+        ++cut;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (cut != 0u && flat == 0u) {
+        s_found = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (cut != 0u) {
+        line_find(flat, ball, cut);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint many = min(s_found, kLineMost);
     LinePlace on[4];
     [unroll] for (uint q = 0u; q < 4u; ++q) {
         on[q] = line_place(group.xy, q);
     }
-    if (shows) {
-        line_count(flat, ball, on);
+    // Each segment's chance to be drawn: what it lays on the quarters' pixels, and some of what it would lay on a face that looks at it (none has no chance).
+    float faced[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    [loop] for (uint n = flat; n < many; n += 64u) {
+        const LampLine line_ = lamp_line(s_word[n] >> 16u);
+        const float power = dot(line_.colour, kLuminance), most = power * line_faced(rt_segment_seen(s_word[n] & 0xFFFFu, ball.xyz), line_.r2, ball.w);
+        float chance = 0.05f * most;
+        [unroll] for (uint q = 0u; q < 4u; ++q) {
+            const float lays = on[q].there ? line_lays(line_, s_word[n] & 0xFFFFu, on[q].at, on[q].n).share * power : 0.0f;
+            InterlockedAdd(s_lays[q], uint(min(lays, 256.0f) * 65536.0f));
+            chance += lays;
+        }
+        faced[n >> 6u] = most;
+        s_chance[n] = chance;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (shows) {
-        line_list(flat, group.xy, ball, on);
+    [loop] for (uint k = flat; k < many; k += 64u) {
+        const RtSeen seen = rt_segment_seen(s_word[k] & 0xFFFFu, ball.xyz);
+        const float r = sqrt(lamp_line(s_word[k] >> 16u).r2);
+        [unroll] for (uint q = 0u; q < 4u; ++q) {
+            if (line_shows(q, seen, faced[k >> 6u], float(s_lays[q]) / 65536.0f, ball.w, r)) {
+                InterlockedOr(s_show[q * 8u + (k >> 5u)], 1u << (k & 31u));
+            }
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint many = s_total;
     float all = 0.0f;
-    [loop] for (uint n = 0u; n < many; ++n) {
-        all += s_chance[n];
-        if ((n & 63u) == flat) {
-            g_tiles_out[line_texel(group.xy, n)] = uint2(s_word[n], asuint(all));
+    [loop] for (uint m = 0u; m < many; ++m) {
+        all += s_chance[m];
+        if ((m & 63u) == flat) {
+            g_tiles_out[line_texel(group.xy, m)] = uint2(s_word[m], asuint(all));
         }
     }
     if (flat < 16u) {

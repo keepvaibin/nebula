@@ -92,13 +92,19 @@ float4 lines_light(int2 pixel, uint many, LineOn on) {
     }
     return float4(light, near_ > 0.0f ? min(all / near_, kNoOccluder) : kNoOccluder);
 }
-// Their highlight, and one of those segments drawn by it (`u` a number from 0 to 1, what is left of it after).
-float4 lines_shine(int2 pixel, LineOn on, inout float u, out uint pick) {
+// Their highlight, and one of those segments drawn by it (`u` a number from 0 to 1, what is left of it after). `laid`: what they lay there.
+float4 lines_shine(int2 pixel, LineOn on, float laid, inout float u, out uint pick) {
     const bool under = (g_more.z & 4096u) != 0u;
     const uint quarter = (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
     float3 shine = float3(0.0f, 0.0f, 0.0f);
     float all = 0.0f, near_ = 0.0f;
     pick = kLineNone;
+    const float3 mirror = on.face.n * (2.0f * dot(on.face.n, on.face.to_eye)) - on.face.to_eye;
+    const PbrSurface turned = pbr_lit_on(on.made, 0.0f, on.face.turn.by);
+    const float2 alphas = pbr_alphas(turned.roughness, turned.anisotropy);
+    const float coat = turned.coat > 0.0f ? turned.coat_roughness * turned.coat_roughness : alphas.x;
+    const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
+    const float gloss = line_gloss(dot(on.mirrored, kLuminance), on.body, abs(dot(on.face.n, on.face.to_eye)));
     [loop] for (uint word_ = 0u; word_ < 8u; ++word_) {
         const uint2 pair = line_word(pixel, kLineMasks + quarter * 4u + (word_ >> 1u));
         uint bits = (word_ & 1u) != 0u ? pair.y : pair.x;
@@ -106,14 +112,20 @@ float4 lines_shine(int2 pixel, LineOn on, inout float u, out uint pick) {
             const uint word = line_word(pixel, word_ * 32u + firstbitlow(bits)).x;
             bits &= bits - 1u;
             const LampLine line_ = lamp_line(word >> 16u);
-            const RtStrandLight lays = line_lays(line_, word & 0xFFFFu, on.s.at, on.s.smooth_);
-            if (line_.slot == on.self || !(lays.share > 0.0f)) {
+            const RtSeen seen = rt_segment_seen(word & 0xFFFFu, on.s.at);
+            const float r = sqrt(line_.r2), faced = dot(line_.colour, kLuminance) * line_faced(seen, line_.r2, 0.0f);
+            if (line_.slot == on.self || !(line_shines(seen, mirror, 0.0f, sharp, dull, faced, 0.0f, r) * gloss > kLineShows * laid)) {
+                continue;
+            }
+            RtStrandLight lays = rt_strand_none();
+            rt_strand_lay(lays, seen, on.s.smooth_, line_.r2, line_.reach2);
+            if (!(lays.share > 0.0f)) {
                 continue;
             }
             const float way = max(length(lays.to), 1.0f);
             RtStrandFace face = on.face;
             face.shares = float2(shade_lamp_share(line_.met, on.made.roughness), shade_lamp_share(line_.met, on.made.coat_roughness));
-            face.wide = pbr_look_lit(pbr_lit_on(on.made, sqrt(line_.r2) / way, face.turn.by), face.wide);
+            face.wide = pbr_look_lit(pbr_lit_on(on.made, r / way, face.turn.by), face.wide);
             const float3 mine = rt_strand_shine_under(line_.first, line_.count, word & 0xFFFFu, on.s.at, face, line_.r2, line_.reach2) * line_.colour *
                                 (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)) / on.mirrored;
             const float bright = dot(mine * on.mirrored, kLuminance);
@@ -198,7 +210,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         float u = rt_sample(id.xy, g_more.y, kSampleLightDisc | kSampleSecond).x;
         [branch] if (on.shines) {
-            shine = lines_shine(pixel, on, u, pick);
+            shine = lines_shine(pixel, on, dot(light.rgb, kLuminance), u, pick);
             shine.rgb = rt_radiance(shine.rgb * on.mirrored, 32.0f) / on.mirrored;
         }
         const float body = dot(light.rgb, kLuminance) * on.body, faces = dot(shine.rgb * on.mirrored, kLuminance);
