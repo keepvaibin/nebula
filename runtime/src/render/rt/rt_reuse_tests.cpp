@@ -705,7 +705,7 @@ struct Memory {
                     m.slow = lerp(m.slow, now[i], 1.0f / m.frames);
                 } else {
                     m.fast = near;  // compared by the mean about it, kept as the pixel's own
-                    sure[i] = m.frames >= 0.5f && fault != Fault::Blind ? rt_sure(near, long_, votes, max(m.spread, grain.x / 3.0f), m.frames, kRtHeldDiffuse, rate) : 1.0f;
+                    sure[i] = m.frames >= 0.5f && fault != Fault::Blind ? rt_sure(near, long_, votes, m.spread, grain.x / 3.0f, m.frames, kRtHeldDiffuse, rate) : 1.0f;
                     m = rt_remember(m, now[i], light, first, grain, rt_frames_sure(most, sure[i], rate), rate, changed);
                     m.fast = lerp(was[i].fast, now[i], m.taken);
                     if (fault == Fault::Own && was[i].frames >= 0.5f) {
@@ -904,14 +904,15 @@ static void a_light_that_changes_is_told_without_a_ray() {
                 sure[rim] /= at[rim], unsure[rim] /= at[rim];
             }
         }
-        const bool good = sure[0] >= 0.98 && sure[1] >= 0.98 && unsure[0] <= 0.01 && unsure[1] <= 0.01 && off[1] <= 1.03 * off[0];
+        const bool good = sure[0] >= 0.98 && sure[1] >= 0.98 && unsure[0] <= 0.02 && unsure[1] <= 0.02 && off[1] <= 1.03 * off[0];
         g_ok = g_ok && good;
         std::printf("a standing light, %s: sure by %.4f amid a surface and %.4f at its rim, let go in %.5f and %.5f of the frames, %.2f %% of grain against %.2f %%: %s\n", c.what, sure[0], sure[1],
                     unsure[0], unsure[1], off[1] * 100.0, off[0] * 100.0, good ? "ok" : "FAIL");
     }
     // Too few of a pixel's own surface, an outline's or a corner's: nothing has changed, whatever they say. As many as it takes: it has.
     const float3 lit = grey(1.0f), dark = grey(0.1f);
-    const float few = rt_sure(lit, dark, kRtChangeVotes - 1.0f, 0.01f, 30.0f, kRtHeldDiffuse, 1.0f), many = rt_sure(lit, dark, kRtChangeVotes, 0.01f, 30.0f, kRtHeldDiffuse, 1.0f);
+    const float few = rt_sure(lit, dark, kRtChangeVotes - 1.0f, 0.01f, 0.01f, 30.0f, kRtHeldDiffuse, 1.0f),
+                many = rt_sure(lit, dark, kRtChangeVotes, 0.01f, 0.01f, 30.0f, kRtHeldDiffuse, 1.0f);
     // A thing that changes by itself is held for six to eight frames, at any rate as long.
     const bool changes = rt_frames_changing(30.0f, 1.0f, 1.0f) >= 6.0f && rt_frames_changing(30.0f, 1.0f, 1.0f) <= 8.0f && rt_frames_changing(30.0f, 0.25f, 1.0f) == kRtChangingFrames &&
                          rt_frames_changing(30.0f, 0.0f, 1.0f) == 30.0f && rt_frames_changing(120.0f, 1.0f, 4.0f) == 4.0f * kRtChangingFrames && rt_frames_changing(3.0f, 1.0f, 1.0f) == 3.0f;

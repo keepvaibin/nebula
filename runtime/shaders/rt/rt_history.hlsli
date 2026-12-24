@@ -334,17 +334,20 @@ float rt_light_weight(float apart, float left, float light) {
 // ---- Whether the light has changed, told without a ray (rt_denoise_temporal.hlsl): how sure the memory is, 0 to 1, by what its two averages say.
 // Over the pixels of the 3 x 3 on the pixel's own surface (its item, its facing, its plane) the mean of the fast averages stands against the mean of the slow
 // ones. The same pixels are in both, so an edge, a corner or the picture's border parts them by nothing; under kRtChangeVotes of them nothing has changed.
-// What noise parts them by is known: `strays`, how far such a mean strays from frame to frame, by what is left of it after the frames behind each
-// (rt_noise_left). Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not. rt_followed answers a step past the noise in the
+// What noise parts them by is known: how far such a mean strays from frame to frame, `spread` as the memory has found it and at the least the nine's own `grain`,
+// by what is left of it after the frames behind each (rt_noise_left). A step strays too, for as long as the fast average is on its way: kRtChangeShare of what
+// parts the two is taken out of the spread, or a step of a tenth made itself so much room that it was never told.
+// Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not. rt_followed answers a step past the noise in the
 // frame it comes, and holds the slow average within its own room of the fast one: this tells the smaller change of a quiet light, which stays inside that
 // room for as long as the memory is. Sure, the memory holds all of its frames, else no more than kRtMovingFrames.
 static const float kRtMovingFrames = 5.0f, kRtChangeVotes = 5.0f;
-static const float kRtChangeLeast = 1.7f, kRtChangeWhole = 2.7f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f;
-float rt_sure(float3 fast, float3 slow, float votes, float strays, float frames, float held, float rate) {
+static const float kRtChangeLeast = 1.3f, kRtChangeWhole = 1.7f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f, kRtChangeShare = 0.5f;
+float rt_sure(float3 fast, float3 slow, float votes, float spread, float grain, float frames, float held, float rate) {
     const float3 lately = rt_perceive(fast), long_ = rt_perceive(slow);
+    const float gap = rt_apart(lately, long_), step_ = kRtChangeShare * gap, strays = max(sqrt(max(spread * spread - step_ * step_, 0.0f)), grain);
     const float quick = rt_noise_left(strays, min(frames, rt_lasts(kRtFastFrames, rate)), held, rate), settled = rt_noise_left(strays, frames, held, rate);
     const float room = sqrt(quick * quick + settled * settled) + kRtChangeLight * max(lately.x, long_.x) + kRtChangeDark;
-    return votes < kRtChangeVotes ? 1.0f : 1.0f - saturate((rt_apart(lately, long_) / room - kRtChangeLeast) / (kRtChangeWhole - kRtChangeLeast));
+    return votes < kRtChangeVotes ? 1.0f : 1.0f - saturate((gap / room - kRtChangeLeast) / (kRtChangeWhole - kRtChangeLeast));
 }
 float rt_frames_sure(float most, float sure, float rate) {
     return lerp(min(most, rt_lasts(kRtMovingFrames, rate)), most, saturate(sure));
