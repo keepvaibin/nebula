@@ -1632,7 +1632,8 @@ double Backend::ms_per_tick() const noexcept {
 
 // The marks (waits_for) already place a barrier only where a pass reads or writes what one since the last barrier
 // wrote: passes recorded a level at a time meet one barrier at the level's first pass and none after it.
-void Backend::prepare(const PassBinds*, std::size_t) {}
+void Backend::prepare(const PassBinds*, std::size_t, std::span<const ImageUse>) {}
+void Backend::change(std::span<const ImageUse>) {}
 
 void Backend::time_mark(unsigned stretch, bool end) {
     State& s = *state_;
@@ -2188,9 +2189,10 @@ void Backend::use_async_queue(void* queue, std::uint32_t family) noexcept {
     state_->async_queue = static_cast<VkQueue>(queue);
 }
 
-void* Backend::begin_async(unsigned frame_slot) {
+// (The walk's own submission needs the frame's commands sent in its middle, which this API's renderer does not do: RtFrameInput::submit_so_far.)
+void* Backend::begin_async(unsigned frame_slot, unsigned lane) {
     State& s = *state_;
-    if (s.async_queue == VK_NULL_HANDLE) {
+    if (s.async_queue == VK_NULL_HANDLE || lane != kAsyncWater) {
         return nullptr;
     }
     if (s.async_open) {

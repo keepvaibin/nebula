@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer on Direct3D 12 (rt_backend.h): DXR 1.1, acceleration structures in pages and inline ray queries in compute
-// shaders. No opacity micromaps: DXR 1.2 meets them only in the ray queries of Shader Model 6.9 shaders, and as such the
-// passes took 8 to 16 in a hundred longer (an RTX 5090, seven places, 12-24), the ones that cast no ray up to four times.
+// shaders; DXR 1.2's opacity micromaps where the device has them (the Agility SDK's runtime, cmake/agility_sdk.cmake).
 #include "galaxy/render/rt/rt_backend.h"
 
 #include "galaxy/benchmark.h"
@@ -15,6 +14,7 @@
 #include "galaxy/render/rt/rt_water_device.h"
 #include "render/barriers_d3d12.h"
 #include "render/core/utility_pipeline_d3d12.h"
+#include "render/rt/rt_backend_d3d12.h"
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -31,13 +31,66 @@
 #include <string>
 #include <utility>
 
+// The table again as Shader Model 6.9 DXIL (compile_rt_shaders.py dxil69, made by the build where a dxc writes 6.9: rt_sources.cmake):
+// its ray queries meet opacity micromaps (rt_query.hlsli NEBULA_SM69). A build without it runs the 6.6 table alone and
+// leaves the micromaps off.
+#if defined(GALAXY_RT_DXIL69)
+#include "rt_shaders_dxil69.h"
+#endif
+
 namespace galaxy::render::rt {
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
+#if defined(GALAXY_RT_DXIL69)
+static_assert(sizeof(kRtShaders69) / sizeof(kRtShaders69[0]) == static_cast<std::size_t>(RtShader::Count),
+              "the 6.9 table holds one entry per shader, in RtShader's order");
+#endif
+// A pass's bytes in the 6.9 table (empty in a build without it). A dev run's table stands in for both.
+RtShaderBytes shader_69(unsigned index) noexcept {
+    if (rt_shaders_from_dev()) {
+        return rt_shader(static_cast<RtShader>(index));
+    }
+#if defined(GALAXY_RT_DXIL69)
+    if (index < static_cast<unsigned>(RtShader::Count)) {
+        return {kRtShaders69[index].data, kRtShaders69[index].size};
+    }
+#endif
+    (void)index;
+    return {};
+}
+// Whether the 6.9 table is whole: every pass the back end makes there, and each one's program Shader Model 6.9
+// (dxil_shader_model). Else why not, for the log.
+const char* table_69_missing() noexcept;
 // The passes' root signature (defined with Backend::State::make_passes, which makes it too).
 bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root);
+// Why the passes run without opacity micromaps on `device` (nullptr: with them): DXR 1.2, Shader Model 6.9 and the whole
+// 6.9 table (Backend::start).
+const char* micromaps_off(ID3D12Device5* device, D3D12_FEATURE_DATA_D3D12_OPTIONS5& options5) noexcept {
+    if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5)))) {
+        options5 = {};
+    }
+    D3D12_FEATURE_DATA_SHADER_MODEL model{D3D_SHADER_MODEL_6_9};
+    if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model)))) {
+        model.HighestShaderModel = D3D_SHADER_MODEL_5_1;
+    }
+    return options5.RaytracingTier < D3D12_RAYTRACING_TIER_1_2 ? "the device has no DXR 1.2"
+           : model.HighestShaderModel < D3D_SHADER_MODEL_6_9 ? "the device has no Shader Model 6.9"
+                                                            : table_69_missing();
+}
+const char* table_69_missing() noexcept {
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        const RtShaderBytes code = shader_69(index);
+        if (code.size == 0u) {
+            return "this build has no Shader Model 6.9 shaders";
+        }
+        if (dxil_shader_model(static_cast<const unsigned char*>(code.data), code.size) != 69u) {
+            return rt_shaders_from_dev() ? "dev/rt_shaders.bin is not Shader Model 6.9" : "a shader of the 6.9 table is not Shader Model 6.9";
+        }
+    }
+    return nullptr;
+}
 // The passes' root parameters: the ones of rt_bindings.hlsli's first registers, the four of the SHaRC cache, then the sampler.
 constexpr unsigned kSharcParam = 12u + kPassMeshBuffers;
 constexpr unsigned kSamplerParam = kSharcParam + 4u;
@@ -98,6 +151,10 @@ struct PassSet {
     ComPtr<ID3D12Device5> device;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12CommandSignature> counted;  // a dispatch whose groups lie in a buffer (PassBinds::groups)
+    // Opacity micromaps: the device has DXR 1.2 and Shader Model 6.9, and the passes are the 6.9 table's (their ray
+    // queries' own opt-in, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS).
+    bool micromaps = false;
+    D3D12_PIPELINE_STATE_FLAGS flags = D3D12_PIPELINE_STATE_FLAG_NONE;
     ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
     bool refused[static_cast<unsigned>(RtShader::Count)]{};
     [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered)
@@ -134,6 +191,8 @@ struct Backend::State {
         gpu::Use use = gpu::Use::ComputeRead;
         std::uint32_t depth = 1u;  // above 1: a volume
         bool prepared = false;     // put in its pass's use by prepare for this level: the dispatch changes nothing
+        bool begun = false;        // on its way from `use` to `coming` (prepare's `ahead`): touched by nothing before take ends that
+        gpu::Use coming = gpu::Use::ComputeRead;
         std::uint64_t heap_at = 0u, heap_bytes = 0u;  // the part of its heap a placed one takes (image_heap)
     };
     std::vector<Image> images;
@@ -149,15 +208,15 @@ struct Backend::State {
     std::vector<std::uint32_t> image_heap;  // by image
     HeapHolders holders;                    // alias's, and its barriers, kept so a frame allocates nothing new
     std::vector<D3D12_TEXTURE_BARRIER> alias_barriers;
-    // The async compute queue (begin_async): its commands a frame slot, one list, its timeline fence and the value each
-    // slot last signalled (the slot's allocator is reset only once the queue has passed it).
+    // The async compute queue (begin_async): its commands a submission of the frame and frame slot, one list, its timeline fence and the value each
+    // last signalled (an allocator is reset only once the queue has passed it).
     ComPtr<ID3D12CommandQueue> compute_queue;
-    ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight];
+    ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight][kAsyncLanes];
     ComPtr<ID3D12GraphicsCommandList4> compute_list;
     ComPtr<ID3D12Fence> compute_fence, follows_fence;  // follows_fence: the graphics queue's, for async_follows alone
     std::uint64_t compute_value = 0u, follows_value = 0u;
-    std::uint64_t compute_slot_value[kFramesInFlight]{};
-    unsigned compute_slot = 0u;
+    std::uint64_t compute_slot_value[kFramesInFlight][kAsyncLanes]{};
+    unsigned compute_slot = 0u, compute_lane = 0u;
     bool compute_open = false;
     DescriptorRing* descriptors = nullptr;
     std::unique_ptr<PassSet> set = std::make_unique<PassSet>();  // its passes and who makes them; kept past a stop while busy
@@ -173,13 +232,14 @@ struct Backend::State {
     ComPtr<ID3D12Resource> times_read;
     const std::uint64_t* times_mapped = nullptr;
     bool timed[kFramesInFlight][kTimedStretches]{};
+    bool timed_async[kFramesInFlight][kTimedStretches]{};  // marked in the async queue's commands, whose ticks may be others
     double ms_per_tick = 0.0;  // the direct queue's timestamp frequency (0: none known)
-    // The async submission's two timestamps a frame slot (begin_async, end_async), resolved into `async_times_read` on
+    // Each async submission's two timestamps a frame slot (begin_async, end_async), resolved into `async_times_read` on
     // the compute queue's own list; its queue's frequency (queue_times puts both queues on the CPU's clock).
     ComPtr<ID3D12QueryHeap> async_times;
     ComPtr<ID3D12Resource> async_times_read;
     const std::uint64_t* async_times_mapped = nullptr;
-    bool async_timed[kFramesInFlight]{};
+    bool async_timed[kFramesInFlight][kAsyncLanes]{};
     std::uint64_t async_frequency = 0u;
     // prepare's UAV barriers (an image written again with no read between), kept so a frame allocates nothing new.
     std::vector<D3D12_RESOURCE_BARRIER> written_again;
@@ -187,6 +247,16 @@ struct Backend::State {
         for (Image& image : images) {
             image.prepared = false;
         }
+    }
+    // `image` put in the use `to`: a change begun ahead ended first, then what is left to change (nothing, where it was begun for this use).
+    static void take(BarriersD3D12& uses, Image& image, gpu::Use to) {
+        if (image.begun) {
+            uses.end_texture(image.texture.Get(), image.use, image.coming);
+            image.use = image.coming;
+            image.begun = false;
+        }
+        uses.texture(image.texture.Get(), image.use, to);
+        image.use = to;
     }
     // Buffers passes write and builds read.
     struct OwnBuffer {
@@ -247,6 +317,7 @@ struct Backend::State {
 
     [[nodiscard]] bool make_passes();
     void make_start_passes();
+    void plain_passes();
     void ask_sizes_ahead() noexcept;
     // Waits for the async queue to pass `value`. False: it never did (gpu_wait.h). A removed device signals every fence.
     [[nodiscard]] bool compute_reached(std::uint64_t value) const noexcept {
@@ -268,6 +339,12 @@ struct Backend::State {
                    ? buffers[input.own_buffer].buffer->GetGPUVirtualAddress()
                    : 0u;
     }
+    [[nodiscard]] std::uint64_t micromap_indices(const TriangleInput& input) const {
+        return input.micromap_buffer < buffers.size() && buffers[input.micromap_buffer].buffer != nullptr
+                   ? buffers[input.micromap_buffer].buffer->GetGPUVirtualAddress() + input.micromap_indices
+                   : 0u;
+    }
+
     [[nodiscard]] static D3D12_RESOURCE_DESC buffer_desc(std::uint64_t bytes, D3D12_RESOURCE_FLAGS flags) noexcept {
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -309,9 +386,11 @@ struct Backend::State {
 
 namespace {
 
-// `own`: the address of the tracer's buffer the input names, or 0.
-D3D12_RAYTRACING_GEOMETRY_DESC geometry_of(const TriangleInput& input, std::uint64_t own) {
-    D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC triangles{};
+// `own`: the address of the tracer's buffer the input names, or 0. With a micromap, `triangles` and `linkage` (the
+// caller's, alive while the geometry is) carry the triangles and the micromap, its indices at `omm_indices`.
+D3D12_RAYTRACING_GEOMETRY_DESC geometry_of(const TriangleInput& input, std::uint64_t own, D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC& triangles,
+                                           D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC& linkage, std::uint64_t omm_indices) {
+    triangles = {};
     triangles.VertexBuffer.StartAddress = own + input.positions;
     triangles.VertexBuffer.StrideInBytes = input.position_stride;
     triangles.VertexCount = input.vertex_count;
@@ -322,19 +401,56 @@ D3D12_RAYTRACING_GEOMETRY_DESC geometry_of(const TriangleInput& input, std::uint
         triangles.IndexFormat = input.index_bytes == 2u ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT;
     }
     D3D12_RAYTRACING_GEOMETRY_DESC g{};
-    // Opaque here; an instance whose material tests alpha says so itself.
+    // Opaque here; an instance whose material tests alpha says so itself. Where a micromap is linked, it decides each
+    // triangle's parts instead (the flag stands where an instance turns micromaps off).
     g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE |
               (input.once ? D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION : D3D12_RAYTRACING_GEOMETRY_FLAG_NONE);
-    g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-    g.Triangles = triangles;
+    if (input.micromap != 0u && omm_indices != 0u) {
+        linkage = {};
+        linkage.OpacityMicromapIndexBuffer.StartAddress = omm_indices;
+        linkage.OpacityMicromapIndexBuffer.StrideInBytes = 4u;
+        linkage.OpacityMicromapIndexFormat = DXGI_FORMAT_R32_UINT;
+        linkage.OpacityMicromapArray = input.micromap;
+        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_OMM_TRIANGLES;
+        g.OmmTriangles.pTriangles = &triangles;
+        g.OmmTriangles.pOmmLinkage = &linkage;
+    } else {
+        g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+        g.Triangles = triangles;
+    }
     return g;
 }
 
-D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS flags_of(BuildKind kind) {
-    return kind == BuildKind::Static ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
+// A structure over a micromap lets its instances turn the micromap off (Scene's kInstanceNoMicromaps; undefined
+// otherwise).
+D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS flags_of(BuildKind kind, const TriangleInput& input) {
+    return (kind == BuildKind::Static ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
                                             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION
                                       : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD |
-                                            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
+                                            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE) |
+           (input.micromap != 0u ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_DISABLE_OMMS
+                                 : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE);
+}
+
+// A micromap array of `input.triangles` micromaps of one level, four states (rt_backend.h MicromapInput); `at` the
+// address of its buffer. The size query reads no GPU memory but the debug layer wants both addresses named.
+D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS micromap_inputs(const MicromapInput& input, std::uint64_t at,
+                                                                     D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY& histogram,
+                                                                     D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC& array) {
+    histogram = {input.triangles, input.level, D3D12_RAYTRACING_OPACITY_MICROMAP_FORMAT_OC1_4_STATE};
+    array = {};
+    array.NumOmmHistogramEntries = 1u;
+    array.pOmmHistogram = &histogram;
+    array.InputBuffer = at;
+    array.PerOmmDescs.StartAddress = at + input.triangles_at;
+    array.PerOmmDescs.StrideInBytes = 8u;
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+    inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_ARRAY;
+    inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    inputs.NumDescs = 1u;
+    inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+    inputs.pOpacityMicromapArrayDesc = &array;
+    return inputs;
 }
 
 }  // namespace
@@ -345,11 +461,16 @@ Backend::~Backend() { stop(); }
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
 
-bool Backend::failed() const noexcept { return state_ != nullptr && state_->set->maker.result() < 0; }
+// (A refused pass of the 6.9 table is no failure yet: poll makes them all from the 6.6 one.)
+bool Backend::failed() const noexcept { return state_ != nullptr && state_->set->maker.result() < 0 && !state_->set->micromaps; }
 
 bool Backend::poll() noexcept {
     if (state_ == nullptr || state_->running) {
         return state_ != nullptr;
+    }
+    if (state_->set->micromaps && state_->set->maker.result() < 0) {
+        state_->plain_passes();
+        return false;
     }
     (void)state_->set->maker.resume();  // those left out while ray tracing was off
     if (state_->set->maker.result() <= 0) {
@@ -373,8 +494,8 @@ void Backend::wait() noexcept {
 std::uint32_t Backend::make_every_pass() {
     std::uint32_t missing = 0u;
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
-        if (index == static_cast<unsigned>(RtShader::Probe) || index == static_cast<unsigned>(RtShader::Omm)) {
-            continue;  // shaders_load's own root signature; the micromaps' pass
+        if (index == static_cast<unsigned>(RtShader::Probe) || (index == static_cast<unsigned>(RtShader::Omm) && (state_ == nullptr || !state_->set->micromaps))) {
+            continue;  // shaders_load's own root signature; the micromaps' pass where the start left them off
         }
         if (state_ == nullptr) {
             ++missing;
@@ -392,10 +513,11 @@ bool PassSet::make_pipeline(unsigned index) {
     if (refused[index]) {
         return false;
     }
-    const RtShaderBytes code = rt_shader(static_cast<RtShader>(index));
+    const RtShaderBytes code = micromaps ? shader_69(index) : rt_shader(static_cast<RtShader>(index));
     D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
     desc.pRootSignature = root.Get();
     desc.CS = {code.data, code.size};
+    desc.Flags = flags;  // its ray queries meet micromaps where there are any
     // Through the driver cache the renderer's pipelines use: a later start, or ray tracing turned on again, loads the pass
     // instead of compiling it.
     const auto began = std::chrono::steady_clock::now();
@@ -437,9 +559,9 @@ void leave_passes(std::unique_ptr<PassSet> set) {
 
 // The set left on this device for these shaders, its threads going on for the new start; none: nullptr, and one that cannot
 // serve is waited for.
-std::unique_ptr<PassSet> take_left(ID3D12Device5* device) {
+std::unique_ptr<PassSet> take_left(ID3D12Device5* device, bool micromaps, D3D12_PIPELINE_STATE_FLAGS flags) {
     std::unique_ptr<PassSet> set(std::exchange(g_left, nullptr));
-    if (set == nullptr || set->device.Get() != device || set->maker.result() < 0) {
+    if (set == nullptr || set->device.Get() != device || set->micromaps != micromaps || set->flags != flags || set->maker.result() < 0) {
         return nullptr;
     }
     set->maker.take_up();
@@ -475,6 +597,19 @@ void Backend::State::ask_sizes_ahead() noexcept {
     }
 }
 
+// The driver refused a pass of the 6.9 table: every pass again from the 6.6 one, and no micromap. Nothing is traced and no structure
+// built before the passes are all made (Backend::poll), so none holds a micromap that these queries could not meet.
+void Backend::State::plain_passes() {
+    std::fprintf(stderr, "[rt] d3d12: opacity micromaps off (the driver refused a Shader Model 6.9 pass); the 6.6 passes instead\n");
+    auto plain = std::make_unique<PassSet>();
+    plain->device = set->device;
+    plain->root = set->root;
+    plain->counted = set->counted;
+    plain->flags = set->flags;
+    set = std::move(plain);  // (its threads are done: the maker told its result)
+    make_start_passes();
+}
+
 // Every pass a start makes, begun on threads of their own.
 void Backend::State::make_start_passes() {
     const auto making = std::chrono::steady_clock::now();
@@ -482,8 +617,11 @@ void Backend::State::make_start_passes() {
     std::vector<unsigned> passes;
     const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
-        if (index == static_cast<unsigned>(RtShader::Probe) || index == static_cast<unsigned>(RtShader::Omm)) {
-            continue;  // shaders_load's own root signature (its u0 a buffer): never a pass, as on Vulkan (C10); no micromaps here
+        if (index == static_cast<unsigned>(RtShader::Omm) && !set->micromaps) {
+            continue;
+        }
+        if (index == static_cast<unsigned>(RtShader::Probe)) {
+            continue;  // shaders_load's own root signature (its u0 a buffer): never a pass, as on Vulkan (C10)
         }
         if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
             ++later;
@@ -558,19 +696,32 @@ bool Backend::start(gpu::Device* device, void*) {
         delete state;
         return false;
     }
+    // Opacity micromaps: DXR 1.2 as released meets them in the ray queries of Shader Model 6.9 shaders
+    // (RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS). The opt-in flag for older shaders
+    // (D3D12_PIPELINE_STATE_FLAG_RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS) was the preview runtime's: the
+    // shipped Agility runtime (1.620.2) refuses it as an invalid bit. So the passes are the 6.9 table's
+    // (compile_rt_shaders.py dxil69) where the device has DXR 1.2 and Shader Model 6.9 and the table is whole: the
+    // micromaps on, the cut-out cards' rays asking the shader only where a micromap leaves a triangle unknown (audit 05
+    // O6: rays through them a third faster, the same picture). Elsewhere the 6.6 table, without micromaps; the log says why.
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
-    if (FAILED(state->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5)))) {
-        options5 = {};
+    const char* why_off = micromaps_off(state->device.Get(), options5);
+    state->set->micromaps = why_off == nullptr;
+    state->set->flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    if (state->set->micromaps) {
+        std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps on (Shader Model 6.9 shaders)\n",
+                     static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
+    } else {
+        std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps off (%s)\n",
+                     static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u, why_off);
     }
-    std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u\n", static_cast<unsigned>(options5.RaytracingTier) / 10u,
-                 static_cast<unsigned>(options5.RaytracingTier) % 10u);
-    // Every pass's pipeline now (a pass's first use in a frame never waits on
+    // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
     // the driver's compile), but the reference's (rt_shader_made_on_first_use) unless a diagnostic draws them
     // (rt_shader_made_at_start): those at their first dispatch. A pass
-    // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace.
+    // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace; a refused 6.9 pass has
+    // the 6.6 ones made first (plain_passes).
     // Made side by side on threads of their own (RtMaking) while the frames go on; no pass runs until poll finds them
     // all made.
-    if (std::unique_ptr<PassSet> left = take_left(state->device.Get()); left != nullptr) {
+    if (std::unique_ptr<PassSet> left = take_left(state->device.Get(), state->set->micromaps, state->set->flags); left != nullptr) {
         state->set = std::move(left);
         std::fprintf(stderr, "[rt] passes: on again while they are being made: the same ones go on\n");
     } else {
@@ -600,9 +751,9 @@ bool Backend::start(gpu::Device* device, void*) {
         bool made = SUCCEEDED(state->device->CreateCommandQueue(&compute_desc, IID_PPV_ARGS(&state->compute_queue))) &&
                     SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence))) &&
                     SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->follows_fence)));
-        for (unsigned slot = 0; made && slot < kFramesInFlight; ++slot) {
+        for (unsigned at = 0; made && at < kFramesInFlight * kAsyncLanes; ++at) {
             made = SUCCEEDED(state->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE,
-                                                                   IID_PPV_ARGS(&state->compute_allocators[slot])));
+                                                                   IID_PPV_ARGS(&state->compute_allocators[at / kAsyncLanes][at % kAsyncLanes])));
         }
         made = made && SUCCEEDED(state->device->CreateCommandList1(0u, D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_FLAG_NONE,
                                                                    IID_PPV_ARGS(&state->compute_list)));
@@ -612,7 +763,7 @@ bool Backend::start(gpu::Device* device, void*) {
             // Its timestamps (a compute queue writes them as a direct one does), for the queues' spans.
             D3D12_QUERY_HEAP_DESC async_desc{};
             async_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
-            async_desc.Count = 2u * kFramesInFlight;
+            async_desc.Count = 2u * kFramesInFlight * kAsyncLanes;
             void* mapped = nullptr;
             if (SUCCEEDED(state->compute_queue->GetTimestampFrequency(&state->async_frequency)) && state->async_frequency != 0u &&
                 SUCCEEDED(state->device->CreateQueryHeap(&async_desc, IID_PPV_ARGS(&state->async_times)))) {
@@ -631,8 +782,10 @@ bool Backend::start(gpu::Device* device, void*) {
             state->compute_fence.Reset();
             state->follows_fence.Reset();
             state->compute_list.Reset();
-            for (ComPtr<ID3D12CommandAllocator>& allocator : state->compute_allocators) {
-                allocator.Reset();
+            for (auto& of_slot : state->compute_allocators) {
+                for (ComPtr<ID3D12CommandAllocator>& allocator : of_slot) {
+                    allocator.Reset();
+                }
             }
         }
         std::fprintf(stderr, "[rt] d3d12: async compute queue %s\n", made ? "on" : "off (the graphics queue runs the async steps)");
@@ -774,10 +927,13 @@ void Backend::stop() noexcept {
 }
 
 BuildSizes Backend::sizes(const TriangleInput& input, BuildKind kind) const {
-    const D3D12_RAYTRACING_GEOMETRY_DESC geometry = geometry_of(input, state_->own_address(input));
+    D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC triangles{};
+    D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC linkage{};
+    const D3D12_RAYTRACING_GEOMETRY_DESC geometry =
+        geometry_of(input, state_->own_address(input), triangles, linkage, state_->micromap_indices(input));
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
     inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-    inputs.Flags = flags_of(kind);
+    inputs.Flags = flags_of(kind, input);
     inputs.NumDescs = 1;
     inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
     inputs.pGeometryDescs = &geometry;
@@ -843,10 +999,13 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
 void Backend::end() noexcept {}
 
 void Backend::build(const TriangleInput& input, BuildKind kind, const Structure& to, const Range& scratch, bool refit) {
-    const D3D12_RAYTRACING_GEOMETRY_DESC geometry = geometry_of(input, state_->own_address(input));
+    D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC triangles{};
+    D3D12_RAYTRACING_GEOMETRY_OMM_LINKAGE_DESC linkage{};
+    const D3D12_RAYTRACING_GEOMETRY_DESC geometry =
+        geometry_of(input, state_->own_address(input), triangles, linkage, state_->micromap_indices(input));
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
     desc.Inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-    desc.Inputs.Flags = flags_of(kind);
+    desc.Inputs.Flags = flags_of(kind, input);
     desc.Inputs.NumDescs = 1;
     desc.Inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
     desc.Inputs.pGeometryDescs = &geometry;
@@ -1142,6 +1301,14 @@ void Backend::alias(std::uint32_t image) {
     State::Image& next = s.images[image];
     // Every image that held any of the memory: several, where it took the place of more than one.
     const std::vector<std::uint32_t>& ended = s.holders.take(image, s.image_heap[image], next.heap_at, next.heap_bytes);
+    // (One begun for a pass that then was not recorded: its change ends while the memory is still its own.)
+    BarriersD3D12 begun{s.commands.Get()};
+    for (const std::uint32_t held : ended) {
+        if (s.images[held].begun) {
+            State::take(begun, s.images[held], s.images[held].coming);
+        }
+    }
+    begun.issue();
     ComPtr<ID3D12GraphicsCommandList7> enhanced;
     if (BarrierPath::enhanced() && SUCCEEDED(s.commands.As(&enhanced))) {
         // Each earlier holder closed from the use it is in (its writes out of the caches, then no access), then the new
@@ -1206,26 +1373,27 @@ void Backend::alias(std::uint32_t image) {
 
 bool Backend::async_compute() const noexcept { return state_ != nullptr && state_->compute_queue != nullptr; }
 
-void* Backend::begin_async(unsigned frame_slot) {
+void* Backend::begin_async(unsigned frame_slot, unsigned lane) {
     State& s = *state_;
-    if (s.compute_queue == nullptr) {
+    if (s.compute_queue == nullptr || lane >= kAsyncLanes) {
         return nullptr;
     }
     if (s.compute_open) {
         return s.compute_list.Get();
     }
     const unsigned slot = frame_slot % kFramesInFlight;
-    // The slot's allocator is reset only once the queue has passed what it last recorded there.
-    if (!s.compute_reached(s.compute_slot_value[slot])) {
+    // The allocator is reset only once the queue has passed what it last recorded there.
+    if (!s.compute_reached(s.compute_slot_value[slot][lane])) {
         throw std::runtime_error("device lost: the async compute queue never finished its work");
     }
-    if (FAILED(s.compute_allocators[slot]->Reset()) || FAILED(s.compute_list->Reset(s.compute_allocators[slot].Get(), nullptr))) {
+    if (FAILED(s.compute_allocators[slot][lane]->Reset()) || FAILED(s.compute_list->Reset(s.compute_allocators[slot][lane].Get(), nullptr))) {
         return nullptr;
     }
     s.compute_slot = slot;
+    s.compute_lane = lane;
     s.compute_open = true;
     if (s.async_times != nullptr) {
-        s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2u);
+        s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (slot * kAsyncLanes + lane) * 2u);
     }
     return s.compute_list.Get();
 }
@@ -1237,7 +1405,7 @@ std::uint64_t Backend::end_async() {
     }
     s.compute_open = false;
     if (s.async_times != nullptr) {
-        const UINT at = s.compute_slot * 2u;
+        const UINT at = (s.compute_slot * kAsyncLanes + s.compute_lane) * 2u;
         s.compute_list->EndQuery(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at + 1u);
         s.compute_list->ResolveQueryData(s.async_times.Get(), D3D12_QUERY_TYPE_TIMESTAMP, at, 2u, s.async_times_read.Get(),
                                          std::uint64_t{at} * 8u);
@@ -1257,8 +1425,8 @@ std::uint64_t Backend::end_async() {
         return 0u;
     }
     ++s.compute_value;
-    s.compute_slot_value[s.compute_slot] = s.compute_value;
-    s.async_timed[s.compute_slot] = s.async_times != nullptr;
+    s.compute_slot_value[s.compute_slot][s.compute_lane] = s.compute_value;
+    s.async_timed[s.compute_slot][s.compute_lane] = s.async_times != nullptr;
     return s.compute_value;
 }
 
@@ -1336,9 +1504,8 @@ void* Backend::image_to_copy(std::uint32_t image) {
     }
     State::Image& target = state_->images[image];
     BarriersD3D12 uses{state_->commands.Get()};
-    uses.texture(target.texture.Get(), target.use, gpu::Use::CopySource);
+    State::take(uses, target, gpu::Use::CopySource);
     uses.issue();
-    target.use = gpu::Use::CopySource;
     target.prepared = false;
     return target.texture.Get();
 }
@@ -1349,9 +1516,8 @@ void* Backend::image_to_sample(std::uint32_t image) {
     }
     State::Image& target = state_->images[image];
     BarriersD3D12 uses{state_->commands.Get()};
-    uses.texture(target.texture.Get(), target.use, gpu::Use::ShaderRead);
+    State::take(uses, target, gpu::Use::ShaderRead);
     uses.issue();
-    target.use = gpu::Use::ShaderRead;
     target.prepared = false;
     return target.texture.Get();
 }
@@ -1361,12 +1527,9 @@ void* Backend::image_to_write(std::uint32_t image) {
         return nullptr;
     }
     State::Image& target = state_->images[image];
-    if (target.use != gpu::Use::ComputeWrite) {
-        BarriersD3D12 uses{state_->commands.Get()};
-        uses.texture(target.texture.Get(), target.use, gpu::Use::ComputeWrite);
-        uses.issue();
-        target.use = gpu::Use::ComputeWrite;
-    }
+    BarriersD3D12 uses{state_->commands.Get()};
+    State::take(uses, target, gpu::Use::ComputeWrite);
+    uses.issue();
     target.prepared = false;
     return target.texture.Get();
 }
@@ -1405,19 +1568,17 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         UINT again_count = 0u;
         for (const std::uint32_t read : binds.reads) {
             if (State::Image* image = image_of(read); image != nullptr && !image->prepared) {
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeRead);
-                image->use = gpu::Use::ComputeRead;
+                State::take(uses, *image, gpu::Use::ComputeRead);
             }
         }
         for (const std::uint32_t write : binds.writes) {
             if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
-                if (image->use == gpu::Use::ComputeWrite && !binds.write_apart) {
+                if (image->use == gpu::Use::ComputeWrite && !image->begun && !binds.write_apart) {
                     again[again_count].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                     again[again_count].UAV.pResource = image->texture.Get();
                     ++again_count;
                 }
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeWrite);
-                image->use = gpu::Use::ComputeWrite;
+                State::take(uses, *image, gpu::Use::ComputeWrite);
             }
         }
         uses.issue();
@@ -1621,10 +1782,10 @@ double Backend::ms_per_tick() const noexcept {
     return state_ != nullptr && state_->times != nullptr ? state_->ms_per_tick : 0.0;
 }
 
-void Backend::prepare(const PassBinds* passes, std::size_t count) {
+void Backend::prepare(const PassBinds* passes, std::size_t count, std::span<const ImageUse> ahead) {
     State& s = *state_;
     s.forget_prepared();  // the level before's, recorded or not
-    if (passes == nullptr || count < 2u || s.commands == nullptr) {
+    if (passes == nullptr || (count < 2u && ahead.empty()) || s.commands == nullptr) {
         return;  // a level of one pass: its dispatch places its own barriers
     }
     const auto image_of = [&](std::uint32_t image) -> State::Image* {
@@ -1635,8 +1796,7 @@ void Backend::prepare(const PassBinds* passes, std::size_t count) {
     for (std::size_t p = 0; p < count; ++p) {
         for (const std::uint32_t read : passes[p].reads) {
             if (State::Image* image = image_of(read)) {
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeRead);
-                image->use = gpu::Use::ComputeRead;
+                State::take(uses, *image, gpu::Use::ComputeRead);
                 image->prepared = true;
             }
         }
@@ -1644,22 +1804,49 @@ void Backend::prepare(const PassBinds* passes, std::size_t count) {
     for (std::size_t p = 0; p < count; ++p) {
         for (const std::uint32_t write : passes[p].writes) {
             if (State::Image* image = image_of(write); image != nullptr && !image->prepared) {
-                if (image->use == gpu::Use::ComputeWrite) {
+                if (image->use == gpu::Use::ComputeWrite && !image->begun) {
                     D3D12_RESOURCE_BARRIER again{};
                     again.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
                     again.UAV.pResource = image->texture.Get();
                     s.written_again.push_back(again);
                 }
-                uses.texture(image->texture.Get(), image->use, gpu::Use::ComputeWrite);
-                image->use = gpu::Use::ComputeWrite;
+                State::take(uses, *image, gpu::Use::ComputeWrite);
                 image->prepared = true;
             }
+        }
+    }
+    for (const ImageUse& later : ahead) {
+        const gpu::Use to = later.write ? gpu::Use::ComputeWrite : gpu::Use::ComputeRead;
+        if (State::Image* image = image_of(later.image); image != nullptr && !image->prepared && !image->begun && image->use != to) {
+            uses.begin_texture(image->texture.Get(), image->use, to);
+            image->coming = to;
+            image->begun = true;
         }
     }
     uses.issue();
     if (!s.written_again.empty()) {
         s.commands->ResourceBarrier(static_cast<UINT>(s.written_again.size()), s.written_again.data());
     }
+}
+
+void Backend::change(std::span<const ImageUse> uses) {
+    State& s = *state_;
+    if (s.commands == nullptr) {
+        return;
+    }
+    s.forget_prepared();
+    BarriersD3D12 changes{s.commands.Get()};
+    for (State::Image& image : s.images) {
+        if (image.texture != nullptr && image.begun) {
+            State::take(changes, image, image.coming);
+        }
+    }
+    for (const ImageUse& next : uses) {
+        if (next.image < s.images.size() && s.images[next.image].texture != nullptr) {
+            State::take(changes, s.images[next.image], next.write ? gpu::Use::ComputeWrite : gpu::Use::ComputeRead);
+        }
+    }
+    changes.issue();
 }
 
 void Backend::time_mark(unsigned stretch, bool end) {
@@ -1673,6 +1860,7 @@ void Backend::time_mark(unsigned stretch, bool end) {
         return;
     }
     s.timed[s.frame_slot][stretch] = true;
+    s.timed_async[s.frame_slot][stretch] = s.compute_open && s.commands.Get() == s.compute_list.Get();
     // A copy between two dispatches holds them apart (1.5 ms of a 4K walk): the passes' marks are copied out with the walk's own.
     const unsigned passes_end = kTimedPassFirst + kTimedPasses;
     for (unsigned n = stretch == kTimedWalk ? kTimedPassFirst : passes_end; n < passes_end; ++n) {
@@ -1693,7 +1881,11 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     }
     s.timed[slot][stretch] = false;
     const std::uint64_t* const at = s.times_mapped + std::size_t{slot * kTimedStretches + stretch} * 2u;
-    return at[1] > at[0] ? at[1] - at[0] : 0u;
+    const std::uint64_t ticks = at[1] > at[0] ? at[1] - at[0] : 0u;
+    if (s.timed_async[slot][stretch] && s.async_frequency != 0u && s.ms_per_tick > 0.0) {  // in the direct queue's ticks (ms_per_tick)
+        return static_cast<std::uint64_t>(static_cast<double>(ticks) * 1000.0 / (static_cast<double>(s.async_frequency) * s.ms_per_tick) + 0.5);
+    }
+    return ticks;
 }
 
 std::uint64_t Backend::timed_since(unsigned from, unsigned to, unsigned frame_slot) const {
@@ -1739,12 +1931,16 @@ bool Backend::queue_times(unsigned frame_slot, void* graphics_queue, QueueTimes&
         !cpu_ms_of(queue, graphics_frequency, graphics[1], out.graphics_end_ms)) {
         return false;
     }
-    if (s.async_timed[slot]) {
-        s.async_timed[slot] = false;
-        const std::uint64_t* const async = s.async_times_mapped + std::size_t{slot} * 2u;
-        out.async = async[1] > async[0] && cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[0], out.async_begin_ms) &&
-                    cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[1], out.async_end_ms);
-    }
+    const auto async_span = [&](unsigned lane, double& begin_ms, double& end_ms) {
+        if (!std::exchange(s.async_timed[slot][lane], false)) {
+            return false;
+        }
+        const std::uint64_t* const async = s.async_times_mapped + std::size_t{slot * kAsyncLanes + lane} * 2u;
+        return async[1] > async[0] && cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[0], begin_ms) &&
+               cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[1], end_ms);
+    };
+    out.async = async_span(kAsyncWater, out.async_begin_ms, out.async_end_ms);
+    out.aside = async_span(kAsyncWalk, out.aside_begin_ms, out.aside_end_ms);
     if (s.timed[slot][kTimedAhead]) {
         s.timed[slot][kTimedAhead] = false;
         const std::uint64_t* const ahead = s.times_mapped + std::size_t{slot * kTimedStretches + kTimedAhead} * 2u;
@@ -1888,12 +2084,58 @@ BufferView Backend::view_of(gpu::Address at, std::uint64_t bytes, std::uint32_t&
     return {at, bytes};
 }
 
-// Opacity micromaps: none on this back end (the head of this file), so cutouts are asked at their alpha map.
-bool Backend::micromaps() const noexcept { return false; }
-BuildSizes Backend::micromap_sizes(const MicromapInput&) const { return {}; }
-Structure Backend::make_micromap(const Range&) { return {}; }
+// Opacity micromaps: DXR 1.2's micromap arrays, one micromap a triangle, in the structures' pages (128-byte
+// aligned at least: ranges are 256). A micromap's name and handle are its address.
+bool Backend::micromaps() const noexcept { return state_ != nullptr && state_->set->micromaps; }
+
+BuildSizes Backend::micromap_sizes(const MicromapInput& input) const {
+    D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY histogram{};
+    D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC array{};
+    // A real address the query never reads: the input's own buffer where it exists, else the first page.
+    const State& s = *state_;
+    std::uint64_t named = 0u;
+    if (input.buffer < s.buffers.size() && s.buffers[input.buffer].buffer != nullptr) {
+        named = s.buffers[input.buffer].buffer->GetGPUVirtualAddress();
+    } else if (!s.pages.empty()) {
+        named = s.pages[0].address;
+    }
+    if (named == 0u) {
+        return {};
+    }
+    const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs = micromap_inputs(input, named, histogram, array);
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+    state_->device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+    return {info.ResultDataMaxSizeInBytes, info.ScratchDataSizeInBytes, 0u};
+}
+
+Structure Backend::make_micromap(const Range& range) {
+    Structure out;
+    out.range = range;
+    out.name = state_->pages[range.page].address + range.offset;
+    out.handle = out.name;
+    return out;
+}
+
 void Backend::free_micromap(Structure& micromap) noexcept { micromap = Structure{}; }
-void Backend::build_micromap(const MicromapInput&, const Structure&, const Range&) {}
+
+void Backend::build_micromap(const MicromapInput& input, const Structure& to, const Range& scratch) {
+    State& s = *state_;
+    if (input.buffer >= s.buffers.size() || s.buffers[input.buffer].buffer == nullptr) {
+        return;
+    }
+    // The pass's writes before the build reads them (the buffer becomes a build input, as the structure's build reads
+    // its indices too), and the scratch's last use by a build before this one.
+    buffer_for(input.buffer, true);
+    barrier();
+    D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY histogram{};
+    D3D12_RAYTRACING_OPACITY_MICROMAP_ARRAY_DESC array{};
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC desc{};
+    desc.Inputs = micromap_inputs(input, s.buffers[input.buffer].buffer->GetGPUVirtualAddress(), histogram, array);
+    desc.DestAccelerationStructureData = to.name;
+    desc.ScratchAccelerationStructureData = s.pages[scratch.page].address + scratch.offset;
+    s.commands->BuildRaytracingAccelerationStructure(&desc, 0, nullptr);
+    barrier();  // whole for the structure built over it next
+}
 
 // ---- Programs of their own layout (rt_backend.h). Their images are made with a legacy state and changed by legacy
 // transitions of each mip (all its layers), which the enhanced path's whole-texture barriers cannot name; nothing else

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference volume the rules' "seen" asks (G5, FRAME-MODEL 2.18): the picture of every offered shape, at every field
 // of view, lies inside it, and it is no larger than the widest and the tallest of those pictures. The pictures are drawn
-// as CameraContext::getRenderFovy draws them: from 16:9 to about 25.9:9 the height kept, below 16:9 16:9's width kept, above
-// 25.9:9 that shape's width kept (E2E P1-11: the camera's 45 degrees never spans more than 100 across).
+// as CameraContext::getRenderFovy draws them: from 16:9 on the height kept, below 16:9 16:9's width kept.
 #include "Game/LiveActor/ReferenceVolume.hpp"
 
 #include <math.h>
@@ -35,12 +34,8 @@ namespace {
     void drawnTangents(f32 fovy, f32 aspect, double* pAcross, double* pUp) {
         double renderFovy = fovy;
         const double halfTan = tan(fovy * (0.5 * 3.14159265358979 / 180.0));
-        // The widest shape that still widens: where 45 degrees up spans 100 across.
-        const double widestKept = tan(50.0 * 3.14159265358979 / 180.0) / tan(22.5 * 3.14159265358979 / 180.0);
         if (aspect < 16.0 / 9.0) {
             renderFovy = 2.0 * atan(halfTan * (16.0 / 9.0) / aspect) * (180.0 / 3.14159265358979);
-        } else if (aspect > widestKept) {
-            renderFovy = 2.0 * atan(halfTan * widestKept / aspect) * (180.0 / 3.14159265358979);
         }
         *pUp = tan(renderFovy * (3.14159265358979 / 360.0));
         *pAcross = aspect * *pUp;
@@ -104,7 +99,7 @@ namespace {
     }
 
 
-    // E2E P1-11: the picture across at the camera's 45 degrees, in degrees, as the game draws it (the volume's rule).
+    // The picture across at the camera's 45 degrees, in degrees, as the game draws it (the volume's rule).
     double acrossDegrees(f32 aspect) {
         f32 across = 0.0f;
         f32 up = 0.0f;
@@ -113,23 +108,12 @@ namespace {
     }
 
     void testWidestAcross() {
-        // 16:9 and 21:9 as before (Hor+); 32:9, 48:9 and 96:9 hold 100 degrees, where they spanned 111.6, 131 and 154.5.
-        expect(fabs(acrossDegrees(16.0f / 9.0f) - 72.73) < 0.05, "16:9 spans 72.7 degrees across, as before");
-        expect(fabs(acrossDegrees(21.0f / 9.0f) - 88.03) < 0.05, "21:9 spans 88 degrees across, as before");
-        double most = 0.0;
-        for (int i = 0; i <= 1000; i++) {
-            const f32 aspect = cNarrowest + (cWidest - cNarrowest) * static_cast< f32 >(i) / 1000.0f;
-            const double a = acrossDegrees(aspect);
-            most = a > most ? a : most;
-        }
-        printf("reference volume: at 45 degrees the widest picture spans %.3f degrees across (32:9 %.3f, 96:9 %.3f)\n", most,
-               acrossDegrees(32.0f / 9.0f), acrossDegrees(96.0f / 9.0f));
-        expect(most < 100.01, "no offered shape spans more than 100 degrees across at the camera's 45");
-        expect(fabs(acrossDegrees(32.0f / 9.0f) - 100.0) < 0.01 && fabs(acrossDegrees(96.0f / 9.0f) - 100.0) < 0.01,
-               "32:9 and 96:9 span 100 degrees across");
-        // The width is kept, not snapped: just under and just over the widest kept shape agree.
-        const f32 k = static_cast< f32 >(nebula_view::cWidestKeptAspect);
-        expect(fabs(acrossDegrees(k * 0.9999f) - acrossDegrees(k * 1.0001f)) < 0.01, "the picture's width runs on through the kept shape");
+        // Held at 100 degrees, a 32:9 or 48:9 picture lost height: the 3D stood larger than the 2D over it, and the file
+        // select's Mario behind his own card.
+        expect(fabs(acrossDegrees(16.0f / 9.0f) - 72.73) < 0.05, "16:9 spans 72.7 degrees across");
+        expect(fabs(acrossDegrees(21.0f / 9.0f) - 88.03) < 0.05, "21:9 spans 88 degrees across");
+        expect(fabs(acrossDegrees(32.0f / 9.0f) - 111.64) < 0.05, "32:9 spans 111.6 degrees across");
+        expect(fabs(acrossDegrees(48.0f / 9.0f) - 131.29) < 0.05, "48:9 spans 131.3 degrees across");
         // A zoom still zooms at 32:9: a wider camera field is a wider picture.
         f32 across60 = 0.0f;
         f32 up60 = 0.0f;

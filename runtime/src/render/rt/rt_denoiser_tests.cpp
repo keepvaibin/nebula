@@ -7,6 +7,7 @@
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
 #include "galaxy/render/render_config.h"
+#include "render/rt/rt_backend_d3d12.h"
 
 #include <algorithm>
 #include <array>
@@ -283,12 +284,95 @@ bool the_missing_upscaler_falls_back_to_fsr3() {
     return ok;
 }
 
-// The Direct3D 12 back end runs one table of shaders and no opacity micromaps (rt_backend_d3d12.cpp's head). A second table, taken where a build
-// folder still held one, was run by a program that was meant to have none: slower, and nothing said so.
-bool the_d3d12_backend_has_one_table(const std::string& base) {
+// The Direct3D 12 back end turns opacity micromaps on only with a whole Shader Model 6.9 table (rt_backend_d3d12.h
+// dxil_shader_model): a DXIL container's program version read from its 'DXIL' part, and anything not a whole container
+// read as none. Containers built here as dxc lays them out: "DXBC", digest, version, size, part count, part offsets.
+std::vector<unsigned char> container(std::uint32_t program_version, bool program_part = true, std::uint32_t lie_size = 0u) {
+    std::vector<unsigned char> b;
+    const auto put = [&b](std::uint32_t v) {
+        for (unsigned k = 0; k < 4u; ++k) {
+            b.push_back(static_cast<unsigned char>(v >> (8u * k)));
+        }
+    };
+    const auto tag = [&b](const char* four) { b.insert(b.end(), four, four + 4); };
+    tag("DXBC");
+    for (unsigned k = 0; k < 16u; ++k) {
+        b.push_back(0u);
+    }
+    put(1u);                       // version 1.0
+    put(0u);                       // size: set below
+    put(2u);                       // two parts
+    put(40u);                      // part 0 at 40: 'SFI0', 8 bytes
+    put(56u);                      // part 1 at 56
+    tag("SFI0");
+    put(8u);
+    put(0u);
+    put(0u);
+    tag(program_part ? "DXIL" : "STAT");
+    put(12u);
+    put(program_version);          // the program header's version word
+    put(3u);
+    put(0u);
+    const std::uint32_t size = lie_size != 0u ? lie_size : static_cast<std::uint32_t>(b.size());
+    for (unsigned k = 0; k < 4u; ++k) {
+        b[24u + k] = static_cast<unsigned char>(size >> (8u * k));
+    }
+    return b;
+}
+
+bool the_dxil_shader_model_is_read() {
+    bool ok = true;
+    const auto model = [](const std::vector<unsigned char>& b) { return galaxy::render::rt::dxil_shader_model(b.data(), b.size()); };
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 9u)) == 69u, "a compute program of 6.9 reads 69");
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 6u)) == 66u, "a compute program of 6.6 reads 66");
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 9u, false)) == 0u, "no program part: none");
+    ok &= expect(model(container((5u << 16u) | (6u << 4u) | 9u, true, 4096u)) == 0u, "a container whose size is not its own: none");
+    std::vector<unsigned char> cut = container((5u << 16u) | (6u << 4u) | 9u);
+    cut.resize(60u);
+    ok &= expect(model(cut) == 0u, "a container cut short: none");
+    std::vector<unsigned char> wrong = container((5u << 16u) | (6u << 4u) | 9u);
+    wrong[0] = 'X';
+    ok &= expect(model(wrong) == 0u, "not a DXIL container: none");
+    std::vector<unsigned char> far_part = container((5u << 16u) | (6u << 4u) | 9u);
+    far_part[36u] = 0xF0u;  // part 1's offset past the end
+    ok &= expect(model(far_part) == 0u, "a part past the end: none");
+    std::vector<unsigned char> long_part = container((5u << 16u) | (6u << 4u) | 9u);
+    long_part[60u] = 0xFFu;  // the program part's size: more bytes than the container holds after it
+    ok &= expect(model(long_part) == 0u, "a part longer than the container: none");
+    ok &= expect(galaxy::render::rt::dxil_shader_model(nullptr, 64u) == 0u, "no bytes: none");
+    // The back end reads it from the 6.9 table and says why the micromaps are off where they are (a source check).
+    return ok;
+}
+
+bool the_backend_runs_micromaps_with_the_69_table(const std::string& base) {
+    bool ok = true;
     const std::string text = read_file(base + "/runtime/src/render/rt/rt_backend_d3d12.cpp");
-    bool ok = expect(text.find("rt_shaders_dxil") == std::string::npos && text.find("__has_include") == std::string::npos, "its shaders are rt_shader's alone");
-    ok &= expect(text.find("bool Backend::micromaps() const noexcept { return false; }") != std::string::npos, "and it has no micromaps");
+    ok &= expect(text.find("dxil_shader_model(static_cast<const unsigned char*>(code.data), code.size) != 69u") != std::string::npos, "every pass of the 6.9 table is read");
+    ok &= expect(text.find("const RtShaderBytes code = micromaps ? shader_69(index) : rt_shader(static_cast<RtShader>(index));") !=
+                     std::string::npos,
+                 "the micromaps' passes are the 6.9 table's");
+    ok &= expect(text.find("state->set->micromaps = why_off == nullptr;") != std::string::npos, "micromaps on only with nothing missing");
+    ok &= expect(text.find("PRE_SM69_SHADERS;") == std::string::npos && text.find("= D3D12_PIPELINE_STATE_FLAG_RAYQUERY") == std::string::npos,
+                 "the preview runtime's opt-in flag is never set");
+    // The build makes that table with a compiler that writes the model, and tells the back end so; without one the 6.6 table runs alone. A driver
+    // that refuses one of its passes gets the 6.6 ones: no failure before that. Planted: the tracer given up at once; the table never made.
+    const auto falls_back = [](const std::string& t) {
+        return t.find("state_->set->maker.result() < 0 && !state_->set->micromaps;") != std::string::npos &&
+               t.find("if (state_->set->micromaps && state_->set->maker.result() < 0) {\n        state_->plain_passes();\n        return false;") != std::string::npos;
+    };
+    std::string given_up = text;
+    const std::string kept = " && !state_->set->micromaps;";
+    const std::size_t at = given_up.find(kept);
+    ok &= expect(at != std::string::npos && falls_back(text) && !falls_back(given_up.erase(at, kept.size() - 1u)), "a refused 6.9 pass leaves the 6.6 ones to run");
+    const auto built = [](const std::string& t) {
+        return t.find("galaxy_rt_shader_header(dxil69 \"${galaxy_rt_sm69_dxc}\")") != std::string::npos && t.find("PRIVATE GALAXY_RT_DXIL69=1") != std::string::npos &&
+               t.find("galaxy_rt_takes_dxil(galaxy_render)") != std::string::npos;
+    };
+    std::string never = read_file(base + "/runtime/src/render/rt/rt_sources.cmake");
+    const bool made = built(never);
+    const std::size_t rule = never.find("galaxy_rt_shader_header(dxil69");
+    ok &= expect(made && rule != std::string::npos && !built(never.erase(rule, 30u)) && text.find("#if defined(GALAXY_RT_DXIL69)\n#include \"rt_shaders_dxil69.h\"") != std::string::npos,
+                 "the build makes the 6.9 table where a compiler writes it");
     return ok;
 }
 
@@ -335,7 +419,8 @@ int main(int argc, char** argv) {
     ok &= the_retired_tier_is_gone(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();
     ok &= the_renderers_run_and_log_the_fallback(root);
-    ok &= the_d3d12_backend_has_one_table(root);
+    ok &= the_dxil_shader_model_is_read();
+    ok &= the_backend_runs_micromaps_with_the_69_table(root);
     if (ok) {
         std::cout << "rt denoiser tests passed\n";
     }

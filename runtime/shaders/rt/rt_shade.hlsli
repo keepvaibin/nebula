@@ -180,13 +180,23 @@ bool rt_room_point(RtSurface s, float3 n) {
     }
     return true;
 }
+// Whether water can lie on a ray's way within [from_t, to_t]: the scene holds some, and the ray comes by the box all of it is in. A ray with no
+// water between its start and its end walks nothing that blends to learn so.
+bool rt_water_on_way(float3 origin, float3 dir, float from_t, float to_t) {
+    if ((g_more.z & kRtHasWater) == 0u) {
+        return false;
+    }
+    const float4 at = float4(origin, 1.0f);
+    return rt_box_met(float3(dot(g_world_from_eye[0], at), dot(g_world_from_eye[1], at), dot(g_world_from_eye[2], at)), rt_world_dir(dir), from_t, to_t,
+                      g_water_low.xyz, g_water_high.xyz);
+}
 // The water a gathered ray crosses within `reach` (kMaskWater: it meets nothing else): sheets within kWaterLayer are one layer, the
 // medium's extinction over the way under water (shade_core.hlsli shade_water), 1 - F head on once. Two layers or more:
 // the ray crosses a body, the way between the outer two; one: it starts under it going up (the player's up: out, the
 // way to it) or ends under it going down (from the bank to the bed, the way past it). 1 where it meets no water.
 float3 rt_water_way(float3 origin, float3 dir, float reach) {
-    if ((g_more.z & kRtHasWater) == 0u) {
-        return float3(1.0f, 1.0f, 1.0f);  // no water in the scene
+    if (!rt_water_on_way(origin, dir, 0.0f, reach)) {
+        return float3(1.0f, 1.0f, 1.0f);
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -240,11 +250,11 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
     triangle_ = 0u;
     where_ = float2(0.0f, 0.0f);
     t = reach;
-    if ((g_more.z & kRtHasWater) == 0u) {
-        return false;  // no water in the scene, as rt_water_way
-    }
     if (!(reach > from_t)) {
         return false;  // what stands nearer than the search's start ends it: a ray past its own end is undefined
+    }
+    if (!rt_water_on_way(origin, dir, from_t, reach)) {
+        return false;
     }
     RayDesc ray;
     ray.Origin = origin;
@@ -1724,35 +1734,21 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
-// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli): its one round lobe, as bright as a lamp's there (shade_highlight).
 float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
-    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
-    rt_in_frame(n, v, n, eye, foot);
-    const float3 up = float3(0.0f, 0.0f, 1.0f);
-    const float r = sqrt(r2);
+    const float f0d = pbr_f0_of(m.ior);
+    const float3 one = float3(1.0f, 1.0f, 1.0f), f0 = lerp(float3(f0d, f0d, f0d), m.base, m.metal);
+    RtStrandFace face;
+    rt_strand_frame(face, n, v, float2(1.0f, 0.0f));
+    face.body = rt_strand_lobe(lobes.mirror, m.rough, 0.0f, float2(0.0f, 0.0f));
+    face.body.shows = float2(pbr_luminance(f0 * lobes.boost), pbr_luminance((one - f0) * lobes.boost)) * (1.0f / max(pbr_luminance(lobes.mirror), 1e-6f));
+    face.coat = face.body;
+    face.shares = float2(1.0f, 0.0f);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
     RtStrandWalk walk = rt_strand_walk(first, count, n * (2.0f * dot(n, v)) - v, 2.0f * m.rough * m.rough, kRtStrandFine);
     [loop] while (walk.piece < count) {
         const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
-        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
-        if (!(lit.share > 0.0f)) {
-            continue;
-        }
-        [loop] for (uint cut = 0u; cut < 2u; ++cut) {
-            const RtSeen part = rt_segment_piece(seen, n, r, cut);
-            if (!(part.half_ > 0.0f)) {
-                continue;
-            }
-            rt_in_frame(n, v, part.foot, eye, foot);
-            rt_in_frame(n, v, part.way, eye, way);
-            const float p = max(length(foot), 0.03f * r), x0 = atan2(part.s - part.half_, p), across = atan2(part.s + part.half_, p) - x0;
-            const uint pieces = rt_arc_pieces(across);
-            [loop] for (uint j = 0u; j < pieces; ++j) {
-                const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
-                const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
-                const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
-                sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
-            }
-        }
+        sum += rt_strand_shine_of(seen, face, 0.0f, r2, reach2);
     }
     return sum;
 }
@@ -2168,7 +2164,11 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
     s.w_where = float2(0.0f, 0.0f);
     s.w_t = to_t;
     const bool shells = (g_more.z & kRtHasShells) != 0u;
-    if (!(to_t > 0.0f) || !(shells || (water_wanted && (g_more.z & kRtHasWater) != 0u))) {
+    if (!(to_t > 0.0f)) {
+        return s;
+    }
+    water_wanted = water_wanted && rt_water_on_way(origin, dir, water_from, to_t);
+    if (!shells && !water_wanted) {
         return s;
     }
     uint w_instance = 0u;

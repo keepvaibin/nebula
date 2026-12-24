@@ -13,6 +13,7 @@
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
 #include "rt_offset.hlsli"
+#include "rt_box.hlsli"
 #include "rt_falloff.hlsli"
 // The items' buffer, before the closure: a pass of the tracer's own (as rt_wide.hlsli tells them) reads the closure's table of shares from it (surface_closure.hlsli pbr_dfg, at
 // g_sky.w). As a constant of the shader, the 8 KB of it stood in every thread's own memory on Vulkan.

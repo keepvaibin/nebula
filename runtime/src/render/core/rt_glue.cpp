@@ -6128,8 +6128,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body). A wall of the water's model is no
             // body's surface: it stays (Beach Bowl's cup, whose gaps the curtain round it was drawn over).
             instance.water_body = second && core::rt_look_body_water(look) ? core::kRtWaterBodyModel : core::kRtWaterBodyNone;
-            if (instance.water_body != core::kRtWaterBodyNone && i < walk_.now->item_bound.size()) {
-                instance.water_at = walk_.now->item_bound[i];
+            if ((instance.water_body != core::kRtWaterBodyNone || look_class == kRtClassWater) && i < walk_.now->item_bound.size()) {
+                instance.water_at = walk_.now->item_bound[i];  // (of every water: RtWaterBox)
             }
             instance.mask = dome     ? rt::kMaskSky
                             : second ? rt::kMaskBlended

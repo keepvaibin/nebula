@@ -81,6 +81,11 @@ RtShaderBytes rt_shader(RtShader shader) noexcept {
 
 bool rt_shaders_present() noexcept { return true; }
 
+bool rt_shaders_from_dev() noexcept {
+    std::call_once(g_dev_rt_once, dev_rt_load);
+    return g_dev_rt_whole;
+}
+
 RtShaderBytes rt_extra_shader(std::string_view name) noexcept {
     for (const auto& extra : kRtExtraShaders) {
         if (extra.name != nullptr && name == extra.name) {
@@ -95,6 +100,8 @@ RtShaderBytes rt_shader(RtShader) noexcept { return {}; }
 RtShaderBytes rt_extra_shader(std::string_view) noexcept { return {}; }
 
 bool rt_shaders_present() noexcept { return false; }
+
+bool rt_shaders_from_dev() noexcept { return false; }
 #endif
 
 }  // namespace galaxy::render

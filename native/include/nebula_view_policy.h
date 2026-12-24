@@ -46,23 +46,11 @@ namespace nebula_view {
 
     /* How much taller than a 16:9 picture's view a picture of `aspect` (width / height) shows, the 3D and the 2D alike:
        1 at 16:9 and wider (the view widens, Hor+); narrower, the 16:9 width is kept and the view grows taller (Vert+).
-       The camera's drawn field of view (CameraContext::getRenderFovy) and the layouts' canvas (NebulaDisplay::vertical_fit)
-       take this one number, so a 2D display over a 3D place stays over it on every shape. */
+       The camera's drawn field of view (DisplayShape::drawnFovy), the rules' view volume (ReferenceVolume) and the layouts'
+       canvas (NebulaDisplay::vertical_fit) take this one number, so a 2D display over a 3D place stays over it on every
+       shape, and the 3D is as large under the 2D at 48:9 as at 16:9. */
     inline double verticalFit(double aspect) {
         return aspect < cDesignAspect ? cDesignAspect / aspect : 1.0;
-    }
-
-    /* The widest shape whose picture still widens (about 25.9:9): there the camera's own 45 degrees spans 100 degrees
-       across, tan(50) / tan(22.5). 32:9 stretched toward its edges at the 111.6 degrees it spanned (E2E P1-11). */
-    constexpr double cWidestKeptAspect = 2.8771477;
-
-    /* How tall the 3D view of a picture of `aspect` is against 16:9's, the one rule the drawn field of view
-       (DisplayShape::drawnFovy) and the rules' view volume (ReferenceVolume) share: verticalFit up to cWidestKeptAspect; a
-       wider picture keeps that shape's width and loses height. Another field of view keeps its own width at that shape, so a
-       zoom still zooms. The canvas keeps its height there (verticalFit), so past that shape the 3D is larger than at 16:9
-       under the 2D, by 1 / viewFit about the picture's centre. */
-    inline double viewFit(double aspect) {
-        return aspect > cWidestKeptAspect ? cWidestKeptAspect / aspect : verticalFit(aspect);
     }
 
     /* The game's screen width (MR::getScreenWidth) for a picture of `aspect`: 832 units at 16:9 and in proportion to the

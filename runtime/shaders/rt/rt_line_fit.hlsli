@@ -38,6 +38,41 @@ float line_fit_off(RtSeen seen, float3 n, float r, float room, float turn, float
     return 3.0f * over * over + 2.0f * over * turn + cut;
 }
 
+// A segment as it stands about one place: what it lays on a face there that all of it stands clear of is a product with the face's normal, so faces that turn a
+// little at one place have its two integrals in common (four places of a patch serve its six points).
+struct LineAround {
+    RtSeen seen;
+    float2 spans, ends;       // rt_strand_spans, and between what
+    float nearest, p2, over;  // its place nearest to there; how far its line passes, squared; the reach's window
+};
+LineAround line_around(RtSeen seen, float r2, float reach2) {
+    LineAround around;
+    around.seen = seen;
+    around.ends = float2(seen.s - seen.half_, seen.s + seen.half_);
+    around.nearest = max(around.ends.x, min(around.ends.y, 0.0f));
+    around.p2 = dot(seen.foot, seen.foot);
+    around.spans = rt_strand_spans(around.ends.x, around.ends.y, around.p2, r2);
+    const float far2 = around.nearest * around.nearest + around.p2;
+    around.over = far2 < reach2 ? rt_reach_window(far2, reach2) : 0.0f;
+    return around;
+}
+// What it lays on a face there that looks along `n`, as rt_strand_lay has it.
+float line_around_lays(LineAround around, float3 n, float r2, float reach2) {
+    const float h = dot(n, around.seen.foot), k = dot(n, around.seen.way);
+    float share;
+    if (min(h + k * around.ends.x, h + k * around.ends.y) >= sqrt(r2)) {
+        share = min(max(h * around.spans.x + k * around.spans.y, 0.0f) * r2 / (2.0f * around.seen.half_), 1.0f) * around.over;
+    } else {  // (the face cuts it)
+        share = rt_segment_light(around.p2, h, k, around.seen.s, around.seen.half_, r2, reach2).share;
+    }
+    return share * around.seen.share;
+}
+// How far off the place of it is that lights that face most.
+float line_around_way(LineAround around, float3 n, float r2) {
+    const float best = rt_strand_brightest(around.ends.x, around.ends.y, around.nearest, dot(n, around.seen.foot), dot(n, around.seen.way), around.p2, r2);
+    return max(length(rt_segment_place(around.seen, n, best, sqrt(r2))), 1.0f);
+}
+
 // The most a segment lays on any face within `room` of where it is seen from, over its line's light.
 float line_faced(RtSeen seen, float r2, float room) {
     const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), clear_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - room - seen.stray, 0.0f);
@@ -78,32 +113,53 @@ bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
 }
 
 // The pixels that are worked out where one of each 2 x 2 is, about `pixel`: `base` and those a step `along` and `across` from it, the pixel `part` of a step from
-// `base` in each. They take turns by the frame: in four each pixel is worked out once. `thin`: every second 2 x 2 alone, as on a checkerboard of them whose
-// steps lie aslant, one pixel in eight; in eight frames each is worked out once.
+// `base` in each. The same pixels in every frame, so a picture that stands still shows the same highlight in each. `thin`: every second 2 x 2 alone, as on a
+// checkerboard of them whose steps lie aslant, one pixel in eight.
 struct LineGrid {
     int2 base, along, across;
     float2 part;
 };
-LineGrid line_grid(int2 pixel, uint frame, bool thin) {
-    const uint turn = frame & 3u;
-    const int turn_x = int(turn & 1u), turn_y = int((turn >> 1u) ^ (turn & 1u)), x = pixel.x - turn_x, y = pixel.y - turn_y;
+LineGrid line_grid(int2 pixel, bool thin) {
     LineGrid grid;
     if (!thin) {
-        grid.base = int2(pixel.x - (x & 1), pixel.y - (y & 1));
+        grid.base = int2(pixel.x - (pixel.x & 1), pixel.y - (pixel.y & 1));
         grid.along = int2(2, 0);
         grid.across = int2(0, 2);
-        grid.part = float2(float(x & 1), float(y & 1)) * 0.5f;
+        grid.part = float2(float(pixel.x & 1), float(pixel.y & 1)) * 0.5f;
         return grid;
     }
-    const int shift = int(frame >> 2u & 1u) * 2, u = x + shift + y, v = x + shift - y;  // in quarters of the steps
-    grid.base = int2(turn_x + 2 * ((u >> 2) + (v >> 2)) - shift, turn_y + 2 * ((u >> 2) - (v >> 2)));
+    const int u = pixel.x + pixel.y, v = pixel.x - pixel.y;  // in quarters of the steps
+    grid.base = int2(2 * ((u >> 2) + (v >> 2)), 2 * ((u >> 2) - (v >> 2)));
     grid.along = int2(2, 2);
     grid.across = int2(2, -2);
     grid.part = float2(float(u & 3), float(v & 3)) * 0.25f;
     return grid;
 }
+// The four about it, and how much it takes of each where all are of its face.
+static const float kLineEnough = 0.45f;  // of those shares: a pixel that finds less is worked out itself
+int2 line_from(LineGrid grid, uint k) {
+    const int a = int(k & 1u), b = int(k >> 1u);
+    return int2(grid.base.x + grid.along.x * a + grid.across.x * b, grid.base.y + grid.along.y * a + grid.across.y * b);
+}
+float line_share(LineGrid grid, uint k) {
+    return ((k & 1u) != 0u ? grid.part.x : 1.0f - grid.part.x) * ((k >> 1u) != 0u ? grid.part.y : 1.0f - grid.part.y);
+}
+// How much of them lies in the pixel's own patch of 8 x 8.
+float line_beside(LineGrid grid, int2 pixel) {
+    float beside = 0.0f;
+    for (uint k = 0u; k < 4u; ++k) {
+        const int2 from = line_from(grid, k);
+        beside += (from.x >> 3) == (pixel.x >> 3) && (from.y >> 3) == (pixel.y >> 3) ? line_share(grid, k) : 0.0f;
+    }
+    return beside;
+}
+// The pixels of a patch that are worked out where four stand for it.
+bool line_stands(int2 pixel) {
+    const int x = pixel.x & 7, y = pixel.y & 7;
+    return (x == 1 || x == 6) && (y == 1 || y == 6);
+}
 
-// The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_rows), `top` the tree's. Where the walk before it on the same line
+// The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_weigh), `top` the tree's. Where the walk before it on the same line
 // settled all pieces up to `piece` (`on`), every joint over it that began before it was looked at then, and settled nothing.
 uint line_row_from(bool on, uint piece, uint top) {
     return on && piece != 0u ? min(top, firstbitlow(piece)) : top;

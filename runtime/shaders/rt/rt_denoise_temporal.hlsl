@@ -289,7 +289,7 @@ Kept remembered(RtMemory was, Sums sum, float4 near, Averages both, uint own, fl
             was.fast = near.rgb / max(near.a, 1.0f);  // (its own is among them)
             about.grain = rt_grain_alone(about.grain, about.middle - rt_perceive(was.fast), about.count);
             const float votes = max(both.count, 1.0f);
-            most = rt_frames_sure(most, rt_sure(both.fast / votes, both.slow / votes, both.count, max(was.spread, about.grain.x / 3.0f), was.frames, held, rate), rate);
+            most = rt_frames_sure(most, rt_sure(both.fast / votes, both.slow / votes, both.count, was.spread, about.grain.x / 3.0f, was.frames, held, rate), rate);
         }
         const float3 now = own != kNoLight ? lerp(denoise_light(own), about.mean, about.lone * smooth_) : about.mean;
         k.memory = rt_remember(was, now, about.mean, about.middle, about.grain, most, rate, k.changed);

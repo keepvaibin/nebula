@@ -65,11 +65,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -91,8 +93,7 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
-    // Where many show, how much of their weights' sum the few drawn found, a texel each 2 x 2 pixels, held over the frames (rt_line_light.hlsl).
-    LineTiles, LineLight, LineShine, LinePick, LineRatios, LineRatiosBefore,
+    LineTiles, LineLight, LineShine, LinePick,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
@@ -163,7 +164,8 @@ enum class RtCache : std::uint8_t { None, Write, Read, Add };
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
 // ClearTiles: the tiles that hold any of the clear layer or did the frame before (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
 // RaySquares: 32 x 32 of a pass's rays a group (rt_hit_order.hlsl).
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares };
+// TilePairs: two tiles of 16 x 16 pixels side by side a group (rt_line_light.hlsl).
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, RaySquares, TilePairs };
 // The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
 // (three uint32) where a group covers 16 x 16, 16 x 8 and 8 x 8 pixels.
 enum class RtClearTiles : std::uint32_t { Any, Water, Glass, Fall, Count };
@@ -229,9 +231,8 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, false, false, true},
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::LineLight, "line-light",
-     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles, RtRes::Motion, RtRes::GuideBefore, RtRes::LineRatiosBefore},
-     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick, RtRes::LineRatios}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::LineLight, "line-light", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles},
+     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::TilePairs, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
@@ -427,8 +428,9 @@ inline constexpr const char* rt_timed_name(std::size_t n) {
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
 inline constexpr const char* kRtBuildsName = "builds";
-// The graphics queue's after the wait for the async work, the compute queue's, and the graphics queue's before that wait.
-inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raster"};
+// The graphics queue's after the wait for the async work, the compute queue's, the graphics queue's before that wait, and the walk's own on the
+// compute queue (RtSchedule::aside).
+inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raster", "tracer async"};
 // Whether a node is the built-in denoiser's.
 [[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
     return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseBlur ||
@@ -491,11 +493,10 @@ static_assert(kRtPathsMost % kRtPathsEach == 0u);
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
 // frame's parity).
 // Blocks: full size, up to whole tiles of 16 pixels.
-// Half: a texel each 2 x 2 pixels, the last of an odd row or column too.
 // Reference: full size, made only while the reference picture is asked for.
 // Froxel: kRtFroxels, a volume. ClearTiles: a texel a tile of 16 x 16 pixels, once a kind (RtClearTiles).
 // Guides: full size, made only while an outside denoiser asks for its guides.
-enum class RtSize : std::uint8_t { Full, Half, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles };
+enum class RtSize : std::uint8_t { Full, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -506,7 +507,6 @@ struct RtResInfo {
 // The resource a `Before` is the frame before's image of; the resource itself otherwise.
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
-           : res == RtRes::LineRatiosBefore  ? RtRes::LineRatios
            : res == RtRes::NormalsBefore     ? RtRes::Normals
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
@@ -557,6 +557,33 @@ struct RtInstanceIn {
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
     std::uint8_t water_body = kRtWaterBodyNone;
     std::array<float, 4> water_at{0.0f, 0.0f, 0.0f, -1.0f};  // a water's bound in the world: its middle, its radius (under 0: not known)
+};
+
+// The box every water face a ray can meet this frame lies in, in the tracer's world (rt_shade.hlsli rt_water_on_way): a ray clear of it sends no
+// ray for water. Water of no known bound makes it everything; none placed, a point no ray comes by.
+struct RtWaterBox {
+    static constexpr float kAll = 1.0e12f, kMargin = 1.0f;  // units; the margin over what the matrices' floats lose
+    float low[3] = {kAll, kAll, kAll}, high[3] = {-kAll, -kAll, -kAll};
+    // Water within `from` to `to` in the stage's world, which the tracer's stands off by `origin` (RtFrameInput::wave_origin).
+    void take(const float (&from)[3], const float (&to)[3], const float (&origin)[3]) noexcept {
+        for (unsigned k = 0; k < 3u; ++k) {
+            const bool known = std::isfinite(from[k]) && std::isfinite(to[k]) && from[k] <= to[k];
+            low[k] = known ? std::min(low[k], from[k] - origin[k] - kMargin) : -kAll;
+            high[k] = known ? std::max(high[k], to[k] - origin[k] + kMargin) : kAll;
+        }
+    }
+    void take(const std::array<float, 4>& ball, const float (&origin)[3]) noexcept {  // its middle, its radius
+        const float r = ball[3] >= 0.0f ? ball[3] : std::numeric_limits<float>::quiet_NaN();
+        take({ball[0] - r, ball[1] - r, ball[2] - r}, {ball[0] + r, ball[1] + r, ball[2] + r}, origin);
+    }
+    void write(float (&to_low)[4], float (&to_high)[4]) const noexcept {
+        const bool any = low[0] <= high[0];
+        for (unsigned k = 0; k < 3u; ++k) {
+            to_low[k] = any ? low[k] : kAll;
+            to_high[k] = any ? high[k] : kAll;
+        }
+        to_low[3] = to_high[3] = 0.0f;
+    }
 };
 
 // A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
@@ -768,6 +795,7 @@ struct RtFrameConstants {
     float room[4];  // g_room: the light a closed room's own air carries
     float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
     float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
+    float water_low[4], water_high[4];  // g_water_low, g_water_high: RtWaterBox
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -783,7 +811,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 52u * 16u);
+static_assert(sizeof(RtFrameConstants) == 54u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -822,18 +850,19 @@ inline constexpr std::uint32_t kRtHasTints = 1u << 31u;
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
-//   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
-//           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
-//           clear layer read, by the fewest paths; the denoiser's short form;
-//   Medium  every part at medium: the same rays as High's, the lamps' at one pixel in four, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
-//           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
-//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache;
-//   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
-//           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
+//   Low     the sun traced at medium; the lamps, reflections and clear things at low: the lamps and the glowing lines light bodies alone, reflections up to
+//           roughness 0.25, one turn in glass; the sky's light alone for the bounce, how open each place is to it (one short ray, no light at its hit);
+//           no air, no light cache, the denoiser's short form;
+//   Medium  every part at medium: the same rays as High's, but four lamps tried at a pixel (rt_lights_reuse.hlsli kLampTries), reflections up to roughness
+//           0.45 (rt_reflect_ray.hlsli kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a
+//           bounce lands, no lamp ray behind glass (its light is the cache's), fewer paths for the light cache, half the air's cells a frame;
+//   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits, two turns in glass and the two strongest lamps' rays
+//           behind it; the reflections, the lamps, the glowing lines and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
 //           disc), the reflections (a second ray where the average over time is short of frames: kRtPartsTwoRays,
-//           rt_reflect.hlsl second_ray_wanted), the air (two sun rays), and of the lamps, the bounce and the clear layer:
-//           twice High's pixels, but where a half is still a whole 2560 x 1440 or more (kRtHalfIsPlenty).
+//           rt_reflect.hlsl second_ray_wanted; their wide lobes alone at half the pixels), the air (two sun rays), the glass (four turns), the lamps and
+//           the glowing lines (every pixel), the bounce (half the pixels) and the clear layer: twice High's pixels, but where a half is still a whole
+//           2560 x 1440 or more (kRtHalfIsPlenty).
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
@@ -911,20 +940,18 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, part);
     return level >= 1u && (part == 2u || level <= 3u);
 }
-// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, and at Ultra where a
-// half is plenty: native 4K then casts 2.1 million a frame, where 1440p casts 1.8. `raw`: another denoiser takes the signal as it is.
-[[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, std::uint64_t pixels, bool raw) noexcept {
+// Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, whose bounce is at half the pixels of
+// a picture of any size. `raw`: another denoiser takes the signal as it is.
+[[nodiscard]] constexpr bool rt_quarter_bounce(std::uint32_t parts, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
-    return !raw && level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
+    return !raw && level >= 1u && level <= 3u;
 }
-// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, and at Ultra
-// where a half is plenty, but for the pixels whose highlights are sharp. Another denoiser is given them so too.
-[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, std::uint64_t pixels) noexcept {
+// Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, which has
+// it at every pixel of a picture of any size. Another denoiser is given them so too.
+[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts) noexcept {
     const unsigned level = rt_part_level(parts, 1u);
-    return level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
+    return level >= 1u && level <= 3u;
 }
-// Whether they are at one pixel in four (g_pass.y 2): below High. `raw`: as rt_quarter_bounce's.
-[[nodiscard]] constexpr bool rt_quarter_lamps(std::uint32_t parts, bool raw) noexcept { return !raw && rt_part_level(parts, 1u) <= 2u; }
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at Ultra, whose smooth mirrors have a ray at
 // every pixel.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 4u; }
@@ -1435,7 +1462,8 @@ struct RtFrameInput {
     rt::RtWaterView water_view{};
     void* graphics_queue = nullptr;
     // The renderer's commands so far sent at the async wait (rt::RtWaterFrame::submit_so_far): Direct3D 12's, so the
-    // frame's graphics work before the wait overlaps the water's async work. Empty elsewhere.
+    // frame's graphics work before the wait overlaps the water's async work, and the walk's own passes aside (RtSchedule::aside) have
+    // the graphics queue's beside them. Empty elsewhere: there the walk's passes are all on the graphics queue.
     std::function<void*()> submit_so_far;
 };
 
@@ -1508,6 +1536,7 @@ inline constexpr float kRtPathsNearest = 50.0f, kRtPathsHeldShare = 0.1f;
 struct RtFrameReport {
     std::uint32_t recorded = 0u;     // passes recorded
     std::uint32_t refused = 0u;      // passes the back end did not record (no shader in this build, or the driver)
+    std::uint32_t aside = 0u;        // of the recorded ones, those on the async compute queue (RtSchedule::aside)
     std::uint32_t instances = 0u;    // in the scene
     std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
     std::uint32_t skinned = 0u;      // skinned draws posed this frame (in the scene once their structure is built)
@@ -1545,12 +1574,20 @@ struct RtImageLife {
     bool shared = false;
 };
 
+// An image whose use changes over levels that do not touch it (rt_changes_ahead, below).
+struct RtChangeAhead {
+    RtRes res = RtRes::None;  // the image as the later node names it, a `Before` where that is another image
+    bool write = false;       // how that node uses it
+    std::uint8_t level = 0u;  // the level whose barriers may begin the change
+};
+
 // The GPU's time of the walk's passes (--diagnostics rt-pass-times): each frame's passes timed between two marks of
 // their own (rt::kTimedPassFirst + node) and the walk's whole stretch from its first pass to its last (rt::kTimedWalk),
 // summed over a window of frames at one size and one parts word; RtWalk::frame logs the window's means every
 // kRtPassTimesFrames frames ("[rt] pass times") and starts the next. A pass's time is from the end of the work before
 // its first mark to the end of its own, so passes of one level that overlap share the time between them: the sum of a
-// level's passes is the level's, and the walk's stretch is the whole.
+// level's passes is the level's, and the walk's stretch is the whole. A pass on the async compute queue (RtSchedule::aside) has its own time, which
+// is in no other's: the walk's stretch holds what the graphics queue waited for it, in the first pass after the wait.
 inline constexpr std::uint32_t kRtPassTimesFrames = 300u;
 struct RtPassTimes {
     std::array<double, kRtTimedCount> ms{};             // summed over the frames that timed the node (or extra stretch)
@@ -1560,6 +1597,7 @@ struct RtPassTimes {
     unsigned width = 0u, height = 0u;
     std::uint32_t parts = 0u;
     std::uint32_t levels = 0u, passes = 0u;  // the last scheduled frame's
+    std::uint32_t aside = 0u;                // of them, on the async compute queue
     std::uint32_t window = 0u;               // frames since the window began
 };
 
@@ -2045,6 +2083,7 @@ private:
         std::uint32_t body = 0u;  // the stage's
         std::uint8_t owner = 0u;  // 1 + body, as WaterItems names the draws'
         float translation[3]{};
+        float low[3]{}, high[3]{};  // the box it lies in, in the stage's world (TracedRing)
     };
     std::vector<WaterRing> water_rings_;
     std::unordered_map<std::uint64_t, std::uint64_t> ring_triangles_;  // by its key, the triangles a ring's structure was last built over (TracedRing::revision)
@@ -2069,6 +2108,7 @@ private:
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
     bool rings_placed_ = false;
+    RtWaterBox water_box_{};  // this frame's
     void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);
     // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance
     // the first is and how many there are, two words a ring, then their bodies' rows in the eye's space. A row's byte in
@@ -2102,6 +2142,9 @@ private:
         RtRes image = RtRes::None;
     };
     std::vector<AliasAt> alias_at_;
+    std::vector<RtChangeAhead> changes_ahead_;  // the frame's (rt_changes_ahead), and what one level begins of them, kept so a frame allocates nothing new
+    std::vector<rt::ImageUse> image_uses_;
+    std::array<std::array<bool, kRtTimedCount>, kFramesInFlight> timed_aside_{};  // by frame slot: the passes timed on the async compute queue
     std::vector<RtImageLife> alias_lives_;
     rt::TransientHeapPlan alias_plan_;
     bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
@@ -2113,7 +2156,6 @@ private:
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
-    bool lines_before_ = false;  // and the glowing lines' own: their ratios are there
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
     bool seen_before_ = false;        // the frame before kept the light on what it showed (LightSeen)
@@ -2251,18 +2293,40 @@ struct RtPlan {
 // last node it needs (rt_node_needs); within a level those that cast rays first, else in the plan's order. The nodes of a level need nothing of each
 // other: they are prepared with one batch of barriers (rt::Backend::prepare) and run side by side, so the frame waits
 // once a level, not once a pass. The reference's and the path tracer's plans keep their own order (not scheduled).
+//
+// Some of the passes may run on the async compute queue instead (`aside`: rt_runs_aside), in their order, beside the graphics queue's levels
+// from `aside_from` to the one before `aside_to`: past the last node of the graphics queue they need, and before the first that needs one of
+// them. The frame then has one fork and one join, however many passes are aside. The method is Frostbite's (O'Donnell, "FrameGraph: Extensible
+// Rendering Architecture in Frostbite", GDC 2017, https://www.gdcvault.com/play/1024612): the passes are named by hand, the sync point is the
+// first use of what they made on the other queue, and the images they touch live over the whole of it (rt_image_lives). Where no pass
+// of the graphics queue is between the two there is nothing to run beside: none is aside.
 struct RtSchedule {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the plan's nodes (kRtNodes indices) in recording order
     std::array<std::uint8_t, kRtNodeCount> level{};  // each one's level, by its place in `nodes`
+    std::array<bool, kRtNodeCount> aside{};          // may run on the async compute queue, by its place in `nodes`
     std::uint32_t count = 0u;
     std::uint32_t levels = 0u;
+    std::uint32_t aside_from = 0u, aside_to = 0u;    // the levels beside them (equal: none is aside)
 };
+// Whether a node is one for the async compute queue: the radiance cache's update, up to 1.6 ms of rays nothing in the frame waits for, beside the
+// denoiser, the clear layer and the composite. (The air's two passes need as little of the frame but take 0.05 ms, less than a fork's two submissions.)
+[[nodiscard]] constexpr bool rt_runs_aside(const RtNode& node) noexcept {
+    // (Its shader does not read the raster's depth, t5: the use it is in there is the graphics queue's own.)
+    return node.cache == RtCache::Add;
+}
 // Whether a node is there for the radiance cache's sake.
 [[nodiscard]] constexpr bool rt_keeps_cache(const RtNode& node) noexcept { return node.cache == RtCache::Write || node.cache == RtCache::Add; }
 [[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
 // A plan's nodes at the levels they have in the schedule of `layout`, a plan that holds them all: what the images laid out for
 // `layout` (rt_image_lives) need of the order, so a frame without its water or its air keeps the images and the heap.
 [[nodiscard]] RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept;
+// The images whose use changes over levels that do not touch them: last used in one way in a level, next in the other two levels on or later. The
+// change of each may begin with the barriers of the schedule's next level (`level`) and need not end before that use (rt::Backend::prepare's
+// `ahead`; Direct3D 12's split barriers, https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12).
+// In the order of the levels. None of an image a pass takes past its node's own reads (rt_res_read_after_walk), and none of a pass that runs
+// aside (`aside`: those do), whose queue has barriers of its own.
+// (RtChangeAhead: above RtWalk.)
+void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChangeAhead>& out);
 
 // The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
 // resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in
@@ -2270,7 +2334,8 @@ struct RtSchedule {
 // first touched this frame by a write (every read follows a write: rt_walk_tests checks the graph so). The images the
 // renderer reads after the walk (the factor, the added colour, the clear layer's colour, an outside denoiser's guides,
 // the reactive pass's reads) and the visibility buffers every later pass binds at t6 live to the frame's end (`last`
-// the schedule's level count). Empty for the reference's and the path tracer's plans: not scheduled, their images
+// the schedule's level count). What a node aside touches lives over all the levels beside it (RtSchedule::aside_from to aside_to), whether this
+// frame runs it there or not. Empty for the reference's and the path tracer's plans: not scheduled, their images
 // are committed each on its own.
 // (RtImageLife: above RtWalk.)
 [[nodiscard]] std::vector<RtImageLife> rt_image_lives(const RtPlan& plan);
