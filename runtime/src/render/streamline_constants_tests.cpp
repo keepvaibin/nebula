@@ -212,7 +212,7 @@ std::string part(const std::string& text, const char* from, const char* to) {
 // DLSS reads its images right where they are tagged: valid until it is evaluated, so Streamline copies none. Frame generation reads
 // its two at the present, when the scene's targets are another frame's: those are copied when tagged.
 bool lifetimes_hold(const std::string& upscaler, const std::string& generation) {
-    return count(upscaler, "sl::ResourceLifecycle::eValidUntilEvaluate") == 15u && count(upscaler, "eOnlyValidNow") == 0u &&
+    return count(upscaler, "sl::ResourceLifecycle::eValidUntilEvaluate") == 16u && count(upscaler, "eOnlyValidNow") == 0u &&
            count(generation, "sl::ResourceLifecycle::eOnlyValidNow") == 2u && count(generation, "eValidUntilEvaluate") == 0u;
 }
 void what_is_copied() {

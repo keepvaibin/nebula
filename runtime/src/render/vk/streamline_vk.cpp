@@ -718,7 +718,7 @@ public:
         streamline_common::fill_constants(constants, in, camera_);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
-        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
+        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr && guides_.light_before != nullptr) {
             return evaluate_rr(in, *token, constants);
         }
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
@@ -837,6 +837,8 @@ private:
         // The reactive mask as the bias toward this frame's colour (as the Direct3D 12 bridge's).
         const bool biased = in.reactive.image != VK_NULL_HANDLE;
         sl::Resource bias = biased ? resource(in.reactive, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) : sl::Resource{};
+        // The light before sparks, glows and smoke are drawn over it.
+        sl::Resource before = traced(guides.light_before);
         sl::Extent render{};
         render.width = in.render_width;
         render.height = in.render_height;
@@ -855,8 +857,9 @@ private:
             sl::ResourceTag(&diffuse_hit, sl::kBufferTypeDiffuseHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate,
                             &render),
+            sl::ResourceTag(&before, sl::kBufferTypeColorBeforeTransparency, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
             sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
-        const std::uint32_t tag_count = biased ? 11u : 10u;
+        const std::uint32_t tag_count = biased ? 12u : 11u;
         if (!formats_told_) {
             // Streamline refuses an image with no format (isFormatSupported, each evaluation): named once, by buffer type.
             formats_told_ = true;

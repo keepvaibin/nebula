@@ -3152,6 +3152,7 @@ bool the_open_sky_is_its_own_albedo() {
         light.descriptors = in.descriptors;
         light.frame_slot = in.frame_slot;
         light.frame_index = in.frame_index;
+        light.before = asked;
         light.scene.picture.texture = &world.depth;
         light.scene.width = light.scene.image_width = light.scene.output_width = in.width;
         light.scene.height = light.scene.image_height = light.scene.output_height = in.height;
@@ -3165,6 +3166,8 @@ bool the_open_sky_is_its_own_albedo() {
         RtPassConstants pc{};
         std::memcpy(&pc, uploads.front().cpu, sizeof(pc));
         ok &= expect(((pc.pass[1] & 8u) != 0u) == asked, "the albedo is bound where this frame made one");
+        ok &= expect(((pc.pass[1] & 16u) != 0u) == asked && (guides.light_before != nullptr) == asked && (!asked || guides.light_before != guides.light),
+                     "the light before what is drawn over it is an image of its own, where it is asked for");
         ok &= expect(guides.diffuse_albedo == report.guide_textures[0], "and is handed over as it was");
     }
     walk.stop();

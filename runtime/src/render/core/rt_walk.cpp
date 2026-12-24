@@ -443,7 +443,7 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
     pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u) |
-                 (!back && images.writes[1] != rt::kNoImage ? 8u : 0u);
+                 (!back && images.writes[1] != rt::kNoImage ? 8u : 0u) | (!back && images.writes[2] != rt::kNoImage ? 16u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -453,7 +453,7 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
 }
 
 bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides) {
-    guides.light = guides.light_out = nullptr;
+    guides.light = guides.light_out = guides.light_before = nullptr;
     const rt::ScenePicture& scene = in.scene;
     if (!rt::rt_active() || !backend_.started() || in.commands == nullptr || scene.picture.texture == nullptr || !in.allocate ||
         scene.width == 0u || scene.height == 0u || scene.width > scene.image_width || scene.height > scene.image_height ||
@@ -461,7 +461,8 @@ bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides
         return false;
     }
     if (!light_image(light_images_[0], scene.image_width, scene.image_height, "rt light to denoise", in.frame_index) ||
-        !light_image(light_images_[1], scene.output_width, scene.output_height, "rt light denoised", in.frame_index)) {
+        !light_image(light_images_[1], scene.output_width, scene.output_height, "rt light denoised", in.frame_index) ||
+        (in.before && !light_image(light_images_[2], scene.image_width, scene.image_height, "rt light before effects", in.frame_index))) {
         return false;
     }
     backend_.begin(in.commands, in.frame_slot, in.descriptors);
@@ -472,6 +473,7 @@ bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides
     binds.reads[1] = traced_[1];
     binds.writes[0] = light_images_[0].image;
     binds.writes[1] = traced_[2];  // the guides' diffuse albedo: the open sky's is what stands in the picture there
+    binds.writes[2] = in.before ? light_images_[2].image : rt::kNoImage;
     const bool done = traced && light_pass(in, false, binds, scene.width, scene.height);
     if (traced && traced_[2] != rt::kNoImage) {
         guides.diffuse_albedo = backend_.image_to_sample(traced_[2]);  // back in the use the guides are handed over in
@@ -479,10 +481,11 @@ bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides
     if (done) {
         guides.light = backend_.image_to_sample(light_images_[0].image);
         guides.light_out = backend_.image_to_write(light_images_[1].image);
+        guides.light_before = in.before ? backend_.image_to_sample(light_images_[2].image) : nullptr;
     }
     backend_.end();
-    if (guides.light == nullptr || guides.light_out == nullptr) {
-        guides.light = guides.light_out = nullptr;
+    if (guides.light == nullptr || guides.light_out == nullptr || (in.before && guides.light_before == nullptr)) {
+        guides.light = guides.light_out = guides.light_before = nullptr;
         return false;
     }
     return true;
@@ -949,7 +952,7 @@ void RtWalk::stop() noexcept {
     alias_lives_.clear();
     alias_plan_ = {};
     images_width_ = images_height_ = 0u;
-    light_images_[0] = light_images_[1] = {};
+    light_images_[0] = light_images_[1] = light_images_[2] = {};
     traced_[0] = traced_[1] = traced_[2] = rt::kNoImage;
     std::fill(std::begin(sharc_hash_), std::end(sharc_hash_), rt::kNoBuffer);
     std::fill(std::begin(sharc_data_), std::end(sharc_data_), rt::kNoBuffer);

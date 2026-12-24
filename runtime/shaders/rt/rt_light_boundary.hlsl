@@ -8,7 +8,7 @@
 // for Rec.709 (rt_denoiser.h GuideForm) gets both so; a colour outside it is brought in, and taken out again of the answer (rt_light_wide.hlsli).
 // g_pass.x: 0 the target to light (u0), 1 the light to the output target (u7). g_pass.y: bit 0 the targets hold the wide
 // encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10); bit 2 the light is in Rec.709;
-// bit 3 the guides' diffuse albedo is bound (u1).
+// bit 3 the guides' diffuse albedo is bound (u1); bit 4 the light before what is drawn over the traced picture is asked for (u2).
 // g_pass.zw: the part drawn, in pixels from the corner.
 // What the raster's effects add ends at the display's white, as in the display's own target: a blue glow over a blue sky, 1.1
 // in the blue, took a red of 137 of 255 for its 66 on the way through light. The tracer's own light keeps what it has past
@@ -23,6 +23,8 @@
 // denoiser took a whole shower of sparks for noise. So the picture less the traced one is in the albedo too, brought under 1 by it: less
 // it in the target's own encoding, where the raster adds. The difference of the two lights holds the traced one's noise, and the
 // denoiser kept that as the surface's own detail: grit round every lamp in a turn.
+// And the light without it goes along (u2), DLSS-RR's Color Before Transparency, which tells it what is a spark and what the ground under it: the very
+// same half floats as the light wherever nothing is laid over, and where what lies under it is not the traced picture's (the sky behind a glass).
 // Dispatched around the upscaler (core/rt_walk.h RtWalk::light_to_denoiser, light_to_scene).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
@@ -34,6 +36,7 @@ Texture2D<float4> g_added : register(t9);   // to light: the traced picture (rt_
 Texture2D<float4> g_clear : register(t10);  // to light: the clear layer's, laid over it by its alpha; g_pass.y bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_albedo : register(u1);  // to light: the guides' diffuse albedo, a 0 where the picture is its own; g_pass.y bit 3
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_light_before : register(u2);  // to light: g_light without what is drawn over; g_pass.y bit 4
 RT_FORMAT(unknown) RWTexture2D<float4> g_shown : register(u7);  // the scene's output target, ten bits or half floats
 
 [numthreads(8, 8, 1)]
@@ -56,16 +59,25 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 light = wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f);
         const float4 given = rt_finite(float4(rec709 ? rt_light_given(light) : light, 1.0f));
         g_light[id.xy] = given;
+        const float3 drawn = g_from.Load(int3(id.xy, 0)).rgb;
+        float mark = 1.0f;  // whose picture it is (rt_rr_guides.hlsl): 0 its own, 1 the tracer's, 2 the clear layer's alone
         [branch] if ((g_pass.y & 8u) != 0u) {
-            if (g_albedo[id.xy].a == 0.0f) {
+            mark = g_albedo[id.xy].a;
+            if (mark == 0.0f) {
                 g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);
             } else {
                 // The target's own steps are no light laid over: a 4096th is let go.
-                const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);
+                const float3 over = max(drawn - traced, 0.0f);
                 const float3 glow = wide ? rt_wide_to_light(over) : pbr_scene_2020(min(over, 1.0f), 1.0f);
                 const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f);
                 g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));
             }
+        }
+        [branch] if ((g_pass.y & 16u) != 0u) {
+            // Smoke darkens, a glow lightens. A step of the target's own is neither.
+            const bool over = mark == 1.0f && any(abs(drawn - traced) > (1.0f + max(traced, 0.0f)) / 256.0f);
+            const float3 under = wide ? rt_wide_to_light(traced) : pbr_scene_2020(traced, 1.0f);
+            g_light_before[id.xy] = over ? rt_finite(float4(rec709 ? rt_light_given(under) : under, 1.0f)) : given;
         }
         return;
     }

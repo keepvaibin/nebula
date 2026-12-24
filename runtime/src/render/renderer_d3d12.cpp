@@ -5473,6 +5473,9 @@ bool RendererD3D12::record_temporal_upscale(ID3D12Resource* picture, const Frame
                     handed.texture(static_cast<ID3D12Resource*>(guides.light), gpu::Use::ShaderRead, gpu::Use::Common);
                     handed.texture(static_cast<ID3D12Resource*>(guides.light_out), gpu::Use::ComputeWrite, gpu::Use::Common);
                 }
+                if (guides.light_before != nullptr) {
+                    handed.texture(static_cast<ID3D12Resource*>(guides.light_before), gpu::Use::ShaderRead, gpu::Use::Common);
+                }
             }
         }
         handed.issue();

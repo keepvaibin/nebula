@@ -407,7 +407,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (R6).
     // In the light's own primaries (rt_light_boundary.hlsl g_pass.y bit 2): one word for both (rt_denoiser.h GuideForm).
     const bool rec709 = (g_pass.w & 16u) != 0u;
-    g_diffuse[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(diffuse) : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));
+    // a: whose picture stands here, for the way to light (rt_light_boundary.hlsl): 0 a finished one, 2 a clear layer over one, 1 the tracer's whole.
+    g_diffuse[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(diffuse) : pbr_rec709_to_rec2020(diffuse), lit ? 1.0f : layer ? 2.0f : 0.0f));
     g_specular[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(specular) : pbr_rec709_to_rec2020(specular), 1.0f));
 #if RT_GUIDES_METALFX
     g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, 0.0f));
