@@ -327,7 +327,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         // A glowing line: its segments in the eye's space.
         const std::size_t count = lamp.strand != nullptr ? lamp.strand->size() : 0u, first = segments_.size();
         const float bound = std::ceil(std::max(lamp.bound, 0.0f) / kRtStrandBoundStep);
-        if (count == 0u || first + rt_joined_count(count) > 0x10000u || !(bound < 65536.0f)) {
+        if (count == 0u || count >= 0x4000u || first + rt_joined_count(count) > 0x10000u || !(bound < 65536.0f)) {
             emitters_.pop_back();
             return false;
         }
