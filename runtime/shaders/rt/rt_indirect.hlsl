@@ -7,9 +7,8 @@
 // What a hit sends is the shared model's (rt_hit_radiance: shade_core.hlsli), as on screen.
 //
 // Every pixel its own ray, or on the levels the walk halves (g_pass.z bit 3) every other pixel of a checkerboard that turns each frame
-// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. A picture whose half is still a
-// whole 2560 x 1440 or more (native 4K) has a ray at one pixel in four (g_pass.z bit 5): (x + 2 y) & 3 is the frame's, so each of the other
-// three has one that has a ray right beside it.
+// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. Below
+// Ultra one pixel in four has a ray (g_pass.z bit 5): (x + 2 y) & 3 is the frame's, so each of the other three has one that has a ray right beside it.
 // This pass lights what those rays met. They are cast before it by a pass of their own (rt_indirect_trace.hlsl) and come in the order rt_hit_order.hlsl
 // put them in: each thread takes a ray of its square of 32 x 32, so a group of threads reads one material (rt_hit_record.hlsli). Low has no
 // bounce and none of this (rt_indirect_sky.hlsl). Modes (g_pass.y, from rt_quality):

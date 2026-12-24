@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reflections: the specular lobe of every lit surface of the opaque layer, traced up to a roughness (High and
-// Ultra 0.7, Medium 0.55 on metal and 0.45 on all else, Low 0.35 and 0.25: past it the lobe is so wide that the sky and bounce light I stands for it; brushed and
+// Ultra 0.7, Medium 0.45, Low 0.25: past it the lobe is so wide that the sky and bounce light I stands for it; brushed and
 // glossy metal, a saucer at 0.3, is traced; glass and water at any). One ray along the view turned at the smooth normal, a
 // mirror's own under roughness 0.03, else about a normal of the GGX distribution as the view sees it (Heitz 2018), from the
 // frame's blue noise, drawn again where it falls under the smooth or the geometric surface. Every pixel its own at High and

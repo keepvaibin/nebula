@@ -106,6 +106,7 @@ float rsqrt(float x) { return 1.0f / std::sqrt(x); }
 #include "../../../shaders/rt/rt_history.hlsli"
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
+#include "../../../shaders/rt/rt_box.hlsli"
 #include "../../../shaders/rt/rt_strong.hlsli"
 #include "../../../shaders/rt/rt_hit_record.hlsli"
 
@@ -2658,6 +2659,46 @@ static void a_hollow_at_its_focus() {
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// A ray against a box (rt_box.hlsli), beside the same asked of points along the ray: one with a point in the box is never turned away, wherever it
+// starts and however it runs, straight along an axis too; one well clear of it is; the box of everything is met by all, a point far off by none.
+// Planted: a box asked for the ray's whole line, not its stretch.
+static void a_ray_by_a_box() {
+    std::mt19937 dice(977u);
+    const auto part = [&dice] { return static_cast<float>(dice() >> 8u) * 0x1p-24f; };
+    uint lost = 0u, spared = 0u, met = 0u, kept = 0u;
+    bool all = true, none = true;
+    for (uint n = 0u; n < 60000u; ++n) {
+        const float3 low{-900.0f * part(), -60.0f * part(), -900.0f * part()}, high{900.0f * part(), 60.0f * part(), 900.0f * part()};
+        const float3 from{3000.0f * part() - 1500.0f, 1200.0f * part() - 600.0f, 3000.0f * part() - 1500.0f};
+        float3 dir{part() - 0.5f, part() - 0.5f, part() - 0.5f};
+        if (n % 5u == 0u) {
+            dir = n % 3u == 0u ? float3{0.0f, part() - 0.5f, 0.0f} : float3{part() - 0.5f, 0.0f, 0.0f};
+        }
+        const float size = std::sqrt(dot(dir, dir));
+        if (size < 1e-3f) {
+            continue;
+        }
+        dir = dir * (1.0f / size);
+        const float from_t = 200.0f * part(), to_t = from_t + 2500.0f * part();
+        bool inside = false;
+        for (uint k = 0u; k <= 400u; ++k) {
+            const float3 at = from + dir * (from_t + (to_t - from_t) * static_cast<float>(k) / 400.0f);
+            inside = inside || (at.x >= low.x && at.x <= high.x && at.y >= low.y && at.y <= high.y && at.z >= low.z && at.z <= high.z);
+        }
+        const bool asked = g_blind ? rt_box_met(from, dir, -1.0e6f, 1.0e6f, low, high) : rt_box_met(from, dir, from_t, to_t, low, high);
+        lost += inside && !asked ? 1u : 0u;
+        met += inside ? 1u : 0u;
+        spared += asked ? 0u : 1u;
+        kept += asked && !inside ? 1u : 0u;  // (a ray that cuts a corner between two of the points is one of these)
+        all = all && rt_box_met(from, dir, from_t, to_t, float3{-1.0e12f, -1.0e12f, -1.0e12f}, float3{1.0e12f, 1.0e12f, 1.0e12f});
+        none = none && !rt_box_met(from, dir, from_t, to_t, float3{1.0e12f, 1.0e12f, 1.0e12f}, float3{1.0e12f, 1.0e12f, 1.0e12f});
+    }
+    const bool good = lost == 0u && met > 1000u && spared > 20000u && all && none && kept * 50u < met;
+    g_ok = g_ok && (g_blind ? !good : good);
+    std::printf("a ray by a box: %u come through it, %u lost, %u turned away, %u kept for nothing: %s\n", met, lost, spared, kept,
+                good ? (g_blind ? "FAIL" : "ok") : (g_blind ? "refused" : "FAIL"));
+}
+
 // Many lamps by the rays of the strongest two (rt_strong.hlsli), over a row of points past which lamps of many strengths stand, some behind
 // walls: one or two lamps are exactly themselves; any number stays within what they lay whole, is that where nothing stands between and nothing
 // where all are hidden; the order they are listed in changes nothing; and along the row the light never jumps where two lamps change places in
@@ -2883,6 +2924,7 @@ int main() {
         shadows();
         second_toss();
         lamps_by_the_strongest();
+        a_ray_by_a_box();
         thin_shadow();
         rim();
         a_highlight_lights_every_way();

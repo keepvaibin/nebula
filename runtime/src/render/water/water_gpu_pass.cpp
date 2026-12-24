@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <limits>
 
 namespace galaxy::render::water {
 
@@ -349,6 +350,7 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
             Body& b = bodies_[i];
             const NfldBody& raw = data.bodies()[i];
             b.desc = data.body_desc(i);
+            b.rise = kWaterRises * body_amplitude(b.desc, stage.waves().cascades) + kWaterStirred;
             b.fall = (raw.flags & kNfldBodyFall) != 0u;
             if (b.fall) {
                 b.ribbon = data.fall_desc(i);
@@ -905,6 +907,22 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
         s.vertex_count = static_cast<std::uint32_t>(clip ? ring->ring.vertices.size() : surface->vertices.size());
         s.index_count = static_cast<std::uint32_t>(indices.size());
         s.spacing = clip ? 0.0f : surface->spacing;
+        s.low = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        s.high = -s.low;
+        const auto rests = [&s](Vec3 p) {
+            s.low = {std::min(s.low.x, p.x), std::min(s.low.y, p.y), std::min(s.low.z, p.z)};
+            s.high = {std::max(s.high.x, p.x), std::max(s.high.y, p.y), std::max(s.high.z, p.z)};
+        };
+        if (clip) {
+            for (const ClipVertex& v : ring->ring.vertices) {
+                rests({v.local.x, 0.0f, v.local.y});
+                rests({v.morph_target.x, 0.0f, v.morph_target.y});
+            }
+        } else {
+            for (const std::array<float, 8>& v : surface->vertices) {
+                rests({v[0], v[1], v[2]});
+            }
+        }
         const std::uint32_t slots = static_cast<std::uint32_t>(corners.size() / 3u);
         const bool more = s.vertex_count > s.room, other = slots != s.slots;
         s.room = more ? s.vertex_count + s.vertex_count / 4u : s.room;
@@ -1021,6 +1039,25 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
             t.vertex_count = s.vertex_count;
             t.indices = s.indices;
             t.index_count = s.index_count;
+        }
+        {
+            const Body& b = bodies_[u.body];
+            float rise = b.rise;
+            if (u.body < frame.bodies.size()) {
+                rise += std::fabs(frame.bodies[u.body].ring_wave[2]) + std::fabs(frame.bodies[u.body].ring_wave[3]);  // OceanRing's own two waves
+            }
+            t.low = s.low;
+            t.high = s.high;
+            if (s.slots > 0u) {  // the ring's square on the body's plane: its middle, and as far each way as its two sides reach
+                const Vec3 half = (s.high - s.low) * 0.5f, at = (s.high + s.low) * 0.5f;
+                const Vec3 middle = body_surface(b.desc) + (t.translation - b.desc.origin) + b.desc.side * at.x + b.desc.front * at.z;
+                const auto reach = [&](float side, float front) { return std::fabs(side) * half.x + std::fabs(front) * half.z; };
+                const Vec3 out{reach(b.desc.side.x, b.desc.front.x), reach(b.desc.side.y, b.desc.front.y), reach(b.desc.side.z, b.desc.front.z)};
+                t.low = middle - out;
+                t.high = middle + out;
+            }
+            t.low = t.low - Vec3{rise, rise, rise};
+            t.high = t.high + Vec3{rise, rise, rise};
         }
         if (t.vertices != kNoWaterHandle && t.vertex_count != 0u && (s.slots > 0u || (t.indices != kNoWaterHandle && t.index_count >= 3u))) {
             traced_.push_back(t);

@@ -16,8 +16,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace galaxy::render::core {
 
@@ -672,11 +674,34 @@ RtSchedule rt_schedule(const RtPlan& plan) noexcept {
         level[j] = at;
         schedule.levels = std::max<std::uint32_t>(schedule.levels, at + 1u);
     }
+    // The levels the nodes aside run beside (RtSchedule): from past the last other node one of them needs, to the first other that needs one.
+    std::uint32_t from = 0u, to = schedule.levels;
+    for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
+        const RtNode& later = kRtNodes[plan.nodes[j]];
+        for (std::uint32_t i = 0; i < j; ++i) {
+            const RtNode& earlier = kRtNodes[plan.nodes[i]];
+            if (rt_runs_aside(later) != rt_runs_aside(earlier) && rt_node_needs(later, earlier)) {
+                from = rt_runs_aside(later) ? std::max(from, level[i] + 1u) : from;
+                to = rt_runs_aside(later) ? to : std::min<std::uint32_t>(to, level[j]);
+            }
+        }
+    }
+    bool some = false, beside = false;
+    for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
+        const bool aside = rt_runs_aside(kRtNodes[plan.nodes[j]]);
+        some = some || aside;
+        beside = beside || (!aside && level[j] >= from && level[j] < to);
+    }
+    if (some && beside) {
+        schedule.aside_from = from;
+        schedule.aside_to = to;
+    }
     for (std::uint32_t l = 0; l < schedule.levels; ++l) {
         for (const bool rays : {true, false}) {  // the short passes after them fill the time their last groups leave
             for (std::uint32_t j = 0; j < plan.count && j < kRtNodeCount; ++j) {
                 if (level[j] == l && casts_rays(kRtNodes[plan.nodes[j]].shader) == rays) {
                     schedule.level[schedule.count] = static_cast<std::uint8_t>(l);
+                    schedule.aside[schedule.count] = some && beside && rt_runs_aside(kRtNodes[plan.nodes[j]]);
                     schedule.nodes[schedule.count++] = plan.nodes[j];
                 }
             }
@@ -695,11 +720,72 @@ RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept {
     for (std::uint32_t n = 0; n < schedule.count; ++n) {
         if (runs[schedule.nodes[n]]) {
             schedule.level[kept] = schedule.level[n];
+            schedule.aside[kept] = schedule.aside[n];
             schedule.nodes[kept++] = schedule.nodes[n];
         }
     }
     schedule.count = kept;
     return schedule;
+}
+
+void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChangeAhead>& out) {
+    out.clear();
+    // From the last level to the first: each image's next use past the level, and what the level before it may begin.
+    struct Next {
+        std::int32_t level = -1;
+        bool write = false;
+    };
+    std::array<Next, kRtResCount> next{};
+    std::array<bool, kRtResCount> theirs{};  // the images of the passes aside: the fork puts them in their use, and none changes beside them
+    for (std::uint32_t n = 0; aside && n < schedule.count; ++n) {
+        const RtNode& node = kRtNodes[schedule.nodes[n]];
+        for (const RtRes res : node.reads) {
+            theirs[static_cast<std::size_t>(bound_image(res))] |= schedule.aside[n];
+        }
+        for (const RtRes res : node.writes) {
+            theirs[static_cast<std::size_t>(bound_image(res))] |= schedule.aside[n];
+        }
+    }
+    std::int32_t after = -1;  // the schedule's next level
+    for (std::uint32_t end = schedule.count; end != 0u;) {
+        std::uint32_t begin = end;
+        const std::uint32_t level = schedule.level[end - 1u];
+        while (begin != 0u && schedule.level[begin - 1u] == level) {
+            --begin;
+        }
+        for (const bool told : {true, false}) {  // every node of the level reads what comes after it, then all of them are what comes next
+            for (std::uint32_t n = begin; n < end; ++n) {
+                const RtNode& node = kRtNodes[schedule.nodes[n]];
+                const auto use = [&](RtRes res, bool write) {
+                    if (res == RtRes::None || res == RtRes::BlueNoise || rt_res_read_after_walk(res)) {
+                        return;
+                    }
+                    const RtRes image = bound_image(res);
+                    Next& then = next[static_cast<std::size_t>(image)];
+                    if (!told) {
+                        then = {static_cast<std::int32_t>(level), write};
+                        return;
+                    }
+                    if (then.level > after && then.write != write && !theirs[static_cast<std::size_t>(image)]) {
+                        out.push_back({image, then.write, static_cast<std::uint8_t>(after)});
+                        then.level = -1;  // once, however many of the level's nodes have the image
+                    }
+                };
+                if (aside && schedule.aside[n]) {
+                    continue;
+                }
+                for (const RtRes res : node.reads) {
+                    use(res, false);
+                }
+                for (const RtRes res : node.writes) {
+                    use(res, true);
+                }
+            }
+        }
+        after = static_cast<std::int32_t>(level);
+        end = begin;
+    }
+    std::reverse(out.begin(), out.end());
 }
 
 RtPlan RtWalk::layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept {
@@ -742,6 +828,7 @@ std::vector<RtImageLife> rt_image_lives(const RtPlan& plan) {
         return lives;
     }
     const RtSchedule schedule = rt_schedule(plan);
+    const bool aside = schedule.aside_to > schedule.aside_from;
     std::array<std::int32_t, kRtResCount> at;
     at.fill(-1);
     std::array<bool, kRtResCount> read_first{};
@@ -767,6 +854,14 @@ std::vector<RtImageLife> rt_image_lives(const RtPlan& plan) {
         for (const RtRes res : node.writes) {
             touch(res, schedule.level[k], true);
         }
+        for (const bool write : {false, true}) {  // on the other queue: over every level beside it
+            for (const RtRes res : write ? std::span<const RtRes>(node.writes) : std::span<const RtRes>(node.reads)) {
+                if (aside && schedule.aside[k]) {
+                    touch(res, schedule.aside_from, write);
+                    touch(res, schedule.aside_to - 1u, write);
+                }
+            }
+        }
     }
     for (RtImageLife& life : lives) {
         if (rt_res_read_after_walk(life.res)) {
@@ -785,6 +880,10 @@ std::string rt_pass_times_line(const RtPassTimes& times) {
     std::snprintf(text, sizeof(text), "%ux%u parts 0x%X, mean of %u frames: walk %.3f ms (%u passes in %u levels);", times.width,
                   times.height, times.parts, times.walk_frames, times.walk_ms / times.walk_frames, times.passes, times.levels);
     std::string line = text;
+    if (times.aside != 0u) {
+        std::snprintf(text, sizeof(text), " %u of them on the compute queue;", times.aside);
+        line += text;
+    }
     for (std::size_t n = 0; n < kRtTimedCount; ++n) {
         if (times.frames[n] != 0u) {
             std::snprintf(text, sizeof(text), " %s %.3f", rt_timed_name(n), times.ms[n] / times.frames[n]);
@@ -810,15 +909,32 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     // one clock, so the benchmark's async_overlap is what the GPU ran side by side. A frame without async work tells
     // its graphics span alone (the overlap's async time 0 for it).
     if (rt::QueueTimes times; ::galaxy::bench::tracer_timed() && backend_.queue_times(frame_slot, graphics_queue, times)) {
-        const double begin[3] = {times.graphics_begin_ms, times.async_begin_ms, times.ahead_begin_ms};
-        const double end[3] = {times.graphics_end_ms, times.async_end_ms, times.ahead_end_ms};
-        const bool compute[3] = {false, true, false};
-        ::galaxy::bench::note_queue_spans(kRtQueueNames, begin, end, compute, !times.async ? 1u : times.ahead ? 3u : 2u);
+        const char* names[4] = {kRtQueueNames[0]};
+        double begin[4] = {times.graphics_begin_ms}, end[4] = {times.graphics_end_ms};
+        bool compute[4] = {false};
+        std::size_t spans = 1u;
+        const auto told = [&](std::size_t name, double from, double to, bool on_compute) {
+            names[spans] = kRtQueueNames[name];
+            begin[spans] = from;
+            end[spans] = to;
+            compute[spans++] = on_compute;
+        };
+        if (times.async) {
+            told(1u, times.async_begin_ms, times.async_end_ms, true);
+        }
+        if (times.async && times.ahead) {
+            told(2u, times.ahead_begin_ms, times.ahead_end_ms, false);
+        }
+        if (times.aside) {
+            told(3u, times.aside_begin_ms, times.aside_end_ms, true);
+        }
+        ::galaxy::bench::note_queue_spans(names, begin, end, compute, spans);
         ++queue_spans_told_;
     }
     if (pass_times_.width != width || pass_times_.height != height || pass_times_.parts != parts) {
-        const std::uint32_t levels = pass_times_.levels, passes = pass_times_.passes;
+        const std::uint32_t levels = pass_times_.levels, passes = pass_times_.passes, on_compute = pass_times_.aside;
         pass_times_ = RtPassTimes{};  // a new size or new parts: a new window
+        pass_times_.aside = on_compute;
         pass_times_.width = width;
         pass_times_.height = height;
         pass_times_.parts = parts;
@@ -839,9 +955,10 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     std::array<std::uint32_t, kRtTimedCount> order{};
     std::size_t timed = 0u;
     bool tiled = walk != 0u;
+    const std::array<bool, kRtTimedCount>& aside = timed_aside_[frame_slot % kFramesInFlight];  // on the other queue: their own time, no part of the walk's stretch
     for (std::size_t n = 0; n < kRtTimedCount; ++n) {
         ticks[n] = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot);
-        if (ticks[n] != 0u) {
+        if (ticks[n] != 0u && !aside[n]) {
             order[timed++] = static_cast<std::uint32_t>(n);
             tiled = tiled && ends[n] != ~std::uint64_t{0};
         }
@@ -874,7 +991,7 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
         std::size_t count = 0u;
         double whole = static_cast<double>(walk) * ms_per_tick;
         for (std::size_t n = 0; n < kRtTimedCount; ++n) {
-            if (ticks[n] != 0u) {
+            if (ticks[n] != 0u && !aside[n]) {  // (those aside are told with the queues' spans)
                 names[count] = rt_timed_name(n);
                 ms[count++] = static_cast<double>(ticks[n]) * ms_per_tick;
             }
@@ -904,6 +1021,7 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
         pass_times_.parts = kept.parts;
         pass_times_.levels = kept.levels;
         pass_times_.passes = kept.passes;
+        pass_times_.aside = kept.aside;
     }
 }
 
@@ -1717,6 +1835,10 @@ void RtWalk::refit_water(RtFrameReport& report) {
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
+        for (unsigned k = 0; k < 3u; ++k) {
+            ring.low[k] = (&t.low.x)[k];
+            ring.high[k] = (&t.high.x)[k];
+        }
         // Other triangles than its structure was built over (the ring snapped, TracedRing::revision): built anew this frame, past the
         // moving meshes' count a frame. Refitted, it kept the tree of triangles that are gone, and a ray that asked it found no water:
         // on Vulkan two thirds of Buoy Base's sea after a fly-in.
@@ -1807,6 +1929,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         }
         const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
         scene_.place_in_view_at(place, items.id[ring.owner], rt_placed_as(in.items, items.id[ring.owner], rt::kMaskBlended).mask, name, rt::Faces::Both);
+        water_box_.take(ring.low, ring.high, in.wave_origin);
         bodies.push_back(ring.body);
         if (item_rings_[ring.owner] == 0u) {
             item_rings_[ring.owner] = static_cast<std::uint32_t>(bodies.size());
@@ -2161,6 +2284,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         cpu_parts_.mark(2u);
     }
     scene_.begin();
+    water_box_ = {};
+    const auto holds_water = [&](std::uint32_t mask, const std::array<float, 4>& at) {
+        if ((mask & rt::kMaskWater) != 0u) {
+            water_box_.take(at, in.wave_origin);
+        }
+    };
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
@@ -2178,7 +2307,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         const RtPlacedAs as = rt_placed_as(in.items, instance.id, instance.mask);
-        scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : as.mask, name, instance.faces, instance.kind);
+        const std::uint32_t mask = water_items.hidden[owner] ? 0u : as.mask;
+        scene_.place(instance.rows_at, instance.id, mask, name, instance.faces, instance.kind);
+        holds_water(mask, instance.water_at);
         if (as.candidate) {
             scene_.mark_not_opaque();
         }
@@ -2198,7 +2329,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
         const RtPlacedAs as = rt_placed_as(in.items, in.skins[i].id, in.skins[i].mask);
-        scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : as.mask, name, in.skins[i].faces, in.skins[i].kind);
+        const std::uint32_t mask = water_items.hidden[owner] ? 0u : as.mask;
+        scene_.place_in_view(in.skins[i].id, mask, name, in.skins[i].faces, in.skins[i].kind);
+        holds_water(mask, in.skins[i].water_at);
         if (as.candidate) {
             scene_.mark_not_opaque();
         }
@@ -2575,6 +2708,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_body_way, in.sky_body_way, sizeof(fc.sky_body_way));
     std::memcpy(fc.room, in.room, sizeof(fc.room));
     std::memcpy(fc.sky_axis, in.sky_axis, sizeof(fc.sky_axis));
+    water_box_.write(fc.water_low, fc.water_high);
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
@@ -2637,7 +2771,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The bounce light's and the reflections'. Where another denoiser takes them raw the composite fills the rest (rt_denoise_common.hlsli denoise_raw).
-    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, std::uint64_t{in.width} * in.height, plan.guides);
+    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, plan.guides);
     const bool reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);
     const bool lamps_halved = rt_half_lamps(in.parts, std::uint64_t{in.width} * in.height), lamps_quartered = lamps_halved && rt_quarter_lamps(in.parts, plan.guides);
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
@@ -3002,6 +3136,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool scheduled = !plan.reference && !plan.paths;
     if (scheduled) {
         const RtSchedule schedule = rt_schedule_in(layout, plan);
+        // The passes that may, on the async compute queue beside the others (RtSchedule::aside): where the device has that queue and the frame's
+        // commands can be sent in its middle, before them and before the wait for them. Elsewhere every pass is on the graphics queue, at its level.
+        const bool aside = schedule.aside_to > schedule.aside_from && in.submit_so_far && in.graphics_queue != nullptr && backend_.async_compute();
+        rt_changes_ahead(schedule, aside, changes_ahead_);
+        pass_times_.aside = 0u;
         pass_times_.levels = schedule.levels;
         pass_times_.passes = schedule.count;
         if (timing_) {
@@ -3011,18 +3150,98 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         std::array<rt::PassBinds, kRtNodeCount> level_binds{};
         bool clear_tried = false;
         std::uint32_t alias_from = 0u;  // the levels from here to this one: one without a pass this frame begins its images too
+        // The images that take memory another held (the transient heap) and begin by `level`: their aliasing barriers.
+        const auto alias_until = [&](std::uint32_t level) {
+            for (const AliasAt& at_level : alias_at_) {
+                if (at_level.level >= alias_from && at_level.level <= level) {
+                    backend_.alias(images_[0][static_cast<std::size_t>(at_level.image)]);
+                }
+            }
+            alias_from = std::max(alias_from, level + 1u);
+        };
+        // Whether the frame has this node to run: the cache's clear only where it is due.
+        const auto due = [&](std::size_t node_index) {
+            clear_tried = clear_tried || (node_index == kNodeSharcClear && sharc_clear_);
+            return node_index != kNodeSharcClear || sharc_clear_;
+        };
+        // The fork. What the passes aside find is made ready in the graphics queue's commands (the memory their images take, the use of each: the
+        // raster read some of them last, and the other queue's commands can name no use of its), these are sent, and the passes go into the
+        // async queue's after them. Where the renderer sends nothing now (its pipeline statistics span one list), they are recorded here, on the
+        // graphics queue: past all they need, before all that needs them.
+        std::uint64_t aside_value = 0u;  // the async queue's, once it has them and until the graphics queue waits
+        bool forked = false;
+        const auto fork = [&] {
+            forked = true;
+            alias_until(schedule.aside_from);
+            for (std::uint32_t t = 0u; t < 2u && plan.cache; ++t) {  // (the cache's tables: the one at rest is read on both queues)
+                backend_.buffer_for(sharc_hash_[t], t == sharc_rest_);
+                backend_.buffer_for(sharc_data_[t], t == sharc_rest_);
+            }
+            image_uses_.assign(1u, {image(RtRes::BlueNoise), false});  // every pass binds it (t20)
+            std::array<bool, kRtResCount> named{};
+            for (std::uint32_t n = 0; n < schedule.count; ++n) {
+                const RtNode& node = kRtNodes[schedule.nodes[n]];
+                for (const bool write : {false, true}) {
+                    for (const RtRes res : write ? std::span<const RtRes>(node.writes) : std::span<const RtRes>(node.reads)) {
+                        if (schedule.aside[n] && res != RtRes::None && !std::exchange(named[static_cast<std::size_t>(bound_image(res))], true)) {
+                            image_uses_.push_back({image(res), write});  // its first use there
+                        }
+                    }
+                }
+            }
+            backend_.change(image_uses_);
+            void* const next = in.submit_so_far();
+            void* async = nullptr;
+            if (next != nullptr) {
+                backend_.end();
+                async = backend_.begin_async(slot, rt::kAsyncWalk);
+                backend_.begin(async != nullptr ? async : next, slot, in.descriptors);
+            }
+            if (async != nullptr) {
+                backend_.async_follows(in.graphics_queue);
+            }
+            const std::uint32_t recorded = report.recorded;
+            for (std::uint32_t n = 0; n < schedule.count; ++n) {
+                const std::size_t node_index = schedule.nodes[n];
+                if (schedule.aside[n] && due(node_index)) {
+                    timed_aside_[slot % kFramesInFlight][node_index] = async != nullptr;
+                    run(node_index, kRtNodes[node_index].step, constants_of(kRtNodes[node_index]));
+                }
+            }
+            if (async != nullptr) {
+                pass_times_.aside = report.aside = report.recorded - recorded;
+                backend_.end();
+                aside_value = backend_.end_async();
+                backend_.begin(next, slot, in.descriptors);
+            }
+        };
+        // The join: the graphics queue's commands so far are sent, to run beside the passes aside; what follows waits for them. (Not sent, they
+        // wait too: nothing is wrong, and nothing ran side by side.)
+        const auto join = [&] {
+            backend_.change({});
+            if (void* const next = in.submit_so_far(); next != nullptr) {
+                backend_.end();
+                backend_.begin(next, slot, in.descriptors);
+            }
+            backend_.wait_async(in.graphics_queue, std::exchange(aside_value, std::uint64_t{0}));
+        };
+        std::size_t begun = 0u;  // of changes_ahead_, those of the levels before this one
         for (std::uint32_t at = 0; at < schedule.count;) {
             const std::uint32_t this_level = schedule.level[at];
+            if (aside && !forked && this_level >= schedule.aside_from) {
+                fork();
+            }
+            if (aside_value != 0u && this_level >= schedule.aside_to) {
+                join();
+            }
             std::uint32_t count = 0u;
             for (; at < schedule.count && schedule.level[at] == this_level; ++at) {
                 const std::size_t node_index = schedule.nodes[at];
                 const RtNode& node = kRtNodes[node_index];
-                if (node_index == kNodeSharcClear) {
-                    if (!sharc_clear_) {
-                        continue;
-                    }
-                    clear_tried = true;
+                if ((aside && schedule.aside[at]) || !due(node_index)) {
+                    continue;
                 }
+                timed_aside_[slot % kFramesInFlight][node_index] = false;
                 const Staged one = stage(node_index, node.step, constants_of(node), level_binds[count]);
                 if (!one.ready) {
                     record(one, level_binds[count]);  // refused: counted, nothing recorded
@@ -3037,18 +3256,26 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (timing_ && count != 0u) {
                 backend_.time_mark(rt::kTimedPassFirst + static_cast<unsigned>(staged[0].node), false);
             }
-            // The images that take memory another held (the transient heap) begin here: their aliasing barriers, before
-            // the level's own barriers put them in the use its passes have.
-            for (const AliasAt& at_level : alias_at_) {
-                if (at_level.level >= alias_from && at_level.level <= this_level) {
-                    backend_.alias(images_[0][static_cast<std::size_t>(at_level.image)]);
+            // The images that take another's memory begin before the level's own barriers put them in the use its passes have.
+            alias_until(this_level);
+            image_uses_.clear();
+            for (; begun < changes_ahead_.size() && changes_ahead_[begun].level <= this_level; ++begun) {
+                if (changes_ahead_[begun].level == this_level) {
+                    image_uses_.push_back({image(changes_ahead_[begun].res), changes_ahead_[begun].write});
                 }
             }
-            alias_from = this_level + 1u;
-            backend_.prepare(level_binds.data(), count);
+            backend_.prepare(level_binds.data(), count, image_uses_);
             for (std::uint32_t k = 0; k < count; ++k) {
                 record(staged[k], level_binds[k], k == 0u);
             }
+        }
+        if (aside && !forked) {
+            fork();  // no pass of the graphics queue after them this frame
+        }
+        if (aside_value != 0u) {
+            join();
+        } else {
+            backend_.change({});  // those begun for a pass that was not recorded
         }
         if (clear_tried) {
             sharc_clear_ = report.ran[kNodeSharcClear] == 0u;
