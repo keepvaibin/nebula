@@ -87,7 +87,7 @@ fetch "$github/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/
 fetch "$github/KhronosGroup/glslang/archive/refs/tags/$GLSLANG.tar.gz" "glslang-$GLSLANG" glslang-src \
     32d079b97def9be38f34520eec672210b7e5fa1018324b70045fc37859af5d15
 fetch "$github/KhronosGroup/SPIRV-Tools/archive/refs/tags/$VULKAN_SDK.tar.gz" "SPIRV-Tools-$VULKAN_SDK" \
-    glslang-src/External/spirv-tools 9c49ea67fbb62ae4ba63e9878889974bcce107a2feba324e8bbca645c7ff28b5
+    glslang-src/External/spirv-tools bcd052a87e760ab8e88b4fcaa12d23ee8f1fcf7d95e23bc4aed38f83f622cc85
 fetch "$github/KhronosGroup/SPIRV-Headers/archive/refs/tags/$VULKAN_SDK.tar.gz" "SPIRV-Headers-$VULKAN_SDK" \
     glslang-src/External/spirv-tools/external/spirv-headers b4e3f48f51d162402b510660434aaa64308fd7caca7729c49684936734538f10
 

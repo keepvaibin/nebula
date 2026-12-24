@@ -139,7 +139,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o llvm.tar.xz \
             "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
-          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | shasum -a 256 -c -
+          echo "$LLVM_SHA256_WINDOWS  llvm.tar.xz" | sha256sum -c -
           mkdir llvm
           tar -xJf llvm.tar.xz -C llvm --strip-components=1
           rm llvm.tar.xz

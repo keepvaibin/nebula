@@ -12,7 +12,7 @@ runs:
         cd "$RUNNER_TEMP"
         curl -fsSL --retry 3 -o dxc.zip \
           "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DXC_RELEASE/$DXC_ARCHIVE"
-        echo "$DXC_SHA256  dxc.zip" | shasum -a 256 -c -
+        echo "$DXC_SHA256  dxc.zip" | sha256sum -c -
         # The archive's paths use backslashes, which unzip warns about (exit 1); .NET's reader takes them as folders.
         pwsh -NoProfile -Command 'Expand-Archive -LiteralPath dxc.zip -DestinationPath dxc'
     - name: Compile the tracer's shaders

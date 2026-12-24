@@ -74,7 +74,7 @@ pub fn placed(m: &MaterialIr) -> Option<(u8, u8)> {
 /// cook writes it into the mesh's first coordinate, which no map of such a material reads (`lay`), and the record reads its
 /// picture by that. None for one thrown from a point, whose third row moves with the place: a sky's, a mirror's.
 pub fn laid(m: &MaterialIr) -> Option<(u8, [[f32; 4]; 2])> {
-    /// J3DTexMtxMode_Projmap, its turn and scale about the centre (no Maya bit).
+    /// The game's mode of a thrown map, its turn and scale about the centre (no Maya bit).
     const PROJMAP: u8 = 8;
     let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
     let mut reads = stages.iter().filter(|s| s.map < 8 && (s.color_in.contains(&TEXEL) || s.color_in.contains(&TEXEL_ALPHA) || s.alpha_in.contains(&ALPHA_TEXEL)));
