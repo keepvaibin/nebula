@@ -6,7 +6,7 @@
 // Each signal's a turns here from its age into the noise left in it, which the blur asks of every tap (rt_denoise_blur.hlsl).
 #include "rt_denoise_common.hlsli"
 
-Texture2D<float4> g_diffuse : register(t9);   // rgb, a the frames
+Texture2D<float4> g_diffuse : register(t9);   // rgb, a the frames (rt_frames_with)
 Texture2D<float4> g_specular : register(t10);
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_move : register(t12);     // z the lobe's roughness
@@ -22,6 +22,8 @@ void fix_pixel(uint2 id, int2 size) {
     const int2 pixel = int2(id);
     const int3 here = int3(pixel, 0);
     float4 diffuse = g_diffuse.Load(here), specular = g_specular.Load(here);
+    diffuse.a = floor(diffuse.a);  // (the rest are the votes: rt_frames_with)
+    specular.a = floor(specular.a);
     const bool young_d = diffuse.a < kYoung, young_s = specular.a < kYoung;
     [branch] if (young_d || young_s) {
         const float4 guide = g_guide.Load(here);

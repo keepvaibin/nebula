@@ -7,6 +7,7 @@
 // surface there (rt_footprint) and read between its pixels by a cubic of five filtered reads where all four about the place are the
 // surface's own, inside those four's range (never negative, never past them). Where the image's place shows another surface the
 // surface's own place is read and its age cut short, so the light starts near what it was.
+// How long a memory lasts is asked of what it holds itself (rt_wide_vote): whole where the light stands, short where it goes on changing.
 // Writes the averages, and for the blurs how far each signal strays from frame to frame and pixel to pixel, both together: the variance
 // about the pixel is never dropped, however old its history.
 // Pass constants: g_pass.w bit 0 the frame before's averages are there.
@@ -20,7 +21,7 @@ Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);
 Texture2D<float4> g_move : register(t14);  // xy the image's move, z the lobe's roughness, w the frames it may hold
-Texture2D<float4> g_diffuse_slow_before : register(t15);   // rgb, a the frames
+Texture2D<float4> g_diffuse_slow_before : register(t15);   // rgb, a the frames and the votes for a change (rt_frames_with)
 Texture2D<float4> g_diffuse_fast_before : register(t16);   // rgb, a the spread
 Texture2D<float4> g_specular_slow_before : register(t17);
 Texture2D<float4> g_specular_fast_before : register(t18);
@@ -94,7 +95,7 @@ bool memory_at(Texture2D<float4> slow, Texture2D<float4> fast, float2 centre, ui
         const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
         m.slow += s.rgb * w;
         m.fast += f.rgb * w;
-        m.frames += s.a * w;
+        m.frames += floor(s.a) * w;
         m.spread += f.a * w;
         least = min(least, s.rgb);
         most = max(most, s.rgb);
@@ -150,9 +151,9 @@ static const uint kWideTaps = 32u;
 static const float kWideReach = 24.0f;
 struct Wide {
     float3 now, fast, slow, off_now, off_kept;
-    float count;
+    float count, votes;
 };
-void wide_add(inout Wide w, float3 now, float3 fast, float3 slow) {
+void wide_add(inout Wide w, float3 now, float3 fast, float3 slow, uint votes) {
     const float3 a = now - fast, b = fast - slow;
     w.now += now;
     w.fast += fast;
@@ -160,14 +161,19 @@ void wide_add(inout Wide w, float3 now, float3 fast, float3 slow) {
     w.off_now += a * a;
     w.off_kept += b * b;
     w.count += 1.0f;
+    w.votes += float(votes & 255u) / 255.0f;
+}
+uint wide_votes(float kept) {
+    return uint(rt_votes_of(kept) * 255.0f + 0.5f);
 }
 // Asked at the corners of squares of 8 x 8, nine in a group, and a pixel follows the four about it that show its surface, the nearer the more. Groups side
 // by side ask the same at the corners they share: with one answer for a whole square it stood in a moving shadow.
 static const uint kCorners = 9u, kTapsAll = kCorners * kWideTaps;
 groupshared uint3 s_tap_d[kTapsAll], s_tap_s[kTapsAll];  // now, fast, slow of each tap (rt_pack_light)
-groupshared uint s_tapped[kTapsAll];                     // bit 0 the diffuse's is there, 1 the specular's
+groupshared uint s_tapped[kTapsAll];                     // bit 0 the diffuse's is there, 1 the specular's; from bit 2 and 10 their votes so far, eight bits each
 struct Change {
     float3 lately, kept;  // rt_widely_followed's
+    float votes;          // rt_votes
 };
 // Summed in two steps, eight threads a corner and then one: by one alone the rest of the group waited, a sixth of the pass.
 static const uint kParts = 8u;
@@ -192,16 +198,17 @@ uint wide_tap(uint2 group, uint flat, int2 size) {
                 const int3 from = int3(int2(floor(float2(pixel) + 0.5f + motion.xy)) + by, 0);
                 const float4 diffuse = g_diffuse.Load(int3(at, 0));
                 if (diffuse.a >= 0.0f && all(from.xy >= 0) && all(from.xy < size) && denoise_same_item(guide, g_guide_before.Load(from))) {
-                    s_tap_d[flat] = uint3(rt_pack_light(diffuse.rgb), rt_pack_light(g_diffuse_fast_before.Load(from).rgb), rt_pack_light(g_diffuse_slow_before.Load(from).rgb));
-                    tapped |= 1u;
+                    const float4 slow = g_diffuse_slow_before.Load(from);
+                    s_tap_d[flat] = uint3(rt_pack_light(diffuse.rgb), rt_pack_light(g_diffuse_fast_before.Load(from).rgb), rt_pack_light(slow.rgb));
+                    tapped |= 1u | wide_votes(slow.a) << 2u;
                 }
                 const int2 near = int2(floor(tap * smoothstep(0.05f, 0.3f, move.z) + 0.5f)), own = pixel + near;
                 const int3 beside = int3(int2(floor(float2(pixel) + 0.5f + move.xy)) + near, 0);
                 if (move.z > 0.05f && all(own >= 0) && all(own < size) && all(beside.xy >= 0) && all(beside.xy < size) && denoise_same_item(guide, g_guide.Load(int3(own, 0))) &&
                     denoise_same_item(guide, g_guide_before.Load(beside))) {
-                    const float4 specular = g_specular.Load(int3(own, 0));
-                    s_tap_s[flat] = uint3(rt_pack_light(specular.rgb), rt_pack_light(g_specular_fast_before.Load(beside).rgb), rt_pack_light(g_specular_slow_before.Load(beside).rgb));
-                    tapped |= specular.a >= 0.0f ? 2u : 0u;
+                    const float4 specular = g_specular.Load(int3(own, 0)), slow = g_specular_slow_before.Load(beside);
+                    s_tap_s[flat] = uint3(rt_pack_light(specular.rgb), rt_pack_light(g_specular_fast_before.Load(beside).rgb), rt_pack_light(slow.rgb));
+                    tapped |= specular.a >= 0.0f ? 2u | wide_votes(slow.a) << 10u : 0u;
                 }
             }
         }
@@ -212,6 +219,7 @@ Change wide_change(Wide w, float spread, float3 slow) {
     Change c;
     c.lately = rt_wide_change(w.now, w.fast, w.off_now, w.count, rt_unperceived(spread, rt_ycocg_luma(slow)), kRtWideSureNow);
     c.kept = rt_wide_change(w.fast, w.slow, w.off_kept, w.count, 0.0f, kRtWideSureKept);
+    c.votes = rt_votes(w.votes / max(w.count, 1.0f), rt_wide_vote(w.fast, w.slow, w.off_kept, w.count), rt_history_scale());
     return c;
 }
 void wide_part(uint part) {
@@ -219,10 +227,10 @@ void wide_part(uint part) {
     [unroll] for (uint k = 0u; k < kWideTaps / kParts; ++k) {
         const uint from = part * (kWideTaps / kParts) + k;
         if ((s_tapped[from] & 1u) != 0u) {
-            wide_add(d, rt_light_of(s_tap_d[from].x), rt_light_of(s_tap_d[from].y), rt_light_of(s_tap_d[from].z));
+            wide_add(d, rt_light_of(s_tap_d[from].x), rt_light_of(s_tap_d[from].y), rt_light_of(s_tap_d[from].z), s_tapped[from] >> 2u);
         }
         if ((s_tapped[from] & 2u) != 0u) {
-            wide_add(s, rt_light_of(s_tap_s[from].x), rt_light_of(s_tap_s[from].y), rt_light_of(s_tap_s[from].z));
+            wide_add(s, rt_light_of(s_tap_s[from].x), rt_light_of(s_tap_s[from].y), rt_light_of(s_tap_s[from].z), s_tapped[from] >> 10u);
         }
     }
     s_part_d[part] = d;
@@ -235,6 +243,7 @@ Wide wide_both(Wide a, Wide b) {
     a.off_now += b.off_now;
     a.off_kept += b.off_kept;
     a.count += b.count;
+    a.votes += b.votes;
     return a;
 }
 void wide_sum(uint2 group, uint which) {
@@ -276,6 +285,7 @@ void remember_pixel(uint2 id, uint2 local, int2 size) {
     }
     About about_d = sums_about(sum_d), about_s = sums_about(sum_s);
     RtMemory was_d = (RtMemory)0, was_s = (RtMemory)0;
+    float votes_d = 0.0f, votes_s = 0.0f;
     if ((g_pass.w & 1u) != 0u && g_kept.z != 0u) {
         const float4 motion = g_motion.Load(here);
         if (motion.z > 0.0f) {
@@ -318,6 +328,8 @@ void remember_pixel(uint2 id, uint2 local, int2 size) {
                     const float share = near[k] / all_near;
                     by_d.lately += s_change_d[four[k]].lately * share;
                     by_d.kept += s_change_d[four[k]].kept * share;
+                    votes_d += s_change_d[four[k]].votes * share;
+                    votes_s += s_change_s[four[k]].votes * share;
                     by_s.lately += s_change_s[four[k]].lately * share;
                     by_s.kept += s_change_s[four[k]].kept * share;
                 }
@@ -336,14 +348,17 @@ void remember_pixel(uint2 id, uint2 local, int2 size) {
     float changed_d = 0.0f, changed_s = 0.0f;
     RtMemory d = was_d, s = was_s;
     if (about_d.count > 0.0f) {
-        d = rt_remember(was_d, own_d.a >= 0.0f ? lerp(own_d.rgb, about_d.mean, about_d.lone) : about_d.mean, about_d.mean, about_d.middle, about_d.grain, rt_lasts(kRtSlowFrames, rate), rate, changed_d);
+        d = rt_remember(was_d, own_d.a >= 0.0f ? lerp(own_d.rgb, about_d.mean, about_d.lone) : about_d.mean, about_d.mean, about_d.middle, about_d.grain,
+                        rt_frames_sure(rt_lasts(kRtSlowFrames, rate), votes_d, rate), rate, changed_d);
     }
     if (about_s.count > 0.0f) {
-        s = rt_remember(was_s, own_s.a >= 0.0f ? lerp(own_s.rgb, about_s.mean, about_s.lone * smoothstep(0.03f, 0.2f, move.z)) : about_s.mean, about_s.mean, about_s.middle, about_s.grain, max(move.w, 1.0f), rate, changed_s);
+        s = rt_remember(was_s, own_s.a >= 0.0f ? lerp(own_s.rgb, about_s.mean, about_s.lone * smoothstep(0.03f, 0.2f, move.z)) : about_s.mean, about_s.mean, about_s.middle, about_s.grain,
+                        rt_frames_sure(max(move.w, 1.0f), votes_s, rate), rate, changed_s);
     }
-    g_diffuse_slow[id] = rt_finite(float4(d.slow, d.frames));
+    const float toss = denoise_turn(id, g_more.y) / 6.2831853f;
+    g_diffuse_slow[id] = rt_finite(float4(d.slow, rt_frames_with(d.frames, votes_d, toss)));
     g_diffuse_fast[id] = rt_finite(float4(d.fast, d.spread));
-    g_specular_slow[id] = rt_finite(float4(s.slow, s.frames));
+    g_specular_slow[id] = rt_finite(float4(s.slow, rt_frames_with(s.frames, votes_s, toss)));
     g_specular_fast[id] = rt_finite(float4(s.fast, s.spread));
     // Over space and over time at once, never the one for the other.
     const float stray_d = rt_stray(about_d.grain, d.spread), stray_s = rt_stray(about_s.grain, s.spread);

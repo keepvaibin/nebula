@@ -556,18 +556,22 @@ struct Memory {
     // What the pixels far about say of the light (rt_denoise_temporal.hlsl wide_tap): thirty-two over a disc of 24
     // at each corner of a group of 8 x 8, and its pixels between the four corners' answers.
     uint turns = 0u;  // 0: they are not asked
-    void follow(const std::vector<float3>& now) {
+    bool sure = true;  // whether their votes shorten a memory (rt_frames_sure)
+    std::vector<float> votes = std::vector<float>(kWide * kWide), said = votes;
+    void follow(const std::vector<float3>& now, float rate) {
         struct Taps {
             float3 sum, fast, slow, off_now, off_kept;
         };
         struct Change {
             float3 lately, kept;
+            float votes;
         };
         std::vector<Change> found(kWide * kWide / 64);
         for (int corner = 0; corner < kWide * kWide / 64; ++corner) {
             const float turn = 6.2831853f * rt_random(turns);
             const int px = corner % (kWide / 8) * 8, py = corner / (kWide / 8) * 8;
             Taps all;
+            float before = 0.0f;
             for (int k = 0; k < 32; ++k) {
                 const float angle = static_cast<float>(k) * 2.39996323f + turn, away = 24.0f * std::sqrt((static_cast<float>(k) + 0.5f) / 32.0f);
                 const int x = px + static_cast<int>(std::floor(away * std::cos(angle) + 0.5f)), y = py + static_cast<int>(std::floor(away * std::sin(angle) + 0.5f));
@@ -578,10 +582,12 @@ struct Memory {
                 all.slow = all.slow + was[at].slow;
                 all.off_now = all.off_now + a * a;
                 all.off_kept = all.off_kept + b * b;
+                before += rt_votes_of(f16tof32(f32tof16(rt_frames_with(was[at].frames, votes[at], rt_random(turns))))) / 32.0f;
             }
             const RtMemory& own = was[static_cast<size_t>(py * kWide + px)];
             found[static_cast<size_t>(corner)] = {rt_wide_change(all.sum, all.fast, all.off_now, 32.0f, rt_unperceived(own.spread, rt_ycocg_luma(own.slow)), kRtWideSureNow),
-                                                  rt_wide_change(all.fast, all.slow, all.off_kept, 32.0f, 0.0f, kRtWideSureKept)};
+                                                  rt_wide_change(all.fast, all.slow, all.off_kept, 32.0f, 0.0f, kRtWideSureKept),
+                                                  rt_votes(before, rt_wide_vote(all.fast, all.slow, all.off_kept, 32.0f), rate)};
         }
         std::vector<RtMemory> after = was;
         for (int i = 0; i < kWide * kWide; ++i) {
@@ -589,10 +595,12 @@ struct Memory {
             const float4 near = rt_corner_shares(uint2(static_cast<uint>(i % kWide % 8), static_cast<uint>(i / kWide % 8)));
             const float shares[4] = {near.x, near.y, near.z, near.w};
             float3 about, lately, kept;
+            said[static_cast<size_t>(i)] = 0.0f;
             for (int c = 0; c < 4; ++c) {
                 const Change& there = found[static_cast<size_t>((gy + c / 2) % groups * groups + (gx + c % 2) % groups)];
                 lately = lately + there.lately * shares[c];
                 kept = kept + there.kept * shares[c];
+                said[static_cast<size_t>(i)] += there.votes * shares[c];
             }
             for (int k = 0; k < 9; ++k) {
                 about = about + now[static_cast<size_t>((i / kWide + k / 3 - 1 + kWide) % kWide * kWide + (i % kWide + k % 3 - 1 + kWide) % kWide)] * (1.0f / 9.0f);
@@ -603,12 +611,13 @@ struct Memory {
             }
         }
         was.swap(after);
+        votes.swap(said);
     }
     // The mean of what is shown over the wall.
     float3 frame(const std::vector<float3>& now, float most, Fault fault, float rate = 1.0f) {
         float3 all;
         if (turns != 0u) {
-            follow(now);
+            follow(now, rate);
         }
         for (int y = 0; y < kWide; ++y) {
             for (int x = 0; x < kWide; ++x) {
@@ -634,7 +643,7 @@ struct Memory {
                     m.frames = min(m.frames + 1.0f, most);
                     m.slow = lerp(m.slow, now[i], 1.0f / m.frames);
                 } else {
-                    m = rt_remember(m, now[i], light, first, grain, most, rate, changed);
+                    m = rt_remember(m, now[i], light, first, grain, sure ? rt_frames_sure(most, votes[i], rate) : most, rate, changed);
                     if (fault == Fault::Own && was[i].frames >= 0.5f) {
                         const float by = std::abs(rt_perceive(light).x - rt_perceive(was[i].fast).x);
                         m.spread = std::sqrt(lerp(was[i].spread * was[i].spread, by * by, 1.0f / min(was[i].frames + 1.0f, kRtSpreadFrames)));
@@ -798,6 +807,63 @@ static void a_swelling_light_is_followed_by_the_wall_about_it() {
     g_ok = g_ok && good;
     std::printf("a light that swells threefold in a second is shown %.1f %% off with a little grain, %.1f %% where one ray in two brings it; one in five still: %.1f %% of grain, %.1f %% with the far"
                 " pixels asked: %s\n", off[Fine] * 100.0, off[Few] * 100.0, off[Alone] * 100.0, off[Still] * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// How sure a memory is (rt_wide_vote, rt_frames_sure): on a wall whose light stands, of coloured rays each kept for eight frames and shared with a neighbour half
+// of the time, the votes change nothing at all; where bars of light go over it, whose sum over a disc changes little, it holds a third less and more, and what is
+// shown is nearer to the light. The fault: the votes shorten nothing.
+static void a_light_that_goes_on_changing_is_not_held_long() {
+    double frames[2] = {}, off[2][2] = {};
+    float most = 0.0f;
+    for (int moves = 0; moves < 2; ++moves) {
+        for (int asked = 0; asked < 2; ++asked) {
+            Memory memory;
+            memory.turns = 9u;
+            memory.sure = asked == 1 && !g_blind;
+            uint seed = 43u;
+            int counted = 0;
+            std::vector<float3> held(kWide * kWide, float3{1.0f, 1.0f, 1.0f}), wall(kWide * kWide);
+            for (int f = 0; f < 200; ++f) {
+                const auto light = [&](int i) {
+                    return 0.4f + (moves != 0 ? 0.2f * std::cos(6.2831853f * (static_cast<float>(i % kWide) - 0.6f * static_cast<float>(f)) / static_cast<float>(kWide)) : 0.0f);
+                };
+                const std::vector<float3> last = held;
+                for (int i = 0; i < kWide * kWide; ++i) {
+                    if (rt_random(seed) < 0.125f) {
+                        const float bright = rt_random(seed) < 0.5f ? 1.6f : 0.4f, hue = 0.5f * (2.0f * rt_random(seed) - 1.0f);
+                        held[static_cast<size_t>(i)] = {bright * (1.0f + hue), bright, bright * (1.0f - hue)};
+                    } else if (rt_random(seed) < 0.07f) {
+                        const int x = i % kWide + static_cast<int>(17.0f * rt_random(seed)) - 8, y = i / kWide + static_cast<int>(17.0f * rt_random(seed)) - 8;
+                        held[static_cast<size_t>(i)] = last[static_cast<size_t>((y + kWide) % kWide * kWide + (x + kWide) % kWide)];
+                    }
+                }
+                for (int i = 0; i < kWide * kWide; ++i) {
+                    constexpr int kAt[7][2] = {{0, 0}, {2, 1}, {-1, 2}, {-3, 0}, {-1, -2}, {1, -3}, {3, -1}};
+                    float3 sum;
+                    for (const auto& by : kAt) {
+                        sum = sum + held[static_cast<size_t>((i / kWide + by[1] + kWide) % kWide * kWide + (i % kWide + by[0] + kWide) % kWide)] * (light(i) / 7.0f);
+                    }
+                    wall[static_cast<size_t>(i)] = sum;
+                }
+                memory.frame(wall, kRtSlowFrames, Fault::None);
+                for (std::size_t i = 0; f >= 80 && moves == 0 && i < memory.votes.size(); ++i) {
+                    most = std::max(most, memory.votes[i]);
+                }
+                for (int i = 0; f >= 80 && i < kWide * kWide; i += 5, ++counted) {
+                    const RtMemory& m = memory.was[static_cast<size_t>(i)];
+                    const double by = static_cast<double>(m.slow.y / light(i)) - 1.0;
+                    off[moves][asked] += by * by;
+                    frames[moves] += asked == 1 ? static_cast<double>(m.frames) : 0.0;
+                }
+            }
+            off[moves][asked] = std::sqrt(off[moves][asked] / counted);
+            frames[moves] /= asked == 1 ? counted : 1;
+        }
+    }
+    const bool good = g_blind ? frames[1] > 27.0 && off[1][1] == off[1][0] : most < kRtVotesStill && off[0][1] == off[0][0] && frames[1] < 20.0 && off[1][1] < 0.95 * off[1][0];
+    g_ok = g_ok && good;
+    std::printf("a standing light has %.2f of the votes against it at most, is held %.1f frames and shown %.2f %% off, %.2f %% without them; bars that go over the wall %.1f frames, %.1f %% off, %.1f %%"
+                " without: %s\n", static_cast<double>(most), frames[0], off[0][1] * 100.0, off[0][0] * 100.0, frames[1], off[1][1] * 100.0, off[1][0] * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A pixel with no neighbour of its own surface, a finger's or a strap's: its rays' noise is no change of its light (rt_grain_alone). One ray in three
@@ -2167,6 +2233,7 @@ int main() {
         a_memory_lasts_as_long_at_any_rate();
         a_quiet_light_is_shown_as_it_comes();
         a_swelling_light_is_followed_by_the_wall_about_it();
+        a_light_that_goes_on_changing_is_not_held_long();
         a_pixel_alone_keeps_its_memory();
         an_uncovered_patch_stays_smooth();
         a_lone_ray_is_shared();

@@ -164,6 +164,34 @@ RtMemory rt_widely_followed(RtMemory m, float3 lately, float3 kept, float3 about
     }
     return m;
 }
+// How sure a memory is still of the light there is now (NRD's and A-SVGF's history confidence), told from what is remembered. At each corner the wide
+// disc votes whether the fast average has left the slow one, from a third of what a sure answer takes; the votes are then averaged over the disc and over
+// kRtVoteFrames, carried along with the surface. Noise votes a tenth of the time, 0.29 of it at the most; a light that goes on changing
+// votes about half of it and more. So a bar of light that turns over a wall is told, whose sum over the disc stays as it was. Where nothing changes the
+// confidence is 1 and the memory whole; where all votes say so it holds kRtMovingFrames.
+static const float kRtVoteSure = 1.5f, kRtVoteFrames = 8.0f, kRtVotesStill = 0.35f, kRtVotesMoved = 0.5f, kRtMovingFrames = 8.0f;
+float rt_wide_vote(float3 fast, float3 slow, float3 square, float n) {
+    const float m = max(n, kRtWideFewest), light = rt_ycocg_luma(slow) / m;
+    const float3 mean = (fast - slow) / m;
+    return n < kRtWideFewest ? 0.0f : max(rt_wide_sure(mean.x, square.x, m, light, 0.0f, kRtVoteSure),
+                                          max(rt_wide_sure(mean.y, square.y, m, light, 0.0f, kRtVoteSure), rt_wide_sure(mean.z, square.z, m, light, 0.0f, kRtVoteSure)));
+}
+float rt_votes(float before, float vote, float rate) {
+    return lerp(before, vote, 1.0f / rt_lasts(kRtVoteFrames, rate));
+}
+float rt_frames_sure(float most, float votes, float rate) {
+    return lerp(most, min(most, rt_lasts(kRtMovingFrames, rate)), saturate((votes - kRtVotesStill) / (kRtVotesMoved - kRtVotesStill)));
+}
+// The frames, whole, and the votes (0 to 1, half of them the fraction) in one half float, as fine as it holds them there; `toss` a random number, 0 to
+// 1, rounds: a step less than the half float's own would never add up.
+float rt_frames_with(float frames, float votes, float toss) {
+    const float whole = floor(frames + 0.5f), steps = whole < 32.0f ? 32.0f : whole < 64.0f ? 16.0f : 8.0f;
+    return whole > 0.0f ? whole + 0.5f * min(floor(votes * steps + toss) / steps, 1.0f) : 0.0f;
+}
+float rt_votes_of(float kept) {
+    return 2.0f * (kept - floor(kept));
+}
+
 // How far a light strays from frame to frame, from its perceived spread (rt_perceive: log2(1 + light)).
 float rt_unperceived(float spread, float light) {
     return spread * 0.6931472f * (1.0f + light);
