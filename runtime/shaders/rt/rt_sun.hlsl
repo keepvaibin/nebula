@@ -153,10 +153,6 @@ float4 sun_ray(int2 pixel, bool second) {
     g_ray_own_slot = 0xFFFFFFFFu;
     if (occluder >= 0.0f) {
         v = float4(share, share, share, min(occluder + clear, kFarthestOccluder));
-        if (!second) {
-            InterlockedAdd(g_counters[18], 1u);
-            rt_count_occluder(a.on_water, met);
-        }
     } else {
         float first;
         float3 tint = float3(1.0f, 1.0f, 1.0f);  // below high, blended things cast no shadow
@@ -167,12 +163,8 @@ float4 sun_ray(int2 pixel, bool second) {
             g_sun_even = true;  // the lines of the waves are laid on after the filters (rt_apply.hlsl sun_lines)
             tint = let_through_from(from, toward, 200000.0f, a.on_water, first);
         }
-        const bool dimmed = first >= 0.0f && dot(tint, float3(0.2126f, 0.7152f, 0.0722f)) < 0.05f;
         if (first >= 0.0f) {
             v = float4(tint, min(first + clear, kFarthestOccluder));
-        }
-        if (!second) {
-            rt_count_occluder(a.on_water, dimmed ? kOccluderBlended : kOccluderReached);
         }
     }
     return v;
@@ -240,17 +232,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     if (id.x < width && id.y < height && (!layer_two || item != 0u)) {
         const float4 guide = g_guide.Load(int3(pixel, 0));
         const bool none = guide.a == 0.0f || (g_more.z & 1u) == 0u || rt_part(kPartSun) == 0u;
-        if (layer_two) {
-            const bool layer_water = (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 44u) & 255u) == kClassWater;
-            rt_count_occluder(layer_water, guide.a == 0.0f || (g_more.z & 1u) == 0u ? kOccluderNoSurface : kOccluderLayerTwo);
-            rt_count_layer_item(layer_water, item - 1u);
-        }
         float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);
         // (The sun's part off, where only the clear layer's pass runs: the sun unshadowed, no ray.)
         if (!none) {
             const RtSurface s = rt_surface(pixel, guide, g_normals.Load(int3(pixel, 0)), g_motion.Load(int3(pixel, 0)).w);
             const SunAsk a = sun_ask(pixel, guide, s);
-            InterlockedAdd(g_counters[16], 1u);
             asked = a.asked;
             if (!asked) {
                 // Its V is no sample of the light beside it: told apart (kSunUnasked), or a turning body's shaded side took the 1 of the faces
@@ -258,7 +244,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
                 if (!layer_two) {
                     v.w = kSunUnasked;
                 }
-                rt_count_occluder(a.on_water, kOccluderTurned);
             }
         }
         if (asked) {

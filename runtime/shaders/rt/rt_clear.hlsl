@@ -19,8 +19,7 @@
 // Every clear surface is its optics alone: no picture the game paints over a copy of the frame, over a mirror's view or
 // as a painted reflection is laid over the traced view or the traced mirror (RT-AAA spec, Rule 0). Under
 // water the surface is seen from inside: T alone (rt_transmit.hlsl's Snell window and total internal reflection).
-// Where T was not traced the pixel is left to the opaque layer (a 0). In the developer's view 1 the pixel shows how T's walk
-// ended (rt_transmit.hlsl transmit_why); in view 2 (1 - F) T alone, in view 5 (the specular picture) F R and the glint
+// Where T was not traced the pixel is left to the opaque layer (a 0). In the developer's view 1 the pixel shows T; in view 2 (1 - F) T alone, in view 5 (the specular picture) F R and the glint
 // alone, in view 6 nothing (the opaque layer under it seen).
 // The air between the eye and the surface (a stage with air): its light added, the rest let through by its share.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z bit 1 the air's
@@ -325,7 +324,7 @@ void clear_pixel(uint3 id, bool lone) {
         return;
     }
     if (view == 1u) {
-        g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T's walk (rt_transmit.hlsl transmit_why)
+        g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T alone
         return;
     }
     rt_shade_begin(g_pass.w);

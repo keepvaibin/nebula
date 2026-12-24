@@ -149,9 +149,8 @@ inline constexpr unsigned kPassSea = 4u, kPassSeaRegister = 32u, kPassSeaArrays 
 inline constexpr unsigned kPassMeshArenas = 8u, kPassMeshBuffers = kPassMeshArenas + 1u;
 // The counters a pass may add to (u8), read back a frame later: numbers for proofs and diagnostics.
 inline constexpr unsigned kCounters = 64u;
-// After them, a diagnostic's bins (rt_dev sun_occluders): each sun ray's blocker counted by its item, the item's index
-// in the frame's list (kOccluderBins - 1: past the bins); first for the second layer's water surfaces, then for every
-// other surface. Cleared and read back only while the diagnostic counts (Backend::count_occluders).
+// After them, a diagnostic's bins (--diagnostics rt-items, rt-signals), cleared and read back only while one counts
+// (Backend::count_occluders).
 inline constexpr unsigned kOccluderBins = 4096u;
 inline constexpr unsigned kCounterWords = kCounters + 2u * kOccluderBins;
 // The SHaRC radiance cache's registers (rt_bindings.hlsli): two buffers of the tracer's, each read as a ByteAddressBuffer
