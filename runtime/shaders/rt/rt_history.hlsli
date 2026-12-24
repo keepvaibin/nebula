@@ -341,11 +341,12 @@ float rt_light_weight(float apart, float left, float light) {
 // What noise parts them by is known: how far such a mean strays from frame to frame, `spread` as the memory has found it and at the least the nine's own `grain`,
 // by what is left of it after the frames behind each (rt_noise_left). A step strays too, for as long as the fast average is on its way: kRtChangeShare of what
 // parts the two is taken out of the spread, or a step of a tenth made itself so much room that it was never told.
-// Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not. rt_followed answers a step past the noise in the
+// Under kRtChangeLeast of that room the memory is sure, from kRtChangeWhole on it is not: at 1.3 and 1.7 the light of Cannon Fleet's turning flames was told too
+// late (12.8 % of the picture off by over 8 after a run, 11.7 % so), and a standing picture's grain is the same within a hundredth. rt_followed answers a step past the noise in the
 // frame it comes, and holds the slow average within its own room of the fast one: this tells the smaller change of a quiet light, which stays inside that
 // room for as long as the memory is. Sure, the memory holds all of its frames, else no more than kRtMovingFrames.
 static const float kRtMovingFrames = 5.0f, kRtChangeVotes = 5.0f;
-static const float kRtChangeLeast = 1.3f, kRtChangeWhole = 1.7f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f, kRtChangeShare = 0.5f;
+static const float kRtChangeLeast = 0.6f, kRtChangeWhole = 0.8f, kRtChangeLight = 0.004f, kRtChangeDark = 2e-4f, kRtChangeShare = 0.5f;
 float rt_sure(float3 fast, float3 slow, float votes, float spread, float grain, float frames, float held, float rate) {
     const float3 lately = rt_perceive(fast), long_ = rt_perceive(slow);
     const float gap = rt_apart(lately, long_), step_ = kRtChangeShare * gap, strays = max(sqrt(max(spread * spread - step_ * step_, 0.0f)), grain);
