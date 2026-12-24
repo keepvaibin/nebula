@@ -1193,7 +1193,18 @@ bool an_instance_is_asked_only_where_it_must_be() {
     ok &= expect(rt_items_hold_shells(items), "a cone of light is");
     items[4u * kRtItemWords + 1u] = 0u;
     items[4u * kRtItemWords + kRtItemClassWord] = 8u;
-    return ok & expect(rt_items_hold_shells(items), "a ghost is");
+    ok &= expect(rt_items_hold_shells(items), "a ghost is");
+    // What a sun ray passes through and leaves with less light (rt_items_tint). Planted: what adds light alone; solids alone.
+    ok &= expect(rt_items_tint(items), "a ghost takes some of the sun's light");
+    items[4u * kRtItemWords + 1u] = 1u << 27u;
+    ok &= expect(rt_items_tint(items), "water does too");
+    items[1u * kRtItemWords + kRtItemClassWord] = 1u;
+    ok &= expect(!rt_items_tint(items) && !rt_items_tint({}), "a cone of light and solids take none");
+    for (const std::uint32_t klass : {kRtItemClassGlass, kRtItemClassFall}) {
+        items[1u * kRtItemWords + kRtItemClassWord] = klass;
+        ok &= expect(rt_items_tint(items), "glass and a fall do");
+    }
+    return ok;
 }
 
 // Water has no holes: a water draw whose program leaves pixels out by their alpha is found by the eye's ray, whole, and no ray asks that test;

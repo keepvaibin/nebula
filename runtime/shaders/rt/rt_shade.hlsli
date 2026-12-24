@@ -2237,6 +2237,9 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
                 slot = s.t[k] > s.t[slot] ? k : slot;
             }
             if (!(at_t < s.t[slot])) {
+                if (!water_wanted || s.w_t <= at_t) {
+                    query.CommitNonOpaqueTriangleHit();  // four nearer ones are held, and the water: nothing past this face counts, so the ray ends at it
+                }
                 continue;
             }
         } else {

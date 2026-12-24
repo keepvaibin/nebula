@@ -224,6 +224,8 @@ static const uint kRtHasBubbles = 1u << 28u;
 static const uint kRtPassCounts = 1u << 29u;
 // The frame's items hold a shell of a mirror's look (rt_walk.h kRtHasShells): a look walks the blended things for one (rt_shade.hlsli).
 static const uint kRtHasShells = 1u << 30u;
+// Something in the scene takes some of the sun's light that passes through it (rt_walk.h kRtHasTints): let_through_from asks for it.
+static const uint kRtHasTints = 1u << 31u;
 static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 
@@ -1162,6 +1164,10 @@ static const uint kItemAdds = 1u << 27u;  // rt_glue.cpp kRtItemAdds: blend add,
 // it, so a layer the ray meets (the next crest of its own waves, the sheet it is drawn twice as) is a face crossed
 // and no way under water.
 float3 let_through_from(float3 origin, float3 direction, float reach, bool on_water, out float first) {
+    first = -1.0f;
+    if ((g_more.z & kRtHasTints) == 0u) {
+        return float3(1.0f, 1.0f, 1.0f);  // nothing in the scene does
+    }
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
@@ -1175,7 +1181,6 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     float4 layer[4];
     uint held = 0u, water_slot = 4u;  // water_slot: where the one layer of water stands (4: none)
     float water_first = 3.0e38f;      // the nearest water face
-    first = -1.0f;
     // The way the ray runs inside water: its water layers' count (hits within kWaterLayer of a layer met
     // are that layer) and the nearest and farthest.
     uint waters = 0u;

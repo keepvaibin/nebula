@@ -616,6 +616,18 @@ inline constexpr std::uint32_t kRtItemClassGlass = 3u, kRtItemClassWater = 9u, k
     }
     return false;
 }
+// Whether an item of the table takes some of the light that passes through it (rt_common.hlsli let_through_from): glass, water, a fall, a
+// translucent thing. What only adds light takes none.
+[[nodiscard]] inline bool rt_items_tint(std::span<const std::uint32_t> items) noexcept {
+    constexpr std::uint32_t adds = 1u << 27u, translucent = 8u;  // rt_glue.cpp kRtItemAdds; rt_frame.hlsli kClassTranslucent
+    for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
+        const std::uint32_t klass = items[at + kRtItemClassWord] & 255u;
+        if ((items[at + 1u] & adds) == 0u && (klass == kRtItemClassGlass || klass == translucent || klass == kRtItemClassWater || klass == kRtItemClassFall)) {
+            return true;
+        }
+    }
+    return false;
+}
 // Item word 14 bit 25 (rt_glue.cpp rt_keep_glow_lamps): the item is the body of a lamp of this frame's list, whose own shadow rays pass it.
 inline constexpr std::size_t kRtItemGlowWord = 14u;
 inline constexpr std::uint32_t kRtItemGlowBody = 1u << 25u;
@@ -769,6 +781,8 @@ inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
 inline constexpr std::uint32_t kRtPassCounts = 1u << 29u;
 // The frame's items hold a shell of a mirror's look (rt_items_hold_shells, or paint).
 inline constexpr std::uint32_t kRtHasShells = 1u << 30u;
+// The frame's scene holds something a sun ray passes through and leaves with less light (rt_items_tint, or the water's rings).
+inline constexpr std::uint32_t kRtHasTints = 1u << 31u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.

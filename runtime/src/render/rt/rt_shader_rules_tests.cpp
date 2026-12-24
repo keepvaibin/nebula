@@ -738,6 +738,8 @@ bool a_ring_is_never_read_as_the_drawn_mesh() {
     ok &= expect(holds(met, "w_instance = query.CandidateInstanceIndex();") &&
                      holds(met, "if (s.water) {\n        s.w_triangle = rt_hit_triangle(w_instance, s.w_triangle);"),
                  "the water a look's one walk finds names its ring");
+    ok &= expect(holds(body(common, "float3 let_through_from("), "if ((g_more.z & kRtHasTints) == 0u) {\n        return float3(1.0f, 1.0f, 1.0f);"),
+                 "the sun is not asked what it passes through in a scene with nothing that takes its light");
     ok &= expect(holds(body(common, "float3 let_through_from("), "caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle)"),
                  "the water a light passes names its ring");
     ok &= expect(holds(body(transmit, "bool own_face("), "triangle_ = rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex());"),
@@ -883,8 +885,8 @@ bool the_clear_tiles_are_all_taken() {
 }
 
 // A look's leg walks the blended instances once (rt_shade.hlsli rt_look_shells_met): its shells and, where the leg
-// asks for it, its nearest water face by rt_water_nearest's own test, the nearest shells kept (the walk goes to
-// its end). Walked once for the shells and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's
+// asks for it, its nearest water face by rt_water_nearest's own test, the nearest shells kept (the walk ends at a face farther than
+// every shell it holds once those are four and the water, if asked for, is nearer too). Walked once for the shells and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's
 // M6 at 2560x1440, 42 in one walk.
 bool a_look_walks_the_blended_once() {
     const std::string text = shader("rt_shade.hlsli");
@@ -895,6 +897,13 @@ bool a_look_walks_the_blended_once() {
                  "the nearest water face by rt_water_nearest's test, from its start");
     ok &= expect(holds(met, "if (!(at_t < s.t[slot])) {") && !holds(met, "query.Abort();"),
                  "the shells kept are the nearest, whatever order the walk offers them in");
+    // Planted: ended with the water still to find.
+    const auto ends = [](const std::string& walk) {
+        return holds(walk, "if (!(at_t < s.t[slot])) {\n                if (!water_wanted || s.w_t <= at_t) {\n                    query.CommitNonOpaqueTriangleHit();");
+    };
+    std::string early = met;
+    const std::size_t asked = early.find("if (!water_wanted || s.w_t <= at_t) {");
+    ok &= expect(ends(met) && asked != std::string::npos && !ends(early.erase(asked, 37u)), "and the ray ends where no farther face can count");
     ok &= expect(holds(body(text, "bool rt_water_nearest(float3 origin"), "if (!rt_water_candidate(candidate, origin, dir, at_t)) {"),
                  "rt_water_nearest takes the same faces");
     const std::string look = body(text, "RtLook rt_look(float3 from");
