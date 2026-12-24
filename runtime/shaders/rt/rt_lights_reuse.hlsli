@@ -16,30 +16,56 @@
 
 #include "rt_sampling.hlsli"
 
-static const uint kLampOthers = 3u;
+static const uint kLampOthers = 2u;
 // The candidates a reservoir carries at most, at 60 pictures a second (rt_lasts: the same time at any rate): with more, a light drawn by a bad
 // chance stayed for as long.
 static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a memory that needs no neighbour's (High)
 
-// This frame's candidates where more lamps reach a pixel than it tries: what each lays there added up, and the tries at even steps along that sum,
-// `first` of a step in. How many of them lie before `until`: one that brings an eighth of the light is among eight tries in every frame, one that
-// brings half takes four and is worked out once. (Taken in one walk, each try by the lamp's share of the sum so far, tries fell into step where
-// many lamps lay alike, and a lamp that brought nearly all of it was missed in one frame of thousands.)
-uint lamp_tried(float until, float step_, float first, uint tries) {
-    return min(uint(max(ceil(until / step_ - first), 0.0f)), tries);
+// This frame's sample out of every lamp that reaches the pixel, in one walk: a lamp that shows `mine` there takes the place of the one held by its share of
+// what has been seen so far (weighted sampling with a reservoir of one: Chao 1982; Bitterli et al. 2020, algorithm 3, with every lamp a candidate). One
+// lamp is held at the end by its share of them all, and `sum` is what they show together, without noise. One number, `u`, serves the whole walk: what is
+// left of it after each answer is even again.
+bool lamp_drawn(float mine, RT_INOUT(float) sum, RT_INOUT(float) u) {
+    sum += mine;
+    const float share = mine / sum;
+    const bool taken = u < share;
+    u = min(taken ? u / share : (u - share) / max(1.0f - share, 1e-7f), 0.99999994f);
+    return taken;
 }
-// Where in the first step they start: the blue noise's number (`drawn`, the middle of one of 256 steps) and a place within that step (`number`, a
-// hash). By the 256 alone a lamp whose share of the sum fell between two of them was tried in no frame, and what it lays was missing for good.
+static const float kLampsStand = 8.0f;  // the candidates such a sample stands for beside the memory's, at most
+// That number: the blue noise's (`drawn`, the middle of one of 256 steps) and a place within that step (`number`, a hash). By the 256 alone a lamp
+// whose share fell between two of them was drawn in no frame, and what it lays was missing for good.
 float lamp_first(float drawn, uint number) {
     return drawn + ((float(number >> 8u) + 0.5f) / 16777216.0f - 0.5f) / 256.0f;
 }
 
 // Whether a pixel shows all of its lamps or the one it kept. The kept one stands for them all: right on average, but its colour and the place of
-// its highlight are its own, and a pixel shows one lamp's for many frames while its neighbour shows another's. What all of them would lay
-// there unshadowed is known from the draw; where `arrives`, the share of it the reservoir finds let through, is about whole, that is shown,
-// by as much as arrives. Where a lamp is hidden the kept one is shown, or the shadow would take the hidden one's colour.
+// its highlight are its own, and a pixel shows one lamp's for many frames while its neighbour shows another's. What all of them lay there unshadowed is
+// known without noise (lamp_drawn); where `arrives`, the share of it the reservoir finds let through, is whole, that is shown, by the share that arrives
+// (the ratio estimator of Heitz, Hill and McGuire 2018, the ratio by the reservoir's rays). A hidden lamp's colour and highlight are in that sum too, so
+// it is shown only where nothing is hidden but what no picture tells: from a fortieth hidden the kept one alone, and never over a hundredth of the light
+// is a hidden lamp's. In the open the share strays from whole by a hundredth or two where the pixel's own memory slides or a neighbour's is asked.
 float lamp_all_shown(float arrives) {
-    return 1.0f - smoothstep(0.06f, 0.16f, abs(arrives - 1.0f));
+    return 1.0f - smoothstep(0.005f, 0.025f, abs(arrives - 1.0f));
+}
+
+// What a reservoir is kept with beside its light: how many candidates stand behind it, and what the surface that kept it is made of, its roughness by
+// steps of a tenth of itself and its metal by sevenths. What a polished metal and the matt paint beside it would show of one lamp is tens of times apart:
+// handed over between them it was a flash of up to hundreds of times the pixel's light. Alike as RTXDI asks of a neighbour's material
+// (RAB_AreMaterialsSimilar), but nearer: a metal's roughness within half of the other's leaves twice the grain. 15 bits: a half float's normal numbers.
+uint lamp_stuff(float roughness, float metal) {
+    return uint((1.0f + log2(clamp(roughness, 0.05f, 1.0f)) / log2(20.0f)) * 31.0f + 0.5f) | uint(saturate(metal) * 7.0f + 0.5f) << 5u;
+}
+bool lamp_same_stuff(uint a, uint b) {
+    return max(a & 31u, b & 31u) - min(a & 31u, b & 31u) <= 2u && a >> 5u == b >> 5u;
+}
+static const uint kLampCountMost = 119u;
+uint lamp_packed(float count, uint stuff) {  // the half float's bits; 0: no reservoir
+    return 1024u + min(uint(max(count, 0.0f) + 0.5f), kLampCountMost) * 256u + stuff;
+}
+void lamp_unpacked(uint bits, RT_OUT(float) count, RT_OUT(uint) stuff) {
+    count = bits < 1024u ? 0.0f : float((bits - 1024u) >> 8u);
+    stuff = bits & 255u;
 }
 
 struct LampSample {

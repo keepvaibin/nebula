@@ -52,6 +52,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Line Light", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Shine", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Pick", ImageFormat::Rgba32ui, RtSize::Full, false},
+    {"Nebula RT Line Ratios", ImageFormat::Rgba16f, RtSize::Half, true},
+    {"line-ratios-before", ImageFormat::Rgba16f, RtSize::Half, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Full, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Full, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -229,7 +231,8 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
 }
 // A node a plan with raw signals leaves out (RtPlan::raw) besides the denoiser's own and what reads its pictures
 // (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce and the
-// reflections, whose hits take the light the screen showed from the built-in one's pictures (indirect-raw and reflect-raw from LightSeen), and the clear layer's where the outside denoiser takes that layer too.
+// reflections, whose hits take the light the screen showed from the built-in one's pictures (indirect-raw and reflect-raw from LightSeen), the cache's paths,
+// which read that filter's first image (sharc-update-raw reads the last), and the clear layer's where the outside denoiser takes that layer too.
 constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     if (node.guides) {
         return false;
@@ -237,6 +240,7 @@ constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     switch (node.shader) {
     case RtShader::Sun: return !node.clear;
     case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: case RtShader::Reflect: return true;
+    case RtShader::SharcUpdate: return true;
     case RtShader::ClearTime: return !clear_apart;
     default: return false;
     }
@@ -1111,11 +1115,13 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles || info.size == RtSize::ClearTiles ? ceil_div(width, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(width, 16u) * 16u
+                         : info.size == RtSize::Half   ? ceil_div(width, 2u)
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
                          : info.size == RtSize::Blocks ? ceil_div(height, 16u) * 16u
+                         : info.size == RtSize::Half   ? ceil_div(height, 2u)
                          : info.size == RtSize::ClearTiles ? kRtTileKinds * ceil_div(height, 16u)
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
@@ -1891,7 +1897,9 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
         binds.sharc_data_write = sharc_data_[to];
     }
     if (node.cache == RtCache::Read || node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve) {
-        const std::uint32_t from = node.shader == RtShader::SharcResolve ? other : rest;
+        // (A pass before the update, by its place among the nodes: the table the last resolve wrote.)
+        const bool before = node.shader != RtShader::SharcUpdate && &node <= &kRtNodes[kNodeSharcResolve];
+        const std::uint32_t from = before ? other : rest;
         binds.sharc_hash_read = sharc_hash_[from];
         binds.sharc_data_read = sharc_data_[from];
     }
@@ -1902,7 +1910,7 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
 // (t1, at byte g_pass.w) into the Rgba8 image (rt_noise_fill.hlsl). False when it could not be recorded this frame (the
 // next tries again; the passes read the image as it is meanwhile).
 bool RtWalk::fill_noise(const RtFrameInput& in, const rt::PassBinds& common) {
-    static_assert(sizeof(kRtBlueNoise) == std::size_t{128u} * 128u * 4u);  // one slice; the shader makes the others from it
+    static_assert(sizeof(kRtBlueNoise) == std::size_t{64u} * 64u * 64u * 2u);  // 64 slices of two numbers; the shader lays them out
     const RtUpload bytes = in.allocate(sizeof(kRtBlueNoise), 256u);
     const RtUpload pass = in.allocate(256u, 256u);
     if (bytes.cpu == nullptr || pass.cpu == nullptr) {
@@ -2766,6 +2774,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight) {
                 pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
             }
+            if (node.shader == RtShader::LineLight) {
+                pc.pass[2] = history && lines_before_ ? 1u : 0u;  // g_pass.z bit 0: the ratios of the walk before are there
+            }
+            if (node.shader == RtShader::SharcUpdate) {
+                pc.pass[2] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.z: the sun as traced, the lamps' light are there to read
+            }
             if (node.shader == RtShader::IndirectSky || node.shader == RtShader::IndirectTrace || node.shader == RtShader::Indirect) {
                 // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 the light on what it showed, 2 the dome's counts,
                 // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
@@ -3115,6 +3129,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     guides_before_ = plan.guides;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::Reservoirs)] != 0u;
+    lines_before_ = written[static_cast<std::size_t>(RtRes::LineRatios)] != 0u;
     // Its last pass writes both pictures or none; the path tracer's stand in their images too, but are no history of it.
     denoised_before_ = !plan.paths && written[static_cast<std::size_t>(RtRes::DiffuseOut)] != 0u;
     seen_before_ = written[static_cast<std::size_t>(RtRes::LightSeen)] != 0u;

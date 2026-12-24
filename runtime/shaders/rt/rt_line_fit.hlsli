@@ -77,11 +77,36 @@ bool line_whole(RtSeen seen, LineShines shines, float least, float reach2) {
     return shines.bent <= max(kLineBends * least, kLineOwn * shines.most) && seen.half_ * seen.half_ <= kRtStrandWindow * kRtStrandWindow * reach2;
 }
 
-// How much of the lobe's width a segment may be as one light (rt_strand_shine_of's `small_`): the less it brings, the more, for its middle is off by the
-// square of that.
-static const float kLineOnes = 0.005f;  // of what the lines show there
-float line_small(LineShines shines, float least) {
-    return clamp(sqrt(kLineOnes * least / max(shines.most, 1e-20f)), kStrandOneSmall, 1.0f);
+// The pixels that are worked out where one of each 2 x 2 is, about `pixel`: `base` and those a step `along` and `across` from it, the pixel `part` of a step from
+// `base` in each. They take turns by the frame: in four each pixel is worked out once. `thin`: every second 2 x 2 alone, as on a checkerboard of them whose
+// steps lie aslant, one pixel in eight; in eight frames each is worked out once.
+struct LineGrid {
+    int2 base, along, across;
+    float2 part;
+};
+LineGrid line_grid(int2 pixel, uint frame, bool thin) {
+    const uint turn = frame & 3u;
+    const int turn_x = int(turn & 1u), turn_y = int((turn >> 1u) ^ (turn & 1u)), x = pixel.x - turn_x, y = pixel.y - turn_y;
+    LineGrid grid;
+    if (!thin) {
+        grid.base = int2(pixel.x - (x & 1), pixel.y - (y & 1));
+        grid.along = int2(2, 0);
+        grid.across = int2(0, 2);
+        grid.part = float2(float(x & 1), float(y & 1)) * 0.5f;
+        return grid;
+    }
+    const int shift = int(frame >> 2u & 1u) * 2, u = x + shift + y, v = x + shift - y;  // in quarters of the steps
+    grid.base = int2(turn_x + 2 * ((u >> 2) + (v >> 2)) - shift, turn_y + 2 * ((u >> 2) - (v >> 2)));
+    grid.along = int2(2, 2);
+    grid.across = int2(2, -2);
+    grid.part = float2(float(u & 3), float(v & 3)) * 0.25f;
+    return grid;
+}
+
+// The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_rows), `top` the tree's. Where the walk before it on the same line
+// settled all pieces up to `piece` (`on`), every joint over it that began before it was looked at then, and settled nothing.
+uint line_row_from(bool on, uint piece, uint top) {
+    return on && piece != 0u ? min(top, firstbitlow(piece)) : top;
 }
 
 // How far off a segment's highlight is at most where it is taken from four pixels of a patch of 8 x 8 (rt_lines.hlsli line_own), over what the surface mirrors:

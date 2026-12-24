@@ -255,8 +255,8 @@ bool the_mask_is_made_for_every_raw_frame() {
     return ok;
 }
 
-// The radiance cache's two tables: the update reads one and writes the other, the resolve the other way about, every later
-// pass reads what the resolve wrote; the next frame's update reads what this one's wrote. A resolve that did not run leaves
+// The radiance cache's two tables: the update reads one and writes the other, the resolve the other way about, and what the
+// resolve wrote the next frame's bounce reads, which runs before the update; the next frame's update reads what this one's wrote. A resolve that did not run leaves
 // them where they are. A new stage clears both.
 bool no_pass_reads_the_cache_it_writes() {
     bool ok = true;
@@ -269,7 +269,7 @@ bool no_pass_reads_the_cache_it_writes() {
     const rt::fake::Log& log = rt::fake::log();
     const auto cache = [&](RtShader shader) { return log.shader_cache[static_cast<unsigned>(shader)]; };
     const auto passes = [&](RtShader shader) { return log.shader_passes[static_cast<unsigned>(shader)]; };
-    std::uint32_t added_to = rt::kNoBuffer;
+    std::uint32_t added_to = rt::kNoBuffer, resolved[2] = {rt::kNoBuffer, rt::kNoBuffer};
     for (std::uint32_t n = 0u; n < 4u; ++n) {
         ++world.frame_index;
         ok &= expect(walk.frame(world.input()).recorded != 0u && passes(RtShader::SharcUpdate) == n + 1u && passes(RtShader::SharcResolve) == n + 1u,
@@ -281,7 +281,9 @@ bool no_pass_reads_the_cache_it_writes() {
             ok &= expect(update[half] != rt::kNoBuffer && update[2u + half] != rt::kNoBuffer && update[half] != update[2u + half],
                          "the update reads the one table and adds to the other");
             ok &= expect(resolve[half] == update[2u + half] && resolve[2u + half] == update[half], "the resolve reads what the update added to and writes the other");
-            ok &= expect(bounce[half] == resolve[2u + half] && bounce[2u + half] == rt::kNoBuffer, "later passes read what the resolve wrote");
+            ok &= expect((n == 0u || bounce[half] == resolved[half]) && bounce[half] == update[2u + half] && bounce[2u + half] == rt::kNoBuffer,
+                         "the bounce reads what the frame before's resolve wrote, before the update adds to it");
+            resolved[half] = resolve[2u + half];
         }
         ok &= expect(n == 0u || update[0] == added_to, "each update reads the table the last one added to");
         added_to = update[2];

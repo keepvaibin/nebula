@@ -2429,8 +2429,8 @@ bool RenderCore::rt_takes_lamps() {
             lamp.radius = kRtStarCoreRadius * scale;
             lamp.candela = kRtStarCoreCandela * scale * scale;
         }
-        // The player's form's light, inside his body: his body is its own (RtLamp::slot), its parts inside its sphere
-        // the source (rt_common.hlsli shadow_walk), so his torso does not shade the ground it lights.
+        // The player's form's light, inside his body: his body is its own (RtLamp::slot), which its rays pass over
+        // (rt_common.hlsli shadow_walk), so his torso does not shade the ground it lights.
         if (light.kind == NEBULA_RT_LIGHT_PLAYER && walk_.now != nullptr && walk_.now->list != nullptr) {
             const NebulaFrameList& drawn = *walk_.now->list;
             for (std::uint32_t i = 0; i < drawn.item_count; ++i) {

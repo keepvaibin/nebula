@@ -39,6 +39,16 @@ uint2 line_pack(float4 v) {
 float4 line_unpack(uint2 word) {
     return float4(f16tof32(word.x & 0xFFFFu), f16tof32(word.x >> 16u), f16tof32(word.y & 0xFFFFu), f16tof32(word.y >> 16u));
 }
+// A sum of light in halves (`over` what its rgb are to be taken times), `a` its brightness over how far off it is: kept as how far, the other may be too small for
+// a half.
+uint2 line_part(float4 sum, float3 over) {
+    const float bright = dot(sum.rgb * over, kLuminance);
+    return line_pack(float4(min(sum.rgb, 65000.0f), sum.a > 0.0f ? clamp(bright / sum.a, 1e-3f, 65000.0f) : 65000.0f));
+}
+float4 line_parted(uint2 part, float3 over) {
+    const float4 sum = line_unpack(part);
+    return float4(sum.rgb, dot(sum.rgb * over, kLuminance) / sum.a);
+}
 uint2 line_texel(uint2 tile, uint n) {
     return tile * 16u + uint2(n & 15u, n >> 4u);
 }
@@ -86,10 +96,12 @@ uint line_level() {  // kLineSmooth's: 0 at Ultra, 1 at High
 // highlight (`lobe` 0) and for the sharp one (1) apart: 2 four pixels of the 8 x 8, where nothing in it bends more than an eye can tell; 1 one of each 2 x 2,
 // where that holds between those; 3 the same where it may not, on the lamps' checkerboard alone, whose turns the denoiser joins; 0 every one. One of a 2 x 2 is
 // taken by those that face as it does and are as rough. True: the pixel is worked out itself. Below Ultra no patch asks for more than one of each 2 x 2.
+// On the lamps' checkerboard, which leaves out half the pixels, half of those ones are left out too: one of every second 2 x 2 (rt_line_fit.hlsli
+// line_grid).
 static const float kLineAlike = 0.996f, kLineAsRough = 0.05f;  // 5 degrees, a third of what the denoiser takes for one face
-int2 line_turn() {
-    const uint turn = g_pass.y != 0u || line_level() != 0u ? g_more.y & 3u : 0u;  // (at Ultra without the checkerboard nothing moves from frame to frame)
-    return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));
+LineGrid line_grid_now(int2 pixel) {
+    const bool thin = g_pass.y != 0u;
+    return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);  // (at Ultra without the checkerboard nothing moves from frame to frame)
 }
 uint line_rate(Texture2D<uint2> tiles, int2 pixel, uint lobe) {
     const uint quarter = (uint(pixel.x) >> 3u & 1u) + (uint(pixel.y) >> 3u & 1u) * 2u;
@@ -109,16 +121,22 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
         return all((at - 1) * (at - 6) == 0);
     }
     const bool every = rate == 0u || (rate == 3u && g_pass.y == 0u);
-    const int2 off = pixel - line_turn(), base = pixel - (off & 1);
-    const float2 part = 0.5f * float2(off & 1);
+    const LineGrid grid = line_grid_now(pixel);
+    if (every || all(grid.part == 0.0f)) {
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            from[c] = pixel;
+            share[c] = c == 0u ? 1.0f : 0.0f;
+        }
+        return true;
+    }
     const float3 n = rt_unpack_normal(guide.a);
     float all_ = 0.0f;
     [unroll] for (uint k = 0u; k < 4u; ++k) {
         const int2 step_ = int2(k & 1u, k >> 1u);
-        from[k] = base + step_ * 2;
-        const float2 near_ = lerp(1.0f - part, part, float2(step_));
+        from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;
+        const float2 near_ = lerp(1.0f - grid.part, grid.part, float2(step_));
         share[k] = near_.x * near_.y;
-        if (share[k] > 0.0f && !every) {
+        if (share[k] > 0.0f) {
             const float4 theirs = all(from[k] >= 0) && all(from[k] < size) ? guides.Load(int3(from[k], 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const float rough = materials.Load(int3(from[k], 0)).r;
             const bool alike = theirs.a != 0.0f && theirs.g == guide.g && theirs.b == guide.b && dot(rt_unpack_normal(theirs.a), n) >= kLineAlike &&
@@ -131,7 +149,7 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
     [unroll] for (uint j = 0u; j < 4u; ++j) {
         share[j] /= max(all_, 1e-6f);
     }
-    return every || all((off & 1) == 0) || all_ < 0.45f;
+    return all_ < 0.45f;
 }
 
 struct LampLine {
@@ -163,14 +181,14 @@ LampLine lamp_line(uint index) {
 uint line_self(uint item, uint slot) {
     return item == 0u || (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 56u) >> 25u & 1u) != 0u ? slot : 0xFFFFFFFFu;
 }
-RtStrandLight line_lays(LampLine line_, uint piece, float3 at, float3 n) {
+RtStrandLight line_lays(LampLine line_, RtSeen seen, float3 n) {
     RtStrandLight lays = rt_strand_none();
-    rt_strand_lay(lays, rt_segment_seen(piece, at), n, line_.r2, line_.reach2);
+    rt_strand_lay(lays, seen, n, line_.r2, line_.reach2);
     return lays;
 }
 // The light a segment adds to a white face, through the water on its way; a its brightness over how far off it is.
-float4 line_adds(LampLine line_, uint piece, float3 at, float3 n) {
-    const RtStrandLight lays = line_lays(line_, piece, at, n);
+float4 line_adds(LampLine line_, RtSeen seen, float3 n) {
+    const RtStrandLight lays = line_lays(line_, seen, n);
     const float way = max(length(lays.to), 1.0f);
     return float4(line_.colour * lays.share * ((g_more.z & 4096u) != 0u ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)), dot(line_.colour, kLuminance) * lays.share / way);
 }

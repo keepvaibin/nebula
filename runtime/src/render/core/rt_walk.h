@@ -90,7 +90,8 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
-    LineTiles, LineLight, LineShine, LinePick,
+    // Where many show, how much of their weights' sum the few drawn found, a texel each 2 x 2 pixels, held over the frames (rt_line_light.hlsl).
+    LineTiles, LineLight, LineShine, LinePick, LineRatios, LineRatiosBefore,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
@@ -225,16 +226,15 @@ inline constexpr RtNode kRtNodes[] = {
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::LineLight, "line-light",
-     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles}, {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles, RtRes::Motion, RtRes::GuideBefore, RtRes::LineRatiosBefore},
+     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick, RtRes::LineRatios}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
      {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
-    // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather reads it.
+    // (RtWalk::frame runs it then alone); the gather and the reflections read the table the frame before's resolve wrote.
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
-    {RtShader::SharcUpdate, "sharc-update", {}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
-    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     // Low's sky light: its rays look for the open sky alone, and no reservoir is kept (RtPlanInput::bounce).
     {RtShader::IndirectSky, "indirect-sky", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::IndirectRaw}, RtCache::None,
      RtGrid::Pixels, 0u, 0u, false, true},
@@ -271,6 +271,11 @@ inline constexpr RtNode kRtNodes[] = {
     // The light on what the screen shows, with the signals raw: for the next frame's rays, and this frame's through the clear layer.
     {RtShader::LightSeen, "light-seen", {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::Guide}, {RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
      false, false, false, false, false, false, true},
+    // The cache's update rays, then each cell's mean, which the clear layer and the apply read. Their paths begin on what the screen shows, by the sun and
+    // the lamps as traced there (the raw node as the gather's), so they come after the lamps; before the gather, all its rays waited for the lines' and the lamps'.
+    {RtShader::SharcUpdate, "sharc-update", {RtRes::SunRaw, RtRes::LightsRaw}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
+    {RtShader::SharcUpdate, "sharc-update-raw", {RtRes::SunOut, RtRes::LightsRaw}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true, false, false, false, false, true},
+    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     // The built-in denoiser (rt::BuiltInDenoiser): both signals together, five passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
@@ -466,6 +471,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
            ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::LightSeen) && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
+           (node.shader == RtShader::SharcUpdate && res != RtRes::None) ||
            (node.shader == RtShader::Transmit && (denoised || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
@@ -492,10 +498,11 @@ static_assert(kRtPathsMost % kRtPathsEach == 0u);
 // An image the graph makes: its format, its size, and whether it is a pair (this frame's and the frame before's, by the
 // frame's parity).
 // Blocks: full size, up to whole tiles of 16 pixels.
+// Half: a texel each 2 x 2 pixels, the last of an odd row or column too.
 // Reference: full size, made only while the reference picture is asked for.
 // Froxel: kRtFroxels, a volume. ClearTiles: a texel a tile of 16 x 16 pixels, once a kind (RtClearTiles).
 // Guides: full size, made only while an outside denoiser asks for its guides.
-enum class RtSize : std::uint8_t { Full, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles };
+enum class RtSize : std::uint8_t { Full, Half, Tiles, Blocks, Noise, Reference, Froxel, Guides, ClearTiles };
 struct RtResInfo {
     const char* name;
     rt::ImageFormat format;
@@ -506,6 +513,7 @@ struct RtResInfo {
 // The resource a `Before` is the frame before's image of; the resource itself otherwise.
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
+           : res == RtRes::LineRatiosBefore  ? RtRes::LineRatios
            : res == RtRes::NormalsBefore     ? RtRes::Normals
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
@@ -2067,7 +2075,7 @@ private:
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
     // The radiance cache's two tables, so that no pass reads the one being written (rt_sharc.hlsl): the update reads the table
     // at rest and adds to the other; the resolve reads that and writes the one at rest, which every later pass reads. They
-    // change places after each resolve.
+    // change places after each resolve, so the bounce and the reflections, which come before the update, read the other.
     std::uint32_t sharc_hash_[2] = {rt::kNoBuffer, rt::kNoBuffer}, sharc_data_[2] = {rt::kNoBuffer, rt::kNoBuffer};
     std::uint32_t sharc_rest_ = 0u;
     std::uint32_t clear_counts_ = rt::kNoBuffer;  // the clear tiles' groups (RtClearTiles)
@@ -2102,6 +2110,7 @@ private:
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
+    bool lines_before_ = false;  // and the glowing lines' own: their ratios are there
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
     bool seen_before_ = false;        // the frame before kept the light on what it showed for another denoiser's frames (LightSeen)

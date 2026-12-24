@@ -1320,11 +1320,6 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
     s_shadow_at = stopped ? query.CommittedRayT() : -1.0f;
     return stopped;
 }
-// The same as rt_lights.hlsl's one call has it, whose sphere and choice of walk are no longer read; it goes with that call.
-static const uint kMaskShadowOnly = 0u;
-bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere, bool plain) {
-    return shadow_walk(origin, direction, reach, mask, own, body);
-}
 
 // What an emitter adds at a surface unshadowed, as a share of the surface's own colour: its intensity over the
 // distance squared and its own size squared, by the surface's facing max(n.l, 0) (no wrap),

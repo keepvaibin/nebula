@@ -307,10 +307,10 @@ bool the_indirect_light_plans_its_passes() {
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
             at_gather = node.shader == RtShader::Indirect ? n : at_gather;
         }
-        const std::vector<std::string_view> expected{"sharc-clear", "sharc-update", "sharc-resolve", "indirect-trace", "indirect-order", "indirect"};
+        const std::vector<std::string_view> expected{"sharc-clear", "indirect-trace", "indirect-order", "indirect", "sharc-update", "sharc-resolve"};
         ok &= expect(plan.indirect == indirect, "the plan says whether the sky and bounce light is traced");
         ok &= expect(indirect ? names == expected && at_gather < at_apply : names.empty(),
-                     indirect ? "with the part on: the cache, the gather, then the apply"
+                     indirect ? "with the part on: the gather, the cache by this frame's lamps, then the apply"
                               : "with the part off: none of them");
     }
     // Low's sky light is one small pass, whatever denoiser follows: none of the bounce's, and no reservoir.
@@ -352,7 +352,8 @@ bool the_indirect_light_plans_its_passes() {
             const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
             const bool allowed =
                 (node.shader == RtShader::Apply && (signal || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
-                (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
+                (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || ((node.shader == RtShader::Indirect || node.shader == RtShader::SharcUpdate) && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
+                (node.shader == RtShader::SharcUpdate && res == RtRes::LightsRaw) || (node.shader == RtShader::DenoisePreblur && signal) ||
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
@@ -3256,9 +3257,9 @@ bool raw_signals_skip_the_denoiser() {
                      node.shader == RtShader::ReflectTrace || node.shader == RtShader::IndirectTrace || node.shader == RtShader::HitOrder);
         }).first;
         ok &= expect(own <= 24u, "at most twenty-four passes");
-        for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply, RtShader::Transmit}) {
+        for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply, RtShader::Transmit, RtShader::SharcUpdate}) {
             const auto is = [shader](const RtNode& node) { return node.shader == shader; };
-            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "each composite pass once, raw or not");
+            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "each composite pass and the cache's paths once, raw or not");
         }
     }
     return ok;
@@ -3286,8 +3287,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 7u && with.count + 7u == without.count && at_out < at_guides,
-                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it, the reflections, the light their hits take and the composite, and none of the denoiser's five or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 8u && with.count + 7u == without.count && at_out < at_guides,
+                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce and the cache's paths that read it, the reflections, the light their hits take and the composite, and none of the denoiser's five or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }
@@ -4566,8 +4567,10 @@ bool every_mix_of_parts_plans_a_whole_graph() {
             }
             for (const RtRes res : node.reads) {
                 const bool filtered =
-                    // (The bounce lights what its rays met by the sun as traced; that light has its own filter after it.)
-                    res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::Indirect
+                    // (The bounce lights what its rays met by the sun as traced; that light has its own filter after it. So has what the radiance cache takes of the
+                    // sun and the lamps: a cell's mean of many frames.)
+                    (res == RtRes::SunRaw || res == RtRes::LightsRaw) && node.shader == RtShader::SharcUpdate ? true
+                    : res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::Indirect
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
                         ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::Signals
                     : rt_res_base(res) == res && (res == RtRes::DiffusePre || res == RtRes::SpecularPre || (res >= RtRes::DiffuseSlow && res <= RtRes::SpecularBlur))
@@ -4754,14 +4757,20 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     all.lamps = all.lines = all.indirect = all.reflect = all.clear = all.volume = true;
     const RtPlan plan = rt_plan(all);
     const RtSchedule schedule = rt_schedule(plan);
-    int sun_level = -1, lines_level = -1, lines_at = -1, reflect_at = -1;
+    int sun_level = -1, lines_level = -1, lines_at = -1, reflect_at = -1, lights_level = -1, cache_level = -1, gather_level = -1, first_filter = -1;
     for (std::uint32_t n = 0; n < schedule.count; ++n) {
         const std::string_view name = kRtNodes[schedule.nodes[n]].name;
         sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
         lines_level = name == "lines" ? static_cast<int>(schedule.level[n]) : lines_level;
         lines_at = name == "lines" ? static_cast<int>(n) : lines_at;
         reflect_at = name == "reflect-trace" ? static_cast<int>(n) : reflect_at;
+        lights_level = name == "lights" ? static_cast<int>(schedule.level[n]) : lights_level;
+        cache_level = name == "sharc-update" ? static_cast<int>(schedule.level[n]) : cache_level;
+        gather_level = name == "indirect-trace" ? static_cast<int>(schedule.level[n]) : gather_level;
+        first_filter = name == "denoise-preblur" ? static_cast<int>(schedule.level[n]) : first_filter;
     }
+    ok &= expect(gather_level >= 0 && gather_level <= lights_level && cache_level > lights_level && cache_level == first_filter,
+                 "the cache's paths begin on this frame's lamps beside the first filter, and neither the gather nor the reflections wait for them");
     ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
     ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections' rays come before the lines, which cast none");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");

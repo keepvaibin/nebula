@@ -1505,7 +1505,8 @@ bool no_neighbour_stands_in_for_the_pixel() {
 // beside it; a hit the screen shows takes that light and none of the grid's lamps after it. Planted: the lamps added again beside it.
 bool each_light_is_counted_once() {
     const std::string lights = shader("rt_lights.hlsl"), out = shader("rt_reflect_out.hlsl"), pre = shader("rt_denoise_preblur.hlsl"), apply = shader("rt_apply.hlsl");
-    bool ok = expect(holds(lights, "pbr_mirrors("), "rt_lights.hlsl: the highlight over what the surface mirrors");
+    bool ok = expect(holds(lights, "/ max(pbr_mirrors(on.look), 1e-3f),") && holds(lights, "rt_in_its_colour(pbr_light_mirror(lit, wide, v, l), on.look.mirror)"),
+                     "rt_lights.hlsl: the highlight over what the surface mirrors, each lobe in the colour it mirrors");
     std::size_t times = 0u;
     for (std::size_t at = out.find("mirrors * "); at != std::string::npos; at = out.find("mirrors * ", at + 1u)) {
         ++times;
@@ -1572,43 +1573,54 @@ bool the_lines_loops_end() {
     const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
     return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
                       holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own = min(walk.level, walk.top);") &&
-                      holds(tiles, "const uint many = min(s_found, kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
+                      holds(tiles, "const uint many = min(s_found[cut != 0u ? 1u : 0u], kLineMost);") && holds(light, "const uint many = min(line_word(corner, kLineHead).x, kLineMost);"),
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
-// The glowing lines at one pixel of four (rt_lines.hlsli line_own): over four frames each pixel is worked out once, and between them the four about a pixel
-// give light that runs straight as it is. Planted: the turn left out of where they lie.
-bool the_lines_pixels_take_turns() {
-    const std::string text = shader("rt_lines.hlsli");
-    bool ok = expect(holds(text, "return int2(turn & 1u, (turn >> 1u) ^ (turn & 1u));") && holds(text, "const int2 off = pixel - line_turn(), base = pixel - (off & 1);") &&
-                         holds(text, "const float2 part = 0.5f * float2(off & 1);"),
-                     "rt_lines.hlsli: the turn and the four about a pixel");
-    const auto straight = [](bool by_turn) {
-        int own[4] = {};
-        bool right = true;
-        for (int frame = 0; frame < 4; ++frame) {
-            const int turn[2] = {frame & 1, (frame >> 1) ^ (frame & 1)};
-            for (int p = 0; p < 64; ++p) {
-                const int at[2] = {8 + p % 8, 8 + p / 8};
-                double light = 0.0;
-                for (int k = 0; k < 4; ++k) {
-                    double share = 1.0;
-                    int from[2] = {};
-                    for (int c = 0; c < 2; ++c) {
-                        const int off = (at[c] - turn[c]) & 1, step = (k >> c) & 1;
-                        from[c] = at[c] - (by_turn ? off : at[c] & 1) + 2 * step;
-                        share *= step != 0 ? 0.5 * off : 1.0 - 0.5 * off;
-                    }
-                    right = right && (share == 0.0 || (((from[0] - turn[0]) | (from[1] - turn[1])) & 1) == 0);
-                    light += share * (3.0 * from[0] - 5.0 * from[1]);
-                }
-                right = right && std::abs(light - (3.0 * at[0] - 5.0 * at[1])) < 1e-9;
+// The held ratios of a highlight of many lines (rt_line_light.hlsl line_cell): one texel sums up to four pixels in one word, so no part of it may run into the
+// next; the texel is their mean (their most, planted, ran up by a quarter in five frames where all four are worked out); and every texel is written always.
+bool the_lines_ratios_fit() {
+    const std::string text = shader("rt_line_light.hlsl");
+    const bool ok = expect(holds(text, "kLineRatioFrames = 16.0f, kLineRatioMost = 63.0f;") && holds(text, "return uint(held.x * 4096.0f + 0.5f) | uint(min(held.y, 31.0f)) << 20u | 1u << 27u;") &&
+                               4u * (63u * 4096u + 1u) < 1u << 20u && 4u * 31u < 1u << 7u && 4u < 1u << 5u,
+                           "rt_line_light.hlsl: four pixels' ratios, frames and number each stay in their bits");
+    const auto held = [](bool mean) {  // four pixels draw a ratio about 1 each frame and hold it with their texel's
+        double texel = 0.0, all = 0.0;
+        std::uint32_t seed = 7u;
+        for (int frame = 0; frame < 2000; ++frame) {
+            const double frames = std::min(frame, 15);
+            double sum = 0.0, most = 0.0;
+            for (int pixel = 0; pixel < 4; ++pixel) {
+                seed = seed * 1664525u + 1013904223u;
+                const double own = texel + (2.0 * (seed >> 8u) / 16777216.0 - texel) / (frames + 1.0);
+                sum += own;
+                most = std::max(most, own);
             }
-            ++own[turn[1] * 2 + turn[0]];
+            texel = mean ? sum / 4.0 : most;
+            all += texel;
         }
-        return right && std::all_of(own, own + 4, [](int n) { return n == 1; });
+        return all / 2000.0;
     };
-    return ok & expect(straight(true) && !straight(false), "each pixel's lines are worked out one frame of four, and lie straight between");
+    const bool straight = expect(std::fabs(held(true) - 1.0) < 0.03 && held(false) > 1.2, "a texel's ratio is the mean of its pixels', which drifts nowhere");
+    return ok && straight && expect(holds(text, "sum & 0xFFFFFu) / 4096.0f") && holds(text, "g_ratios[texel] = float4(line_celled(held.x), line_celled(held.y));"), "rt_line_light.hlsl: a texel is read back as it was summed");
+}
+
+// The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
+// that are worked out and those that take from them ask the one function, and the checkerboard keeps no pixel for them but the ones it says.
+bool the_lines_pixels_take_turns() {
+    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl");
+    // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
+    const auto low_is_plain = [&](const std::string& text) {
+        return holds(text, "return rt_part(kPartLights) >= 2u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
+               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "(line_mirrors(material) ? kLineIsShiny << 8u : 0u)");
+    };
+    std::string planted = list;
+    const std::size_t at = planted.find("rt_part(kPartLights) >= 2u && ");
+    return expect(low_is_plain(list) && !low_is_plain(planted.erase(std::min(at, planted.size()), 30u)), "rt_lines.hlsli: Low's lines light bodies alone") &
+           expect(holds(list, "return line_grid(pixel, thin || line_level() != 0u ? g_more.y : 0u, thin);") && holds(list, "const LineGrid grid = line_grid_now(pixel);") &&
+                      holds(list, "if (every || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
+                      holds(light, "const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
+                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
 }
 
 // A reflection's history is read where its image stood (rt_denoise_temporal.hlsl): the specular by the image's own move, on a point of the
@@ -2104,6 +2116,19 @@ bool a_lobes_way_is_drawn_once_for_all() {
         const std::string text = shader(name);
         ok &= expect(holds(text, "rt_ggx_way") && !holds(text, "rt_ggx_reflect("), (std::string(name) + ": the lobe's way is rt_ggx_way's").c_str());
     }
+    // By its caller's two numbers alone: no white one, no way but the lobe's. The planted fault: the mirror's own way where a draw is lost.
+    const std::string drawn = shader("rt_sampling.hlsli");
+    const auto even = [](const std::string& text) {
+        const std::string all_ = body(text, "float3 rt_ggx_drawn(") + body(text, "float3 rt_ggx_way(");
+        return holds(all_, "rt_ggx_from_cap(") && !holds(all_, "rt_random") && !holds(all_, "reflect(");
+    };
+    const std::string ends = "    return rt_ggx_from_cap(n, v, alpha, bound, float2(view";
+    std::string planted = drawn;
+    const std::size_t at = planted.find(ends);
+    ok &= expect(at != std::string::npos, "rt_sampling.hlsli: where the lobe's way ends");
+    planted.insert(at == std::string::npos ? 0u : at, "    return reflect(-v, n);\n");
+    ok &= expect(even(drawn) && !even(planted),
+                 "rt_sampling.hlsli: a way of the lobe takes its two numbers and no white one, and is never the mirror's own");
     return ok;
 }
 
@@ -2800,11 +2825,12 @@ bool two_steps_soften_as_the_square() {
 bool the_hot_passes_ask_for_less() {
     const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
-    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "j < 2u; ++j") &&
+    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "j < kLampOthers; ++j") && constant(shader("rt_lights_reuse.hlsli"), "kLampOthers") == 2.0 &&
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    ok &= expect(holds(lights, "min(lights, level >= 2u ? 8u : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
+    ok &= expect(holds(lights, "for (uint word = 0u; word < min((lights + 31u) >> 5u, 16u); ++word) {") && holds(lights, "canon.count = min(float(lights), kLampsStand);"),
+                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19)");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
@@ -2885,22 +2911,39 @@ bool the_hot_passes_ask_for_less() {
                      !levels(changed(indirect, "if ((g_pass.z & 2u) != 0u && rt_screen", "if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen")),
                  "rt_indirect.hlsl: what stands stays, and what Medium spares is the lamps' shadow rays");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
-    // The bounce's not where the point is still in the picture. Planted: from the pixel's own; from any surface; where it is still too; the jitter taken for a move.
-    const auto shuffles = [](const std::string& text, const std::string& own) {
-        return holds(text, ("if (" + own + ") {").c_str()) && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
+    // Neither the lamps' nor the bounce's where the point stands in the picture. Planted: from the pixel's own; from any surface; where it stands too; the jitter taken for a move.
+    const auto shuffles = [](const std::string& text) {
+        return holds(text, "if ((g_more.z & 2048u) != 0u && !still) {") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
                holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
     };
-    for (const auto& [text, own] : {std::pair<std::string, std::string>{lights, "j == 0u && (g_more.z & 2048u) != 0u"},
-                                   std::pair<std::string, std::string>{indirect, "(g_more.z & 2048u) != 0u && !still"}}) {
-        ok &= expect(shuffles(text, own) && !shuffles(changed(text, own, "false"), own) && !shuffles(changed(text, "rt_same_piece(dot(", "(0.0f < dot("), own),
-                     "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
-    }
+    const auto lamps_shuffle = [](const std::string& text) {
+        return holds(text, "if (j == 0u && (g_more.z & 2048u) != 0u && !then.stands) {") && holds(text, "ours = lamp_was_here(then, beside, there, theirs);") &&
+               holds(text, "then.stands = then.away > 0.0f && all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
+    };
+    ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "(g_more.z & 2048u) != 0u && !still", "false")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
+                     lamps_shuffle(lights) && !lamps_shuffle(changed(lights, "j == 0u && (g_more.z & 2048u) != 0u", "false")) && !lamps_shuffle(changed(lights, "ours = lamp_was_here(then, beside, there, theirs);", "ours = true;")) &&
+                     !lamps_shuffle(changed(lights, " && !then.stands", "")) && !lamps_shuffle(changed(lights, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
+                 "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
     const auto still_kept = [](const std::string& text) {
         return holds(text, "(g_more.z & 2048u) != 0u && !still) {") &&
                holds(text, "const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
     };
     ok &= expect(still_kept(indirect) && !still_kept(changed(indirect, " && !still)", ")")) && !still_kept(changed(indirect, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
                  "rt_indirect.hlsl: a point that is still in the picture keeps its own sample");
+    // A lamp's reservoir is taken over from the pixel's own surface alone, by one test and in one place: its item, its plane, its facing, its stuff; by the
+    // own point, the one beside it and the pixel the checkerboard leaves out. Planted: each of the four not asked; the pixel left out asks nothing.
+    const auto one_surface = [](const std::string& text) {
+        const std::string test = body(text, "bool lamp_was_here(LampThen then, int2 from, out float4 there, out float4 kept) {");
+        const std::size_t first = text.find("g_reservoirs_before.Load("), left_out = text.find("if (!second && lamps_left_out(");
+        return holds(test, "there.g != then.guide.g || there.b != then.guide.b || dot(then.n, rt_unpack_normal(there.a)) < 0.85f ||") && holds(test, "there.r - then.at)) > 0.02f * then.away + 2.0f") &&
+               holds(test, "lamp_same_stuff(then.stuff, bits & 255u)") && first != std::string::npos && text.find("g_reservoirs_before.Load(", first + 1u) == std::string::npos &&
+               left_out != std::string::npos && text.find("if (lamp_was_here(then, int2(floor(then.was)), there, theirs)) {", left_out) != std::string::npos &&
+               holds(text, "if (!ours && !lamp_was_here(then, from, there, theirs)) {") && holds(text, "lamp_packed(kept.count, then.stuff)");
+    };
+    ok &= expect(one_surface(lights) && !one_surface(changed(lights, "there.g != then.guide.g || ", "")) && !one_surface(changed(lights, "dot(then.n, rt_unpack_normal(there.a)) < 0.85f ||", "")) &&
+                     !one_surface(changed(lights, "> 0.02f * then.away + 2.0f", "> 1.0e9f")) && !one_surface(changed(lights, "&& lamp_same_stuff(then.stuff, bits & 255u)", "")) &&
+                     !one_surface(changed(lights, "if (lamp_was_here(then, int2(floor(then.was)), there, theirs)) {", "{")),
+                 "rt_lights.hlsl: a reservoir is taken over from the pixel's own surface alone");
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "r.x = gi_stands(pixel, r.guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
@@ -2913,21 +2956,22 @@ bool the_hot_passes_ask_for_less() {
                holds(text, "all_shown = lamp_all_shown(arrives);");
     };
     ok &= expect(all_shown(lights) && !all_shown(changed(lights, "lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
-    // A crowded tile's lamps: the group's threads sort out those that reach what it shows, in step, before any pixel draws; and each pixel draws by what
-    // they lay on its own surface (rt_reuse_tests.cpp has the light it gives). Planted: drawn evenly; from 256 places alone; drawn before the group is done.
+    // The lamps: where a tile lists many the group's threads sort out those that reach what it shows, in step, before any pixel draws; and each pixel weighs
+    // each of those once, by what it shows there, and draws one in the same walk (rt_reuse_tests.cpp has the light it gives). Planted: drawn before the
+    // group is done; a short list not marked; from the blue noise's 256 places alone; the weight of one of many.
     const auto weighed = [](const std::string& text) {
-        const std::string pass = body(text, "void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {");
+        const std::string pass = body(text, "void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {"), each = body(text, "void lights_at(uint3 id, out float4 held) {");
         const std::size_t sorted = pass.find("group_lamps(flat, first, across, run.y, run);"), in_step = pass.find("GroupMemoryBarrierWithGroupSync();", sorted), drawn = pass.find("lights_at(");
+        const std::size_t shows = each.find("const float mine = lamp_shows(index, s.at, s.smooth_, light, place, slot);"), took = each.find("if (lamp_drawn(mine, sum, u)) {");
         return sorted != std::string::npos && in_step != std::string::npos && drawn != std::string::npos && in_step < drawn && holds(text, "InterlockedOr(s_reach[k >> 5u], 1u << (k & 31u));") &&
-               holds(text, "const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);") &&
-               text.find("g_lamp_self = self;") < text.find("lamp_weighs(on, ") && holds(text, "first = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, ") &&
-               holds(text, "lamp_gloss(on.s.coat_roughness, ") &&
-               holds(text, "const uint before = lamp_tried(so_far, step_, first, tries);") && holds(text, "stands_[picks] = float(before - taken) * step_ / w;");
+               holds(pass, "s_reach[flat] = !crowded && flat == 0u ? (1u << run.y) - 1u : 0u;") && each.find("g_lamp_self = self;") < shows && each.find("g_lamp_on = on;") < shows && shows < took &&
+               took != std::string::npos && each.find("lamp_shows(", shows + 60u) == std::string::npos &&
+               holds(text, "u = lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, ") && holds(text, "canon.weight = canon.index != 0xFFFFFFFFu ? sum / canon.shows : 0.0f;");
     };
-    ok &= expect(weighed(lights) && !weighed(changed(lights, "stands_[picks] = float(before - taken) * step_ / w;", "stands_[picks] = 1.0f;")) &&
+    ok &= expect(weighed(lights) && !weighed(changed(lights, "? sum / canon.shows : 0.0f;", "? 1.0f : 0.0f;")) && !weighed(changed(lights, "!crowded && flat == 0u ? (1u << run.y) - 1u : 0u", "0u")) &&
                      !weighed(changed(lights, "lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, s_lamps_frame, kSampleLightTry).x")) &&
                      !weighed(changed(lights, "        group_lamps(flat, first, across, run.y, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run.y, run);\n    }")),
-                 "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
+                 "rt_lights.hlsl: every lamp that reaches a pixel is weighed once, by what it shows there");
     // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
     for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
         const std::string text = shader(file);
@@ -2984,6 +3028,17 @@ bool the_hot_passes_ask_for_less() {
                  "the raw signals another denoiser reads: of the pixel's own surface");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
+    // Nor a ray for its sun and its lamps, which the screen's passes found, nor its textures and its closure: it gives nothing back to a cell. The pixel is
+    // one the lamps' checkerboard lit. Planted: the first surface lit as the others are; its light asked for on a thing that keeps none.
+    const auto starts_lit = [](const std::string& text) {
+        const std::string vertex = body(text, "float3 sharc_vertex("), update = body(text, "void sharc_update(");
+        const std::size_t ends = vertex.find("if (first) {\n        return none;"), read = vertex.find("rt_hit_surface(");
+        return ends != std::string::npos && read != std::string::npos && ends < read && holds(vertex, "[branch] if (!(seen.sun.a > 0.0f)) {") && holds(vertex, "[branch] if (!(seen.lamps.a > 0.0f)) {") &&
+               holds(update, "[branch] if (k != 0u || keeps[k]) {") && holds(update, "if (k == 0u) {\n                seen = sharc_seen(int2(g_viewport.xy + pixel));") &&
+               holds(update, "own[k] = sharc_vertex(h, k == 0u, seen, seed, a, d);") && holds(update, ".a < 0.0f ? 1u : 0u;\n    const float2 pixel = float2(lit);");
+    };
+    ok &= expect(starts_lit(sharc) && !starts_lit(changed(sharc, "if (k == 0u) {\n                seen", "if (false) {\n                seen")) && !starts_lit(changed(sharc, "if (k != 0u || keeps[k]) {", "if (true) {")),
+                 "rt_sharc.hlsl: a path's first surface takes the screen's sun and lamps, and is read no further");
     ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "if (!open_sheet && !sheet) {\n                    own_met = own_face(") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
                      constant(clear, "kShellsLeast") == 0.08,
                  "the water's passes: an open sheet's own faces and a faint mirror's shells are not asked");
@@ -3219,6 +3274,7 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
+    ok &= the_lines_ratios_fit();
     ok &= the_lines_pixels_take_turns();
     ok &= a_reflections_history_goes_with_its_image();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();

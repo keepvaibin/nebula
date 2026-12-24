@@ -70,7 +70,7 @@ constexpr BucketName kBucketOf[] = {
     {"sun", FrameBucket::DirectLight}, {"lights", FrameBucket::DirectLight},
     {"lines", FrameBucket::DirectLight}, {"line-light", FrameBucket::DirectLight},
     {"sharc-clear", FrameBucket::WorldCache}, {"sharc-update", FrameBucket::WorldCache},
-    {"sharc-resolve", FrameBucket::WorldCache},
+    {"sharc-update-raw", FrameBucket::WorldCache}, {"sharc-resolve", FrameBucket::WorldCache},
     {"indirect-sky", FrameBucket::Paths}, {"indirect-trace", FrameBucket::Paths}, {"indirect-order", FrameBucket::Paths}, {"indirect", FrameBucket::Paths}, {"indirect-raw", FrameBucket::Paths},
     {"reflect-trace", FrameBucket::Paths}, {"reflect-order", FrameBucket::Paths}, {"reflect", FrameBucket::Paths}, {"reflect-raw", FrameBucket::Paths}, {"light-seen", FrameBucket::Paths}, {"paths", FrameBucket::Paths},
     {"volume", FrameBucket::Volume}, {"volume-paths", FrameBucket::Volume}, {"scatter", FrameBucket::Volume},
