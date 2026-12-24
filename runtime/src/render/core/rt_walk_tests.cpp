@@ -216,7 +216,7 @@ std::uint32_t clear_nodes() {
 std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
-        const bool lamps = node.shader == RtShader::Lights;
+        const bool lamps = node.shader == RtShader::Lights || node.shader == RtShader::Lines || node.shader == RtShader::LineLight;
         count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides || node.shader == RtShader::Signals ? 0u : 1u;
     }
     return count;

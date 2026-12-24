@@ -61,7 +61,7 @@ RtSegment rt_segment(uint n) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
-// A strand's highlight and a point of it, as the lamps' pass takes them of its group's segments (rt_lights.hlsl lines_at): here of the whole tree.
+// A strand's highlight and a point of it, as the lamps' pass takes them of its group's segments (rt_line_light.hlsl): here of the whole tree.
 float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2) {
     return rt_strand_shine_under(first, count, count > 1u ? first + count : first, at, rt_strand_face(n, to_eye, s, wide, turn, shares), r2, reach2);
 }
@@ -1537,6 +1537,77 @@ void test_strand_shines_as_its_line() {
     expect(even[0] < 0.02 && even[1] < 0.02 && even[2] < 0.02, "a ring of 64 segments lights every circle about it evenly");
 }
 
+// A crowded tile leaves the trees' lowest rows out (rt_lines.hlsl): as many segments as it counted for that, and still all of the light.
+void test_strand_walk_from_a_higher_row() {
+    using namespace galaxy::pbr;
+    AnyNumber any{43u};
+    double light[4] = {};
+    bool counted = true;
+    for (int trial = 0; trial < 500; ++trial) {
+        const float size = any(150.0f, 1500.0f);
+        lay_out(ring_strand(size, any(30.0f, 300.0f), 64 - trial % 23, 0.3f));
+        const float3 at = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, 0.0f};
+        uint many[4] = {}, first[4] = {};
+        for (uint cut = 0u; cut < 4u; ++cut) {
+            RtStrandWalk walk = rt_strand_walk(0u, g_pieces, at, kRtStrandDull, kRtStrandFine);
+            walk.least = std::min(cut, walk.top);
+            RtStrandLight lays = rt_strand_none();
+            while (walk.piece < g_pieces) {
+                const uint piece = walk.piece;
+                rt_strand_lay(lays, rt_strand_next(walk, at, 144.0f, 1.6e7f), {0.0f, 0.0f, 1.0f}, 144.0f, 1.6e7f);
+                ++many[cut];
+                for (uint c = 0u; cut == 0u && c < 4u; ++c) {
+                    first[c] += (piece & ((1u << c) - 1u)) == 0u ? 1u : 0u;
+                }
+            }
+            light[cut] += double{lays.share};
+        }
+        counted = counted && std::equal(many, many + 4, first);
+    }
+    std::printf("a strand's light from the rows 1, 2, 3 of its tree: %.4f %.4f %.4f of it\n", light[1] / light[0], light[2] / light[0], light[3] / light[0]);
+    expect(counted, "a strand's walk to a higher row meets as many segments as were counted for it");
+    expect(std::fabs(light[1] / light[0] - 1.0) < 0.01 && std::fabs(light[3] / light[0] - 1.0) < 0.05, "a strand from a higher row still lays all its light");
+}
+
+// A strand is marked as changed where its place, shape or brightness did, and every one where one is gone (rt_line_light.hlsl keeps the others' light).
+void test_changed_strands_are_marked() {
+    using galaxy::render::core::kRtStrandChanged;
+    using galaxy::render::core::RtSegment;
+    const auto strand = [](std::uint64_t id, float x, float candela) {
+        RtLamp lamp = lamp_at(id, x, 0.0f, -2000.0f, candela, 20.0f, galaxy::render::core::kRtEmitterStrand);
+        RtSegment piece;
+        piece.middle[0] = x;
+        piece.middle[2] = -2000.0f;
+        piece.half = lamp.bound = 100.0f;
+        piece.way[1] = piece.share = 1.0f;
+        lamp.strand = std::make_shared<const std::vector<RtSegment>>(1u, piece);
+        return lamp;
+    };
+    RtEmitterList list;
+    const auto marks = [&](const std::vector<RtLamp>& lamps, float eye_x) {
+        float eye[12];
+        std::copy(kIdentityEye, kIdentityEye + 12, eye);
+        eye[3] = eye_x;
+        list.begin();
+        for (const RtLamp& lamp : lamps) {
+            list.add_lamp(lamp, eye);
+        }
+        list.finish(100.0f / 3.14159265f);
+        list.link(true);
+        std::string out;
+        for (std::uint32_t n = 0; n < list.strands(); ++n) {
+            out += (list.emitters()[n].kind & kRtStrandChanged) != 0u ? '1' : '0';
+        }
+        return out;
+    };
+    const RtLamp a = strand(1u, -300.0f, 50.0f), b = strand(2u, 300.0f, 50.0f), moved = strand(2u, 302.0f, 50.0f), dimmed = strand(1u, -300.0f, 40.0f);
+    expect(marks({a, b}, 0.0f) == "11", "strands: all are new in the first frame");
+    expect(marks({a, b}, 40.0f) == "00", "strands: a move of the eye changes none");
+    expect(marks({a, moved}, 40.0f) == "01", "strands: one that moved is marked");
+    expect(marks({dimmed, moved}, 40.0f) == "10", "strands: one that dimmed is marked");
+    expect(marks({moved}, 40.0f) == "1", "strands: all are marked where one is gone");
+}
+
 // A strand's walk takes joints: against every piece of it one by one, its light and its highlight are the same, for a fraction of the segments.
 void test_strand_walk_is_all_its_pieces() {
     using namespace galaxy::pbr;
@@ -2411,6 +2482,8 @@ int main() {
     test_strand_is_the_integral();
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
+    test_strand_walk_from_a_higher_row();
+    test_changed_strands_are_marked();
     test_strand_in_the_air();
     test_strand_point();
     test_a_rod_lights_the_floor_it_lies_in();

@@ -47,6 +47,11 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Reservoirs", ImageFormat::Rgba16f, RtSize::Full, true},
     {"reservoirs-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Spec", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Line Tiles", ImageFormat::Rg32ui, RtSize::Blocks, false},
+    {"Nebula RT Line Light", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"line-light-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Line Shine", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Line Pick", ImageFormat::R32ui, RtSize::Full, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Full, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Full, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -199,8 +204,10 @@ constexpr bool in_paths(const RtNode& node) noexcept {
            (node.shader == RtShader::Apply && !node.reference) || node.shader == RtShader::Scatter;
 }
 
-// The game's lamps' node (rt_lights.hlsl): planned on a frame with emitters alone.
-constexpr bool for_lamps(const RtNode& node) noexcept { return node.shader == RtShader::Lights; }
+// The glowing lines' nodes (rt_lines.hlsli): dispatched on a frame with a line alone.
+constexpr bool for_lines(const RtNode& node) noexcept { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight; }
+// The game's lamps' nodes (rt_lights.hlsl), the lines' with them: planned on a frame with emitters alone.
+constexpr bool for_lamps(const RtNode& node) noexcept { return node.shader == RtShader::Lights || for_lines(node); }
 // The sun's rays and filter over the opaque layer (the real-time graph's; the clear layer's sun pass stays, its shader
 // writing an unshadowed V with the part off).
 constexpr bool sun_chain(const RtNode& node) noexcept {
@@ -1058,10 +1065,12 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         const bool froxel = info.size == RtSize::Froxel;
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(width, 16u)
+                         : info.size == RtSize::Blocks ? ceil_div(width, 16u) * 16u
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
+                         : info.size == RtSize::Blocks ? ceil_div(height, 16u) * 16u
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
         d = froxel ? kRtFroxels[2] : 1u;
@@ -2571,7 +2580,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         Staged staged;
         staged.node = node_index;
         const RtNode& node = kRtNodes[node_index];
-        bool ready = true;
+        bool ready = !for_lines(node) || (lamps != nullptr && lamps->strands() != 0u);
         for (const RtRes res : node.reads) {
             if (res == RtRes::None || is_before(res) || rt_optional_read(node, res)) {
                 continue;  // a frame with no history binds the pair's other image; the shader reads none (g_kept.z 0)

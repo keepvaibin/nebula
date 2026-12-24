@@ -14,8 +14,9 @@
 static const uint kRtEmitterStrand = 5u;          // rt_emitters.h
 static const uint kRtStrandBare = 1u << 31u;      // of its kind's word: no ray meets its body (a line the game draws itself, a fence's spark)
 static const uint kRtStrandFlame = 1u << 30u;     // of its kind's word: a rod of fire, which has a body (rt_apply.hlsl rod_bodies)
+static const uint kRtStrandChanged = 1u << 29u;   // of its kind's word: another place, shape or colour than in the frame before, or a line is gone (rt_emitters.cpp link)
 uint rt_strand_count(uint kind_word) {
-    return kind_word >> 16u & 0x3FFFu;
+    return kind_word >> 16u & 0x1FFFu;
 }
 static const float kRtStrandBoundStep = 0.5f;  // its shape word's bits 16-31: its bound, units a step
 
@@ -168,6 +169,7 @@ struct RtStrandWalk {
     float3 mirror;  // where the lobe points, and how wide it is (kRtStrandDull: a body's light)
     float wide, fine;
     float room;     // the place is a ball so wide: fine enough for all of it
+    uint least;     // the row it goes down to at most
 };
 static const float kRtStrandDull = 1e3f;
 RtStrandWalk rt_strand_walk(uint first, uint count, float3 mirror, float wide, float fine) {
@@ -175,6 +177,7 @@ RtStrandWalk rt_strand_walk(uint first, uint count, float3 mirror, float wide, f
     walk.first = first;
     walk.at = first;
     walk.room = 0.0f;
+    walk.least = 0u;
     walk.count = count;
     walk.top = count > 1u ? firstbithigh(count - 1u) + 1u : 0u;
     walk.piece = 0u;
@@ -205,7 +208,7 @@ RtSeen rt_strand_next(RT_INOUT(RtStrandWalk) walk, float3 at, float r2, float re
         const uint joint = ((1u << walk.top) + walk.piece) >> walk.level;
         walk.at = walk.first + (walk.level == 0u ? walk.piece : walk.count + joint - 1u);
         seen = rt_segment_seen(walk.at, at);
-        if (walk.level == 0u) {
+        if (walk.level == walk.least) {
             break;
         }
         const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), far_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - walk.room, 0.0f);
