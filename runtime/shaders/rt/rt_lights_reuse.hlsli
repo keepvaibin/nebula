@@ -40,11 +40,13 @@ float lamp_first(float drawn, uint number) {
 }
 
 // Whether a pixel shows all of its lamps or the one it kept. The kept one stands for them all: right on average, but its colour and the place of
-// its highlight are its own, and a pixel shows one lamp's for many frames while its neighbour shows another's. What all of them would lay
-// there unshadowed is known from the draw; where `arrives`, the share of it the reservoir finds let through, is about whole, that is shown,
-// by as much as arrives. Where a lamp is hidden the kept one is shown, or the shadow would take the hidden one's colour.
+// its highlight are its own, and a pixel shows one lamp's for many frames while its neighbour shows another's. What all of them lay there unshadowed is
+// known without noise (lamp_drawn); where `arrives`, the share of it the reservoir finds let through, is whole, that is shown, by the share that arrives
+// (the ratio estimator of Heitz, Hill and McGuire 2018, the ratio by the reservoir's rays). A hidden lamp's colour and highlight are in that sum too, so
+// it is shown only where nothing is hidden but what no picture tells: from a fortieth hidden the kept one alone, and never over a hundredth of the light
+// is a hidden lamp's. In the open the share strays from whole by a hundredth or two where the pixel's own memory slides or a neighbour's is asked.
 float lamp_all_shown(float arrives) {
-    return 1.0f - smoothstep(0.06f, 0.16f, abs(arrives - 1.0f));
+    return 1.0f - smoothstep(0.005f, 0.025f, abs(arrives - 1.0f));
 }
 
 // What a reservoir is kept with beside its light: how many candidates stand behind it, and what the surface that kept it is made of, its roughness by

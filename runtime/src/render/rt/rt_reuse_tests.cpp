@@ -1275,9 +1275,10 @@ static void asked_and_sure() {
 // their colours to a hundredth, by the kept lamp alone to a tenth; where a plate hides one of them for part of the row the colour stays the one
 // that is not hidden. The fault: all of them wherever any light arrives, and the shade takes the hidden lamp's colour.
 static void lamps_shown() {
-    constexpr int kRow = 64, kLines = 8, kFrames = 240, kWarm = 60;
+    constexpr int kRow = 64, kLines = 8, kWarm = 60;
     double grain = 0.0, plain = 0.0, tint = 0.0;
     for (const bool plate : {false, true}) {
+        const int kFrames = plate ? 8000 : 240;  // (at the plate the mean is judged: many frames, or its own noise is)
         g_lamps = {{{-0.55f, 0.0f, 3.0f}, 0.06f, 60.0f}, {{0.55f, 0.0f, 3.0f}, 0.06f, 100.0f}};
         std::vector<double> whole(kRow), second(kRow), mean(kRow);
         const auto at_of = [&](int i) { return float3{(static_cast<float>(i) - 0.5f * kRow) * 0.02f + (plate ? 0.1f : 1.5f), 0.0f, 0.0f}; };
@@ -1356,9 +1357,16 @@ static void lamps_shown() {
             plain = std::sqrt(off_kept / counted);
         }
     }
-    const bool good = g_blind ? tint > 0.2 : grain < 0.01 && plain > 0.08 && tint < 0.12;
+    // The most of a hidden lamp's light that is shown, whatever share it has of the pixel's.
+    double leak = 0.0;
+    for (int k = 0; k <= 1000; ++k) {
+        const float hidden = static_cast<float>(k) / 1000.0f;
+        leak = std::max(leak, static_cast<double>((g_blind ? 1.0f : lamp_all_shown(1.0f - hidden)) * (1.0f - hidden) * hidden));
+    }
+    const bool good = g_blind ? tint > 0.2 && leak > 0.2 : grain < 0.01 && plain > 0.08 && tint < 0.02 && leak < 0.01;
     g_ok = g_ok && good;
-    std::printf("all the lamps shown: colour off %.1f %% in the open (the kept lamp alone %.1f %%), %.1f %% at the plate: %s\n", grain * 100.0, plain * 100.0, tint * 100.0,
+    std::printf("all the lamps shown: colour off %.1f %% in the open (the kept lamp alone %.1f %%), %.1f %% at the plate, a hidden lamp shows %.2f %% of the light at the most: %s\n", grain * 100.0,
+                plain * 100.0, tint * 100.0, leak * 100.0,
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
