@@ -234,8 +234,9 @@ bool ray_reconstruction_takes_linear_light() {
                  "a finished picture is marked, a lit surface and a clear layer are not");
     ok &= expect(holds(boundary, "if (g_albedo[id.xy].a == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
                  "a marked pixel's albedo is its own light, brought under 1");
-    // Over an albedo of 0 the denoiser takes sparks and glows for noise.
-    ok &= expect(holds(boundary, "const float3 laid = max(given.rgb - (rec709 ? rt_light_to_709(before) : before) * 1.02f - 1.0f / 4096.0f, 0.0f);") &&
+    // Over an albedo of 0 the denoiser takes sparks and glows for noise. The traced picture's own noise stays out of it.
+    ok &= expect(holds(boundary, "const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);") &&
+                     holds(boundary, "const float3 laid = max((rec709 ? rt_light_to_709(glow) : glow) - 1.0f / 4096.0f, 0.0f);") &&
                      holds(boundary, "g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));"),
                  "what is drawn over the traced picture is in the albedo, brought under 1");
     return ok;
