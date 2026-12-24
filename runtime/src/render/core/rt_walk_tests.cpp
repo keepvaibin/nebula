@@ -273,7 +273,7 @@ bool the_lamps_plan_their_passes() {
         }
         const auto [out, at_out] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::ReflectOut; });
         const auto [applies, at_apply] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::Apply; });
-        ok &= expect(out == 1u && applies == 1u && at_out < at_apply && at_apply == plan.count - 1u, "one specular picture, one composite, last");
+        ok &= expect(out == 1u && applies == 1u && at_out < at_apply && at_apply + (plan.cache ? 2u : 1u) == plan.count, "one specular picture, one composite, last but for the cache's means");
         ok &= expect(mix == 0u ? names.empty() : names == six && rays < first && first + 5u < at_out,
                      mix == 0u ? "no signal, no denoiser" : "one denoiser for every mix of the signals, after their rays, before the composite");
     }
@@ -344,7 +344,7 @@ bool the_indirect_light_plans_its_passes() {
     }
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
     // The reads a pass may go without: the glowing lines' at the lamps' where the frame has none; a signal whose part is off, at the denoiser's first pass and at the composites; the denoiser's pictures
-    // at the composites and at the light through glass; the specular picture and the air at the apply; the clear layer's surfaces at the opaque
+    // at the composites; the specular picture and the air at the apply; the clear layer's surfaces at the opaque
     // layer's (g_pass.y, rt_surface.hlsl hidden_by_water). Between the denoiser's own passes only its samples traced again, and what they answer, which the short form has none of. The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
@@ -358,7 +358,7 @@ bool the_indirect_light_plans_its_passes() {
                 (node.shader == RtShader::DenoiseConfidence && res == RtRes::SignalsGradient) || (node.shader == RtShader::DenoiseTemporal && res == RtRes::SignalsSure) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
-                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (picture || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) || (node.shader == RtShader::LightSeen && signal) ||
+                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::LightSeen && signal) ||
                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
@@ -1952,11 +1952,10 @@ bool a_left_out_pixel_is_no_light() {
         const auto reads = [&node](RtRes res) { return std::ranges::find(node.reads, res) != std::ranges::end(node.reads); };
         const bool meets = node.shader == RtShader::Indirect || node.shader == RtShader::Reflect || node.shader == RtShader::Transmit;
         ok &= expect(!meets || !(reads(RtRes::LightsRaw) || reads(RtRes::IndirectRaw)), "no ray's hit takes its light from a picture with holes in it");
-        ok &= expect(!meets || !node.clear || !reads(RtRes::DiffuseOutBefore), "the glass reads this frame's light");
-        ok &= expect(!(node.shader == RtShader::Indirect || node.shader == RtShader::Reflect) || node.guides || reads(RtRes::DiffuseFastBefore),
+        ok &= expect(!meets || !(reads(RtRes::DiffuseOut) || reads(RtRes::DiffuseFast) || reads(RtRes::LightSeen)), "nor waits for this frame's light");
+        ok &= expect(!meets || node.guides || reads(RtRes::DiffuseFastBefore),
                      "the next frame's rays read the denoiser's short memory: the long one's lag went round again by every hit");
-        ok &= expect(!meets || !node.guides || reads(node.shader == RtShader::Transmit ? RtRes::LightSeen : RtRes::LightSeenBefore),
-                     "with the signals raw each of them reads the light the screen shows");
+        ok &= expect(!meets || !node.guides || reads(RtRes::LightSeenBefore), "with the signals raw each of them reads the light the screen showed");
     }
     const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders" / "rt";
     const auto text_of = [&shaders](const char* name) {
@@ -1966,12 +1965,9 @@ bool a_left_out_pixel_is_no_light() {
         return text.str();
     };
     const std::string shade = text_of("rt_shade.hlsli"), seen = text_of("rt_light_seen.hlsl");
-    const auto marked = [](const std::string& text) {
-        return text.find("return kept.x != kNoLight;") != std::string::npos && text.find("|| !rt_short_light(memory, p, lately)) {") != std::string::npos &&
-               text.find("return rt_short_light(lit_before, p, lit);") != std::string::npos;
-    };
+    const auto marked = [](const std::string& text) { return text.find("return kept.x != kNoLight;") != std::string::npos; };
     std::string planted = shade;
-    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return kept.x != kNoLight;"), 26u, "return true;")), "a hit asks both pictures whether they have a light there");
+    ok &= expect(marked(shade) && !marked(planted.replace(planted.find("return kept.x != kNoLight;"), 26u, "return true;")), "a hit asks the picture whether it has a light there");
     const auto filled = [](const std::string& text) {
         return text.find("rt_same_surface_now(guide, g_guide.Load(int3(at, 0)))") != std::string::npos && text.find("if (ray.a >= 0.0f) {") != std::string::npos &&
                text.find("uint2 seen = uint2(kNoLight, 0u);") != std::string::npos && text.find("if (lit && about) {") != std::string::npos;
@@ -2294,16 +2290,16 @@ bool the_paths_trace_once_a_frame() {
         }
         const std::vector<std::string_view> expected{"primary-vis",       "primary-vis-clear", "surface-clear", "surface",
                                                      "sharc-clear",       "sharc-update",
-                                                     "sharc-resolve",     "paths",          "paths-out",   "reflect-out",
+                                                     "paths",             "paths-out",      "reflect-out",
                                                      "volume-paths",      "scatter",        "sun-clear",   "sun-soft-1", "sun-soft-2", "transmit-paths",
-                                                     "clear",             "apply"};
+                                                     "clear",             "apply",          "sharc-resolve"};
         std::string got;
         for (const std::string_view name : names) {
             got.append(name).append(" ");
         }
         ok &= expect(plan.paths && !plan.reference && !plan.indirect && plan.clear && plan.volume && names == expected,
                      ("the paths' plan: the surfaces, the cache, the path tracer, its images, the specular picture, the air by "
-                      "the reference's own volume, the clear layer with T traced, the lit apply; got " + got).c_str());
+                      "the reference's own volume, the clear layer with T traced, the lit apply, the cache's means; got " + got).c_str());
         RtPlanInput no_air = plan_in;
         no_air.volume = false;
         const RtPlan no_air_plan = rt_plan(no_air);
@@ -4649,7 +4645,8 @@ bool every_mix_of_parts_plans_a_whole_graph() {
         in.cache = (mix & 64u) == 0u;  // Low: none of them reads it
         const RtPlan plan = rt_plan(in);
         std::array<bool, kRtResCount> written{};
-        bool whole = plan.count > 0u && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply;
+        const std::uint32_t after = plan.cache ? 2u : 1u;  // (the cache's means, past every reader)
+        bool whole = plan.count >= after && kRtNodes[plan.nodes[plan.count - after]].shader == RtShader::Apply;
         bool sun = false, lights = false, indirect = false, reflect = false, clear = false, volume = false, cache = false;
         bool quiet = true;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
@@ -4669,9 +4666,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
                         ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::Signals
                     : rt_res_base(res) == res && ((res >= RtRes::SignalsPre && res <= RtRes::SignalsHit) || (res >= RtRes::SignalsSlow && res <= RtRes::SignalsBlur))
-                        ? rt_denoises(node) || node.shader == RtShader::Signals ||
-                              // (The light through water and glass holds the shown light to the short memory: it shows none of that one's own.)
-                              (res == RtRes::DiffuseFast && node.shader == RtShader::Transmit && std::ranges::find(node.reads, RtRes::DiffuseOut) != std::ranges::end(node.reads))
+                        ? rt_denoises(node) || node.shader == RtShader::Signals
                     : res == RtRes::Clear ? node.shader == RtShader::ClearTime
                                           : true;
                 if (!filtered) {
@@ -4869,6 +4864,39 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
     ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections' rays come before the lines, which cast none");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
+    // The clear layer waits for none of this frame's lamps, bounce, mirrors and denoiser, whoever denoises: what stands behind it takes the frame
+    // before's light. All it needs, and all that needs, is gone through. Planted: the light through glass from this frame's picture.
+    for (const bool raw : {false, true}) {
+        RtPlanInput with = all;
+        with.guides = raw;
+        const RtPlan of = rt_plan(with);
+        const auto waits_for = [&of](const RtNode* swapped) {
+            std::array<bool, kRtNodeCount> needed{};
+            std::string found;
+            for (std::uint32_t j = of.count; j-- != 0u;) {
+                const RtNode& later = swapped != nullptr && kRtNodes[of.nodes[j]].shader == RtShader::Transmit ? *swapped : kRtNodes[of.nodes[j]];
+                needed[j] = needed[j] || (later.clear && later.shader != RtShader::Apply);
+                if (!needed[j]) {
+                    continue;
+                }
+                if (later.shader == RtShader::Lights || later.shader == RtShader::LightSeen || later.shader == RtShader::Reflect || rt_denoises(later) ||
+                    (later.indirect && !rt_keeps_cache(later))) {
+                    found = later.name;
+                }
+                for (std::uint32_t i = 0; i < j; ++i) {
+                    needed[i] = needed[i] || rt_node_needs(later, kRtNodes[of.nodes[i]]);
+                }
+            }
+            return found;
+        };
+        const std::string found = waits_for(nullptr);
+        ok &= expect(found.empty(), ("the clear layer waits for no light of this frame's: " + found).c_str());
+        const auto glass = std::ranges::find_if(kRtNodes, [&](const RtNode& node) { return node.shader == RtShader::Transmit && node.guides == raw; });
+        ok &= expect(glass != std::end(kRtNodes), "the light through glass has a node");
+        RtNode late = *glass;
+        late.reads[7] = raw ? RtRes::LightSeen : RtRes::DiffuseOut;
+        ok &= expect(!waits_for(&late).empty(), "planted: glass lit by this frame's picture waits for it");
+    }
     std::cout << "  the whole graph: " << schedule.count << " passes in " << schedule.levels << " levels\n";
 
     // The walk prepares each level of two passes or more in one batch, and records the same passes as before.
@@ -5411,6 +5439,291 @@ bool only_a_sky_keeps_the_games_bias() {
     return expect(ok, "the game's level bias stays for a sky's own tables alone, never for water's or any other draw's");
 }
 
+// What is wrong with a schedule's passes for the async compute queue ("" nothing), read from the nodes' own lists: the levels beside them hold no
+// node that touches an image one of them writes, writes one they read, or touches the radiance cache; what they need is made before, and what
+// needs them comes after.
+std::string aside_fault(const RtSchedule& schedule) {
+    const auto name = [](RtRes res) { return res != RtRes::None && !rt_res_info(rt_res_base(res)).history ? rt_res_base(res) : res; };
+    const auto touches = [&](const RtNode& node, RtRes res, bool write) {
+        for (const RtRes w : node.writes) {
+            if (w != RtRes::None && w == res) {
+                return true;
+            }
+        }
+        for (const RtRes r : node.reads) {
+            if (!write && r != RtRes::None && name(r) == res) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (std::uint32_t a = 0; a < schedule.count; ++a) {
+        const RtNode& one = kRtNodes[schedule.nodes[a]];
+        if (schedule.aside[a] != (schedule.aside_to > schedule.aside_from && rt_runs_aside(one))) {
+            return std::string(one.name) + " is on the wrong queue";
+        }
+        for (std::uint32_t b = 0; schedule.aside[a] && b < schedule.count; ++b) {
+            const RtNode& two = kRtNodes[schedule.nodes[b]];
+            if (schedule.aside[b]) {
+                continue;
+            }
+            bool meets = two.shader == RtShader::PrimaryVis && !two.clear;  // t6: every pass reads the visibility buffer
+            meets = meets || two.cache == RtCache::Write || (one.cache == RtCache::Write && two.cache != RtCache::None);
+            for (const RtRes w : one.writes) {
+                meets = meets || (w != RtRes::None && touches(two, w, false));
+            }
+            for (const RtRes r : one.reads) {
+                meets = meets || (r != RtRes::None && touches(two, name(r), true));
+            }
+            if (meets && schedule.level[b] >= schedule.aside_from && schedule.level[b] < schedule.aside_to) {
+                return std::string(two.name) + " runs beside " + one.name + ", whose images or cache it shares";
+            }
+        }
+    }
+    return {};
+}
+
+// The passes of the async compute queue (RtSchedule::aside, RtWalk::frame): over every mix of the parts nothing they share with the graphics
+// queue's passes is touched beside them, and what they touch keeps its memory for as long. On the stand-in device with the queue: each frame one
+// submission of theirs, after the graphics queue's work so far and waited for before what needs them, every pass recorded as without the queue,
+// no race between the queues and no use of the raster's named in the other queue's commands. Without the queue, or with a renderer that cannot
+// send its commands in the frame's middle, or that sends none just then: the same passes, all on the graphics queue.
+bool the_passes_aside_run_beside_the_rest() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    const auto plan_of = [](unsigned mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = in.lines = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        in.guides = (mix & 64u) != 0u;
+        in.bounce = (mix & 128u) == 0u;
+        in.cache = (mix & 256u) == 0u;
+        return rt_plan(in);
+    };
+    std::uint32_t with = 0u;
+    for (unsigned mix = 0u; mix < 512u; ++mix) {
+        const RtPlan plan = plan_of(mix);
+        const RtSchedule schedule = rt_schedule(plan);
+        const std::string fault = aside_fault(schedule);
+        if (!fault.empty()) {
+            std::cerr << "  mix " << mix << ": " << fault << '\n';
+            ok = false;
+        }
+        const bool aside = schedule.aside_to > schedule.aside_from;
+        with += aside ? 1u : 0u;
+        ok &= expect(aside == plan.cache, "the cache's update is aside wherever there is one");
+        ok &= expect(!aside || (schedule.aside_from >= 1u && schedule.aside_to <= schedule.levels), "beside levels the schedule has");
+        const std::vector<RtImageLife> lives = rt_image_lives(plan);
+        for (std::uint32_t n = 0; aside && n < schedule.count; ++n) {
+            const RtNode& node = kRtNodes[schedule.nodes[n]];
+            for (const RtImageLife& life : lives) {
+                const bool touched = std::any_of(std::begin(node.reads), std::end(node.reads), [&](RtRes r) { return r != RtRes::None && rt_res_base(r) == life.res; }) ||
+                                     std::any_of(std::begin(node.writes), std::end(node.writes), [&](RtRes w) { return w == life.res; });
+                ok &= expect(!schedule.aside[n] || !touched || (life.first <= schedule.aside_from && life.last + 1u >= schedule.aside_to),
+                             "an image of the async queue's passes keeps its memory over all the levels beside them");
+            }
+        }
+        // A frame without some of a wider plan's nodes has the wider one's levels beside them, so its images' memory is theirs too.
+        const RtPlan wide = plan_of(mix | 16u | 32u);
+        const RtSchedule whole = rt_schedule(wide), within = rt_schedule_in(wide, plan);
+        ok &= expect(within.aside_from == whole.aside_from && within.aside_to == whole.aside_to && aside_fault(within).empty(), "and so in a wider plan's layout");
+    }
+    ok &= expect(with == 224u, "every mix with rays that meet surfaces, and a cache");
+    // The whole graph: the cache's update beside the denoiser, the clear layer and the composite, from past the lamps to the resolve.
+    RtSchedule whole = rt_schedule(plan_of(63u));
+    std::uint32_t beside = 0u, aside = 0u;
+    int lamps_at = -1, resolve_at = -1;
+    for (std::uint32_t n = 0; n < whole.count; ++n) {
+        const RtNode& node = kRtNodes[whole.nodes[n]];
+        aside += whole.aside[n] ? 1u : 0u;
+        beside += !whole.aside[n] && whole.level[n] >= whole.aside_from && whole.level[n] < whole.aside_to ? 1u : 0u;
+        lamps_at = node.shader == RtShader::Lights ? static_cast<int>(whole.level[n]) : lamps_at;
+        resolve_at = node.shader == RtShader::SharcResolve ? static_cast<int>(whole.level[n]) : resolve_at;
+    }
+    std::cout << "  the whole graph: " << aside << " passes on the compute queue beside " << beside << " of the graphics queue's, levels " << whole.aside_from << " to "
+              << whole.aside_to - 1u << '\n';
+    ok &= expect(aside == 1u && beside >= 8u && static_cast<int>(whole.aside_from) == lamps_at + 1 && static_cast<int>(whole.aside_to) == resolve_at &&
+                     whole.aside_to + 1u == whole.levels, "the cache's update, beside all that comes after the lamps");
+    // Planted: the levels beside them one too early, one too late.
+    RtSchedule wrong = whole;
+    --wrong.aside_from;
+    ok &= expect(!aside_fault(wrong).empty(), "planted: started before the lamps are lit");
+    wrong = whole;
+    ++wrong.aside_to;
+    ok &= expect(!aside_fault(wrong).empty(), "planted: waited for after the resolve");
+
+    // The frames.
+    const rt::fake::Log& log = rt::fake::log();
+    walk.want(1u, triangle_mesh(0x10000u));
+    static int queue = 0, lists[4096] = {};
+    std::uint32_t sent = 0u;
+    bool sends = true;
+    const auto frame = [&](bool can_send, bool clear, bool beams, std::uint32_t parts, bool guides = false) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.clear = clear;
+        in.beams = beams;
+        in.parts = parts;
+        in.guides = guides;
+        in.graphics_queue = &queue;
+        if (can_send) {
+            in.submit_so_far = [&]() -> void* {
+                rt::fake::log().sends += sends ? 1u : 0u;
+                return sends ? &lists[sent++ % 4096u] : nullptr;
+            };
+        }
+        return walk.frame(in);
+    };
+    (void)frame(true, true, true, kRtPartsHigh);  // the first clears the cache
+    const RtFrameReport without = frame(true, true, true, kRtPartsHigh);
+    ok &= expect(without.refused == 0u && without.aside == 0u && log.async_submits == 0u && sent == 0u, "a device without the queue: every pass on the graphics queue");
+    rt::fake::log().async_queue = true;
+    const RtFrameReport plain = frame(false, true, true, kRtPartsHigh);
+    ok &= expect(plain.recorded == without.recorded && plain.aside == 0u && log.async_submits == 0u, "a renderer that cannot send in the middle: the same");
+    sends = false;
+    const RtFrameReport held = frame(true, true, true, kRtPartsHigh);
+    ok &= expect(held.recorded == without.recorded && held.ran == without.ran && held.aside == 0u && log.async_submits == 0u && log.faults == 0u,
+                 "one that sends nothing just then: the same passes, in the graphics queue's commands");
+    sends = true;
+    const RtFrameReport first = frame(true, true, true, kRtPartsHigh);
+    ok &= expect(first.recorded == without.recorded && first.ran == without.ran && first.refused == 0u, "with the queue the same passes run");
+    ok &= expect(first.aside == 1u && log.async_passes == 1u && log.async_walks == 1u && log.async_follows == 1u && log.async_waits == 1u && sent == 2u,
+                 "the cache's update on it, after the graphics queue's work so far, waited for once");
+    ok &= expect(log.async_races == 0u && log.async_raster_uses == 0u && log.alias_faults == 0u && log.faults == 0u, "and nothing of theirs is another pass's meanwhile");
+    // Frame after frame, with the air, the water, the parts, the denoiser coming and going, and a new stage's cache to clear.
+    std::uint32_t begun = log.ahead_begun;
+    for (unsigned f = 0u; f < 96u; ++f) {
+        std::uint32_t parts = (f / 32u) == 0u ? kRtPartsHigh : (f / 32u) == 1u ? kRtPartsMedium : kRtPartsLow;
+        parts = (f & 8u) != 0u ? rt_parts_without(parts, (f >> 1u) % 6u) : parts;
+        const RtFrameReport some = frame(f % 11u != 3u, (f & 1u) != 0u, (f & 2u) != 0u, parts, (f & 16u) != 0u);
+        ok &= expect(some.refused == 0u && log.async_races == 0u && log.async_raster_uses == 0u && log.alias_faults == 0u && log.faults == 0u,
+                     "frames of every kind: no race, no memory taken early");
+    }
+    ok &= expect(log.async_walks > 48u && log.async_waits == log.async_walks, "each submission is waited for once");
+    // Changes begun ahead end by the use they were begun for.
+    std::cout << "  changes begun ahead: " << log.ahead_begun << ", " << log.ahead_met << " ended by their use, " << log.ahead_closed << " where commands were sent or a walk ended, "
+              << log.ahead_missed << " by another use\n";
+    ok &= expect(log.ahead_begun > begun && log.ahead_missed == 0u && log.ahead_met + log.ahead_closed == log.ahead_begun && log.ahead_met > log.ahead_closed,
+                 "every change begun ahead is ended, most by the pass it was begun for");
+    // A pass of theirs refused by the device: the rest runs, and nothing waits for what was never sent.
+    (void)frame(true, true, true, kRtPartsHigh);  // (the cache cleared after Low)
+    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::SharcUpdate);
+    const RtFrameReport less = frame(true, true, true, kRtPartsHigh);
+    ok &= expect(less.refused == 1u && less.aside == 0u && log.faults == 0u, "a refused pass aside stops none of the others");
+    walk.stop();
+    return ok;
+}
+
+// The changes of use begun ahead (rt_changes_ahead) against the schedule itself: each image's uses gone through level by level; a change is told
+// where, and only where, the use changes with another level between, at the level right after the last use.
+bool the_changes_begun_ahead_are_the_schedules() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    std::size_t most = 0u;
+    std::vector<RtChangeAhead> told;
+    // What `told` gets wrong of `schedule`, in changes missing, wrong or too many.
+    const auto wrong = [](const RtSchedule& schedule, bool aside, const std::vector<RtChangeAhead>& list) {
+        std::vector<std::uint32_t> levels;
+        for (std::uint32_t n = 0; n < schedule.count; ++n) {
+            if (levels.empty() || levels.back() != schedule.level[n]) {
+                levels.push_back(schedule.level[n]);
+            }
+        }
+        std::size_t faults = 0u, due = 0u;
+        for (std::size_t r = 1; r < kRtResCount; ++r) {
+            const RtRes res = static_cast<RtRes>(r);
+            const RtRes base = rt_res_base(res);
+            if (res == RtRes::BlueNoise || rt_res_read_after_walk(res) || (base != res && !rt_res_info(base).history)) {
+                continue;
+            }
+            bool theirs = false;  // an image of the passes aside changes at the fork alone
+            for (std::uint32_t n = 0; aside && n < schedule.count; ++n) {
+                const RtNode& node = kRtNodes[schedule.nodes[n]];
+                theirs = theirs || (schedule.aside[n] && (std::find(std::begin(node.reads), std::end(node.reads), res) != std::end(node.reads) ||
+                                                          std::find(std::begin(node.writes), std::end(node.writes), res) != std::end(node.writes)));
+            }
+            int last = -1, last_write = 0;  // its last use: the level's place in `levels`, and how
+            for (std::size_t l = 0; l < levels.size(); ++l) {
+                int use = -1;
+                for (std::uint32_t n = 0; n < schedule.count; ++n) {
+                    if (schedule.level[n] != levels[l] || (aside && schedule.aside[n])) {
+                        continue;
+                    }
+                    for (const RtRes read : kRtNodes[schedule.nodes[n]].reads) {
+                        const RtRes of = read == RtRes::None || rt_res_info(rt_res_base(read)).history ? read : rt_res_base(read);
+                        use = of == res ? 0 : use;
+                    }
+                    for (const RtRes write : kRtNodes[schedule.nodes[n]].writes) {
+                        use = write == res ? 1 : use;
+                    }
+                }
+                if (use < 0) {
+                    continue;
+                }
+                if (last >= 0 && use != last_write && static_cast<int>(l) > last + 1 && !theirs) {
+                    ++due;
+                    const std::uint32_t at = levels[static_cast<std::size_t>(last) + 1u];
+                    faults += std::count_if(list.begin(), list.end(), [&](const RtChangeAhead& c) { return c.res == res && c.write == (use == 1) && c.level == at; }) == 1 ? 0u : 1u;
+                }
+                last = static_cast<int>(l);
+                last_write = use;
+            }
+        }
+        return faults + (list.size() > due ? list.size() - due : 0u);
+    };
+    for (unsigned mix = 0u; mix < 128u; ++mix) {
+        RtPlanInput in{true, true, true};
+        in.sun = (mix & 1u) != 0u;
+        in.lamps = in.lines = (mix & 2u) != 0u;
+        in.indirect = (mix & 4u) != 0u;
+        in.reflect = (mix & 8u) != 0u;
+        in.clear = (mix & 16u) != 0u;
+        in.volume = (mix & 32u) != 0u;
+        in.guides = (mix & 64u) != 0u;
+        const RtSchedule schedule = rt_schedule(rt_plan(in));
+        for (const bool aside : {false, true}) {
+            rt_changes_ahead(schedule, aside, told);
+            most = std::max(most, told.size());
+            ok &= expect(wrong(schedule, aside, told) == 0u, "every change with a level between is begun ahead, and no other");
+            for (std::uint32_t n = 0; aside && n < schedule.count; ++n) {
+                const RtNode& node = kRtNodes[schedule.nodes[n]];
+                ok &= expect(!schedule.aside[n] || std::none_of(told.begin(), told.end(), [&](const RtChangeAhead& c) {
+                                 return std::find(std::begin(node.reads), std::end(node.reads), c.res) != std::end(node.reads) ||
+                                        std::find(std::begin(node.writes), std::end(node.writes), c.res) != std::end(node.writes);
+                             }),
+                             "none of an image the other queue's passes have");
+            }
+            ok &= expect(std::is_sorted(told.begin(), told.end(), [](const RtChangeAhead& a, const RtChangeAhead& b) { return a.level < b.level; }), "in the order of the levels");
+            if (!told.empty()) {  // planted
+                std::vector<RtChangeAhead> bad = told;
+                bad.back().write = !bad.back().write;
+                ok &= expect(wrong(schedule, aside, bad) != 0u, "planted: a change to the use it had");
+                bad = told;
+                bad.pop_back();
+                ok &= expect(wrong(schedule, aside, bad) != 0u, "planted: one left out");
+                bad = told;
+                --bad.front().level;
+                ok &= expect(wrong(schedule, aside, bad) != 0u, "planted: one begun at the level that still uses the image");
+            }
+        }
+    }
+    std::cout << "  at most " << most << " changes of use begin ahead in a frame\n";
+    ok &= expect(most >= 4u, "the graph has such changes");
+    walk.stop();
+    return ok;
+}
+
 bool every_timed_pass_has_a_bucket() {
     bool ok = true;
     for (const RtNode& node : kRtNodes) {
@@ -5418,6 +5731,7 @@ bool every_timed_pass_has_a_bucket() {
     }
     ok &= expect(frame_bucket(kRtBuildsName) == FrameBucket::AsyncSimulation, "a bucket for the structures' builds");
     ok &= expect(frame_bucket(kRtQueueNames[1]) == FrameBucket::AsyncSimulation, "a bucket for the water's async submission");
+    ok &= expect(frame_bucket(kRtQueueNames[3]) == FrameBucket::WorldCache, "a bucket for the walk's own");
     return ok;
 }
 
@@ -5433,6 +5747,8 @@ int main(int argc, char** argv) {
     ok &= the_particles_are_placed_under_their_own_bit();
     ok &= the_particles_box_holds_every_square();
     ok &= the_schedule_keeps_every_need_and_batches_levels();
+    ok &= the_passes_aside_run_beside_the_rest();
+    ok &= the_changes_begun_ahead_are_the_schedules();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();
     ok &= a_renumbered_piece_is_never_named_by_the_raster();

@@ -150,8 +150,9 @@ enum class RtRes : std::uint8_t {
 };
 inline constexpr std::size_t kRtResCount = static_cast<std::size_t>(RtRes::Count);
 
-// Which of the cache's resources a pass binds.
-enum class RtCache : std::uint8_t { None, Write, Read };
+// What a pass does with the radiance cache's two tables (rt_sharc.hlsl): Read, of the one at rest; Add, the update, which reads that one too and adds its
+// samples to the other, so it runs beside every reader; Write, of the one at rest: the resolve, past them all, and the clear, before them.
+enum class RtCache : std::uint8_t { None, Write, Read, Add };
 
 // How a pass's groups cover its picture: 8 x 8 pixels a group; 16 x 16 pixels a group ((size + 15) / 16 groups a
 // side: the sun's penumbra tiles, rays and filters); the noise image's 128 x 128
@@ -269,14 +270,13 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::LightSeenBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
       RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true, false, false, false, true},
-    // The light on what the screen shows, with the signals raw: for the next frame's rays, and this frame's through the clear layer.
+    // The light on what the screen shows, with the signals raw: for the next frame's rays.
     {RtShader::LightSeen, "light-seen", {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::Guide}, {RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
      false, false, false, false, false, false, true},
-    // The cache's update rays, then each cell's mean, which the clear layer and the apply read. Their paths begin on what the screen shows, by the sun and
-    // the lamps as traced there (the raw node as the gather's), so they come after the lamps; before the gather, all its rays waited for the lines' and the lamps'.
-    {RtShader::SharcUpdate, "sharc-update", {RtRes::SunRaw, RtRes::LightsRaw}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
-    {RtShader::SharcUpdate, "sharc-update-raw", {RtRes::SunOut, RtRes::LightsRaw}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true, false, false, false, false, true},
-    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
+    // The cache's update rays. Their paths begin on what the screen shows, by the sun and the lamps as traced there (the raw node as the gather's), so they come
+    // after the lamps, and nothing waits for them.
+    {RtShader::SharcUpdate, "sharc-update", {RtRes::SunRaw, RtRes::LightsRaw}, {}, RtCache::Add, RtGrid::Sparse, 0u, 0u, false, true},
+    {RtShader::SharcUpdate, "sharc-update-raw", {RtRes::SunOut, RtRes::LightsRaw}, {}, RtCache::Add, RtGrid::Sparse, 0u, 0u, false, true, false, false, false, false, true},
     // The built-in denoiser (rt::BuiltInDenoiser): both signals together, six passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
@@ -341,16 +341,16 @@ inline constexpr RtNode kRtNodes[] = {
      RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::ClearTiles, 1u, 0u, false, false, false, true},
     {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::ClearTiles, 2u, 1u, false, false, false, true},
-    // T's last hit through glass takes the light on the opaque layer where the screen shows it (t15 the guide, t16 DiffuseOut where it was
-    // made this frame: rt_optional_read; LightSeen in the raw node), as a mirror's hit does, held to the denoiser's short memory (t18). t17 the opaque layer's item
-    // map: whether what stands behind the water moves.
+    // T's last hit through glass takes the light on the opaque layer where the frame before showed it, as a mirror's hit does (t15 that frame's guide,
+    // t18 the light as it is lately, t16 as the denoiser showed it): this frame's kept the clear layer behind the lamps, the bounce and the
+    // whole of the denoiser, and nothing beside it. t17 the opaque layer's item map: whether what stands behind the water moves.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap,
-      RtRes::DiffuseFast},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::GuideBefore, RtRes::DiffuseOutBefore,
+      RtRes::ItemMap, RtRes::DiffuseFastBefore},
      {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     {RtShader::Transmit, "transmit-raw",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::None, RtRes::ItemMap,
-      RtRes::LightSeen},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::GuideBefore, RtRes::None, RtRes::ItemMap,
+      RtRes::LightSeenBefore},
      {RtRes::Transmit}, RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
@@ -387,6 +387,8 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::LightsRaw, RtRes::None, RtRes::Base, RtRes::IndirectRaw,
       RtRes::Mirror, RtRes::Scatter},
      {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
+    // The cache's means, into the table every pass of this frame read: past them all.
+    {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     // The tracer's signals, each measured or shown alone (rt_signals.hlsl, its step the signal's number): planned only
     // under --diagnostics rt-signals or rt-signal-* (RtPlan::signals), where the signal's own passes run; a view goes in
     // place of the composite's picture, so after it.
@@ -447,8 +449,9 @@ inline constexpr const char* rt_timed_name(std::size_t n) {
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
 inline constexpr const char* kRtBuildsName = "builds";
-// The graphics queue's after the wait for the async work, the compute queue's, and the graphics queue's before that wait.
-inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raster"};
+// The graphics queue's after the wait for the async work, the compute queue's, the graphics queue's before that wait, and the walk's own on the
+// compute queue (RtSchedule::aside).
+inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raster", "tracer async"};
 // Whether a node is the built-in denoiser's.
 [[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
     return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseGradient || node.shader == RtShader::DenoiseConfidence ||
@@ -488,7 +491,6 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
            (node.shader == RtShader::DenoiseTemporal && res == RtRes::SignalsSure) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::SharcUpdate && res != RtRes::None) ||
-           (node.shader == RtShader::Transmit && (denoised || res == RtRes::DiffuseFast || res == RtRes::LightSeen)) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
@@ -1458,7 +1460,8 @@ struct RtFrameInput {
     rt::RtWaterView water_view{};
     void* graphics_queue = nullptr;
     // The renderer's commands so far sent at the async wait (rt::RtWaterFrame::submit_so_far): Direct3D 12's, so the
-    // frame's graphics work before the wait overlaps the water's async work. Empty elsewhere.
+    // frame's graphics work before the wait overlaps the water's async work, and the walk's own passes aside (RtSchedule::aside) have
+    // the graphics queue's beside them. Empty elsewhere: there the walk's passes are all on the graphics queue.
     std::function<void*()> submit_so_far;
 };
 
@@ -1531,6 +1534,7 @@ inline constexpr float kRtPathsNearest = 50.0f, kRtPathsHeldShare = 0.1f;
 struct RtFrameReport {
     std::uint32_t recorded = 0u;     // passes recorded
     std::uint32_t refused = 0u;      // passes the back end did not record (no shader in this build, or the driver)
+    std::uint32_t aside = 0u;        // of the recorded ones, those on the async compute queue (RtSchedule::aside)
     std::uint32_t instances = 0u;    // in the scene
     std::uint32_t waiting = 0u;      // instances whose mesh has no structure yet
     std::uint32_t skinned = 0u;      // skinned draws posed this frame (in the scene once their structure is built)
@@ -1568,12 +1572,20 @@ struct RtImageLife {
     bool shared = false;
 };
 
+// An image whose use changes over levels that do not touch it (rt_changes_ahead, below).
+struct RtChangeAhead {
+    RtRes res = RtRes::None;  // the image as the later node names it, a `Before` where that is another image
+    bool write = false;       // how that node uses it
+    std::uint8_t level = 0u;  // the level whose barriers may begin the change
+};
+
 // The GPU's time of the walk's passes (--diagnostics rt-pass-times): each frame's passes timed between two marks of
 // their own (rt::kTimedPassFirst + node) and the walk's whole stretch from its first pass to its last (rt::kTimedWalk),
 // summed over a window of frames at one size and one parts word; RtWalk::frame logs the window's means every
 // kRtPassTimesFrames frames ("[rt] pass times") and starts the next. A pass's time is from the end of the work before
 // its first mark to the end of its own, so passes of one level that overlap share the time between them: the sum of a
-// level's passes is the level's, and the walk's stretch is the whole.
+// level's passes is the level's, and the walk's stretch is the whole. A pass on the async compute queue (RtSchedule::aside) has its own time, which
+// is in no other's: the walk's stretch holds what the graphics queue waited for it, in the first pass after the wait.
 inline constexpr std::uint32_t kRtPassTimesFrames = 300u;
 struct RtPassTimes {
     std::array<double, kRtTimedCount> ms{};             // summed over the frames that timed the node (or extra stretch)
@@ -1583,6 +1595,7 @@ struct RtPassTimes {
     unsigned width = 0u, height = 0u;
     std::uint32_t parts = 0u;
     std::uint32_t levels = 0u, passes = 0u;  // the last scheduled frame's
+    std::uint32_t aside = 0u;                // of them, on the async compute queue
     std::uint32_t window = 0u;               // frames since the window began
 };
 
@@ -2124,6 +2137,9 @@ private:
         RtRes image = RtRes::None;
     };
     std::vector<AliasAt> alias_at_;
+    std::vector<RtChangeAhead> changes_ahead_;  // the frame's (rt_changes_ahead), and what one level begins of them, kept so a frame allocates nothing new
+    std::vector<rt::ImageUse> image_uses_;
+    std::array<std::array<bool, kRtTimedCount>, kFramesInFlight> timed_aside_{};  // by frame slot: the passes timed on the async compute queue
     std::vector<RtImageLife> alias_lives_;
     rt::TransientHeapPlan alias_plan_;
     bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
@@ -2275,16 +2291,40 @@ struct RtPlan {
 // last node it needs (rt_node_needs); within a level those that cast rays first, else in the plan's order. The nodes of a level need nothing of each
 // other: they are prepared with one batch of barriers (rt::Backend::prepare) and run side by side, so the frame waits
 // once a level, not once a pass. The reference's and the path tracer's plans keep their own order (not scheduled).
+//
+// Some of the passes may run on the async compute queue instead (`aside`: rt_runs_aside), in their order, beside the graphics queue's levels
+// from `aside_from` to the one before `aside_to`: past the last node of the graphics queue they need, and before the first that needs one of
+// them. The frame then has one fork and one join, however many passes are aside. The method is Frostbite's (O'Donnell, "FrameGraph: Extensible
+// Rendering Architecture in Frostbite", GDC 2017, https://www.gdcvault.com/play/1024612): the passes are named by hand, the sync point is the
+// first use of what they made on the other queue, and the images they touch live over the whole of it (rt_image_lives). Where no pass
+// of the graphics queue is between the two there is nothing to run beside: none is aside.
 struct RtSchedule {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the plan's nodes (kRtNodes indices) in recording order
     std::array<std::uint8_t, kRtNodeCount> level{};  // each one's level, by its place in `nodes`
+    std::array<bool, kRtNodeCount> aside{};          // may run on the async compute queue, by its place in `nodes`
     std::uint32_t count = 0u;
     std::uint32_t levels = 0u;
+    std::uint32_t aside_from = 0u, aside_to = 0u;    // the levels beside them (equal: none is aside)
 };
+// Whether a node is one for the async compute queue: the radiance cache's update, up to 1.6 ms of rays nothing in the frame waits for, beside the
+// denoiser, the clear layer and the composite. (The air's two passes need as little of the frame but take 0.05 ms, less than a fork's two submissions.)
+[[nodiscard]] constexpr bool rt_runs_aside(const RtNode& node) noexcept {
+    // (Its shader does not read the raster's depth, t5: the use it is in there is the graphics queue's own.)
+    return node.cache == RtCache::Add;
+}
+// Whether a node is there for the radiance cache's sake.
+[[nodiscard]] constexpr bool rt_keeps_cache(const RtNode& node) noexcept { return node.cache == RtCache::Write || node.cache == RtCache::Add; }
 [[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
 // A plan's nodes at the levels they have in the schedule of `layout`, a plan that holds them all: what the images laid out for
 // `layout` (rt_image_lives) need of the order, so a frame without its water or its air keeps the images and the heap.
 [[nodiscard]] RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept;
+// The images whose use changes over levels that do not touch them: last used in one way in a level, next in the other two levels on or later. The
+// change of each may begin with the barriers of the schedule's next level (`level`) and need not end before that use (rt::Backend::prepare's
+// `ahead`; Direct3D 12's split barriers, https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12).
+// In the order of the levels. None of an image a pass takes past its node's own reads (rt_res_read_after_walk), and none of a pass that runs
+// aside (`aside`: those do), whose queue has barriers of its own.
+// (RtChangeAhead: above RtWalk.)
+void rt_changes_ahead(const RtSchedule& schedule, bool aside, std::vector<RtChangeAhead>& out);
 
 // The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
 // resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in
@@ -2292,7 +2332,8 @@ struct RtSchedule {
 // first touched this frame by a write (every read follows a write: rt_walk_tests checks the graph so). The images the
 // renderer reads after the walk (the factor, the added colour, the clear layer's colour, an outside denoiser's guides,
 // the reactive pass's reads) and the visibility buffers every later pass binds at t6 live to the frame's end (`last`
-// the schedule's level count). Empty for the reference's and the path tracer's plans: not scheduled, their images
+// the schedule's level count). What a node aside touches lives over all the levels beside it (RtSchedule::aside_from to aside_to), whether this
+// frame runs it there or not. Empty for the reference's and the path tracer's plans: not scheduled, their images
 // are committed each on its own.
 // (RtImageLife: above RtWalk.)
 [[nodiscard]] std::vector<RtImageLife> rt_image_lives(const RtPlan& plan);

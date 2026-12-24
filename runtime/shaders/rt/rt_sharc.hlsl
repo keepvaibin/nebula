@@ -11,10 +11,9 @@
 //   sharc_resolve each cell's mean held to g_sharc.w samples (a new sample weighs 1 / min(samples, 32) at 60 pictures a second), and a cell no
 //                 sample reached for kSharcStaleFrames of a moving view let go (g_sharc.y bit 2). One thread a slot.
 // Two tables, and no pass reads the one it writes (rt_walk.cpp binds them; t30, t31 read, u10, u11 written):
-//   sharc_update  reads the table the frame before's update left, whole and at rest; its samples go into the table that
-//                 frame's resolve wrote from it, which holds the same cells in the same slots.
-//   sharc_resolve reads the table update just wrote and writes every slot of the other: what every later pass reads, the bounce and the reflections,
-//                 which run before the update, in the next frame.
+//   sharc_update  reads the table the frame before's update left, whole and at rest, as every other pass of the frame does; its samples go into the table
+//                 that frame's resolve wrote from it, which holds the same cells in the same slots. So it runs beside them all.
+//   sharc_resolve past every reader: reads the table update just wrote and writes every slot of the other.
 // Read from the table being added to, a cell's sums and its count were of different moments: up to twice its light.
 // sharc_update reads the scene as the bounce passes do.
 #define NEBULA_RT_SHARC 1

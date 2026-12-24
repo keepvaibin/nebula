@@ -31,7 +31,7 @@
 // opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
-// bit 0 the light on the opaque layer is there to read (t16), g_pass.w the shading frame's first byte in t4.
+// bit 0 the light on what the frame before showed is there to read (t18), bit 1 as the denoiser showed it too (t16), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define RT_SHARC_SMALL 1  // rt_sharc.hlsli: held to kRtStartPassBytesMost of DXIL, as a pass made at the start
 #if RT_TRANSMIT_PIXELS == 1 || RT_TRANSMIT_PIXELS == 2
@@ -63,11 +63,11 @@ Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (r
 Texture2D<uint2> g_drawn_items : register(t17);  // the opaque layer's item map (g_item_map here is the second layer's)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
-// The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_light): its guide and the light on it, the lamps'
-// and the bounce's in one: as the denoiser shows it (DiffuseOut; g_pass.z bit 0), and lately (DiffuseFast, or LightSeen where another follows; bit 1).
-Texture2D<float4> g_screen_guide : register(t15);
-Texture2D<float4> g_screen_light : register(t16);
-Texture2D<uint2> g_screen_lately : register(t18);
+// The opaque layer's of the frame before, for a thing met behind the clear layer that it showed (transmit_light): its guide and the light on it, the
+// lamps' and the bounce's in one, as it is lately (DiffuseFast; LightSeen where another denoiser follows) and as the denoiser showed it.
+Texture2D<float4> g_guide_before : register(t15);
+Texture2D<float4> g_shown_before : register(t16);   // (DiffuseOut; g_pass.z bit 1)
+Texture2D<uint2> g_lately_before : register(t18);   // (g_pass.z bit 0)
 Texture2D<float2> g_shape : register(t12);  // the second layer's smooth normal whole (rt_surface.hlsl g_shape)
 #endif
 #if RT_TRANSMIT_REFERENCE
@@ -663,16 +663,17 @@ float3 fall_river(float3 at, float3 look, FallPlace f, float3 seen, float3 froth
 // toward the bed as well); the open sky's mean, a dry surface's, holds none of it. Without it a steep face under water that the sun leaves (Beach Bowl's island skirt
 // where it drops to the sea floor) took the sky's dim blue alone and drew a dark ribbon along the shore.
 // `screen`: a thing met through glass, which the screen may show (the last hit of the walk, not a bed under water: the
-// screen's pixel there is the water's): it takes the light the screen has there, as a mirror's hit does (rt_reflect.hlsl); else the
+// screen's pixel there is the water's): it takes the light the frame before's picture had on it, as a mirror's hit does (rt_reflect.hlsl); else the
 // radiance cache's. With the cache alone the cabin behind Phantom's Starshroom porthole was lit as the open air around the
 // ship, 1.37 of the converged path tracer's light and Toad in it 2.53 (RTAAA-032); with the screen's I, 1.02 and 1.09.
 // The screen's light holds its lamps: none of the world grid's is added to it (`lit`). Both together gave half again the path tracer's
 // light there (Rosalina's floor ring under her bubble, 51 against 34; the Good Egg capsule's inner room, 1.20 of it).
 #if !RT_TRANSMIT_REFERENCE
-// What a thing met through the layer takes of the light around it: the screen's where the screen shows it (`screen`, and it was made
-// this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
+// What a thing met through the layer takes of the light around it: the screen's where the frame before showed it (`screen`,
+// rt_screen_cache_before), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
 // sky's mean. `lit`: the lamps' light on it is in that.
-// The screen's light is held to the denoiser's short memory of it, or a lamp put out goes on shining through the water for half a second.
+// The screen's light is held to the denoiser's short memory of it, or a lamp put out goes on shining through the water for half a second. A frame
+// late, it leaves the clear layer nothing to wait for: its passes run beside the lamps', the bounce's and the denoiser's.
 // `cell` (Medium, in glass: rt_clear_from_cell): one cell of the cache, drawn by the pixel's even noise as often as it weighs, for all its light: `held`
 // where its sun and lamps are known too, `direct` (rt_hit_direct_known), and no ray is cast for them. The layer's filter over time means the draws.
 float3 transmit_light(RtHit h, bool screen, bool cell, uint2 pixel, inout uint seed, out bool lit, out bool held, out float3 direct) {
@@ -681,10 +682,11 @@ float3 transmit_light(RtHit h, bool screen, bool cell, uint2 pixel, inout uint s
     if (rt_gem_solid(g_at.x + h.item * kItemBytes)) {
         return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
     }
-    float3 seen;
-    if (screen && (g_pass.z & 2u) != 0u && rt_screen_cache(g_screen_guide, g_screen_lately, g_screen_light, (g_pass.z & 1u) != 0u, h, seen)) {
+    int3 p;
+    float4 seen;
+    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, p, seen)) {
         lit = true;
-        return seen;
+        return (g_pass.z & 2u) != 0u ? rt_light_lately(g_shown_before.Load(p).rgb, seen) : seen.rgb;
     }
     [branch] if (cell) {
         const float3 o = rt_sharc_find_drawn(h.at, h.ns, rt_sky_about(h.ns), rt_sample3(pixel, g_more.y, kSampleBedCell), seed);

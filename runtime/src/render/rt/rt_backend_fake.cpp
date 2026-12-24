@@ -55,9 +55,44 @@ struct Backend::State {
     // The stand-in's timestamps (fake::Log::tick_ms): each stretch's two and the async submission's, a frame slot.
     std::uint64_t marks[kFramesInFlight][kTimedStretches][2]{};
     bool timed[kFramesInFlight][kTimedStretches]{};
-    std::uint64_t async_marks[kFramesInFlight][2]{};
-    bool async_timed[kFramesInFlight]{};
-    unsigned async_slot = 0u;
+    std::uint64_t async_marks[kFramesInFlight][kAsyncLanes][2]{};
+    bool async_timed[kFramesInFlight][kAsyncLanes]{};
+    unsigned async_slot = 0u, async_lane = 0u;
+    // Who has an image or a buffer (kBufferKey) now: written by the graphics queue since its commands were last sent; read or written by the
+    // walk's async passes since the last wait for them. The images in a use of the raster's, and those whose change was begun ahead (for a write).
+    static constexpr std::uint32_t kBufferKey = 0x80000000u;
+    std::unordered_set<std::uint32_t> graphics_wrote, async_read, async_wrote, raster_use;
+    std::unordered_map<std::uint32_t, bool> begun;
+    const void* graphics_commands = nullptr;
+    std::uint32_t sends_met = 0u;
+    void queue_touch(std::uint32_t key, bool write) {
+        if (std::exchange(sends_met, g_log.sends) != g_log.sends) {
+            graphics_wrote.clear();
+        }
+        if (async_recording) {
+            g_log.async_races += graphics_wrote.contains(key) ? 1u : 0u;
+            g_log.faults += graphics_wrote.contains(key) ? 1u : 0u;
+            (write ? async_wrote : async_read).insert(key);
+            return;
+        }
+        const bool races = async_wrote.contains(key) || (write && async_read.contains(key));
+        g_log.async_races += races ? 1u : 0u;
+        g_log.faults += races ? 1u : 0u;
+        if (write) {
+            graphics_wrote.insert(key);
+        }
+    }
+    // An image comes to the use a pass has for it, as rt_backend_d3d12.cpp State::take: a change begun ahead ends.
+    void take(std::uint32_t image, bool write) {
+        if (const auto at = begun.find(image); at != begun.end()) {
+            ++(at->second == write ? g_log.ahead_met : g_log.ahead_missed);
+            begun.erase(at);
+        }
+        if (raster_use.erase(image) != 0u && async_recording) {
+            ++g_log.async_raster_uses;
+            ++g_log.faults;
+        }
+    }
     [[nodiscard]] static std::uint64_t now() noexcept {
         return std::uint64_t{g_log.passes} * 2u + g_log.async_submits + g_log.marks_written;
     }
@@ -183,12 +218,22 @@ void Backend::free_structure(Structure& structure) noexcept {
     structure = Structure{};
 }
 
-void Backend::frame(unsigned) noexcept {}
+void Backend::frame(unsigned) noexcept {
+    if (state_ != nullptr) {  // the frame before is sent whole
+        state_->graphics_wrote.clear();
+        state_->async_read.clear();
+        state_->async_wrote.clear();
+    }
+}
 
 void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {
     state_->recording = true;
     g_log.commands = commands;
     state_->async_recording = state_->async_open && commands == reinterpret_cast<void*>(std::uintptr_t{0xA5C0u});
+    if (!state_->async_recording && commands != state_->graphics_commands) {
+        state_->graphics_commands = commands;  // the commands before these were sent
+        state_->graphics_wrote.clear();
+    }
     state_->frame_slot = frame_slot % kFramesInFlight;
     state_->descriptors = descriptors != nullptr;
     // A frame's commands follow the frame before's: what that built is whole.
@@ -389,13 +434,14 @@ void Backend::alias(std::uint32_t image) {
 
 bool Backend::async_compute() const noexcept { return state_ != nullptr && g_log.async_queue; }
 
-void* Backend::begin_async(unsigned frame_slot) {
-    if (!async_compute()) {
+void* Backend::begin_async(unsigned frame_slot, unsigned lane) {
+    if (!async_compute() || lane >= kAsyncLanes) {
         return nullptr;
     }
     state_->async_open = true;
     state_->async_slot = frame_slot % kFramesInFlight;
-    state_->async_marks[state_->async_slot][0] = State::now();
+    state_->async_lane = lane;
+    state_->async_marks[state_->async_slot][lane][0] = State::now();
     return reinterpret_cast<void*>(std::uintptr_t{0xA5C0u});
 }
 
@@ -405,8 +451,9 @@ std::uint64_t Backend::end_async() {
     }
     state_->async_open = false;
     ++g_log.async_submits;
-    state_->async_marks[state_->async_slot][1] = State::now();
-    state_->async_timed[state_->async_slot] = g_log.tick_ms > 0.0;
+    g_log.async_walks += state_->async_lane == kAsyncWalk ? 1u : 0u;
+    state_->async_marks[state_->async_slot][state_->async_lane][1] = State::now();
+    state_->async_timed[state_->async_slot][state_->async_lane] = g_log.tick_ms > 0.0;
     return ++state_->async_value;
 }
 
@@ -422,6 +469,10 @@ void Backend::wait_async(void*, std::uint64_t value) {
     g_log.async_wait = value;
     ++g_log.async_waits;
     g_log.faults += value == 0u || value > state_->async_value ? 1u : 0u;  // a wait for nothing submitted
+    if (value == state_->async_value) {
+        state_->async_read.clear();
+        state_->async_wrote.clear();
+    }
 }
 
 void Backend::use_async_queue(void*, std::uint32_t) noexcept {}
@@ -436,10 +487,15 @@ void* Backend::image_to_copy(std::uint32_t) { return nullptr; }
 
 // A made-up texture, never null for an image the walk made (the fake makes none it can tell apart).
 void* Backend::image_to_sample(std::uint32_t image) {
+    if (image != kNoImage && state_ != nullptr) {
+        state_->take(image, false);
+        state_->raster_use.insert(image);
+    }
     return image != kNoImage && state_ != nullptr ? reinterpret_cast<void*>(std::uintptr_t{image} + 1u) : nullptr;
 }
 void* Backend::image_to_write(std::uint32_t image) { return image_to_sample(image); }
 TextureView Backend::image_to_read(std::uint32_t image) {
+    (void)image_to_sample(image);
     return image != kNoImage && state_ != nullptr ? TextureView{reinterpret_cast<void*>(std::uintptr_t{image} + 1u), 0u} : TextureView{};
 }
 
@@ -448,12 +504,21 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         return false;
     }
     ++g_log.passes;
+    g_log.async_passes += state_->async_recording ? 1u : 0u;
     g_log.last_shader = static_cast<unsigned>(shader);
     for (const std::uint32_t image : binds.reads) {
-        state_->touch(image);
+        if (image != kNoImage) {
+            state_->touch(image);
+            state_->take(image, false);
+            state_->queue_touch(image, false);
+        }
     }
     for (const std::uint32_t image : binds.writes) {
-        state_->touch(image);
+        if (image != kNoImage) {
+            state_->touch(image);
+            state_->take(image, true);
+            state_->queue_touch(image, true);
+        }
     }
     if (static_cast<unsigned>(shader) < static_cast<unsigned>(RtShader::Count)) {
         ++g_log.shader_passes[static_cast<unsigned>(shader)];
@@ -477,6 +542,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             continue;
         }
         ++g_log.sharc_reads;
+        state_->queue_touch(read | State::kBufferKey, false);
         g_log.faults += !there(read) || !state_->read_use[read] ? 1u : 0u;  // t30, t31: a buffer in read use
     }
     for (const std::uint32_t write : writes) {
@@ -484,6 +550,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
             continue;
         }
         ++g_log.sharc_writes;
+        state_->queue_touch(write | State::kBufferKey, true);
         g_log.faults += !there(write) || state_->read_use[write] ? 1u : 0u;  // u10, u11: a buffer in write use
         for (const std::uint32_t read : reads) {
             g_log.faults += read == write ? 1u : 0u;  // one buffer both read and written in a pass
@@ -547,12 +614,13 @@ bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
     const std::uint64_t* const graphics = state_->marks[slot][kTimedTracer];
     out.graphics_begin_ms = static_cast<double>(graphics[0]) * g_log.tick_ms;
     out.graphics_end_ms = static_cast<double>(graphics[1]) * g_log.tick_ms;
-    if (state_->async_timed[slot]) {
-        state_->async_timed[slot] = false;
-        out.async = true;
-        out.async_begin_ms = static_cast<double>(state_->async_marks[slot][0]) * g_log.tick_ms;
-        out.async_end_ms = static_cast<double>(state_->async_marks[slot][1]) * g_log.tick_ms;
-    }
+    const auto async_span = [&](unsigned lane, double& begin_ms, double& end_ms) {
+        begin_ms = static_cast<double>(state_->async_marks[slot][lane][0]) * g_log.tick_ms;
+        end_ms = static_cast<double>(state_->async_marks[slot][lane][1]) * g_log.tick_ms;
+        return std::exchange(state_->async_timed[slot][lane], false);
+    };
+    out.async = async_span(kAsyncWater, out.async_begin_ms, out.async_end_ms);
+    out.aside = async_span(kAsyncWalk, out.aside_begin_ms, out.aside_end_ms);
     if (state_->timed[slot][kTimedAhead]) {
         state_->timed[slot][kTimedAhead] = false;
         out.ahead = true;
@@ -561,11 +629,41 @@ bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
     }
     return true;
 }
-void Backend::prepare(const PassBinds* passes, std::size_t count) {
-    if (state_ != nullptr && passes != nullptr && count >= 2u) {
+void Backend::prepare(const PassBinds* passes, std::size_t count, std::span<const ImageUse> ahead) {
+    if (state_ == nullptr || passes == nullptr) {
+        return;
+    }
+    if (count >= 2u) {
         ++fake::log().prepares;
         fake::log().prepared_passes += static_cast<std::uint32_t>(count);
     }
+    for (std::size_t p = 0; p < count; ++p) {
+        for (const std::uint32_t image : passes[p].reads) {
+            state_->take(image, false);
+        }
+        for (const std::uint32_t image : passes[p].writes) {
+            state_->take(image, true);
+        }
+    }
+    for (const ImageUse& later : ahead) {
+        if (later.image != kNoImage && state_->begun.emplace(later.image, later.write).second) {
+            ++g_log.ahead_begun;
+            const bool races = !state_->async_recording && (state_->async_read.contains(later.image) || state_->async_wrote.contains(later.image));
+            g_log.async_races += races ? 1u : 0u;  // a change is a write: not beside passes of the other queue that have the image
+            g_log.faults += races ? 1u : 0u;
+        }
+    }
+}
+
+void Backend::change(std::span<const ImageUse> uses) {
+    if (state_ == nullptr) {
+        return;
+    }
+    for (const ImageUse& next : uses) {
+        state_->take(next.image, next.write);
+    }
+    g_log.ahead_closed += static_cast<std::uint32_t>(state_->begun.size());
+    state_->begun.clear();
 }
 
 std::uint32_t Backend::make_buffer(std::uint64_t bytes, const char*) {

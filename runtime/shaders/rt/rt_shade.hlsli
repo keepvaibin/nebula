@@ -19,7 +19,7 @@
 #include "rt_offset.hlsli"
 #include "rt_grid_draw.hlsli"
 #include "rt_history.hlsli"  // rt_unperceived: rt_light_lately
-#include "rt_denoise_packed.hlsli"  // the short memory: rt_short_light
+#include "rt_denoise_packed.hlsli"  // the short memory: rt_screen_cache_before
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"
@@ -1876,28 +1876,7 @@ float3 rt_light_lately(float3 shown, float4 lately) {
     return clamp(shown, lately.rgb - room, lately.rgb + room);
 }
 
-// What a pixel's short memory of its light holds (`memory`: the denoiser's DiffuseFast, or LightSeen where another takes the signals raw, one form:
-// rt_denoise_packed.hlsli), as rt_light_lately takes it. False: none is there, and the caller asks the light cache.
-bool rt_short_light(Texture2D<uint2> memory, int3 p, out float4 lately) {
-    const uint2 kept = memory.Load(p);
-    lately = float4(denoise_light(kept.x), short_spread(kept));
-    return kept.x != kNoLight;
-}
-// The light the screen shows this frame where the hit is on it and it shows that very thing and side: the lamps' and the bounce's in one
-// (rt_transmit.hlsl). `memory` that light's short memory, `shown` the light as the denoiser shows it, held to the memory (rt_light_lately), where it
-// is there (`held`). False: the screen has none. A picture of the frame before is rt_screen_cache_before's.
-bool rt_screen_cache(Texture2D<float4> guide, Texture2D<uint2> memory, Texture2D<float4> shown, bool held, RtHit h, out float3 lit) {
-    lit = float3(0.0f, 0.0f, 0.0f);
-    int3 p;
-    float4 lately;
-    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p) || !rt_short_light(memory, p, lately)) {
-        return false;
-    }
-    lit = held ? rt_light_lately(max(shown.Load(p).rgb, 0.0f), lately) : lately.rgb;
-    return true;
-}
-
-// The same from the frame before's pictures (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
+// The light the frame before's pictures hold on a hit (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
 // frame's eye space (g_before), to that frame's pixel (g_ray_before), and held to that frame's guide by its distance, its thing and
 // the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
 // smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
@@ -1927,7 +1906,9 @@ bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<uint2> lit
     if (!rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
         return false;
     }
-    return rt_short_light(lit_before, p, lit);
+    const uint2 kept = lit_before.Load(p);
+    lit = float4(denoise_light(kept.x), short_spread(kept));
+    return kept.x != kNoLight;
 }
 
 // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns
