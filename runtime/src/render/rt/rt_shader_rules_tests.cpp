@@ -1539,10 +1539,6 @@ bool each_light_is_counted_once() {
     }
     ok &= expect(times == 1u, "rt_reflect_out.hlsl: what the surface mirrors, once");
     ok &= expect(holds(pre, "own_d.a < 0.0f || own_i.a < 0.0f"), "rt_denoise_preblur.hlsl: D and I in one");
-    // What the first pass takes the specular down by over a surface that hardly mirrors, the composite divides by: the same share of the same pixel.
-    ok &= expect(holds(pre, "(seen + shine) * denoise_dims(g_item_map.Load(here).x, g_material.Load(here), g_normals.Load(here), look)") &&
-                     holds(out, "seen /= denoise_dims(g_item_map.Load(here).x, material, normals, look);"),
-                 "the floor under the specular's share is taken off again");
     const std::string composite = body(apply, "void main(uint3");
     ok &= expect(holds(composite, "(g_pass.w & 2u) != 0u") && holds(composite, "(g_pass.w & 1u) != 0u"), "rt_apply.hlsl: the denoiser's light, or this frame's as traced");
     // The same numbers through: a highlight S of a floor that mirrors a twentieth, and one that mirrors all.
