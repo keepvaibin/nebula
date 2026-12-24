@@ -63,6 +63,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Reflect Hit Info", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Hits", ImageFormat::Rgba32ui, RtSize::Full, false},
     {"Nebula RT Reflect Order", ImageFormat::R32ui, RtSize::Blocks, false},
+    {"Nebula RT Indirect Hits", ImageFormat::Rgba32ui, RtSize::Full, false},
+    {"Nebula RT Indirect Order", ImageFormat::R32ui, RtSize::Blocks, false},
     {"Nebula RT Diffuse Pre", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Specular Pre", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Denoise Move", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -167,9 +169,9 @@ static_assert(kRtTimedCount <= rt::kTimedPasses, "every node of the frame graph,
 static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && kNodeAccumulate < kRtNodeCount &&
               kNodeAccumulateBack < kRtNodeCount && kNodeSharcClear < kRtNodeCount);
 
-// The sky and bounce light's modes (rt_indirect.hlsl g_pass.y) by its part's level (rt_frame.hlsli rt_part): low the
-// sky alone, medium one bounce with ReSTIR GI, high the grid's lights shadowed and the light the screen had.
-constexpr std::uint32_t kIndirectSky = 0u, kIndirectMedium = 1u, kIndirectHigh = 2u;
+// The bounce light's modes (rt_indirect.hlsl g_pass.y) by its part's level (rt_frame.hlsli rt_part): medium one bounce with ReSTIR GI, high the
+// grid's lights shadowed and the light the screen had. (Low is the sky alone, a pass of its own: rt_indirect_sky.hlsl.)
+constexpr std::uint32_t kIndirectMedium = 1u, kIndirectHigh = 2u;
 // The sun's and the lights' parts (rt_frame.hlsli kPartSun, kPartLights): off, the passes are not planned.
 constexpr std::uint32_t sun_level(std::uint32_t parts) noexcept { return parts & 3u; }
 constexpr std::uint32_t lights_level(std::uint32_t parts) noexcept { return parts >> 2u & 3u; }
@@ -558,6 +560,9 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         if (rt_denoises(kRtNodes[i]) && !(plan.lamps || plan.indirect || plan.reflect)) {
             continue;  // no signal of its was traced
         }
+        if (kRtNodes[i].indirect && kRtNodes[i].cache != RtCache::Write && (kRtNodes[i].shader == RtShader::IndirectSky) == in.bounce) {
+            continue;  // Low's sky light in one pass, or the bounce in three
+        }
         if (kRtNodes[i].shader == RtShader::LightSeen && (!plan.hits || !(plan.lamps || plan.indirect))) {
             continue;  // no light to keep, or no ray that would ask for it
         }
@@ -613,6 +618,8 @@ bool casts_rays(RtShader shader) noexcept {
         case RtShader::LineLight:
         case RtShader::Lights:
         case RtShader::SharcUpdate:
+        case RtShader::IndirectSky:
+        case RtShader::IndirectTrace:
         case RtShader::Indirect:
         case RtShader::ReflectTrace:
         case RtShader::Reflect:
@@ -2004,6 +2011,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.volume = in.air && volume_level(in.parts) != 0u;
     plan_in.cache = rt_reads_cache(in.parts);
+    plan_in.bounce = rt_light_bounces(in.parts);
     release_retired(in.frame_index);
     last_frame_ = in.frame_index;
     backend_.frame(in.frame_slot);
@@ -2270,6 +2278,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
     plan_in.cache = rt_reads_cache(in.parts);
+    plan_in.bounce = rt_light_bounces(in.parts);
     // The light volume where the stage has air, wherever the camera is under water (the water the medium on the eye's
     // way, rt_scatter.hlsl: its scattered light and the lamps' glow in it, in a stage with no air too), and wherever a
     // beam's cone shines (its own dust lit in a stage with no air).
@@ -2612,7 +2621,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool denoised_history = history && denoised_before_;  // the denoiser's histories, and the light its picture had
     const bool lit_history = plan.guides ? history && seen_before_ : denoised_history;  // the light on what the frame before showed
     const std::uint32_t level = indirect_level(in.parts);
-    const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
+    const std::uint32_t indirect_mode = level <= 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The bounce light's and the reflections' (an outside denoiser of the raw signals takes a reflection ray at every pixel).
@@ -2645,7 +2654,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         // The cache's passes, the gather, the reflections and the clear layer's light shade hits: they need the shading
         // frame in t4.
-        if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ||
+        if (node.shader == RtShader::SharcUpdate || node.shader == RtShader::IndirectSky || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ||
             node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.volume || node.shader == RtShader::Reference ||
             node.shader == RtShader::TransmitReference) {
             ready = ready && shading_frame;
@@ -2756,7 +2765,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight) {
                 pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
             }
-            if (node.shader == RtShader::Indirect) {
+            if (node.shader == RtShader::IndirectSky || node.shader == RtShader::IndirectTrace || node.shader == RtShader::Indirect) {
                 // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 the light on what it showed, 2 the dome's counts,
                 // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
                 // frame before's.
@@ -2813,8 +2822,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[2] = (takes(7u) ? 1u : 0u) | (takes(9u) ? 2u : 0u);
             }
             unsigned groups_x = ceil_div(wide, 8u), groups_y = ceil_div(high, 8u);
-            if ((indirect_halved && node.shader == RtShader::Indirect) || ((reflect_halved || wide_halved) && node.shader == RtShader::ReflectTrace)) {
-                groups_x = ceil_div(ceil_div(wide, indirect_quartered && node.shader == RtShader::Indirect ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
+            const bool bounce_rays = node.indirect && node.cache != RtCache::Write;  // (its passes all go by the rays' threads, the mirrors' light by the pixel)
+            if ((indirect_halved && bounce_rays) || ((reflect_halved || wide_halved) && node.shader == RtShader::ReflectTrace)) {
+                groups_x = ceil_div(ceil_div(wide, indirect_quartered && bounce_rays ? 4u : 2u), 8u);  // half of each row a frame, or a quarter
             } else if (lamps_halved && !node.clear && (node.shader == RtShader::Lights || node.shader == RtShader::LineLight)) {
                 // The lamps' checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
                 groups_x = ceil_div(ceil_div(wide, 2u), 8u);
@@ -2836,7 +2846,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.grid == RtGrid::FroxelColumns) {
                 groups_x = ceil_div(kRtFroxels[0], 8u);
                 groups_y = ceil_div(kRtFroxels[1], 8u);
-            } else if (node.grid == RtGrid::RaySquares) {
+            }
+            if (node.grid == RtGrid::RaySquares) {
                 // g_pass.y, z the threads of the pass that takes the rays in this order.
                 pc.pass[1] = groups_x * 8u;
                 pc.pass[2] = groups_y * 8u;

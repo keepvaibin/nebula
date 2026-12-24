@@ -101,8 +101,8 @@ enum class RtRes : std::uint8_t {
     // ray met: xy how far its image moved on the picture, pixels, previous less current; z 1 where it moves by itself; w how surely the
     // image is that one point's, 0 to 1 (0: nothing met).
     ReflectRaw, ReflectHitInfo,
-    // What each mirror ray met first (rt_hit_record.hlsli), and the order that is lit in (rt_hit_order.hlsl).
-    ReflectHits, ReflectOrder,
+    // What each mirror ray met first (rt_hit_record.hlsli), and the order that is lit in (rt_hit_order.hlsl); the bounce rays' the same.
+    ReflectHits, ReflectOrder, IndirectHits, IndirectOrder,
     // The unified denoiser (rt_denoise_*.hlsl): the diffuse signal (the lamps' and the bounce's light in one) and the specular (the
     // reflections and the lamps' highlights in one), as its first pass leaves them; the specular image's move, the lobe's roughness and the
     // frames it may hold; the slow average (a its frames) and the fast (a the spread) of each; how far each strays (a -1 where the diffuse
@@ -234,15 +234,23 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     {RtShader::SharcUpdate, "sharc-update", {}, {}, RtCache::Write, RtGrid::Sparse, 0u, 0u, false, true},
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
+    // Low's sky light: its rays look for the open sky alone, and no reservoir is kept (RtPlanInput::bounce).
+    {RtShader::IndirectSky, "indirect-sky", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::IndirectRaw}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, false, true},
+    // The bounce in three passes: the rays, the order of what they met, its light.
+    {RtShader::IndirectTrace, "indirect-trace",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore, RtRes::None, RtRes::GuideBefore},
+     {RtRes::IndirectHits}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, true},
+    {RtShader::HitOrder, "indirect-order", {RtRes::IndirectHits}, {RtRes::IndirectOrder}, RtCache::None, RtGrid::RaySquares, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseFastBefore, RtRes::GuideBefore, RtRes::SunRaw},
+      RtRes::DiffuseFastBefore, RtRes::GuideBefore, RtRes::SunRaw, RtRes::IndirectHits, RtRes::IndirectOrder},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true},
     // The same with the signals raw (RtPlan::raw): the sun as traced stands in SunOut there. (Never the filtered sun: the bounce would wait
     // for the whole of its filter, five passes one after another.)
     {RtShader::Indirect, "indirect-raw",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::LightSeenBefore, RtRes::GuideBefore, RtRes::SunOut},
+      RtRes::LightSeenBefore, RtRes::GuideBefore, RtRes::SunOut, RtRes::IndirectHits, RtRes::IndirectOrder},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
     // (The light on what the frame before showed: the denoiser's short memory of it, DiffuseFast. The long one's lag went round again by every hit.)
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
@@ -884,6 +892,8 @@ struct RtPartsRequest {
 [[nodiscard]] constexpr bool rt_reads_cache(std::uint32_t parts) noexcept {
     return rt_part_level(parts, 2u) >= 2u || rt_part_level(parts, 3u) >= 2u || rt_part_level(parts, 4u) >= 2u;
 }
+// Whether the sky and bounce light's part bounces: Low's rays look for the open sky alone (rt_indirect_sky.hlsl).
+[[nodiscard]] constexpr bool rt_light_bounces(std::uint32_t parts) noexcept { return rt_part_level(parts, 2u) >= 2u; }
 // The radiance cache's update stride by the sky and bounce light's level (part 2): High and Ultra 6, Medium 8, and 12 where no bounce reads it
 // (Low and off: the cache then serves the reflections and the clear layer alone).
 [[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
@@ -2184,6 +2194,7 @@ struct RtPlanInput {
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights pass
     bool lines = false;  // a glowing line is among them: the lines' two passes
     bool indirect = false;  // the sky and bounce light's part is on: the gather
+    bool bounce = true;     // and it is above Low (rt_light_bounces): what its rays meet is lit, not the open sky counted alone
     bool reflect = false;   // the reflections' part is on: R traced
     bool clear = false;     // the frame holds water or glass and the clear layer's part is on
     bool volume = false;    // the frame has air, water about the eye or a beam, and the volume's part is on

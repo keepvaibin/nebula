@@ -490,7 +490,7 @@ bool a_shadow_ray_ends_by_itself() {
 // the cell's second half is added to, held down and let go with the first, the sun is never laid on twice, and no thing that moves, glows or lets light
 // through takes it. A mirror takes it only where its lobe is wider there than the cell.
 bool a_cell_holds_the_direct_light() {
-    const std::string cache = shader("rt_sharc.hlsli"), passes = shader("rt_sharc.hlsl"), indirect = shader("rt_indirect.hlsl"), mirrors = shader("rt_reflect.hlsl"),
+    const std::string cache = shader("rt_sharc.hlsli"), passes = shader("rt_sharc.hlsl"), indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect.hlsl"), mirrors = shader("rt_reflect.hlsl"),
                       shade = shader("rt_shade.hlsli");
     const auto changed = [](std::string text, const std::string& what, const char* to) {
         const std::size_t at = text.find(what);
@@ -1465,7 +1465,7 @@ bool a_history_is_as_long_at_any_rate() {
     };
     bool ok = true;
     for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_history_fix.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl",
-                             "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
+                             "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect_ray.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
     }
@@ -1481,8 +1481,11 @@ bool a_history_is_as_long_at_any_rate() {
 // own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). A pixel none of whose taps faces as it does is one
 // among its item's taps (a finger a pixel wide had one ray's light, and none where the checkerboard left it out). Planted: all three as they were.
 bool no_neighbour_stands_in_for_the_pixel() {
-    const std::string indirect = shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
-    const auto none = [](const std::string& text) { return holds(text, "kSurfaceEmissive) != 0u) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);"); };
+    const std::string indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect_trace.hlsl") + shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
+    const auto none = [](const std::string& text) {
+        return holds(text, "kSurfaceEmissive) == 0u;\n    if (!r.lit) {") && holds(text, "RtRayHit hit = rt_ray_none(kRayNone);") && holds(text, "[branch] if (ray.lit) {") &&
+               holds(text, "if (hit.kind == kRayNone) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);");
+    };
     const auto fills = [](const std::string& text) {
         const std::string pass = body(text, "void settle_pixel(");
         return holds(pass, "near_d[fill] = others_d / others;") && holds(pass, "near_s[fill] = others_s / others;") && holds(pass, "if (fill != 4 && !there[fill])");
@@ -1524,7 +1527,7 @@ bool each_light_is_counted_once() {
 // left out of the pattern, so half the pixels are never traced.
 bool a_checkerboard_reaches_every_pixel() {
     bool ok = true;
-    for (const char* file : {"rt_indirect.hlsl", "rt_reflect_ray.hlsli"}) {
+    for (const char* file : {"rt_indirect_ray.hlsli", "rt_reflect_ray.hlsli"}) {
         const std::string text = shader(file);
         ok &= expect(holds(text, "(g_pass.z & 8u) != 0u"), (std::string(file) + ": the checkerboard's bit").c_str());
     }
@@ -2106,7 +2109,8 @@ bool a_lobes_way_is_drawn_once_for_all() {
 
 // Rays apart from what they meet (rt_hit_record.hlsli): the pass that casts them reads no hit and lights nothing, the pass that lights them casts none of
 // them again, and both make the ray by one function. Planted: the light worked out where the ray is cast; the first way of the look cast twice; a ray
-// left out of the record, whose texel would hold what an older frame left there; the shading pass at its own thread's pixel, which the order gave another.
+// left out of the record, whose texel would hold what an older frame left there; the shading pass at its own thread's pixel, which the order gave another; the
+// bounce's record at the pixel in one pass and at the thread in the other; Low's sky light with a hit's reading in it.
 bool rays_are_cast_apart_from_their_light() {
     const std::string cast = shader("rt_reflect_trace.hlsl"), lit = shader("rt_reflect.hlsl"), shade = shader("rt_shade.hlsli"), order = shader("rt_hit_order.hlsl");
     const auto count = [](const std::string& text, const std::string& what) {
@@ -2137,7 +2141,25 @@ bool rays_are_cast_apart_from_their_light() {
         return holds(text, "g_order[corner + order_thread(turn, across)] = order_pack(order_thread(k, across));") && holds(text, "if (at.x < width && at.y < height) {") &&
                holds(text, "InterlockedAdd(g_next[g_buckets[k]], 1u, turn);");
     };
-    return expect(casts(cast) && !casts(cast + "rt_hit_radiance(") && !casts(changed(cast, "g_hits[other] = rt_hit_pack(rt_ray_none(none ? kRayNone : kRayLeftOut));", ";")),
+    const std::string sent = shader("rt_indirect_trace.hlsl"), bounced = shader("rt_indirect.hlsl"), sky = shader("rt_indirect_sky.hlsl");
+    const auto sends = [&](const std::string& text) {
+        return count(text, "gi_ray(") == 1u && count(text, "rt_gather(") == 1u && !holds(text, "rt_hit_read(") && !holds(text, "rt_hit_radiance") && count(text, "g_hits[") == 1u &&
+               holds(text, "pixel = gi_pixel(thread.xy, 0u);") && holds(text, "\n    g_hits[thread.xy] = rt_hit_pack(hit);\n}");
+    };
+    const auto lights = [&](const std::string& text) {
+        return count(text, "gi_ray(") == 1u && !holds(text, "rt_gather(") && holds(text, "const uint2 ray = order_ray(thread.xy, g_order.Load(int3(thread.xy, 0)));") &&
+               holds(text, "const int2 pixel = gi_pixel(ray, 0u);") && holds(text, "indirect_at(pixel, size, rt_hit_unpack(g_hits.Load(int3(ray, 0))));") &&
+               holds(text, "const int2 other = gi_pixel(ray, k);");
+    };
+    const auto counts = [&](const std::string& text) {
+        return count(text, "rt_closest(") == 1u && holds(text, "gi_ray(pixel, size, false)") && !holds(text, "rt_hit_read(") && !holds(text, "rt_hit_radiance") &&
+               holds(text, "g_raw[uint2(other)] = float4(0.0f, 0.0f, 0.0f, -1.0f);") && holds(text, "min(far_, kNoOccluder)) : float4(rt_sky_mean(), kNoOccluder);");
+    };
+    return expect(sends(sent) && !sends(changed(sent, "g_hits[thread.xy]", "g_hits[uint2(pixel)]")), "rt_indirect_trace.hlsl: one ray a thread, and a record for each") &
+           expect(lights(bounced) && !lights(changed(bounced, "g_hits.Load(int3(ray, 0))", "g_hits.Load(int3(pixel, 0))")) && !lights(bounced + "rt_gather("),
+                  "rt_indirect.hlsl: what it lights was found before it, in the order it was put in") &
+           expect(counts(sky) && !counts(sky + "rt_hit_read("), "rt_indirect_sky.hlsl: the open sky counted, nothing read") &
+           expect(casts(cast) && !casts(cast + "rt_hit_radiance(") && !casts(changed(cast, "g_hits[other] = rt_hit_pack(rt_ray_none(none ? kRayNone : kRayLeftOut));", ";")),
                   "rt_reflect_trace.hlsl: one ray a pixel, and a record for each") &
            expect(takes(lit) && !takes(changed(lit, "#define RT_LOOK_GIVEN 1", "")) && !takes(changed(lit, "order_ray(thread.xy, g_order.Load(int3(thread.xy, 0)))", "thread.xy")),
                   "rt_reflect.hlsl: what it lights was found before it, in the order it was put in") &
@@ -2756,7 +2778,7 @@ bool two_steps_soften_as_the_square() {
 
 // What the hot passes no longer ask for (the reductions of 12-19, each where it shows least), and what they must not lose with it.
 bool the_hot_passes_ask_for_less() {
-    const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
+    const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect_ray.hlsli") + shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
     bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "j < 2u; ++j") &&
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
@@ -2818,8 +2840,8 @@ bool the_hot_passes_ask_for_less() {
     // for its sight by gi_sure. Planted: no neighbour; one in that turn too; never asked; no look; a light drawn by chance taken for a change.
     const auto asks = [](const std::string& text) {
         return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u || again ? 0u : 1u;") && holds(text, "o.sure = own && gi_sure(id.x, id.y, slice_frame, every);") &&
-               holds(text, "gi_add(sums, fresh, o, x, n, seed);") && holds(text, "if (stands && gi_looks_again(slice_frame)) {") &&
-               holds(text, "dir = again ? normalize(o.r.at - x) : dir;") && holds(text, "fresh = gi_again(o, fresh, steady, x, n, gi_most(), given);") &&
+               holds(text, "gi_add(sums, fresh, o, x, n, seed);") && holds(text, "if (r.stands && gi_looks_again(gi_slice())) {") &&
+               holds(text, "r.dir = r.again ? normalize(o.r.at - r.x) : r.dir;") && holds(text, "fresh = gi_again(o, fresh, steady, x, n, gi_most(), given);") &&
                holds(text, "steady = shown || whole;") && holds(text, "gi_end(sums, fresh, given, x, n, gi_most(), shown, seed);");
     };
     const auto stands = [](const std::string& text) {
@@ -2827,7 +2849,7 @@ bool the_hot_passes_ask_for_less() {
     };
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
     ok &= expect(asks(indirect) && !asks(changed(indirect, "|| again ? 0u : 1u;", "|| again ? 0u : 0u;")) && !asks(changed(indirect, "7u || again ?", "7u ?")) &&
-                     !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, every)", "own")) && !asks(changed(indirect, "stands && gi_looks_again(slice_frame)", "false")) &&
+                     !asks(changed(indirect, "own && gi_sure(id.x, id.y, slice_frame, every)", "own")) && !asks(changed(indirect, "r.stands && gi_looks_again(gi_slice())", "false")) &&
                      !asks(changed(indirect, "steady = shown || whole;", "")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's one neighbour and the faint glints stay");
@@ -2861,10 +2883,10 @@ bool the_hot_passes_ask_for_less() {
                  "rt_indirect.hlsl: a point that is still in the picture keeps its own sample");
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
-        return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
+        return holds(text, "r.x = gi_stands(pixel, r.guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
                holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= moved;");
     };
-    ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, guide.r);\n", "s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
+    ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, r.guide.r);\n", "r.s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
     // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
     const auto all_shown = [](const std::string& text) {
         return holds(text, "lerp(kept.light * kept.weight, all_light * arrives, all_shown)") && holds(text, "lerp(whole * kept.weight, all_shine * (arrives * good), all_shown)") &&
