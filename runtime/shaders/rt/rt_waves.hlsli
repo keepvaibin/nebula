@@ -328,12 +328,15 @@ float fall_plunge(float3 p) {
     const float off = length(float2(f.at.y, past_end)) / reach;
     const float level = 1.0f - smoothstep(0.5f * reach, reach, abs(f.at.z - f.drop));
     const float dense = level * exp(-2.0f * off * off);
+    [branch] if (!(dense > 0.0f)) {
+        return 0.0f;  // most of a sea: no noise to work out
+    }
     // Carried away from the sheet: the field's second axis is the distance out less the drift.
     const float out_ = abs(f.at.y) - kFallPlungeDrift * g_stage.z;
     const float coarse = fall_strand_noise(float2(f.at.x / kFallPlungeCell, out_ / kFallPlungeCell), kFallPlungeCells);
     const float fine = fall_strand_noise(float2(f.at.x / kFallPlungeFine + 17.3f, out_ / kFallPlungeFine), kFallPlungeFineCells);
     const float field = 0.65f * coarse + 0.35f * fine;
-    return dense > 0.0f ? saturate((field - (1.0f - dense)) / kFallPlungeEdge) : 0.0f;
+    return saturate((field - (1.0f - dense)) / kFallPlungeEdge);
 }
 
 FallWater fall_water_of(FallPlace f, float across, float pixel, float facing) {
