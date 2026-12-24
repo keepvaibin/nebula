@@ -19,10 +19,12 @@
 #include <cstddef>
 #include <chrono>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace galaxy::render::rt {
@@ -134,8 +136,8 @@ public:
     // recorded: the walk then traces last frame's water).
     [[nodiscard]] std::vector<std::string> record(water::WaterGpuDevice& device, const RtWaterView& view);
 
-    // The stage's resources made ahead, some a call (WaterGpuPass::begin_stage_some), within the device's frame, then the bodies'
-    // rings for an eye at `eye`, one ring at least a call. True once the first record finds them all made, or they were refused
+    // The stage's resources made ahead, some a call (WaterGpuPass::begin_stage_some), within the device's frame, while the clipmap
+    // bodies' rings are built for an eye at `eye`. True once the first record finds them all made, or they were refused
     // (that record then says so), or there is no stage.
     [[nodiscard]] bool warm(water::WaterGpuDevice& device, water::Vec3 eye, const std::chrono::steady_clock::time_point* until);
 
@@ -173,33 +175,37 @@ public:
     [[nodiscard]] const water::Boundary* boundary(std::uint32_t body) const noexcept {
         return body < bodies_.size() && bodies_[body].clipmap ? &bodies_[body].boundary : nullptr;
     }
-    // How many meshes the last record rebuilt (rings, spheres, channels): unchanged ones are kept.
-    [[nodiscard]] std::uint32_t rebuilt() const noexcept { return rebuilt_; }
-    // And how many rings the last record, or the last warm, built: those the eye's move changed.
-    [[nodiscard]] std::uint32_t rebuilt_rings() const noexcept { return rebuilt_rings_; }
 
 private:
     water::Vec3 last_focus_{};
+    water::Vec3 last_eye_{};
     bool focus_known_ = false;
+    // What a body is drawn with, whole for one place of the eye.
+    struct Mesh {
+        bool built = false;
+        water::Vec3 eye{};
+        water::Vec2 plane{};  // a clipmap body's: the eye in its frame plane (clipmap_eye)
+        water::WaterBodyGeometry geometry;
+    };
     struct Body {
         water::WaterComputeBody compute;
         water::Boundary boundary{};
         bool clipmap = false;
-        std::array<water::ClipmapRing, water::kClipmapRings> rings{};
-        std::array<water::RingBlasSlots, water::kClipmapRings> slots{};
-        std::array<water::Vec2, water::kClipmapRings> ring_eyes{};  // the eye each ring was built for
-        std::array<std::uint64_t, water::kClipmapRings> ring_revisions{};  // WaterBodyGeometry's (RB-03); 0: not built yet
-        std::uint64_t surface_revision = 0u;
-        water::SurfaceMesh surface;
-        std::uint32_t sphere_n = 0u;
+        Mesh mesh;
         water::ChannelDesc channel;
         std::vector<RtWaterRow> rows;  // rt_water_rows
-        water::Vec3 channel_eye{};
-        bool channel_built = false;
     };
+    struct Ask {
+        std::uint32_t body = 0u;
+        water::Vec2 plane{};
+        float urgency = 0.0f;
+    };
+    using Meshes = std::vector<std::pair<std::uint32_t, Mesh>>;
     void prepare_bodies();
-    bool build_rings(Body& body, water::Vec2 plane_eye, const std::chrono::steady_clock::time_point* until);  // false: some left
-    void update_geometry(Body& body, const RtWaterView& view, float pixels_per_radian, water::Vec2& plane_eye);
+    [[nodiscard]] static float behind(const Body& body, water::Vec3 eye, water::Vec2 plane, float pixels_per_radian) noexcept;
+    [[nodiscard]] static Mesh build_mesh(const Body& body, water::Vec3 eye, water::Vec2 plane, float pixels_per_radian);
+    void build_meshes(std::vector<Ask> asks, water::Vec3 eye, float pixels_per_radian, std::chrono::microseconds most);
+    void take_meshes(std::chrono::microseconds wait);  // building_ is valid after it: not ready yet
 
     std::shared_ptr<const water::WaterGpuStage> stage_;
     bool refused_ = false;  // the device would not make this stage's resources
@@ -216,10 +222,8 @@ private:
     water::WaterComputePlan plan_{};
     bool begun_ = false;
     std::optional<std::uint32_t> zones_stamp_;   // the zones the falls' table was last made for (none: every fall's)
-    std::uint32_t rebuilt_ = 0u;
-    std::uint32_t rebuilt_rings_ = 0u;
-    std::uint64_t revision_ = 0u;  // the last revision given a ring or a surface: never given twice
     bool told_ = false;  // the stage's first plan logged (its dispatches)
+    std::future<Meshes> building_;  // last: it reads the bodies, which stay as they are until its meshes are taken
 };
 
 }  // namespace galaxy::render::rt

@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -1502,22 +1503,21 @@ bool the_water_rings_are_traced_under_their_draw() {
         (void)water_frame(true);
         (void)water_frame(true);
         ok &= expect(rt::fake::log().builds == still, "the eye still: no ring is built again");
-        std::uint32_t told = 0u;
+        std::uint32_t told = 0u, rings = 0u;
         for (const float x : {140.0f, 640.0f, 1640.0f}) {
             eye.x = x;
-            for (unsigned f = 0; f < 4u; ++f) {
+            // The nets are built beside the frames: until the first is there, and four frames on.
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            for (unsigned after = 0u; after < 4u && std::chrono::steady_clock::now() < until;) {
                 const std::uint32_t before = rt::fake::log().builds;
                 const RtFrameReport moved = water_frame(true);
                 told += moved.water_remade;
+                rings = moved.water_rings;
+                after += after != 0u || moved.water_remade != 0u ? 1u : 0u;
                 ok &= expect(rt::fake::log().builds == before + moved.water_remade, "a ring is built anew in the frame its triangles change, and in no other");
-                ok &= expect(f == 0u || moved.water_remade == 0u || moved.water_remade < moved.water_rings, "never every ring of a frame after the step");
             }
         }
-        (void)water_frame(true);
-        const std::uint32_t settled = rt::fake::log().builds;
-        (void)water_frame(true);
-        (void)water_frame(true);
-        ok &= expect(told != 0u && rt::fake::log().builds == settled && rt::fake::log().faults == 0u, "the rings that stepped were built anew, and refitted from there");
+        ok &= expect(told != 0u && told <= 3u * rings && rt::fake::log().faults == 0u, "the rings that stepped were built anew, once a step, and refitted from there");
         eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);

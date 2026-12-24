@@ -406,6 +406,7 @@ void RtWaterScene::load(WaterGpuDevice& device, std::shared_ptr<const WaterGpuSt
 }
 
 void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
+    building_ = {};   // (waits for its end)
     if (begun_) {
         pass_.end_stage(device);
     }
@@ -420,7 +421,6 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
     geometry_.clear();
     occluded_.clear();
     plan_ = WaterComputePlan{};
-    rebuilt_ = rebuilt_rings_ = 0u;
     told_ = false;
     focus_known_ = false;   // where Mario was belongs to the stage he was in
 }
@@ -470,71 +470,90 @@ void RtWaterScene::prepare_bodies() {
     occluded_.assign(bodies_.size(), false);
 }
 
-// The rings whose centres the eye has moved, each with the one around it (its hole). A ring of a sea costs 1 to 3 ms, and the inner
-// ones move every few steps: all six built again each time held frames 10 to 20 ms a body (DUO1/F-025).
-bool RtWaterScene::build_rings(Body& b, Vec2 plane_eye, const std::chrono::steady_clock::time_point* until) {
-    using Clock = std::chrono::steady_clock;
-    bool any = false;
-    Clock::duration dearest{};  // of those built now: the next is left where one as dear would end past the time
-    for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
-        if (b.ring_revisions[r] != 0u && !clipmap_ring_moved(r, b.ring_eyes[r], plane_eye)) {
+constexpr std::chrono::microseconds kWhole = std::chrono::minutes(1);  // as long as it takes
+
+// How far (units) the eye has left what the body's mesh is good for; 0: it is good still.
+float RtWaterScene::behind(const Body& b, Vec3 eye, Vec2 plane, float pixels_per_radian) noexcept {
+    if (!b.mesh.built) {
+        return std::numeric_limits<float>::max();
+    }
+    if (b.clipmap) {
+        return length(plane - net_eye(b.mesh.plane, plane));
+    }
+    const FluidBodyDesc& desc = b.compute.desc;
+    const float moved = length(eye - b.mesh.eye);
+    if (sphere_kind(desc.kind)) {
+        const auto cuts = [&](Vec3 from) {
+            return cube_sphere_subdivisions(desc.size.x, std::max(length(from - desc.origin), desc.size.x), pixels_per_radian);
+        };
+        return cuts(eye) != cuts(b.mesh.eye) ? moved : 0.0f;
+    }
+    return moved > kChannelStepMin ? moved : 0.0f;   // the sweep's spacing follows the eye's distance
+}
+
+// Of the body only what prepare_bodies gave it and its last mesh is read: this runs beside the frames.
+RtWaterScene::Mesh RtWaterScene::build_mesh(const Body& b, Vec3 eye, Vec2 plane, float pixels_per_radian) {
+    const FluidBodyDesc& desc = b.compute.desc;
+    Mesh mesh{true, eye, plane, b.mesh.geometry};
+    for (std::uint32_t r = 0; b.clipmap && r < kClipmapRings; ++r) {
+        if (b.mesh.built && !clipmap_ring_moved(r, b.mesh.plane, plane)) {
             continue;
         }
-        const Clock::time_point from = Clock::now();
-        if (any && until != nullptr && from + dearest >= *until) {
-            return false;
-        }
-        any = true;
-        ++rebuilt_rings_;
-        ClipmapRing ring = build_clipmap_ring(b.boundary, plane_eye, r);
-        RingBlasSlots slots = ring_blas_slots(ring, ring_blas_layout(b.boundary, r));
-        // One that comes out as it was (RB-03) keeps its revision, so it is not uploaded.
+        NetRing ring;
+        ring.ring = build_clipmap_ring(b.boundary, plane, r);
+        ring.slots = ring_blas_slots(ring.ring, ring_blas_layout(b.boundary, r));
+        // One that comes out as it was stays the one it was, and is not uploaded.
         const auto same = [](const auto& x, const auto& y) {
             return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
         };
-        const ClipmapRing& was = b.rings[r];
-        if (b.ring_revisions[r] == 0u || was.centre.x != ring.centre.x || was.centre.y != ring.centre.y ||
-            !same(was.vertices, ring.vertices) || !same(was.indices, ring.indices) || !same(b.slots[r].corners, slots.corners)) {
-            b.ring_revisions[r] = ++revision_;
+        std::shared_ptr<const NetRing>& was = mesh.geometry.rings[r];
+        if (was == nullptr || !same(was->ring.vertices, ring.ring.vertices) || !same(was->slots.corners, ring.slots.corners)) {
+            was = std::make_shared<const NetRing>(std::move(ring));
         }
-        b.ring_eyes[r] = plane_eye;
-        b.rings[r] = std::move(ring);
-        b.slots[r] = std::move(slots);
-        b.compute.ring_vertices[r] = static_cast<std::uint32_t>(b.rings[r].vertices.size());
-        dearest = std::max(dearest, Clock::now() - from);
     }
-    rebuilt_ += any ? 1u : 0u;
-    return true;
+    if (sphere_kind(desc.kind) && desc.size.x > 0.0f) {
+        const float distance = std::max(length(eye - desc.origin), desc.size.x);
+        mesh.geometry.surface = std::make_shared<const SurfaceStream>(surface_stream(
+            build_cube_sphere(desc.origin, desc.size.x, cube_sphere_subdivisions(desc.size.x, distance, pixels_per_radian)), desc.kind));
+    } else if (b.channel.points.size() >= 2u) {
+        SurfaceMesh sheet = build_channel(b.channel, eye, pixels_per_radian);
+        count_as_light(sheet, b.rows, b.channel.closed);
+        mesh.geometry.surface = std::make_shared<const SurfaceStream>(surface_stream(std::move(sheet), desc.kind));
+    }
+    return mesh;
 }
 
-void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixels_per_radian, Vec2& plane_eye) {
-    const FluidBodyDesc& desc = b.compute.desc;
-    if (b.clipmap) {
-        plane_eye = clipmap_eye(b.boundary, rt_body_plane(desc, view.eye));
-        (void)build_rings(b, plane_eye, nullptr);
-    } else if (sphere_kind(desc.kind) && desc.size.x > 0.0f) {
-        const float distance = std::max(length(view.eye - desc.origin), desc.size.x);
-        const std::uint32_t n = cube_sphere_subdivisions(desc.size.x, distance, pixels_per_radian);
-        if (n != b.sphere_n) {
-            b.surface = build_cube_sphere(desc.origin, desc.size.x, n);
-            b.surface_revision = ++revision_;
-            b.sphere_n = n;
-            ++rebuilt_;
+// Builds the bodies' meshes beside the frames, the most urgent first, for `most` and one body more: what is left is asked for again. On
+// the frame's own thread they took 14 to 60 ms of it where a stage has many pools.
+void RtWaterScene::build_meshes(std::vector<Ask> asks, Vec3 eye, float pixels_per_radian, std::chrono::microseconds most) {
+    std::stable_sort(asks.begin(), asks.end(), [](const Ask& a, const Ask& b) { return a.urgency > b.urgency; });
+    building_ = std::async(std::launch::async, [this, asks = std::move(asks), eye, pixels_per_radian, until = std::chrono::steady_clock::now() + most] {
+        Meshes made;
+        for (const Ask& ask : asks) {
+            made.emplace_back(ask.body, build_mesh(bodies_[ask.body], eye, ask.plane, pixels_per_radian));
+            if (std::chrono::steady_clock::now() >= until) {
+                break;
+            }
         }
-    } else if (channel_kind(desc.kind) && b.channel.points.size() >= 2u) {
-        // The sweep's spacing follows the eye's distance: rebuilt once the eye has moved by its least step.
-        if (!b.channel_built || length(view.eye - b.channel_eye) > kChannelStepMin) {
-            b.surface = build_channel(b.channel, view.eye, pixels_per_radian);
-            count_as_light(b.surface, b.rows, b.channel.closed);
-            b.surface_revision = ++revision_;
-            b.channel_eye = view.eye;
-            b.channel_built = true;
-            ++rebuilt_;
-        }
+        return made;
+    });
+}
+
+// A body changes its mesh whole, so a ring never meets one built for another place.
+void RtWaterScene::take_meshes(std::chrono::microseconds wait) {
+    if (!building_.valid() || building_.wait_for(wait) != std::future_status::ready) {
+        return;
     }
-    if (!b.clipmap && !b.compute.fall) {
-        b.compute.surface_vertices = static_cast<std::uint32_t>(b.surface.positions.size());
-        b.compute.surface_triangles = static_cast<std::uint32_t>(b.surface.indices.size() / 3u);
+    for (auto& [body, mesh] : building_.get()) {
+        Body& b = bodies_[body];
+        for (std::uint32_t r = 0; b.clipmap && r < kClipmapRings; ++r) {
+            b.compute.ring_vertices[r] = static_cast<std::uint32_t>(mesh.geometry.rings[r]->ring.vertices.size());
+        }
+        if (mesh.geometry.surface != nullptr) {
+            b.compute.surface_vertices = static_cast<std::uint32_t>(mesh.geometry.surface->vertices.size());
+            b.compute.surface_triangles = static_cast<std::uint32_t>(mesh.geometry.surface->indices.size() / 3u);
+        }
+        b.mesh = std::move(mesh);
     }
 }
 
@@ -542,8 +561,19 @@ bool RtWaterScene::warm(WaterGpuDevice& device, Vec3 eye, const std::chrono::ste
     if (!loaded() || refused_) {
         return true;
     }
-    rebuilt_rings_ = 0u;
-    const bool made_stage = !begun_;
+    take_meshes({});
+    if (!building_.valid()) {
+        std::vector<Ask> asks;
+        for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
+            const Body& b = bodies_[i];
+            if (b.clipmap && !b.mesh.built && body_amplitude(b.compute.desc, stage_->waves().cascades) > 0.0f) {
+                asks.push_back({i, clipmap_eye(b.boundary, rt_body_plane(b.compute.desc, eye))});
+            }
+        }
+        if (!asks.empty()) {
+            build_meshes(std::move(asks), eye, 0.0f, kWhole);
+        }
+    }
     if (!begun_) {
         switch (pass_.begin_stage_some(device, *stage_, until)) {
             case WaterGpuPass::Begun::More: return false;
@@ -554,21 +584,10 @@ bool RtWaterScene::warm(WaterGpuDevice& device, Vec3 eye, const std::chrono::ste
             case WaterGpuPass::Begun::Refused: return true;  // the first record asks again, and says why
         }
     }
-    const auto past = [until] { return until != nullptr && std::chrono::steady_clock::now() >= *until; };
-    if (made_stage && past()) {
-        return false;
-    }
-    for (Body& b : bodies_) {
-        const std::uint64_t made = revision_;
-        if (b.clipmap && (!build_rings(b, clipmap_eye(b.boundary, rt_body_plane(b.compute.desc, eye)), until) || (revision_ != made && past()))) {
-            return false;
-        }
-    }
-    return true;
+    return !building_.valid();
 }
 
 std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWaterView& view) {
-    rebuilt_ = rebuilt_rings_ = 0u;
     if (!loaded() || refused_ || (bodies_.empty() && !view.water_drawn)) {
         plan_ = WaterComputePlan{};
         return {};
@@ -617,29 +636,59 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     fi.waves_wanted = view.water_drawn;
 
     compute_.clear();
-    geometry_.assign(bodies_.size(), WaterBodyGeometry{});
+    geometry_.clear();
     std::vector<FluidBodyDesc> seen;
     seen.reserve(bodies_.size());
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        Body& b = bodies_[i];
-        update_geometry(b, view, ppr, input.body_eyes[i]);
+        const Body& b = bodies_[i];
+        if (b.clipmap) {
+            input.body_eyes[i] = clipmap_eye(b.boundary, rt_body_plane(b.compute.desc, view.eye));
+        }
         seen.push_back(seen_body(b.compute.desc, b.channel));
         const BodyBounds bounds = body_bounds(seen.back());
         fi.player_distance_to_water = std::min(fi.player_distance_to_water, std::max(length(view.focus - bounds.centre) - bounds.radius, 0.0f));
-        if (b.clipmap) {
-            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
-                geometry_[i].rings[r] = &b.rings[r];
-                geometry_[i].slots[r] = &b.slots[r];
-            }
-            geometry_[i].ring_revisions = b.ring_revisions;
-        } else if (!b.surface.positions.empty()) {
-            geometry_[i].surface = &b.surface;
-            geometry_[i].surface_revision = b.surface_revision;
-        }
-        compute_.push_back(b.compute);
     }
     name_drawn_ring(descs_, seen, wv);
     const WaterFramePlan frame = planner_->plan(fi, seen, wv, occluded_);
+
+    // The displaced bodies alone need a mesh. It is built for where the eye is next frame if it goes on as it did, and is there when the
+    // eye is: one frame behind it, the far waves of a shore differed as Mario ran. Only a stage's first frame waits for all of its own,
+    // and a cut, a moment, for the nearest. A body with waves that is out of sight is asked for again at half a cut's distance: otherwise
+    // its coming into view counted as a cut, and each of IceVolcano's pools held up a frame.
+    using namespace std::chrono_literals;
+    take_meshes(told_ ? 0us : kWhole);
+    if (!building_.valid()) {
+        constexpr float kCut = 400.0f;  // units in a frame: no camera is carried so far
+        const Vec3 went = view.eye - last_eye_;
+        const Vec3 eye = told_ && length(went) < kCut ? view.eye + went : view.eye;
+        std::vector<Ask> asks;
+        bool cut = false;
+        for (const WaterBodyPlan& p : frame.bodies) {
+            const bool kept = told_ && body_amplitude(seen[p.body], stage_->waves().cascades) > 0.0f;
+            const Body& b = bodies_[p.body];
+            const Vec2 plane = b.clipmap ? clipmap_eye(b.boundary, rt_body_plane(b.compute.desc, eye)) : Vec2{};
+            const float left = p.displaced || kept ? behind(b, eye, plane, ppr) : 0.0f;
+            if (left > (p.displaced ? 0.0f : 0.5f * kCut)) {
+                asks.push_back({p.body, plane, p.displaced ? left / std::max(nearest_distance(seen[p.body], wv), 1.0f) : 0.0f});
+                cut = cut || (p.displaced && left > kCut);
+            }
+        }
+        if (!asks.empty()) {
+            build_meshes(std::move(asks), eye, ppr, !told_ ? kWhole : cut ? 1ms : 4ms);
+            if (!told_ || cut) {
+                take_meshes(told_ ? 2ms : kWhole);
+            }
+        }
+    }
+    last_eye_ = view.eye;
+    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
+        const Body& b = bodies_[i];
+        compute_.push_back(b.compute);
+        geometry_.push_back(b.mesh.geometry);
+        if (b.clipmap && b.mesh.built) {
+            input.body_eyes[i] = net_eye(b.mesh.plane, input.body_eyes[i]);
+        }
+    }
     plan_ = plan_water_compute(frame, compute_, input);
     if (!told_ && !plan_.dispatches.empty()) {
         // Once a stage: how much the traced frame's water runs.

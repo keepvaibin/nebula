@@ -94,11 +94,11 @@ struct EnhancedUse {
 }
 
 // A committed texture starting in `initial`: with its layout on the enhanced path (CreateCommittedResource3), with the
-// legacy state otherwise. Buffers keep CreateCommittedResource (they have no layout).
+// legacy state otherwise. Buffers have no layout: always the legacy call.
 [[nodiscard]] inline HRESULT create_texture(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS flags,
                                             const D3D12_RESOURCE_DESC* desc, gpu::Use initial,
                                             const D3D12_CLEAR_VALUE* clear, REFIID riid, void** out) noexcept {
-    if (BarrierPath::device != nullptr) {
+    if (BarrierPath::device != nullptr && desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
         D3D12_RESOURCE_DESC1 desc1{};
         desc1.Dimension = desc->Dimension;
         desc1.Alignment = desc->Alignment;
@@ -120,7 +120,7 @@ struct EnhancedUse {
 [[nodiscard]] inline HRESULT place_texture(ID3D12Device* device, ID3D12Heap* heap, UINT64 offset,
                                            const D3D12_RESOURCE_DESC* desc, gpu::Use initial,
                                            const D3D12_CLEAR_VALUE* clear, REFIID riid, void** out) noexcept {
-    if (BarrierPath::device != nullptr) {
+    if (BarrierPath::device != nullptr && desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) {
         D3D12_RESOURCE_DESC1 desc1{};
         desc1.Dimension = desc->Dimension;
         desc1.Alignment = desc->Alignment;

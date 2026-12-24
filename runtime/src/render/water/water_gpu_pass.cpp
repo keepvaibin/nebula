@@ -197,12 +197,9 @@ std::vector<std::uint8_t> bytes_of(const T& value) {
     std::memcpy(out.data(), &value, sizeof(T));
     return out;
 }
-std::uint64_t mix(std::uint64_t h, const void* data, std::size_t size) noexcept {
-    const auto* p = static_cast<const std::uint8_t*>(data);
-    for (std::size_t i = 0; i < size; ++i) {
-        h = (h ^ p[i]) * 1099511628211ull;  // FNV-1a
-    }
-    return h;
+template <typename T>
+std::span<const std::uint8_t> bytes_of_list(const std::vector<T>& list) noexcept {
+    return {reinterpret_cast<const std::uint8_t*>(list.data()), list.size() * sizeof(T)};
 }
 std::uint32_t pack_size(std::uint32_t w, std::uint32_t h) noexcept { return (w & 0xFFFFu) | (h << 16u); }
 std::int32_t snap_origin(float centre, float texel) noexcept {
@@ -688,11 +685,12 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         c.ring = d.ring;
         const Stream& s = body->rings[d.pass == WaterPass::DisplaceClipmap ? d.ring : 0u];
         c.bowl_radius = body->desc.size.x;
-        c.ring_centre[0] = s.centre.x;
-        c.ring_centre[1] = s.centre.y;
+        const Vec2 eye = d.body < input.body_eyes.size() ? input.body_eyes[d.body] : Vec2{};
+        const Vec2 centre = ring_centre(d.ring, eye);
+        c.ring_centre[0] = centre.x;
+        c.ring_centre[1] = centre.y;
         c.quad = d.pass == WaterPass::DisplaceClipmap ? ring_quad(d.ring) : s.spacing;
         c.vertex_count = s.vertex_count;
-        const Vec2 eye = d.body < input.body_eyes.size() ? input.body_eyes[d.body] : Vec2{};
         c.eye[0] = eye.x;
         c.eye[1] = eye.y;
         if (d.body < frame.bodies.size()) {
@@ -852,114 +850,83 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, const WaterComputePla
     return true;
 }
 
+SurfaceStream surface_stream(SurfaceMesh m, FluidBodyKind kind) {
+    SurfaceStream out;
+    out.vertices.resize(m.positions.size());
+    // A channel's rows run from bank to bank (build_channel): the first place across a row is how far off its bank is.
+    const bool ring = kind == FluidBodyKind::Ring && m.coords.size() == m.positions.size();
+    for (std::size_t i = 0; i < m.positions.size(); ++i) {
+        const Vec3 still = i < m.normals.size() ? m.normals[i] : Vec3{0.0f, 1.0f, 0.0f};
+        const Vec3 n = ring ? ring_normal(still, std::fabs(m.coords[i - i % (kChannelAcross + 1u)].x)) : still;
+        const Vec2 at = i < m.coords.size() ? m.coords[i] : Vec2{};
+        out.vertices[i] = {m.positions[i].x, m.positions[i].y, m.positions[i].z, at.x, n.x, n.y, n.z, at.y};
+    }
+    double edges = 0.0;
+    for (std::size_t k = 0; k + 2u < m.indices.size(); k += 3u) {
+        const auto at = [&](std::size_t n) { return m.positions[m.indices[k + n]]; };
+        edges += double{length(at(1u) - at(0u))} + double{length(at(2u) - at(1u))} + double{length(at(0u) - at(2u))};
+    }
+    out.spacing = m.indices.empty() ? 0.0f : static_cast<float>(edges / static_cast<double>(m.indices.size()));
+    out.indices = std::move(m.indices);
+    return out;
+}
+
 bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan& plan, const std::vector<WaterBodyGeometry>& geometry) {
     bool ok = true;
     for (const ComputeDispatch& d : plan.dispatches) {
-        const bool clip = d.pass == WaterPass::DisplaceClipmap, surface = d.pass == WaterPass::DisplaceSurface;
-        if ((!clip && !surface) || d.body >= bodies_.size() || d.body >= geometry.size()) {
+        const bool clip = d.pass == WaterPass::DisplaceClipmap;
+        if ((!clip && d.pass != WaterPass::DisplaceSurface) || d.body >= bodies_.size() || d.body >= geometry.size()) {
             continue;
         }
         const WaterBodyGeometry& g = geometry[d.body];
+        const NetRing* const ring = clip ? g.rings[d.ring].get() : nullptr;
+        const SurfaceStream* const surface = clip ? nullptr : g.surface.get();
+        if (ring == nullptr && surface == nullptr) {
+            ok = false;
+            continue;
+        }
         Stream& s = bodies_[d.body].rings[clip ? d.ring : 0u];
-        const std::uint64_t revision = clip ? g.ring_revisions[d.ring] : g.surface_revision;
-        if (revision != 0u && revision == s.revision && s.vertices != kNoWaterHandle) {
-            continue;  // the producer's revision as uploaded: nothing copied or hashed
+        if (s.source.get() == (clip ? static_cast<const void*>(ring) : surface)) {
+            continue;
         }
-        std::vector<std::uint8_t> vertices;
-        std::uint32_t count = 0u;
-        Vec2 centre{};
-        if (clip) {
-            const ClipmapRing* ring = g.rings[d.ring];
-            if (ring == nullptr || ring->vertices.empty()) {
-                ok = false;
-                continue;
-            }
-            count = static_cast<std::uint32_t>(ring->vertices.size());
-            vertices.resize(ring->vertices.size() * sizeof(ClipVertex));
-            std::memcpy(vertices.data(), ring->vertices.data(), vertices.size());
-            centre = ring->centre;
-        } else {
-            if (g.surface == nullptr || g.surface->positions.empty()) {
-                ok = false;
-                continue;
-            }
-            const SurfaceMesh& m = *g.surface;
-            count = static_cast<std::uint32_t>(m.positions.size());
-            vertices.resize(static_cast<std::size_t>(count) * 32u);
-            // A channel's rows run from bank to bank (build_channel): the first place across a row is how far off its bank is.
-            const bool ring = stage_->data().body_desc(d.body).kind == FluidBodyKind::Ring && m.coords.size() == m.positions.size();
-            for (std::uint32_t i = 0; i < count; ++i) {
-                const Vec3 still = i < m.normals.size() ? m.normals[i] : Vec3{0.0f, 1.0f, 0.0f};
-                const Vec3 n = ring ? ring_normal(still, std::fabs(m.coords[i - i % (kChannelAcross + 1u)].x)) : still;
-                const float row[8] = {m.positions[i].x, m.positions[i].y, m.positions[i].z, i < m.coords.size() ? m.coords[i].x : 0.0f,
-                                      n.x, n.y, n.z, i < m.coords.size() ? m.coords[i].y : 0.0f};
-                std::memcpy(vertices.data() + static_cast<std::size_t>(i) * 32u, row, 32u);
-            }
-        }
-        stats_.stream_bytes += vertices.size();
-        const RingBlasSlots* slots = clip ? g.slots[d.ring] : nullptr;
-        const std::vector<std::uint32_t>* surface_indices = clip || g.surface == nullptr ? nullptr : &g.surface->indices;
-        std::uint64_t key = mix(14695981039346656037ull, vertices.data(), vertices.size());
-        if (slots != nullptr) {
-            key = mix(key, slots->corners.data(), slots->corners.size() * sizeof(std::uint32_t));
-        }
-        if (surface_indices != nullptr) {
-            key = mix(key, surface_indices->data(), surface_indices->size() * sizeof(std::uint32_t));
-        }
-        if (key == s.key && s.vertices != kNoWaterHandle) {
-            s.revision = revision;
-            continue;   // unchanged since its last upload
-        }
-        // Replaced: the old streams freed once no frame in flight reads them.
-        retire(s.vertices);
-        retire(s.corners);
-        retire(s.indices);
-        s.indices = kNoWaterHandle;
-        s.index_count = 0u;
-        for (WaterHandle& h : s.displaced) {
-            retire(h);
-            h = kNoWaterHandle;
-        }
-        for (WaterHandle& h : s.blas) {
-            retire(h);
-            h = kNoWaterHandle;
-        }
-        s.vertices = device.make_filled_buffer(vertices, clip ? "Nebula Water Ring Vertices" : "Nebula Water Surface Vertices");
-        s.vertex_count = count;
-        s.centre = centre;
-        if (surface_indices != nullptr && surface_indices->size() >= 3u) {
-            double edges = 0.0;
-            for (std::size_t k = 0; k + 2u < surface_indices->size(); k += 3u) {
-                const auto at = [&](std::size_t n) { return g.surface->positions[(*surface_indices)[k + n]]; };
-                edges += double{length(at(1u) - at(0u))} + double{length(at(2u) - at(1u))} + double{length(at(0u) - at(2u))};
-            }
-            s.spacing = static_cast<float>(edges / static_cast<double>(surface_indices->size()));
-        }
-        s.corners = kNoWaterHandle;
-        s.slots = 0u;
-        if (slots != nullptr && !slots->corners.empty()) {
-            s.corners = device.make_filled_buffer(
-                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(slots->corners.data()), slots->corners.size() * sizeof(std::uint32_t)),
-                "Nebula Water Ring Slots");
-            s.slots = static_cast<std::uint32_t>(slots->corners.size() / 3u);
-        }
-        // A surface's triangles, for its structure (refitted straight from its displaced vertices: traced()).
-        if (surface_indices != nullptr && !surface_indices->empty()) {
-            s.indices = device.make_filled_buffer(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(surface_indices->data()),
-                                                                                surface_indices->size() * sizeof(std::uint32_t)),
-                                                  "Nebula Water Surface Indices");
-            s.index_count = static_cast<std::uint32_t>(surface_indices->size());
-        }
+        // What is read is replaced: the old freed once no frame in flight reads it. What the shaders write is written anew every
+        // frame, so those buffers stay while they are large enough.
+        const auto fill = [&](WaterHandle& handle, std::span<const std::uint8_t> bytes, const char* name) {
+            retire(handle);
+            handle = bytes.empty() ? kNoWaterHandle : device.make_filled_buffer(bytes, name);
+        };
+        const std::vector<std::uint32_t> none;
+        const std::vector<std::uint32_t>& corners = clip ? ring->slots.corners : none;
+        const std::vector<std::uint32_t>& indices = clip ? none : surface->indices;
+        fill(s.vertices, clip ? bytes_of_list(ring->ring.vertices) : bytes_of_list(surface->vertices),
+             clip ? "Nebula Water Ring Vertices" : "Nebula Water Surface Vertices");
+        fill(s.corners, bytes_of_list(corners), "Nebula Water Ring Slots");
+        fill(s.indices, bytes_of_list(indices), "Nebula Water Surface Indices");   // its structure is refitted straight from its displaced vertices
+        s.vertex_count = static_cast<std::uint32_t>(clip ? ring->ring.vertices.size() : surface->vertices.size());
+        s.index_count = static_cast<std::uint32_t>(indices.size());
+        s.spacing = clip ? 0.0f : surface->spacing;
+        const std::uint32_t slots = static_cast<std::uint32_t>(corners.size() / 3u);
+        const bool more = s.vertex_count > s.room, other = slots != s.slots;
+        s.room = more ? s.vertex_count + s.vertex_count / 4u : s.room;
+        s.slots = slots;
         for (std::uint32_t p = 0; p < 2u; ++p) {
-            s.displaced[p] = device.make_buffer(std::uint64_t{count} * sizeof(float) * 8u, "Nebula Water Displaced");
-            if (s.slots > 0u) {
-                s.blas[p] = device.make_buffer(std::uint64_t{s.slots} * 3u * 12u, "Nebula Water BLAS Vertices");
+            if (more) {
+                retire(s.displaced[p]);
+                s.displaced[p] = device.make_buffer(std::uint64_t{s.room} * sizeof(float) * 8u, "Nebula Water Displaced");
+            }
+            if (other) {
+                retire(s.blas[p]);
+                s.blas[p] = slots > 0u ? device.make_buffer(std::uint64_t{slots} * 3u * 12u, "Nebula Water BLAS Vertices") : kNoWaterHandle;
             }
         }
-        s.key = key;
-        const bool made = s.vertices != kNoWaterHandle && s.displaced[0] != kNoWaterHandle && s.displaced[1] != kNoWaterHandle;
-        s.revision = made ? revision : 0u;
-        ok = ok && made;
+        s.revision = ++uploads_;
+        if (s.vertices != kNoWaterHandle && s.displaced[0] != kNoWaterHandle && s.displaced[1] != kNoWaterHandle) {
+            s.source = clip ? std::shared_ptr<const void>(g.rings[d.ring]) : g.surface;
+        } else {
+            s.source.reset();   // asked again next frame
+            s.room = 0u;
+            ok = false;
+        }
     }
     return ok;
 }
@@ -1038,7 +1005,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         TracedRing t;
         t.body = u.body;
         t.ring = u.ring;
-        t.revision = s.key;  // (the bytes' own fingerprint: a producer's raised revision over the same bytes changes nothing)
+        t.revision = s.revision;
         if (s.slots > 0u) {
             t.vertices = s.blas[plan.buffer];
             t.stride = 12u;

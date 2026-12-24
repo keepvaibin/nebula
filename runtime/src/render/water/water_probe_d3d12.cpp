@@ -141,8 +141,6 @@ Result play(ProbeDevice& device, const Case& c, const std::string& plant, bool p
     if (!pass.begin_stage(device, stage)) {
         throw std::runtime_error("the stage's resources were refused");
     }
-    std::array<ClipmapRing, kClipmapRings> rings;
-    std::array<RingBlasSlots, kClipmapRings> slots;
     Result out;
     std::uint64_t frame = 0u;
     std::uint32_t plunge_groups = 0u;
@@ -167,14 +165,13 @@ Result play(ProbeDevice& device, const Case& c, const std::string& plant, bool p
                     const Boundary boundary = Boundary::of_body(b.desc);
                     const Vec2 eye = clipmap_eye(boundary, centre);
                     input.body_eyes[i] = eye;
-                    rings = build_clipmap(boundary, eye);
+                    std::array<ClipmapRing, kClipmapRings> rings = build_clipmap(boundary, eye);
                     for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
                         const RingBlasLayout layout = ring_blas_layout(boundary, r);
-                        slots[r] = ring_blas_slots(rings[r], layout);
+                        RingBlasSlots slots = ring_blas_slots(rings[r], layout);
                         b.ring_vertices[r] = static_cast<std::uint32_t>(rings[r].vertices.size());
                         b.ring_blas_triangles[r] = layout.triangles();
-                        geometry[i].rings[r] = &rings[r];
-                        geometry[i].slots[r] = &slots[r];
+                        geometry[i].rings[r] = std::make_shared<const NetRing>(NetRing{std::move(rings[r]), std::move(slots)});
                     }
                     plan.bodies.push_back({i, true, true, true, 3.0f});
                 } else {
