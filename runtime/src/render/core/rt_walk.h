@@ -271,7 +271,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     // The raw signals' lone rays held, before the composite gives any pixel a ray of its neighbours; and the light on what the screen shows, for the next frame's rays.
     {RtShader::RawHold, "raw-hold",
-     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo},
+     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide},
      {RtRes::LampsHeld, RtRes::ShineHeld, RtRes::BounceHeld, RtRes::MirrorHeld, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
      false, false, false, false, false, false, true},
     // The cache's update rays. Their paths begin on what the screen shows, by the sun and the lamps as traced there (the raw node as the gather's), so they come

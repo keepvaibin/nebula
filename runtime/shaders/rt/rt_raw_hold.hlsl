@@ -4,9 +4,9 @@
 // reflections), each lone bright ray held to its surroundings where it was cast, before the composite gives any pixel the checkerboards left out a ray of its
 // neighbours (rt_denoise_common.hlsli denoise_raw). Handed on whole, such a ray was copied into the pixels beside it, and that denoiser made a speck of the five.
 // A ray is judged by the 5 x 5 about it on its own surface (by item and facing), itself left out of the sums: rt_held_to. Where fewer than two of them are the
-// surface's (a wire, a leaf's edge) by those of its item. Every ray that was drawn by chance is, on a polished face too; an exact mirror's, which was not
-// (rt_met_exact), shows small bright things as they are. What is cut off a ray, as far as a lamp's light that few rays find is made of such (kRtLoneGives), goes to the
-// window's rays in even shares, so that light is not lost: about each of them the same window finds the same ray.
+// surface's (a wire, a leaf's edge) by those of its item. Every ray is, at any brightness and on every face: an exact mirror's way is no chance, but the light of what
+// it meets is, a lamp drawn there and a point on it (rt_shade.hlsli rt_grid_light_of). What is cut off a ray, as far as a lamp's light that few rays find is made of
+// such (kRtLoneGives), goes to the window's rays in even shares, so that light is not lost: about each of them the same window finds the same ray.
 // The window is read once for a group: 32 bytes a pixel, 4.6 KB.
 // Writes the four, a word a pixel (rt_denoise_packed.hlsli): kNoLight where the pixel had no ray this frame, kNoLobe where its faces mirror nothing a ray was cast for.
 // And LightSeen, the light on what the screen shows, the lamps' and the bounce's in one: the next frame's rays that meet a thing this one showed take it from
@@ -23,7 +23,6 @@ Texture2D<float4> g_shine : register(t10);     // rgb the lamps' highlights
 Texture2D<float4> g_bounce : register(t11);    // rgb I
 Texture2D<float4> g_mirror : register(t12);    // rgb R; a 0: no lobe a ray was cast for
 Texture2D<float4> g_guide : register(t13);
-Texture2D<float4> g_hit_info : register(t14);  // rt_reflect.hlsl ReflectHitInfo
 RT_FORMAT(r32ui) RWTexture2D<uint> g_lamps_held : register(u0);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_shine_held : register(u1);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_bounce_held : register(u2);
@@ -140,7 +139,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 bounce = held[kBounce] != kNoLight ? float4(denoise_light(held[kBounce]), 1.0f) : bounce;
             }
             [branch] if ((g_pass.w & 4u) != 0u) {
-                held[kMirror] = rt_met_exact(g_hit_info.Load(int3(id.xy, 0)).z) ? s_rays[middle][kMirror] : held_ray(kMirror, middle, own, item, none);
+                held[kMirror] = held_ray(kMirror, middle, own, item, none);
             }
             if ((g_pass.w & 3u) != 0u && lamps.a > 0.0f && bounce.a > 0.0f) {
                 seen = denoise_packed(lamps.rgb / lamps.a + bounce.rgb / bounce.a);

@@ -281,8 +281,6 @@ static const float kRtCurvedLeast = 0.03f, kRtCurvedMost = 0.35f;
 float rt_curved_rough(float rough, float turn) {
     return max(rough, min(sqrt(rough * rough + 0.5f * max(turn - kRtCurvedLeast, 0.0f)), kRtCurvedMost));
 }
-// A lobe under this roughness is cast as an exact mirror's one way (rt_reflect_ray.hlsli): there is no chance in its ray, and no grain in what it shows.
-static const float kRtMirrorRough = 0.03f;
 // Where a tap `by` pixels from the pixel goes, along one way of a picture `size` wide: past its edge, as far to the other side of the pixel. So at the picture's
 // border and in its corners a disc has as many taps as in the middle. (The pixel itself where neither is on the picture.)
 int rt_within(int pixel, int by, int size) {
@@ -359,19 +357,15 @@ static const float kRtChangingFrames = 7.0f;
 float rt_frames_changing(float most, float share, float rate) {
     return lerp(most, min(most, rt_lasts(kRtChangingFrames, rate)), saturate(4.0f * share));
 }
-// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 more where it changes by itself, 4 more where the ray was `exact`, the mirror's one way:
-// neither its way nor the coat or body it is of was drawn by chance.
-float rt_met_told(bool moves, bool changes, bool exact) {
-    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f) + (exact ? 4.0f : 0.0f);
+// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 where it changes by itself, 3 both.
+float rt_met_told(bool moves, bool changes) {
+    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f);
 }
 bool rt_met_moves(float told) {
     return (uint(told + 0.5f) & 1u) != 0u;
 }
 bool rt_met_changes(float told) {
-    return (uint(told + 0.5f) & 2u) != 0u;
-}
-bool rt_met_exact(float told) {
-    return told > 3.5f;
+    return told > 1.5f;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.
@@ -442,13 +436,13 @@ float rt_moved_frames(float most, float moved, float rate) {
 // ---- A mirror image's place.
 // The frames held of a mirror image that slides over its surface, `slide` pixels a frame. Where it stood is told by its ray's length and the surface's bend,
 // and nearly right is not right: on the Observatory's gold and Cannon Fleet's tiles what was taken from beside it, again each frame, drew streaks and
-// blots. So a mirror and a polished metal hold one while it slides, and the last pass steadies them by half of what was shown (rt_denoise_blur.hlsl). By three
-// the grain in movement was the same (a mean of 1.28 levels of 255 against 1.31 on the tiles, 1.81 against 1.79 on the gold) and the gold trailed: 7.1 % of
-// the Observatory off by over 8 after a turn against 4.1 %. A wide one keeps a few more (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly
-// with the slide: no place where one history is dropped for another. `rate` as rt_lasts.
-static const float kRtSlidingSmooth = 1.0f, kRtSlidingWide = 8.0f;
+// blots. So a mirror holds one while it slides. A polished metal, whose rays part, holds four at the least, four on a slow machine too, so that the last pass's steadying by what was shown
+// (rt_denoise_blur.hlsl `steadied`) stays at work in movement, and a wide lobe eight (NRD and FidelityFX cap a mirror's memory alike). It falls smoothly with
+// the slide: no place where one history is dropped for another. `rate` as rt_lasts.
+static const float kRtSlidingSmooth = 1.0f, kRtSlidingGlossy = 4.0f, kRtSlidingWide = 8.0f;
 float rt_frames_sliding(float frames, float slide, float rough, float rate) {
-    const float held = rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate);
+    const float floor_ = lerp(kRtSlidingSmooth, kRtSlidingGlossy, smoothstep(0.03f, 0.08f, rough));
+    const float held = max(rt_lasts(lerp(kRtSlidingSmooth, kRtSlidingWide, smoothstep(0.25f, 0.7f, rough)), rate), floor_ * max(rate, 1.0f));
     return lerp(frames, min(frames, held), smoothstep(0.1f, 1.0f, slide * rate));
 }
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in

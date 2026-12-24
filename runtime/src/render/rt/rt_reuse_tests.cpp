@@ -917,9 +917,8 @@ static void a_light_that_changes_is_told_without_a_ray() {
     const bool changes = rt_frames_changing(30.0f, 1.0f, 1.0f) >= 6.0f && rt_frames_changing(30.0f, 1.0f, 1.0f) <= 8.0f && rt_frames_changing(30.0f, 0.25f, 1.0f) == kRtChangingFrames &&
                          rt_frames_changing(30.0f, 0.0f, 1.0f) == 30.0f && rt_frames_changing(120.0f, 1.0f, 4.0f) == 4.0f * kRtChangingFrames && rt_frames_changing(3.0f, 1.0f, 1.0f) == 3.0f;
     bool told = true;
-    for (int k = 0; k < 8; ++k) {
-        const float met = rt_met_told((k & 1) != 0, (k & 2) != 0, (k & 4) != 0);
-        told = told && rt_met_moves(met) == ((k & 1) != 0) && rt_met_changes(met) == ((k & 2) != 0) && rt_met_exact(met) == ((k & 4) != 0);
+    for (int k = 0; k < 4; ++k) {
+        told = told && rt_met_moves(rt_met_told((k & 1) != 0, (k & 2) != 0)) == ((k & 1) != 0) && rt_met_changes(rt_met_told((k & 1) != 0, (k & 2) != 0)) == ((k & 2) != 0);
     }
     double least[2] = {1.0, 1.0}, behind[2] = {};
     int soon = 99;
@@ -1132,7 +1131,7 @@ static void a_lone_ray_is_shown_by_no_neighbour() {
     } signals[] = {{"the lamps' light", [&] { return 0.2f * (0.5f + draw()); }},
                    {"their highlights", [&] { return draw() < 0.25f ? 0.4f * draw() : 0.02f * draw(); }},
                    {"the bounce", [&] { return -0.15f * std::log(max(draw(), 0.02f)); }},
-                   {"a polished face's reflection", [&] { return 0.3f + 0.05f * draw(); }},
+                   {"an exact mirror's image", [&] { return 0.3f + 0.05f * draw(); }},
                    {"the glowing lines' light", [&] { return 0.3f + 0.3f * draw(); }},
                    {"the glowing lines' highlight", [&] { return 0.6f * draw() * draw(); }}};
     for (const auto& signal : signals) {
@@ -1375,12 +1374,18 @@ static void over_time() {
     const bool same = off < 0.001f && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f && black.x == 0.0f && black.y == 0.0f && black.z == 0.0f;
     g_ok = g_ok && same;
     std::printf("a colour perceived and back: off by %.5f of it: %s\n", static_cast<double>(off), same ? "ok" : "FAIL");
-    // A mirror image that slides (rt_frames_sliding): a mirror and a polished metal hold this frame's rays alone, a wide lobe eight frames, and what stands all of
-    // its own.
-    const float glass = rt_frames_sliding(30.0f, 4.0f, 0.02f, 1.0f), gold = rt_frames_sliding(30.0f, 4.0f, 0.14f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
-    const bool slides = glass == 1.0f && gold == 1.0f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
+    // A mirror image that slides (rt_frames_sliding): a mirror holds this frame's rays alone, a polished metal four frames at every roughness of
+    // .08 to .35 (the last pass steadies nothing by fewer), a wide lobe eight, and what stands all of its own.
+    const float glass = rt_frames_sliding(30.0f, 4.0f, 0.02f, 1.0f), deck = rt_frames_sliding(30.0f, 4.0f, 0.8f, 1.0f);
+    float fewest = 30.0f;
+    for (int step = 0; step <= 27; ++step) {
+        for (const float rate : {0.5f, 1.0f, 2.0f}) {
+            fewest = std::min(fewest, rt_frames_sliding(30.0f, 4.0f, 0.08f + 0.01f * static_cast<float>(step), rate));
+        }
+    }
+    const bool slides = glass == 1.0f && fewest >= 3.999f && deck == kRtSlidingWide && rt_frames_sliding(30.0f, 0.05f, 0.14f, 1.0f) == 30.0f && rt_frames_sliding(3.0f, 4.0f, 0.8f, 1.0f) == 3.0f;
     g_ok = g_ok && slides;
-    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on a mirror, %.0f on polished metal, %.0f on dull: %s\n", static_cast<double>(glass), static_cast<double>(gold),
+    std::printf("a mirror image that slides 4 pixels a frame: %.0f frames held on a mirror, %.0f on polished metal, %.0f on dull: %s\n", static_cast<double>(glass), static_cast<double>(fewest),
                 static_cast<double>(deck), slides ? "ok" : "FAIL");
     // A body goes toward its own other hand, 40 units off, 3.2 units a frame, 1000 from the eye (gi_along): what the sample weighs stays. Planted: it is left standing.
     const float3 hand = {1000.0f, 0.0f, 40.0f};
