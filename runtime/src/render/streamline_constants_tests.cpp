@@ -4,6 +4,7 @@
 // two bridges say their images hold (read as text).
 #include "streamline_common.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -234,6 +235,32 @@ void what_is_copied() {
     }
 }
 
+// The jitter's places: 32 or more with Ray Reconstruction at every mode, DLSS's own number without it, all different, and spread over the pixel.
+void the_jitter_is_long_enough() {
+    const unsigned output = 3840u;
+    for (const unsigned width : {3840u, 2560u, 2227u, 1920u, 1280u}) {
+        const unsigned alone = common::jitter_phases(width, output, false), both = common::jitter_phases(width, output, true);
+        const float ratio = static_cast<float>(output) / static_cast<float>(width);
+        check(static_cast<float>(alone) >= 8.0f * ratio * ratio && both == std::max(alone, 32u), "phases enough for the size, and 32 at the least with Ray Reconstruction");
+        float sum[2] = {};
+        for (unsigned i = 0u; i < both; ++i) {
+            float x = 0.0f, y = 0.0f;
+            common::jitter(i, both, x, y);
+            sum[0] += x / static_cast<float>(both);
+            sum[1] += y / static_cast<float>(both);
+            for (unsigned k = 0u; k < i; ++k) {
+                float a = 0.0f, b = 0.0f;
+                common::jitter(k, both, a, b);
+                check(a != x || b != y, "no place twice in a round");
+            }
+        }
+        check(std::fabs(sum[0]) < 0.04f && std::fabs(sum[1]) < 0.04f, "the places stand about the pixel's middle");
+    }
+    for (const char* file : {GALAXY_STREAMLINE_D3D12_CPP, GALAXY_STREAMLINE_VK_CPP}) {
+        check(count(read(file), "jitter_phases(render_width, output_width, rr_)") == 1u, "each renderer's upscaler says which it is");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -242,6 +269,7 @@ int main() {
     a_cut_starts_over();
     the_camera_is_one_space();
     what_is_copied();
+    the_jitter_is_long_enough();
     std::puts(failures == 0 ? "streamline constants tests passed" : "streamline constants tests FAILED");
     return failures == 0 ? 0 : 1;
 }

@@ -775,7 +775,7 @@ public:
     }
 
     unsigned jitter_phase_count(unsigned render_width, unsigned output_width) const override {
-        return streamline_common::jitter_phases(render_width, output_width);
+        return streamline_common::jitter_phases(render_width, output_width, rr_);
     }
 
     // The mode's range (NGX evaluates no width under it).
