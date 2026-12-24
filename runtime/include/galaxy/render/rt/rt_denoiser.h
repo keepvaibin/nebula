@@ -64,7 +64,7 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Four passes (rt_walk.h
 // kRtNodes, "denoise-"), each over two signals together, the surface's colours divided out: the diffuse, the lamps' light and the sky and bounce
 // light in one (D + I), and the specular, the reflections and the lamps' highlights in one (R + S). Between the
-// passes and in the memories a light is one word, nine bits a channel and an exponent (rt_denoise_packed.hlsli), and what comes out half floats.
+// passes, in the memories and as it comes out a light is one word, nine bits a channel and an exponent (rt_denoise_packed.hlsli).
 // Light is averaged as light and compared as the eye tells it apart: log2(1 + luma) with both chromas (rt_history.hlsli rt_perceive).
 //   1 PreBlur     rt_denoise_preblur.hlsl      this frame's rays over a small turned disc of the pixel's surface, the checkerboard's
 //                                              other pixels filled, every ray whole; the two signals made; where the specular's image stood in the frame before;
@@ -90,9 +90,9 @@ struct BuiltInPass {
 };
 inline constexpr std::size_t kBuiltInPassCount = 4u;
 [[nodiscard]] const BuiltInPass* builtin_denoiser_passes() noexcept;  // kBuiltInPassCount of them, in order
-// Whether an image format holds light past a display's range: a half float, or two packed lights.
+// Whether an image format holds light past a display's range: a half float, or a packed light or two.
 [[nodiscard]] constexpr bool holds_light(ImageFormat format) noexcept {
-    return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f || format == ImageFormat::Rg32ui;
+    return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f || format == ImageFormat::Rg32ui || format == ImageFormat::R32ui;
 }
 // The facing a tap or a history must keep to count as the pixel's own surface: the dot of the two normals (the shaders'
 // rt_same_surface.hlsli kRtSameFacing, the same number: rt_shader_rules_tests.cpp reads it there). The guide's packed

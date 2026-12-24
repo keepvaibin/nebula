@@ -29,9 +29,10 @@
 #include "rt_frame.hlsli"
 #include "../pbr/display_transform.hlsli"
 #include "rt_light_wide.hlsli"
+#include "rt_denoise_packed.hlsli"  // the traced picture's word
 
 Texture2D<float4> g_from : register(t5);
-Texture2D<float4> g_added : register(t9);   // to light: the traced picture (rt_apply.hlsl), 0 where the scene's colour stayed
+Texture2D<uint> g_added : register(t9);     // to light: the traced picture (rt_apply.hlsl), 0 where the scene's colour stayed
 Texture2D<float4> g_clear : register(t10);  // to light: the clear layer's, laid over it by its alpha; g_pass.y bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_albedo : register(u1);  // to light: the guides' diffuse albedo, a 0 where the picture is its own; g_pass.y bit 3
@@ -46,7 +47,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool wide = (g_pass.y & 1u) != 0u;
     const bool rec709 = (g_pass.y & 4u) != 0u;
     if (g_pass.x == 0u) {
-        float3 traced = g_added.Load(int3(id.xy, 0)).rgb;
+        float3 traced = denoise_light(g_added.Load(int3(id.xy, 0)));
         if ((g_pass.y & 2u) != 0u) {
             const float4 clear = g_clear.Load(int3(id.xy, 0));
             traced = lerp(traced, clear.rgb, saturate(clear.a));

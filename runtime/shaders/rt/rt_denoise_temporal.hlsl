@@ -20,20 +20,32 @@ Texture2D<uint2> g_signals : register(t9);
 Texture2D<float4> g_guide : register(t10);
 Texture2D<float4> g_guide_before : register(t11);
 Texture2D<float4> g_motion : register(t12);
-Texture2D<float4> g_move : register(t13);         // xy the image's move, z the lobe's roughness, w the frames it may hold (under 0: the pixel's own thing changes by itself)
+Texture2D<float2> g_move : register(t13);         // the specular image's move, pixels
 Texture2D<uint2> g_slow_before : register(t14);
-Texture2D<uint2> g_diffuse_fast_before : register(t15);  // denoise_short
-Texture2D<uint2> g_specular_fast_before : register(t16);
-Texture2D<float4> g_diffuse_shown_before : register(t17);  // what the frame before showed of the two (rt_denoise_postblur.hlsl)
-Texture2D<float4> g_specular_shown_before : register(t18);
+Texture2D<uint> g_diffuse_fast_before : register(t15);
+Texture2D<uint> g_specular_fast_before : register(t16);
+Texture2D<uint> g_diffuse_shown_before : register(t17);  // what the frame before showed of the two (rt_denoise_postblur.hlsl)
+Texture2D<uint> g_specular_shown_before : register(t18);
+Texture2D<uint> g_traits : register(t19);                // denoise_traits
+Texture2D<uint> g_ages_before : register(t20);           // denoise_age
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_slow : register(u0);
-RT_FORMAT(rg32ui) RWTexture2D<uint2> g_diffuse_fast : register(u1);
-RT_FORMAT(rg32ui) RWTexture2D<uint2> g_specular_fast : register(u2);
-RT_FORMAT(rg32ui) RWTexture2D<uint2> g_told : register(u3);   // denoise_told
+RT_FORMAT(r32ui) RWTexture2D<uint> g_diffuse_fast : register(u1);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_specular_fast : register(u2);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_ages : register(u3);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_told : register(u4);  // denoise_told
 
 static const int kRing = 4 * (kTileSide - 1);  // the tile's pixels round the group's own
 groupshared uint2 s_fast[kTileSide * kTileSide];          // the frame before's fast averages where each pixel of the tile stood
 groupshared uint2 s_slow[kTileSide * kTileSide];          // and the slow ones, read the same way
+// This frame's two signals as the eye takes them (rt_perceive), three halves each: worked out once a pixel, and not again by each of the nine it is about.
+groupshared uint3 s_eye[kTileSide * kTileSide];
+void eye_make(uint flat) {
+    [loop] for (uint e = flat; e < uint(kTileSide * kTileSide); e += uint(kTileGroup * kTileGroup)) {
+        const uint2 light = s_light[e];
+        const float3 d = rt_perceive(denoise_light(light.x)), s = rt_perceive(denoise_light(light.y));
+        s_eye[e] = uint3(rt_halves(d.x, d.y), rt_halves(d.z, s.x), rt_halves(s.y, s.z));
+    }
+}
 
 struct About {
     float3 mean;          // the light of the 3 x 3 of the pixel's surface
@@ -46,8 +58,8 @@ struct Sums {
     float3 light, first, square, across, down;
     float count, top;
 };
-void sums_add(inout Sums s, float3 light, float x, float y) {
-    const float3 v = rt_perceive(light);
+// `v`: the light, perceived.
+void sums_add(inout Sums s, float3 light, float3 v, float x, float y) {
     s.light += light;
     s.first += v;
     s.square += v * v;
@@ -103,20 +115,21 @@ RtMemory memory_at(uint signal, Place p, int2 size, float4 guide, out float3 pla
         const int3 from = int3(int2(corner) + offset, 0);
         inner[tap] = float3(0.0f, 0.0f, 0.0f);
         if ((p.taken >> uint(tap) & 1u) != 0u) {
-            uint2 kept = uint2(kNoLight, 0u);
-            [branch] if (signal == 0u) {
-                kept = g_diffuse_fast_before.Load(from);
-            } else {
-                kept = g_specular_fast_before.Load(from);
-            }
-            const float frames = short_frames(kept);
-            if (frames >= 0.5f) {
+            const uint ages = g_ages_before.Load(from);
+            const float frames = age_frames(ages, signal);
+            [branch] if (frames >= 0.5f) {
+                uint fast = kNoLight;
+                [branch] if (signal == 0u) {
+                    fast = g_diffuse_fast_before.Load(from);
+                } else {
+                    fast = g_specular_fast_before.Load(from);
+                }
                 inner[tap] = denoise_light(g_slow_before.Load(from)[signal]);
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
                 m.slow += inner[tap] * w;
-                m.fast += denoise_light(kept.x) * w;
+                m.fast += denoise_light(fast) * w;
                 m.frames += frames * w;
-                m.spread += short_spread(kept) * w;
+                m.spread += age_spread(ages, signal) * w;
                 least = min(least, inner[tap]);
                 most = max(most, inner[tap]);
                 weight += w;
@@ -152,7 +165,7 @@ RtMemory memory_at(uint signal, Place p, int2 size, float4 guide, out float3 pla
 }
 
 // A young memory begins from what the frame before showed at its place (rt_shown_for).
-void memory_shown(Texture2D<float4> shown, Place p, inout RtMemory m) {
+void memory_shown(Texture2D<uint> shown, Place p, inout RtMemory m) {
     [branch] if (m.frames >= 0.5f && m.frames < kRtShownFrames) {
         const float2 centre = p.at - 0.5f, corner = floor(centre), part = centre - corner;
         float3 sum = float3(0.0f, 0.0f, 0.0f);
@@ -161,7 +174,7 @@ void memory_shown(Texture2D<float4> shown, Place p, inout RtMemory m) {
             const int2 offset = int2(tap & 1, tap >> 1);
             const float w = (p.taken >> uint(tap) & 1u) != 0u ? (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y) : 0.0f;
             if (w > 0.0f) {
-                sum += shown.Load(int3(int2(corner) + offset, 0)).rgb * w;
+                sum += denoise_light(shown.Load(int3(int2(corner) + offset, 0))) * w;
                 weight += w;
             }
         }
@@ -181,24 +194,27 @@ struct Before {
 };
 Before before_of(int2 pixel, float4 guide, int2 size) {
     Before b = (Before)0;
-    const float4 motion = g_motion.Load(int3(pixel, 0)), move = g_move.Load(int3(pixel, 0));
+    const float4 motion = g_motion.Load(int3(pixel, 0));
     [branch] if (motion.z > 0.0f) {
-        b.stood.at = float2(pixel) + 0.5f + motion.xy;
+        b.stood.at = rt_on_pixels(float2(pixel) + 0.5f + motion.xy);
         b.stood.away = motion.z;
         b.stood.taken = rt_footprint(g_guide_before, int2(floor(b.stood.at - 0.5f)), size, guide, motion.z, rt_normal_before(rt_unpack_normal(guide.a)), rt_surface_moves(pixel, guide.r, motion),
-                                     kRtSameFacing, b.stood.normal);
+                                     kRtSameFacing, b.stood.normal, rt_wanted(b.stood.at));
         b.diffuse = memory_at(0u, b.stood, size, guide, b.plain_d);
-        // The image's place: a point of the surface's plane there.
-        Place image;
-        image.at = float2(pixel) + 0.5f + move.xy;
-        const float3 on = rt_eye_ray(g_ray_before, b.stood.at) * motion.z;
-        const float along = dot(rt_eye_ray(g_ray_before, image.at), b.stood.normal);
-        image.away = along < -1e-4f ? dot(on, b.stood.normal) / along : -1.0f;
-        image.taken = 0u;
-        image.normal = b.stood.normal;
-        if (image.away > 0.0f) {
-            float3 faced;
-            image.taken = rt_footprint(g_guide_before, int2(floor(image.at - 0.5f)), size, guide, image.away, b.stood.normal, true, 0.9f, faced);
+        // The image's place: the surface's own where it does not slide over it (most of the picture), else a point of the surface's plane there.
+        Place image = b.stood;
+        image.at = rt_on_pixels(float2(pixel) + 0.5f + g_move.Load(int3(pixel, 0)));
+        [branch] if (any(image.at != b.stood.at) || b.stood.taken == 0u) {
+            const float3 on = rt_eye_ray(g_ray_before, b.stood.at) * motion.z;
+            const float along = dot(rt_eye_ray(g_ray_before, image.at), b.stood.normal);
+            image.away = along < -1e-4f ? dot(on, b.stood.normal) / along : -1.0f;
+            image.taken = 0u;
+            [branch] if (image.away > 0.0f) {
+                float3 faced;
+                image.taken = rt_footprint(g_guide_before, int2(floor(image.at - 0.5f)), size, guide, image.away, b.stood.normal, true, 0.9f, faced, rt_wanted(image.at));
+            }
+        }
+        [branch] if (image.taken != 0u) {
             b.specular = memory_at(1u, image, size, guide, b.plain_s);
         }
         b.image = image.taken;
@@ -219,12 +235,22 @@ uint4 averages_round(int2 pixel, int2 size) {
     [branch] if (all(pixel >= 0) && all(pixel < size)) {
         const float4 guide = g_guide.Load(int3(pixel, 0)), motion = g_motion.Load(int3(pixel, 0));
         [branch] if (guide.a != 0.0f && motion.z > 0.0f) {
-            const int2 stood = int2(floor(float2(pixel) + 0.5f + motion.xy)), seen = int2(floor(float2(pixel) + 0.5f + g_move.Load(int3(pixel, 0)).xy));
-            if (all(stood >= 0) && all(stood < size) && denoise_same_item(guide, g_guide_before.Load(int3(stood, 0)))) {
-                kept.xz = uint2(g_diffuse_fast_before.Load(int3(stood, 0)).x, g_slow_before.Load(int3(stood, 0)).x);
+            const int2 stood = int2(floor(float2(pixel) + 0.5f + motion.xy)), seen = int2(floor(float2(pixel) + 0.5f + g_move.Load(int3(pixel, 0))));
+            const bool one = all(seen == stood);  // its image does not slide over it: one place for both
+            uint2 slow = uint2(kNoLight, kNoLight);
+            bool there = false;
+            [branch] if (all(stood >= 0) && all(stood < size)) {
+                there = denoise_same_item(guide, g_guide_before.Load(int3(stood, 0)));
+                [branch] if (there) {
+                    slow = g_slow_before.Load(int3(stood, 0));
+                    kept.xz = uint2(g_diffuse_fast_before.Load(int3(stood, 0)), slow.x);
+                }
             }
-            if (all(seen >= 0) && all(seen < size) && denoise_same_item(guide, g_guide_before.Load(int3(seen, 0)))) {
-                kept.yw = uint2(g_specular_fast_before.Load(int3(seen, 0)).x, g_slow_before.Load(int3(seen, 0)).y);
+            [branch] if (one ? there : all(seen >= 0) && all(seen < size) && denoise_same_item(guide, g_guide_before.Load(int3(seen, 0)))) {
+                [branch] if (!one) {
+                    slow = g_slow_before.Load(int3(seen, 0));
+                }
+                kept.yw = uint2(g_specular_fast_before.Load(int3(seen, 0)), slow.y);
             }
         }
     }
@@ -285,6 +311,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const int middle = tile_at(local.xy);
     const bool kept = (g_pass.w & 1u) != 0u && g_kept.z != 0u;
     tile_read(group.xy, flat, size, g_guide, g_signals);
+    eye_make(flat);
     const bool inside = all(pixel < size);
     const float4 guide = inside ? g_guide.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     Before was = (Before)0;
@@ -306,7 +333,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     GroupMemoryBarrierWithGroupSync();
     [branch] if (guide.a != 0.0f) {
         const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-        const float4 move = g_move.Load(int3(pixel, 0));
+        const uint traits = g_traits.Load(int3(pixel, 0));
         Sums sum_d = (Sums)0, sum_s = (Sums)0;
         float4 near_d = float4(0.0f, 0.0f, 0.0f, 0.0f), near_s = near_d;
         Averages both_d = (Averages)0, both_s = (Averages)0;
@@ -315,11 +342,12 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 const int at = middle + y * kTileSide + x;
                 if (at == middle || tile_same(middle, normal, at)) {
                     const uint2 light = s_light[at], fast = s_fast[at];
+                    const uint3 eye = s_eye[at];
                     if (light.x != kNoLight) {
-                        sums_add(sum_d, denoise_light(light.x), float(x), float(y));
+                        sums_add(sum_d, rt_light_of(light.x), f16tof32(uint3(eye.x, eye.x >> 16u, eye.y)), float(x), float(y));
                     }
                     if (light.y != kNoLight) {
-                        sums_add(sum_s, denoise_light(light.y), float(x), float(y));
+                        sums_add(sum_s, rt_light_of(light.y), f16tof32(uint3(eye.y >> 16u, eye.z, eye.z >> 16u)), float(x), float(y));
                     }
                     near_d += fast.x != kNoLight ? float4(denoise_light(fast.x), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
                     near_s += fast.y != kNoLight ? float4(denoise_light(fast.y), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -334,20 +362,21 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         const float rate = rt_history_scale(), most = rt_lasts(kRtSlowFrames, rate);
         memory_shown(g_diffuse_shown_before, was.stood, was.diffuse);
         memory_shown(g_specular_shown_before, was.seen, was.specular);
-        const Kept d = remembered(was.diffuse, sum_d, near_d, both_d, own.x, 1.0f, rt_frames_changing(most, move.w < 0.0f ? 1.0f : 0.0f, rate), kRtHeldDiffuse, rate);
-        const Kept s = remembered(was.specular, sum_s, near_s, both_s, own.y, smoothstep(0.03f, 0.2f, move.z), max(abs(move.w), 1.0f), kRtHeldSpecular, rate);
-        const float toss = denoise_turn(id.xy, g_more.y) / 6.2831853f;
-        const float3 tosses = frac(float3(toss, toss + 0.3333f, toss + 0.6667f)), others = frac(tosses + 0.5f);
+        const Kept d = remembered(was.diffuse, sum_d, near_d, both_d, own.x, 1.0f, rt_frames_changing(most, traits_changes(traits) ? 1.0f : 0.0f, rate), kRtHeldDiffuse, rate);
+        const Kept s = remembered(was.specular, sum_s, near_s, both_s, own.y, smoothstep(0.03f, 0.2f, traits_rough(traits)), max(traits_most(traits) * most, 1.0f), kRtHeldSpecular, rate);
+        const float3 tosses = denoise_tosses(id.xy, g_more.y), others = frac(tosses + 0.5f);
         const bool have_d = d.memory.frames >= 0.5f, have_s = s.memory.frames >= 0.5f;
         g_slow[id.xy] = uint2(have_d ? denoise_tossed(d.memory.slow, tosses) : kNoLight, have_s ? denoise_tossed(s.memory.slow, others) : kNoLight);
-        g_diffuse_fast[id.xy] = denoise_short(have_d ? denoise_tossed(d.fast, tosses) : kNoLight, d.memory.frames, d.memory.spread);
-        g_specular_fast[id.xy] = denoise_short(have_s ? denoise_tossed(s.fast, others) : kNoLight, s.memory.frames, s.memory.spread);
+        g_diffuse_fast[id.xy] = have_d ? denoise_tossed(d.fast, tosses) : kNoLight;
+        g_specular_fast[id.xy] = have_s ? denoise_tossed(s.fast, others) : kNoLight;
+        g_ages[id.xy] = denoise_age(d.memory.frames, d.memory.spread, tosses.x) | (denoise_age(s.memory.frames, s.memory.spread, others.x) << 16u);
         g_told[id.xy] = denoise_told(rt_noise_left(d.stray, d.memory.frames, kRtHeldDiffuse, rate), rt_noise_left(s.stray, s.memory.frames, kRtHeldSpecular, rate), d.memory.frames,
                                      s.memory.frames, was.stood.taken, was.image, max(light_went(d, was.diffuse), light_went(s, was.specular)));
     } else if (inside) {
         g_slow[id.xy] = uint2(kNoLight, kNoLight);
-        g_diffuse_fast[id.xy] = uint2(kNoLight, 0u);
-        g_specular_fast[id.xy] = uint2(kNoLight, 0u);
-        g_told[id.xy] = uint2(0u, 0u);
+        g_diffuse_fast[id.xy] = kNoLight;
+        g_specular_fast[id.xy] = kNoLight;
+        g_ages[id.xy] = 0u;
+        g_told[id.xy] = 0u;
     }
 }

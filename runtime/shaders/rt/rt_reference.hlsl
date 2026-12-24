@@ -12,7 +12,7 @@
 //      tracing (rt_reference_paths.hlsli ref_irradiance), each gathered ray as the real-time gather's;
 //   R  what every lit pixel's faces see, its own lobe's and its coat's: the radiance along the GGX-sampled direction (a
 //      mirror's own under roughness 0.03), the same path tracing where it lands, demodulated as the reflections pass's R raw;
-//      a 1 where the pixel has a lobe, 0 elsewhere. rt_reflect_out.hlsl composites the mean as it does a preset's R,
+//      a 1 where the pixel has a lobe, 0 elsewhere. rt_specular.hlsli composites the mean as it does a preset's R,
 //      at every roughness.
 // The walk (--diagnostics rt-paths, core/rt_walk.h kRtPathsEach) runs it once a frame: this frame's paths go into the
 // frame before's means (the pair), started again where the view moved or there is no history, up to kRtPathsMost;
@@ -104,7 +104,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     uint seed = rt_seed(id.xy, g_more.y, 17u);
     // What the pixel's lobe sees (R), as the reflections pass's R raw, for every class that takes light;
-    // rt_reflect_out.hlsl composites the mean.
+    // rt_specular.hlsli composites the mean.
     const uint class_ = look & 255u;
     // A lit painted one mirrors; one under a clear coat too (rt_surface.hlsl: a painted row with a shine), its coat's lobe.
     const bool shows_itself = (g_items.Load(at + 60u) & kLookShowsItself) != 0u;
@@ -115,7 +115,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 mirror_n = dot(s.smooth_, look_along) < 0.0f ? s.smooth_ : s.normal;
 
     // What the pixel is made of, as a ray from the eye meets it: the composite multiplies R back by what its faces mirror of
-    // even light (rt_reflect_out.hlsl) and I by what its body and its far side send back of it (rt_apply.hlsl).
+    // even light (rt_specular.hlsli) and I by what its body and its far side send back of it (rt_apply.hlsl).
     PbrSurface made = shade_surface_of(shade_material(float3(0.5f, 0.5f, 0.5f), rough, 0.0f, kShadeIorDefault, float3(0.0f, 0.0f, 0.0f), kShadeBehindOpaque));
     const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f)), kRefReach, abs(g_ray.x), kClearFaces, false);
     if (eye.hit && eye.h.item + 1u == item) {

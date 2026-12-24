@@ -192,18 +192,17 @@ bool raw_signals_plan_no_filter() {
                 written[static_cast<std::size_t>(write)] = true;
             }
         }
-        composites += node.shader == RtShader::ReflectOut ? 1u : 0u;
+        composites += node.shader == RtShader::Apply ? 1u : 0u;
         suns += node.shader == RtShader::Sun && !node.clear ? 1u : 0u;
         clear_times += node.shader == RtShader::ClearTime ? 1u : 0u;
     }
     std::cout << "  raw signals: " << plan.count << " passes (" << filtered << " with the filters)\n";
-    ok &= expect(plan.raw && composites == 1u && suns == 1u, "raw signals: one sun pass and one specular picture");
+    ok &= expect(plan.raw && composites == 1u && suns == 1u, "raw signals: one sun pass and one composite");
     ok &= expect(clear_times == 1u, "the clear layer's own pass over time, which fills what its checkerboard left out");
     // The guides' pass, the cache's clear (a new stage's alone) and the clear layer's fill counted; the mirrors and the bounce one each, as they were before
     // their rays and the order of what those met had passes of their own (rt_hit_record.hlsli).
     ok &= expect(apart_rays == 4u && plan.count - apart_rays <= 25u, "raw signals: at most 25 passes");
-    for (const RtRes made : {RtRes::SunOut, RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::ReflectHitInfo,
-                             RtRes::Mirror}) {
+    for (const RtRes made : {RtRes::SunOut, RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::ReflectHitInfo}) {
         ok &= expect(written[static_cast<std::size_t>(made)], "raw signals: what the composite reads is made");
     }
     in.signals = true;

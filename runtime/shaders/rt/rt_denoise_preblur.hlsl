@@ -11,8 +11,9 @@
 //   distance, held over time so one ray that meets a near rim does not send its pixel elsewhere; toward the surface's own move as the lobe
 //   widens (rr_mirror_share). One place, smooth in all it is made of.
 //   And how many frames the specular may be held: fewer where the image slides, and kRtChangingFrames where what it shows changes by itself.
+//   All that the next passes ask of a pixel beside its light is one word (rt_denoise_packed.hlsli denoise_traits), kept a frame for the distance held.
 // Pass constants: g_pass.w bit 0 the lamps ran (t9, their highlights t12), bit 1 the bounce light (t10), bit 2 the reflections (t11,
-// t16), bit 3 the frame before's specular is this image's own (t19).
+// t16), bit 3 the frame before's word is this image's own (t19).
 #include "rt_denoise_common.hlsli"
 #include "rt_lobe.hlsli"
 #include "rt_rr_motion.hlsli"  // rr_mirror_share
@@ -27,11 +28,11 @@ Texture2D<float4> g_normals : register(t15);
 Texture2D<float4> g_hit_info : register(t16);    // rt_reflect.hlsl ReflectHitInfo
 Texture2D<float4> g_motion : register(t17);
 Texture2D<float4> g_guide_before : register(t18);
-Texture2D<float4> g_specular_before : register(t19);  // a: how far off the specular's image stood
+Texture2D<uint> g_traits_before : register(t19);  // how far off the specular's image stood
 Texture2D<float4> g_normals_before : register(t20);
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals : register(u0);     // x D + I, y R + S (rt_denoise_packed.hlsli)
-RT_FORMAT(rg16f) RWTexture2D<float2> g_hits : register(u1);        // how far off what brings the diffuse stands, and the specular's image; 0: no sample
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold (under 0: the pixel's own thing changes by itself)
+RT_FORMAT(r32ui) RWTexture2D<uint> g_traits : register(u1);        // denoise_traits
+RT_FORMAT(rg16f) RWTexture2D<float2> g_move : register(u2);        // the specular image's move, pixels
 
 static const uint kTaps = 7u;  // the pixel and six about it
 static const float kStandIn = 1e-4f;  // the weight of a tap that faces another way: next to nothing beside one that does not
@@ -172,7 +173,7 @@ void gather_pixel(uint2 id, int2 size) {
         if (all(was >= 0) && all(was < size)) {
             const float4 before = g_guide_before.Load(int3(was, 0));
             if (denoise_same_item(guide, before) && abs(before.r - motion.z) < 0.02f * motion.z + 1.0f) {
-                const float held = (g_pass.w & 8u) != 0u ? g_specular_before.Load(int3(was, 0)).a : 0.0f;
+                const float held = (g_pass.w & 8u) != 0u ? traits_hit(g_traits_before.Load(int3(was, 0))) : 0.0f;
                 if (held > 0.0f && rough >= 0.03f) {
                     other = have_r ? rt_other_image(rough, hit, held) : 0.0f;
                     hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, max(0.15f, other)) : held;
@@ -181,10 +182,10 @@ void gather_pixel(uint2 id, int2 size) {
         }
     }
     g_signals[id] = uint2(lit ? denoise_packed(one) : kNoLight, have_r ? denoise_packed(seen + shine) : kNoLight);
-    g_hits[id] = rt_finite(float2(!lit ? 0.0f : far_d > 0.0f ? far_d : max(all_i.a, 1.0f), have_r ? hit : 0.0f));
     float2 move = motion.xy;
     const float rate = rt_history_scale();
-    float most = rt_lasts(kRtSlowFrames, rate);
+    const float whole_memory = rt_lasts(kRtSlowFrames, rate);
+    float most = whole_memory;
     // A lobe that is not traced shows bounce light, the surface's own, which goes with it, and the lamps' highlights, which slide with the eye as an image
     // does: their part of the light says how far. Held where the metal stood, they lay beside themselves all over Cannon Fleet's decks after a turn.
     const bool mirrored = traced || !mirrors;
@@ -214,7 +215,9 @@ void gather_pixel(uint2 id, int2 size) {
     // What changes by itself is held for a few frames: what the rays met, and the pixel's own thing, whose turning normals turn all of its light.
     const bool own_changes = rt_lobe_changes(pixel);
     most = rt_frames_changing(most, own_changes ? 1.0f : changed, rate);
-    g_move[id] = rt_finite(float4(clamp(move, -30000.0f, 30000.0f), rough, own_changes ? -most : most));
+    const float wide = rt_diffuse_share(!lit ? 0.0f : far_d > 0.0f ? far_d : max(all_i.a, 1.0f), abs(g_ray.x) * guide.r);
+    g_traits[id] = denoise_traits(have_r ? hit : 0.0f, rough, wide, own_changes, most / whole_memory);
+    g_move[id] = rt_finite(clamp(move, -30000.0f, 30000.0f));
 }
 
 [numthreads(8, 8, 1)]
@@ -226,8 +229,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             gather_pixel(id.xy, int2(width, height));
         } else {
             g_signals[id.xy] = uint2(kNoLight, kNoLight);
-            g_hits[id.xy] = float2(0.0f, 0.0f);
-            g_move[id.xy] = float4(0.0f, 0.0f, 1.0f, 0.0f);
+            g_traits[id.xy] = denoise_traits(0.0f, 1.0f, 0.0f, false, 0.0f);
+            g_move[id.xy] = float2(0.0f, 0.0f);
         }
     }
 }

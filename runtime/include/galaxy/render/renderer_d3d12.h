@@ -478,11 +478,11 @@ public:
     // without that target.
     [[nodiscard]] bool rt_target_read_begin(std::uint64_t key, rt::TextureView& view);
     void rt_target_read_end(std::uint64_t key) noexcept;
-    // The tracer's factor (core/rt_walk.h RtRes::Factor, `factor` its ID3D12Resource in shader-read use, `width` by
+    // The tracer's factor (core/rt_walk.h RtRes::Factor, a word a pixel, `factor` its ID3D12Resource in shader-read use, `width` by
     // `height` from the scene's corner) multiplied into the scene's colour: a draw over the scene target that blends the
     // colour by it. After rt_depth_end, before rt_commands_end; the scene's targets are bound again after it.
     void rt_apply(void* factor, unsigned width, unsigned height) { rt_blit(factor, width, height, RtBlit::Multiply); }
-    // The lamps' light (RtRes::Added) added to the scene's colour, after rt_apply.
+    // The traced light (RtRes::Added, a word a pixel too) added to the scene's colour, after rt_apply.
     void rt_add(void* added, unsigned width, unsigned height) { rt_blit(added, width, height, RtBlit::Add); }
     // The clear layer's colour (RtRes::Clear) over the scene's by its alpha, in the walk (RenderCore::rt_clear_over); whether
     // the scene's target takes such a picture (rt_over_ready: a single-sampled one, as rt_apply's).

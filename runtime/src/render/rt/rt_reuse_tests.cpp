@@ -103,6 +103,7 @@ bool gi_sees(float3 at, float3 n, float3 sample) {
 
 float rsqrt(float x) { return 1.0f / std::sqrt(x); }
 #include "../../../shaders/rt/rt_safe.hlsli"
+#include "../../../shaders/rt/rt_denoise_packed.hlsli"
 #include "../../../shaders/rt/rt_history.hlsli"
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
@@ -1146,12 +1147,78 @@ static void another_things_image() {
     g_ok = g_ok && good;
     std::printf("another thing's image in a mirror: %d frames at the old one's place, in a wide lobe %d: %s\n", mirror, wide, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
+// The denoiser's words (rt_words.hlsli, rt_denoise_packed.hlsli), by their own text: a light's channels come back within half a step of its brightest's 511, every
+// other number within what its bits can say, and none runs into the one beside it.
+static void numbers_in_words() {
+    if (g_blind) {
+        return;
+    }
+    uint seed = 7u;
+    const auto draw = [&]() { return static_cast<float>((seed = rt_hash(seed + 0x9E3779B9u)) >> 8u) / 16777216.0f; };
+    float light = 0.0f, others = 0.0f;
+    bool apart = true;
+    for (int n = 0; n < 200000; ++n) {
+        const float size = std::min(std::exp2(30.0f * draw() - 14.0f), kPackedMost), most = n % 5 == 0 ? std::nextafter(std::exp2(std::floor(std::log2(size))), 0.0f) : size;
+        const float3 c = {n % 3 == 0 ? most : most * draw(), n % 3 == 1 ? most : most * draw(), n % 3 == 2 ? most : most * draw()}, back = denoise_light(denoise_packed(c));
+        light = std::max({light, std::abs(back.x - c.x) / most, std::abs(back.y - c.y) / most, std::abs(back.z - c.z) / most});
+        apart = apart && denoise_packed(c) != kNoLight;
+        const float hit = 6.0e4f * draw() * draw(), rough = draw(), wide = draw(), held = draw();
+        const uint traits = denoise_traits(hit, rough, wide, n % 2 == 0, held);
+        others = std::max({others, std::abs(traits_hit(traits) - hit) / (hit + 1.0f) * 10.0f, std::abs(traits_rough(traits) - rough), std::abs(traits_wide(traits) - wide) * 0.2f,
+                           std::abs(traits_most(traits) - held) * 0.25f});
+        apart = apart && traits_changes(traits) == (n % 2 == 0);
+        const float frames[2] = {31.0f * draw(), 31.0f * draw()}, spread[2] = {std::exp2(-12.0f * draw()), std::exp2(-12.0f * draw())};
+        const uint ages = denoise_age(frames[0], spread[0], 0.5f) | (denoise_age(frames[1], spread[1], 0.5f) << 16u);
+        const uint stood = seed & 15u, seen_ = (seed >> 4u) & 15u, told = denoise_told(spread[0], spread[1], frames[0], frames[1], stood, seen_, wide);
+        for (const uint of : {0u, 1u}) {
+            others = std::max({others, std::abs(age_frames(ages, of) - frames[of]) * 0.05f, std::abs(age_spread(ages, of) / spread[of] - 1.0f) * 0.4f,
+                               std::abs(told_left(told, of) / spread[of] - 1.0f) * 0.2f});
+            const float doubled = told_frames(told, of) / std::max(std::floor(frames[of]), 1.0f);
+            apart = apart && (frames[of] < 4.0f ? told_frames(told, of) == std::floor(frames[of]) : doubled > 0.7f && doubled < 1.5f);
+        }
+        apart = apart && told_stood(told) == stood && told_seen(told) == seen_ && std::abs(told_went(told) - wide) < 0.034f;
+    }
+    const float3 far_ = denoise_light(denoise_packed(float3{1.0e9f, 0.0f, 0.0f})), none = denoise_light(kNoLight);
+    const bool good = light <= 0.5f / 255.75f + 1e-6f && others < 0.0101f && apart && far_.x > 0.99f * kPackedMost && none.x == 0.0f && none.y == 0.0f && none.z == 0.0f;
+    g_ok = g_ok && good;
+    std::printf("the denoiser's words: a light off by %.5f of its brightest, the numbers beside it by %.4f of what is asked: %s\n", static_cast<double>(light), static_cast<double>(others), good ? "ok" : "FAIL");
+}
+// A memory of thirty frames kept in such a word every frame, its light risen and fallen by a fiftieth: near black, in a stage's usual light, near white and far over
+// it. Rounded by a toss it comes to the new light over 256 pixels (no creep), each within a step of it (no band). The fault: rounded to the nearest it stops
+// short wherever a frame's part of the way is under half a step.
+static void a_memory_in_a_word_reaches_its_light() {
+    double short_of = 0.0, most_short = 1.0, wide = 0.0;
+    for (const float light : {2.0e-5f, 0.0021f, 0.18f, 0.98f, 1.0f, 40.0f}) {
+        for (const float change : {1.02f, 0.98f}) {
+            uint seed = 11u;
+            double mean = 0.0, square = 0.0;
+            for (int pixel = 0; pixel < 256; ++pixel) {
+                uint kept = denoise_packed(float3{light, 0.6f * light, 0.3f * light});
+                for (int n = 0; n < 240; ++n) {
+                    const float3 now = float3{light, 0.6f * light, 0.3f * light} * change;
+                    const auto draw = [&]() { return g_blind ? 0.5f : static_cast<float>((seed = rt_hash(seed + 0x9E3779B9u)) >> 8u) / 16777216.0f; };
+                    const float3 toss = {draw(), draw(), draw()};
+                    kept = denoise_tossed(lerp(denoise_light(kept), now, 1.0f / kRtSlowFrames), toss);
+                }
+                const double off = static_cast<double>(denoise_light(kept).x / (light * change) - 1.0f);
+                mean += off / 256.0;
+                square += off * off / 256.0;
+            }
+            short_of = std::max(short_of, std::abs(mean) / 0.02);
+            most_short = std::min(most_short, std::abs(mean) / 0.02);
+            wide = std::max(wide, std::sqrt(square));
+        }
+    }
+    const bool good = g_blind ? most_short > 0.5 : short_of < 0.1 && wide < 0.004;
+    g_ok = g_ok && good;
+    std::printf("a memory of thirty frames in a word: %.1f %% of a step of 2 %% left at the most, a pixel off by %.2f %%: %s\n", short_of * 100.0, wide * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
 // How far the blur reaches in a lamp's shadow (rt_lights.hlsl): half of the penumbra there, by what stopped the ray. A lamp of radius 30, 1000 off, a pixel
 // of 1 unit: a foot 5 units from the floor (a penumbra of 0.3), a post 500 off (60). The fault: twice the lamp's size for both.
 static void a_shadow_is_blurred_by_its_penumbra() {
-    const auto reach = [](float stopped) { return rt_diffuse_radius(g_blind ? 60.0f : max(rt_penumbra(30.0f, stopped, 1000.0f) / 0.3f, 1.0f), 1.0f, 1.0f); };
-    const float foot = reach(5.0f), post = reach(500.0f), lit = rt_diffuse_radius(1000.0f, 1.0f, 1.0f);
-    const bool good = g_blind ? post < 15.0f : foot == kRtDiffuseLeast && std::abs(post - 30.0f) < 1.0f && lit == kRtDiffuseMost;
+    const auto reach = [](float stopped) { return rt_diffuse_radius(rt_diffuse_share(g_blind ? 60.0f : max(rt_penumbra(30.0f, stopped, 1000.0f) / 0.3f, 1.0f), 1.0f), 1.0f); };
+    const float foot = reach(5.0f), post = reach(500.0f), lit = rt_diffuse_radius(rt_diffuse_share(1000.0f, 1.0f), 1.0f);
+    const bool good = g_blind ? post < 15.0f : foot == kRtDiffuseLeast && std::abs(post - 30.0f) < 1.0f && std::abs(lit - kRtDiffuseMost) < 1e-3f;
     g_ok = g_ok && good;
     std::printf("a lamp's shadow is blurred over %.1f pixels at a foot and %.1f under a post (half its penumbra 30), its open light over %.1f: %s\n", static_cast<double>(foot), static_cast<double>(post),
                 static_cast<double>(lit), good ? (g_blind ? "refused" : "ok") : "FAIL");
@@ -1281,9 +1348,9 @@ static void blur_over_space() {
         rises = rises && wide(rough, 1000.0f, 1.0f) >= wide(rough - 0.01f, 1000.0f, 1.0f) && wide(rough, 1000.0f, 0.2f) <= wide(rough, 1000.0f, 1.0f);
     }
     const bool specular = mirror && brushed && contact && rises;
-    const bool diffuse = rt_diffuse_radius(0.5f, pixel * away, 1.0f) == kRtDiffuseLeast && rt_diffuse_radius(5000.0f, pixel * away, 1.0f) == kRtDiffuseMost &&
-                         rt_diffuse_radius(5000.0f, pixel * away, 0.0f) == kRtDiffuseLeast && rt_diffuse_radius(20.0f, pixel * away, 1.0f) > kRtDiffuseLeast &&
-                         rt_diffuse_radius(20.0f, pixel * away, 1.0f) < kRtDiffuseMost;
+    const auto disc = [&](float hit, float noise) { return rt_diffuse_radius(rt_diffuse_share(hit, pixel * away), noise); };
+    const bool diffuse = disc(0.5f, 1.0f) == kRtDiffuseLeast && std::abs(disc(5000.0f, 1.0f) - kRtDiffuseMost) < 1e-3f && disc(5000.0f, 0.0f) == kRtDiffuseLeast &&
+                         disc(20.0f, 1.0f) > kRtDiffuseLeast && disc(20.0f, 1.0f) < kRtDiffuseMost;
     const auto at = [](float degrees) { return std::cos(degrees * 0.01745329f); };
     const bool facing = rt_diffuse_facing(1.0f) == 1.0f && rt_diffuse_facing(at(25.0f)) > 0.6f && rt_diffuse_facing(at(61.0f)) == 0.0f &&
                         rt_specular_facing(1.0f, 0.05f) == 1.0f && rt_specular_facing(at(5.0f), 0.05f) == 0.0f && rt_specular_facing(at(5.0f), 0.5f) > 0.5f;
@@ -2835,6 +2902,8 @@ int main() {
             std::printf("planted: the neighbours see what the pixel sees\n");
         }
         over_time();
+        numbers_in_words();
+        a_memory_in_a_word_reaches_its_light();
         spikes();
         mirrors();
         bent_mirrors();

@@ -16,12 +16,14 @@
 Texture2D<uint2> g_slow : register(t9);     // the two averages (rt_denoise_packed.hlsli)
 Texture2D<float4> g_guide : register(t10);
 Texture2D<float4> g_normals : register(t11);
-Texture2D<float4> g_move : register(t12);   // z the lobe's roughness
-Texture2D<uint2> g_told : register(t13);    // the noise left in the two, the frames behind them
-Texture2D<float2> g_hits : register(t14);   // how far off the diffuse's source is, and the specular's image
+Texture2D<uint> g_told : register(t12);     // denoise_told: the noise left in the two, the frames behind them
+Texture2D<uint> g_traits : register(t13);   // denoise_traits: the lobe's roughness, how wide the diffuse's disc goes, how far off the specular's image is
 #ifdef NEBULA_RT_BLUR_LAST
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);   // a: the frames behind it
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);  // a: how far off its image stands
+Texture2D<uint> g_diffuse_fast : register(t14);
+Texture2D<uint> g_ages : register(t15);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_diffuse_out : register(u0);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_specular_out : register(u1);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_seen : register(u2);  // denoise_seen_light
 #else
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_signals_out : register(u0);
 #endif
@@ -38,18 +40,18 @@ void blur_pixel(uint2 id, int2 size) {
     const int2 pixel = int2(id);
     const int3 here = int3(pixel, 0);
     const float4 guide = g_guide.Load(here);
-    const uint2 kept = g_slow.Load(here), told = g_told.Load(here);
+    const uint2 kept = g_slow.Load(here);
+    const uint told = g_told.Load(here), traits = g_traits.Load(here);
     const float3 diffuse = denoise_light(kept.x), specular = denoise_light(kept.y);
     const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-    const float pixel_wide = abs(g_ray.x) * guide.r, rough = g_move.Load(here).z;
-    const float2 frames = told_frames(told), left = told_left(told), hits = g_hits.Load(here);
-    const float frames_d = frames.x, frames_s = frames.y, rate = rt_history_scale();
+    const float pixel_wide = abs(g_ray.x) * guide.r, rough = traits_rough(traits);
+    const float frames_d = told_frames(told, 0u), frames_s = told_frames(told, 1u), rate = rt_history_scale();
     const bool young_d = frames_d < kRtYoungFrames, young_s = frames_s < kRtYoungFrames;
     const float3 own_d = rt_perceive(diffuse), own_s = rt_perceive(specular);
-    const float left_d = frames_d < 0.5f ? kAnyLight : left.x, left_s = frames_s < 0.5f ? kAnyLight : left.y;
+    const float left_d = frames_d < 0.5f ? kAnyLight : told_left(told, 0u), left_s = frames_s < 0.5f ? kAnyLight : told_left(told, 1u);
     // Whole from noise of a twenty-fifth of the light on.
-    float radius_d = rt_diffuse_radius(hits.x, pixel_wide, 0.25f + 25.0f * left_d / (own_d.x + 0.002f));
-    float radius_s = rt_specular_radius(rough, guide.r, hits.y, abs(g_ray.x), 25.0f * left_s / (own_s.x + 0.002f));
+    float radius_d = rt_diffuse_radius(traits_wide(traits), 0.25f + 25.0f * left_d / (own_d.x + 0.002f));
+    float radius_s = rt_specular_radius(rough, guide.r, traits_hit(traits), abs(g_ray.x), 25.0f * left_s / (own_s.x + 0.002f));
     radius_d = young_d ? max(radius_d, young_reach(frames_d)) : radius_d;
     radius_s = young_s ? max(radius_s, young_reach(frames_s) * smoothstep(0.0f, 0.25f, rough)) : radius_s;
     float3 side, up;
@@ -90,12 +92,12 @@ void blur_pixel(uint2 id, int2 size) {
             float w = fall * denoise_plane(denoise_place(at, there.r), place, normal, room);
             w *= signal == 0u ? rt_diffuse_facing(facing) : rt_specular_facing(facing, rough);
             if (signal == 1u && w > 0.0f) {
-                w *= rt_lobes_alike(rough, g_move.Load(int3(at, 0)).z);
+                w *= rt_lobes_alike(rough, traits_rough(g_traits.Load(int3(at, 0))));
             }
             if (w > 0.0f) {
                 const float3 light = denoise_light(g_slow.Load(int3(at, 0))[signal]);
-                const uint2 theirs = g_told.Load(int3(at, 0));
-                const float behind = told_frames(theirs)[signal], strays = told_left(theirs)[signal] * (young ? rt_noise_root(behind, signal == 0u ? kRtHeldDiffuse : kRtHeldSpecular, rate) : 1.0f);
+                const uint theirs = g_told.Load(int3(at, 0));
+                const float behind = told_frames(theirs, signal), strays = told_left(theirs, signal) * (young ? rt_noise_root(behind, signal == 0u ? kRtHeldDiffuse : kRtHeldSpecular, rate) : 1.0f);
                 const float3 own = signal == 0u ? own_d : own_s;
                 w *= rt_light_weight(rt_apart(rt_perceive(light), own), max(signal == 0u ? left_d : left_s, strays), own.x) * min(behind / kRtYoungFrames, 1.0f);
                 sum_d += light * (signal == 0u ? w : 0.0f);
@@ -106,8 +108,10 @@ void blur_pixel(uint2 id, int2 size) {
         }
     }
 #ifdef NEBULA_RT_BLUR_LAST
-    g_diffuse_out[id] = rt_finite(float4(sum_d / weight_d, frames_d));
-    g_specular_out[id] = rt_finite(float4(sum_s / weight_s, hits.y));
+    const float3 shown = sum_d / weight_d, tosses = denoise_tosses(id, g_more.y);
+    g_diffuse_out[id] = denoise_tossed(shown, tosses);
+    g_specular_out[id] = denoise_tossed(sum_s / weight_s, frac(tosses + 0.5f));
+    g_seen[id] = denoise_seen_light(shown, g_diffuse_fast.Load(here), g_ages.Load(here), tosses);
 #else
     g_signals_out[id] = uint2(denoise_packed(sum_d / weight_d), denoise_packed(sum_s / weight_s));
 #endif
@@ -126,8 +130,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             blur_pixel(id.xy, int2(width, height));
         } else {
 #ifdef NEBULA_RT_BLUR_LAST
-            g_diffuse_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_diffuse_out[id.xy] = kNoLight;
+            g_specular_out[id.xy] = kNoLight;
+            g_seen[id.xy] = kNoLight;
 #else
             g_signals_out[id.xy] = uint2(kNoLight, kNoLight);
 #endif

@@ -28,10 +28,27 @@ float denoise_turn(uint2 pixel, uint frame) {
     return 6.2831853f * frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
 
+// What a memory's three channels are rounded by at a pixel in a frame (rt_words.hlsli), each from 0 up to 1.
+float3 denoise_tosses(uint2 pixel, uint frame) {
+    const float toss = denoise_turn(pixel, frame) / 6.2831853f;
+    return frac(float3(toss, toss + 0.3333f, toss + 0.6667f));
+}
+
 // The wide discs' turn: one a frame for the whole picture. A turn of its own at every pixel sent each to other memory than the one beside it,
 // and the blur took four times as long.
 float denoise_turn_wide(uint frame) {
     return 6.2831853f * frac(0.61803399f * float(frame & 1023u));
+}
+
+// The light the next frame's rays take where they meet what a pixel shows (RtRes::LightSeen; rt_shade.hlsli rt_screen_cache_before): the light as the denoiser
+// shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`fast`) by how far that light strays from frame to frame (`ages`,
+// perceived; rt_denoise_temporal.hlsl). A light that has changed stands in the short one long before the shown one has it, and read back by the rays of the next
+// frame the old light went round for longer still. The two agree within what the light strays by wherever nothing changes, and there the shown one stays as it is,
+// without the short one's grain. (ReBLUR's history clamp, once a pixel here and not by every ray that meets it.) kNoLight where the pixel has no memory.
+uint denoise_seen_light(float3 shown, uint fast, uint ages, float3 toss) {
+    const float3 lately = denoise_light(fast);
+    const float room = rt_unperceived(age_spread(ages, 0u), rt_ycocg_luma(lately));
+    return fast == kNoLight ? kNoLight : denoise_tossed(clamp(shown, lately - room, lately + room), toss);
 }
 
 bool denoise_same_item(float4 a, float4 b) {
@@ -168,7 +185,7 @@ float4 sum_mean(Sum t) {
     return t.weight > 0.0f ? float4(t.light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
 }
 
-// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl): a pixel's own ray as it is, and
+// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl): a pixel's own ray as it is, and
 // nothing else is asked. A pixel the checkerboard left out (a under 0) takes one ray whole of the twelve pixels within two of it that have one, drawn anew at
 // every pixel and frame by a filter a pixel wide (Pharr, Wronski, Salvi, Fajardo, "Filtering After Shading With Stochastic Texture Filtering", 2024): grain, which
 // that denoiser is made for. The mean of the four beside it made a cross of every bright ray, which it kept for a thing of the scene; and the ray of one side for

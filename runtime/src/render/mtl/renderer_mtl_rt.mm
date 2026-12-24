@@ -74,7 +74,9 @@ void RendererMtl::rt_draw_over(const mtl::Texture& picture, UtilityBlend blend, 
     const SceneConversionShaderConstants constants =
         make_scene_conversion_constants(0u, 0.0f, 0.0f, 1.0f, 1.0f, static_cast<float>(width), static_cast<float>(height));
     constexpr auto kWriteRgb = static_cast<std::uint8_t>(MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue);
-    utility_draw(pass_, scene_pass_pipeline(mtl::UtilityShader::SceneConversionPs, kWriteRgb, blend), DepthUse::None, pass_width_,
+    // The factor and what is added are a word a pixel (renderer_common.cpp kTracedPs), the clear layer's colour a picture.
+    const auto shader = blend == UtilityBlend::Over ? mtl::UtilityShader::SceneConversionPs : mtl::UtilityShader::TracedPs;
+    utility_draw(pass_, scene_pass_pipeline(shader, kWriteRgb, blend), DepthUse::None, pass_width_,
                  pass_height_, gpu::rect(0, 0, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)), &constants,
                  sizeof(constants), picture.texture);
     reset_draw_bindings();

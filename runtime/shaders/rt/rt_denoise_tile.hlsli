@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The 3 x 3 about each pixel of the two signals and their guide, read once for a group of 8 x 8 (its pixels and one around) and not once for
-// each pixel: 16 bytes a pixel, 1.6 KB. Of a pixel that shows no surface the guide alone is read. Needs rt_denoise_common.hlsli before it.
+// each pixel: 16 bytes a pixel, 1.6 KB (rt_tile.hlsli). Of a pixel that shows no surface the guide alone is read. Needs rt_denoise_common.hlsli before it.
 #ifndef NEBULA_RT_DENOISE_TILE_HLSLI
 #define NEBULA_RT_DENOISE_TILE_HLSLI
+
+#include "rt_tile.hlsli"
 
 static const int kTileGroup = 8, kTileSide = kTileGroup + 2;
 groupshared uint s_slot[kTileSide * kTileSide];    // the item (the guide's g, b)

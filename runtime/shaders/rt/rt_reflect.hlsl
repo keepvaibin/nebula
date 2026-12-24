@@ -12,12 +12,12 @@
 // Where the ray lands: that surface's radiance by the shared model (rt_hit_radiance: its sun traced, the grid's lights, or all the
 // light the frame before's picture had on that very surface), a glowing thing as it shines, a clear thing seen through (rt_look);
 // where it meets nothing, the sky's dome along it as the eye sees it (the miss rule). The sun's mirror image is its highlight
-// (rt_reflect_out.hlsl), never a ray's.
+// (rt_specular.hlsli), never a ray's.
 // A surface under a clear coat mirrors twice, its coat's lobe and its own: a ray takes either by the light it carries
 // (rt_mirror.hlsli mirror_choose). Below High a ray's hit takes the lamps' light without a shadow ray of its own, where neither the screen nor the
 // light cache knows it, and a metal it meets sends no further ray. A glowing body of the lamps' list shows here by the share its lamp's highlight leaves
 // (shade_core.hlsli shade_lamp_share).
-// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_reflect_out.hlsl), a the
+// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_specular.hlsli), a the
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
 // mirror image moved on the picture since the frame before, pixels (previous less current, as the surface's motion); z 1 where it
 // is a thing that moves or bends by itself, 2 more where the light it brings changes by itself (rt_history.hlsli rt_met_told: a pulsing lamp, a picture that runs
@@ -25,9 +25,8 @@
 // mirror, falling as the lobe widens. xy, w and the 1 are 0 where nothing was met or a still thing was: what stands still a denoiser follows by the ray's length
 // (rt_rr_motion.hlsli, rt_denoise_preblur.hlsl). A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: rt_reflect_ray.hlsli's (g_pass.y the preset: at 2 and 3 the lights are shadowed at hits; g_pass.z bits 3 and 5 the checkerboards);
-// g_pass.z bit 0 the light on what the frame before showed (t13: the lamps' and the bounce's in one:
-// the denoiser's short memory, DiffuseFast, or LightSeen where another follows) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 4 what
-// the denoiser showed of that light is there too (t16); g_pass.w the shading frame's first byte in t4.
+// g_pass.z bit 0 the light on what the frame before showed (t13: the lamps' and the bounce's in one, LightSeen) is there to read, bit 2 the local lights'
+// highlights are drawn (a glowing body leaves its lamp's share to them); g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define RT_LOOK_PAINT 1  // its sharp mirrors show the paint on a surface
 #define RT_LOOK_GIVEN 1  // what each ray meets first is known (g_look_first)
@@ -37,9 +36,8 @@
 #include "rt_environment.hlsli"
 #include "rt_reflect_ray.hlsli"
 
-Texture2D<uint2> g_lately_before : register(t13);  // the light on what the frame before showed, as it is lately (g_pass.z bit 0)
+Texture2D<uint> g_seen_before : register(t13);  // the light on what the frame before showed (g_pass.z bit 0)
 Texture2D<float4> g_normals_before : register(t14);
-Texture2D<float4> g_shown_before : register(t16);  // the same as the denoiser showed it (DiffuseOut; g_pass.z bit 4)
 Texture2D<uint4> g_hits : register(t17);   // what each pixel's ray met first (rt_reflect_trace.hlsl)
 Texture2D<float4> g_guide_before : register(t18);
 Texture2D<uint> g_order : register(t19);   // the pixel each thread takes (rt_hit_order.hlsl)
@@ -191,8 +189,6 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
             // what the thing mirrors is the sky as far as the bounce says it is open to it, and the lamps'. All of it taken for the
             // bounce, a black floor mirrored the lit room about it as a grey haze.
             float3 known;
-            float4 lately;
-            int3 at_then;
             if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                 o = known;
             }
@@ -200,10 +196,8 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
             // A smooth mirror shows a shadow's own edge, and casts its rays.
             if (s_rt_lobe_wide * look_.far_ > s_sharc_size && rt_hit_direct_known(look_.h, lamps)) {
                 shown = true;
-            } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, look_.h, at_then, lately)) {
+            } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_seen_before, look_.h, known)) {
                 shown = true;
-                // The shown light held to the short memory, which is each pixel's own and has the grain of its few frames.
-                known = (g_pass.z & 16u) != 0u ? rt_light_lately(g_shown_before.Load(at_then).rgb, lately) : lately.rgb;
                 o = min(o, known);
                 lamps = known - o;
             }

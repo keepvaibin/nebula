@@ -239,12 +239,16 @@ float rt_fused_hit(float light_a, float hit_a, float light_b, float hit_b) {
 }
 
 // ---- The blur over space (rt_denoise_blur.hlsl).
-// The diffuse disc's radius, pixels: as far as the light's source is off the surface, a tight contact's kRtDiffuseLeast and a far
-// bounce's kRtDiffuseMost; `pixel` a pixel's size at the surface; `noise` how much noise is left there, 0 to 1.
+// The diffuse disc's radius, pixels: as far as the light's source is off the surface, a tight contact's kRtDiffuseLeast and a far bounce's kRtDiffuseMost
+// (`share`, 0 to 1: what the first pass keeps of it, even steps of its logarithm); `noise` how much noise is left there, 0 to 1.
 static const float kRtDiffuseLeast = 4.0f, kRtDiffuseMost = 40.0f, kRtSpecularMost = 28.0f;
-float rt_diffuse_radius(float hit, float pixel, float noise) {
-    const float wide = clamp(0.15f * hit / max(pixel, 1e-6f), kRtDiffuseLeast, kRtDiffuseMost);
-    return lerp(kRtDiffuseLeast, wide, saturate(noise));
+static const float kRtDiffuseDoublings = 3.3219281f;  // log2(kRtDiffuseMost / kRtDiffuseLeast)
+// `hit` how far off the source is, `pixel` a pixel's size at the surface.
+float rt_diffuse_share(float hit, float pixel) {
+    return saturate(log2(max(0.15f * hit / max(pixel, 1e-6f), 1e-3f) / kRtDiffuseLeast) / kRtDiffuseDoublings);
+}
+float rt_diffuse_radius(float share, float noise) {
+    return lerp(kRtDiffuseLeast, kRtDiffuseLeast * exp2(share * kRtDiffuseDoublings), saturate(noise));
 }
 // How wide the penumbra is that a round lamp of radius `size`, `away` from the surface, throws from an edge `stopped` along the way to it.
 float rt_penumbra(float size, float stopped, float away) {

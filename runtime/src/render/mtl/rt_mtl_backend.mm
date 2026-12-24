@@ -731,7 +731,7 @@ bool Backend::start(gpu::Device*, void*) {
     if (@available(macOS 14.0, iOS 17.0, *)) {
         // The shaders' needs, by capability: SIMD-group reductions (rt_count_sum's simd_sum: the Metal Shading Language
         // has them on macOS from Metal 2.1, on iOS on Apple7 GPUs by the feature set tables), a read-write rgba16f
-        // texture (rt_reflect_out: tier 2), and the texture table as an argument buffer of a runtime array (tier 2).
+        // texture (rt_light_boundary: tier 2), and the texture table as an argument buffer of a runtime array (tier 2).
 #if !TARGET_OS_OSX
         if (mtl::Context::get().caps().apple_family < 7u) {  // the device's answer (mtl_context.mm caps_of)
             return refuse("the device's GPU family has no SIMD-group reductions");

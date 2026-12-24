@@ -31,7 +31,7 @@
 // opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
-// bit 0 the light on what the frame before showed is there to read (t18), bit 1 as the denoiser showed it too (t16), g_pass.w the shading frame's first byte in t4.
+// bit 0 the light on what the frame before showed is there to read (t18), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define RT_SHARC_SMALL 1  // rt_sharc.hlsli: held to kRtStartPassBytesMost of DXIL, as a pass made at the start
 #if RT_TRANSMIT_PIXELS == 1 || RT_TRANSMIT_PIXELS == 2
@@ -64,10 +64,9 @@ Texture2D<uint2> g_drawn_items : register(t17);  // the opaque layer's item map 
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
 // The opaque layer's of the frame before, for a thing met behind the clear layer that it showed (transmit_light): its guide and the light on it, the
-// lamps' and the bounce's in one, as it is lately (DiffuseFast; LightSeen where another denoiser follows) and as the denoiser showed it.
+// lamps' and the bounce's in one (LightSeen).
 Texture2D<float4> g_guide_before : register(t15);
-Texture2D<float4> g_shown_before : register(t16);   // (DiffuseOut; g_pass.z bit 1)
-Texture2D<uint2> g_lately_before : register(t18);   // (g_pass.z bit 0)
+Texture2D<uint> g_seen_before : register(t18);      // (g_pass.z bit 0)
 Texture2D<float2> g_shape : register(t12);  // the second layer's smooth normal whole (rt_surface.hlsl g_shape)
 #endif
 #if RT_TRANSMIT_REFERENCE
@@ -682,11 +681,10 @@ float3 transmit_light(RtHit h, bool screen, bool cell, uint2 pixel, inout uint s
     if (rt_gem_solid(g_at.x + h.item * kItemBytes)) {
         return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
     }
-    int3 p;
-    float4 seen;
-    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_lately_before, h, p, seen)) {
+    float3 seen;
+    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_seen_before, h, seen)) {
         lit = true;
-        return (g_pass.z & 2u) != 0u ? rt_light_lately(g_shown_before.Load(p).rgb, seen) : seen.rgb;
+        return seen;
     }
     [branch] if (cell) {
         const float3 o = rt_sharc_find_drawn(h.at, h.ns, rt_sky_about(h.ns), rt_sample3(pixel, g_more.y, kSampleBedCell), seed);

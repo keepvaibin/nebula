@@ -29,7 +29,7 @@ static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoa
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
 static const float kReactiveLight = 0.9f, kReactiveSea = 0.5f;
 
-Texture2D<uint2> g_told : register(t9);  // RtRes::DenoiseNoise
+Texture2D<uint> g_told : register(t9);  // RtRes::DenoiseNoise
 Texture2D<float4> g_clear_average : register(t11);  // a: the clear layer's memory, 2 n + cover (rt_clear_time.hlsl clear_pack)
 #if !defined(NEBULA_METAL)
 Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z whether it moves itself (rt_met_moves); g_pass.w 64

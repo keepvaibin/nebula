@@ -18,7 +18,8 @@
 // his boots' traced shadow is his only one. Where the traced sun does not reach the ground under him (below it, or no
 // sun at all) he keeps a soft shadow straight under him, standing or in the air, whatever the menu's cue. Every other
 // shadow is the traced sun's and the lamps' alone.
-// The surface's specular picture (rt_reflect_out.hlsl: the reflections, the lamps' highlights, the sun's highlight) adds over the diffuse, which takes the diffuse share its alpha holds.
+// The surface's specular picture (rt_specular.hlsli: the reflections, the lamps' highlights, the sun's highlight) adds over the diffuse, in the same pass: both ask
+// the same surface, and a picture of it handed over between two passes was eight bytes a pixel written and read.
 // Where water, glass or ice of the clear layer stands in front of the opaque surface, its colour (rt_clear.hlsl, in the
 // display's range already) goes in place of the scene's; the raster leaves those draws out.
 // About a black hole's core (g_lens) the rays bend (rt_lens): the sky, the stars and what stands behind it are seen
@@ -28,9 +29,11 @@
 // between trees. Not over the sky: the game's sky is a picture with its own air painted in (the volume's reach of air
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
-// Pass constants: g_pass.w bit 0 the lamps' light as traced (t13), bit 1 the denoiser's diffuse (t14: the raw two are not read), bit 2 I
-// as traced (t16), bit 3 the specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none). The radiance
-// cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
+// Factor and Added are one word a pixel each (rt_denoise_packed.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
+// Pass constants: g_pass.w bit 0 the lamps' light as traced (t13), bit 1 the denoiser's two (t14, t17: the raw four are not read), bit 2 I
+// as traced (t16), bit 3 the specular picture is made (not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off:
+// none), bit 6 the lamps' highlights as traced (t19), bit 7 R as traced (t20). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli
+// rt_sharc_find_smooth). It draws no blue noise, whose place t20 is.
 // Two builds: NEBULA_RT_LENS 1 (rt_apply_lens.hlsl) on a frame with a black hole in view, 0 on every other, with no bent ray in it.
 #ifndef NEBULA_RT_LENS
 #define NEBULA_RT_LENS 0
@@ -42,6 +45,7 @@
 #include "rt_air.hlsli"
 #include "rt_fur.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
+#include "rt_specular.hlsli"
 #include "../pbr/exact_hit.hlsli"
 #include "rt_denoise_common.hlsli"  // denoise_raw
 
@@ -50,16 +54,18 @@ Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_sun_v : register(t11);     // rgb V filtered (rt_sun_blur's last step)
 Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_lamps : register(t13);     // rgb D as traced (rt_lights.hlsl); bit 0
-Texture2D<float4> g_diffuse : register(t14);   // DiffuseOut: rgb D + I, the light on the body from all but the sun; bit 1
+Texture2D<uint> g_diffuse : register(t14);     // DiffuseOut: D + I, the light on the body from all but the sun; bit 1
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
 Texture2D<float4> g_indirect : register(t16);  // rgb I as traced, the sky and bounce light (rt_indirect.hlsl); bit 2
-Texture2D<float4> g_mirror : register(t17);    // rgb the specular picture in light units, a the diffuse share; bit 3
+Texture2D<uint> g_specular : register(t17);    // SpecularOut: R (I where no lobe is traced) and the lamps' highlights over what the surface mirrors; bit 1
 Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (rt_scatter.hlsl, rt_air_seen); bit 4
+Texture2D<float4> g_lights_spec : register(t19);  // the lamps' highlights as traced (rt_lights.hlsl), over what the surface mirrors; bit 6
+Texture2D<float4> g_reflect : register(t20);   // R as traced (rt_reflect.hlsl); bit 7
 // Matter Splatter's blurred edge picture (FallOutFieldDraw's mEdgeBlurred, a quarter of the frame), where g_clip.z has
 // kClipEdge.
 Texture2D<float4> g_edge_picture : register(t8);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // rgb what is added over the scene's colour
+RT_FORMAT(r32ui) RWTexture2D<uint> g_factor : register(u0);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_added : register(u1);  // what is added over the scene's colour
 
 // The landing cue's modes (g_pass_value[2].y: RenderConfig::ray_tracing_landing_shadow): off, airborne, classic.
 static const uint kCueOff = 0u, kCueAirborne = 1u, kCueClassic = 2u;
@@ -304,17 +310,17 @@ float off_grey(float3 art, float facing) {
     return (kItemOffSeen + kItemOffSeenArt * sqrt(dot(art, float3(0.2126f, 0.7152f, 0.0722f)))) * (0.6f + 0.4f * facing);
 }
 
-void apply_put(uint2 id, float4 factor, float4 added) {
-    factor.rgb *= g_rod_through;
-    added.rgb = added.rgb * g_rod_through + g_rod_light;
+void apply_put(uint2 id, float3 factor, float3 added) {
+    factor *= g_rod_through;
+    added = added * g_rod_through + g_rod_light;
 #if NEBULA_RT_LENS
     if (g_lens_share > 0.0f) {
-        factor.rgb *= 1.0f - g_lens_share;
-        added.rgb = lerp(added.rgb, g_lens_seen, g_lens_share);
+        factor *= 1.0f - g_lens_share;
+        added = lerp(added, g_lens_seen, g_lens_share);
     }
 #endif
-    g_factor[id] = rt_finite(factor);
-    g_added[id] = rt_finite(added);
+    g_factor[id] = denoise_packed(factor);
+    g_added[id] = denoise_packed(added);
 }
 
 // The landing cue (g_more.z bit 13; its line in g_pass_value, core::RtFrameInput::cue): on a face looking up against the
@@ -422,6 +428,40 @@ float3 sun_lines(float3 at, float3 normal) {
     return caustic_there(item, triangle_, where_, at + normal + toward * way, way, drawn).xxx;
 }
 
+// The light on a pixel of a surface, all but the sun's: `body` what its body takes, the lamps', the sky's and the bounce's in one; `about` the sky's and the bounce's
+// (where the denoiser has them in one, with the lamps'); `faces` what its faces see, over what they mirror. The denoiser's, or where another denoiser follows this
+// frame's rays; the open sky where none ran.
+struct Lit {
+    float3 body, about, faces;
+};
+// `rough`: no face of it is smooth enough to show a bright thing as small as it is.
+Lit lit_at(int2 pixel, float4 guide, bool rough) {
+    Lit l;
+    l.body = l.about = l.faces = max(g_sky_light.rgb, 0.0f);
+    [branch] if ((g_pass.w & 2u) != 0u) {
+        l.body = l.about = denoise_light(g_diffuse.Load(int3(pixel, 0)));
+        l.faces = denoise_light(g_specular.Load(int3(pixel, 0)));
+    } else {
+        uint across, high;
+        g_guide.GetDimensions(across, high);
+        const int2 size = int2(across, high);
+        float4 raw;
+        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, g_guide, pixel, guide, size, false, true, raw)) {
+            l.body = l.about = l.faces = max(raw.rgb, 0.0f);
+        }
+        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, g_guide, pixel, guide, size, false, true, raw)) {
+            l.body += max(raw.rgb, 0.0f);
+        }
+        if ((g_pass.w & 128u) != 0u && denoise_raw(g_reflect, g_guide, pixel, guide, size, true, rough, raw) && raw.a > 0.0f) {
+            l.faces = max(raw.rgb, 0.0f);
+        }
+        if ((g_pass.w & 64u) != 0u && denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, rough, raw)) {
+            l.faces += max(raw.rgb, 0.0f);
+        }
+    }
+    return l;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -451,7 +491,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             g_lens_share = share;
             g_lens_seen = rt_tone(seen);
             if (share >= 1.0f) {
-                apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+                apply_put(id.xy, 0.0f.xxx, 0.0f.xxx);
                 return;
             }
         }
@@ -464,7 +504,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
-        apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+        apply_put(id.xy, view == 1u ? float3(1.0f, 0.25f, 0.25f) : 1.0f.xxx, 0.0f.xxx);
         return;
     }
     // The census of items (--diagnostics rt-items; rt_glue.cpp rt_print_items): the pixel's item, its pixels and the
@@ -478,11 +518,36 @@ void main(uint3 id : SV_DispatchThreadID) {
             InterlockedAdd(g_counters[at + 2u], id.y >> 3u);
         }
     }
-    const float3 smooth_ = rt_unoct(g_normals.Load(pixel).rg);
-    const uint flags = uint(g_material.Load(pixel).b * 255.0f + 0.5f);
-    if ((flags & kSurfaceEmissive) != 0u) {
+    const float4 normals = g_normals.Load(pixel), material = g_material.Load(pixel), base = g_base.Load(pixel);
+    const float3 smooth_ = rt_unoct(normals.rg);
+    const uint flags = uint(material.b * 255.0f + 0.5f);
+    const uint2 named = g_item_map.Load(pixel);  // its item and its triangle
+    const uint own_item = named.x;
+    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed.
+    const bool sun_traced = (g_more.z & 1u) != 0u, sun_known = (g_pass.w & 32u) != 0u;
+    const float3 sun_v = sun_traced && sun_known ? saturate(g_sun_v.Load(pixel).rgb) : 1.0f.xxx;
+    // What it is made of (rt_mirror.hlsli), as a ray finds it, the light on it and its specular picture. A thing that shows itself takes none of them but a clear
+    // coat's mirror over its picture.
+    const bool shows_itself = (flags & kSurfaceEmissive) != 0u, coated = shows_itself && (flags & 15u) == kClassGloss;
+    const float3 look = normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f));
+    const bool toward = dot(smooth_, look) < 0.0f;  // its smooth normal faces the eye; else its flat face stands in
+    PbrSurface made = (PbrSurface)0;
+    PbrLook faces = (PbrLook)0;
+    Lit falls = (Lit)0;
+    float4 mirror = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    [branch] if (!shows_itself || coated) {
+        const float3 n = toward ? smooth_ : rt_unoct(normals.ba);
+        made = mirror_surface(own_item, material, base.rgb);
+        faces = mirror_look(own_item, made, -dot(n, look), 0.0f, kRtFlat);
+        falls = lit_at(pixel.xy, guide, min(made.roughness, faces.coat > 0.0f ? made.coat_roughness : 1.0f) >= 0.1f);
+        [branch] if ((g_pass.w & 8u) != 0u && mirror_lit(flags) && (g_more.z & 128u) == 0u) {  // bit 7: the emitters alone
+            mirror = rt_specular_picture(g_guide, g_normals, pixel.xy, guide, n, look, made, faces, falls.faces, falls.about,
+                                         (sun_traced && sun_known ? sun_v : rt_untraced_v(falls.about)) * (1.0f - material.a));
+        }
+    }
+    if (shows_itself) {
         // It shows itself; a hot body by its moving crust (lava_crust).
-        const uint hot_item = g_item_map.Load(pixel).x;
+        const uint hot_item = own_item;
         float hot = 1.0f;
         const uint hot_flags = hot_item != 0u ? g_items.Load(g_at.x + (hot_item - 1u) * kItemBytes + 4u) : 0u;
         if ((hot_flags & kRtItemHot) != 0u) {
@@ -500,13 +565,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float over = glow_over(hot_item);
         float3 brighter = float3(0.0f, 0.0f, 0.0f);
         [branch] if (over > 1.0f) {
-            const float3 own = own_light(pixel.xy, hot_item, g_item_map.Load(pixel).y);
+            const float3 own = own_light(pixel.xy, hot_item, named.y);
             brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);
         }
         // Switched off, it is the matte grey every other part is (below), in place of its picture.
         const float off = 1.0f - rt_item_lit(hot_flags);
         if (off > 0.0f) {
-            brighter += off * rt_tone(off_grey(rt_lin(g_base.Load(pixel).rgb), saturate(dot(smooth_, rt_sun_about(smooth_)))).xxx);
+            brighter += off * rt_tone(off_grey(rt_lin(base.rgb), saturate(dot(smooth_, rt_sun_about(smooth_)))).xxx);
         }
         // Under water it comes to the eye through the water as every surface does (rt_eye_medium): its colour by what the
         // water lets through, and the water's light added.
@@ -519,7 +584,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
             const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue) * rt_under_sight(length(glow_at));
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, glow_at));
-            apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + (laid + brighter) * through, 0.0f));
+            apply_put(id.xy, freed * through, medium + (laid + brighter) * through);
         } else {
             // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
             // through, its own light added, exact for a glow as bright as white. Without it a far glow stood out of the
@@ -530,64 +595,45 @@ void main(uint3 id : SV_DispatchThreadID) {
                 air_through = rt_enc(saturate(air.a).xxx);
                 haze = max(rt_enc(saturate(air.a) + max(air.rgb, 0.0f)) - air_through, 0.0f);
             }
-            if ((flags & 15u) == kClassGloss && (g_pass.w & 8u) != 0u) {
+            if (coated && (g_pass.w & 8u) != 0u) {
                 // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
                 // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
-                const float4 coat = g_mirror.Load(pixel);
                 const bool star = hot_item != 0u && rt_star(g_at.x + (hot_item - 1u) * kItemBytes);
                 const float shine = star ? kRtStarShine : hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
-                const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;
+                const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(mirror.a)) * shine), 1.0f / 2.2f)) * air_through;
                 // The mirror's light is added to the picture's as light, by the colour the picture has there: laid on in the display's
                 // encoding a dim blue mirror image took a gold star to pale yellow.
-                const float3 body = rt_lin(g_base.Load(pixel).rgb);
-                const float3 mirrored = rt_tone(body + max(coat.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);
-                apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + mirrored * air_through + haze, 0.0f));
+                const float3 body = rt_lin(base.rgb);
+                const float3 mirrored = rt_tone(body + max(mirror.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);
+                apply_put(id.xy, freed * through, (laid + brighter) * through + mirrored * air_through + haze);
             } else {
-                apply_put(id.xy, float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f));
+                apply_put(id.xy, freed * air_through, (laid + brighter) * air_through + haze);
             }
         }
         return;
     }
     const float turned = dot(smooth_, rt_sun_about(smooth_));
-    const uint own_item = g_item_map.Load(pixel).x;
     // A furred skin (item word 15 bit 31, kLookFur: FurCtrl's shapes, rt_glue.cpp): the sun as its strands and the skin
     // between them take it, by the strands' cover of the eye's view (rt_fur.hlsli).
     const bool furred = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 60u) & kLookFur) != 0u;
     const float3 eye_place = place_at(pixel.xy);
     const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
-    const bool sun_traced = (g_more.z & 1u) != 0u;
-    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed.
-    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : float3(1.0f, 1.0f, 1.0f);
-    // What it is made of (rt_mirror.hlsli), as a ray finds it. A face turned from the sun takes none of it, but for a thin
+    const float3 reached = sun_traced ? sun_v : float3(0.0f, 0.0f, 0.0f);
+    // A face turned from the sun takes none of it, but for a thin
     // sheet (a leaf, a petal, a crown of leaves: PbrLook::behind), whose far side the sun lights (rt_sun.hlsl traces V from
     // that side), and for one where light wanders inside (skin, fruit, snow), whose shade's edge is soft and warm (PbrLook::wrap,
     // pbr_scattered_shadow), by the bend of the triangle shown. Its relief's own shadow (rt_surface.hlsl) is in no ray's way.
-    const float4 base = g_base.Load(pixel);
     const uint own_at = g_at.x + (max(own_item, 1u) - 1u) * kItemBytes;
-    PbrSurface made = mirror_surface(own_item, g_material.Load(pixel), base.rgb);
     made.scatter = furred ? float3(0.0f, 0.0f, 0.0f) : made.scatter;  // the strands are over the skin
     const bool scatters = any(made.scatter > 0.0f);
-    const PbrLook shares = mirror_look(own_item, made, dot(smooth_, eye_way), own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f,
-                                    scatters ? rt_item_bend(own_at, g_item_map.Load(pixel).y) : kRtFlat);
-    const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), made.scatter);
-    const float3 sky = max(g_sky_light.rgb, 0.0f);
-    // The lamps', the sky's and the bounce's light on it, in one: the denoiser's, or where another denoiser follows this frame's rays
-    // (a pixel the checkerboard left out by the one beside it), in the light units the specular picture is kept in.
-    float3 light = sky;
-    if ((g_pass.w & 2u) != 0u) {
-        light = max(g_diffuse.Load(pixel).rgb, 0.0f);
-    } else {
-        uint across, high;
-        g_guide.GetDimensions(across, high);
-        const int2 size = int2(across, high);
-        float4 raw;
-        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, true, raw)) {
-            light = max(raw.rgb, 0.0f);
-        }
-        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, true, raw)) {
-            light += max(raw.rgb, 0.0f);
-        }
+    // Its look as its faces have it (`faces`), but for a sheet's thickness and what wanders inside it.
+    const float thickness = own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f;
+    PbrLook shares = faces;
+    [branch] if (scatters || furred || thickness != 0.0f || !toward) {
+        shares = mirror_look(own_item, made, dot(smooth_, eye_way), thickness, scatters ? rt_item_bend(own_at, named.y) : kRtFlat);
     }
+    const float3 v = pbr_scattered_shadow(reached * (1.0f - material.a), made.scatter);
+    float3 light = falls.body;  // the lamps', the sky's and the bounce's light on it, in one
     float cue = 1.0f;
     if ((g_more.z & 8192u) != 0u) {
         cue = landing_cue(pixel.xy, smooth_, dot(v, kLuminance));
@@ -612,19 +658,18 @@ void main(uint3 id : SV_DispatchThreadID) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
 #endif
-    const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (view != 0u) {
         const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * saturate(turned))
                            : view == 2u ? rt_lin(base.rgb)
                            : view == 3u ? (square * saturate(turned) + light) * 0.5f  // the sun's, and the sky's and the lamps'
                            : view == 5u ? max(mirror.rgb, 0.0f)
-                           : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * 0.5f
+                           : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : max(g_sky_light.rgb, 0.0f)) * 0.5f
                            : square * saturate(turned) * 0.5f;
         if (view == 1u) {
-            apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_display(shown), 0.0f));  // the clear layer's walk shown
+            apply_put(id.xy, 0.0f.xxx, rt_display(shown));  // the clear layer's walk shown
         } else {
-            g_factor[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
-            g_added[id.xy] = rt_finite(float4(rt_display(shown), 0.0f));
+            g_factor[id.xy] = denoise_packed(0.0f.xxx);
+            g_added[id.xy] = denoise_packed(rt_display(shown));
         }
         return;
     }
@@ -650,7 +695,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                                sun_shown * (square * cue)) + mirrored;
     // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
-    shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);
+    shaded += own_light(pixel.xy, own_item, named.y);
     // A part the game holds switched off: nothing of the light's colour or mirrors, a matte grey read by its form.
     const float lit = own_item != 0u ? rt_item_lit(g_items.Load(own_at + 4u)) : 1.0f;
     shaded = lerp(off_grey(colour, saturate(turned)).xxx, shaded, lit);
@@ -685,5 +730,5 @@ void main(uint3 id : SV_DispatchThreadID) {
         rt_count_sum(57u, glow > 0.004f ? 1u : 0u);  // pixels under the clip areas' edge glow
         shown = lerp(shown, saturate(edge.rgb), glow);
     }
-    apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(shown, 0.0f));
+    apply_put(id.xy, 0.0f.xxx, shown);
 }

@@ -191,6 +191,16 @@ float main(float4 pos : SV_Position) : SV_Target {
     return depth.Load(int3(int2(at), 0));
 }
 )HLSL";
+// What the tracer multiplies the scene's colour by, or adds to it, one pixel to one from the scene's corner: a light in a word of 32 bits
+// (runtime/shaders/rt/rt_words.hlsli rt_light_of).
+constexpr char kTracedPs[] = R"HLSL(
+Texture2D<uint> traced : register(t0);
+float4 main(float4 pos : SV_Position) : SV_Target {
+    const uint light = traced.Load(int3(int2(pos.xy), 0));
+    const float3 channels = float3(light & 511u, (light >> 9u) & 511u, (light >> 18u) & 511u);
+    return float4(channels * asfloat((103u + (light >> 27u)) << 23u), 1.0);
+}
+)HLSL";
 
 }  // namespace
 
@@ -200,6 +210,10 @@ std::string_view depth_resolve_pixel_shader_source() noexcept {
 
 std::string_view depth_copy_pixel_shader_source() noexcept {
     return {kDepthCopyPs, sizeof(kDepthCopyPs) - 1u};
+}
+
+std::string_view traced_pixel_shader_source() noexcept {
+    return {kTracedPs, sizeof(kTracedPs) - 1u};
 }
 
 

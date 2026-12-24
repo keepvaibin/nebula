@@ -34,7 +34,7 @@ constexpr BuiltInPass kBuiltIn[kBuiltInPassCount] = {
     {BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
     {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
     {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
-    {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"},
+    {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::R32ui, "denoise-postblur"},
 };
 static_assert([] {
     for (const BuiltInPass& pass : kBuiltIn) {

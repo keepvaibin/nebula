@@ -18,8 +18,7 @@
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
 #include "rt_grid_draw.hlsli"
-#include "rt_history.hlsli"  // rt_unperceived: rt_light_lately
-#include "rt_denoise_packed.hlsli"  // the short memory: rt_screen_cache_before
+#include "rt_denoise_packed.hlsli"  // the light the screen showed: rt_screen_cache_before
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"
@@ -1867,21 +1866,12 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
-// A surface's light as the denoiser shows it (`shown`, a mean of up to half a second) held to its short memory of a twelfth (`lately`: rgb, a how far
-// that light strays from frame to frame, perceived; rt_denoise_temporal.hlsl): a light that has changed stands in the short one long before the
-// shown one has it, and read back by the rays of the next frame the old light went round for longer still. The two agree within what the light
-// strays by wherever nothing changes, and there the shown one stays as it is, without the short one's grain. (ReBLUR's history clamp, at the reader.)
-float3 rt_light_lately(float3 shown, float4 lately) {
-    const float room = rt_unperceived(max(lately.a, 0.0f), rt_ycocg_luma(max(lately.rgb, 0.0f)));
-    return clamp(shown, lately.rgb - room, lately.rgb + room);
-}
-
 // The light the frame before's pictures hold on a hit (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
 // frame's eye space (g_before), to that frame's pixel (g_ray_before), and held to that frame's guide by its distance, its thing and
 // the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
 // smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
 // within the limits, or not at all (the radiance cache then). `guide_before`, `lit_before`: the frame before's surface guide and
-// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0), and where that picture holds no light (a under 0).
+// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), no lamp is added to the hit. False with no frame before (g_kept.z 0), and where that picture holds no light (kNoLight).
 bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot, float3 n, out int3 p) {
     p = int3(0, 0, 0);
     const float4 here = float4(at, 1.0f);
@@ -1900,15 +1890,14 @@ bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot
     return seen.a != 0.0f && abs(seen.r - away) <= 0.02f * away + 2.0f && uint(seen.g) + uint(seen.b) * 1024u == slot &&
            dot(rt_unpack_normal(seen.a), facing) >= kScreenSameFacing;
 }
-// `p` that frame's pixel, for the caller that holds another picture of it to this one (rt_light_lately).
-bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<uint2> lit_before, RtHit h, out int3 p, out float4 lit) {
-    lit = float4(0.0f, 0.0f, 0.0f, -1.0f);
-    if (!rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
-        return false;
+bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<uint> lit_before, RtHit h, out float3 lit) {
+    int3 p;
+    uint kept = kNoLight;
+    [branch] if (rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
+        kept = lit_before.Load(p);
     }
-    const uint2 kept = lit_before.Load(p);
-    lit = float4(denoise_light(kept.x), short_spread(kept));
-    return kept.x != kNoLight;
+    lit = denoise_light(kept);
+    return kept != kNoLight;
 }
 
 // Where the round normal still faces the sun and the facet no longer does, the light fades out as the facet turns

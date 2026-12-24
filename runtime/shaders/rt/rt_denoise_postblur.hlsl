@@ -4,21 +4,23 @@
 // median (perceived, so in the dark as in the light), softly: a mirror's own small bright image has neighbours like it, a speck has none. Then
 // a third of this frame over what was shown at the same place in the frame before, held within the 3 x 3's spread: the grain of the disc's
 // turns stands still, and nothing is dragged that this frame does not hold.
-// DiffuseOut (rgb the light on the body, a the frames) and SpecularOut (rgb what its faces see, a how far off its image stands) are what the
-// composite takes (rt_apply.hlsl, rt_reflect_out.hlsl); the next frame's rays read DiffuseOut where they meet what the screen showed.
+// DiffuseOut (the light on the body) and SpecularOut (what its faces see) are what the composite takes (rt_apply.hlsl); LightSeen what the next frame's rays take
+// where they meet what the screen showed.
 #include "rt_denoise_common.hlsli"
 #include "rt_denoise_tile.hlsli"
 
 Texture2D<uint2> g_signals : register(t9);     // the two after the blur (rt_denoise_packed.hlsli)
 Texture2D<float4> g_guide : register(t10);
 Texture2D<float4> g_motion : register(t11);
-Texture2D<float4> g_move : register(t12);      // xy the image's move
-Texture2D<uint2> g_told : register(t13);       // the frames behind the two, and which pixels showed the surface where it and its image stood
-Texture2D<float2> g_hits : register(t14);      // y how far off the specular's image stands
-Texture2D<float4> g_diffuse_before : register(t15);
-Texture2D<float4> g_specular_before : register(t16);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);
+Texture2D<float2> g_move : register(t12);      // the specular image's move
+Texture2D<uint> g_told : register(t13);        // the frames behind the two, and which pixels showed the surface where it and its image stood
+Texture2D<uint> g_diffuse_before : register(t14);
+Texture2D<uint> g_specular_before : register(t15);
+Texture2D<uint> g_diffuse_fast : register(t16);
+Texture2D<uint> g_ages : register(t17);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_diffuse_out : register(u0);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_specular_out : register(u1);
+RT_FORMAT(r32ui) RWTexture2D<uint> g_seen : register(u2);  // denoise_seen_light
 
 static const float kSteadyFrames = 3.0f;
 
@@ -39,7 +41,7 @@ float median9(float v[9]) {
 }
 
 // The four of the frame before about a place on the pixel's surface, their mean. `taken`: rt_footprint's.
-bool shown_at(Texture2D<float4> image, float2 centre, uint taken, out float3 light) {
+bool shown_at(Texture2D<uint> image, float2 centre, uint taken, out float3 light) {
     const float2 at = centre - 0.5f, corner = floor(at), part = at - corner;
     light = float3(0.0f, 0.0f, 0.0f);
     float weight = 0.0f;
@@ -47,7 +49,7 @@ bool shown_at(Texture2D<float4> image, float2 centre, uint taken, out float3 lig
         if ((taken >> uint(tap) & 1u) != 0u) {
             const int2 offset = int2(tap & 1, tap >> 1);
             const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
-            light += image.Load(int3(int2(corner) + offset, 0)).rgb * w;
+            light += denoise_light(image.Load(int3(int2(corner) + offset, 0))) * w;
             weight += w;
         }
     }
@@ -90,8 +92,7 @@ void settle_pixel(uint2 id, int middle, int2 size) {
     const int2 pixel = int2(id);
     const int3 here = int3(pixel, 0);
     const float3 diffuse = denoise_light(s_light[middle].x), specular = denoise_light(s_light[middle].y), normal = rt_unpack_normal(f16tof32(s_facing[middle]));
-    const uint2 told = g_told.Load(here);
-    const float2 frames = told_frames(told);
+    const uint told = g_told.Load(here);
     float3 near_d[9], near_s[9], others_d = float3(0.0f, 0.0f, 0.0f), others_s = others_d;
     bool there[9];
     float others = 0.0f;
@@ -121,12 +122,14 @@ void settle_pixel(uint2 id, int middle, int2 size) {
     float3 shown_d, shown_s;
     const float2 centre = float2(pixel) + 0.5f;
     const float most = 1.0f - 1.0f / rt_lasts(kSteadyFrames, rt_history_scale());
-    const bool stood = shown_at(g_diffuse_before, centre + g_motion.Load(here).xy, told_stood(told), shown_d);
-    const bool seen = shown_at(g_specular_before, centre + g_move.Load(here).xy, told_seen(told), shown_s);
+    const bool stood = shown_at(g_diffuse_before, rt_on_pixels(centre + g_motion.Load(here).xy), told_stood(told), shown_d);
+    const bool seen = shown_at(g_specular_before, rt_on_pixels(centre + g_move.Load(here)), told_seen(told), shown_s);
     // One frame behind it is half of what may stay, not none: a mirror whose image slides holds one, and its picture was there the frame before.
-    const float2 keep = min(most, 1.0f - 1.0f / (frames + 1.0f));
-    g_diffuse_out[id] = rt_finite(float4(settled(diffuse, near_d, shown_d, stood ? keep.x : 0.0f), frames.x));
-    g_specular_out[id] = rt_finite(float4(settled(specular, near_s, shown_s, seen ? keep.y : 0.0f), g_hits.Load(here).y));
+    const float2 keep = min(most, 1.0f - 1.0f / (float2(told_frames(told, 0u), told_frames(told, 1u)) + 1.0f));
+    const float3 lit = settled(diffuse, near_d, shown_d, stood ? keep.x : 0.0f), tosses = denoise_tosses(id, g_more.y);
+    g_diffuse_out[id] = denoise_tossed(lit, tosses);
+    g_specular_out[id] = denoise_tossed(settled(specular, near_s, shown_s, seen ? keep.y : 0.0f), frac(tosses + 0.5f));
+    g_seen[id] = denoise_seen_light(lit, g_diffuse_fast.Load(here), g_ages.Load(here), tosses);
 }
 
 [numthreads(8, 8, 1)]
@@ -140,8 +143,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         if (s_facing[middle] != 0u) {
             settle_pixel(id.xy, middle, int2(width, height));
         } else {
-            g_diffuse_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            g_specular_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_diffuse_out[id.xy] = kNoLight;
+            g_specular_out[id.xy] = kNoLight;
+            g_seen[id.xy] = kNoLight;
         }
     }
 }

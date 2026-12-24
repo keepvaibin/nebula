@@ -148,7 +148,7 @@ bool the_builtin_denoiser_has_four_passes() {
     const BuiltInPass want[] = {{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
                                 {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
                                 {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rg32ui, "denoise-blur"},
-                                {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"}};
+                                {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::R32ui, "denoise-postblur"}};
     const auto right = [&want](const BuiltInPass* passes) {
         for (std::size_t i = 0; i < kBuiltInPassCount; ++i) {
             if (passes[i].step != want[i].step || passes[i].shader != want[i].shader || !holds_light(passes[i].writes) || passes[i].node == nullptr ||

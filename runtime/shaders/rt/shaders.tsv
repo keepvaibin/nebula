@@ -13,7 +13,6 @@ reference	rt_reference.hlsl	main	table
 reference_out	rt_reference_out.hlsl	main	table
 indirect	rt_indirect.hlsl	main	table
 reflect	rt_reflect.hlsl	main	table
-reflect_out	rt_reflect_out.hlsl	main	table
 volume	rt_volume.hlsl	main	table
 scatter	rt_scatter.hlsl	main	table
 rr_guides	rt_rr_guides.hlsl	main	table
@@ -38,6 +37,7 @@ clear_time	rt_clear_time.hlsl	main	table
 pose	rt_pose.hlsl	main	table
 light_boundary	rt_light_boundary.hlsl	main	table
 signals	rt_signals.hlsl	main	table
+signals_light	rt_signals_light.hlsl	main	table
 surface_clear	rt_surface_clear.hlsl	main	table
 apply_lens	rt_apply_lens.hlsl	main	table
 sun_soft	rt_sun_soft.hlsl	main	table

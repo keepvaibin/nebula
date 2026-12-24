@@ -227,7 +227,7 @@ public:
     // The tracer's factor over the scene's colour (renderer_d3d12.h rt_apply): `factor` its vk::Texture in shader-read
     // layout, drawn by rt_commands_end in the scene's pass when it opens again.
     void rt_apply(void* factor, unsigned width, unsigned height) noexcept;
-    // The lamps' light (renderer_d3d12.h rt_add) added to the scene's colour after the factor, drawn by rt_commands_end too.
+    // The traced light (renderer_d3d12.h rt_add) added to the scene's colour after the factor, drawn by rt_commands_end too.
     void rt_add(void* added, unsigned width, unsigned height) noexcept;
     // The clear layer's colour over the scene's by its alpha (renderer_d3d12.h rt_over), drawn at once in the scene's pass.
     void rt_over(void* picture, unsigned width, unsigned height);
@@ -1264,7 +1264,7 @@ private:
                static_cast<std::size_t>(SceneUtility::Count)>
         scene_utility_pipelines_{};
     [[nodiscard]] VkPipeline scene_utility_pipeline(SceneUtility kind);
-    // rt_commands_end's draw of the factor or the lamps' light, rt_over's of the clear layer: `width` by `height` from the
+    // rt_commands_end's draw of the factor or the traced light, rt_over's of the clear layer: `width` by `height` from the
     // scene's corner.
     void rt_draw_over(vk::Texture& image, SceneUtility kind, unsigned width, unsigned height);
     unsigned msaa_max_samples_ = 1u;  // create_layouts: the most the scene target's formats render and sample
