@@ -127,6 +127,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Average", ImageFormat::Rgba16f, RtSize::Full, true},
     {"clear-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Shown", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Mirror Way", ImageFormat::R16f, RtSize::Full, false},
     {"Nebula RT Volume", ImageFormat::Rgba16f, RtSize::Froxel, true},
     {"volume-before", ImageFormat::Rgba16f, RtSize::Froxel, false},
     {"Nebula RT Volume Lights", ImageFormat::Rgba16f, RtSize::Froxel, true},

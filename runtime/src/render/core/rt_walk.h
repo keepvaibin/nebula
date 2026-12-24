@@ -138,6 +138,7 @@ enum class RtRes : std::uint8_t {
     // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
     ItemMap2, ClearTiles, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoftRows2, SunSoft2, Transmit, Clear,
     ClearAverage, ClearAverageBefore, ClearShown,
+    ClearMirror,  // how far the clear layer's mirror ray went (rt_clear.hlsl g_mirror_way), for its filter over time
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
     // then the air in front of each cell integrated from the eye (rt_scatter.hlsl: rgb the light the air scatters toward
@@ -347,11 +348,12 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Clear, "clear",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::None, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
       RtRes::None, RtRes::Scatter},
-     {RtRes::Clear},
+     {RtRes::Clear, RtRes::ClearMirror},
      RtCache::Read, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
-    // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
-    {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
+    // frame left its stipple on shallow water, a bubble's film and a crystal's edges. (t16 how far its mirror's rays went.)
+    {RtShader::ClearTime, "clear-time",
+     {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2, RtRes::None, RtRes::None, RtRes::ClearMirror},
      {RtRes::ClearAverage, RtRes::ClearShown}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
     // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:

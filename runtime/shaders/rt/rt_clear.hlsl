@@ -48,6 +48,8 @@ Texture2D<float4> g_layer_base : register(t15);  // its colour (rt_surface.hlsl 
 Texture2D<float4> g_sun_soft : register(t16);  // the sun's visibility on it, filtered (rt_sun_soft.hlsl)
 Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.hlsl, rt_air_seen), where g_pass.z bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
+// How far the mirror's ray went to what it shows, in the guide's units: 0 where none was cast or it met the sky. Written wherever g_out is, and nowhere else.
+RT_FORMAT(r16f) RWTexture2D<float> g_mirror_way : register(u1);
 
 // Whose pixels this build draws: 1 water's, and those of no surface emptied (clear); 2 glass's, crystals', ice's and bubbles' (clear_glass);
 // 3 falls' (clear_fall). Told as a constant, so a compiler leaves the others' paths out (rt_transmit.hlsl kBuildClass).
@@ -294,6 +296,12 @@ float3 ice_shard_lean(uint self, float3 from, float3 look, float3 skin) {
     return lean * min(1.0f, kIceShardMost / max(length(lean), 1e-5f));
 }
 
+static const float kMirrorWayMost = 65000.0f;  // (a half float holds 65,504: what a mirror shows of a thing that far stands as still in it as the sky)
+void clear_told(uint2 id, float4 colour, float mirror_way) {
+    g_out[id] = colour;
+    g_mirror_way[id] = mirror_way;
+}
+
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
 // its surface stands beside (rt_checker_lone), which the census does not count again (its traced partner stands for it).
 void clear_pixel(uint3 id, bool lone) {
@@ -310,7 +318,7 @@ void clear_pixel(uint3 id, bool lone) {
     const uint klass = guide.a != 0.0f && item != 0u ? g_items.Load(at + 44u) & 255u : 0u;
     const bool refracts = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;  // (no other class has a T)
     if ((RT_CLEAR_PIXELS == 1 && !refracts) || (klass == kBuildClass && through.a == 0.0f)) {
-        g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        clear_told(id.xy, float4(0.0f, 0.0f, 0.0f, 0.0f), 0.0f);
         return;
     }
     if (klass != kBuildClass) {
@@ -334,11 +342,11 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 t = max(through.rgb, 0.0f);
     const uint view = g_more.z >> 16u & 7u;
     if (view == 6u) {
-        g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // a developer's view: the clear layer withheld, the bed under it seen
+        clear_told(id.xy, float4(0.0f, 0.0f, 0.0f, 0.0f), 0.0f);  // a developer's view: the clear layer withheld, the bed under it seen
         return;
     }
     if (view == 1u) {
-        g_out[id.xy] = rt_finite(float4(rt_display(t * 0.25f), 1.0f));  // a developer's view: T alone
+        clear_told(id.xy, rt_finite(float4(rt_display(t * 0.25f), 1.0f)), 0.0f);  // a developer's view: T alone
         return;
     }
     rt_shade_begin(g_pass.w);
@@ -351,7 +359,7 @@ void clear_pixel(uint3 id, bool lone) {
         const float3 light_under = rt_eye_medium(t, air, air_traced, s.at);
         const float3 seen_under = (g_pass.z & 8u) != 0u ? light_under : rt_tone(light_under);
         rt_count_sum(52u, rt_is_finite(seen_under) ? 0u : 1u);  // a colour not finite, counted before rt_finite hides it
-        g_out[id.xy] = rt_finite(float4(seen_under, 1.0f));
+        clear_told(id.xy, rt_finite(float4(seen_under, 1.0f)), 0.0f);
         return;
     }
     const float3 look = normalize(s.at);
@@ -465,6 +473,7 @@ void clear_pixel(uint3 id, bool lone) {
     g_look_under = false;
     g_look_shells = false;
     g_look_shells_own = 0xFFFFFFFFu;
+    const float mirror_way = l.hit ? clamp(l.far_, 1.0f, kMirrorWayMost) : 0.0f;
     float3 o = rt_sky_mean();
     if (l.hit) {
         o = rt_sharc_find_drawn(l.h.at, l.h.ns, o, rt_sample3(id.xy, g_more.y, kSampleMirrorCell), seed);
@@ -720,7 +729,7 @@ void clear_pixel(uint3 id, bool lone) {
     // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
     // shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);
-    g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : cover));
+    clear_told(id.xy, rt_finite(float4(shown, foam ? sheet_a : cover)), mirror_way);
 }
 
 [numthreads(8, 8, 1)]

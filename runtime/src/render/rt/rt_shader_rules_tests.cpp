@@ -2395,7 +2395,27 @@ bool the_clear_layer_averages_light() {
     const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 id"), put = body(time, "void put(");
     return expect(holds(clear, "as_light ? max(colour, 0.0f) : rt_tone(colour)") && !filter.empty() && !holds(filter, "rt_tone(") &&
                       holds(put, "rt_tone(light)"),
-                  "rt_clear_time.hlsl: light in the history, the tone on its average");
+                  "rt_clear_time.hlsl: light in the history, the tone on its average") &
+           [&clear] {
+               // How far the mirror's ray went goes with the colour, on every way out of the pass: a pixel with the one and not the other would hold what an
+               // older frame, or another image in the same memory, left there. 0 where there was no ray or it met the sky. Planted: a way out that
+               // writes the colour alone; the sky's own reach told as a thing's.
+               const auto told = [](const std::string& text) {
+                   std::size_t alone = 0u;
+                   for (std::size_t at = text.find("g_out["); at != std::string::npos; at = text.find("g_out[", at + 1u)) {
+                       ++alone;
+                   }
+                   return alone == 1u && holds(body(text, "void clear_told("), "g_out[id] = colour;") && holds(body(text, "void clear_told("), "g_mirror_way[id] = mirror_way;") &&
+                          holds(text, "const float mirror_way = l.hit ? clamp(l.far_, 1.0f, kMirrorWayMost) : 0.0f;") && holds(text, "foam ? sheet_a : cover)), mirror_way);");
+               };
+               std::string colour_alone = clear, sky_too = clear;
+               const std::string way_out = "clear_told(id.xy, rt_finite(float4(seen_under, 1.0f)), 0.0f);", hit = "l.hit ? clamp(l.far_";
+               const std::size_t at = colour_alone.find(way_out), from = sky_too.find(hit);
+               return expect(at != std::string::npos && from != std::string::npos && told(clear) &&
+                                 !told(colour_alone.replace(at, way_out.size(), "g_out[id.xy] = rt_finite(float4(seen_under, 1.0f));")) &&
+                                 !told(sky_too.replace(from, hit.size(), "l.met ? clamp(l.far_")),
+                             "rt_clear.hlsl: the way to what the mirror shows, wherever the colour is");
+           }();
 }
 
 // A filter's group keeps little (rt_tile.hlsli): a processor runs as many groups at a time as its shared memory holds, and 16 KB a group

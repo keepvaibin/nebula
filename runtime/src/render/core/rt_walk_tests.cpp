@@ -409,6 +409,9 @@ bool the_indirect_light_plans_its_passes() {
                          at_clear < at_apply,
                      with_indirect ? "water or glass: the clear layer's eight passes (its colour then its filter over time) before the apply"
                                    : "water or glass without the sky and bounce light: the same eight, the radiance cache for them");
+        const RtNode &drawn = kRtNodes[clear_plan.nodes[at_clear]], &over_time = kRtNodes[clear_plan.nodes[at_clear_time]];
+        ok &= expect(drawn.writes[1] == RtRes::ClearMirror && over_time.reads[7] == RtRes::ClearMirror && rt_res_info(RtRes::ClearMirror).format == rt::ImageFormat::R16f,
+                     "how far the clear layer's mirror ray went reaches its filter over time at t16");
     }
     RtPlanInput clear_reference{true, true, true};
     clear_reference.reference = true;
