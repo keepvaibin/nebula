@@ -2,30 +2,38 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The glowing lines (rt_strand.hlsli: the list's first g_grid.w emitters) on the screen. No tile lists them and no reservoir holds one: what each lays and
 // shows at a pixel is added whole, in closed form, so nothing of a ring's light is a matter of chance but its shadow. Three passes:
-//   rt_lines.hlsl       a tile of 16 x 16 pixels: which segments light it, as finely as any place in it needs them (the walk of the lines' trees, once for
-//                       256 pixels), and which of them can show their highlight there;
-//   rt_line_light.hlsl  a pixel: their sum;
+//   rt_lines.hlsl       a tile of 16 x 16 pixels: the segments that light it, as finely as any place in it needs them (the walk of the lines' trees, once for
+//                       256 pixels). For each quarter of it, a patch of 8 x 8: the light of all segments far off at six points (rt_line_fit.hlsli), which
+//                       segments are near, and which can show their highlight there;
+//   rt_line_light.hlsl  a pixel: the patch's light, the near segments' and the highlights;
 //   rt_lights.hlsl      the shadow ray, to one segment drawn by what it shows.
 // A tile's 256 texels of RtRes::LineTiles:
-//   from 0       a segment each: x its place in the list, from bit 16 its line; y the tile's chance to draw it, added up to it (a float's bits)
-//   kLineMasks   four a quarter of the tile: a bit for each segment whose highlight can show there
-//   kLineHead    x how many segments, bit 31 set where a line that reaches the tile changed since the frame before; y all the chances
+//   from 0        a segment each: x its place in the list, from bit 16 its line; y the tile's chance to draw it, added up to it (a float's bits)
+//   kLinePatches  kLinePatch a quarter: its middle and room, its normal, how far that turns; the six points; a bit for each segment that is near, then for each
+//                 whose highlight can show
+//   kLineHead     x how many segments; y all the chances
 #ifndef NEBULA_RT_LINES_HLSLI
 #define NEBULA_RT_LINES_HLSLI
 
 #include "rt_strand_shine.hlsli"
+#include "rt_line_fit.hlsli"
 
-static const uint kLineMost = 239u, kLineMasks = 239u, kLineHead = 255u;
+static const uint kLineMost = 192u, kLineWords = kLineMost / 32u, kLinePatches = 192u, kLinePatch = 15u, kLineHead = 255u;
 static const uint kLineNone = 0xFFFFFFFFu;
 uint2 line_texel(uint2 tile, uint n) {
     return tile * 16u + uint2(n & 15u, n >> 4u);
 }
+// A patch: `at` its middle, `n` its normal, `room` and `turn` how far its places and its normals lie from them.
+struct LinePatch {
+    float3 at, n;
+    float room, turn;
+};
 
 struct LampLine {
     uint first, count, slot;
     float3 colour, middle;
     float r2, reach, reach2, bound;  // `reach` from its middle, reach2 from its line
-    bool met, changed;  // a mirror's ray meets its body; it is not what it was in the frame before
+    bool met;  // a mirror's ray meets its body
 };
 LampLine lamp_line(uint index) {
     const uint record = g_glow.x + index * 48u;
@@ -35,7 +43,6 @@ LampLine lamp_line(uint index) {
     line_.slot = words.x;
     line_.count = rt_strand_count(words.y);
     line_.met = (words.y & kRtStrandBare) == 0u;
-    line_.changed = (words.y & kRtStrandChanged) != 0u;
     line_.first = words.z & 0xFFFFu;
     line_.bound = float(words.z >> 16u) * kRtStrandBoundStep;
     line_.colour = colour.rgb;
@@ -54,6 +61,12 @@ RtStrandLight line_lays(LampLine line_, uint piece, float3 at, float3 n) {
     RtStrandLight lays = rt_strand_none();
     rt_strand_lay(lays, rt_segment_seen(piece, at), n, line_.r2, line_.reach2);
     return lays;
+}
+// The light a segment adds to a white face, through the water on its way; a its brightness over how far off it is.
+float4 line_adds(LampLine line_, uint piece, float3 at, float3 n) {
+    const RtStrandLight lays = line_lays(line_, piece, at, n);
+    const float way = max(length(lays.to), 1.0f);
+    return float4(line_.colour * lays.share * ((g_more.z & 4096u) != 0u ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)), dot(line_.colour, kLuminance) * lays.share / way);
 }
 
 // The most a segment lays on any face within `room` of where it is seen from, over its line's light.

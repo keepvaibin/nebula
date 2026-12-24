@@ -57,14 +57,13 @@ inline constexpr float kRtSpotAngleStep = 90.0f / 255.0f;
 inline constexpr float kRtSpotInnerShare = 20.0f / 38.0f;
 
 // A strand: a glowing line (a ring, a rail, a fence's wires) as ONE light, a run of straight segments in the list's segments()
-// (rt_strand.hlsli). Its kind word's low 16 bits kRtEmitterStrand, bits 16-28 how many segments, bits 29-31 kRtStrandChanged, Flame, Bare; its shape word's low 16 bits the first
+// (rt_strand.hlsli). Its kind word's low 16 bits kRtEmitterStrand, bits 16-29 how many segments, bits 30 and 31 kRtStrandFlame and kRtStrandBare; its shape word's low 16 bits the first
 // of them, bits 16-31 its bound (the farthest end from its centre) in steps of kRtStrandBoundStep. Its radius is its thickness, its
 // reach is from its centre: its bound past what its light reaches from its line. A list has its strands first (strands()): the lights
 // pass adds every one of them whole (rt_lights.hlsl), so no tile lists them.
 inline constexpr std::uint32_t kRtEmitterStrand = 5u;
 inline constexpr std::uint32_t kRtStrandBare = 1u << 31u;  // of its kind's word (RtLamp::bare)
 inline constexpr std::uint32_t kRtStrandFlame = 1u << 30u;  // of its kind's word (RtLamp::flame)
-inline constexpr std::uint32_t kRtStrandChanged = 1u << 29u;  // of its kind's word (RtEmitterList::link)
 inline constexpr float kRtStrandBoundStep = 0.5f, kRtSegmentMostHalf = 4096.0f;  // (a segment's longest half, units)
 // One segment, 32 bytes: in the world (RtLamp::strand), in the list in the eye's space, as rt_common.hlsli rt_segment reads it.
 struct RtSegment {
@@ -317,8 +316,6 @@ public:
     // Where the frame before's emitters are in this list (past the list: gone), and where this list's were, in the frame
     // before's eye space with their reach (0: not there). A frame with no history (a cut) links none. Then this list
     // is kept as the next frame's before. Linked by each lamp's whole id (RtLamp::id), never the 32 bits it folds to.
-    // A strand that is not where, what or as bright as it was is marked (kRtStrandChanged), all of them where one is gone: the light kept from
-    // the frame before (rt_line_light.hlsl) is no longer theirs.
     void link(bool history);
     // The world light grid the bounce rays read where the screen does not show their hit (rt_shade.hlsli
     // rt_grid_light): kRtGridAcross x kRtGridUp x kRtGridAcross cells of kRtGridCell units about the eye, the middle
@@ -364,7 +361,6 @@ private:
     // RtEmitter::id folds it to 32 bits (two halves XORed), and two lamps whose halves cross (a glowing part's
     // block and mesh against another's mesh and block) took each other's history (C6).
     std::vector<std::uint64_t> ids_, ids_before_;
-    std::vector<std::shared_ptr<const std::vector<RtSegment>>> laid_, laid_before_;  // each strand's segments as the world has them, and the frame before's
     std::uint32_t across_ = 0u, down_ = 0u;
     std::vector<std::uint32_t> tiles_, entries_, remap_;
     std::size_t entry_count_ = 0u;  // entries_ keeps its size; bin's lists are its first entry_count_

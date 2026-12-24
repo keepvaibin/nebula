@@ -224,7 +224,6 @@ void RtEmitterList::begin() noexcept {
     macro_.clear();
     whole_.clear();
     ids_.clear();
-    laid_.clear();
 }
 
 bool RtEmitterList::is_light(const RtLamp& lamp) noexcept {
@@ -328,7 +327,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         // A glowing line: its segments in the eye's space.
         const std::size_t count = lamp.strand != nullptr ? lamp.strand->size() : 0u, first = segments_.size();
         const float bound = std::ceil(std::max(lamp.bound, 0.0f) / kRtStrandBoundStep);
-        if (count == 0u || count >= 0x2000u || first + rt_joined_count(count) > 0x10000u || !(bound < 65536.0f)) {
+        if (count == 0u || count >= 0x4000u || first + rt_joined_count(count) > 0x10000u || !(bound < 65536.0f)) {
             emitters_.pop_back();
             return false;
         }
@@ -342,7 +341,6 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         rt_join_segments(segments_, first);
         e.kind = kRtEmitterStrand | static_cast<std::uint32_t>(count) << 16u | (lamp.bare ? kRtStrandBare : 0u) | (lamp.flame ? kRtStrandFlame : 0u);
         e.shape = static_cast<std::uint32_t>(first) | static_cast<std::uint32_t>(bound) << 16u;
-        laid_.push_back(lamp.strand);
     }
     macro_.push_back(lamp.macro);
     whole_.push_back(lamp.whole > 0.0f ? lamp.whole / candela : 0.0f);
@@ -1066,25 +1064,8 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
     entry_count_ = written;  // less than the counts summed where tiles share a list
 }
 
-namespace {
-
-// Whether two strands are the same to the eye over the frames a pixel keeps their light (rt_line_light.hlsl): their segments, colour and thickness.
-bool strand_stayed(const std::vector<RtSegment>& a, const std::vector<RtSegment>& b, const RtEmitter& now, const RtEmitter& then) noexcept {
-    const auto near = [](const float* x, const float* y, std::size_t count, float room) {
-        return std::equal(x, x + count, y, [room](float p, float q) { return std::abs(p - q) <= room; });
-    };
-    const float bright = std::max({now.colour[0], now.colour[1], now.colour[2]});
-    return near(now.colour, then.colour, 3u, 0.0005f * bright) && std::abs(now.radius - then.radius) <= 0.01f &&
-           (&a == &b || std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const RtSegment& p, const RtSegment& q) {
-                return near(p.middle, q.middle, 4u, 0.01f) && near(p.way, q.way, 4u, 0.0001f);
-            }));
-}
-
-}  // namespace
-
 void RtEmitterList::link(bool history) {
     remap_.clear();
-    bool gone = true;  // no frame before, or a strand of it is no more
     // Two lamps of one name (a caller's, a slot used twice in a frame) are told apart by their order: by the name alone both took the
     // first one's history, and the second's was lost.
     {
@@ -1106,19 +1087,13 @@ void RtEmitterList::link(bool history) {
         std::unordered_map<std::uint64_t, std::uint32_t> was;
         was.reserve(before_.size());
         remap_.resize(before_.size());
-        gone = false;
         for (std::size_t n = 0; n < before_.size(); ++n) {
             const auto found = now.find(ids_before_[n]);
             remap_[n] = found != now.end() ? found->second : 0xFFFFFFFFu;
-            gone |= n < laid_before_.size() && found == now.end();
             was.try_emplace(ids_before_[n], static_cast<std::uint32_t>(n));
         }
         for (std::size_t n = 0; n < emitters_.size(); ++n) {
             const auto found = was.find(ids_[n]);
-            if (n < strands_ && (found == was.end() || found->second >= laid_before_.size() ||
-                                 !strand_stayed(*laid_[n], *laid_before_[found->second], emitters_[n], before_[found->second]))) {
-                emitters_[n].kind |= kRtStrandChanged;
-            }
             if (found == was.end()) {
                 continue;
             }
@@ -1130,12 +1105,8 @@ void RtEmitterList::link(bool history) {
             place[3] = then.reach;
         }
     }
-    for (std::size_t n = 0; gone && n < strands_; ++n) {
-        emitters_[n].kind |= kRtStrandChanged;
-    }
     before_ = emitters_;
     ids_before_ = ids_;
-    laid_before_ = laid_;
 }
 
 void RtEmitterList::grid(const float up_in[3]) {

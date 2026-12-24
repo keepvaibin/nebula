@@ -52,6 +52,7 @@ inline uint firstbithigh(uint v) { return static_cast<uint>(std::bit_width(v)) -
 inline uint firstbitlow(uint v) { return static_cast<uint>(std::countr_zero(v)); }
 using shader_text::rt_reach_window;
 #include "../../../shaders/rt/rt_strand_shine.hlsli"
+#include "../../../shaders/rt/rt_line_fit.hlsli"
 static std::vector<RtSegment> g_segments;  // the strand's pieces, then their joints
 static uint g_pieces = 0u, g_segments_read = 0u;
 RtSegment rt_segment(uint n) {
@@ -1569,43 +1570,71 @@ void test_strand_walk_from_a_higher_row() {
     expect(std::fabs(light[1] / light[0] - 1.0) < 0.01 && std::fabs(light[3] / light[0] - 1.0) < 0.05, "a strand from a higher row still lays all its light");
 }
 
-// A strand is marked as changed where its place, shape or brightness did, and every one where one is gone (rt_line_light.hlsl keeps the others' light).
-void test_changed_strands_are_marked() {
-    using galaxy::render::core::kRtStrandChanged;
-    using galaxy::render::core::RtSegment;
-    const auto strand = [](std::uint64_t id, float x, float candela) {
-        RtLamp lamp = lamp_at(id, x, 0.0f, -2000.0f, candela, 20.0f, galaxy::render::core::kRtEmitterStrand);
-        RtSegment piece;
-        piece.middle[0] = x;
-        piece.middle[2] = -2000.0f;
-        piece.half = lamp.bound = 100.0f;
-        piece.way[1] = piece.share = 1.0f;
-        lamp.strand = std::make_shared<const std::vector<RtSegment>>(1u, piece);
-        return lamp;
-    };
-    RtEmitterList list;
-    const auto marks = [&](const std::vector<RtLamp>& lamps, float eye_x) {
-        float eye[12];
-        std::copy(kIdentityEye, kIdentityEye + 12, eye);
-        eye[3] = eye_x;
-        list.begin();
-        for (const RtLamp& lamp : lamps) {
-            list.add_lamp(lamp, eye);
+// The lines' light on a patch by the six points of it and the near segments (rt_line_fit.hlsli, as rt_lines.hlsl sorts them) is all segments' at the pixel.
+void test_line_light_on_a_patch() {
+    using namespace galaxy::pbr;
+    AnyNumber any{47u};
+    double off = 0.0, off_planted = 0.0, all = 0.0, near_ones = 0.0, segments = 0.0;
+    std::vector<double> worst;
+    for (int trial = 0; trial < 3000; ++trial) {
+        const float size = any(300.0f, 1600.0f), r = any(8.0f, 30.0f), room = any(1.0f, 20.0f), turn = trial % 3 == 0 ? 1e-3f : any(0.001f, 0.2f), rise = turn * room;
+        lay_out(ring_strand(size, trial % 2 == 0 ? any(0.0f, 40.0f) : any(100.0f, 900.0f), 64, any(0.0f, 1.0f)));
+        const float3 middle = {any(-2.0f, 2.0f) * size, any(-2.0f, 2.0f) * size, 0.0f}, n = {0.0f, 0.0f, 1.0f};
+        const auto lays = [&](uint k, float3 at, float3 face) {
+            RtStrandLight sum = rt_strand_none();
+            rt_strand_lay(sum, rt_segment_seen(k, at), face, r * r, 1.6e7f);
+            return sum.share;
+        };
+        const auto faces = [&](float x, float y) { return normalize(n + float3{x, y, 0.0f} * turn); };
+        float whole = 0.0f;
+        for (uint k = 0u; k < g_pieces; ++k) {
+            whole += lays(k, middle, n);
         }
-        list.finish(100.0f / 3.14159265f);
-        list.link(true);
-        std::string out;
-        for (std::uint32_t n = 0; n < list.strands(); ++n) {
-            out += (list.emitters()[n].kind & kRtStrandChanged) != 0u ? '1' : '0';
+        if (whole < 1e-4f) {
+            continue;
         }
-        return out;
-    };
-    const RtLamp a = strand(1u, -300.0f, 50.0f), b = strand(2u, 300.0f, 50.0f), moved = strand(2u, 302.0f, 50.0f), dimmed = strand(1u, -300.0f, 40.0f);
-    expect(marks({a, b}, 0.0f) == "11", "strands: all are new in the first frame");
-    expect(marks({a, b}, 40.0f) == "00", "strands: a move of the eye changes none");
-    expect(marks({a, moved}, 40.0f) == "01", "strands: one that moved is marked");
-    expect(marks({dimmed, moved}, 40.0f) == "10", "strands: one that dimmed is marked");
-    expect(marks({moved}, 40.0f) == "1", "strands: all are marked where one is gone");
+        float corners[kLineCorners] = {}, planted[kLineCorners] = {};
+        std::vector<bool> close(g_pieces);
+        for (uint k = 0u; k < g_pieces; ++k) {
+            const RtSeen seen = rt_segment_seen(k, middle);
+            const float along = std::clamp(0.0f, seen.s - seen.half_, seen.s + seen.half_), clear_ = std::max(std::sqrt(dot(seen.foot, seen.foot) + along * along) - room, 0.0f);
+            close[k] = seen.share * r * r / (clear_ * clear_ + r * r) * line_fit_off(seen, n, r, room, turn, rise) > 0.0005f * whole;
+            near_ones += close[k] ? 1.0 : 0.0;
+            segments += 1.0;
+            for (uint c = 0u; c < kLineCorners; ++c) {
+                const LineCorner corner = line_corner(c);
+                const float light = lays(k, middle + corner.place * room, faces(corner.turn.x, corner.turn.y));
+                corners[c] += close[k] ? 0.0f : light;
+                planted[c] += light;
+            }
+        }
+        for (int pixel = 0; pixel < 8; ++pixel) {
+            float3 place = {any(-1.0f, 1.0f), any(-1.0f, 1.0f), 0.0f};
+            place = place * (1.0f / std::max(length(place), 1.0f));
+            const float a = any(0.0f, 6.28f), much = any(0.0f, 1.0f), x = much * std::cos(a), y = much * std::sin(a);
+            const float3 face = faces(x, y);
+            float got = 0.0f, got_planted = 0.0f, truth = 0.0f;
+            for (uint c = 0u; c < kLineCorners; ++c) {
+                const float share = line_corner_share(c, place, {x, y});
+                got += corners[c] * share;
+                got_planted += planted[c] * share;
+            }
+            for (uint k = 0u; k < g_pieces; ++k) {
+                const float light = lays(k, middle + place * room, face);
+                truth += light;
+                got += close[k] ? light : 0.0f;
+            }
+            off += std::fabs(got - truth);
+            off_planted += std::fabs(got_planted - truth);
+            all += truth;
+            worst.push_back(std::fabs(got - truth) / std::max(truth, 0.2f * whole));
+        }
+    }
+    std::sort(worst.begin(), worst.end());
+    std::printf("a ring's light on a patch by its six points: off %.5f of all of it, %.4f at 99 of 100 pixels, %.4f at most; %.1f of %.1f segments near; none near (planted) %.4f\n", off / all,
+                worst[worst.size() * 99u / 100u], worst.back(), near_ones / (segments / 64.0), 64.0, off_planted / all);
+    expect(off < 0.002 * all && worst[worst.size() * 99u / 100u] < 0.015, "the light on a patch by its six points is every segment's");
+    expect(off_planted > 5.0 * off, "planted: with every segment by the six points it is not");
 }
 
 // A strand's walk takes joints: against every piece of it one by one, its light and its highlight are the same, for a fraction of the segments.
@@ -2483,7 +2512,7 @@ int main() {
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
     test_strand_walk_from_a_higher_row();
-    test_changed_strands_are_marked();
+    test_line_light_on_a_patch();
     test_strand_in_the_air();
     test_strand_point();
     test_a_rod_lights_the_floor_it_lies_in();

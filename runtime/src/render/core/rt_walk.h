@@ -90,7 +90,7 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
-    LineTiles, LineLight, LineLightBefore, LineShine, LinePick,
+    LineTiles, LineLight, LineShine, LinePick,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
@@ -213,8 +213,7 @@ inline constexpr RtNode kRtNodes[] = {
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::LineLight, "line-light",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::LineLightBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineTiles},
-     {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles}, {RtRes::LineLight, RtRes::LineShine, RtRes::LinePick}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick},
@@ -477,7 +476,6 @@ struct RtResInfo {
     return res == RtRes::GuideBefore         ? RtRes::Guide
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
-           : res == RtRes::LineLightBefore   ? RtRes::LineLight
            : res == RtRes::PathVBefore       ? RtRes::PathV
            : res == RtRes::PathDBefore       ? RtRes::PathD
            : res == RtRes::PathIBefore       ? RtRes::PathI

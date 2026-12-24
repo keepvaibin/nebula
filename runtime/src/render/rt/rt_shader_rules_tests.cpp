@@ -1311,7 +1311,7 @@ bool a_passes_groups_are_its_grids() {
         }
         file = file == "rt_transmit_reference" ? "rt_transmit" : file;  // (the reference's is transmit's own main)
         const std::string text = shader((file + ".hlsl").c_str());
-        const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u)") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
+        const int side = side_of(text) * (holds(text, "thread.xy * 2u + uint2(p & 1u, p >> 1u);") ? 2 : 1);  // rt_lines.hlsl: a thread has four pixels
         ++nodes;
         wide += asked == 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;
@@ -2620,17 +2620,6 @@ bool the_hot_passes_ask_for_less() {
                      !weighed(changed(lights, "lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u))", "rt_sample(id.xy, g_more.y, kSampleLightTry).x")) &&
                      !weighed(changed(lights, "        group_lamps(flat, first, across, run.y, run);\n    }\n    GroupMemoryBarrierWithGroupSync();", "        group_lamps(flat, first, across, run.y, run);\n    }")),
                  "rt_lights.hlsl: a crowded tile's lamps are drawn by what they lay on the pixel");
-    // The glowing lines' light on a body is kept from the frame before but for one tile in eight, never where a line of the tile changed; their
-    // highlight, which turns with the eye, is never kept. Planted: kept through a change; nothing by turn; the highlight kept too.
-    const std::string lines = shader("rt_line_light.hlsl");
-    const auto afresh = [](const std::string& text) {
-        return holds(text, "light = due || (head.x >> 31u) != 0u ? float4(0.0f, 0.0f, 0.0f, -1.0f) : light_before(pixel, on.s, motion);") &&
-               holds(text, "const bool due = ((tile.x + tile.y * 3u + g_more.y * 5u) & 7u) == 0u;") &&
-               holds(text, "[branch] if (on.shines) {\n            shine = lines_shine(pixel, on, dot(light.rgb, kLuminance), u, pick);");
-    };
-    ok &= expect(afresh(lines) && !afresh(changed(lines, " || (head.x >> 31u) != 0u ?", " ?")) && !afresh(changed(lines, "& 7u) == 0u;", "& 7u) == 8u;")) &&
-                     !afresh(changed(lines, "if (on.shines) {", "if (on.shines && due) {")),
-                 "rt_line_light.hlsl: the lines' light is kept where nothing changed, their highlight never");
     // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
     for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
         const std::string text = shader(file);

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The segments of the glowing lines that light a tile of 16 x 16 pixels (rt_lines.hlsli). A group a tile: its threads look at four pixels each, then walk a
-// quarter of a line's tree each, then weigh a few of the segments found each. Little shared memory: with 23 KB a group the card ran so few groups at once
-// that they waited on memory for most of the pass.
+// The segments of the glowing lines that light a tile of 16 x 16 pixels, and the light of those far off on each quarter of it (rt_lines.hlsli). A group a
+// tile: its threads look at four pixels each, walk a quarter of a line's tree each, weigh a few of the segments found each, and sum half of them at one of
+// the six points each. Little shared memory: with 23 KB a group the card ran so few groups at once that they waited on memory for most of the pass.
 #include "rt_common.hlsli"
 #include "rt_mirror.hlsli"
 #include "rt_lines.hlsli"
@@ -14,66 +14,90 @@ Texture2D<float4> g_base : register(t12);
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_tiles_out : register(u0);
 
 static const float kLineLeast = 0.0005f;  // of a white face's light: a line under it lays none
+static const float kLineFaint = 2e-5f;     // of a white face's light: nothing of a segment under it is worth working out
 static const uint kLineCuts = 4u;         // how many rows of the trees a tile past kLineMost segments may leave out, and none
 
-groupshared uint s_nearest, s_farthest, s_changed;  // the eye's distances of what the tile shows, a float's bits
-// Of each quarter: a pixel of it, the box its mirrored ways lie in, the least and the most width of its lobes, the most it mirrors over what its body shows.
-groupshared uint s_pixel[4], s_low[12], s_high[12], s_sharp[4], s_dull[4], s_gloss[4];
+// Of each quarter: the box its places lie in and the one its normals do, and how far from their middles; the slots of its own that light nothing there.
+groupshared uint s_place_low[12], s_place_high[12], s_normal_low[12], s_normal_high[12], s_room[4], s_turn[4], s_rise[4], s_self_low[4], s_self_high[4];
+// The box its mirrored ways lie in, the least and the most width of its lobes, the most it mirrors over what its body shows.
+groupshared uint s_low[12], s_high[12], s_sharp[4], s_dull[4], s_gloss[4];
 groupshared uint s_all[kLineCuts];  // how many segments, by how many rows are left out
 groupshared uint s_found;           // how many stand in s_word
 groupshared uint s_word[kLineMost];
 groupshared float s_chance[kLineMost];
-groupshared uint s_lays[4], s_show[32];  // what they lay on the quarters' pixels, in 65536ths; and which show there
+groupshared uint s_lays[4], s_close[4u * kLineWords], s_show[4u * kLineWords];  // what they lay on each quarter, in 65536ths; which are near, which show
+groupshared float4 s_sum[48];
 
-struct LinePlace {
-    float3 at, n;
-    bool there;
-};
-LinePlace line_place(uint2 tile, uint quarter) {
-    LinePlace place = (LinePlace)0;
-    place.there = s_pixel[quarter] < 256u;
-    if (place.there) {
-        const int2 pixel = int2(tile * 16u + uint2(s_pixel[quarter] & 15u, s_pixel[quarter] >> 4u));
-        const RtSurface s = rt_surface(pixel, g_guide.Load(int3(pixel, 0)), g_normals.Load(int3(pixel, 0)), 0.0f);
-        place.at = s.at;
-        place.n = s.smooth_;
-    }
-    return place;
+// A float as a number that sorts as it does, and back.
+uint line_sorted(float v) {
+    const uint u = asuint(v);
+    return (u & 0x80000000u) != 0u ? ~u : u | 0x80000000u;
 }
-void line_look(uint2 pixel, uint quarter, uint n) {
+float line_unsorted(uint u) {
+    return asfloat((u & 0x80000000u) != 0u ? u & 0x7FFFFFFFu : ~u);
+}
+bool patch_there(uint q) {
+    return s_place_low[q * 3u] <= s_place_high[q * 3u];
+}
+LinePatch patch_of(uint q) {
+    float3 low, high, turned;
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        low[c] = line_unsorted(s_place_low[q * 3u + c]);
+        high[c] = line_unsorted(s_place_high[q * 3u + c]);
+        turned[c] = float(s_normal_low[q * 3u + c] + s_normal_high[q * 3u + c]) - 65534.0f;
+    }
+    LinePatch patch_;
+    patch_.at = 0.5f * (low + high);
+    const float2 kept = rt_oct(rt_safe_normalize(turned, float3(0.0f, 0.0f, 1.0f)));  // as the pixels read it: its two ways follow from it
+    patch_.n = rt_unoct(float2(f16tof32(f32tof16(kept.x)), f16tof32(f32tof16(kept.y))));
+    patch_.room = max(asfloat(s_room[q]), 0.01f);
+    patch_.turn = max(asfloat(s_turn[q]), 1e-3f);
+    return patch_;
+}
+void line_look(uint2 pixel, uint q) {
     const float4 guide = g_guide.Load(int3(pixel, 0));
     if (guide.a == 0.0f) {
         return;
     }
-    InterlockedMin(s_nearest, asuint(max(guide.r, 0.0f)));
-    InterlockedMax(s_farthest, asuint(max(guide.r, 0.0f)));
-    InterlockedMin(s_pixel[quarter], n);
-    const float4 material = g_material.Load(int3(pixel, 0));
-    if (rt_part(kPartLights) < 2u || !mirror_lit(uint(material.b * 255.0f + 0.5f))) {
-        return;
-    }
-    const float3 look = normalize(rt_eye_ray(g_ray, float2(pixel) + 0.5f)), face = rt_unoct(g_normals.Load(int3(pixel, 0)).rg);
+    const RtSurface s = rt_surface(int2(pixel), guide, g_normals.Load(int3(pixel, 0)), 0.0f);
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
-    const PbrSurface s = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);
-    const PbrLook shown = mirror_look(item, s, abs(dot(face, look)), 0.0f, kRtFlat);
-    const uint3 way = uint3((look - face * (2.0f * dot(face, look)) + 1.0f) * 32767.0f);
-    [unroll] for (uint c = 0u; c < 3u; ++c) {
-        InterlockedMin(s_low[quarter * 3u + c], way[c]);
-        InterlockedMax(s_high[quarter * 3u + c], way[c]);
+    const float4 material = g_material.Load(int3(pixel, 0));
+    const bool shines = rt_part(kPartLights) >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
+    const float3 look = normalize(s.at), way = look - s.smooth_ * (2.0f * dot(s.smooth_, look));
+    const uint self = line_self(item, s.slot);
+    if (self != kLineNone) {
+        InterlockedMin(s_self_low[q], self);
+        InterlockedMax(s_self_high[q], self);
     }
-    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
-    const float coat = s.coat > 0.0f ? s.coat_roughness * s.coat_roughness : alphas.x;
-    InterlockedMin(s_sharp[quarter], asuint(max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast)));
-    InterlockedMax(s_dull[quarter], asuint(max(coat, max(alphas.x, alphas.y))));
-    InterlockedMax(s_gloss[quarter], asuint(line_gloss(dot(pbr_mirrors(shown), kLuminance), dot(shown.diffuse + shown.sheen, kLuminance), abs(dot(face, look)))));
+    [unroll] for (uint c = 0u; c < 3u; ++c) {
+        InterlockedMin(s_place_low[q * 3u + c], line_sorted(s.at[c]));
+        InterlockedMax(s_place_high[q * 3u + c], line_sorted(s.at[c]));
+        InterlockedMin(s_normal_low[q * 3u + c], uint((s.smooth_[c] + 1.0f) * 32767.0f));
+        InterlockedMax(s_normal_high[q * 3u + c], uint((s.smooth_[c] + 1.0f) * 32767.0f));
+        if (shines) {
+            InterlockedMin(s_low[q * 3u + c], uint((way[c] + 1.0f) * 32767.0f));
+            InterlockedMax(s_high[q * 3u + c], uint((way[c] + 1.0f) * 32767.0f));
+        }
+    }
+    if (shines) {
+        const PbrSurface made = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);
+        const PbrLook shown = mirror_look(item, made, abs(dot(s.smooth_, look)), 0.0f, kRtFlat);
+        const float2 alphas = pbr_alphas(made.roughness, made.anisotropy);
+        const float coat = made.coat > 0.0f ? made.coat_roughness * made.coat_roughness : alphas.x;
+        InterlockedMin(s_sharp[q], asuint(max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast)));
+        InterlockedMax(s_dull[q], asuint(max(coat, max(alphas.x, alphas.y))));
+        InterlockedMax(s_gloss[q], asuint(line_gloss(dot(pbr_mirrors(shown), kLuminance), dot(shown.diffuse + shown.sheen, kLuminance), abs(dot(s.smooth_, look)))));
+    }
 }
-// The ball about the piece of the eye's view between the nearest and the farthest: its eight corners'.
-float4 tile_ball(uint2 tile) {
-    const float near_ = asfloat(s_nearest), far_ = asfloat(s_farthest);
-    const float3 low = rt_eye_ray(g_ray, float2(tile * 16u)), high = rt_eye_ray(g_ray, float2(tile * 16u + 16u));
-    const float3 middle = 0.5f * (low + high) * (0.5f * (near_ + far_));
-    const float room = max(length(high * far_ - middle), length(high * near_ - middle));
-    return float4(middle, max(room, max(length(low * far_ - middle), length(low * near_ - middle))) * 1.02f + 0.01f * far_ + 4.0f);
+void patch_look(uint2 pixel, uint q) {
+    const float4 guide = g_guide.Load(int3(pixel, 0));
+    if (guide.a != 0.0f) {
+        const RtSurface s = rt_surface(int2(pixel), guide, g_normals.Load(int3(pixel, 0)), 0.0f);
+        const LinePatch patch_ = patch_of(q);
+        InterlockedMax(s_room[q], asuint(length(s.at - patch_.at)));
+        InterlockedMax(s_turn[q], asuint(length(s.smooth_ - patch_.n)));
+        InterlockedMax(s_rise[q], asuint(abs(dot(s.at - patch_.at, patch_.n))));
+    }
 }
 void line_put(uint found[16], uint many, uint line_) {
     uint slot;
@@ -90,9 +114,6 @@ void line_find(uint thread, float4 ball, uint cut) {
         const float way = length(line_.middle - ball.xyz) - ball.w, clear_ = max(way - line_.bound, 0.0f);
         if (!(way < line_.reach)) {
             continue;
-        }
-        if (line_.changed) {
-            InterlockedOr(s_changed, 1u);
         }
         RtStrandWalk walk = rt_strand_walk(line_.first, line_.count, ball.xyz, kRtStrandDull, kRtStrandFine);
         const uint rows = walk.top - min(walk.top, 2u), end = min(((n & 3u) + 1u) << rows, line_.count);
@@ -126,47 +147,66 @@ void line_find(uint thread, float4 ball, uint cut) {
     }
 }
 // Whether a segment's highlight can show in a quarter.
-bool line_shows(uint quarter, RtSeen seen, float faced, float shows, float room, float r) {
+bool line_shows(uint quarter, RtSeen seen, float faced, float least, float room, float r) {
     if (s_dull[quarter] == 0u) {
         return false;
     }
     const float3 low = float3(s_low[quarter * 3u], s_low[quarter * 3u + 1u], s_low[quarter * 3u + 2u]) / 32767.0f - 1.0f;
     const float3 high = float3(s_high[quarter * 3u], s_high[quarter * 3u + 1u], s_high[quarter * 3u + 2u]) / 32767.0f - 1.0f;
-    return line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), asfloat(s_sharp[quarter]), asfloat(s_dull[quarter]), faced, room, r) * asfloat(s_gloss[quarter]) >
-           kLineShows * shows;
+    return line_shines(seen, 0.5f * (low + high), 0.5f * length(high - low), asfloat(s_sharp[quarter]), asfloat(s_dull[quarter]), faced, room, r) * asfloat(s_gloss[quarter]) > least;
+}
+
+uint2 line_halves(float4 v) {
+    return uint2(f32tof16(v.x) | f32tof16(v.y) << 16u, f32tof16(v.z) | f32tof16(v.w) << 16u);
 }
 
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat : SV_GroupIndex) {
-    if (flat < 32u) {
-        s_show[flat] = 0u;
+    if (flat < 4u * kLineWords) {
+        s_close[flat] = s_show[flat] = 0u;
     }
     if (flat < 12u) {
-        s_low[flat] = 0xFFFFu;
-        s_high[flat] = 0u;
+        s_low[flat] = s_normal_low[flat] = 0xFFFFu;
+        s_place_low[flat] = 0xFFFFFFFFu;
+        s_high[flat] = s_normal_high[flat] = s_place_high[flat] = 0u;
     }
     if (flat < 4u) {
-        s_pixel[flat] = 256u;
+        s_self_low[flat] = 0xFFFFFFFFu;
         s_sharp[flat] = 0x3F800000u;
-        s_dull[flat] = s_gloss[flat] = s_lays[flat] = s_all[flat] = 0u;
+        s_self_high[flat] = s_dull[flat] = s_gloss[flat] = s_lays[flat] = s_all[flat] = s_room[flat] = s_turn[flat] = s_rise[flat] = 0u;
     }
     if (flat == 0u) {
-        s_nearest = 0x7F7FFFFFu;
-        s_farthest = s_changed = s_found = 0u;
+        s_found = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
     const uint quarter = (thread.x >> 2u) + (thread.y >> 2u) * 2u;
     uint width, height;
     g_guide.GetDimensions(width, height);
-    [unroll] for (uint p = 0u; p < 4u; ++p) {
-        const uint2 on_ = thread.xy * 2u + uint2(p & 1u, p >> 1u), pixel = group.xy * 16u + on_;
-        if (pixel.x < width && pixel.y < height) {
-            line_look(pixel, quarter, on_.y * 16u + on_.x);
+    [unroll] for (uint look = 0u; look < 2u; ++look) {
+        [unroll] for (uint p = 0u; p < 4u; ++p) {
+            const uint2 pixel = group.xy * 16u + thread.xy * 2u + uint2(p & 1u, p >> 1u);
+            if (pixel.x < width && pixel.y < height) {
+                if (look == 0u) {
+                    line_look(pixel, quarter);
+                } else {
+                    patch_look(pixel, quarter);
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    // The ball about all four.
+    LinePatch patches[4];
+    float3 low = float3(1e30f, 1e30f, 1e30f), high = -low;
+    [unroll] for (uint q = 0u; q < 4u; ++q) {
+        patches[q] = patch_of(q);
+        if (patch_there(q)) {
+            low = min(low, patches[q].at - patches[q].room);
+            high = max(high, patches[q].at + patches[q].room);
         }
     }
-    GroupMemoryBarrierWithGroupSync();
-    const bool shows = s_farthest >= s_nearest;
-    const float4 ball = shows ? tile_ball(group.xy) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool shows = low.x <= high.x;
+    const float4 ball = shows ? float4(0.5f * (low + high), 0.5f * length(high - low)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     if (shows) {
         line_find(flat, ball, 0u);
     }
@@ -186,33 +226,51 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
     }
     GroupMemoryBarrierWithGroupSync();
     const uint many = min(s_found, kLineMost);
-    LinePlace on[4];
-    [unroll] for (uint q = 0u; q < 4u; ++q) {
-        on[q] = line_place(group.xy, q);
-    }
-    // Each segment's chance to be drawn: what it lays on the quarters' pixels, and some of what it would lay on a face that looks at it (none has no chance).
-    float faced[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // Each segment's chance to be drawn: what it lays on the quarters, and some of what it would lay on a face that looks at it (none has no chance).
     [loop] for (uint n = flat; n < many; n += 64u) {
         const LampLine line_ = lamp_line(s_word[n] >> 16u);
-        const float power = dot(line_.colour, kLuminance), most = power * line_faced(rt_segment_seen(s_word[n] & 0xFFFFu, ball.xyz), line_.r2, ball.w);
-        float chance = 0.05f * most;
+        const float power = dot(line_.colour, kLuminance);
+        float chance = 0.05f * power * line_faced(rt_segment_seen(s_word[n] & 0xFFFFu, ball.xyz), line_.r2, ball.w);
         [unroll] for (uint q = 0u; q < 4u; ++q) {
-            const float lays = on[q].there ? line_lays(line_, s_word[n] & 0xFFFFu, on[q].at, on[q].n).share * power : 0.0f;
+            const float lays = patch_there(q) ? line_lays(line_, s_word[n] & 0xFFFFu, patches[q].at, patches[q].n).share * power : 0.0f;
             InterlockedAdd(s_lays[q], uint(min(lays, 256.0f) * 65536.0f));
             chance += lays;
         }
-        faced[n >> 6u] = most;
         s_chance[n] = chance;
     }
     GroupMemoryBarrierWithGroupSync();
     [loop] for (uint k = flat; k < many; k += 64u) {
-        const RtSeen seen = rt_segment_seen(s_word[k] & 0xFFFFu, ball.xyz);
-        const float r = sqrt(lamp_line(s_word[k] >> 16u).r2);
+        const LampLine line_ = lamp_line(s_word[k] >> 16u);
+        const float r = sqrt(line_.r2), power = dot(line_.colour, kLuminance);
         [unroll] for (uint q = 0u; q < 4u; ++q) {
-            if (line_shows(q, seen, faced[k >> 6u], float(s_lays[q]) / 65536.0f, ball.w, r)) {
-                InterlockedOr(s_show[q * 8u + (k >> 5u)], 1u << (k & 31u));
+            if (patch_there(q)) {
+                const RtSeen seen = rt_segment_seen(s_word[k] & 0xFFFFu, patches[q].at);
+                const float faced = power * line_faced(seen, line_.r2, patches[q].room), least = max(kLineShows * float(s_lays[q]) / 65536.0f, kLineFaint);
+                const bool own = line_.slot >= s_self_low[q] && line_.slot <= s_self_high[q];
+                if (own || faced * line_fit_off(seen, patches[q].n, r, patches[q].room, patches[q].turn, asfloat(s_rise[q])) > least) {
+                    InterlockedOr(s_close[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
+                }
+                if (line_shows(q, seen, faced, least, patches[q].room, r)) {
+                    InterlockedOr(s_show[q * kLineWords + (k >> 5u)], 1u << (k & 31u));
+                }
             }
         }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // What is far, at the six points of each quarter: a thread one point and every second segment.
+    [branch] if (flat < 48u) {
+        const uint q = flat >> 1u & 3u, at_ = flat >> 3u;
+        const LineCorner corner = line_corner(at_);
+        float3 t, b;
+        rt_basis(patches[q].n, t, b);
+        const float3 place = patches[q].at + corner.place * patches[q].room, face = normalize(patches[q].n + (t * corner.turn.x + b * corner.turn.y) * patches[q].turn);
+        float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        [loop] for (uint i = flat & 1u; i < many && patch_there(q); i += 2u) {
+            if ((s_close[q * kLineWords + (i >> 5u)] >> (i & 31u) & 1u) == 0u) {
+                sum += line_adds(lamp_line(s_word[i] >> 16u), s_word[i] & 0xFFFFu, place, face);
+            }
+        }
+        s_sum[flat] = sum;
     }
     GroupMemoryBarrierWithGroupSync();
     float all = 0.0f;
@@ -222,10 +280,21 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint flat :
             g_tiles_out[line_texel(group.xy, m)] = uint2(s_word[m], asuint(all));
         }
     }
-    if (flat < 16u) {
-        g_tiles_out[line_texel(group.xy, kLineMasks + flat)] = uint2(s_show[flat * 2u], s_show[flat * 2u + 1u]);
+    if (flat < 4u) {
+        const uint to = kLinePatches + flat * kLinePatch;
+        const LinePatch patch_ = patches[flat];
+        g_tiles_out[line_texel(group.xy, to)] = asuint(patch_.at.xy);
+        g_tiles_out[line_texel(group.xy, to + 1u)] = asuint(float2(patch_.at.z, patch_.room));
+        g_tiles_out[line_texel(group.xy, to + 2u)] = uint2(line_halves(float4(rt_oct(patch_.n), 0.0f, 0.0f)).x, asuint(patch_.turn));
+        [unroll] for (uint w = 0u; w < kLineWords; w += 2u) {
+            g_tiles_out[line_texel(group.xy, to + 9u + (w >> 1u))] = uint2(s_close[flat * kLineWords + w], s_close[flat * kLineWords + w + 1u]);
+            g_tiles_out[line_texel(group.xy, to + 12u + (w >> 1u))] = uint2(s_show[flat * kLineWords + w], s_show[flat * kLineWords + w + 1u]);
+        }
     }
-    if (flat == 16u) {
-        g_tiles_out[line_texel(group.xy, kLineHead)] = uint2(many | s_changed << 31u, asuint(all));
+    if (flat < 48u && (flat & 1u) == 0u) {
+        g_tiles_out[line_texel(group.xy, kLinePatches + (flat >> 1u & 3u) * kLinePatch + 3u + (flat >> 3u))] = line_halves(s_sum[flat] + s_sum[flat + 1u]);
+    }
+    if (flat == 63u) {
+        g_tiles_out[line_texel(group.xy, kLineHead)] = uint2(many, asuint(all));
     }
 }
