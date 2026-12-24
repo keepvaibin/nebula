@@ -188,8 +188,8 @@ struct Backend::State {
     ComPtr<ID3D12CommandQueue> compute_queue;
     ComPtr<ID3D12CommandAllocator> compute_allocators[kFramesInFlight];
     ComPtr<ID3D12GraphicsCommandList4> compute_list;
-    ComPtr<ID3D12Fence> compute_fence;
-    std::uint64_t compute_value = 0u;
+    ComPtr<ID3D12Fence> compute_fence, follows_fence;  // follows_fence: the graphics queue's, for async_follows alone
+    std::uint64_t compute_value = 0u, follows_value = 0u;
     std::uint64_t compute_slot_value[kFramesInFlight]{};
     unsigned compute_slot = 0u;
     bool compute_open = false;
@@ -684,7 +684,8 @@ bool Backend::start(gpu::Device* device, void*) {
         D3D12_COMMAND_QUEUE_DESC compute_desc{};
         compute_desc.Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
         bool made = SUCCEEDED(state->device->CreateCommandQueue(&compute_desc, IID_PPV_ARGS(&state->compute_queue))) &&
-                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence)));
+                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->compute_fence))) &&
+                    SUCCEEDED(state->device->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->follows_fence)));
         for (unsigned slot = 0; made && slot < kFramesInFlight; ++slot) {
             made = SUCCEEDED(state->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_COMPUTE,
                                                                    IID_PPV_ARGS(&state->compute_allocators[slot])));
@@ -714,6 +715,7 @@ bool Backend::start(gpu::Device* device, void*) {
         } else {
             state->compute_queue.Reset();
             state->compute_fence.Reset();
+            state->follows_fence.Reset();
             state->compute_list.Reset();
             for (ComPtr<ID3D12CommandAllocator>& allocator : state->compute_allocators) {
                 allocator.Reset();
@@ -1345,6 +1347,14 @@ std::uint64_t Backend::end_async() {
     s.compute_slot_value[s.compute_slot] = s.compute_value;
     s.async_timed[s.compute_slot] = s.async_times != nullptr;
     return s.compute_value;
+}
+
+void Backend::async_follows(void* graphics_queue) {
+    State& s = *state_;
+    if (s.compute_open && graphics_queue != nullptr &&
+        SUCCEEDED(static_cast<ID3D12CommandQueue*>(graphics_queue)->Signal(s.follows_fence.Get(), s.follows_value + 1u))) {
+        s.compute_queue->Wait(s.follows_fence.Get(), ++s.follows_value);
+    }
 }
 
 void Backend::wait_async(void* graphics_queue, std::uint64_t value) {

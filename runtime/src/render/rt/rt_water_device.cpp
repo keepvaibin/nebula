@@ -171,6 +171,7 @@ water::WaterHandle RtWaterDevice::make_filled_image(const water::WaterImageDesc&
     }
     if (!async_open_) {
         graphics_upload_frame_ = frame_.index;
+        graphics_worked_ = true;
         ++stats_.graphics_uploads;
     }
     const std::uint32_t image = backend_.make_filled_program_image(d, texels, desc.name);
@@ -188,6 +189,7 @@ water::WaterHandle RtWaterDevice::make_filled_buffer(std::span<const std::uint8_
     }
     if (!async_open_) {
         graphics_upload_frame_ = frame_.index;
+        graphics_worked_ = true;
         ++stats_.graphics_uploads;
     }
     const std::uint32_t buffer = backend_.make_filled_buffer(bytes, name);
@@ -230,6 +232,10 @@ bool RtWaterDevice::open_async() {
     backend_.end();
     backend_.begin(commands, frame_.slot, frame_.descriptors);
     async_open_ = true;
+    if (graphics_worked_) {
+        backend_.async_follows(frame_.graphics_queue);
+        graphics_worked_ = false;
+    }
     return true;
 }
 
@@ -307,6 +313,7 @@ bool RtWaterDevice::dispatch(water::WaterQueue queue, water::WaterProgram progra
         std::memcpy(at.cpu, block.data(), block.size());
         out.constants[c] = BufferView{at.gpu, block.size()};
     }
+    graphics_worked_ = graphics_worked_ || !async_open_;
     if (!backend_.dispatch_program(programs_[p], out, groups[0], groups[1], groups[2])) {
         return refuse("the back end refused it (rt_program.cpp program_check)");
     }

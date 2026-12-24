@@ -128,6 +128,9 @@ private:
     std::vector<std::pair<water::WaterHandle, std::uint64_t>> retiring_;  // freed, and the frame it was freed in
     std::vector<std::uint32_t> split_images_, split_buffers_;
     std::uint64_t graphics_upload_frame_ = ~0ull;
+    // The graphics queue has filled or stepped the water since the async queue last did (a frame with uploads runs there): the next
+    // async commands wait for it, or both would step the same rows, mip counters and ripples at once.
+    bool graphics_worked_ = false;
     Stats stats_{};
 };
 
