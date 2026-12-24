@@ -514,11 +514,11 @@ void lights_at(uint3 id, out float4 held) {
 // The checkerboard (lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the one lit and then the one
 // that carries its reservoir from the frame before, on a grid half the width (the walk's dispatch), so every wave traces whole;
 // a thread a pixel left half of each wave's lanes waiting on the others' rays. Else, and on the second layer, a thread a pixel.
-// (One call of lights_at either way: the pass's code once.)
+// One in four: a thread a block of 2 x 2, on a grid half as wide and half as high. (One call of lights_at in every case: the pass's code once.)
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
-    const bool pairs = g_pass.y != 0u && !rt_second_layer();
-    const uint2 across = uint2(pairs ? 16u : 8u, 8u), first = thread.xy / 8u * across;
+    const uint every = rt_second_layer() || g_pass.y == 0u ? 1u : g_pass.y == 2u ? 4u : 2u;
+    const uint2 across = uint2(every > 1u ? 16u : 8u, every == 4u ? 16u : 8u), first = thread.xy / 8u * across, corner = thread.xy * (across >> 3u);
     const uint2 run = lamp_run(first);
     const bool crowded = run.y > kLampsAsked;
     if (flat < 16u) {
@@ -530,8 +530,8 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     if (crowded) {
-        [loop] for (uint p = 0u; p < (pairs ? 2u : 1u); ++p) {
-            const float4 shows = g_guide.Load(int3(pairs ? int2(thread.x * 2u + p, thread.y) : int2(thread.xy), 0));
+        [loop] for (uint p = 0u; p < every; ++p) {
+            const float4 shows = g_guide.Load(int3(corner + uint2(p & 1u, p >> 1u), 0));
             if (shows.a != 0.0f) {
                 InterlockedMin(s_nearest, asuint(max(shows.r, 0.0f)));
                 InterlockedMax(s_farthest, asuint(max(shows.r, 0.0f)));
@@ -545,8 +545,10 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint width, height;
     g_lights.GetDimensions(width, height);
-    [loop] for (uint k = 0u; k < (pairs ? 2u : 1u); ++k) {
-        const uint2 at = pairs ? uint2(thread.x * 2u + (((thread.y ^ g_more.y) & 1u) ^ k), thread.y) : thread.xy;
+    // The one lit first.
+    const uint2 lit = every == 4u ? lamps_turn(thread.xy) : uint2(every == 2u ? (thread.y ^ g_more.y) & 1u : 0u, 0u);
+    [loop] for (uint k = 0u; k < every; ++k) {
+        const uint2 at = corner + (lit ^ uint2(k & 1u, k >> 1u));
         float4 held;
         lights_at(uint3(at, thread.z), held);
         if (at.x < width && at.y < height) {

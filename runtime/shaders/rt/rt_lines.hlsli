@@ -65,14 +65,23 @@ bool line_mirrors(float4 material) {
 bool line_sharp(float4 material, uint item) {
     return line_mirrors(material) && !mirror_wide(material.r, item);
 }
-// The lamps' checkerboard (g_pass.y 1, rt_walk.h rt_half_lamps): whether a pixel is left out this frame. Never, at Ultra, one whose highlights are sharp, nor one
-// with no lit pixel of its own face beside it for the denoiser to fill it from (a sliver a pixel wide would blink).
+// The lamps' checkerboard (g_pass.y 1 half the pixels, rt_walk.h rt_half_lamps; 2 one in four, rt_quarter_lamps: one of each 2 x 2, and each pixel has one of
+// them beside it): whether a pixel is left out this frame. Never, at Ultra, one whose highlights are sharp, nor one with no pixel of its own face beside it for
+// the denoiser to fill it from (a sliver a pixel wide would blink).
 // s_lamps_frame: the number its blue noise goes by, of the frames it is lit on.
 static uint s_lamps_frame = 0u;
+// The pixel of a block of 2 x 2 whose turn it is where one in four is worked out: x + 2 y is one of four numbers all over the picture, the bounce's of two frames
+// on (rt_indirect_ray.hlsli gi_pixel), so that a pixel has one of the two every other frame.
+uint2 lamps_turn(uint2 block) {
+    static const uint kTurns[4] = {1u, 3u, 0u, 2u};
+    const uint turn = kTurns[g_more.y & 3u];
+    return uint2(turn & 1u, (turn >> 1u ^ block.x) & 1u);
+}
 bool lamps_left_out(int2 pixel, Texture2D<float4> guides, int2 size, float4 material, uint item) {
     const bool half_ = g_pass.y != 0u && (!rt_part_ultra(kPartLights) || !line_mirrors(material) || mirror_wide(material.r, item));
-    s_lamps_frame = half_ ? g_more.y >> 1u : g_more.y;
-    if (!half_ || ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u) {
+    const bool quarter = g_pass.y == 2u;
+    s_lamps_frame = half_ ? g_more.y >> (quarter ? 2u : 1u) : g_more.y;
+    if (!half_ || (quarter ? all(uint2(pixel & 1) == lamps_turn(uint2(pixel) >> 1u)) : ((uint(pixel.x + pixel.y) + g_more.y) & 1u) == 0u)) {
         return false;
     }
     const float4 guide = guides.Load(int3(pixel, 0));

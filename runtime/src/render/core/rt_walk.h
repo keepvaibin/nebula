@@ -850,9 +850,9 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
 //           bounce, how open each place is to it (one short ray, no light at its hit); no volume; the light cache, which the reflections and the
 //           clear layer read, by the fewest paths;
-//   Medium  every part at medium: the same rays as High's from as many pixels, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
+//   Medium  every part at medium: the same rays as High's, the lamps' at one pixel in four, but reflections up to roughness 0.45 (metal 0.55: rt_reflect.hlsl
 //           kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a bounce lands, the
-//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache;
+//           strong lamps' alone behind glass, two panes in place of four, fewer paths for the light cache, the denoiser's short form;
 //   High    every part at high: reflections up to roughness 0.7, the lamps shadowed at their hits; for the built-in
 //           denoiser the reflections, the lamps and the clear layer at half the pixels, the bounce at one in four;
 //   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
@@ -948,14 +948,16 @@ struct RtPartsRequest {
     const unsigned level = rt_part_level(parts, 1u);
     return level >= 1u && (level <= 3u || pixels >= kRtHalfIsPlenty);
 }
+// Whether they are at one pixel in four (g_pass.y 2): below High. `raw`: as rt_quarter_bounce's.
+[[nodiscard]] constexpr bool rt_quarter_lamps(std::uint32_t parts, bool raw) noexcept { return !raw && rt_part_level(parts, 1u) <= 2u; }
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at Ultra, whose smooth mirrors have a ray at
 // every pixel.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts) noexcept { return rt_part_level(parts, 3u) >= 4u; }
 
 // Whether the built-in denoiser takes its short form (rt_denoises_so): where every signal it filters, the lamps', the bounce light and the reflections, is at
-// low or off, as on Low.
+// medium, low or off: below High. At native 4K the samples traced again and the second blur are 1.7 ms, and on a run's end the picture has a tenth more grain.
 [[nodiscard]] constexpr bool rt_short_denoiser(std::uint32_t parts) noexcept {
-    return rt_part_level(parts, 1u) <= 1u && rt_part_level(parts, 2u) <= 1u && rt_part_level(parts, 3u) <= 1u;
+    return rt_part_level(parts, 1u) <= 2u && rt_part_level(parts, 2u) <= 2u && rt_part_level(parts, 3u) <= 2u;
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)

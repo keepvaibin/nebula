@@ -158,7 +158,7 @@ float rt_frames_asked(float3 grain, float spread, float light, float rate) {
 static const float kRtGradientLeast = 0.002f, kRtGradientWhole = 0.02f, kRtGradientDark = 1e-4f;
 static const float kRtMovingFrames = 5.0f, kRtSureFrames = 5.0f;
 static const float kRtProbeFrames = 8.0f;  // how long a sample is kept, on average
-static const float kRtShortSure = 0.5f;    // for every pixel where nothing is traced again (Low's short denoiser): 17 frames, a quarter of a second
+static const float kRtShortSure = 0.5f;    // for every pixel where nothing is traced again (the short denoiser): 17 frames, a quarter of a second
 float rt_sure(float change, float light, float rate) {
     return 1.0f - saturate((abs(change) / (max(light, 0.0f) + kRtGradientDark) * rate - kRtGradientLeast) / (kRtGradientWhole - kRtGradientLeast));
 }

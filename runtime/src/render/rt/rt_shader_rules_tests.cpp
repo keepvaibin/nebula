@@ -36,6 +36,7 @@
 #include <bit>
 #include <map>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -1647,6 +1648,46 @@ bool the_lines_pixels_take_turns() {
                       holds(list, "if (every || all(grid.part == 0.0f)) {") && holds(list, "from[k] = grid.base + grid.along * step_.x + grid.across * step_.y;") &&
                       holds(light, "const bool stays = all(line_grid_now(pixel).part == 0.0f) || !lamps_left_out(pixel, g_guide, size, material, item);"),
                   "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
+}
+
+// The lamps at one pixel in four (rt_lines.hlsli lamps_turn): one of each 2 x 2 a frame, each once in four frames, every pixel left out with one of them beside it,
+// which the denoiser's first pass fills it from, and never where the bounce has its ray (rt_indirect_ray.hlsli gi_pixel). Planted: the same place in every
+// block; the bounce's own turns.
+bool the_lamps_take_turns_in_fours() {
+    const std::string lines = shader("rt_lines.hlsli"), bounce = shader("rt_indirect_ray.hlsli"), lights = shader("rt_lights.hlsl");
+    const auto turns = [](const std::string& text) {
+        std::array<int, 4> all{-1, -1, -1, -1};
+        const std::size_t at = text.find("static const uint kTurns[4] = {");
+        if (at != std::string::npos) {
+            for (std::size_t n = 0; n < 4u; ++n) {
+                all[n] = text[at + 31u + n * 4u] - '0';  // ("0u, " each)
+            }
+        }
+        return all;
+    };
+    const std::array<int, 4> theirs = turns(bounce);
+    const auto good = [&theirs](const std::array<int, 4>& own, bool by_block) {
+        std::array<int, 64> had{};
+        for (int frame = 0; frame < 4; ++frame) {
+            const int turn = own[static_cast<std::size_t>(frame)];
+            const auto lit = [turn, by_block](int x, int y) { return (x & 1) == (turn & 1) && (y & 1) == ((turn >> 1 ^ (by_block ? x >> 1 : 0)) & 1); };
+            for (int y = 8; y < 16; ++y) {
+                for (int x = 8; x < 16; ++x) {
+                    const bool own_ray = (x & 3) == ((theirs[static_cast<std::size_t>(frame)] + 2 * y) & 3);
+                    if (!(lit(x, y) || lit(x - 1, y) || lit(x + 1, y) || lit(x, y - 1) || lit(x, y + 1)) || (lit(x, y) && own_ray)) {
+                        return false;
+                    }
+                    had[static_cast<std::size_t>((y - 8) * 8 + x - 8)] += lit(x, y) ? 1 : 0;
+                }
+            }
+        }
+        return std::ranges::all_of(had, [](int n) { return n == 1; });
+    };
+    return expect(theirs[0] >= 0 && holds(bounce, "((kTurns[g_more.y & 3u] + 2u * thread.y + k) & 3u)") && holds(lines, "return uint2(turn & 1u, (turn >> 1u ^ block.x) & 1u);") &&
+                      good(turns(lines), true) && !good(turns(lines), false) && !good(theirs, true),
+                  "rt_lines.hlsli: one of each four a frame, one beside every pixel, by turns") &
+           expect(holds(lights, "const uint2 lit = every == 4u ? lamps_turn(thread.xy) :") && holds(lines, "all(uint2(pixel & 1) == lamps_turn(uint2(pixel) >> 1u))"),
+                  "rt_lights.hlsl: a group's lit pixels are those no rule leaves out");
 }
 
 // A reflection's history is read where its image stood (rt_denoise_temporal.hlsl): the specular by the image's own move, on a point of the
@@ -3358,6 +3399,7 @@ int main(int argc, char** argv) {
     ok &= the_lines_loops_end();
     ok &= the_lines_ratios_fit();
     ok &= the_lines_pixels_take_turns();
+    ok &= the_lamps_take_turns_in_fours();
     ok &= a_reflections_history_goes_with_its_image();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();

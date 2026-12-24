@@ -1956,6 +1956,9 @@ bool the_presets_trace_from_fewer_pixels() {
         ok &= expect(rt_half_lamps(kRtPartsLow, pixels) && rt_half_lamps(kRtPartsMedium, pixels) &&
                          rt_half_lamps(kRtPartsHigh, pixels) && rt_half_lamps(kRtPartsUltra, pixels) == (pixels == kK),
                      "the lamps at every other pixel: Low to High, and Ultra at native 4K");
+        ok &= expect(rt_quarter_lamps(kRtPartsLow, false) && rt_quarter_lamps(kRtPartsMedium, false) && !rt_quarter_lamps(kRtPartsHigh, false) &&
+                         !rt_quarter_lamps(kRtPartsUltra, false) && !rt_quarter_lamps(kRtPartsMedium, true),
+                     "the lamps at a pixel in four: Low and Medium, never for another denoiser");
         ok &= expect(!rt_quarter_bounce(kRtPartsHigh, pixels, true),
                      "another denoiser takes the bounce at half the pixels, never a quarter");
     }
@@ -3277,18 +3280,18 @@ bool the_denoiser_reads_only_its_own_history() {
     return ok;
 }
 
-// Low's short denoiser (rt_short_denoiser): the rays made two signals, one memory, one blur whose picture the composite takes, and nothing traced again; every
-// other preset has the six. From Low to High the memories go on, but how sure they are begins again: what stands in that image is no frame's of late. Planted: the
+// The short denoiser, Low's and Medium's (rt_short_denoiser): the rays made two signals, one memory, one blur whose picture the composite takes, and nothing traced again; High
+// and Ultra have the six. From Low to High the memories go on, but how sure they are begins again: what stands in that image is no frame's of late. Planted: the
 // six passes' plan held to the short one's names.
-bool low_has_a_short_denoiser() {
+bool below_high_the_denoiser_is_short() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     rt::fake::reset_log();
     World world;
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
-    ok &= expect(rt_short_denoiser(kRtPartsLow) && rt_short_denoiser(0u) && !rt_short_denoiser(kRtPartsMedium) && !rt_short_denoiser(kRtPartsHigh) && !rt_short_denoiser(kRtPartsUltra),
-                 "Low alone of the presets");
+    ok &= expect(rt_short_denoiser(kRtPartsLow) && rt_short_denoiser(0u) && rt_short_denoiser(kRtPartsMedium) && !rt_short_denoiser(kRtPartsHigh) && !rt_short_denoiser(kRtPartsUltra),
+                 "Low and Medium, none of the others");
     const auto names = [](bool short_form) {
         RtPlanInput in{true, true, true};
         in.lamps = in.indirect = in.reflect = true;
@@ -5524,7 +5527,7 @@ int main(int argc, char** argv) {
     ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();
-    ok &= low_has_a_short_denoiser();
+    ok &= below_high_the_denoiser_is_short();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
     ok &= the_open_sky_is_its_own_albedo();
