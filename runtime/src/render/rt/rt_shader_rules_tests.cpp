@@ -3073,7 +3073,7 @@ bool the_hot_passes_ask_for_less() {
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "r.x = gi_stands(pixel, r.guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
-               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn, true);");
+               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), drawn);");
     };
     ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, r.guide.r);\n", "r.s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
     // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
