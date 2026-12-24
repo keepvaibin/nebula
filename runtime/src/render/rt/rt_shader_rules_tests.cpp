@@ -2586,14 +2586,14 @@ bool the_hot_passes_ask_for_less() {
                  "one lamp stands for all in water alone");
     // One neighbour below Ultra and two there, and the pixel's own sample asked again every fourth frame below it. Planted: no neighbour; never asked.
     const auto asks = [](const std::string& text) {
-        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);") &&
+        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, slice_frame);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
     const auto stands = [](const std::string& text) {
         return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
     };
     ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
-    ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)", "own")) &&
+    ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, slice_frame)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
     // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
@@ -2649,7 +2649,7 @@ bool the_hot_passes_ask_for_less() {
     // Where every hit stood is found for another denoiser, and for the built-in one where the thing moves by itself. Planted: never for the still.
     const auto told = [](const std::string& text) { return holds(text, "if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {"); };
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
-    ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u);"),
+    ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(plan.guides ? 16u : 0u) | (wide_halved ? 32u : 0u);"),
                  "rt_reflect.hlsl: every hit's place told where another denoiser reads it");
     ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
     // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
