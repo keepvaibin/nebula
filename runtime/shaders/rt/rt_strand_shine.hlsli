@@ -75,10 +75,103 @@ uint rt_arc_pieces(float wide) {
     return min(uint(wide / kStrandPiece) + 1u, 11u);
 }
 
-// One segment's highlight: what the face shows the eye of it, over the strand's colour and pi. `foot`, `way` in the face's frame (z its
-// normal, turned as `turn` says), `u0` to `u1` its lit piece; `s` the face, `wide` its look (pbr_look_lit's), `turn` how much it turns within
-// the pixel (pbr_lit_on); `shares` how much of each of its two lobes the lamps bring (shade_lamp_share).
-float3 rt_segment_shine(float3 foot, float3 way, float u0, float u1, float3 v, PbrSurface s, PbrLook wide, float2 turn, float2 shares, float r2, float reach2) {
+// ---- The face as the lines' highlights take it: what the closure's lobes come to at one look (surface_closure.hlsli pbr_lit_on, pbr_look_lit, pbr_brushed and
+// pbr_light_mirror in one), in the frame that turns most along x. A body's mirror and a clear coat are the same lobe with other numbers.
+struct RtStrandLobe {
+    float3 f0, rise;        // its mirror straight on, and what that gains at the edge
+    float3 mirror;          // what it sends back of even light at this look
+    float3 boost;           // that over its share of even light, with its width as in `at`
+    float base, at;         // GGX's alpha as the surface has it, and with the light `boost` was last worked out for
+    float2 stretch, turn;   // of the alpha squared, along x and along y: a brushed lobe's, and what the surface's turn within the pixel adds
+};
+struct RtStrandFace {
+    float3 x, y, n;         // its frame
+    float3 v;               // the way to the eye, in it
+    float nv;
+    RtStrandLobe body, coat;
+    float2 shares;          // how much of each of the two the lamps bring (shade_lamp_share)
+    float lobe;             // how wide the narrowest is
+};
+static const float kStrandBoostStep = 0.02f;  // the boost is worked out again where the alpha has changed by more
+float2 rt_lobe_alphas(RtStrandLobe lobe, float even) {
+    return float2(max(min(sqrt(lobe.stretch.x * even * even + lobe.turn.x), 1.0f), kPbrAlphaLeast), max(min(sqrt(lobe.stretch.y * even * even + lobe.turn.y), 1.0f), kPbrAlphaLeast));
+}
+// With a light `spread` wide (its radius over its distance).
+float rt_lobe_even(RtStrandLobe lobe, float spread) {
+    return min(lobe.base + 0.5f * spread, 1.0f);
+}
+void rt_lobe_boost(RT_INOUT(RtStrandLobe) lobe, float3 v, float nv, float spread) {
+    const float even = rt_lobe_even(lobe, spread);
+    if (abs(even - lobe.at) > kStrandBoostStep * lobe.at) {
+        lobe.at = even;
+        // Its share as it is as wide as here along the look: a brushed or a turning lobe then sums to it from every side.
+        const float2 a = rt_lobe_alphas(lobe, even);
+        const float along = sqrt((v.x * v.x * a.x * a.x + v.y * v.y * a.y * a.y + 1e-8f * a.x * a.y) / (v.x * v.x + v.y * v.y + 1e-8f));
+        const float2 d = pbr_dfg(nv, sqrt(along));
+        lobe.boost = lobe.mirror / max(lobe.f0 * (d.x + d.y) + lobe.rise * d.y, float3(1e-4f, 1e-4f, 1e-4f));
+    }
+}
+// What it sends to the eye of a light toward `l`, square to it, over pi (pbr_light_mirror); `a` its alphas with that light.
+float3 rt_lobe_light(RtStrandLobe lobe, float3 v, float3 l, float2 a) {
+    if (!(l.z > 0.0f)) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 h = normalize(v + l);
+    return (lobe.f0 + lobe.rise * pbr_pow5(1.0f - saturate(dot(v, h)))) * lobe.boost *
+           (pbr_ggx(h.z, h.x, h.y, a.x, a.y) * pbr_smith(v.z, v.x, v.y, l.z, l.x, l.y, a.x, a.y) * l.z);
+}
+
+RtStrandLobe rt_strand_lobe(float3 f0, float3 f90, float3 mirror, float roughness, float anisotropy, float2 turn) {
+    RtStrandLobe lobe;
+    lobe.f0 = f0;
+    lobe.rise = f90 - f0;
+    lobe.mirror = mirror;
+    lobe.boost = float3(0.0f, 0.0f, 0.0f);
+    lobe.base = max(roughness * roughness, kPbrAlphaLeast);
+    lobe.at = 0.0f;
+    const float flat_ = 1.0f - 0.9f * abs(anisotropy);  // (pbr_alphas' aspect, squared)
+    lobe.stretch = anisotropy > 0.0f ? float2(1.0f / flat_, flat_) : float2(flat_, 1.0f / flat_);
+    lobe.turn = anisotropy == 0.0f ? float2(min(kPbrTurnShare * turn.x, kPbrTurnMost), min(kPbrTurnShare * turn.y, kPbrTurnMost)) : float2(0.0f, 0.0f);
+    return lobe;
+}
+// `way` the cosine and sine of the angle from the normal's own frame to the way it turns most (PbrTurn).
+void rt_strand_frame(RT_INOUT(RtStrandFace) face, float3 n, float3 to_eye, float2 way) {
+    float3 t, b;
+    rt_basis(n, t, b);
+    face.x = t * way.x + b * way.y;
+    face.y = b * way.x - t * way.y;
+    face.n = n;
+    face.v = float3(dot(to_eye, face.x), dot(to_eye, face.y), max(dot(to_eye, n), kPbrNvLeast));
+}
+// `n` the shading normal, `to_eye` the way to the eye, `look` the surface's shares at it, `turn` how it turns within the pixel.
+RtStrandFace rt_strand_face(float3 n, float3 to_eye, PbrSurface s, PbrLook look, PbrTurn turn, float2 shares) {
+    RtStrandFace face;
+    rt_strand_frame(face, n, to_eye, turn.way);
+    face.nv = look.nv;
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    face.body = rt_strand_lobe(look.mirror_f0, look.mirror_f90, look.mirror, s.roughness, s.anisotropy, turn.by);
+    face.coat = rt_strand_lobe(one * pbr_f0_of(s.coat_ior), one, one * look.coat, s.coat_roughness, 0.0f, float2(0.0f, 0.0f));
+    face.shares = float2(shares.x, s.coat > 0.0f ? shares.y : 0.0f);
+    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
+    const float narrow = min(alphas.x, alphas.y);
+    face.lobe = 2.0f * (s.coat > 0.0f ? min(narrow, s.coat_roughness * s.coat_roughness) : narrow);
+    return face;
+}
+// Its boosts for a segment whose nearest place is a light `spread` wide: before rt_strand_shine_of.
+void rt_strand_lit(RT_INOUT(RtStrandFace) face, float spread) {
+    if (face.shares.x > 0.0f) {
+        rt_lobe_boost(face.body, face.v, face.nv, spread);
+    }
+    if (face.shares.y > 0.0f) {
+        rt_lobe_boost(face.coat, face.v, face.nv, spread);
+    }
+}
+float3 rt_strand_framed(RtStrandFace face, float3 way) {
+    return float3(dot(way, face.x), dot(way, face.y), dot(way, face.n));
+}
+
+// One segment's highlight over its lit piece, over the strand's colour and pi. `foot`, `way` in the face's frame, `u0` to `u1` the piece.
+float3 rt_segment_shine(float3 foot, float3 way, float u0, float u1, RtStrandFace face, float r2, float reach2) {
     float3 sum = float3(0.0f, 0.0f, 0.0f);
     const float r = sqrt(r2), p = max(length(foot), 0.03f * r);
     const float3 e = foot / p;
@@ -86,88 +179,50 @@ float3 rt_segment_shine(float3 foot, float3 way, float u0, float u1, float3 v, P
     const uint pieces = rt_arc_pieces(x1 - x0);
     const float across = (x1 - x0) / float(pieces);
     for (uint k = 0u; k < pieces; ++k) {
-        const float low = x0 + across * float(k);
         // As wide a light as the line is thick, from where this piece lies (pbr_lit_on: the lobe and the light's face folded together).
-        const PbrSurface lit = pbr_lit_on(s, r * cos(low + 0.5f * across) / p, turn);
-        for (uint lobe = 0u; lobe < 2u; ++lobe) {
-            const bool coat = lobe != 0u;
-            const float share = coat ? shares.y : shares.x;
-            if (!(share > 0.0f) || (coat && !(s.coat > 0.0f))) {
-                continue;
-            }
-            const float ac = max(lit.coat_roughness * lit.coat_roughness, kPbrAlphaLeast);
-            const RtPiece piece = rt_arc_piece(e, way, p, v, coat ? float2(ac, ac) : pbr_alphas(lit.roughness, lit.anisotropy), low, across, r2, reach2);
-            sum += (coat ? pbr_light_coat(lit, wide, v, piece.l) : pbr_light_mirror(lit, wide, v, piece.l)) * (share * piece.weight);
+        const float low = x0 + across * float(k), spread = r * cos(low + 0.5f * across) / p;
+        if (face.shares.x > 0.0f) {
+            const float2 a = rt_lobe_alphas(face.body, rt_lobe_even(face.body, spread));
+            const RtPiece piece = rt_arc_piece(e, way, p, face.v, a, low, across, r2, reach2);
+            sum += rt_lobe_light(face.body, face.v, piece.l, a) * (face.shares.x * piece.weight);
+        }
+        if (face.shares.y > 0.0f) {
+            const float2 a = rt_lobe_alphas(face.coat, rt_lobe_even(face.coat, spread));
+            const RtPiece piece = rt_arc_piece(e, way, p, face.v, a, low, across, r2, reach2);
+            sum += rt_lobe_light(face.coat, face.v, piece.l, a) * (face.shares.y * piece.weight);
         }
     }
     return sum * (r2 / max(u1 - u0, 1e-6f));
 }
-
-// How wide the narrowest lobe of a face is, for a strand's walk.
-float rt_strand_lobe(PbrSurface s) {
-    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
-    const float body = min(alphas.x, alphas.y);
-    return 2.0f * (s.coat > 0.0f ? min(body, s.coat_roughness * s.coat_roughness) : body);
-}
-
-// The face as the strands' highlights take it: `to_eye` the way to the eye, `turn` its turn within the pixel, `shares` as rt_segment_shine's.
-struct RtStrandFace {
-    PbrSurface s;
-    PbrLook wide;
-    PbrTurn turn;
-    float3 n, to_eye, v;  // v: to_eye in the face's frame
-    float2 shares;
-    float lobe;
-};
-RtStrandFace rt_strand_face(float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares) {
-    RtStrandFace face;
-    float3 unused;
-    rt_in_frame(n, to_eye, n, face.v, unused);
-    face.v = pbr_turned(face.v, turn);
-    face.s = s;
-    face.wide = wide;
-    face.turn = turn;
-    face.n = n;
-    face.to_eye = to_eye;
-    face.shares = shares;
-    face.lobe = rt_strand_lobe(s);
-    return face;
-}
 // What one segment, as the place sees it, brings, over the strand's colour. `small_`: how much of the lobe's width its half may be as one light.
 float3 rt_strand_shine_of(RtSeen seen, RtStrandFace face, float r2, float reach2, float small_ = kStrandOneSmall) {
-    const float3 n = face.n, to_eye = face.to_eye;
+    const float3 up = float3(0.0f, 0.0f, 1.0f);
     const float r = sqrt(r2);
-    float3 sum = float3(0.0f, 0.0f, 0.0f), unused;
-    const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
+    seen.foot = rt_strand_framed(face, seen.foot);
+    seen.way = rt_strand_framed(face, seen.way);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), seen.foot.z, seen.way.z, seen.s, seen.half_, r2, reach2);
     if (!(lit.share > 0.0f)) {
         return sum;
     }
     // Small and far off the lobe it is one light at the middle of what it lays: the lobe hardly turns over it.
-    const float3 one_ = rt_segment_place(seen, n, 0.5f * (lit.from + lit.to), r);
-    const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_;
-    const float off_ = length(one_ / far_ - (n * (2.0f * dot(n, to_eye)) - to_eye)) - across_;
+    const float3 one_ = rt_segment_place(seen, up, 0.5f * (lit.from + lit.to), r);
+    const float far_ = max(length(one_), 1e-3f), across_ = 0.5f * (lit.to - lit.from) / far_, spread = r / far_;
+    const float3 l = one_ / far_;
+    const float off_ = length(l - float3(-face.v.x, -face.v.y, face.v.z)) - across_;
     if (across_ < small_ * min(face.lobe, kStrandOneCap) || (off_ > kStrandOneOff * face.lobe && across_ < kStrandOneWide * off_)) {
-        float3 l;
-        rt_in_frame(n, to_eye, one_ / far_, unused, l);
-        l = pbr_turned(l, face.turn);
-        const PbrSurface by = pbr_lit_on(face.s, r / far_, face.turn.by);
         if (face.shares.x > 0.0f) {
-            sum += pbr_light_mirror(by, face.wide, face.v, l) * face.shares.x;
+            sum += rt_lobe_light(face.body, face.v, l, rt_lobe_alphas(face.body, rt_lobe_even(face.body, spread))) * face.shares.x;
         }
         if (face.shares.y > 0.0f) {
-            sum += pbr_light_coat(by, face.wide, face.v, l) * face.shares.y;
+            sum += rt_lobe_light(face.coat, face.v, l, rt_lobe_alphas(face.coat, rt_lobe_even(face.coat, spread))) * face.shares.y;
         }
         return sum * (lit.share * seen.share / max(l.z, 0.01f) * kPbrPi);
     }
     for (uint cut = 0u; cut < 2u; ++cut) {
-        const RtSeen piece = rt_segment_piece(seen, n, r, cut);
+        const RtSeen piece = rt_segment_piece(seen, up, r, cut);
         if (piece.half_ > 0.0f) {
-            float3 foot, way;
-            rt_in_frame(n, to_eye, piece.foot, unused, foot);
-            rt_in_frame(n, to_eye, piece.way, unused, way);
-            sum += rt_segment_shine(pbr_turned(foot, face.turn), pbr_turned(way, face.turn), piece.s - piece.half_, piece.s + piece.half_, face.v, face.s, face.wide,
-                                    face.turn.by, face.shares, r2, reach2) *
-                   (seen.share * piece.half_ / seen.half_);
+            sum += rt_segment_shine(piece.foot, piece.way, piece.s - piece.half_, piece.s + piece.half_, face, r2, reach2) * (seen.share * piece.half_ / seen.half_);
         }
     }
     return sum * kPbrPi;

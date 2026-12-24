@@ -65,7 +65,8 @@ RtSegment rt_segment(uint n) {
 // A strand's highlight by the joints a patch of one pixel takes (rt_lines.hlsl line_row); `loose` times as much left out (planted). And a point of it.
 static uint g_shone = 0u;  // segments summed
 float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2, float loose = 1.0f) {
-    const RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
+    RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
+    rt_strand_lit(face, 0.0f);  // its shares as they are with no light's width in them: the integral's too (line_sum)
     const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
     const float coat = s.coat > 0.0f ? s.coat_roughness * s.coat_roughness : alphas.x;
     const float sharp = max(min(coat, min(alphas.x, alphas.y)), kPbrAlphaLeast), dull = max(max(coat, max(alphas.x, alphas.y)), sharp);
@@ -1343,7 +1344,9 @@ LineSum line_sum(galaxy::pbr::float3 at, galaxy::pbr::float3 eye, const galaxy::
             sum.body += falls * to.z / far_;
             const PbrSurface lit = pbr_lit_on(s, r / far_, {0.0f, 0.0f});
             rt_in_frame(up, eye, to / far_, v, l);
-            sum.shine += falls * double{kPbrPi * (pbr_light_mirror(lit, wide, v, l) + pbr_light_coat(lit, wide, v, l)).x};
+            // (Its shares as they are with no light's width in them, a brushed lobe's too: how they turn with one is test_line_face_is_the_closure's.)
+            const float brushed = s.anisotropy != 0.0f ? (pbr_brushed(s, wide, v, pbr_alphas(s.roughness, s.anisotropy)) / pbr_brushed(lit, wide, v, pbr_alphas(lit.roughness, lit.anisotropy))).x : 1.0f;
+            sum.shine += falls * double{kPbrPi * (pbr_light_mirror(lit, wide, v, l) * brushed + pbr_light_coat(lit, wide, v, l)).x};
         }
     }
     return sum;
@@ -1462,6 +1465,59 @@ void test_a_rod_lights_the_floor_it_lies_in() {
     const float shine = rt_strand_shine(0u, 1u, by, up, eye, tile, pbr_look(tile, eye.z, 0.0f, 1e6f), still, {1.0f, 1.0f}, r * r, 1.6e7f).x;
     expect(over, "a rod's shadow rays go to what stands over the floor");
     expect(shine > 0.0f, "a tile mirrors the part of a rod that stands over it");
+}
+
+// The face as the lines' highlights take it (RtStrandFace) is the closure's: a light's highlight by it against pbr_light_mirror and pbr_light_coat with the
+// surface as that light finds it (pbr_lit_on, pbr_look_lit), over plain, brushed, coated and turning surfaces; its boosts kept from light to light as a pixel's
+// loop over the segments keeps them. Planted: the boosts never worked out again.
+void test_line_face_is_the_closure() {
+    using namespace galaxy::pbr;
+    AnyNumber any{53u};
+    double off = 0.0, whole = 0.0, most = 0.0, off_kept = 0.0;
+    const float3 up = {0.0f, 0.0f, 1.0f};
+    for (int trial = 0; trial < 20000; ++trial) {
+        PbrSurface s = satin(any(0.05f, 0.95f), trial % 3 == 0 ? 1.0f : 0.0f, trial % 4 == 1 ? any(-0.9f, 0.9f) : 0.0f);
+        s.metalness = trial % 5 == 0 ? 1.0f : 0.0f;
+        s.f0 = {0.9f, 0.7f, 0.3f};
+        s.edge_tint = {1.0f, 1.0f, 1.0f};
+        const float across = any(0.05f, 1.45f), round = any(0.0f, 6.28f);
+        const float3 eye = {std::sin(across) * std::cos(round), std::sin(across) * std::sin(round), std::cos(across)};
+        const PbrLook look = pbr_look(s, eye.z, 0.0f, 1e6f);
+        const bool turns = trial % 2 == 0;
+        const PbrTurn turn = pbr_turn(turns ? float2{any(-0.3f, 0.3f), any(-0.3f, 0.3f)} : float2{0.0f, 0.0f}, turns ? float2{any(-0.1f, 0.1f), any(-0.1f, 0.1f)} : float2{0.0f, 0.0f});
+        RtStrandFace face = rt_strand_face(up, eye, s, look, turn, {1.0f, 1.0f}), kept = face;
+        rt_strand_lit(kept, 0.0f);
+        float spread = any(0.0f, 0.4f);
+        for (int light = 0; light < 8; ++light) {
+            spread = std::max(spread + any(-0.03f, 0.03f), 0.0f);
+            const float a = any(0.0f, 1.5f), b = any(0.0f, 6.28f);
+            // Most of them near the mirrored way, where a highlight is.
+            const float3 mirrored = {-eye.x, -eye.y, eye.z};
+            const float3 l = normalize((light % 4 == 0 ? float3{0.0f, 0.0f, 0.0f} : mirrored * 3.0f) + float3{std::sin(a) * std::cos(b), std::sin(a) * std::sin(b), std::cos(a)});
+            if (!(l.z > 0.0f)) {
+                continue;
+            }
+            const PbrSurface lit = pbr_lit_on(s, spread, turn.by);
+            const PbrLook wide = pbr_look_lit(lit, look);
+            const float3 v = pbr_turned(eye, turn), to = pbr_turned(l, turn);
+            const float3 truth = pbr_light_mirror(lit, wide, v, to) + pbr_light_coat(lit, wide, v, to);
+            const auto by = [&](RtStrandFace& of) {
+                const float3 framed = rt_strand_framed(of, l);
+                return rt_lobe_light(of.body, of.v, framed, rt_lobe_alphas(of.body, rt_lobe_even(of.body, spread))) +
+                       rt_lobe_light(of.coat, of.v, framed, rt_lobe_alphas(of.coat, rt_lobe_even(of.coat, spread))) * of.shares.y;
+            };
+            rt_strand_lit(face, spread);
+            const float3 got = by(face), stale = by(kept);
+            off += std::fabs(double{got.x} - truth.x);
+            off_kept += std::fabs(double{stale.x} - truth.x);
+            whole += truth.x;
+            most = std::max(most, std::fabs(double{got.x} - truth.x) / std::max(truth.x, 1e-3f));
+        }
+    }
+    std::printf("the lines' face against the closure, 160000 lights on plain, brushed, coated and turning surfaces: off %.5f of all of it, %.4f at most; boosts never worked out again (planted) %.4f\n",
+                off / whole, most, off_kept / whole);
+    expect(off < 0.002 * whole && most < 0.04, "a line's highlight is by the closure's own lobes");
+    expect(off_kept > 5.0 * off, "planted: with boosts never worked out again it is not");
 }
 
 void test_strand_shines_as_its_line() {
@@ -2658,6 +2714,7 @@ int main() {
     test_ring_lights_evenly();
     test_ring_mesh_lights_evenly();
     test_strand_is_the_integral();
+    test_line_face_is_the_closure();
     test_strand_shines_as_its_line();
     test_strand_walk_is_all_its_pieces();
     test_strand_walk_from_a_higher_row();

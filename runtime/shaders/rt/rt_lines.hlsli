@@ -111,6 +111,13 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
     const bool every = rate == 0u || (rate == 3u && g_pass.y == 0u);
     const int2 off = pixel - line_turn(), base = pixel - (off & 1);
     const float2 part = 0.5f * float2(off & 1);
+    if (every || all((off & 1) == 0)) {
+        [unroll] for (uint c = 0u; c < 4u; ++c) {
+            from[c] = pixel;
+            share[c] = c == 0u ? 1.0f : 0.0f;
+        }
+        return true;
+    }
     const float3 n = rt_unpack_normal(guide.a);
     float all_ = 0.0f;
     [unroll] for (uint k = 0u; k < 4u; ++k) {
@@ -118,7 +125,7 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
         from[k] = base + step_ * 2;
         const float2 near_ = lerp(1.0f - part, part, float2(step_));
         share[k] = near_.x * near_.y;
-        if (share[k] > 0.0f && !every) {
+        if (share[k] > 0.0f) {
             const float4 theirs = all(from[k] >= 0) && all(from[k] < size) ? guides.Load(int3(from[k], 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const float rough = materials.Load(int3(from[k], 0)).r;
             const bool alike = theirs.a != 0.0f && theirs.g == guide.g && theirs.b == guide.b && dot(rt_unpack_normal(theirs.a), n) >= kLineAlike &&
@@ -131,7 +138,7 @@ bool line_own(int2 pixel, uint lobe, Texture2D<uint2> tiles, Texture2D<float4> g
     [unroll] for (uint j = 0u; j < 4u; ++j) {
         share[j] /= max(all_, 1e-6f);
     }
-    return every || all((off & 1) == 0) || all_ < 0.45f;
+    return all_ < 0.45f;
 }
 
 struct LampLine {
