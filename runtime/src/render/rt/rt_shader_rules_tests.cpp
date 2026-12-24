@@ -813,6 +813,12 @@ bool the_clear_tiles_are_all_taken() {
                      holds(vis, "held = min(tiles - block * kTileBlock, kTileBlock)") && holds(vis, "if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {") &&
                      holds(vis, "g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));"),
                  "every tile tells its block, and the block's last lists them");
+    // The filter over time empties a tile the layer has left: its picture is drawn over the scene.
+    ok &= expect(constant(vis, "kTileBlocksMost") == 16384.0 && holds(vis, "kTileKinds * (kTileCountBytes + 4u * kTileBlocksMost) + 4u * block_at(block, width)") &&
+                     holds(vis, "g_tile_counts.Store(held, g_tile_counts.Load(held) << 16u);") && holds(vis, "const bool left = held_before(group.xy, s_kinds != 0u, tiles);") &&
+                     holds(vis, "s_kinds | (left || g_pass.z != 0u ? 1u << kTilesAny : 0u)") &&
+                     holds(shader("rt_clear_time.hlsl"), "const uint3 id = clear_tile_thread(kTilesAny, group.xy, local.xy, false);"),
+                 "a tile the clear layer has left is listed once more");
     ok &= expect(holds(vis, "rows = (at + listed + kTileRow - 1u) / kTileRow - (at + kTileRow - 1u) / kTileRow;") && holds(vis, "uint4(0u, kTileRow, 0u, 1u)") && holds(vis, "uint3(kTileRow, 0u, 1u)") &&
                      holds(vis, "uint3(2u * kTileRow, 0u, 1u)") && holds(vis, "counts + 8u, rows") && holds(vis, "counts + 20u, 2u * rows") && holds(vis, "counts + 32u, 2u * rows"),
                  "the tiles that begin a row count its groups");
@@ -2269,7 +2275,7 @@ bool a_number_is_told_by_its_bits() {
 
 // What the clear layer averages is light (rt_clear.hlsl, rt_clear_time.hlsl): the tone is laid on the average, once.
 bool the_clear_layer_averages_light() {
-    const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 id"), put = body(time, "void put(");
+    const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 group"), put = body(time, "void put(");
     return expect(holds(clear, "as_light ? max(colour, 0.0f) : rt_tone(colour)") && !filter.empty() && !holds(filter, "rt_tone(") &&
                       holds(put, "rt_tone(light)"),
                   "rt_clear_time.hlsl: light in the history, the tone on its average");

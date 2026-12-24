@@ -901,7 +901,7 @@ bool RtWalk::start(gpu::Device* device, void* texture_layout) {
     if (!backend_.start(device, texture_layout)) {
         return false;
     }
-    clear_counts_ = backend_.make_buffer(kRtTileKinds * (kRtTileCountBytes + 4u * kRtTileBlocks), "clear-tiles");
+    clear_counts_ = backend_.make_buffer(kRtTileKinds * (kRtTileCountBytes + 4u * kRtTileBlocks) + 4u * kRtTileBlocks, "clear-tiles");
     if (!ensure_cache(true, 0u) || clear_counts_ == rt::kNoBuffer) {
         std::fprintf(stderr, "[rt] the device has no memory for the radiance cache (%.0f MB): ray tracing is off\n",
                      static_cast<double>(2u * (rt::kSharcHashBytes + rt::kSharcDataBytes)) / 1048576.0);
@@ -2686,7 +2686,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // g_pass.y: the step; primary-vis-clear's, 1 where the water's rings stand in the scene (rt_water_vis.hlsli).
             pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ || rt_items_ray_found(in.items) ? 1u : 0u) : step;
             const bool clear_filtered = !plan.paths && (!plan.raw || in.guide_form.clear_apart);  // clear-time runs
-            pc.pass[2] = node.shader == RtShader::PrimaryVis && node.clear && !clear_filtered ? 1u : node.last;
+            // primary-vis-clear: 1 where the layer's picture may hold anything off its tiles.
+            pc.pass[2] = node.shader == RtShader::PrimaryVis && node.clear && !(clear_filtered && history && clear_before_) ? 1u : node.last;
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
             const bool scatter_ran = ran(RtRes::Scatter);
             const auto takes = [&](std::size_t read) { return node.reads[read] != RtRes::None && ran(node.reads[read]); };  // bound and written

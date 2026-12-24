@@ -151,7 +151,7 @@ enum class RtCache : std::uint8_t { None, Write, Read };
 // texels. Cells: 64 of the radiance cache's slots a group (rt::kSharcCells);
 // Sparse: 8 x 8 of one pixel in a square of rt_sharc_stride a side (the cache's update rays).
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
-// ClearTiles: the tiles that hold any of the clear layer (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
+// ClearTiles: the tiles that hold any of the clear layer or did the frame before (rt_clear_tiles.hlsli), their groups counted by "primary-vis-clear".
 // Thirds: 8 x 8 texels a group, each a block of 3 x 3 pixels (RtSize::Thirds).
 enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Cells, Sparse, Froxels, FroxelColumns, ClearTiles, Thirds };
 // The kinds of clear tile, as rt_clear_tiles.hlsli lists them; the bytes a kind's counts take (kTileCountBytes): its tiles, then its groups
@@ -327,7 +327,7 @@ inline constexpr RtNode kRtNodes[] = {
     // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
     // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
     {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
-     {RtRes::ClearAverage, RtRes::ClearShown}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+     {RtRes::ClearAverage, RtRes::ClearShown}, RtCache::None, RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
     // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
     // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:
     // the denoiser takes the picture with that layer drawn in, so its guides there are the layer's), all where written

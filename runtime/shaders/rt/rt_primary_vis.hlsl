@@ -60,8 +60,17 @@ bool list_lookup(uint2 word, out uint item, out uint primitive) {
 // Whether the tracer can read item `item`'s triangles (item word 2: its arena, kMeshNone and over none).
 bool item_has_mesh(uint item) { return g_items.Load(g_at.x + item * kItemBytes + 8u) < kMeshNone; }
 
-uint block_words(uint2 block, uint width) {
-    return kTileKinds * (kTileCountBytes + 4u * (block.y * ((width + kTileBlock - 1u) / kTileBlock) + block.x));
+static const uint kTileBlocksMost = 16384u;  // rt_walk.h kRtTileBlocks
+uint block_at(uint2 block, uint width) { return block.y * ((width + kTileBlock - 1u) / kTileBlock) + block.x; }
+uint block_words(uint2 block, uint width) { return kTileKinds * (kTileCountBytes + 4u * block_at(block, width)); }
+// A word a block after all of those: the tiles that hold any of the clear layer, a bit each, and from bit 16 those that did the frame before. The layer's
+// picture is drawn over the scene by its cover: a tile the layer has left is listed once more, and the filter over time (rt_clear_time.hlsl) empties it.
+uint held_word(uint2 block, uint width) { return kTileKinds * (kTileCountBytes + 4u * kTileBlocksMost) + 4u * block_at(block, width); }
+bool held_before(uint2 tile, bool holds, uint2 tiles) {
+    const uint bit = 1u << (tile.y % kTileBlock * kTileBlock + tile.x % kTileBlock);
+    uint held;
+    g_tile_counts.InterlockedOr(held_word(tile / kTileBlock, tiles.x), holds ? bit : 0u, held);
+    return (held >> 16u & bit) != 0u;
 }
 // The last tile of a block to tell what it holds lists the block's.
 void list_tile(uint2 tile, uint kinds, uint2 tiles) {
@@ -156,6 +165,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
         }
         if (g_pass.x == 0u && all(group.xy % kTileBlock == 0u)) {
             g_tile_counts.Store4(block_words(group.xy / kTileBlock, tiles.x), uint4(0u, 0u, 0u, 0u));
+            const uint held = held_word(group.xy / kTileBlock, tiles.x);
+            g_tile_counts.Store(held, g_tile_counts.Load(held) << 16u);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -164,8 +175,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
         InterlockedOr(s_kinds, kinds);
     }
     GroupMemoryBarrierWithGroupSync();
-    // g_pass.z 1: the clear pass's picture is shown as it is, with no filter over time to empty it off the layer: it runs on every tile.
+    // g_pass.z 1: what stands in the layer's picture off its tiles is not known (its filter over time did not run the frame before, or runs in none): every tile.
     if (flat == 0u && g_pass.x != 0u && all(group.xy < tiles)) {
-        list_tile(group.xy, s_kinds | (g_pass.z != 0u ? 1u << kTilesAny : 0u), tiles);
+        const bool left = held_before(group.xy, s_kinds != 0u, tiles);
+        list_tile(group.xy, s_kinds | (left || g_pass.z != 0u ? 1u << kTilesAny : 0u), tiles);
     }
 }

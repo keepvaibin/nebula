@@ -22,6 +22,7 @@
 #include "rt_same_surface.hlsli"
 #include "rt_history.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_clear_tiles.hlsli"
 #include "rt_counters.hlsli"
 
 Texture2D<float4> g_clear : register(t9);         // rt_clear.hlsl: rgb light, a the cover
@@ -99,8 +100,10 @@ float4 filled(int2 pixel, float4 guide, uint width, uint height, out bool own) {
     return weight > 0.0f ? sum / weight : float4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
+// On the tiles that hold any of the layer, and those that did the frame before (rt_primary_vis.hlsl held_before): there it leaves the picture empty.
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
+    const uint3 id = clear_tile_thread(kTilesAny, group.xy, local.xy, false);
     uint width, height;
     g_out.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
