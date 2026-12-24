@@ -117,6 +117,23 @@ void gather_pixel(uint2 id, int2 size) {
             sum_add(s, shine.rgb, shine.a > 0.0f ? shine.a : kFar, shine.a >= 0.0f ? shown : 0.0f);
         }
     }
+    // The few rays about the pixel not of one mind: those of its surface in a wider square vote too, so that neighbours follow the same picture. By a few
+    // rays alone each went another way from frame to frame: grain on the Observatory's gold rings.
+    const int apart = int(2.5f * smoothstep(0.03f, 0.3f, rough) + 0.5f);
+    [branch] if (met > 0.0f && met < asked && apart > 0) {
+        [loop] for (int v = 0; v < 25; ++v) {
+            const int3 there = int3(pixel + int2(v % 5 - 2, v / 5 - 2) * apart, 0);
+            if (any(there.xy < 0) || any(there.xy >= size)) {
+                continue;
+            }
+            const float4 theirs = g_guide.Load(there), info = g_hit_info.Load(there);
+            const float lobe = denoise_same_item(guide, theirs) && g_mirror.Load(there).a > 0.0f ? rt_specular_facing(dot(rt_unpack_normal(theirs.a), normal), rough) : 0.0f;
+            const float body = info.z > 0.5f && info.w > 0.0f ? lobe : 0.0f;
+            bodies += info.xy * body;
+            met += body;
+            asked += lobe;
+        }
+    }
     // The pixel's own: whole, or where it is alone (a finger, a blade of grass a pixel wide) one among its item's taps, whatever they face. By itself
     // it had one ray's light, and none on the frames the checkerboard leaves it out: black and coloured specks.
     const float own = alone ? kStandIn : 1.0f;

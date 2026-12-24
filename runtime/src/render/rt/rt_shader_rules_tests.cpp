@@ -1507,6 +1507,13 @@ bool a_reflections_history_goes_with_its_image() {
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
     ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by what the lobe hides");
+    // Rays not of one mind about what they met ask a wider square of their own surface. Planted: a pixel goes by its few alone.
+    const auto votes = [](const std::string& text) {
+        const std::size_t asks = text.find("if (met > 0.0f && met < asked && apart > 0) {"), counts = text.find("whole = met > 0.5f * asked ? bodies / met : whole;");
+        return asks != std::string::npos && counts != std::string::npos && asks < counts && holds(text, "denoise_same_item(guide, theirs) && g_mirror.Load(there).a > 0.0f ? rt_specular_facing(");
+    };
+    std::string few = pre;
+    ok &= expect(votes(pre) && !votes(few.replace(few.find("met < asked && apart > 0"), 24u, "false")), "rt_denoise_preblur.hlsl: a mixed vote on what moves asks the surface about the pixel");
     // How a moving body faced then is read between its pixels from the whole normals, planted as the nearest pixel's packed one: a rocking hull's
     // mirror image came apart in rings.
     const auto whole = [](const std::string& text) { return holds(text, "rt_faced_then(g_guide_before, g_normals_before, centre + motion.xy, size, guide, motion.z, "); };
