@@ -134,13 +134,14 @@ struct LampLine {
     float r2, reach, reach2, bound;  // `reach` from its middle, reach2 from its line
     bool met;  // a mirror's ray meets its body
 };
+// (A number that names no line has no segments: whatever an image holds, no walk over one runs on.)
 LampLine lamp_line(uint index) {
     const uint record = g_glow.x + index * 48u;
     const float4 middle = asfloat(RT_WIDE(g_drops, record)), colour = asfloat(RT_WIDE(g_drops, record + 16u));
     const uint4 words = RT_WIDE(g_drops, record + 32u);
     LampLine line_;
     line_.slot = words.x;
-    line_.count = rt_strand_count(words.y);
+    line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;
     line_.met = (words.y & kRtStrandBare) == 0u;
     line_.first = words.z & 0xFFFFu;
     line_.bound = float(words.z >> 16u) * kRtStrandBoundStep;

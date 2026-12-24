@@ -216,7 +216,7 @@ groupshared LinePart s_part[64];
 void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     const bool half_ = g_pass.y != 0u;
     const int2 corner = int2(group.xy * uint2(half_ ? 16u : 8u, 8u));
-    const uint many = line_word(corner, kLineHead).x;
+    const uint many = min(line_word(corner, kLineHead).x, kLineMost);
     if (flat < 4u) {
         s_many[flat] = 0u;
     }

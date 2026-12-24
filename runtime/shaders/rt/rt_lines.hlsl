@@ -178,7 +178,7 @@ uint2 line_row(uint q, uint lobe, LampLine line_, uint at, LinePatch patch_, flo
     const float3 high = float3(s_high[q * 3u], s_high[q * 3u + 1u], s_high[q * 3u + 2u]) / 32767.0f - 1.0f;
     const float sharp = asfloat(s_sharp[q + lobe]), dull = max(asfloat(s_dull[q + lobe]), sharp);
     RtStrandWalk walk = rt_strand_walk_from(line_.first, line_.count, at);
-    const uint piece = walk.piece, own = walk.level;
+    const uint piece = walk.piece, own = min(walk.level, walk.top);
     [loop] for (walk.level = walk.top;; --walk.level) {
         walk.piece = piece >> walk.level << walk.level;
         RtSeen seen = rt_segment_seen(rt_strand_at(walk), patch_.at);

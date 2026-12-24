@@ -209,7 +209,7 @@ RtSeen rt_strand_next(RT_INOUT(RtStrandWalk) walk, float3 at, float r2, float re
     for (;;) {
         walk.at = rt_strand_at(walk);
         seen = rt_segment_seen(walk.at, at);
-        if (walk.level == walk.least) {
+        if (walk.level <= walk.least) {
             break;
         }
         const float nearest = max(seen.s - seen.half_, min(seen.s + seen.half_, 0.0f)), far_ = max(sqrt(dot(seen.foot, seen.foot) + nearest * nearest) - walk.room, 0.0f);
