@@ -572,19 +572,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), made.scatter);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     // The lamps', the sky's and the bounce's light on it, in one: the denoiser's, or where another denoiser follows this frame's rays
-    // (a pixel the checkerboard left out by those beside it), in the light units the specular picture is kept in.
+    // (a pixel the checkerboard left out by the one beside it), in the light units the specular picture is kept in.
     float3 light = sky;
     if ((g_pass.w & 2u) != 0u) {
         light = max(g_diffuse.Load(pixel).rgb, 0.0f);
     } else {
         uint across, high;
         g_guide.GetDimensions(across, high);
-        const RawAbout about = denoise_raw_about(g_guide, pixel.xy, guide, int2(across, high));
+        const int2 size = int2(across, high);
         float4 raw;
-        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, about, pixel.xy, false, raw)) {
+        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, g_guide, pixel.xy, guide, size, false, raw)) {
             light = max(raw.rgb, 0.0f);
         }
-        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, about, pixel.xy, false, raw)) {
+        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, g_guide, pixel.xy, guide, size, false, raw)) {
             light += max(raw.rgb, 0.0f);
         }
     }

@@ -77,21 +77,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     } else {
         uint across, high;
         g_guide.GetDimensions(across, high);
-        const RawAbout about = denoise_raw_about(g_guide, pixel, guide, int2(across, high));
-        // A mirror's image is one ray's in each pixel, and its small bright things are no sparks: what the pixels beside it show does not hold it.
-        RawAbout seen_about = about;
-        if (min(made.roughness, shares.coat > 0.0f ? made.coat_roughness : 1.0f) < 0.1f) {
-            seen_about = denoise_raw_alone(about);
-        }
+        const int2 size = int2(across, high);
         float4 raw;
-        if ((g_pass.w & 4u) != 0u && denoise_raw(g_bounce, about, pixel, false, raw)) {
+        if ((g_pass.w & 4u) != 0u && denoise_raw(g_bounce, g_guide, pixel, guide, size, false, raw)) {
             i = max(raw.rgb, 0.0f);
         }
         seen = i;
-        if ((g_pass.w & 8u) != 0u && denoise_raw(g_reflect, seen_about, pixel, true, raw) && raw.a > 0.0f) {
+        if ((g_pass.w & 8u) != 0u && denoise_raw(g_reflect, g_guide, pixel, guide, size, true, raw) && raw.a > 0.0f) {
             seen = raw.rgb;
         }
-        if ((g_pass.w & 2u) != 0u && denoise_raw(g_lights_spec, seen_about, pixel, false, raw)) {
+        if ((g_pass.w & 2u) != 0u && denoise_raw(g_lights_spec, g_guide, pixel, guide, size, false, raw)) {
             seen += max(raw.rgb, 0.0f);
         }
     }
