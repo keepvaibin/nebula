@@ -159,7 +159,7 @@ bool line_stands(int2 pixel) {
     return (x == 1 || x == 6) && (y == 1 || y == 6);
 }
 
-// The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_rows), `top` the tree's. Where the walk before it on the same line
+// The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_weigh), `top` the tree's. Where the walk before it on the same line
 // settled all pieces up to `piece` (`on`), every joint over it that began before it was looked at then, and settled nothing.
 uint line_row_from(bool on, uint piece, uint top) {
     return on && piece != 0u ? min(top, firstbitlow(piece)) : top;

@@ -65,7 +65,7 @@ RtSegment rt_segment(uint n) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
-// A strand's highlight by the joints a patch of one pixel takes (rt_lines.hlsl line_row); `loose` times as much left out (planted). And a point of it.
+// A strand's highlight by the joints a patch of one pixel takes (rt_lines.hlsl line_weigh); `loose` times as much left out (planted). And a point of it.
 static uint g_shone = 0u;  // segments summed
 float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2, float loose = 1.0f) {
     RtStrandFace face = rt_strand_face(n, to_eye, s, wide, turn, shares);
@@ -2172,7 +2172,7 @@ void test_few_pixels_of_a_patch() {
     expect(most(planted.light) > 0.1 && most(planted.shine) > 0.1, "without a limit four pixels would not do");
 }
 
-// The segments of a line take their rows from one walk down its tree (rt_lines.hlsl line_rows), a run of them at a time: the same joints settle it, each
+// The segments of a line take their rows from one walk down its tree (rt_lines.hlsl line_weigh), a run of them at a time: the same joints settle it, each
 // summed by the same segment, as when each segment walks from the top by itself, in fewer looks. The list may hold joints, leave pieces out, and a run may
 // begin anywhere in it; and a line's four quarters, found by a thread each, may stand in it in any order. Planted: a walk that goes on where the one before it did
 // not end; a joint's own first segment left out where another under it came before it.
