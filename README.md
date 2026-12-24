@@ -37,7 +37,7 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
   languages, with Nebula's menus in the game's language. Korea (RMGK01) is experimental: not yet tested on a real disc.
 - **Graphics:** Three looks: Original, Enhanced, and Ray Traced (traced lighting, shadows, reflections and water on
   Direct3D 12 or Vulkan with a GPU that has inline ray queries, or Metal on macOS 14+ with a GPU that supports ray
-  tracing; LOW to ULTRA presets; DLSS Ray Reconstruction or the built-in five-pass denoiser). 3D water with rolling
+  tracing; LOW to ULTRA presets; DLSS Ray Reconstruction or the built-in three-pass denoiser). 3D water with rolling
   swells, shore foam and whitecaps. Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader
   pipelines, arbitrary aspect ratios, HDR, MSAA/SMAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface
   smoothing, Dolphin-format texture packs and, on Windows, replacement movies (MP4, MKV, WebM).
