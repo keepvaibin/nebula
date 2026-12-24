@@ -96,6 +96,7 @@ float rsqrt(float x) { return 1.0f / std::sqrt(x); }
 #include "../../../shaders/rt/rt_history.hlsli"
 #include "../../../shaders/rt/rt_indirect_reuse.hlsli"
 #include "../../../shaders/rt/rt_lights_reuse.hlsli"
+#include "../../../shaders/rt/rt_strong.hlsli"
 
 static const float3 kUp = {0.0f, 0.0f, 1.0f};
 static bool g_ok = true;
@@ -2164,6 +2165,97 @@ static void a_hollow_at_its_focus() {
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// Many lamps by the rays of the strongest two (rt_strong.hlsli), over a row of points past which lamps of many strengths stand, some behind
+// walls: one or two lamps are exactly themselves; any number stays within what they lay whole, is that where nothing stands between and nothing
+// where all are hidden; the order they are listed in changes nothing; and along the row the light never jumps where two lamps change places in
+// strength, whatever hides them. Planted: a lamp's own ray counting whole, however near the next one is to it.
+struct OneOfMany {
+    float x, away, light;
+    bool hidden;
+};
+static float3 by_the_strongest(const std::vector<OneOfMany>& lamps, float at, bool backward = false) {
+    RtStrong s = rt_strong_none();
+    const uint count = static_cast<uint>(lamps.size());
+    const auto lays = [&](uint k) {
+        const OneOfMany& l = lamps[k];
+        const float d = l.light / ((l.x - at) * (l.x - at) + l.away * l.away);
+        return float3{d, 0.7f * d, 0.4f * d};
+    };
+    const auto lum = [](float3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
+    for (uint n = 0u; n < count; ++n) {
+        const uint k = backward ? count - 1u - n : n;
+        rt_strong_see(s, k, lays(k), lum(lays(k)));
+    }
+    if (g_blind) {
+        s.third_lum = 0.0f;
+    }
+    for (uint turn = 0u; turn < kStrongRays; ++turn) {
+        uint k = 0u;
+        if (rt_strong_asks(s, turn, k)) {
+            const float3 light = lays(k), through = lamps[k].hidden ? float3{0.0f, 0.0f, 0.0f} : float3{1.0f, 1.0f, 1.0f};
+            rt_strong_took(s, light, lum(light), through, lum(light * through));
+        }
+    }
+    return rt_strong_light(s);
+}
+static void lamps_by_the_strongest() {
+    std::mt19937 dice(4242u);
+    const auto part = [&dice] { return static_cast<float>(dice() >> 8u) * 0x1p-24f; };
+    float worst_two = 0.0f, worst_open = 0.0f, worst_order = 0.0f, most_over = 0.0f, dark = 0.0f;
+    uint steps = 0u, jumps = 0u;  // along the row, and those the light changes by a twentieth or more in
+    bool sound = by_the_strongest({}, 0.0f).x == 0.0f && by_the_strongest({{0.0f, 1.0f, 0.0f, false}}, 0.0f).x == 0.0f;
+    for (uint scene = 0u; scene < 400u; ++scene) {
+        const uint count = 1u + scene % 13u;
+        std::vector<OneOfMany> lamps(count), open_, shut;
+        for (OneOfMany& l : lamps) {
+            l = {40.0f * part() - 20.0f, 1.0f + 6.0f * part(), 0.2f + 20.0f * part() * part(), part() < 0.4f};
+        }
+        // Lamps in twos and threes as strong as one another: a street's.
+        if (scene % 3u == 0u) {
+            for (uint k = 1u; k < count; ++k) {
+                lamps[k].light = lamps[0].light;
+                lamps[k].away = lamps[0].away;
+            }
+        }
+        open_ = shut = lamps;
+        for (uint k = 0u; k < count; ++k) {
+            open_[k].hidden = false;
+            shut[k].hidden = true;
+        }
+        float before = 0.0f;
+        const float step_ = 0.002f;
+        for (uint i = 0u; i < 2000u; ++i) {
+            const float at = step_ * static_cast<float>(i) - 2.0f;
+            const float got = by_the_strongest(lamps, at).x;
+            float whole = 0.0f, seen = 0.0f;
+            for (const OneOfMany& l : lamps) {
+                const float d = l.light / ((l.x - at) * (l.x - at) + l.away * l.away);
+                whole += d;
+                seen += l.hidden ? 0.0f : d;
+            }
+            sound &= std::isfinite(got) && got >= 0.0f;
+            most_over = std::max(most_over, got / whole - 1.0f);
+            worst_open = std::max(worst_open, std::abs(by_the_strongest(open_, at).x / whole - 1.0f));
+            dark = std::max(dark, by_the_strongest(shut, at).x);
+            worst_order = std::max(worst_order, std::abs(by_the_strongest(lamps, at, true).x - got) / whole);
+            if (count <= 2u) {
+                worst_two = std::max(worst_two, std::abs(got - seen) / whole);
+            }
+            if (i != 0u) {
+                ++steps;
+                jumps += std::abs(got - before) / whole > 0.05f ? 1u : 0u;
+            }
+            before = got;
+        }
+    }
+    const bool good = g_blind ? jumps * 10000u > steps
+                              : sound && worst_two < 1e-5f && worst_open < 1e-4f && dark == 0.0f && most_over < 1e-4f && worst_order < 1e-3f && jumps * 40000u < steps;
+    g_ok = g_ok && good;
+    std::printf("the strongest two of many lamps: one or two off by %.6f, all open by %.6f, all hidden %.6f, over the whole by %.6f, the order %.6f, of %u steps along the row %u jump: %s\n",
+                static_cast<double>(worst_two), static_cast<double>(worst_open), static_cast<double>(dark), static_cast<double>(most_over), static_cast<double>(worst_order),
+                steps, jumps, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
@@ -2207,6 +2299,7 @@ int main() {
         light_gone();
         shadows();
         second_toss();
+        lamps_by_the_strongest();
         thin_shadow();
         rim();
         a_highlight_lights_every_way();

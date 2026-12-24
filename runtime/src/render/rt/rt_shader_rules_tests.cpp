@@ -2591,19 +2591,20 @@ bool one_light_stands_for_all() {
     ok &= expect(holds(body(shade, "bool rt_grid_one("), "light *= sum / rt_lum(light) * rt_lamp_water(place.xyz - at);") && holds(transmit, "lit = rt_grid_one(last.l.h.at,") &&
                      holds(transmit, "lit = rt_grid_whole_light(lamps, k, lamp_self,") && holds(transmit, "rt_grid_whole_took(lamps, light, through);"),
                  "rt_shade.hlsli rt_grid_one: the light drawn carries all of theirs");
-    // Behind glass every light of the cell counts at every level; from High up each of the first eight has its own ray, below it those that lay a share of
-    // the strongest one's light, which always has one. Planted: a level from High up that spares a ray; a cell whose lights all go without.
-    const auto spares = [](const std::string& text) {
-        return holds(body(text, "float rt_grid_ray_least()"), "return level >= 3u ? 0.0f : level == 2u ? 0.25f : 0.99f;") &&
-               holds(body(text, "bool rt_grid_whole_light("), "if (g.traced >= kGridWhole || rt_lum(light) < g.least) {") &&
-               holds(body(text, "RtGridWhole rt_grid_whole_begin("), "g.least = max(g.least, share * rt_lum(rt_grid_lays(g, k, self, place, slot)));");
+    // Behind glass every light of the cell counts, and the strongest two have a ray each (rt_strong.hlsli, whose light rt_reuse_tests.cpp asks), in
+    // the light a hit takes and in the highlights on a clear face alike. Planted: a walk that ends before its rays.
+    const auto by_the_strongest = [](const std::string& text, const std::string& walk) {
+        return holds(body(text, "RtGridWhole rt_grid_whole_begin("), "g.turns = g.run.y + (shadowed ? min(g.run.y, kStrongRays) : 0u);") &&
+               holds(body(text, "bool rt_grid_whole_light("), "if (asks && !rt_strong_asks(g.strong, k - g.run.y, which)) {") &&
+               holds(body(text, "float3 rt_grid_glints("), "const uint turns = run.y + min(run.y, kStrongRays);") && holds(walk, "one_lamp ? 1u : lamps.turns;");
     };
     const auto planted_in = [](std::string text, const std::string& from, const char* to) {
         const std::size_t at = text.find(from);
         return at == std::string::npos ? text : text.replace(at, from.size(), to);
     };
-    ok &= expect(spares(shade) && !spares(planted_in(shade, "level >= 3u ? 0.0f", "level >= 4u ? 0.0f")) && !spares(planted_in(shade, "0.25f : 0.99f", "0.25f : 1.01f")),
-                 "rt_shade.hlsli: the lamps behind glass below High, the strongest by its ray");
+    ok &= expect(by_the_strongest(shade, transmit) && !by_the_strongest(planted_in(shade, "run.y + min(run.y, kStrongRays)", "run.y"), transmit) &&
+                     !by_the_strongest(shade, planted_in(transmit, "lamps.turns", "lamps.run.y")),
+                 "rt_shade.hlsli: the lamps behind glass, the strongest two by their rays");
     const double chance[3] = {1.0, 2.0, 1.5}, shows[3] = {1.0, 0.0, 2.5}, all = chance[0] + chance[1] + chance[2];
     double mean = 0.0, planted = 0.0;
     std::uint32_t seed = 11u;
@@ -2733,7 +2734,7 @@ bool the_hot_passes_ask_for_less() {
     // What was tried and showed on the films of 12-19 stays as it was: the sun's colour through water, every lamp through glass, three neighbours
     // of the bounce (two now: a full-size gather has four times the reservoirs), the faint glints. Planted: the sun by solid things alone whatever the scene, one lamp for glass.
     const auto keeps_colour = [](const std::string& text) { return holds(text, "return (g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u;"); };
-    const auto whole_in_glass = [](const std::string& text) { return holds(text, "const bool one_lamp = way_kind == kWayWater;") && holds(text, "one_lamp ? 1u : lamps.run.y;"); };
+    const auto whole_in_glass = [](const std::string& text) { return holds(text, "const bool one_lamp = way_kind == kWayWater;") && holds(text, "one_lamp ? 1u : lamps.turns;"); };
     const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
     ok &= expect(keeps_colour(shade) && !keeps_colour(changed(shade, "(g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u", "kRtShadeSunSolid")), "a scene with water keeps its colour in the mirrored sun");
     ok &= expect(whole_in_glass(transmit) && !whole_in_glass(changed(transmit, "one_lamp = way_kind == kWayWater", "one_lamp = true")) && holds(clear, "(water ? kRtShadeLightOne : kRtShadeLightWhole)"),

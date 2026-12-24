@@ -1937,13 +1937,13 @@ void transmit_pixel(uint3 id, bool lone) {
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
                 }
                 // Through water one of the cell's lights, standing for all by what each lays there (rt_grid_one: the layer's filter over
-                // time averages which); through glass and crystal, which show its grain, every one (rt_grid_light_whole's walk). Then the
+                // time averages which); through glass and crystal, which show its grain, every one, shadowed by the strongest two (rt_grid_light_whole's walk). Then the
                 // sun. All of them turns of one loop, their rays by one textual shadow walk (each textual ray query is another copy of the
                 // walk in the pass: RTQA-051).
                 const bool one_lamp = way_kind == kWayWater;
                 const uint lamp_self = rt_hit_self(last.l.h);
                 RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, lamp_self, !one_lamp && !lit);
-                const uint turns = lit ? 0u : one_lamp ? 1u : lamps.run.y;
+                const uint turns = lit ? 0u : one_lamp ? 1u : lamps.turns;
                 [loop] for (uint k = 0u; k <= turns; ++k) {
                     const bool sun_turn = k == turns;
                     float3 light = float3(0.0f, 0.0f, 0.0f), ray_from = sun_from, ray_dir = toward;

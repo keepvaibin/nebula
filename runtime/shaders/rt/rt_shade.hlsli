@@ -76,6 +76,7 @@ float rt_lum(float3 c) {
 
 #include "rt_sampling.hlsli"
 #include "rt_strand_shine.hlsli"
+#include "rt_strong.hlsli"
 #if defined(NEBULA_RT_SHARC)
 #include "rt_sharc.hlsli"  // a thin sheet's far side's light (rt_rear_light)
 #endif
@@ -1521,56 +1522,30 @@ uint rt_sun_solid() {
     return (g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u;
 }
 static const uint kRtShadeLightOne = 512u;    // of the grid's lights one drawn by what each lays there, by one ray, standing for all (the clear layer)
-static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by one ray to its middle (the clear layer: no filter after it)
-// The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): every light of the cell up to
-// kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's one kept by chance and one shadow ray
-// to a random point of it. The clear layer has no filter after it (no history, no blur), and through a fall or a sea the
-// one pick drew a sparkle of lit and unlit pixels wherever a lamp's reach lay behind (Honeyhive's fall). A cell
-// with more lights takes every one of them unshadowed; the first kGridWhole that light the point are traced, and the
-// rest take the share of light those rays found (a ratio estimate: no noise, as the layer needs). The first kGridWhole
-// scaled to the whole count made a cell's first lights (it lists them by emitter, not by strength) stand for all of
-// them, in their colour and at their distance: a cell of Star Bits beside one lamp lit as twelve Star Bits. The frame's
-// count of cells past kGridWhole is logged ("the lamp grid", rt_glue.cpp): Gearmo's Buoy Base 0 to 44 of them.
-static const uint kGridWhole = 8u;  // rt_emitters.h kRtGridWholeRays
-// Below High a light that lays less at the point than this share of the strongest one's takes no ray either, but the share of light the traced ones
-// found: at Medium a quarter, at Low all but the strongest. By the lights there alone, no chance in it, so as free of grain as every light its ray.
-float rt_grid_ray_least() {
-    const uint level = rt_part(kPartTransmit);
-    return level >= 3u ? 0.0f : level == 2u ? 0.25f : 0.99f;
-}
+static const uint kRtShadeLightWhole = 32u; // the grid's every light, shadowed by rays to the strongest two (rt_strong.hlsli; the clear layer: no filter after it)
+// The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): what every light of the cell lays, and rays to the middles of the
+// two that lay the most (rt_strong.hlsli), in place of rt_grid_light's one kept by chance and one ray to a random point of it. The clear layer has
+// no filter after it (no history, no blur), and through a fall or a sea the one pick drew a sparkle of lit and unlit pixels wherever a
+// lamp's reach lay behind (Honeyhive's fall).
 // The walk over the cell's lights in pieces, so a caller can trace their shadow rays with its own in one textual
 // shadow walk (rt_transmit.hlsl's walk end: the lights and the sun; RTQA-051, each textual ray query is another copy of
-// the walk in the pass): rt_grid_whole_begin, then for each k < `count` rt_grid_whole_light (true: trace its ray, then
+// the walk in the pass): rt_grid_whole_begin, then for each k < `turns` rt_grid_whole_light (true: trace its ray, then
 // rt_grid_whole_took with what it let through), then rt_grid_whole_end. rt_grid_light_whole is the same walk with
-// rt_through.
+// rt_through. Its first turns see each light, its last ask the strongest: one textual reading of a light for both.
 struct RtGridWhole {
     uint2 run;       // the cell's entries: the first, how many (0: none)
+    uint turns;      // the walk's: each entry, and where `shadowed` the rays
     float3 at, n, from;
-    float3 sum, rest;
-    float open_, lit;  // the traced lights' luminance unshadowed and as their rays found it
-    float least;       // the luminance a light must lay there to have a ray of its own (rt_grid_ray_least)
-    uint traced;
-    bool shadowed;
+    RtStrong strong;
 };
-// Light k of the cell as it lies at the point, unshadowed (`self`: rt_emitter_light's).
-float3 rt_grid_lays(RtGridWhole g, uint k, uint self, out float4 place, out uint slot) {
-    const uint entry = g_tiles.Load(g_shade.grid.y + (g.run.x + k) * 4u);
-    const float3 light = rt_emitter_light(entry & 0xFFFFu, g.at, g.n, self, place, slot) * float(max(entry >> 16u, 1u));
-    return rt_lum(light) > 0.0f ? light * rt_lamp_water(place.xyz - g.at) : float3(0.0f, 0.0f, 0.0f);
-}
 RtGridWhole rt_grid_whole_begin(float3 at, float3 n, uint self, bool shadowed) {
     RtGridWhole g;
     g.run = uint2(0u, 0u);
+    g.turns = 0u;
     g.at = at;
     g.n = n;
     g.from = rt_off(at, n);
-    g.sum = float3(0.0f, 0.0f, 0.0f);
-    g.rest = g.sum;
-    g.open_ = 0.0f;
-    g.lit = 0.0f;
-    g.least = 0.0f;
-    g.traced = 0u;
-    g.shadowed = shadowed;
+    g.strong = rt_strong_none();
     if (g_shade.grid.z == 0u) {
         return g;
     }
@@ -1580,50 +1555,45 @@ RtGridWhole rt_grid_whole_begin(float3 at, float3 n, uint self, bool shadowed) {
         return g;
     }
     g.run = g_tiles.Load2(g_shade.grid.x + uint((cell.z * 16 + cell.y) * 32 + cell.x) * 8u);
-    const float share = shadowed && g.run.y > 1u ? rt_grid_ray_least() : 0.0f;
-    [branch] if (share > 0.0f) {
-        [loop] for (uint k = 0u; k < g.run.y; ++k) {
-            float4 place;
-            uint slot;
-            g.least = max(g.least, share * rt_lum(rt_grid_lays(g, k, self, place, slot)));
-        }
-    }
+    g.turns = g.run.y + (shadowed ? min(g.run.y, kStrongRays) : 0u);
     return g;
 }
-// Light k (< g.run.y): true where its shadow ray is to be traced, from g.from along `dir` to `reach` (rt_through's:
-// `slot`, `place`); `light` then what reaches unshadowed. Lights that take no ray are summed here.
+// Turn k (< g.turns): true where a shadow ray is to be traced, from g.from along `dir` to `reach` (rt_through's:
+// `slot`, `place`); `light` then what reaches unshadowed.
 bool rt_grid_whole_light(inout RtGridWhole g, uint k, uint self, out float3 light, out float3 dir, out float reach, out uint slot,
                          out float4 place) {
     dir = float3(0.0f, 0.0f, 1.0f);
     reach = 0.0f;
-    light = rt_grid_lays(g, k, self, place, slot);
+    light = float3(0.0f, 0.0f, 0.0f);
+    slot = 0xFFFFFFFFu;
+    place = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool asks = k >= g.run.y;
+    uint which = k;
+    if (asks && !rt_strong_asks(g.strong, k - g.run.y, which)) {
+        return false;
+    }
+    const uint entry = g_tiles.Load(g_shade.grid.y + (g.run.x + which) * 4u);
+    light = rt_emitter_light(entry & 0xFFFFu, g.at, g.n, self, place, slot) * float(max(entry >> 16u, 1u));
     if (!(rt_lum(light) > 0.0f)) {
         return false;
     }
-    if (!g.shadowed) {
-        g.sum += light;
+    light *= rt_lamp_water(place.xyz - g.at);
+    if (!asks) {
+        rt_strong_see(g.strong, k, light, rt_lum(light));
         return false;
     }
-    if (g.traced >= kGridWhole || rt_lum(light) < g.least) {
-        g.rest += light;
-        return false;
-    }
-    ++g.traced;
-    g.open_ += rt_lum(light);
     const float3 to = place.xyz - g.from;
     const float far_ = length(to);
     dir = to / max(far_, 1e-3f);
     reach = rt_short_of_light(g.from, dir, far_, place);
     return true;
 }
-// A traced light's answer: `through` what its ray let through (1 where its reach is 1 or less: rt_grid_whole_light's).
+// An asked light's answer: `through` what its ray let through (1 where its reach is 1 or less: rt_grid_whole_light's).
 void rt_grid_whole_took(inout RtGridWhole g, float3 light, float3 through) {
-    light *= through;
-    g.lit += rt_lum(light);
-    g.sum += light;
+    rt_strong_took(g.strong, light, rt_lum(light), through, rt_lum(light * through));
 }
 float3 rt_grid_whole_end(RtGridWhole g) {
-    return g.sum + g.rest * (g.open_ > 0.0f ? g.lit / g.open_ : 0.0f);
+    return rt_strong_light(g.strong);
 }
 // One of the cell's lights, drawn as often as it lays light at the point (every one looked at: rt_grid_whole_begin's cell), with the light of
 // all: in full light, what they all lay. By one ray where every light had its own. False: none lights it; else its ray as
@@ -1676,7 +1646,7 @@ float3 rt_grid_light_one(float3 at, float3 n, uint self, inout uint seed) {
 }
 float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     RtGridWhole g = rt_grid_whole_begin(at, n, self, shadowed);
-    [loop] for (uint k = 0u; k < g.run.y; ++k) {
+    [loop] for (uint k = 0u; k < g.turns; ++k) {
         float3 light, dir;
         float reach;
         uint slot;
@@ -1720,8 +1690,8 @@ float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, Sh
     return sum;
 }
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
-// its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
-// one shadow ray to it, through the water on the way where the eye is under it (rt_lamp_water). By the sun's glint
+// its grid cell's lights as a sphere of its own size by shade_highlight, its light square to it, through the water on the way
+// where the eye is under it (rt_lamp_water), shadowed by a ray to each of the two brightest there (rt_strong.hlsli). By the sun's glint
 // alone a sea or a bubble under a lava vent, a lamp or a star showed no light of theirs on it at all.
 float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes) {
     if (g_shade.grid.z == 0u) {
@@ -1737,11 +1707,15 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float3 from = rt_off(at, n);
-    float3 sum = float3(0.0f, 0.0f, 0.0f), rest = sum;
-    float open_ = 0.0f, lit = 0.0f;  // as rt_grid_light_whole: the traced glints unshadowed and as found
-    uint traced = 0u;
-    [loop] for (uint k = 0u; k < run.y; ++k) {
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
+    RtStrong strong = rt_strong_none();
+    const uint turns = run.y + min(run.y, kStrongRays);
+    [loop] for (uint k = 0u; k < turns; ++k) {
+        const bool asks = k >= run.y;
+        uint which = k;
+        if (asks && !rt_strong_asks(strong, k - run.y, which)) {
+            continue;
+        }
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + which) * 4u);
         const uint index = entry & 0xFFFFu;
         float4 place = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
         const uint kind_word = g_drops.Load(g_glow.x + index * 48u + 36u);
@@ -1774,21 +1748,15 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
             continue;
         }
         const float3 open_glint = glint * light * rt_lamp_water(to);
-        if (traced >= kGridWhole) {
-            rest += open_glint;
+        if (!asks) {
+            rt_strong_see(strong, k, open_glint, rt_lum(open_glint));
             continue;
         }
-        ++traced;
-        open_ += rt_lum(open_glint);
         const float reach = rt_short_of_light(from, l, far_, place);
-        float3 seen = open_glint;
-        if (reach > 1.0f) {
-            seen *= rt_through(from, l, reach, slot);
-        }
-        lit += rt_lum(seen);
-        sum += seen;
+        const float3 through = reach > 1.0f ? rt_through(from, l, reach, slot) : float3(1.0f, 1.0f, 1.0f);
+        rt_strong_took(strong, open_glint, rt_lum(open_glint), through, rt_lum(open_glint * through));
     }
-    return sum + rest * (open_ > 0.0f ? lit / open_ : 0.0f);
+    return rt_strong_light(strong);
 }
 float3 rt_grid_light_as(uint options, float3 at, float3 n, uint self, inout uint seed) {
     const bool shadowed = (options & kRtShadeLightRay) != 0u;
