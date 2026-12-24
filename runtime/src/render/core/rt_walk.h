@@ -85,7 +85,7 @@ namespace galaxy::render::core {
 enum class RtRes : std::uint8_t {
     None,
     ItemMap,                                           // the visibility buffer: item from 1, triangle (rg32ui)
-    Guide, GuideBefore, Normals, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
+    Guide, GuideBefore, Normals, NormalsBefore, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
     SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
@@ -229,14 +229,14 @@ inline constexpr RtNode kRtNodes[] = {
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
     // cache, which run for them whatever the sky and bounce light's part).
     {RtShader::Reflect, "reflect",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseOutBefore, RtRes::None, RtRes::Base, RtRes::None,
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::DiffuseOutBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
       RtRes::None, RtRes::GuideBefore},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     // The built-in denoiser (rt::BuiltInDenoiser): both signals together, five passes, wherever a part of them was traced and no outside
     // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read).
     {RtShader::DenoisePreblur, "denoise-preblur",
      {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::LightsSpec, RtRes::Guide, RtRes::Material, RtRes::Normals,
-      RtRes::ReflectHitInfo, RtRes::Motion, RtRes::GuideBefore, RtRes::SpecularOutBefore},
+      RtRes::ReflectHitInfo, RtRes::Motion, RtRes::GuideBefore, RtRes::SpecularOutBefore, RtRes::NormalsBefore},
      {RtRes::DiffusePre, RtRes::SpecularPre, RtRes::DenoiseMove}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoiseTemporal, "denoise-temporal",
      {RtRes::DiffusePre, RtRes::SpecularPre, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::DenoiseMove, RtRes::DiffuseSlowBefore,
@@ -462,6 +462,7 @@ struct RtResInfo {
 // The resource a `Before` is the frame before's image of; the resource itself otherwise.
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
+           : res == RtRes::NormalsBefore     ? RtRes::Normals
            : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
            : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
            : res == RtRes::PathVBefore       ? RtRes::PathV

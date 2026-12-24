@@ -1495,6 +1495,12 @@ bool a_reflections_history_goes_with_its_image() {
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
     ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by what the lobe hides");
+    // How a moving body faced then is read between its pixels from the whole normals, planted as the nearest pixel's packed one: a rocking hull's
+    // mirror image came apart in rings.
+    const auto whole = [](const std::string& text) { return holds(text, "rt_faced_then(g_guide_before, g_normals_before, centre + motion.xy, size, guide, motion.z, "); };
+    std::string packed = mirror;
+    packed.replace(packed.find("rt_faced_then("), 14u, "rt_unpack_normal(");
+    ok &= expect(whole(pre) && whole(mirror) && !whole(packed), "the way a moving body faced a frame ago is read between its pixels, whole");
     return ok & expect(holds(mirror, "rt_mirrored(") && holds(mirror, "kItemDynamic") && holds(mirror, "rr_mirror_share("), "rt_reflect.hlsl: a moving body's image by its own move");
 }
 
