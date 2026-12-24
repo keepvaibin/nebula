@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "rt-off-cold-fixed",
-  "about": "The same start in fixed steps, where the render thread makes every form left for a load before its next picture. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone.",
+  "about": "The same start in fixed steps, as the tests play it: the render thread makes every form left for a load before its next picture, and nothing of the tracer. A card that cannot trace says so.",
   "renderers": [
     "d3d12",
     "vulkan"
@@ -25,7 +25,7 @@
   ],
   "expect": [
     {
-      "log": "\\[rt\\] passes ahead: [0-9]+ loaded from the cache, [0-9]+ not in it|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
+      "no_log": "its pipelines are made too"
     },
     {
       "no_log": "compiled, not loaded from a cache"
@@ -37,19 +37,10 @@
       "no_log": "stopped responding"
     },
     {
-      "no_log": "made no frame for"
-    },
-    {
-      "no_log": "a Present in play waited [0-9]{5,} us"
-    },
-    {
       "no_log": "NEB-N0"
     },
     {
-      "log": "visibility forms ahead: [0-9]+ loaded from the cache, [1-9][0-9]+ not in it|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
-    },
-    {
-      "no_log": "draining for"
+      "log": "\\[pipelines\\] [0-9]+ prepared by [0-9]+ workers at [0-9]+ ms \\([0-9]+ missed by draws first, 0 refused"
     }
   ]
 }

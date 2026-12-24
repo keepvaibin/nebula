@@ -257,6 +257,8 @@ namespace {
         }
         expect(near(pParticle->mParticleScaleX, 1.0f) && pParticle->mPrmColorAlphaAnm == 255, "and is full size and bright after it");
         expect(near(ParticleEase::in(0, 17, 0.0f), 1.0f), "no share: full at once, as every other effect");
+        free(pWork);
+        free(pParticle);
     }
 }  // namespace
 
