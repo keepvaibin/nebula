@@ -2135,7 +2135,7 @@ static void a_wide_lobe_sees_no_speck() {
     double sums[2] = {0.0, 0.0}, mean = 0.0, most = 0.0;
     const int rays = 4000;
     for (int i = 0; i < rays; ++i) {
-        const float3 way = rt_ggx_way(up, eye, up, rough * rough, 4u, rt_random2(seed), seed);
+        const float3 way = rt_ggx_way(up, eye, up, rough * rough, rt_random2(seed));
         const double middle = light(g_blind ? sharp : drawn_out, way, 0.0f, 0.0f);
         mean += middle / rays;
         most = std::max(most, middle);

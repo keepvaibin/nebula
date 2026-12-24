@@ -600,6 +600,113 @@ void cases(float fault) {
     }
 }
 
+// The reflections' one draw of the lobe by two numbers (rt_sampling.hlsli rt_ggx_way) on rough metal, to grazing: the light of an even sky, of the horizon, of
+// what stands high and of a lamp where the mirror's way goes, against the lobe summed over every way; how many ways end under the surface before they are
+// held over it; and that numbers even over the picture stay even: 64 rays of a lattice, moved about at random, against the lobe's own scatter. The faults:
+// the cap's draw as it comes, and a draw again by white numbers where the facets hide the first (as it was), four times and then the mirror's own way.
+void one_draw_is_the_whole_lobe() {
+    double off = 0.0, under = 0.0, planted_off = 0.0, scatter[2] = {0.0, 0.0};
+    for (const float rough : {0.1f, 0.2f, 0.35f, 0.5f, 0.7f, 0.85f, 1.0f}) {
+        for (const float degrees : {0.5f, 30.0f, 60.0f, 75.0f, 85.0f, 89.0f}) {
+            const float alpha = rough * rough, slant = degrees * kPbrPi / 180.0f;
+            const float3 v(std::sin(slant), 0.0f, std::cos(slant)), mirror(-v.x, 0.0f, v.z);
+            const auto light = [&](const float3& l, double* sum, double weight) {
+                sum[0] += weight;
+                sum[1] += l.z < 0.15f ? weight : 0.0;
+                sum[2] += weight * std::max(l.z, 0.0f);
+                sum[3] += dot(l, mirror) > 0.94f ? weight : 0.0;
+            };
+            // The lobe over the visible normals' own points, each by its share: the closure's D and G2 (the cases above hold the two to it), without a ring too
+            // coarse for a smooth metal's.
+            double truth[4] = {}, plain[4] = {}, drawn[4] = {}, beneath = 0.0;
+            const float bound = rt_ggx_bound(v.z, alpha);
+            const int across = 700, count = 1 << 16;
+            for (int i = 0; i < across; ++i) {
+                for (int k = 0; k < across; ++k) {
+                    const float3 l = rt_ggx_reflect_in(kUp, v, alpha, bound, float2((static_cast<float>(i) + 0.5f) / across, (static_cast<float>(k) + 0.5f) / across));
+                    light(l, truth, rt_ggx_kept(kUp, v, l, alpha));
+                    light(rt_held_over(l, kUp), plain, 1.0);
+                }
+            }
+            for (int i = 0; i < count; ++i) {
+                const float2 u((static_cast<float>(i) + 0.5f) / count, static_cast<float>(std::fmod(i * 0.6180339887498949, 1.0)));
+                beneath += rt_ggx_drawn(kUp, v, alpha, u).z < 0.0f ? 1.0 / count : 0.0;
+                const float3 l = rt_ggx_way(kUp, v, kUp, alpha, u);
+                g_ok &= std::isfinite(l.x + l.y + l.z) && l.z >= 0.0f && std::fabs(dot(l, l) - 1.0f) < 1e-3f;
+                light(l, drawn, 1.0);
+            }
+            under = std::max(under, beneath);
+            for (int k = 1; k < 4; ++k) {
+                off = std::max(off, std::fabs(drawn[k] / drawn[0] - truth[k] / truth[0]));
+                planted_off = std::max(planted_off, std::fabs(plain[k] / plain[0] - truth[k] / truth[0]));
+            }
+            if (rough == 0.7f && degrees == 60.0f) {
+                uint seed = 5u;
+                const int rounds = 4000;
+                for (int form = 0; form < 2; ++form) {
+                    double square = 0.0;
+                    for (int n = 0; n < rounds; ++n) {
+                        const float2 moved = rt_random2(seed);
+                        double sum = 0.0;
+                        for (int i = 0; i < 64; ++i) {
+                            float2 u(static_cast<float>(std::fmod(i * 0.7548776662466927 + moved.x, 1.0)), static_cast<float>(std::fmod(i * 0.5698402909980532 + moved.y, 1.0)));
+                            float3 l = rt_ggx_way(kUp, v, kUp, alpha, u);
+                            if (form == 1) {
+                                l = mirror;
+                                for (int draw = 0; draw < 4; ++draw) {
+                                    const float3 way = rt_ggx_reflect_in(kUp, v, alpha, bound, u);
+                                    if (rt_random(seed) < rt_ggx_kept(kUp, v, way, alpha)) {
+                                        l = way;
+                                        break;
+                                    }
+                                    u = rt_random2(seed);
+                                }
+                            }
+                            sum += l.z / 64.0;
+                        }
+                        const double miss = sum - truth[2] / truth[0];
+                        square += miss * miss / rounds;
+                    }
+                    scatter[form] = std::sqrt(square);
+                }
+            }
+        }
+    }
+    const bool good = off < 0.015 && under < 0.004, refused = planted_off > 0.1 && scatter[1] > 1.7 * scatter[0];
+    g_ok &= good && refused;
+    std::printf("%s one draw of a rough metal's lobe: %.2f %% of the light elsewhere at most, %.2f %% of the ways under the surface\n", good ? "ok" : "FAIL", off * 100.0, under * 100.0);
+    std::printf("%s   planted: the cap's draw as it comes, %.1f %% elsewhere; drawn again by white numbers, 64 even rays scatter %.1f times as much (%.4f, %.4f)\n",
+                refused ? "refused" : "FAIL", planted_off * 100.0, scatter[1] / scatter[0], scatter[1], scatter[0]);
+
+    // A face that leans from the smooth normal: no way goes under it, and the light from above stays nearer the smooth lobe's than it did drawn again.
+    double folded_off = 0.0, again_off = 0.0, lowest = 1.0;
+    for (const float rough : {0.3f, 0.5f, 0.7f}) {
+        for (const float degrees : {30.0f, 60.0f, 75.0f}) {
+            const float alpha = rough * rough, slant = degrees * kPbrPi / 180.0f, lean = 15.0f * kPbrPi / 180.0f;
+            const float3 v(std::sin(slant), 0.0f, std::cos(slant)), face(std::sin(lean), 0.0f, std::cos(lean));
+            double sums[3] = {}, over = 0.0;
+            const int count = 1 << 16;
+            for (int i = 0; i < count; ++i) {
+                const float2 u((static_cast<float>(i) + 0.5f) / count, static_cast<float>(std::fmod(i * 0.6180339887498949, 1.0)));
+                const float3 smooth = rt_ggx_way(kUp, v, kUp, alpha, u), way = rt_ggx_way(kUp, v, face, alpha, u);
+                lowest = std::min(lowest, static_cast<double>(dot(way, face)));
+                sums[0] += smooth.z / count;
+                sums[1] += way.z / count;
+                if (dot(smooth, face) > 0.0f) {
+                    sums[2] += smooth.z;
+                    over += 1.0;
+                }
+            }
+            folded_off = std::max(folded_off, std::fabs(sums[1] / sums[0] - 1.0));
+            again_off = std::max(again_off, std::fabs(sums[2] / over / sums[0] - 1.0));
+        }
+    }
+    const bool held = lowest > -1e-5 && folded_off < again_off;
+    g_ok &= held;
+    std::printf("%s a face 15 degrees off the smooth normal: no way under it, the light from above %.1f %% off, drawn again %.1f %%\n", held ? "ok" : "FAIL", folded_off * 100.0,
+                again_off * 100.0);
+}
+
 }  // namespace
 
 // The room's light by the game's ambient colour and key light (rt_room.h) against the picture of a white ball lit from the eye, as the
@@ -682,6 +789,7 @@ static void body_that_fills_the_sky() {
 int main() {
     room_by_the_game();
     body_that_fills_the_sky();
+    one_draw_is_the_whole_lobe();
     cases(1.0f);
     std::printf("planted: a tenth too much\n");
     g_expect_off = true;

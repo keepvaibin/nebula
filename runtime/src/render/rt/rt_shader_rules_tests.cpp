@@ -2049,6 +2049,19 @@ bool a_lobes_way_is_drawn_once_for_all() {
         const std::string text = shader(name);
         ok &= expect(holds(text, "rt_ggx_way") && !holds(text, "rt_ggx_reflect("), (std::string(name) + ": the lobe's way is rt_ggx_way's").c_str());
     }
+    // By its caller's two numbers alone: no white one, no way but the lobe's. The planted fault: the mirror's own way where a draw is lost.
+    const std::string drawn = shader("rt_sampling.hlsli");
+    const auto even = [](const std::string& text) {
+        const std::string all_ = body(text, "float3 rt_ggx_drawn(") + body(text, "float3 rt_ggx_way(");
+        return holds(all_, "rt_ggx_from_cap(") && !holds(all_, "rt_random") && !holds(all_, "reflect(");
+    };
+    const std::string ends = "    return rt_ggx_from_cap(n, v, alpha, bound, float2(view";
+    std::string planted = drawn;
+    const std::size_t at = planted.find(ends);
+    ok &= expect(at != std::string::npos, "rt_sampling.hlsli: where the lobe's way ends");
+    planted.insert(at == std::string::npos ? 0u : at, "    return reflect(-v, n);\n");
+    ok &= expect(even(drawn) && !even(planted),
+                 "rt_sampling.hlsli: a way of the lobe takes its two numbers and no white one, and is never the mirror's own");
     return ok;
 }
 
