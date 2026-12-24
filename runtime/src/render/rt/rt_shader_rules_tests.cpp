@@ -2136,6 +2136,14 @@ bool every_history_forgets_by_one_rule() {
     walk << walk_in.rdbuf();
     // A spike's limit: the clear layer's and the air's by a ray's own light, the denoiser's by its history (rt_followed). None before it, and
     // none by the sky's light: those took a night stage's bounce and a lamp's small bright core out of the picture.
+    // A clear pixel the checkerboard left out is hidden by the same test as a traced one, never by its history alone, and is never filled from
+    // a hidden one: else a body moving in front of water wears a dotted rim of the water that was there.
+    ok &= expect(holds(shader("rt_clear_time.hlsl"), "const bool hidden = skipped && guide.a != 0.0f && rt_clear_hidden(pixel, guide.r);") &&
+                     holds(shader("rt_clear_time.hlsl"), "if ((raw.a <= 0.0f && (!skipped || hidden)) || guide.a == 0.0f") &&
+                     holds(shader("rt_checker.hlsli"), "if (rt_checker_same_surface(guide, other) && !rt_clear_hidden(at, other.r)) {") &&
+                     holds(shader("rt_common.hlsli"), "away > drawn_z + max(kClearSlack * drawn_z, 1.0f) * 1.001f") &&
+                     holds(shader("rt_transmit.hlsl"), "-s.at.z > drawn_z + slack * 1.001f"),
+                 "a left out clear pixel is hidden as a traced one is");
     ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_history.hlsli"), "if (has > usual) {"),
                  "each signal's one limit of a spike");
     for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_frame.hlsli"}) {

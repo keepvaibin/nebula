@@ -110,11 +110,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 guide = g_guide.Load(int3(pixel, 0));
     // Left out this frame, and not traced as a lone one (rt_checker_lone: rt_transmit.hlsl and rt_clear.hlsl wrote it).
     const bool skipped = rt_checker_skipped(id.xy) && !rt_checker_lone(pixel, g_guide, width, height);
+    // Left out, and behind what is drawn there: uncovered, as a traced one is. By its history alone the water stood on for a frame at every
+    // second pixel of a body that had moved in front of it, a dotted rim (a Luma before the Observatory's fall, 12-23).
+    const bool hidden = skipped && guide.a != 0.0f && rt_clear_hidden(pixel, guide.r);
     bool own = !skipped;  // what the pixel shows is its surface's own (traced, or a traced neighbour of it met)
     const float3 normal = rt_unpack_normal(guide.a);
-    const float4 raw = guide.a == 0.0f ? float4(0.0f, 0.0f, 0.0f, 0.0f)  // no clear surface, and off the layer's tiles nothing written
+    const float4 raw = guide.a == 0.0f || hidden ? float4(0.0f, 0.0f, 0.0f, 0.0f)  // no clear surface, and off the layer's tiles nothing written
                        : !skipped      ? g_clear.Load(int3(pixel, 0)) : filled(pixel, guide, width, height, own);
-    if ((raw.a <= 0.0f && !skipped) || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals
+    if ((raw.a <= 0.0f && (!skipped || hidden)) || guide.a == 0.0f || (g_more.z & 2048u) != 0u) {  // nothing clear here, or raw signals
         put(id, guide, raw.rgb, 1.0f, raw.a);
         return;
     }
