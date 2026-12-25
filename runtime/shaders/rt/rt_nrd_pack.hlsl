@@ -19,6 +19,7 @@
 #include "rt_denoise_common.hlsli"
 #include "rt_lobe.hlsli"
 #include "rt_nrd_words.hlsli"
+#include "rt_rr_motion.hlsli"
 #include "rt_same_surface.hlsli"
 
 Texture2D<float4> g_lamps : register(t9);      // rgb D, a its way; -1 no ray this frame, in each
@@ -33,6 +34,7 @@ Texture2D<float4> g_motion : register(t17);
 Texture2D<float2> g_whole : register(t18);        // rt_lights.hlsl g_lights_whole
 Texture2D<float2> g_whole_before : register(t19);  // and the frame before's
 Texture2D<float4> g_guide_before : register(t36);
+Texture2D<float4> g_normals_before : register(t37);
 RT_FORMAT(r32f) RWTexture2D<float> g_view_z : register(u0);
 RT_FORMAT(rgb10a2) RWTexture2D<float4> g_surface : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u2);
@@ -41,7 +43,7 @@ RT_FORMAT(r8) RWTexture2D<float> g_diffuse_trust : register(u4);
 RT_FORMAT(r8) RWTexture2D<float> g_specular_trust : register(u5);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u6);
 
-static const float kNrdChanging = 0.3f;  // the trust in a history of what changes by itself
+static const float kNrdChanging = 0.3f, kNrdChangingFaces = 0.1f;  // the trust in a history of what changes by itself: the body's light, and what faces mirror
 static const float kNowhere = 60000.0f;  // pixels: no place in the frame before
 
 // What a pixel is made of, by kinds whose light the denoiser never mixes: a body, metal, a body under a coat, and what shows itself and takes none.
@@ -107,6 +109,7 @@ struct About {
     float2 whole;          // how bright the lamps and the lines would be with nothing in their way, on the body (x) and over what the faces mirror (y); under 0: not known
     float2 lamps, others;  // how bright they are as this frame's rays found them, and what else there is: the bounce (x), what the mirrors see (y)
     float changing;        // the part of what the mirrors see that is a thing's that moves or changes by itself (a flame, a screen, a thing that runs by)
+    float way;             // how far off what they see stands, by the mean of its nearness; 0: they have no ray
 };
 void about_add(inout float2 sum, float light, float part, bool there) {
     sum += there ? float2(light, 1.0f) * part : float2(0.0f, 0.0f);
@@ -116,7 +119,7 @@ float about_mean(float2 sum) {
 }
 About about(int2 pixel, int2 size, float4 guide, bool lamps, bool bounces, bool mirrors) {
     float2 body = float2(0.0f, 0.0f), faces = body, lamp = body, shine = body, bounce = body, mirror = body;
-    float met = 0.0f;
+    float met = 0.0f, near = 0.0f;
     [loop] for (int k = 0; k < 9; ++k) {
         const int2 by = int2(k % 3, k / 3) - 1;
         const int3 at = int3(pixel + by, 0);
@@ -140,6 +143,7 @@ About about(int2 pixel, int2 size, float4 guide, bool lamps, bool bounces, bool 
                 [branch] if (ray.a > 0.0f) {
                     const float light = rt_ycocg_luma(max(rt_finite(ray.rgb), 0.0f)), told = g_hit_info.Load(at).z;
                     about_add(mirror, light, part, true);
+                    near += part / max(ray.a, 1.0f);
                     met += rt_met_changes(told) || rt_met_moves(told) ? light * part : 0.0f;
                 }
             }
@@ -151,6 +155,7 @@ About about(int2 pixel, int2 size, float4 guide, bool lamps, bool bounces, bool 
     const float open_ = rt_ycocg_luma(max(g_sky_light.rgb, 0.0f)), about_ = bounce.y > 0.0f ? about_mean(bounce) : open_;
     a.others = float2(about_, mirror.y > 0.0f ? about_mean(mirror) : about_);
     a.changing = mirror.x > 0.0f ? met / mirror.x : 0.0f;
+    a.way = mirror.y > 0.0f ? mirror.y / near : 0.0f;
     return a;
 }
 // How bright the lamps and the lines would have been a frame ago on the thing `item` where it stood then, between the pixels: by the same tent, which follows a light
@@ -192,6 +197,32 @@ float3 faced_then(int2 pixel, float3 n) {
     const float3 was = float3(dot(asfloat(RT_WIDE3(g_rows, then_)), own), dot(asfloat(RT_WIDE3(g_rows, then_ + 16u)), own), dot(asfloat(RT_WIDE3(g_rows, then_ + 32u)), own));
     return dot(was, was) > 0.0f ? normalize(was) : rt_normal_before(n);
 }
+// By how much (radians of the normal) the face that showed the pixel's mirror image a frame ago mirrored another direction: what a history that is taken from there
+// has wrong. The image is followed as for the denoisers' guides (rt_rr_guides.hlsl rr_mirror_motion). None on a flat mirror, nor on one that bends evenly; on brushed
+// or hammered metal the image slides from one of its hollows to the next. 0 where the place then is not known.
+float image_missed(int2 pixel, int2 size, float4 guide, float4 motion, float3 n, float3 faced, float way, float rough) {
+    const float3 at = denoise_place(pixel, guide.r);
+    const float2 centre = float2(pixel) + 0.5f;
+    const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], at + reflect(normalize(at), n) * way), on_then = rt_eye_ray(g_ray_before, centre + motion.xy) * motion.z;
+    float2 was;
+    if (!rr_seen_before(g_ray_before, rr_image(seen, on_then, faced), was)) {
+        return 0.0f;
+    }
+    was += denoise_bent(g_guide, g_normals, pixel, guide, size, n, faced, on_then, seen, rt_lobe_tells(rough, way, kRtSlowFrames));
+    const int2 q = int2(floor(was));
+    if (any(q < 0) || any(q >= size) || all(abs(was - centre) < 0.05f)) {
+        return 0.0f;
+    }
+    const float4 there = g_guide_before.Load(int3(q, 0));
+    if (!denoise_same_item(guide, there)) {
+        return 0.0f;
+    }
+    const float3 on = rt_eye_ray(g_ray_before, float2(q) + 0.5f) * there.r;
+    const float3 asks = normalize(normalize(seen - on) - normalize(on));
+    return distance(rt_faced_then(g_guide_before, g_normals_before, was, size, guide, there.r, asks), asks);
+}
+
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -246,14 +277,18 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             const bool own = rt_lobe_changes(pixel);
             diffuse_trust = own ? kNrdChanging : 1.0f;
-            specular_trust = own ? kNrdChanging : 1.0f;
+            specular_trust = own ? kNrdChangingFaces : 1.0f;
             // Every pixel has both trusts, on the board too.
             const About light = about(pixel, size, guide, lamps, bounces, mirrors);
-            specular_trust = min(specular_trust, lerp(1.0f, kNrdChanging, light.changing));
+            specular_trust = min(specular_trust, lerp(1.0f, kNrdChangingFaces, light.changing));
             const float2 stood = float2(pixel) + 0.5f + motion.xy;
             const int2 was = int2(floor(stood));
             [branch] if (motion.z > 0.0f && all(was >= 0) && all(was < size)) {
-                specular_trust = min(specular_trust, nrd_trust_turned(distance(faced_then(pixel, n), rt_normal_before(n)), rough));
+                const float3 faced = faced_then(pixel, n);
+                specular_trust = min(specular_trust, nrd_trust_turned(distance(faced, rt_normal_before(n)), rough, kNrdTurnStill));
+                [branch] if (light.way > 0.0f) {
+                    specular_trust = min(specular_trust, nrd_trust_turned(image_missed(pixel, size, guide, motion, n, faced, light.way, rough), rough, kNrdImageStill));
+                }
                 [branch] if (light.whole.x >= 0.0f && (g_pass.w & 8u) != 0u && rt_same_surface_before(guide, g_guide_before.Load(int3(was, 0)), motion.z)) {
                     const float2 before = whole_before(stood, guide, size);
                     diffuse_trust = min(diffuse_trust, nrd_trust(nrd_went(light.whole.x, before.x) * nrd_theirs(light.lamps.x, light.others.x)));

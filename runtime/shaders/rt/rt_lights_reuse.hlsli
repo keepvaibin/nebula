@@ -41,8 +41,9 @@ float lamp_first(float drawn, uint number) {
 
 // The candidates, High's and Ultra's and those of the presets below: of more lamps than this, so many of them alone, one out of each even part of their list, each standing for that part. The number in the
 // list of the `k`-th of `tries` out of `reaching`, by one number `u` for all of them (lamp_first's): a lamp is among them as often as any other, none is twice,
-// and they come in the list's order.
-static const uint kLampTries = 8u, kLampTriesFew = 4u;
+// and they come in the list's order. Of more than are asked nobody knows what all of them lay together, nor when it changes (rt_lights.hlsl g_lights_whole): with eight
+// asked, a garden's wall showed two thirds of its brightness for the first pictures after its lamps had come into view.
+static const uint kLampTries = 16u, kLampTriesFew = 4u;
 uint lamp_tried(uint k, uint tries, uint reaching, float u) {
     return min(uint((float(k) + u) * (float(reaching) / float(tries))), reaching - 1u);
 }
