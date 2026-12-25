@@ -39,6 +39,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -2429,6 +2430,78 @@ bool a_look_off_the_waters_underside_meets_no_other_wave() {
     return ok;
 }
 
+// In the sea's face each pixel is of the side its look begins on (rt_frame.hlsli rt_eye_halves): every pass that asks whether the eye is under
+// water asks rt_eye_under, told the pixel's side first. Planted: a pass that reads the frame's bit has the whole picture go over at once.
+bool each_pixel_is_of_its_own_side_of_the_sea() {
+    bool ok = expect(holds(body(shader("rt_frame.hlsli"), "bool rt_eye_under()"), "return ((g_more.z & 4096u) != 0u) != s_rt_eye_other;"),
+                     "rt_frame.hlsli: the pixel's side stands over the eye's");
+    for (const char* const name : {"rt_apply.hlsl", "rt_sun.hlsl", "rt_lights.hlsl", "rt_line_light.hlsl", "rt_lines.hlsli", "rt_air.hlsli", "rt_volume.hlsl", "rt_scatter.hlsl",
+                                   "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_transmit.hlsl"}) {
+        const std::string text = shader(name);
+        const bool told = holds(text, "rt_eye_side((") || holds(text, "rt_eye_side_clear(") || holds(text, "rt_eye_side_column(") || std::string(name) == "rt_lines.hlsli";
+        ok &= expect(told && !holds(text, "g_more.z & 4096u") && !holds(text, "g_more.z & (4096u"), (std::string(name) + ": the water by the pixel's own side").c_str());
+    }
+    ok &= expect(holds(shader("rt_water_vis.hlsli"), "const float from = rt_eye_halves() ? kEyeLens : 0.0f;"), "rt_water_vis.hlsli: the look at the sea begins at the lens");
+    // Turned the other way round the sea was drawn from over it as its underside and from under it as its top.
+    // In the pixel's own look and in the short ones by the eye alike.
+    for (const char* const look : {"bool water_rings_seen(", "bool water_ring_near("}) {
+        ok &= expect(holds(body(shader("rt_water_vis.hlsli"), look), "under = query.CommittedTriangleFrontFace() != ring_wound_under(ring);"),
+                     "rt_water_vis.hlsli: a face of the sea wound down into it shows its front from over it");
+    }
+    ok &= expect(constant(shader("rt_frame.hlsli"), "kEyeLens") == 25.0, "rt_frame.hlsli kEyeLens is rt_walk.h's kRtEyeLens");
+    // A look that meets no water is of the side it begins on: the camera's, by one short look a tile through the sea as it is drawn, or the other where the
+    // look goes through the sea before the lens. Both looks on a frame of halves alone. Planted: either of them asked on every frame.
+    const auto asked_on_halves_alone = [](const std::string& vis) {
+        const auto once = [&vis](const char* what) { return vis.find(what) != std::string::npos && vis.find(what, vis.find(what) + 1u) == std::string::npos; };
+        return once("water_eye_under(table_items()") && once("water_begins_under(") &&
+               holds(vis, "[branch] if (g_pass.x == 1u && g_pass.y == 1u && rt_eye_halves()) {\n            s_eye_under = water_eye_under(table_items());\n        }\n") &&
+               holds(vis, "[branch] if (g_pass.y == 1u && rt_eye_halves()) {\n            under = water_begins_under(centre, table_items(), s_eye_under);\n        }\n");
+    };
+    const std::string vis = shader("rt_primary_vis.hlsl");
+    ok &= expect(asked_on_halves_alone(vis), "rt_primary_vis.hlsl: the short looks at the sea by the eye are asked on a frame of halves alone");
+    for (const char* const asks : {"g_pass.y == 1u && rt_eye_halves()) {\n            s_eye_under", "g_pass.y == 1u && rt_eye_halves()) {\n            under"}) {
+        std::string every = vis;
+        if (const std::size_t guard = every.find(asks); guard != std::string::npos) {
+            every.replace(guard, std::strlen("g_pass.y == 1u && rt_eye_halves()"), "g_pass.y == 1u");
+        }
+        ok &= expect(!asked_on_halves_alone(every), "planted: such a look on an ordinary frame is refused");
+    }
+    const std::string sea = shader("rt_water_vis.hlsli");
+    ok &= expect(constant(sea, "kEyeLook") == 40.0, "rt_water_vis.hlsli kEyeLook is the lens and the wind's waves together");
+    ok &= expect(holds(sea, "2.0f * kEyeLook, items, t, under) ? t > kEyeLook : g_eye_sea.w < 0.0f;") && holds(sea, "kEyeLens, items, t, under) ? !under : eye_under;") &&
+                     holds(shader("rt_surface.hlsl"), "over.a == 0.0f ? rt_empty_under(over) : rt_look_under(pixel);"),
+                 "a look that meets no water is of the side it begins on, by the sea as it is drawn");
+    // Every reader of the surfaces has that side, not the filter's alone: with the denoiser of Ray Reconstruction g_pass.y is 0, and by it the
+    // empty pixels fell back to the still plane.
+    ok &= expect(holds(shader("rt_surface.hlsl"), "const float4 over = g_pass.w != 0u ? g_clear_guide.Load(int3(pixel, 0))") &&
+                     holds(shader("rt_surface.hlsl"), "[branch] if (rt_eye_halves() && (!second || p.guide.a != 0.0f)) {"),
+                 "rt_surface.hlsl: the side of every pixel, whoever reads it");
+    // The air's volume: a column is of its middle pixel's side, its integral says so, and a pixel by the water's line reads its own side's
+    // columns alone. Planted: a column by the still plane (Bonefin's sky went blue at once), and the four columns about a pixel as they come.
+    const std::string air = shader("rt_air.hlsli");
+    const auto columns_by_the_pixel = [](const std::string& text) {
+        return holds(body(text, "void rt_eye_side_column("), "rt_eye_side((uint(sides.Load(int3(int2(middle), 0)).b * 255.0f + 0.5f) & kSurfaceUnder) != 0u);") &&
+               holds(body(text, "bool air_column("), "return under == rt_eye_under();") &&
+               holds(body(text, "float4 rt_air_seen("), "[branch] if (rt_eye_halves()) {\n        own = air_own(");
+    };
+    ok &= expect(columns_by_the_pixel(air) && holds(shader("rt_scatter.hlsl"), "rt_air_told(") && holds(shader("rt_scatter.hlsl"), "rt_eye_side_column(g_sides, id.xy);") &&
+                     holds(shader("rt_volume.hlsl"), "rt_eye_side_column(g_sides, froxel.xy);"),
+                 "the air's columns are of the pixels' sides, and a pixel reads its own side's");
+    for (const auto& [from, to] : {std::pair{"rt_eye_side((uint(sides.Load(int3(int2(middle), 0)).b * 255.0f + 0.5f) & kSurfaceUnder) != 0u);", "rt_eye_side(rt_look_under(middle));"},
+                                   std::pair{"return under == rt_eye_under();", "return true;"}}) {
+        std::string planted = air;
+        if (const std::size_t at = planted.find(from); at != std::string::npos) {
+            planted.replace(at, std::strlen(from), to);
+        }
+        ok &= expect(!columns_by_the_pixel(planted), "planted: columns by the still plane, or read across the line, are refused");
+    }
+    // Sea Slide's water is tilted by up to 14 degrees (0.0025 x 100). The eye 3 under a face that falls away before it, a look 5 degrees up: it is out of
+    // the water before the lens. Planted: by the level plane at the eye the look still begins in it, and the sky there was water.
+    const double tilt = std::atan(0.0025 * 100.0), up = 5.0 / 57.29578;
+    ok &= expect(25.0 * std::sin(up) - (3.0 - 25.0 * std::tan(tilt)) > 0.0 && 25.0 * std::sin(up) - 3.0 < 0.0, "a look out through a tilted wave begins over it");
+    return ok;
+}
+
 // Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
@@ -2885,7 +2958,7 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(fine_lobes(mirror) && !all_shells.empty() && !fine_lobes(all_shells) && !all_sprites.empty() && !fine_lobes(all_sprites),
                  "rt_reflect.hlsl: the shells and the particles in the lobes that show them");
     ok &= expect(holds(shade, "if ((g_more.z & kRtHasWater) == 0u) {") && holds(indirect, "rt_water_way(from, dir,"), "rt_indirect.hlsl: no water in the scene, none walked for");
-    ok &= expect(holds(sun, "rt_step_on_triangle(a.item - 1u, own_triangle, s.at, step_, kWithinEdge) * step_;") && holds(sun, "if (rt_part(kPartSun) >= 3u || (g_more.z & 4096u) != 0u)"),
+    ok &= expect(holds(sun, "rt_step_on_triangle(a.item - 1u, own_triangle, s.at, step_, kWithinEdge) * step_;") && holds(sun, "if (rt_part(kPartSun) >= 3u || rt_eye_under())"),
                  "rt_sun.hlsl: the corners read once, and both layers keep the tint and the caustics on their sun's way");
     // What was tried and showed on the films of 12-19 stays as it was: the sun's colour through water, every lamp through glass, three neighbours
     // of the bounce (two now: a full-size gather has four times the reservoirs), the faint glints. Planted: the sun by solid things alone whatever the scene, one lamp for glass.
@@ -3267,6 +3340,7 @@ int main(int argc, char** argv) {
     ok &= the_waves_light_is_laid_on_after_the_filters();
     ok &= a_miss_in_water_is_deep_water();
     ok &= a_look_off_the_waters_underside_meets_no_other_wave();
+    ok &= each_pixel_is_of_its_own_side_of_the_sea();
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();

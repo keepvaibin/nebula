@@ -626,8 +626,9 @@ void GameScene::draw3D() const {
     Frame::sceneBegin(sceneCamera);
     Vec3f surface;
     Vec3f surfaceUp;
-    if (WaterAreaFunction::findSurfaceOver(MR::getCamPos(), &surface, &surfaceUp)) {
-        Frame::sceneInWater(&surface.x, &surfaceUp.x);  // ray tracing's view from inside the water (its medium, Snell's window)
+    bool inWater;
+    if (WaterAreaFunction::findSurfaceBy(MR::getCamPos(), 200.0f, &surface, &surfaceUp, &inWater)) {
+        Frame::sceneByWater(&surface.x, &surfaceUp.x, inWater);  // ray tracing's view from inside the water (its medium, Snell's window)
     }
     GameLightSignal::frame();    // the ray-tracing record opens (the game's own lamps, the sun, the landing cue's input)
     luma::draw::light::frame();  // the mods' lights (draw.light); one load while no mod has one

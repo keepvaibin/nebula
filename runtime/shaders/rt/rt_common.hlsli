@@ -282,6 +282,26 @@ float3 place_at(int2 pixel) {
     return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * -rt_eye_z(g_depth, depth);
 }
 
+// The side a pixel's look begins on, on a frame of halves, by the place it begins at. Never by what it shows: past the round horizon of a ball of
+// water (Bonefin) the sky lies under the plane by the eye, as a cave's wall does beside a channel, and stood there as a black or turquoise band.
+bool rt_look_under(int2 pixel) {
+    return rt_sea_over(rt_eye_ray(g_ray, float2(pixel) + 0.5f) * kEyeLens) < 0.0f;
+}
+// The same of a pixel that meets nothing clear, by the clear layer's guide there, which holds it by the sea as it is drawn (rt_primary_vis.hlsl).
+bool rt_empty_under(float4 clear_guide) {
+    return clear_guide.g != 0.0f;
+}
+// One on the sea by the face it met, which its word holds (rt_primary_vis.hlsl). For the clear layer's passes, whose words are bound.
+bool rt_clear_under(int2 pixel) {
+    const uint2 named = g_item_map.Load(int3(pixel, 0));
+    return named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u ? (named.y & 1u) != 0u : rt_look_under(pixel);
+}
+void rt_eye_side_clear(int2 pixel) {
+    [branch] if (rt_eye_halves()) {
+        rt_eye_side(rt_clear_under(pixel));
+    }
+}
+
 uint3 arena_words(uint arena, uint at) {
     switch (arena) {
     case 0u: return g_arena0.Load3(at);

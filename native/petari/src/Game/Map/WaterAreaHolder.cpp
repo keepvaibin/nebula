@@ -10,6 +10,7 @@
 #include "Game/Screen/WaterCameraFilter.hpp"
 #include "Game/Util/AreaObjUtil.hpp"
 #include "Game/Util/CameraUtil.hpp"
+#include "Game/Util/GravityUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/Util/ScreenUtil.hpp"
@@ -185,6 +186,16 @@ bool WaterAreaFunction::findSurfaceOver(const Vec3f& rPos, Vec3f* pPoint, Vec3f*
     pPoint->set(info.mSurfacePos);
     pUp->set(info.mSurfaceNormal);
     return true;
+}
+
+bool WaterAreaFunction::findSurfaceBy(const Vec3f& rPos, f32 reach, Vec3f* pPoint, Vec3f* pUp, bool* pInWater) {
+    *pInWater = findSurfaceOver(rPos, pPoint, pUp);
+    if (*pInWater || !MR::isExistSceneObj(SceneObj_WaterAreaHolder)) {
+        return *pInWater;
+    }
+
+    Vec3f down;
+    return MR::calcGravityVector(::getWaterAreaHolder(), rPos, &down, nullptr, nullptr) && findSurfaceOver(rPos + down * reach, pPoint, pUp);
 }
 
 f32 WaterAreaFunction::getCameraWaterDepth() {

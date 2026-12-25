@@ -1440,6 +1440,7 @@ bool the_water_rings_are_traced_under_their_draw() {
     const auto uploaded_flags = [&](std::uint32_t id) { return table_word(id, 1u); };
     float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
     water::Vec3 eye{100.0f, 400.0f, 1500.0f};
+    std::array<float, 4> eye_sea{};  // RtFrameInput::eye_sea of the next frames
     const auto water_frame = [&](bool drawn, bool paths = false, std::uint64_t budget = 0u, bool water = true) {
         ++world.frame_index;
         RtFrameInput in = world.input();
@@ -1459,6 +1460,9 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         in.instances = instances;
         in.water = water;
+        std::copy(eye_sea.begin(), eye_sea.end(), in.eye_sea);
+        in.under_water = eye_sea[3] < 0.0f;
+        in.clear = in.clear || eye_sea[1] != 0.0f;  // (the water's T is the clear layer's)
         // A camera turned a quarter about y and moved: the rows' places and normals go through it.
         float view[3][4] = {{0.0f, 0.0f, 1.0f, 10.0f}, {0.0f, 1.0f, 0.0f, -20.0f}, {-1.0f, 0.0f, 0.0f, 30.0f}};
         for (auto& row : view) {
@@ -1494,7 +1498,7 @@ bool the_water_rings_are_traced_under_their_draw() {
     for (unsigned f = 0; f < 4u; ++f) {
         last = water_frame(true, false, 0u, false);
     }
-    unsigned early = 0u, waited = 0u, wrong = 0u;
+    unsigned early = 0u, waited = 0u, wrong = 0u, stood_wrong = 0u;
     for (; early < 40u; ++early) {
         last = water_frame(true, false, 1u);
         // Two bodies (the bowl, the channel) may come in apart, each whole: draws hidden only beside rings in the scene, and all
@@ -1508,11 +1512,14 @@ bool the_water_rings_are_traced_under_their_draw() {
                         last.water_hidden);
         }
         waited += none && last.water_rings != 0u ? 1u : 0u;
+        // What the next walk's start may leave of the game's water: nothing while a ring is still to come, and only in the frame after.
+        const bool stood = walk.water_stood(world.frame_index + 1u);
+        stood_wrong += (stood && !whole) || (whole && !stood) || walk.water_stood(world.frame_index) || walk.water_stood(world.frame_index + 2u) ? 1u : 0u;
         if (whole) {
             break;
         }
     }
-    ok &= expect(wrong == 0u, "the first frames: a body's draws stand until all its rings are there, and its rings come in together");
+    ok &= expect(wrong == 0u && stood_wrong == 0u, "the first frames: a body's draws stand until all its rings are there, and its rings come in together");
     ok &= expect(waited != 0u && early < 40u, "the rings' first builds took frames, and then they all stood in for the draws");
     for (unsigned f = 0; f < 6u; ++f) {
         last = water_frame(true);
@@ -1550,6 +1557,33 @@ bool the_water_rings_are_traced_under_their_draw() {
             }
         }
         ok &= expect(holds, "the box of the frame's water holds its rings");
+    }
+    // The camera in the sea's face: a frame of halves (rt_eye_halves) has the way out of the water in its constants and runs both builds of the
+    // water's T, each for its own side's pixels; well over the sea or under it, one build and no way.
+    {
+        const auto at_height = [&](float over) {
+            uploads.clear();
+            eye_sea = {0.0f, 1.0f, 0.0f, over};
+            const unsigned t0 = rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::Transmit)],
+                           u0 = rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::TransmitUnder)];
+            last = water_frame(true);
+            unsigned ways = 0u;
+            for (const auto& [words, bytes] : uploads) {
+                if (words != nullptr && bytes >= sizeof(RtFrameConstants) && bytes < sizeof(RtFrameConstants) + 256u) {
+                    RtFrameConstants fc{};
+                    std::memcpy(&fc, words, sizeof(fc));
+                    ways += fc.eye_sea[1] == 1.0f && fc.eye_sea[3] == over ? 1u : 0u;
+                }
+            }
+            return std::array<unsigned, 3>{ways != 0u ? 1u : 0u, rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::Transmit)] - t0,
+                                           rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::TransmitUnder)] - u0};
+        };
+        ok &= expect(at_height(2.0f) == std::array<unsigned, 3>{1u, 1u, 1u} && at_height(-2.0f) == std::array<unsigned, 3>{1u, 1u, 1u},
+                     "in the sea's face: the picture is of two halves, over the water and under it");
+        ok &= expect(at_height(300.0f) == std::array<unsigned, 3>{0u, 1u, 0u} && at_height(-300.0f) == std::array<unsigned, 3>{0u, 0u, 1u},
+                     "well off the face the whole picture is of the eye's own side");
+        eye_sea = {};
+        last = water_frame(true);
     }
     // As placed: each sea's own copy with no mask (no ray meets it), each ring under its id with the sea's mask.
     std::uint32_t flat_unmasked = 0u, flat_masked = 0u, rings_masked = 0u, rings_unmasked = 0u;
@@ -3754,6 +3788,49 @@ bool the_lamps_light_is_known_a_frame_on() {
     return ok;
 }
 
+// The surfaces' pass is told that this frame's clear layer says on which side of the sea each pixel is (g_pass.w), with either denoiser: told with
+// the built-in one alone (g_pass.y), a picture for Ray Reconstruction had the sky over a ball of water on the still plane's side.
+bool each_denoiser_has_the_side_of_every_pixel() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto told = [&](bool guides, bool clear) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.parts = kRtPartsHigh;
+        in.guides = guides;
+        in.clear = clear;
+        std::vector<RtUpload> uploads;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        (void)walk.frame(in);
+        std::uint32_t word = ~0u;
+        for (const RtUpload& up : uploads) {
+            if (up.cpu != nullptr && up.gpu == rt::fake::log().shader_pass_constants[static_cast<unsigned>(RtShader::Surface)]) {
+                RtPassConstants pc{};
+                std::memcpy(&pc, up.cpu, sizeof(pc));
+                word = pc.pass[3];
+            }
+        }
+        return word;
+    };
+    for (const bool guides : {false, true}) {
+        (void)told(guides, true);
+        ok &= expect(told(guides, true) == 1u, "with a clear layer its surfaces say every pixel's side");
+        ok &= expect(told(guides, false) == 0u, "without one the still plane does");
+    }
+    walk.stop();
+    return ok;
+}
+
 // The shaders are told of an outside denoiser (g_more.z kRtRawSignals) with its guides alone.
 bool the_signals_go_raw_only_with_the_guides() {
     bool ok = true;
@@ -5352,6 +5429,17 @@ bool the_game_passes_the_trace_stands_for_are_left_out() {
     ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true))) == RtStandsFor::None &&
                      rt_stands_for(draw(NEBULA_LAYER_SCREEN, 0u, NEBULA_SHADER_TEX_VERTEX_ALPHA, 0u)) == RtStandsFor::None,
                  "the player's body and a screen draw stay");
+    // OceanSphere::draw: a ball of water's face, drawn before the tracer's point. Kept, it stood as a flat film where the camera looks over the
+    // traced waves of the ball it is by (Bonefin). Away from the water, with the clear layer off or before its rings are built, it is the game's.
+    RtRasterDraw ball = draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_DRAW + 9u, NEBULA_SHADER_OCEAN_SPHERE, depth(true, NEBULA_COMPARE_LEQUAL, false));
+    ok &= expect(rt_stands_for(ball) == RtStandsFor::None, "a ball of water stays the game's with the camera away from it, and before its rings stood");
+    ball.by_sea = true;
+    ok &= expect(rt_stands_for(ball) == RtStandsFor::WaterBall, "with the camera by its face the traced ball stands for it");
+    ball.clear_traced = false;
+    ok &= expect(rt_stands_for(ball) == RtStandsFor::None, "with the clear layer untraced it stays the game's");
+    RtRasterDraw bowl = draw(NEBULA_LAYER_SCENE, NEBULA_CATEGORY_DRAW + 9u, NEBULA_SHADER_OCEAN_BOWL, depth(true, NEBULA_COMPARE_LEQUAL, false));
+    bowl.by_sea = true;
+    ok &= expect(rt_stands_for(bowl) == RtStandsFor::None, "a sea drawn after the tracer's point is left out with the clear layer's draws, not here");
     // MarioActor::drawReflectModel, shadow mode 2: the depth pass and the added texture, both front faces culled.
     constexpr std::uint32_t kFront = std::uint32_t{NEBULA_CULL_FRONT} << 15u;
     constexpr std::uint32_t kAdded = NEBULA_BLEND_ADD | NEBULA_FACTOR_SRC_ALPHA << 2u | NEBULA_FACTOR_ONE << 6u | 1u << 17u;
@@ -5606,7 +5694,7 @@ bool the_eye_dives_where_the_surface_is(bool planted) {
     const float point[3] = {500.0f, 100.0f, -200.0f}, up[3] = {0.0f, 1.0f, 0.0f}, none[3] = {0.0f, 0.0f, 0.0f};
     const auto at = [&](bool was, bool is, float from, float to, float t, const float (&way)[3]) {
         const float eye[3] = {0.0f, from + (to - from) * t, 0.0f};
-        return planted ? is : core::eye_in_water(was, is, point, way, eye, t);
+        return planted ? is : core::eye_in_water(core::eye_water(was, is, point, way, eye), t, 0.0f);
     };
     bool ok = true;
     for (int k = 0; k <= 10; ++k) {
@@ -5615,6 +5703,54 @@ bool the_eye_dives_where_the_surface_is(bool planted) {
         ok &= at(true, false, 80.0f, 140.0f, t, up) == (t < 0.33f);
         ok &= at(true, true, 80.0f, 60.0f, t, up) && !at(false, false, 180.0f, 160.0f, t, up);
         ok &= at(false, true, 140.0f, 80.0f, t, none) == (t >= 0.5f);  // no plane given: the nearer step's
+    }
+    return ok;
+}
+
+// And by the surface as it is drawn (rt_water_raised), not by the plane it lies on at rest: Beach Bowl's camera on its way down, two units a
+// picture, with the swell 12 units up there is under water from the first picture its eye is under that wave, and with a hollow 12 deep not
+// before it is under that. By the still plane (the planted fault) the six pictures between were drawn from the wrong side.
+bool the_eye_dives_where_the_wave_is(bool planted) {
+    const float point[3] = {0.0f, -854.1f, 0.0f}, up[3] = {0.0f, 1.0f, 0.0f}, none[3] = {0.0f, 0.0f, 0.0f};
+    bool ok = true;
+    for (const float raised : {12.0f, -12.0f, 0.0f}) {
+        for (int k = 0; k < 60; ++k) {
+            const float eye[3] = {1500.0f, -794.0f - 2.0f * static_cast<float>(k), 2200.0f};
+            const bool still = eye[1] < point[1];
+            const core::EyeWater by = core::eye_water(still, still, point, up, eye);
+            ok &= core::eye_in_water(by, 1.0f, planted ? 0.0f : raised) == (eye[1] < point[1] + raised);
+        }
+    }
+    // No surface known: the step's word whatever the waves do. One the eye went by on another side than its steps say (an area's wall): theirs.
+    const float eye[3] = {0.0f, -850.0f, 0.0f};
+    ok &= core::eye_in_water(core::eye_water(true, true, point, none, eye), 0.5f, -30.0f) && core::eye_in_water(core::eye_water(true, true, point, up, eye), 0.5f, 0.0f);
+    return ok;
+}
+
+// The picture is one of halves for as long as some look's beginning at the lens is on another side of the sea than another's, and at the first
+// height where all are over it or under it the eye is on that side itself: no picture goes over as a whole. Planted: the eye as a point.
+bool the_camera_goes_through_the_sea_by_halves(bool planted) {
+    const float ray[4] = {2.0f / 1280.0f, -1.0f, -1.125f / 720.0f, 0.5625f}, viewport[4] = {0.0f, 0.0f, 1280.0f, 720.0f};
+    bool ok = !rt_eye_halves({0.0f, 0.0f, 0.0f, 0.0f}, ray, viewport);
+    for (const float pitch : {0.0f, 0.4f, -0.4f, 1.2f}) {
+        const float up[3] = {0.0f, std::cos(pitch), std::sin(pitch)};
+        const auto under = [&](float over, float x, float y) {  // whether the look through a pixel begins under the sea
+            const float lens = planted ? 0.0f : kRtEyeLens;
+            return over + lens * (up[0] * (x * ray[0] + ray[1]) + up[1] * (y * ray[2] + ray[3]) - up[2]) < 0.0f;
+        };
+        int before = 0;
+        for (float over = 60.0f; over > -60.0f; over -= 0.5f) {
+            int below = 0;
+            for (int y = 0; y < 18; ++y) {
+                for (int x = 0; x < 32; ++x) {
+                    below += under(over, 40.0f * (static_cast<float>(x) + 0.5f), 40.0f * (static_cast<float>(y) + 0.5f)) ? 1 : 0;
+                }
+            }
+            ok &= below - before <= 576 / 6;  // half a unit down brings no more than a sixth of the picture under
+            before = below;
+            ok &= (below == 0 || below == 576) || rt_eye_halves({up[0], up[1], up[2], over}, ray, viewport);
+        }
+        ok &= before == 576;
     }
     return ok;
 }
@@ -6096,6 +6232,11 @@ int main(int argc, char** argv) {
     ok &= a_mesh_without_normals_is_round_where_its_faces_are();
     ok &= expect(the_eye_dives_where_the_surface_is(false), "a picture between two steps is under water where its own eye is");
     ok &= expect(!the_eye_dives_where_the_surface_is(true), "planted: every picture of the step by the step's word");
+    ok &= expect(the_eye_dives_where_the_wave_is(false), "the eye is under water where the wave over it is, not where the sea lies at rest");
+    ok &= expect(!the_eye_dives_where_the_wave_is(true), "planted: the still plane, with the wave 12 units over it or under it");
+    ok &= expect(each_denoiser_has_the_side_of_every_pixel(), "either denoiser's frame has each pixel's side of the sea");
+    ok &= expect(the_camera_goes_through_the_sea_by_halves(false), "the picture goes under the sea by the wave's line across it, not whole");
+    ok &= expect(!the_camera_goes_through_the_sea_by_halves(true), "planted: the eye as a point, the whole picture over in one frame");
     ok &= expect(level_ground_is_lit_as_its_plane(false), "level ground is lit as its plane up to its rim, and a hill keeps its own normals");
     ok &= expect(!level_ground_is_lit_as_its_plane(true), "planted: the lawn with the normals it came with");
     if (!ok) {

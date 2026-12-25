@@ -354,6 +354,9 @@ void lights_at(uint3 id, out float4 held) {
         return;
     }
     const float4 guide = g_guide.Load(int3(pixel, 0)), motion = g_motion.Load(int3(pixel, 0)), material = g_material.Load(int3(pixel, 0));
+    [branch] if (rt_eye_halves()) {
+        rt_eye_side((uint(material.b * 255.0f + 0.5f) & kSurfaceUnder) != 0u);
+    }
     // A thing that shows itself is asked nothing: no ray, and no share in what its neighbours take.
     [branch] if (!second && guide.a != 0.0f && rt_takes_none(material.b)) {
         g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
@@ -425,7 +428,7 @@ void lights_at(uint3 id, out float4 held) {
         canon.slot = 0u;
         g_lamp_on = on;
         // What the candidates would lay on the body and show on the faces, unshadowed (lamp_all_shown); the highlight's way by nearness.
-        const bool under = (g_more.z & 4096u) != 0u;
+        const bool under = rt_eye_under();
         float3 all_light = float3(0.0f, 0.0f, 0.0f), all_shine = float3(0.0f, 0.0f, 0.0f);
         float shine_near = 0.0f;
         const float start = some ? lamp_first(rt_sample(id.xy, s_lamps_frame, kSampleLightTry).y, rt_hash(seed ^ 0x7F4A7C15u)) : 0.0f;

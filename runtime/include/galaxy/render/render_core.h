@@ -631,7 +631,8 @@ private:
         std::uint32_t rows_base = 0u;
         gpu::Address rows_address = 0u, instances = 0u, ring_vertices = 0u, ring_indices = 0u;
         bool between = false, same_list_ring = false;
-        bool eye_in_water = false;  // the drawn camera, at t (core::eye_in_water)
+        core::EyeWater eye_water;   // the drawn camera, at t, to the water by it
+        bool eye_in_water = false;  // it is in it (core::eye_in_water; traced, by the surface as it is drawn)
         bool bloom_left_out = false;  // the normal bloom walked now takes nothing the picture shows (core::bloom_left_out)
         bool same_list_shapes = false, shapes_from_before = false;  // where the kept shapes were on the picture before
         bool compose_gpu = false;  // the compose pass makes the blocks' rows this walk (ListData::gpu_block: the blocks it makes)

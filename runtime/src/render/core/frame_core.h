@@ -91,23 +91,32 @@ struct WalkTime {
     bool reset = false;       // motion history starts again
 };
 
-// Whether the eye of a picture at `t` between two steps is in water, `was` and `is` whether the steps' own cameras are. Where they
-// differ it passes the surface in between, a plane by the step that is in it (`point` of it, `up` the way out, world space; NebulaFrameList
-// water_point): by where `eye` itself is. By the step's own word alone every picture of the step the camera dives in was drawn as from
-// under water, the sky and all that is far gone in the water's dark, with the eye still in the air. A plane not known: the nearer step's.
-[[nodiscard]] inline bool eye_in_water(bool was, bool is, const float (&point)[3], const float (&up)[3], const float (&eye)[3], float t) noexcept {
-    if (was == is) {
-        return is;
-    }
-    float square = 0.0f, over = 0.0f;
+// How a picture's eye stands to the water by it: `was` and `is` whether the cameras of the steps before and after it are in water, and
+// where a surface is known (NebulaFrameList water_point, water_up) the way out of it, world space, and how far over its still level the
+// eye itself is. No way: none known.
+struct EyeWater {
+    bool was = false, is = false;
+    float up[3]{};
+    float over = 0.0f;
+    [[nodiscard]] bool known() const noexcept { return up[0] * up[0] + up[1] * up[1] + up[2] * up[2] > 0.5f && std::isfinite(over); }
+};
+[[nodiscard]] inline EyeWater eye_water(bool was, bool is, const float (&point)[3], const float (&up)[3], const float (&eye)[3]) noexcept {
+    EyeWater w{was, is, {up[0], up[1], up[2]}, 0.0f};
     for (unsigned k = 0; k < 3u; ++k) {
-        square += up[k] * up[k];
-        over += up[k] * (eye[k] - point[k]);
+        w.over += up[k] * (eye[k] - point[k]);
     }
-    if (!(square > 0.5f) || !std::isfinite(over)) {
-        return t < 0.5f ? was : is;
+    return w;
+}
+// Whether the eye of a picture at `t` between two steps is in water: by where it is itself, against the surface as it is drawn there,
+// `raised` over its still level (a sea's swell, under 0 in a hollow). By the steps' own word alone every picture of the step the camera
+// dives in was drawn as from under water with the eye still in the air; by the still level alone a sea that stood 13 units up was drawn as
+// from over it for every picture of the way down through those 13. No surface known: the nearer step's word; nor one the eye went by on
+// another side than its steps say (the wall of an area).
+[[nodiscard]] inline bool eye_in_water(const EyeWater& w, float t, float raised) noexcept {
+    if (!w.known()) {
+        return t < 0.5f ? w.was : w.is;
     }
-    return over < 0.0f;
+    return w.was == w.is && (w.over < 0.0f) != w.is ? w.is : w.over < raised;
 }
 
 // A form of a model's material that reads a map, as its first stage's colour or in any other way: what a ray that meets

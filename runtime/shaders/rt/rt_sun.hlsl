@@ -77,6 +77,9 @@ struct SunAsk {
 SunAsk sun_ask(int2 pixel, float4 guide, RtSurface s) {
     SunAsk a;
     const uint flags = uint(g_material.Load(int3(pixel, 0)).b * 255.0f + 0.5f);
+    [branch] if (rt_eye_halves()) {
+        rt_eye_side((flags & kSurfaceUnder) != 0u);
+    }
     a.thin = (flags & kSurfaceTwoSided) != 0u;
     // A crown of leaves or a cloud (item word 14 bits 26-31) is lit from its far side too.
     a.item = g_item_map.Load(int3(pixel, 0)).x;
@@ -170,7 +173,7 @@ float4 sun_ray(int2 pixel, bool second) {
         first = -1.0f;
         // Ultra, or the eye under water at any level: its beds take the sun through the waves overhead, their
         // caustics (caustic_there) with it (RTAAA-029: Beach Bowl's sand under water with none on High).
-        if (rt_part(kPartSun) >= 3u || (g_more.z & 4096u) != 0u) {
+        if (rt_part(kPartSun) >= 3u || rt_eye_under()) {
             g_sun_even = true;  // the lines of the waves are laid on after the filters (rt_apply.hlsl sun_lines)
             tint = let_through_from(from, toward, 200000.0f, a.on_water, first);
         }

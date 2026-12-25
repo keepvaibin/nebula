@@ -5129,11 +5129,13 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
         places.push_back(row.place);
     }
     float across_off = 0.0f, along_off = 0.0f, mario_off = 1e9f, seam_off = 1e9f;
+    DisplaceConstantsC drawn{};
     std::uint32_t sent = 0u;
     for (const RecordedOp& op : dev.ops) {
         DisplaceConstantsC c;
         if (op.kind != RecordedOp::Kind::Dispatch || op.program != WaterProgram::DisplaceSurface || op.binds.constants[0].size() != sizeof c || places.size() < 2u) continue;
         std::memcpy(&c, op.binds.constants[0].data(), sizeof c);
+        drawn = c;
         const auto rise = [&](float from_rail, float on) {
             return ring_height(c.ring_wave[0], c.ring_wave[1], c.ring_wave[2], c.ring_wave[3], from_rail, on, 1.0f, {c.bowl_clock, c.bowl_share});
         };
@@ -5165,6 +5167,30 @@ void test_ring_course(const std::string& common, const std::string& sea, const s
     check(sent != 0u && across_off < 25.0f && along_off < 25.0f, "ring course: the light finds each place of the sheet where the mesh has it");
     check(seam_off < 0.5f, "ring course: the waves meet where the channel's ends do");
     check(mario_off < 3.0f, "ring course: under Mario they are the game's own");
+    // The camera in its face is under it or over it by those waves (RtWaterScene::raised), as the mesh is raised by them, not by the rail they stand
+    // over. Planted: the rail alone, which Sea Slide's water was taken by with the camera up to 180 units under it.
+    float raise_off = 0.0f, rail_off = 0.0f;
+    const auto rows_of = scene.body_rows(1);
+    for (std::size_t k = 0; k + 1u < places.size(); ++k) {
+        for (const float from_rail : {-500.0f, 0.0f, 650.0f}) {
+            const float bank = (length(rows_of[k].normal) - 1.0f) / kRingBankShare;
+            const Vec3 on = places[k], up = normalize(rows_of[k].normal);
+            const Vec3 way = rail_spot(places, along, true, on).way, still = on + normalize(cross(up, way)) * from_rail;
+            const RailSpot spot = rail_spot(places, along, true, still);
+            const float across = dot(still - spot.place, normalize(cross(up, spot.way)));
+            const float stands = ring_bank(across, bank) * ring_share(bank, 1.0f, length(still - view.focus)) *
+                                 ring_height(drawn.ring_wave[0], drawn.ring_wave[1], drawn.ring_wave[2], drawn.ring_wave[3], 1200.0f - across, spot.along, 1.0f,
+                                             {drawn.bowl_clock, drawn.bowl_share});
+            for (const float by : {-60.0f, 0.0f, 60.0f}) {
+                raise_off = std::max(raise_off, std::fabs(scene.raised(still + up * by, view.time) - stands));
+            }
+            rail_off = std::max(rail_off, std::fabs(stands));
+        }
+    }
+    std::printf("ring course: its water stands up to %.1f units off its rail, the camera's to %.2f of that\n", rail_off, raise_off);
+    check(raise_off < 1.0f, "ring course: the camera is under the water that is drawn");
+    check(rail_off > 60.0f, "ring course: planted: by the rail alone it is far off it");
+    check(scene.raised(places[0] + Vec3{0.0f, 5000.0f, 0.0f}, view.time) == 0.0f, "ring course: a place far over it is by no water");
     scene.clear(dev);
     // The light reads its rows as that curve, and each row's bank by itself.
     const std::string rail_text = squash(function_body(strip_comments(shader_source("rt/rt_sea.hlsli")), "bool sea_rail("));

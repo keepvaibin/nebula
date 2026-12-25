@@ -281,7 +281,11 @@ float sea_held(SeaHead f, float3 up, float3 at, float4 shift, float ripple, floa
 
 // Whether a body's ring is a slide's track (rt_water_scene.h rt_water_slide).
 bool ring_is_slide(uint ring) {
-    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 28u + (ring & ~kRingHit) * 16u) != 0u;
+    return ring != 0u && (g_items.Load(g_at.x + asuint(g_sky_faces.z) + 28u + (ring & ~kRingHit) * 16u) & 1u) != 0u;
+}
+// Whether a ring's triangles face down into its water (rt_water_scene.h wound_under), and not out of it.
+bool ring_wound_under(uint ring) {
+    return ring != 0u && (g_items.Load(g_at.x + asuint(g_sky_faces.z) + 28u + (ring & ~kRingHit) * 16u) & 2u) != 0u;
 }
 // The still surface of the pixel's ring as the eye meets it. A slide's rows are too few for its bends: at the head of Loopdeeswoop's drop their normal
 // faced away from the eye on a stretch the eye sees from above, and what is seen through the water and mirrored in it jumped there along an edge. The

@@ -99,6 +99,8 @@ void list_tile(uint2 tile, uint kinds, uint2 tiles) {
     }
 }
 
+groupshared bool s_eye_under;  // water_eye_under: one look a tile, on a frame of halves alone
+
 // Names a pixel; what it holds of the clear layer, a bit a kind.
 uint vis_pixel(uint3 id) {
     uint width, height;
@@ -132,9 +134,12 @@ uint vis_pixel(uint3 id) {
         }
         uint ring_item, ring_triangle;
         float ring_t;
-        if (water_rings_seen(centre, water_vis_reach(-place_at(int2(id.xy)).z), table_items(), ring_item, ring_triangle, ring_t) &&
+        bool ring_under;
+        if (water_rings_seen(centre, water_vis_reach(-place_at(int2(id.xy)).z), table_items(), ring_item, ring_triangle, ring_t, ring_under) &&
             (!named || ring_t < water_vis_drawn_t(centre, item, primitive))) {
-            word = uint2(ring_item + 1u, ring_triangle == kItemNoTriangle ? kVisRingHit | asuint(ring_t) : ring_triangle);
+            // On a frame of halves the distance's last bit is the side the look came from (rt_clear_under).
+            const uint away = rt_eye_halves() ? (asuint(ring_t) & ~1u) | (ring_under ? 1u : 0u) : asuint(ring_t);
+            word = uint2(ring_item + 1u, ring_triangle == kItemNoTriangle ? kVisRingHit | away : ring_triangle);
         }
     }
     g_vis[id.xy] = word;
@@ -142,7 +147,12 @@ uint vis_pixel(uint3 id) {
         return 0u;
     }
     if (word.x == 0u) {
-        g_layer_guide[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        // On a frame of halves the guide of a pixel that meets nothing clear holds the side its look begins on (rt_common.hlsli rt_empty_under).
+        bool under = false;
+        [branch] if (g_pass.y == 1u && rt_eye_halves()) {
+            under = water_begins_under(centre, table_items(), s_eye_under);
+        }
+        g_layer_guide[id.xy] = float4(0.0f, under ? 1.0f : 0.0f, 0.0f, 0.0f);
         return 0u;
     }
     const uint klass = g_items.Load(g_at.x + (word.x - 1u) * kItemBytes + 44u) & 255u;
@@ -158,6 +168,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     tiles = (tiles + kTileSide - 1u) / kTileSide;
     if (flat == 0u) {
         s_kinds = 0u;
+        s_eye_under = false;
+        [branch] if (g_pass.x == 1u && g_pass.y == 1u && rt_eye_halves()) {
+            s_eye_under = water_eye_under(table_items());
+        }
         for (uint kind = 0u; g_pass.x == 0u && all(group.xy == 0u) && kind < kTileKinds; ++kind) {
             g_tile_counts.Store4(kind * kTileCountBytes, uint4(0u, kTileRow, 0u, 1u));
             g_tile_counts.Store3(kind * kTileCountBytes + 16u, uint3(kTileRow, 0u, 1u));

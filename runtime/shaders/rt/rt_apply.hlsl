@@ -496,6 +496,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 normals = g_normals.Load(pixel), material = g_material.Load(pixel), base = g_base.Load(pixel);
     const float3 smooth_ = rt_unoct(normals.rg);
     const uint flags = uint(material.b * 255.0f + 0.5f);
+    [branch] if (rt_eye_halves()) {
+        rt_eye_side((flags & kSurfaceUnder) != 0u);
+    }
     const uint2 named = g_item_map.Load(pixel);  // its item and its triangle
     const uint own_item = named.x;
     const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);

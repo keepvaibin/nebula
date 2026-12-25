@@ -437,20 +437,21 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         walk_camera_stretch_[c] = core::view_stretch(walk_cameras_[c]);
     }
     const bool in_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
-    walk_.eye_in_water = in_water;
-    if (between && !now.cut && in_water != ((before->list->flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u)) {
-        for (std::uint32_t c = 0; c < list.camera_count; ++c) {
-            Affine34 world{};
-            if (list.cameras[c].role != NEBULA_CAMERA_SCENE || !affine_inverse(walk_cameras_[c], world)) {
-                continue;
-            }
-            const NebulaFrameList& wet = in_water ? list : *before->list;
-            // The camera's own cut (a turn or a jump past its limits): the new shot from its first picture on.
-            const bool own_cut = c < now.camera_motion.size() && now.camera_motion[c].cut;
-            walk_.eye_in_water = core::eye_in_water(own_cut ? in_water : !in_water, in_water, wet.water_point, wet.water_up, {world[3], world[7], world[11]}, time.t);
-            break;
+    walk_.eye_water = {in_water, in_water};
+    for (std::uint32_t c = 0; c < list.camera_count; ++c) {
+        Affine34 world{};
+        if (list.cameras[c].role != NEBULA_CAMERA_SCENE || !affine_inverse(walk_cameras_[c], world)) {
+            continue;
         }
+        // The camera's own cut (a turn or a jump past its limits): the new shot from its first picture on.
+        const bool cut = !between || now.cut || (c < now.camera_motion.size() && now.camera_motion[c].cut);
+        const bool was = cut ? in_water : (before->list->flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
+        const auto by_water = [](const NebulaFrameList& l) { return l.water_up[0] != 0.0f || l.water_up[1] != 0.0f || l.water_up[2] != 0.0f; };
+        const NebulaFrameList& wet = cut || by_water(list) ? list : *before->list;
+        walk_.eye_water = core::eye_water(was, in_water, wet.water_point, wet.water_up, {world[3], world[7], world[11]});
+        break;
     }
+    walk_.eye_in_water = core::eye_in_water(walk_.eye_water, time.t, 0.0f);
 
     // Rows: each block's eye rows, its world rows where a program reads them, the light sets, then the instance rows
     // of instanced draws as the list holds them.
