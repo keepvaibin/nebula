@@ -147,6 +147,7 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     pending_.store(0u, std::memory_order_relaxed);  // the jobs a stop dropped were counted: kept, this device's set never drained
     in_jobs_.store(0u, std::memory_order_seq_cst);  // a worker the last stop left behind never counts itself out
     vis_left_.store(0u, std::memory_order_relaxed);
+    vis_needed_.store(0u, std::memory_order_relaxed);
     // Workers at the lowest priority (worker()): the list is prepared by whatever the game and render threads leave idle,
     // and no frame waits for it. A stage's load waits for its pipelines with the workers raised (set_hurried); a draw whose
     // pipeline is not made yet is left out in play (before play it waits) and its job moved to the queue's front (missing),
@@ -376,7 +377,7 @@ void Pipelines::failed(std::uint64_t id, const PipelineEntry& entry, unsigned va
             if (again && job != nullptr && !quit_) {
                 Job later = *job;
                 later.deferred = true;  // not counted in pending_ again: the start's drain does not wait for it
-                later.vis = false;
+                later.vis = later.needed = false;
                 left_jobs_.push_back(std::move(later));
                 later_.fetch_add(1u, std::memory_order_relaxed);
             }
@@ -479,7 +480,8 @@ void Pipelines::note_missed(std::uint64_t id, const PipelineEntry& entry, unsign
     }
     // Where pipelines link from parts, the draw gets a quick link now and a worker replaces it with the optimised one.
     gpu::Pipeline* const linked = stands_in ? nullptr : build_fast(entry, variant, aux);
-    if (!stands_in && scene_shown_.load(std::memory_order_relaxed)) {
+    if (!stands_in && scene_shown_.load(std::memory_order_relaxed) && !(vis_left() != 0u && (aux_vis(aux) || aux == kAuxFirstInterface))) {
+        // (A visibility form still in the queue behind a tracer turned on in play, vis_needed, is one its list names.)
         // After a scene's first picture each load has waited for what it registered: a miss here is a form no load named.
         const char* const then = linked != nullptr                                    ? "linked from parts at once"
                                  : wait_for_missing_.load(std::memory_order_relaxed) ? "the draw waits for its worker"
@@ -559,6 +561,7 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                         bool one_pass) {
     const bool vis = vis_forms();
+    const bool drawn_first = vis && warm() && scene_shown_.load(std::memory_order_relaxed);  // (vis_needed)
     // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its
     // jobs are queued, so the worker that takes one sees it.
     if (start_settings_.load(std::memory_order_relaxed) == 0u) {
@@ -580,12 +583,15 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
     for (const Prepared& prepared : entries) {
         const std::uint32_t id = prepared.id;
         const PipelineEntry& entry = *prepared.entry;
+        const Page* const page = page_of(id);
+        const bool needed = !drawn_first || (page != nullptr && page->seen[id & kPageMask].load(std::memory_order_relaxed) != 0u);
         // A form already made is asked for no more (settings turned back in play queue every entry again): a worker would pass
         // its job over. A draw's miss and the optimised link are jobs of their own (note_missed), never made here.
         const auto add = [&](unsigned variant, unsigned aux) {
             if (made(id, variant, aux) == nullptr) {
                 now.push_back(Job{id, prepared.entry, variant, aux});
                 now.back().vis = aux_vis(aux) || aux == kAuxFirstInterface;
+                now.back().needed = now.back().vis && needed;
             }
         };
         const auto leave = [&](unsigned variant, unsigned aux) {
@@ -635,6 +641,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         return;
     }
     const auto traced = std::stable_partition(now.begin(), now.end(), [](const Job& job) { return !job.vis; });
+    const auto rest = std::stable_partition(traced, now.end(), [](const Job& job) { return job.needed; });
     {
         std::lock_guard guard(lock_);
         if (quit_) {
@@ -642,6 +649,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         }
         pending_.fetch_add(static_cast<std::uint32_t>(now.size()), std::memory_order_relaxed);
         vis_left_.fetch_add(static_cast<std::uint32_t>(now.end() - traced), std::memory_order_relaxed);
+        vis_needed_.fetch_add(static_cast<std::uint32_t>(rest - traced), std::memory_order_relaxed);
         // (Before the traced forms still queued: a load waits for the raster's alone while no tracer draws.)
         jobs_.insert(std::find_if(jobs_.begin(), jobs_.end(), [](const Job& job) { return job.vis; }), std::make_move_iterator(now.begin()),
                      std::make_move_iterator(traced));
@@ -808,6 +816,9 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
         bool emptied = false;
         if (job.vis) {
             vis_left_.fetch_sub(1u, std::memory_order_acq_rel);
+            if (job.needed) {
+                vis_needed_.fetch_sub(1u, std::memory_order_acq_rel);
+            }
         }
         if (job.deferred) {
             emptied = later_.fetch_sub(1u, std::memory_order_acq_rel) == 1u;

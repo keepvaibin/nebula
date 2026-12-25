@@ -2712,8 +2712,10 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
         pipelines_.follow_saves(g_rt_pipelines_made.load(std::memory_order_acquire));
         // Fixed steps, and the scenes after a setting changed in play (PipelineSettle): a missing pipeline is waited for, not
         // left out.
+        // Nor the visibility forms still being loaded behind a tracer turned on in play (Pipelines::vis_needed).
         // A scene's load gate drains the queue and the left forms here.
-        pipelines_.set_wait_for_missing((galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u || pipelines_settle_.waits());
+        pipelines_.set_wait_for_missing((galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u || pipelines_settle_.waits() ||
+                                        (rt_ready_ && pipelines_.vis_left() != 0u));
         if (pipelines_drain_.exchange(false, std::memory_order_acq_rel)) {
             pipelines_.drain();
         }

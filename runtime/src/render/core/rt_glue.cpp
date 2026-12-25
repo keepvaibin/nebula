@@ -1153,7 +1153,7 @@ void RenderCore::rt_follow_setting() {
             return;
         }
         rt::note_rt_readiness({true, rt_ready_, rt_ready_ ? 0u : rt_waiting_told_,
-                               rt_ready_ ? 0u : g_rt_pipelines_making.load(std::memory_order_acquire) + pipelines_.vis_left()});
+                               rt_ready_ ? 0u : g_rt_pipelines_making.load(std::memory_order_acquire) + pipelines_.vis_needed()});
         return;
     }
     if (!wanted) {
@@ -1266,7 +1266,7 @@ void RenderCore::rt_ready_told() {
     // back end is not polled meanwhile: its poll marks it started (rt_active), and from then the renderer draws the visibility
     // pass, whose draws would miss them (rtp-fix-plain, 12-18). In a run of fixed steps each draw waits for its own.
     const bool fixed_steps = (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
-    const bool forms = !renderer_.draws_vis() || (pipelines_.vis_forms() && (fixed_steps || pipelines_.vis_left() == 0u));
+    const bool forms = !renderer_.draws_vis() || (pipelines_.vis_forms() && (fixed_steps || pipelines_.vis_needed() == 0u));
     // Begun in play, it warms before it draws (rt_warming.h): said before the back end is first polled. A run of fixed steps
     // does not (its pictures are by the frame), nor a start out of play, whose first traced frame is a load's.
     if (rt_->warming().state() == core::RtWarming::State::Off) {
@@ -1302,7 +1302,7 @@ void RenderCore::rt_ready_told() {
     if (const std::uint32_t waiting = forms ? rt::kRtWaitPasses : rt::kRtWaitForms; waiting != rt_waiting_told_) {
         rt_waiting_told_ = waiting;
         std::fprintf(stderr, "[rt] ray tracing asked for; the raster is shown until %s are made (%u forms, %u passes left)\n",
-                     forms ? "the tracer's passes" : "the raster's visibility forms", pipelines_.vis_left(),
+                     forms ? "the tracer's passes" : "the raster's visibility forms", pipelines_.vis_needed(),
                      g_rt_pipelines_making.load(std::memory_order_acquire));
     }
 }

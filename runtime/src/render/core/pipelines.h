@@ -61,8 +61,11 @@ public:
     gpu::Pipeline* get(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, bool stands_in = false) {
         const std::uint32_t key = key_of(variant, aux);
         const bool target = target_form(variant, aux);
-        const Page* page = page_of(id);
+        Page* page = page_of(id);
         if (page != nullptr) {
+            if (page->seen[id & kPageMask].load(std::memory_order_relaxed) == 0u) {
+                page->seen[id & kPageMask].store(1u, std::memory_order_relaxed);
+            }
             gpu::Pipeline* found = page->rows[id & kPageMask][key].load(std::memory_order_acquire);
             if (found != nullptr) {
                 if (target && page->drawn[id & kPageMask].load(std::memory_order_relaxed) == 0u) {
@@ -100,6 +103,9 @@ public:
     [[nodiscard]] bool vis_forms() const noexcept { return vis_forms_.load(std::memory_order_relaxed); }
     // Of pending(), those the tracer alone draws.
     [[nodiscard]] std::uint32_t vis_left() const noexcept { return vis_left_.load(std::memory_order_acquire); }
+    // Of vis_left(), those the tracer's start waits for. Turned on in play with every form in the driver's cache (warm), the forms of what
+    // this run has drawn: they are loaded first, and the rest of the game's, thousands loaded two at a time, behind the tracer. Else all.
+    [[nodiscard]] std::uint32_t vis_needed() const noexcept { return vis_needed_.load(std::memory_order_acquire); }
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                  bool one_pass);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
@@ -157,6 +163,7 @@ private:
     struct Page {
         std::array<std::array<std::atomic<gpu::Pipeline*>, kKeys>, 1u << kPageBits> rows{};
         std::array<std::atomic<std::uint8_t>, 1u << kPageBits> drawn{};  // the id's texture target form has been drawn this run
+        std::array<std::atomic<std::uint8_t>, 1u << kPageBits> seen{};   // a draw has asked for a form of the id this run (get)
         // A draw has found the cell empty (missing): one bit for each key, so a form is counted and queued once.
         std::array<std::array<std::atomic<std::uint32_t>, kKeys / 32u>, 1u << kPageBits> missed{};
     };
@@ -183,6 +190,7 @@ private:
         bool deferred = false;  // a form left out of the start's set, made out of play (defer)
         bool urgent = false;    // a draw's miss: at the queue's front, built at the normal priority (missing)
         bool vis = false;       // a form the tracer alone draws, counted in vis_left_ (prepare)
+        bool needed = false;    // such a form the tracer's start waits for, counted in vis_needed_ too
     };
     // A form the start's set leaves out (a texture target form no run has drawn; any other kind a caller decides the same way):
     // queued in left_jobs_, made by a worker out of play (left_taken) once jobs_ is empty, or at the queue's front when a
@@ -276,7 +284,7 @@ private:
     bool start_drained_ = false;  // this run's start's set drained (drained): the cache written from then holds it
     std::atomic<std::uint64_t> start_settings_{0u};
     std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
-    std::atomic<std::uint32_t> vis_left_{0u};
+    std::atomic<std::uint32_t> vis_left_{0u}, vis_needed_{0u};
     std::atomic<bool> warm_{false}, warm_decided_{false};
     std::filesystem::path targets_file_;
     std::unordered_set<std::uint64_t> target_cached_;  // in the cache the driver took at the start

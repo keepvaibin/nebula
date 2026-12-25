@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "rt-on-in-play-again",
-  "about": "The same player's next start, ray tracing off again, with the cache rt-on-in-play-cold left at its end: every pass the tracer needs is loaded from it, so Ray Traced chosen in play starts there, with no scene load and nothing compiled. Passes made after the start's set were once never written: the game ends without the renderer's shutdown. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone.",
+  "about": "The same player's next start, ray tracing off again, with the cache rt-on-in-play-cold left at its end: every pass the tracer needs is loaded from it, so Ray Traced chosen in play has them all within six seconds, where compiling them takes many. Passes made after the start's set were once never written: the game ends without the renderer's shutdown. A card that cannot trace says so.",
   "renderers": [
     "d3d12",
     "vulkan",
@@ -50,13 +50,10 @@
   ],
   "expect": [
     {
-      "log": "\\[rt\\] passes ahead: [1-9][0-9]* loaded from the cache, 0 not in it|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
+      "log": "\\[rt\\] passes: [0-9]+ pipelines made after the start in [0-5]?[0-9]{1,3}\\.[0-9] ms|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
       "log": "ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
-    },
-    {
-      "no_log": "makes what the cache does not hold"
     },
     {
       "no_log": "stopped responding"

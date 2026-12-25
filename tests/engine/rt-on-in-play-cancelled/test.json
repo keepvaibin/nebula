@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "rt-on-in-play-cancelled",
-  "about": "Ray Traced chosen in Nebula Settings during play after a first start that began with an empty pipeline cache, then the Original look about two seconds later, whether the tracer has started by then or not: nothing is compiled in play, and ray tracing is off again. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's line on that is asked of it alone.",
+  "about": "Ray Traced chosen in Nebula Settings during play after a first start that began with an empty pipeline cache, then the Original look about two seconds later, whether the tracer has started by then or not: ray tracing is off again, and no picture waits for it. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's line on that is asked of it alone.",
   "renderers": [
     "d3d12",
     "vulkan",
@@ -72,9 +72,6 @@
     },
     {
       "log": "\\[rt\\] ray tracing is off|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
-    },
-    {
-      "no_log": "compiled, not loaded from a cache"
     },
     {
       "no_log": "stopped responding"

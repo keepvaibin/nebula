@@ -41,6 +41,9 @@ struct PipelinesTests {
         std::size_t at = of.jobs_.size();
         return std::all_of(of.jobs_.begin(), of.jobs_.end(), [&](const auto& job) { return job.vis == (at-- <= count); });
     }
+    // The start's set lies in the driver's cache (decide_warm), and the id a job names at a place in the queue.
+    static void warm(Pipelines& of) { of.warm_.store(true, std::memory_order_release); }
+    static std::uint32_t queued_id(const Pipelines& of, std::size_t at) { return of.jobs_.at(at).id; }
 };
 struct RegistriesTests {
     // The byte the GPU reads at `address`, in the page that holds it.
@@ -782,6 +785,22 @@ int main() {
             pipelines.prepare({{8u, entry}}, {0u}, true, false, false);
             passed &= expect(pipelines.vis_left() == 2u && core::PipelinesTests::ends_with_vis(pipelines, 2u),
                              "a later list's raster forms go before the traced ones still queued");
+            pipelines.shutdown();
+        }
+        for (const bool warm : {false, true}) {
+            // Ray tracing turned on in play: 9 has been drawn, 7 and 8 have not.
+            core::Pipelines pipelines;
+            pipelines.scene_drawn();
+            pipelines.picture_shown();
+            for (const std::uint32_t id : {7u, 8u, 9u}) core::PipelinesTests::made(pipelines, id, 0u, 0u);
+            (void)pipelines.get(9u, *entry, 0u, 0u);
+            if (warm) core::PipelinesTests::warm(pipelines);
+            pipelines.set_vis_forms(true);
+            pipelines.prepare({{7u, entry}, {8u, entry}, {9u, entry}}, {0u}, false, false, false);
+            const std::uint32_t each = pipelines.vis_left() / 3u;
+            passed &= expect(each != 0u && pipelines.vis_left() == 3u * each && pipelines.vis_needed() == (warm ? each : 3u * each) &&
+                                 core::PipelinesTests::queued_id(pipelines, 0u) == (warm ? 9u : 7u),
+                             "turned on in play with a warm cache, the tracer waits for the drawn forms alone, and they come first");
             pipelines.shutdown();
         }
         core::Pipelines full;

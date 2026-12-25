@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "rt-device-lost-waiting",
-  "about": "Ray Traced chosen in play with an empty pipeline cache, then the graphics device lost while its start still waits for the next scene load: what was left for that load goes with the device, and the tracer starts on the new one. Once the count of what was left stayed, and no later start ever ended its wait. A card that cannot trace says so. The picture may stand after the loss while the driver makes the forms it lacks; that hold is not judged here.",
+  "about": "Ray Traced chosen in play with every one of the tracer's passes to compile (--diagnostics rt-cold-pipelines), then the graphics device lost while its start still waits for them: what was being made goes with the device, and the tracer starts on the new one. Once the count of what was left stayed, and no later start ever ended its wait. A card that cannot trace says so. The picture may stand after the loss while the driver makes the forms it lacks; that hold is not judged here.",
   "renderers": [
     "d3d12",
     "vulkan",
@@ -77,6 +77,9 @@
       "log": "ray tracing asked for; the raster is shown until|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
+      "log": "the raster is shown until the tracer's passes are made|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
       "no_log": "stopped responding"
     },
     {
@@ -86,14 +89,14 @@
       "no_log": "NEB-N0"
     },
     {
-      "log": "makes what the cache does not hold|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
-    },
-    {
       "log": "ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
       "log": "a new device in",
       "times": 1
     }
+  ],
+  "diagnostics": [
+    "rt-cold-pipelines"
   ]
 }
