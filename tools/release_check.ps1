@@ -676,7 +676,16 @@ public static class NebulaReleaseScan
         if (m.Index > 0 && text[m.Index - 1] == '@') return true;
         if (m.Groups[1].Length != 1 || m.Index == 0) return false;
         char before = text[m.Index - 1];
-        return before < ' ' && before != '\t' && before != '\n' && before != '\r';
+        return (before < ' ' && before != '\t' && before != '\n' && before != '\r') || (before > '~' && !AfterText(text, m.Index));
+    }
+
+    // A one-letter name after a byte that is not ASCII, with no readable text before it, is compressed or hashed data (the page hashes of a
+    // Mac program's code signature); after readable text it may be a sentence in another script, and stays a finding.
+    private static bool AfterText(string text, int at)
+    {
+        int readable = 0;
+        for (int i = Math.Max(0, at - 9); i < at - 1; i++) { if (text[i] >= ' ' && text[i] <= '~') readable++; }
+        return readable >= 7;
     }
 
     private static bool Inside(Match m, int align, int step, long baseOffset, int limit, out long offset)

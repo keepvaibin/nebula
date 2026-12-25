@@ -269,6 +269,19 @@ def planted_mail_like_label(folder):
     tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": ("\0..%s\0%s\0" % (MAIL, TRACER)).encode()}))
 
 
+def page_hashes(folder):
+    """The sums of a Mac program's pages in its code signature: bytes among which chance puts what reads as an address of a one-letter name (12-25)."""
+    # release-check: allow (made up here: the bytes of a sum)
+    sums = b"\x8f\x02\xd1\x1a\xfe\x77\x90\xc3q@kd.vx\xe4\x03\x99"
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": sums + b"\0" + TRACER.encode()}))
+
+
+def planted_after_text(folder):
+    """The same one-letter name after readable text whose last letter is no ASCII: a sentence, and a finding."""
+    # release-check: allow (made up here)
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": b"written to caf\xe9q@kd.vx\0" + TRACER.encode()}))
+
+
 def clean_setup(folder):
     setup_exe(folder / "Nebula-Setup.exe", payload(False))
 
@@ -377,6 +390,8 @@ else:
 
 case("an assembler's own labels are no e-mail address", assembler_labels, True)
 case("an e-mail address written like one is found", planted_mail_like_label, False, ["files/nebula: e-mail address"])
+case("the sums of a Mac program's pages hold no e-mail address", page_hashes, True)
+case("a one-letter address after readable text is found", planted_after_text, False, ["files/nebula: e-mail address"])
 check(MAIL.encode() not in payload(True) and MAIL.encode() in payload(False),
       "the planted payload shows its address only unpacked; the clean one only in its compressed bytes")
 case("a Setup in the folder: its payload's compressed bytes are not read as text", clean_setup, True)
