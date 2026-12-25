@@ -6,6 +6,8 @@
 // Built once for each of three packages (CMakeLists.txt): 2.0.0 and 2.0.1 read store 40, 2.1.0 store 64. The first runs the cases and
 // starts the others, as a player runs one Setup after another. %LOCALAPPDATA% names a folder of the test's, so the engine leaves the
 // shortcuts and the registry alone; each program refuses to run otherwise.
+#include "../../runtime/src/test_file_server.h"
+
 #include "build_info.h"
 #include "ownership.h"
 #include "setup_engine.h"
@@ -42,6 +44,9 @@ public:
     std::string log;
 };
 
+bool g_denoiser = false;    // the next installs' box "Download the ray tracing denoiser"
+std::string g_log;          // the last install's log
+
 // install ROOT [GAME], install-older ROOT [GAME] (the player's yes), check ROOT [GAME], rollback ROOT, uninstall ROOT: 0 done, 1 refused (the reason is printed).
 int Act(const wstring& command, const wstring& root, const wstring& game) {
     const InstallLayout layout(root);
@@ -53,10 +58,12 @@ int Act(const wstring& command, const wstring& root, const wstring& game) {
             const auto current = InstalledInfo::Read(layout);
             request.InstallRoot = root;
             request.Older = command == L"install-older";
+            request.Denoiser = g_denoiser;
             request.Mode = ForPackage(current ? std::optional<wstring>(current->Version) : std::nullopt, build::kVersion);
             if (!game.empty()) request.GameInput = game;
             InstallEngine engine(request, progress, cancel);
             engine.Run();
+            g_log = progress.log;
         } else if (command == L"check") {
             const bool packs = InstallEngine::PacksTheGame(layout, game.empty() ? std::nullopt : std::optional<wstring>(game));
             const auto problems = InstallEngine::CheckRequirements(root, packs);
@@ -321,6 +328,83 @@ void OldInstalls(const World& w) {
     expect(w.Run(w.other, L"uninstall", earlier) == 0 && Get(earlier / "mine.txt") == "mine" && !fs::exists(earlier / "versions"), "and uninstalled around the player's file");
 }
 
+// The ray tracing denoiser's part, a server on 127.0.0.1 in the place of the release: what is installed is whole with it and without.
+void Denoiser(const World& w) {
+    at = "the ray tracing denoiser";
+    const std::string library(300000u, 'n');
+    const std::pair<const char*, std::string> parts[] = {{"nebula_nrd.dll", library}, {"NRD-LICENSE.txt", "NVIDIA's terms"}, {"NOTICE-NVIDIA.txt", "the notice"}};
+    const fs::path zip = w.base / "nrd.zip";
+    std::vector<std::string> hashes;
+    {
+        ZipWriter writer(zip.wstring());
+        for (const auto& [name, data] : parts) {
+            writer.Add(name, data.data(), data.size());
+            hashes.push_back(Narrow(Sha256Bytes(data.data(), data.size())));
+        }
+        writer.Finish();
+    }
+    const std::string archive = Get(zip), sha = Narrow(Sha256Bytes(archive.data(), archive.size()));
+    galaxy::test::FileServer server(archive);
+    const std::string url = server.url();
+    galaxy::NrdPackage package{url.c_str(), sha.c_str(), archive.size(), {}};
+    for (int i = 0; i < 3; ++i) package.files[i] = {parts[i].first, hashes[i].c_str(), parts[i].second.size(), 0u};
+    denoiser::UseForTest(&package);
+    const auto folder = [](const fs::path& root) { return root / "versions/2.0.0/plugins/nrd"; };
+    const auto whole = [&](const fs::path& root) {
+        for (const auto& [name, data] : parts)
+            if (Get(folder(root) / name) != data) return false;
+        return true;
+    };
+    const auto without = [&](const fs::path& root, const char* what) {
+        expect(w.Run(L"", L"install", root, true) == 0 && Version(root) == "2.0.0" && StoreOf(root / "content") == 40, std::string("installed whole ") + what);
+        expect(!fs::exists(root / "versions/2.0.0/plugins"), std::string("and nothing of the denoiser is there ") + what);
+        expect(g_log.find("The ray tracing denoiser was not installed: ") != std::string::npos, std::string("the log says so ") + what);
+        expect(w.Run(L"", L"uninstall", root) == 0 && !fs::exists(root), std::string("and it uninstalls ") + what);
+    };
+
+    const fs::path root = w.Root("denoiser");
+    expect(w.Run(L"", L"install", root, true) == 0 && !fs::exists(folder(root)) && server.requests() == 0, "the box not ticked: nothing is asked of the network");
+    g_denoiser = true;
+    expect(w.Run(L"", L"install", root) == 0 && whole(root) && server.requests() == 1, "ticked: its three files are there, from one download");
+    expect(Get(root / "versions/2.0.0/install.json").find("nebula_nrd.dll") != std::string::npos, "and are the install's own");
+    g_denoiser = false;
+    expect(w.Run(L"", L"install", root) == 0 && whole(root) && server.requests() == 1, "a repair keeps them without a download");
+    Put(folder(root) / "nebula_nrd.dll", "another version's");
+    expect(w.Run(L"", L"install", root) == 0 && whole(root) && server.requests() == 2, "a repair replaces a library that is not this version's");
+    expect(w.Run(L"", L"uninstall", root) == 0 && !fs::exists(root), "the uninstall takes them away");
+
+    at = "the denoiser the game downloaded";
+    const fs::path data = w.base / "local" / "Nebula" / "plugins" / "nrd";
+    for (const auto& [name, text] : parts) Put(data / name, text);
+    g_denoiser = true;
+    expect(w.Run(L"", L"install", root, true) == 0 && whole(root) && server.requests() == 2, "it is used in place of a download");
+    expect(w.Run(L"", L"uninstall", root) == 0 && !fs::exists(root) && fs::exists(data / "nebula_nrd.dll"), "and the player's folder is left alone");
+    fs::remove_all(data.parent_path());
+
+    at = "the denoiser's download that fails";
+    std::string changed = archive;
+    changed[changed.size() / 2] ^= 1;
+    server.hold(changed);
+    without(root, "with one bit of the archive changed");
+    server.hold(archive + "x");
+    without(root, "with a longer archive");
+    server.hold(archive.substr(0, archive.size() - 1));
+    without(root, "with a shorter archive");
+    server.hold(archive);
+    package.files[0].sha256 = hashes[1].c_str();
+    without(root, "with a file that is not the one named");
+    package.files[0].sha256 = hashes[0].c_str();
+    server.answer(404);
+    without(root, "with no archive on the server");
+    server.answer(0);
+    server.stop();
+    const ULONGLONG started = GetTickCount64();
+    without(root, "without a connection");
+    expect(GetTickCount64() - started < 20000, "and without a long wait");
+    g_denoiser = false;
+    denoiser::UseForTest(nullptr);
+}
+
 // The room asked for: one more packed game only where one is packed, and the programs always.
 void Room(const World& w) {
     at = "the room an install asks for";
@@ -472,7 +556,7 @@ int wmain(int count, wchar_t** arguments) {
         std::puts("setup engine tests FAILED: %LOCALAPPDATA% is the player's own");
         return 1;
     }
-    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls, Room,
+    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls, Denoiser, Room,
                             CopiesKept, OlderOverNewer, Shortcuts, WindowFits}) {
         try {
             test(w);

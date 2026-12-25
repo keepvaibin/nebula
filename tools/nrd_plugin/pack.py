@@ -7,6 +7,8 @@
     pack.py table ARCHIVES TAG        writes the table from the three archives: they lie at the release TAG
     pack.py check ARCHIVES            the archives in ARCHIVES (all, or some) are the ones the table names
     pack.py rows ARCHIVES             prints each archive's size and SHA-256
+    pack.py list SYSTEM               prints what the table says of one, for installer/linux/install.sh: the archive's address,
+                                      SHA-256 and size, then a line a file with its name, SHA-256 and size, the library first
     pack.py selftest                  each check refuses its planted fault
 
 The same files give the same archive, byte for byte: fixed order, times and rights. The table is
@@ -137,6 +139,15 @@ def check(archives, table):
             raise Wrong("%s is not the archive the table names" % archive_name(system))
 
 
+def listed(system, table):
+    entry = re.search(r"%s = \{(.*?)\}\}\};" % dict((s, n) for s, n, _ in SYSTEMS)[system], table, re.S)
+    found = entry and re.search(r'"(https://[^"]+)",\s*"([0-9a-f]{64})", (\d+)u', entry.group(1))
+    files = re.findall(r'\{"([^"]+)", "([0-9a-f]{64})", (\d+)u, \d+u\}?', entry.group(1)) if entry else []
+    if not found or len(files) != 3 or files[0][0] != dict((s, l) for s, _, l in SYSTEMS)[system]:
+        raise Wrong("the table does not name %s" % archive_name(system))
+    return "".join("%s %s %s\n" % row for row in [found.groups()] + files)
+
+
 def selftest():
     def files(system, **changed):
         library = dict((s, l) for s, _, l in SYSTEMS)[system]
@@ -158,6 +169,7 @@ def selftest():
               ("a library for one processor", lambda: zipped("macos", files("macos", library=b"\xcf\xfa\xed\xfe"))),
               ("a newer glibc", lambda: zipped("linux64", files("linux64", library=b"\x7fELF\x02 GLIBC_2.43"))),
               ("another build's archive", lambda: check({"win64": zipped("win64", files("win64", library=b"MZ other"))}, table)),
+              ("a list of an archive the table does not have", lambda: listed("linux64", table.replace("kNrdLinux64", "kNrdOther"))),
               ("a table without the archive", lambda: check(good, table.replace("nebula-nrd-macos", "nebula-nrd-other")))]
     for name, plant in faults:
         try:
@@ -187,6 +199,8 @@ def main(argv):
         elif argv[:1] == ["rows"] and len(argv) == 2:
             for system, data in read_archives(argv[1]).items():
                 print("%s  %d bytes  %s" % (archive_name(system), len(data), hashlib.sha256(data).hexdigest()))
+        elif argv[:1] == ["list"] and len(argv) == 2 and argv[1] in [s for s, _, _ in SYSTEMS]:
+            sys.stdout.buffer.write(listed(argv[1], TABLE.read_text(encoding="utf-8")).encode())
         elif argv == ["selftest"]:
             selftest()
         else:
