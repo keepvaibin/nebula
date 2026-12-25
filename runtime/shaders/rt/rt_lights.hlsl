@@ -47,6 +47,10 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_reservoirs : register(u1);
 // The kept light's highlight, rgb, over what the surface mirrors; a how far off the lamp is.
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights_spec : register(u2);
+// How bright the lamps and the lines would be on the pixel with nothing in their way, x on the body, y over what its faces mirror: sums in closed form, none of it
+// drawn by chance, so that from one frame to the next they differ by what the lights did (rt_nrd_pack.hlsl). Under 0 at a pixel left out. Written with g_pass.z.
+RT_FORMAT(rg16f) RWTexture2D<float2> g_lights_whole : register(u3);
+static float2 g_whole;
 
 // ---- A sample: a light and one of kLampPoints points of its disc as a surface sees it (Roberts' R2 set over the disc).
 static const uint kLampPoints = 256u;
@@ -231,6 +235,7 @@ void lines_at(int2 pixel, float4 guide, float4 material, uint item, inout float3
             shine = float4(shine.rgb + fine.rgb, (wide_ + sharp) / max(wide_ / max(shine.a, 1.0f) + sharp / max(fine.a, 1.0f), 1e-9f));
         }
     }
+    g_whole += float2(dot(light.rgb, kLuminance), dot(shine.rgb, kLuminance));
     if (pick == kLineNone && named == kLineNone) {
         return;
     }
@@ -308,6 +313,7 @@ bool lamp_was_here(LampThen then, int2 from, out float4 there, out float4 kept) 
 // One pixel's lamps (main): its light and highlight written, its reservoir `held` for main to write.
 void lights_at(uint3 id, out float4 held) {
     held = float4(0.0f, 0.0f, 0.0f, 0.0f);  // none, until the lights say otherwise
+    g_whole = float2(0.0f, 0.0f);
     uint width, height;
     g_lights.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
@@ -337,6 +343,7 @@ void lights_at(uint3 id, out float4 held) {
     // renumbered into this frame's list, and marks its share (a -1): the denoiser's first pass takes its neighbours'.
     s_lamps_frame = g_more.y;
     if (!second && lamps_left_out(pixel, g_guide, int2(width, height), guide)) {
+        g_whole = float2(-1.0f, -1.0f);
         g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         float4 there, theirs;
@@ -432,6 +439,8 @@ void lights_at(uint3 id, out float4 held) {
             }
         }
         sum *= some ? float(reaching) / float(tries) : 1.0f;  // (each stands for as many)
+        // (Of more lamps than are asked, which are is chance: they say nothing.)
+        g_whole = some ? g_whole : float2(dot(all_light, kLuminance), dot(all_shine / max(pbr_mirrors(on.look), 1e-3f), kLuminance));
         canon.weight = canon.index != 0xFFFFFFFFu ? sum / canon.shows : 0.0f;
         // The frame before's reservoirs at the pixel's point and near it, where the surface there is the pixel's own: each its light (this frame's
         // number; none where it kept none, its light is gone, or it found it in shadow), its contribution weight, its confidence (the candidates
@@ -563,6 +572,9 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
         lights_at(uint3(at, thread.z), held);
         if (at.x < width && at.y < height) {
             g_reservoirs[at] = held;
+            if (g_pass.z != 0u) {
+                g_lights_whole[at] = min(g_whole, float2(60000.0f, 60000.0f));
+            }
         }
     }
 }

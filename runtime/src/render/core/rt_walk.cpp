@@ -45,6 +45,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Reservoirs", ImageFormat::Rgba16f, RtSize::Full, true},
     {"reservoirs-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Spec", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lights Whole", ImageFormat::Rg16f, RtSize::Full, true},
+    {"lights-whole-before", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Line Tiles", ImageFormat::Rg32ui, RtSize::Blocks, false},
     {"Nebula RT Line Light", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Shine", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -2923,10 +2925,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.w: the walk before's shadow and guide are there (t13, t14).
                 pc.pass[3] = node.denoised && history && shade_before_ ? 1u : 0u;
             } else if (node.shader == RtShader::NrdPack) {
-                // g_pass.y the two lights on a board, z the bounce's rays at a quarter of the pixels, w the lamps' rays ran, the bounce's, the mirrors'.
+                // g_pass.y the two lights on a board, z the bounce's rays at a quarter of the pixels, w the lamps' rays ran, the bounce's, the mirrors', and the lamps'
+                // unshadowed light of the walk before is there.
                 pc.pass[1] = plan.preset.board ? 1u : 0u;
                 pc.pass[2] = indirect_quartered ? 1u : 0u;
-                pc.pass[3] = (takes(0u) && takes(1u) ? 1u : 0u) | (takes(2u) ? 2u : 0u) | (takes(3u) && takes(5u) ? 4u : 0u);
+                pc.pass[3] = (takes(0u) && takes(1u) ? 1u : 0u) | (takes(2u) ? 2u : 0u) | (takes(3u) && takes(5u) ? 4u : 0u) |
+                             (takes(9u) && history && whole_before_ ? 8u : 0u);
             } else if (node.shader == RtShader::Surface && !node.clear) {
                 // g_pass.y 1: the ground water hides whole is named no surface, where the water's own picture is sure to be there (it
                 // was in the walk before) and nothing else reads the surface under it: an outside denoiser's guides, the path-traced
@@ -2956,6 +2960,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight) {
                 pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
+                pc.pass[2] = plan.denoised && node.shader == RtShader::Lights ? 1u : 0u;  // z: their unshadowed light is kept (u3)
             }
             if (node.shader == RtShader::SharcUpdate) {
                 pc.pass[2] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u);  // g_pass.z: the sun as traced, the lamps' light are there to read
@@ -3412,6 +3417,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     lamps_before_ = written[static_cast<std::size_t>(RtRes::Reservoirs)] != 0u;
     seen_before_ = written[static_cast<std::size_t>(RtRes::LightSeen)] != 0u;
     shade_before_ = plan.denoised && written[static_cast<std::size_t>(RtRes::SunOut)] != 0u;
+    whole_before_ = plan.denoised && written[static_cast<std::size_t>(RtRes::LightsWhole)] != 0u;
     emptied_walks_ = seen_before_ && plan.raw ? std::min(emptied_walks_ + 1u, 2u) : 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;

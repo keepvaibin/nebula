@@ -102,6 +102,54 @@ bool the_way_is_a_share_of_its_reach() {
     return expect(words::nrd_hit_share(-1.0f, 10.0f, 1.0f) == 0.0f && words::nrd_hit_share(1e30f, 10.0f, 1.0f) == 1.0f, "no way is 0, the open sky 1") && ok;
 }
 
+// A history of a light that grows by a part of itself in every frame, kept as the denoiser keeps one: this frame's `1 - trust` and the rest of what it held.
+bool a_changing_light_is_not_held_for_long() {
+    bool ok = expect(words::nrd_went(3.0f, 3.0f) == 0.0f && words::nrd_went(0.0f, 0.0f) == 0.0f, "a light that holds went nowhere");
+    ok &= expect(close_to(words::nrd_went(2.0f, 1.0f), 0.5f, 1e-6f) && close_to(words::nrd_went(1.0f, 2.0f), 0.5f, 1e-6f), "one that doubled or halved is half another");
+    ok &= expect(words::nrd_went(-1.0f, 2.0f) == 0.0f && words::nrd_went(2.0f, -1.0f) == 0.0f, "one not known says nothing");
+    ok &= expect(words::nrd_trust(0.0f) == 1.0f && words::nrd_trust(0.0004f) == 1.0f, "a light that stands, or all but stands, keeps its whole history");
+    ok &= expect(words::nrd_trust(0.5f) == 0.0f, "one that jumps keeps none");
+    float worst = 0.0f;
+    for (const float grows : {0.001f, 0.003f, 0.01f, 0.03f, 0.1f}) {
+        float light = 1.0f, held = 1.0f;
+        for (int frame = 0; frame < 400; ++frame) {
+            const float before = light;
+            light *= 1.0f + grows;
+            const float fresh = std::max(1.0f - words::nrd_trust(words::nrd_went(light, before)), 1.0f / 31.0f);
+            held += (light - held) * fresh;
+        }
+        worst = std::max(worst, 1.0f - held / light);
+    }
+    std::printf("a light that grows is held back by %.3f of it at most\n", worst);
+    return expect(worst < 0.04f, "a light that changes is never more than a twenty-fifth behind") && ok;
+}
+
+bool the_lamps_part_of_a_light() {
+    bool ok = expect(words::nrd_theirs(1.0f, 0.0f) == 1.0f && words::nrd_theirs(0.0f, 1.0f) == 0.0f && words::nrd_theirs(0.0f, 0.0f) == 0.0f, "all of it, none of it, and none where there is no light");
+    ok &= expect(words::nrd_theirs(1.0f, 1.0f) == 1.0f && words::nrd_theirs(1.0f, 3.0f) == 1.0f, "a quarter of the light counts whole");
+    ok &= expect(words::nrd_theirs(0.01f, 1.0f) < 0.05f, "a faint lamp in a lit room empties no history");
+    return ok;
+}
+
+// A mirror whose thing turns: what it shows then comes from elsewhere, by its lobe.
+bool a_turning_mirror_is_not_held_for_long() {
+    bool ok = expect(words::nrd_trust_turned(0.0f, 0.0f) == 1.0f && words::nrd_trust_turned(0.0f, 0.6f) == 1.0f, "a mirror that stands keeps its whole history");
+    ok &= expect(words::nrd_trust_turned(0.00001f, 0.2f) == 1.0f, "and one whose rows are off by a rounding");
+    for (const float rough : {0.05f, 0.15f, 0.25f, 0.4f}) {
+        const float lobe = std::max(1.7320508f * rough * rough, 0.01f);
+        float before = 1.0f, most = 0.0f;
+        for (float turned = 0.00003f; turned < 0.05f; turned *= 1.1f) {
+            const float trust = words::nrd_trust_turned(turned, rough);
+            ok &= trust <= before;
+            before = trust;
+            most = std::max(most, turned * std::min(trust / std::max(1.0f - trust, 1e-6f), 30.0f));  // (its longest history: rt_nrd_pass.cpp)
+        }
+        ok &= expect(before == 0.0f, "one that turns fast keeps none");
+        ok &= expect(most < 0.17f * lobe, "and what is kept lies within a sixth of its lobe");
+    }
+    return expect(words::nrd_trust_turned(0.002f, 0.4f) > words::nrd_trust_turned(0.002f, 0.2f), "the wider lobe the longer") && ok;
+}
+
 bool the_shade_says_how_soft_it_is() {
     constexpr float kTangent = 0.02f;
     bool ok = expect(words::nrd_soft_edge(65504.0f, kTangent) == 65504.0f, "nothing on the way: the mark of an open pixel");
@@ -371,6 +419,9 @@ int main() {
     bool ok = the_surface_keeps_its_normal_and_roughness();
     ok &= a_light_comes_back();
     ok &= the_way_is_a_share_of_its_reach();
+    ok &= a_changing_light_is_not_held_for_long();
+    ok &= the_lamps_part_of_a_light();
+    ok &= a_turning_mirror_is_not_held_for_long();
     ok &= the_shade_says_how_soft_it_is();
     ok &= the_view_is_the_tracers();
     ok &= the_pictures_are_made_once_a_size();
