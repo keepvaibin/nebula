@@ -137,8 +137,7 @@ uint shows_four(int2 size, float4 guide, Place p) {
     return taken;
 }
 
-// What the four pixels about a place held, summed by their shares. The light is read by a cubic of twelve where all four showed the surface (the scheme of
-// rt_denoise_temporal.hlsl memory_at): the eight round them are tested too, the pixel beside it standing for one that showed another, and the answer stays
+// What the four pixels about a place held, summed by their shares. The light is read by a cubic of twelve where all four showed the surface: the eight round them are tested too, the pixel beside it standing for one that showed another, and the answer stays
 // within the four's own range. By a straight mix each frame of a moving picture softened the waves and a crystal's edges a little more.
 static const int2 kRound[8] = {int2(0, -1), int2(1, -1), int2(-1, 0), int2(2, 0), int2(-1, 1), int2(2, 1), int2(0, 2), int2(1, 2)};
 struct Held {
@@ -396,8 +395,8 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
         put(id, guide, sum / weight, frames / weight, sum_cover / weight);
         return;
     }
-    // The history's age by how much of the reprojected footprint is the same surface: half or more keeps it whole
-    // (rt_sun_time.hlsl's rule), a sliver beside a disocclusion little.
+    // The history's age by how much of the reprojected footprint is the same surface: half or more keeps it whole,
+    // a sliver beside a disocclusion little.
     const float count = min(rt_revalidated(frames / weight) * saturate(weight * 2.0f) + 1.0f, rt_clear_frames(slides, rt_history_scale()));
     put(id, guide, lerp(clamp(sum / weight, max(mean - room, 0.0f), mean + room), here, 1.0f / count), count, raw.a);
 }

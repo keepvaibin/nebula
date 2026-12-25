@@ -21,7 +21,7 @@ namespace galaxy::render::core {
 using RtWarmClock = std::chrono::steady_clock;
 
 // What is made ahead, in this order: what the later steps need first (the water's programs before its stage).
-enum class RtWarmStep : std::uint8_t { Programs, Images, Water, Structures, Count };
+enum class RtWarmStep : std::uint8_t { Programs, Images, Denoiser, Water, Structures, Count };
 enum class RtWarmResult : std::uint8_t {
     More,     // some was made, some is left
     Done,     // nothing is left

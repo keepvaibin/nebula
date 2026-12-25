@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// An outside denoiser of the traced light. The built-in filters are
-// the default and run unless the renderer runs a denoiser that takes the signals raw: today DLSS Ray Reconstruction
-// through Streamline, which replaces the filters and the upscaler both while the player has chosen DLSS, the tracer
-// runs and NVIDIA's plug-in is installed and supported. Then the built-in denoiser is not run: the programs composite
-// this frame's signals as traced (g_more.z bit 2048), and the tracer hands the guides below to the
-// renderer, which tags them for the denoiser with the composited picture, depth and motion.
+// The denoiser of the traced light, chosen from what is installed and what the device reports. The built-in one is a plug-in the player downloads once
+// (rt_nrd_library.h, rt_nrd_pass.h); it runs in the tracer's own walk, before the composite, on every device that traces. DLSS Ray Reconstruction through Streamline takes the composite of this frame's
+// signals as traced (g_more.z bit 2048) and replaces the upscaler too, while the player has chosen DLSS, the tracer runs and NVIDIA's plug-in is
+// installed and supported: the tracer hands the guides below to the renderer, which tags them for the denoiser with the composited picture, depth and motion.
 
 #include "galaxy/render/frame_snapshot.h"
 #include "galaxy/render/rt/rt_backend.h"
@@ -21,12 +19,11 @@
 
 namespace galaxy::render::rt {
 
-// The outside tiers, best first, and none: the built-in denoiser (BuiltInDenoiser below). One is chosen from what the
-// device reports, never from which device it is. 0 stays the default every build runs. 2 is not used: the numbers are
-// the log's and the settings file's, and a value once given keeps its meaning.
+// One is chosen from what the device reports and what is installed, never from which device it is.
 enum class DenoiserTier : std::uint8_t {
-    None = 0,               // the built-in denoiser (the default, and the fallback of every tier below)
+    None = 0,               // there is none: nothing is traced, for no picture is shown as its rays leave it
     RayReconstruction = 1,  // DLSS Ray Reconstruction through Streamline (NVIDIA RTX, Direct3D 12 and Vulkan)
+    Nrd = 2,                // the built-in denoiser (the settings' name for it), NVIDIA's NRD as a plug-in: every device
     MetalFxDenoised = 3,    // MTLFXTemporalDenoisedScaler (macOS 26 and iOS 26, whose SDK names its protocol)
 };
 
@@ -39,88 +36,31 @@ struct DenoiserCaps {
     bool player_chose_dlss = false;    // the player's upscaler is DLSS (Ray Reconstruction replaces it too)
     bool metalfx_denoised = false;     // metalfx_denoised_scaler_available(): macOS 26 and the scaler's own check
     bool player_chose_metalfx = false;  // the player's upscaler is MetalFX (the denoised scaler replaces it too)
+    bool nrd_installed = false;         // the built-in denoiser's plug-in is loaded (nrd_library)
     // The player's DENOISER (RenderConfig::ray_tracing_denoiser): 0 auto (the best tier the facts above allow), 1 DLSS
-    // Ray Reconstruction alone, 2 the built-in denoiser alone; a tier chosen that cannot run, and any other value (a
+    // Ray Reconstruction, 2 the built-in denoiser alone; a tier chosen that cannot run, and any other value (a
     // settings file of an older build), falls back to the built-in denoiser, never to another tier.
     std::uint8_t choice = 0u;
 };
 inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u;
 
 // The tier this run uses. None unless the device can trace (rt_capable); then, on Direct3D 12 and Vulkan,
-// RayReconstruction when the plug-in supports it and the player chose DLSS, else None; on Metal, MetalFxDenoised when
-// the system has it and the player chose MetalFX, else None (the fallback below). The player's choice (DenoiserCaps::choice) narrows it: the built-in
-// denoiser alone, or only Ray Reconstruction.
+// RayReconstruction when the plug-in supports it and the player chose DLSS; on Metal, MetalFxDenoised when
+// the system has it and the player chose MetalFX; else Nrd where it is installed, else None. The player's choice (DenoiserCaps::choice) narrows it: the
+// built-in denoiser alone.
 [[nodiscard]] DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept;
 [[nodiscard]] const char* denoiser_tier_name(DenoiserTier tier) noexcept;
 
-// Metal before macOS 26 has no denoised scaler: the tracer's variance-guided spatiotemporal filters (reset on the
-// camera epoch, fed the shadow-terminator lift and the SHaRC low-noise input) feed the plain MTLFXTemporalScaler. This is the
-// name the log and the setting show for it.
+// The name the log and the setting show for Metal's. Before macOS 26 there is none: the built-in denoiser, then the plain MTLFXTemporalScaler.
 inline constexpr const char* kMetalDenoisedScalerClass = "MTLFXTemporalDenoisedScaler";
-inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLFXTemporalScaler";
 // The Metal hook, defined in mtl/rt_mtl_backend.mm on Apple (an @available(macOS 26.0, *) check and the device's own
 // capability for the scaler), false everywhere else. The renderer fills DenoiserCaps::metalfx_denoised from it.
 [[nodiscard]] bool metalfx_denoised_scaler_available() noexcept;
 
-// The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Three passes (rt_walk.h
-// kRtNodes, "denoise-"), each over two signals together, the surface's colours divided out: the diffuse, the lamps' light and the sky and bounce
-// light in one (D + I), and the specular, the reflections and the lamps' highlights in one (R + S). Between the
-// passes, in the memories and as it comes out a light is one word, nine bits a channel and an exponent (rt_denoise_packed.hlsli).
-// Light is averaged as light and compared as the eye tells it apart: log2(1 + luma) with both chromas (rt_history.hlsli rt_perceive).
-//   1 PreBlur     rt_denoise_preblur.hlsl      this frame's rays over a small turned disc of the pixel's surface, the checkerboard's
-//                                              other pixels filled, every ray whole; the two signals made; where the specular's image stood in the frame before;
-//   2 Temporal    rt_denoise_temporal.hlsl     two averages of fixed lengths, whatever the frame rate: a slow one of up to 30 frames, fewer where
-//                                              the two say that the light has changed (rt_history.hlsli rt_sure) and where it changes by itself (a
-//                                              pulsing lamp, a running picture), shown, held to a fast one of 5 within its own noise in luma and chroma;
-//                                              the specular followed by its image's move, the diffuse by its surface's; the variance over space and time;
-//   3 Blur        rt_denoise_blur.hlsl         the pixel's speck drawn to the 3 x 3's median; a turned disc of eight taps, as wide as the light's distance
-//                                              or the lobe's footprint allows, drawn in as the noise goes, stopped by plane, facing and light; a pixel
-//                                              under four frames old filled from its surface's older ones by a wider one of sixteen; a third of this
-//                                              frame over what was shown.
-// None of them casts a ray. Low has a short form of two (core/rt_walk.h rt_short_denoiser):
-//   1 Short       rt_denoise_short.hlsl        the first and the second in one: the two signals made of the rays in the group's own tile, then the long form's
-//                                              own pass over time;
-//   2 Blur        rt_denoise_blur_last.hlsl    the third, steadied by nothing the frame before showed, its disc turned one way for good.
-// The sun's visibility keeps its own filter (rt_sun_time, rt_sun_blur: a penumbra as wide as its caster's distance).
-// While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these is planned (rt_walk.cpp rt_plan):
-// never both denoisers in one frame.
-enum class BuiltInStep : std::uint8_t { PreBlur, Temporal, Blur, Short };
-struct BuiltInPass {
-    BuiltInStep step;
-    RtShader shader;
-    ImageFormat writes;  // the images it writes of the signals
-    const char* node;    // its node in rt_walk.h kRtNodes
-};
-inline constexpr std::size_t kBuiltInPassCount = 3u, kBuiltInShortCount = 2u;
-[[nodiscard]] std::span<const BuiltInPass> builtin_denoiser_passes(bool short_form = false) noexcept;  // in order
-// Whether an image format holds light past a display's range: a half float, or a packed light or two.
-[[nodiscard]] constexpr bool holds_light(ImageFormat format) noexcept {
-    return format == ImageFormat::Rgba16f || format == ImageFormat::Rg16f || format == ImageFormat::R16f || format == ImageFormat::Rg32ui || format == ImageFormat::R32ui;
-}
 // The facing a tap or a history must keep to count as the pixel's own surface: the dot of the two normals (the shaders'
 // rt_same_surface.hlsli kRtSameFacing, the same number: rt_shader_rules_tests.cpp reads it there). The guide's packed
 // normal is 5:5 bits on the octahedral map; its own error is under this, so no flat surface is split by it.
 inline constexpr float kRtSameFacing = 0.96f;
-
-// The built-in denoiser's histories over the shots (frame_snapshot.h): they start over once at each new shot, at its
-// first picture, however many pictures the step that cut has (four at 240 Hz), and never within one. A
-// ShotContinuityTracker of the tracer's histories (TemporalConsumer::RtHistory: every cut, a camera's too) decides it.
-class BuiltInDenoiser {
-public:
-    // One picture: whether the histories start over at it (RtFrameInput::cut). A picture of a shot older than one already
-    // seen resets nothing.
-    bool reset_at(const PictureRequest& picture) noexcept {
-        const ShotTransition t = shots_.observe(picture);
-        return t.reset && !t.stale;
-    }
-    // The histories were lost another way (a resize, a recreated device): the next picture starts over.
-    void forget() noexcept { shots_.forget(); }
-    [[nodiscard]] std::uint64_t resets() const noexcept { return shots_.resets(); }
-    [[nodiscard]] std::uint64_t shot() const noexcept { return shots_.shot(); }
-
-private:
-    ShotContinuityTracker shots_{TemporalConsumer::RtHistory};
-};
 
 // The signals an outside denoiser takes raw (all of them for one that takes the composited picture).
 enum Signal : std::uint32_t {
@@ -181,7 +121,7 @@ struct GuideForm {
 class Denoiser {
 public:
     virtual ~Denoiser() = default;
-    // The signals to hand over raw this frame (0: the built-in filters run).
+    // The signals to hand over raw this frame (0: the built-in denoiser runs).
     [[nodiscard]] virtual std::uint32_t raw_signals() const noexcept = 0;
     [[nodiscard]] virtual GuideForm guide_form() const noexcept { return {}; }
     // This frame's guides (after the tracer's passes, before the scene ends).

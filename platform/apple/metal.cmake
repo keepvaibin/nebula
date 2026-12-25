@@ -109,6 +109,8 @@ target_sources(galaxy_render_mtl PRIVATE
     "${nebula_apple_rt_dir}/rt_active.cpp"
     "${nebula_root}/runtime/src/render/core/rt_stages.cpp"
     "${nebula_apple_rt_dir}/rt_denoiser.cpp"
+    "${nebula_apple_rt_dir}/rt_nrd_library.cpp"
+    "${nebula_apple_rt_dir}/rt_nrd_pass.cpp"
     "${nebula_apple_rt_dir}/rt_geometry.cpp"
     "${nebula_apple_rt_dir}/rt_omm_upload.cpp"
     "${nebula_apple_rt_dir}/rt_pose_pass.cpp"

@@ -213,4 +213,20 @@ ProgramCheck program_check(std::span<const ProgramBinding> layout, const Program
     return check;
 }
 
+std::string_view program_code_fault(const ProgramCode& code) noexcept {
+    if (code.name == nullptr || code.name[0] == '\0' || code.entry == nullptr || code.entry[0] == '\0') {
+        return "no name";
+    }
+    if (code.bytes.empty()) {
+        return "no code for this renderer";
+    }
+    if (code.writes == 0u || code.writes > kCodeWritesMost || code.reads > kCodeReadsMost) {
+        return "more images than a program from outside may have, or none written";
+    }
+    if (code.group_x == 0u || code.group_y == 0u) {
+        return "a group without threads";
+    }
+    return {};
+}
+
 }  // namespace galaxy::render::rt

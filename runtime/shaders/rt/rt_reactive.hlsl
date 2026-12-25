@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The upscaler's reactive mask where the added light changed: the denoiser's pass over time tells how far the light it shows went in
-// this frame (rt_denoise_packed.hlsli told_went); by so much FSR 3, DLSS and XeSS take this frame's colour (kReactiveLight, as much as
-// AMD's guide gives a mask, for a light that halves or doubles), so a flash leaves no trail behind it and a light that settles keeps the upscaler's
-// history. Run at the scene's end, after the blended draws wrote their alpha into the mask: over that, the larger.
+// The upscaler's reactive mask, run at the scene's end, after the blended draws wrote their alpha into it: over that, the larger.
 // A waterfall's or foam's pixel (the second layer's item, class kClassWaterFoam or the old cook's falling water) takes
 // kFoamReactive (0.85): its scrolling foam is this frame's, never a trail. A sea whose waves move takes 0.35 to 0.5 (rt_sea_mark), as far as its own
 // memory was cut short for them (rt_clear_time.hlsl, t11 where g_pass.w bit 4): the renderer's motion there is the still sheet's, and with no mark the
 // upscaler smeared each wave along it; calm water takes none. g_pass.w bit 1: the second layer's item map is bound at t6 (and the items at t1);
-// bit 2: what the denoiser tells (t9), of the groups it worked at (g_pass.y: rt_surface_groups.hlsli);
 // bit 3: the outside denoiser leaves the clear layer alone (rt_denoiser.h GuideForm clear_apart): its water and glass take at
 // least g_pass_value[0].x, as much as that denoiser asks, for its history holds waves that have no motion to follow.
+// Where the light on a surface went to another in this frame (rt_light_went: a lamp switched on or off, its shade moving over the ground; g_pass.w bit 2: what the
+// screen shows and what it showed, t9 and t12, by the opaque layer's motion t13 on the same surface, t14 and t15) the pixel takes up to kReactiveLight: the denoiser followed
+// it, and the upscaler's memory would lay the old light over it.
 // Where the signals go out raw (g_more.z bit 2048) the mask is DLSS Ray Reconstruction's bias toward this frame's colour, and that
 // colour is one ray a pixel: where it is set the denoiser gives up its history and shows the noise. A lamp's or a reflection's
 // change is told there from raw rays, so chance alone set it. So it holds only
@@ -20,17 +19,21 @@
 // Dispatched by the walk at the scene's end (core/rt_walk.h RtWalk::reactive, RenderCore::rt_reactive).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
-#include "rt_denoise_packed.hlsli"
 #include "rt_history.hlsli"
-#include "rt_surface_groups.hlsli"
+#include "rt_same_surface.hlsli"
+#include "rt_light_words.hlsli"
 
 ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's)
 Texture2D<uint2> g_item_map : register(t6);    // the second layer's items, from 1
 static const uint kReactiveClassFoam = 10u;    // rt_common.hlsli kClassWaterFoam
 static const float kReactiveFoam = 0.85f;      // rt_common.hlsli kFoamReactive
-static const float kReactiveLight = 0.9f;
 
-Texture2D<uint> g_told : register(t9);  // RtRes::DenoiseNoise
+static const float kReactiveLight = 0.9f;
+Texture2D<uint> g_seen : register(t9);           // RtRes::LightSeen, this frame's
+Texture2D<uint> g_seen_before : register(t12);   // and the frame before's
+Texture2D<float4> g_motion : register(t13);
+Texture2D<float4> g_guide : register(t14);
+Texture2D<float4> g_guide_before : register(t15);
 Texture2D<float4> g_clear_average : register(t11);  // a: the clear layer's memory, 2 n + cover (rt_clear_time.hlsl clear_pack)
 #if !defined(NEBULA_METAL)
 Texture2D<float4> g_reflect_hit_info : register(t10);  // xy the motion of what a mirror shows, z whether it moves itself (rt_met_moves); g_pass.w 64
@@ -44,6 +47,19 @@ bool reactive_falls(uint item) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint look = g_items.Load(at + 44u);
     return (look & 255u) == kReactiveClassFoam || ((g_items.Load(at + 60u) >> 12u & 255u) == 33u && (look >> 16u & 255u) == 8u);
+}
+
+// How far the light on the pixel's surface went in this frame, 0 to 1.
+float reactive_went(int2 pixel, int2 size) {
+    const uint now = g_seen.Load(int3(pixel, 0));
+    const float4 motion = g_motion.Load(int3(pixel, 0));
+    const int2 was = int2(floor(float2(pixel) + 0.5f + motion.xy));
+    if (now >= kNoLobe || motion.z <= 0.0f || any(was < 0) || any(was >= size) ||
+        !rt_same_surface_before(g_guide.Load(int3(pixel, 0)), g_guide_before.Load(int3(was, 0)), motion.z)) {
+        return 0.0f;
+    }
+    const uint then_ = g_seen_before.Load(int3(was, 0));
+    return then_ < kNoLobe ? rt_light_went(denoise_light(now), denoise_light(then_), 1.0f) : 0.0f;
 }
 
 [numthreads(8, 8, 1)]
@@ -72,8 +88,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
 #endif
     float own = 0.0f;
-    [branch] if ((g_pass.w & 4u) != 0u && surface_group(id.xy / 8u)) {
-        own = kReactiveLight * told_went(g_told.Load(int3(id.xy, 0)));
+    [branch] if ((g_pass.w & 4u) != 0u) {
+        own = kReactiveLight * reactive_went(int2(id.xy), int2(width, height));
     }
     const uint item = (g_pass.w & 2u) != 0u ? g_item_map.Load(int3(id.xy, 0)).x : 0u;
     if (item != 0u) {

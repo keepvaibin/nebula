@@ -125,15 +125,17 @@ inline constexpr unsigned kAsyncWater = 0u, kAsyncWalk = 1u, kAsyncLanes = 2u;
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.
 // Rg32ui: two uints a pixel, the visibility buffer's word (vis_buffer.h kVisFormat, kWaterVisFormat); R32ui one.
-// Rg32f, R16ui: the water's ripple state and depth fields (programs of their own layout, below).
-enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui, R32ui, Rg32f, R16ui };
+// Rg32f, R16ui: the water's ripple state and depth fields (programs of their own layout, below). The last five are the denoiser plug-in's
+// (rt_nrd_pass.h); Rgba16 and Rg16 hold parts of one.
+enum class ImageFormat : std::uint8_t { Rgba8, Rgba16f, Rg16f, R16f, R8, Rgb10a2, Rgba32f, Rgba32ui, Rg32ui, R32ui, Rg32f, R16ui, R11g11b10f, R32f, Rg8, Rgba16, Rg16 };
 // The bytes of one texel of a format.
 [[nodiscard]] constexpr std::uint32_t image_texel_bytes(ImageFormat format) noexcept {
     switch (format) {
     case ImageFormat::R8: return 1u;
-    case ImageFormat::R16f: case ImageFormat::R16ui: return 2u;
-    case ImageFormat::Rgba8: case ImageFormat::Rg16f: case ImageFormat::Rgb10a2: case ImageFormat::R32ui: return 4u;
-    case ImageFormat::Rgba16f: case ImageFormat::Rg32ui: case ImageFormat::Rg32f: return 8u;
+    case ImageFormat::R16f: case ImageFormat::R16ui: case ImageFormat::Rg8: return 2u;
+    case ImageFormat::Rgba8: case ImageFormat::Rg16f: case ImageFormat::Rgb10a2: case ImageFormat::R32ui:
+    case ImageFormat::R11g11b10f: case ImageFormat::R32f: case ImageFormat::Rg16: return 4u;
+    case ImageFormat::Rgba16f: case ImageFormat::Rg32ui: case ImageFormat::Rg32f: case ImageFormat::Rgba16: return 8u;
     case ImageFormat::Rgba32f: case ImageFormat::Rgba32ui: return 16u;
     }
     return 4u;
@@ -304,6 +306,26 @@ using ProgramImageOf = const ProgramImageDesc* (*)(const void* context, std::uin
 using ProgramBufferIs = bool (*)(const void* context, std::uint32_t handle);
 [[nodiscard]] ProgramCheck program_check(std::span<const ProgramBinding> layout, const ProgramBinds& binds, const void* context,
                                          ProgramImageOf image_of, ProgramBufferIs buffer_is) noexcept;
+
+// ---- Programs from outside this build (rt_nrd_library.h: the denoiser plug-in's), all of one shape: a block of constants, the tracer's images they
+// read and those they write, in the registers' order, and two clamping samplers, nearest then linear. `bytes`: DXIL on Direct3D 12, SPIR-V on
+// Vulkan, on Metal the library that holds the function; they and the names stay where they are while the back end lives. The four places are the
+// first register of each kind on Direct3D 12 and the first binding number on Vulkan, the images' in picture_space (a register space, a set), the
+// constants' and the samplers' in other_space; on Metal the first index of each kind.
+struct ProgramCode {
+    const char* name = nullptr;   // one shader's alone: the pipeline caches and a capture's marks know it by this
+    const char* entry = nullptr;  // Metal: the function's name in the library
+    std::span<const std::uint8_t> bytes{};
+    std::uint32_t reads = 0u, writes = 0u, group_x = 8u, group_y = 8u;
+    std::uint32_t read_at = 0u, write_at = 0u, constants_at = 0u, sampler_at = 0u;
+    std::uint32_t picture_space = 0u, other_space = 1u;
+};
+inline constexpr std::uint32_t kCodeReadsMost = kPassReadsAll, kCodeWritesMost = kPassWrites, kCodeConstantsMost = 1024u, kStartCodesMost = 48u;
+// Whether a back end can make a program of `code`: a name and an entry, some bytes, one image written at least and no more of either kind than the
+// most. Empty when it can, else why not (rt_program.cpp).
+[[nodiscard]] std::string_view program_code_fault(const ProgramCode& code) noexcept;
+// Those a start makes with its own passes, on the same threads: set before the start, at most kStartCodesMost.
+inline std::span<const ProgramCode> g_start_codes{};
 
 // Before the device goes: the passes of a start turned off while they were being made go too.
 void rt_release_left() noexcept;
@@ -516,6 +538,14 @@ public:
     // binding, a layer of an image that is no array, or a mip both read and written.
     bool dispatch_program(std::uint32_t program, const ProgramBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y,
                           std::uint32_t groups_z);
+    // A program from outside this build (ProgramCode): made now, or taken as the start's threads made it (g_start_codes), through the caches the
+    // passes use. kNoProgram when it is refused (told once a name). A name made before is the same program. Programs live until stop.
+    [[nodiscard]] std::uint32_t make_program_bytecode(const ProgramCode& code);
+    // Its dispatch: `images` the tracer's (make_image, make_placed_image), first those read, then those written, as many as the code names; `constants`
+    // at most kCodeConstantsMost bytes, 256-byte aligned in an upload ring. Every change of use and every wait between two writes is placed
+    // here. False, and nothing recorded, when an image is not there, no such program, no group, or outside a begin.
+    bool dispatch_bytecode(std::uint32_t program, std::span<const std::uint32_t> images, const BufferView& constants, std::uint32_t groups_x,
+                           std::uint32_t groups_y);
     // What programs wrote to these images and buffers, ordered before what reads them next outside the programs (the
     // tracer's passes, its builds, the renderer): images put in compute read use, buffers in read use.
     void program_reads(std::span<const std::uint32_t> images, std::span<const std::uint32_t> buffers);

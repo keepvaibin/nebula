@@ -18,7 +18,7 @@
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
 #include "rt_grid_draw.hlsli"
-#include "rt_denoise_packed.hlsli"  // the light the screen showed: rt_screen_cache_before
+#include "rt_light_words.hlsli"  // the light the screen showed: rt_screen_cache_before
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 #include "rt_thick_lava.hlsli"

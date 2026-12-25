@@ -5,7 +5,7 @@
 // glossy metal, a saucer at 0.3, is traced; glass and water at any). One ray along the view turned at the smooth normal, a
 // mirror's own under roughness 0.03, else about a normal of the GGX distribution as the view sees it (Heitz 2018), from the
 // frame's blue noise, drawn again where it falls under the smooth or the geometric surface. Every pixel its own at High and
-// Ultra; below, every other pixel of a checkerboard that turns each frame ((x ^ y ^ frame) & 1), the ones left out marked
+// Ultra; below, every other pixel of a checkerboard that turns each frame (rt_reflect_trace.hlsl), the ones left out marked
 // (a -1) and filled by the denoiser's first pass from the four beside them.
 // This pass lights what those rays met. They are cast before it by a pass of their own (rt_reflect_trace.hlsl) and come in the order rt_hit_order.hlsl
 // put them in: each thread takes a ray of its square of 32 x 32, so a group of threads reads one material (rt_hit_record.hlsli).
@@ -24,7 +24,7 @@
 // over its surface, water, a particle, first met or on the way), which the denoiser holds for fewer frames, 4 more where
 // the mirror is exact and no chance is in the light (rt_mirror_steady: rt_raw_hold.hlsl leaves it as it is); w how surely the image is that one point's: 1 for a
 // mirror, falling as the lobe widens. xy, w and the 1 are 0 where nothing was met or a still thing was: what stands still a denoiser follows by the ray's length
-// (rt_rr_motion.hlsli, rt_denoise_preblur.hlsl). A reflection followed by the move of what it shows does not smear a walking body over a floor.
+// (rt_rr_motion.hlsli). A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: rt_reflect_ray.hlsli's (g_pass.y the preset: at 2 and 3 the lights are shadowed at hits; g_pass.z bits 3 and 5 the checkerboards);
 // g_pass.z bit 0 the light on what the frame before showed (t13: the lamps' and the bounce's in one, LightSeen) is there to read, bit 2 the local lights'
 // highlights are drawn (a glowing body leaves its lamp's share to them); g_pass.w the shading frame's first byte in t4.

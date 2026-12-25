@@ -11,16 +11,17 @@ ByteAddressBuffer g_items : register(t1);    // the item table and the surface r
 Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1, and its triangle
 #endif
 
-// `own` S.material's roughness there.
-float rt_lobe_rough(int2 pixel, float own) {
+// The pixel's clear coat, its record's word (surface_record.hlsli: b.x): bits 16-23 how much of one, 24-31 its roughness; 0: none.
+uint rt_lobe_coat(int2 pixel) {
     const uint item = g_item_map.Load(int3(pixel, 0)).x;
     const uint named = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 72u) : 0u;
-    float rough = own;
-    if ((named & 0x80000000u) != 0u) {  // no record: no coat
-        const uint coat = g_items.Load((named & 0x7FFFFFFFu) * 64u + 16u);  // surface_record.hlsli: b.x
-        rough = (coat >> 16u & 255u) != 0u ? min(own, float(coat >> 24u) / 255.0f) : own;
-    }
-    return rough;
+    const uint coat = (named & 0x80000000u) != 0u ? g_items.Load((named & 0x7FFFFFFFu) * 64u + 16u) : 0u;  // no record: no coat
+    return (coat >> 16u & 255u) != 0u ? coat : 0u;
+}
+// `own` S.material's roughness there.
+float rt_lobe_rough(int2 pixel, float own) {
+    const uint coat = rt_lobe_coat(pixel);
+    return coat != 0u ? min(own, float(coat >> 24u) / 255.0f) : own;
 }
 // Whether the pixel's own thing changes by itself (rt_frame.hlsli kItemChangesAt).
 bool rt_lobe_changes(int2 pixel) {

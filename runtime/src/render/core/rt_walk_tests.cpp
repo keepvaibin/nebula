@@ -27,6 +27,7 @@
 #include "render/core/rt_walk.h"
 
 #include "render/rt/rt_backend_fake.h"
+#include "render/rt/rt_nrd_fake.h"
 
 #include <algorithm>
 #include <array>
@@ -57,6 +58,13 @@ bool expect(bool condition, const char* message) {
         std::cerr << "FAILED: " << message << '\n';
     }
     return condition;
+}
+
+// What a frame gives a plan at least: a scene, its depth and its rows; and the built-in denoiser is installed.
+RtPlanInput traced() {
+    RtPlanInput in{true, true, true};
+    in.denoiser = true;
+    return in;
 }
 
 // Upload memory that outlives the frame: every allocation its own block, 256-byte aligned by padding.
@@ -138,8 +146,8 @@ bool nothing_made(const rt::fake::Log& log) {
            log.structures == 0u && log.barriers == 0u;
 }
 
-// The graph itself: every pass reads only what an earlier pass writes, the frame before's image of one some pass writes,
-// or nothing; the visibility pass comes first; no pass binds more than the registers hold; and the last pass writes the
+// The graph itself: every pass reads only what an earlier pass writes, the frame before's image of one some pass writes (the sun's rays
+// the shadow the denoiser left, which is no pair: read before it is written again), or nothing; the visibility pass comes first; no pass binds more than the registers hold; and the last pass writes the
 // factor the renderer applies.
 bool the_graph_is_in_order() {
     bool ok = true;
@@ -154,7 +162,8 @@ bool the_graph_is_in_order() {
             const RtRes base = rt_res_base(res);
             const bool before = base != res;
             ok &= expect(!before || rt_res_info(base).history, "a Before is the pair of a resource with history");
-            if (!before && !written[static_cast<std::size_t>(res)]) {
+            const bool left = node.shader == RtShader::Sun && res == RtRes::SunOut && rt_optional_read(node, res);
+            if (!before && !left && !written[static_cast<std::size_t>(res)]) {
                 std::cerr << "  " << node.name << " reads " << rt_res_info(res).name << " before any pass writes it\n";
                 ok = false;
             }
@@ -178,12 +187,12 @@ bool the_graph_is_in_order() {
     }
     ok &= expect(kRtNodes[kRtNodeCount - 1u].shader == RtShader::Apply, "the factor is the last pass");
     // Each plan, real-time and reference, starts with the visibility buffer and ends with the factor; the reference's
-    // has none of the filter's passes, the real-time one none of the reference's.
+    // is the sun and its mean, the real-time one has none of the reference's.
     rt::fake::ScopedRtOn on;
     RtWalk started;  // active needs a started tracer
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
     for (const bool reference : {false, true}) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.reference = reference;
         const RtPlan plan = rt_plan(in);
         if (!expect(plan.count > 2u && plan.reference == reference, "a plan with everything it needs has its passes")) {
@@ -192,17 +201,17 @@ bool the_graph_is_in_order() {
         }
         ok &= expect(kRtNodes[plan.nodes[0]].shader == RtShader::PrimaryVis && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply,
                      "each plan starts with the visibility buffer and ends with the factor");
-        bool filter = false, own = false;
+        bool own = false;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
-            const RtShader shader = kRtNodes[plan.nodes[n]].shader;
-            filter = filter || shader == RtShader::SunTime || shader == RtShader::SunBlur || shader == RtShader::SunTiles;
             own = own || kRtNodes[plan.nodes[n]].reference;
         }
-        ok &= expect(reference ? !filter && own && plan.count == 7u : filter && !own,
-                     reference ? "the reference: the sun and its mean, no filter" : "the real-time plan: the filter, none of the reference's");
+        ok &= expect(reference ? own && plan.count == 7u : !own, reference ? "the reference: the sun and its mean" : "the real-time plan: none of the reference's");
     }
     return ok;
 }
+
+// The nodes whose passes are the denoiser plug-in's own.
+constexpr std::uint32_t kByPlugin = 2u;
 
 // The clear layer's nodes (planned on a frame with water or glass).
 std::uint32_t clear_nodes() {
@@ -214,13 +223,13 @@ std::uint32_t clear_nodes() {
 }
 
 // The real-time graph's node count on a frame without the game's lamps, water or glass: every node but the reference's,
-// the lamps', the clear layer's, the short denoiser's, an outside denoiser's and Low's sky light, which stands in for the bounce.
+// the lamps', the clear layer's, the raw signals' composite, an outside denoiser's and Low's sky light, which stands in for the bounce.
 std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
         const bool lamps = node.shader == RtShader::Lights || node.shader == RtShader::Lines || node.shader == RtShader::LineLight;
         count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides || rt_shows_signal(node) ||
-                         node.shader == RtShader::IndirectSky || rt_denoises_so(node, true)
+                         node.shader == RtShader::IndirectSky || node.raw || (node.shader == RtShader::Sun && !node.denoised)
                      ? 0u
                      : 1u;
     }
@@ -302,18 +311,17 @@ bool what_changes_by_itself_is_told() {
     return ok;
 }
 
-// A frame with the game's lamps plans their one pass; one without them does not, nor does the reference. The denoiser's three passes are
-// planned once whichever of the lamps, the bounce light and the reflections ran, in their order, between the rays and the composite, and not
-// at all where none did.
+// A frame with the game's lamps plans their one pass; one without them does not, nor does the reference. The denoiser's two steps are
+// planned once whichever of the lamps, the bounce light and the reflections ran, in their order, between the rays and the composite.
 bool the_lamps_plan_their_passes() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
     const auto is_lamps = [](const RtNode& node) { return node.shader == RtShader::Lights; };
-    const std::vector<std::string_view> whole{"denoise-preblur", "denoise-temporal", "denoise-blur"};
+    const std::vector<std::string_view> whole{"nrd-pack", "denoise-light"};
     for (unsigned mix = 0u; mix < 8u; ++mix) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.lamps = (mix & 1u) != 0u;
         in.indirect = (mix & 2u) != 0u;
         in.reflect = (mix & 4u) != 0u;
@@ -328,7 +336,7 @@ bool the_lamps_plan_their_passes() {
         std::uint32_t first = ~0u, rays = 0u;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
-            if (rt_denoises(node)) {
+            if (node.denoised && node.shader != RtShader::Sun && node.writes[0] != RtRes::SunOut) {
                 first = names.empty() ? n : first;
                 names.emplace_back(node.name);
             }
@@ -337,15 +345,14 @@ bool the_lamps_plan_their_passes() {
         const auto [out, at_out] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::ReflectOut; });
         const auto [applies, at_apply] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::Apply; });
         ok &= expect(out == 1u && applies == 1u && at_out < at_apply && at_apply + (plan.cache ? 2u : 1u) == plan.count, "one specular picture, one composite, last but for the cache's means");
-        ok &= expect(mix == 0u ? names.empty() : names == whole && rays < first && first + 2u < at_out,
-                     mix == 0u ? "no signal, no denoiser" : "one denoiser for every mix of the signals, after their rays, before the composite");
+        ok &= expect(names == whole && (mix == 0u || rays < first) && first + 1u < at_out, "the signals packed and denoised once for every mix of them, after their rays, before the composite");
     }
-    RtPlanInput reference{true, true, true};
+    RtPlanInput reference = traced();
     reference.reference = true;
     reference.lamps = reference.indirect = reference.reflect = true;
     const RtPlan plan = rt_plan(reference);
-    ok &= expect(planned(plan, is_lamps).first == 0u && !plan.lamps && planned(plan, [](const RtNode& node) { return rt_denoises(node); }).first == 0u,
-                 "the reference traces no lamps and denoises nothing");
+    ok &= expect(planned(plan, is_lamps).first == 0u && !plan.lamps && planned(plan, [](const RtNode& node) { return node.shader == RtShader::RawHold; }).first == 0u,
+                 "the reference traces no lamps and holds no signal");
     return ok;
 }
 
@@ -357,7 +364,7 @@ bool the_indirect_light_plans_its_passes() {
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
     for (const bool indirect : {false, true}) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.indirect = indirect;
         const RtPlan plan = rt_plan(in);
         std::vector<std::string_view> names;
@@ -378,7 +385,7 @@ bool the_indirect_light_plans_its_passes() {
     }
     // Low's sky light is one small pass, whatever denoiser follows: none of the bounce's, and no reservoir. The cache its mirrors' and glass's rays read runs beside it.
     for (const bool guides : {false, true}) {
-        RtPlanInput low{true, true, true};
+        RtPlanInput low = traced();
         low.indirect = true;
         low.bounce = false;
         low.guides = guides;
@@ -394,10 +401,10 @@ bool the_indirect_light_plans_its_passes() {
                 reservoirs = reservoirs || res == RtRes::GiReservoirs || res == RtRes::GiWeights;
             }
         }
-        ok &= expect(names == std::vector<std::string_view>{"sharc-clear", "indirect-sky", guides ? "sharc-update-raw" : "sharc-update", "sharc-resolve"} && !reservoirs, "Low: the sky's light in one pass, no bounce and no reservoir");
+        ok &= expect(names == std::vector<std::string_view>{"sharc-clear", "indirect-sky", "sharc-update", "sharc-resolve"} && !reservoirs, "Low: the sky's light in one pass, no bounce and no reservoir");
     }
     ok &= expect(!rt_light_bounces(kRtPartsLow) && !rt_light_bounces(0u) && rt_light_bounces(kRtPartsMedium) && rt_light_bounces(kRtPartsUltra), "every preset but Low bounces");
-    RtPlanInput reference{true, true, true};
+    RtPlanInput reference = traced();
     reference.reference = true;
     reference.indirect = true;
     const RtPlan plan = rt_plan(reference);
@@ -406,61 +413,53 @@ bool the_indirect_light_plans_its_passes() {
         any = any || kRtNodes[plan.nodes[n]].indirect;
     }
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
-    // The reads a pass may go without: the glowing lines' at the lamps' where the frame has none; a signal whose part is off, at the denoiser's first pass, at the raw signals' own and at the composites; the denoiser's pictures
+    // The reads a pass may go without: the glowing lines' at the lamps' where the frame has none; a signal whose part is off, at the pass that holds the raw signals and at the composites; the denoised pictures
     // and the air at the composites; the clear layer's surfaces at the opaque
-    // layer's (g_pass.y, rt_surface.hlsl hidden_by_water). Between the denoiser's own passes none. The gather's histories are pairs.
+    // layer's (g_pass.y, rt_surface.hlsl hidden_by_water). The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
             const bool signal = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw || res == RtRes::ReflectHitInfo;
-            const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
+            const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut, sun = res == RtRes::SunOut || res == RtRes::SunRaw;
             const bool held = res == RtRes::LampsHeld || res == RtRes::ShineHeld || res == RtRes::BounceHeld || res == RtRes::MirrorHeld;
             const bool allowed =
-                (node.shader == RtShader::Apply && (held || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
-                (node.shader == RtShader::ReflectOut && (held || picture || res == RtRes::SunOut)) ||
-                ((node.shader == RtShader::Indirect || node.shader == RtShader::SharcUpdate) && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
-                (node.shader == RtShader::SharcUpdate && res == RtRes::LightsRaw) || ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort) && signal) ||
+                (node.shader == RtShader::Apply && (held || picture || res == RtRes::Mirror || res == RtRes::Scatter || (sun && !node.reference))) ||
+                (node.shader == RtShader::ReflectOut && (held || picture || sun)) ||
+                ((node.shader == RtShader::Indirect || node.shader == RtShader::SharcUpdate) && res == RtRes::SunRaw) ||
+                (node.shader == RtShader::SharcUpdate && res == RtRes::LightsRaw) ||
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
-                (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::RawHold && signal) ||
+                (node.shader == RtShader::Clear && res == RtRes::Scatter) || ((node.shader == RtShader::RawHold || node.shader == RtShader::NrdPack) && signal) ||
+                (node.shader == RtShader::Sun && res == RtRes::SunOut) ||  // (the frame before's)
                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
-    // Each light once: the lamps' highlights reach the picture through the denoiser's first pass, or through the raw signals' own, and
+    // Each light once: the lamps' highlights reach the picture through the pass that holds the raw signals, or the one that packs them for the denoiser, and
     // through nothing else; the reflections' rays read none (folded into R they were moved as the mirror image moves).
     for (const RtNode& node : kRtNodes) {
         const auto reads = [&node](RtRes res) { return std::find(std::begin(node.reads), std::end(node.reads), res) != std::end(node.reads); };
         if (reads(RtRes::LightsSpec)) {
-            ok &= expect(node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort || rt_shows_signal(node) || node.shader == RtShader::RawHold,
-                         "the highlights are read by the denoiser, or by the pass that holds the raw signals");
+            ok &= expect(rt_shows_signal(node) || node.shader == RtShader::RawHold || node.shader == RtShader::NrdPack, "the highlights are read by the pass that holds the raw signals");
         }
         ok &= expect(!(reads(RtRes::DiffuseOut) && (reads(RtRes::LightsRaw) || reads(RtRes::IndirectRaw))) || rt_shows_signal(node),
                      "no pass adds a raw signal to the denoised light that holds it");
         ok &= expect(!(reads(RtRes::SpecularOut) && (reads(RtRes::LightsSpec) || reads(RtRes::ReflectRaw))) || rt_shows_signal(node),
                      "nor to the denoised specular");
     }
-    for (const RtRes res : {RtRes::SignalsHit, RtRes::SignalsSlow, RtRes::DiffuseFast, RtRes::SpecularFast, RtRes::SignalsAge, RtRes::DiffuseOut, RtRes::SpecularOut,
-                            RtRes::LightSeen}) {
-        ok &= expect(rt_res_info(res).history && rt_res_info(res).size == RtSize::Full, "the denoiser's histories are pairs at full size");
-    }
-    // Nowhere more than 32 bits a signal: a texel of 64 is two signals, a word each. Planted: a signal in half floats.
-    const auto words = [](RtRes res) {
-        const rt::ImageFormat format = rt_res_info(res).format;
-        const bool both = res == RtRes::SignalsPre || rt_res_base(res) == RtRes::SignalsSlow;
-        return format == rt::ImageFormat::R32ui || format == rt::ImageFormat::Rg16f || (both && format == rt::ImageFormat::Rg32ui);
-    };
-    for (std::size_t i = static_cast<std::size_t>(RtRes::SignalsPre); i <= static_cast<std::size_t>(RtRes::SpecularOutBefore); ++i) {
-        ok &= expect(words(static_cast<RtRes>(i)), (std::string(rt_res_info(static_cast<RtRes>(i)).name) + ": 32 bits a signal").c_str());
-    }
+    ok &= expect(rt_res_info(RtRes::LightSeen).history && rt_res_info(RtRes::LightSeen).size == RtSize::Full, "the light on what the screen shows is a pair at full size");
+    // What the composite takes is a word a pixel, or the denoiser's own half floats. Planted: a signal in half floats.
+    const auto words = [](RtRes res) { return rt_res_info(res).format == rt::ImageFormat::R32ui; };
+    ok &= expect(rt_res_info(RtRes::DiffuseOut).format == rt::ImageFormat::Rgba16f && rt_res_info(RtRes::SpecularOut).format == rt::ImageFormat::Rgba16f,
+                 "the light the composite takes, in the denoiser's half floats");
     for (const RtRes res : {RtRes::LightSeen, RtRes::LightSeenBefore, RtRes::LampsHeld, RtRes::ShineHeld, RtRes::BounceHeld, RtRes::MirrorHeld, RtRes::Factor, RtRes::Added}) {
-        ok &= expect(rt_res_info(res).format == rt::ImageFormat::R32ui, "and what the composite writes, and the next frame's rays read: a word a pixel");
+        ok &= expect(words(res), "and what the composite writes, and the next frame's rays read: a word a pixel");
     }
     ok &= expect(!words(RtRes::ReflectRaw), "a signal in half floats is told");
     // The clear layer: planned with water or glass whatever the sky and bounce light's part (the shading frame and the
     // radiance cache run for it), its visibility first and its colour before the apply; never in the reference.
     for (const bool with_indirect : {false, true}) {
-        RtPlanInput clear_in{true, true, true};
+        RtPlanInput clear_in = traced();
         clear_in.clear = true;
         clear_in.indirect = with_indirect;
         const RtPlan clear_plan = rt_plan(clear_in);
@@ -493,7 +492,7 @@ bool the_indirect_light_plans_its_passes() {
         ok &= expect(drawn.writes[1] == RtRes::ClearMirror && over_time.reads[7] == RtRes::ClearMirror && rt_res_info(RtRes::ClearMirror).format == rt::ImageFormat::R16f,
                      "how far the clear layer's mirror ray went reaches its filter over time at t16");
     }
-    RtPlanInput clear_reference{true, true, true};
+    RtPlanInput clear_reference = traced();
     clear_reference.reference = true;
     clear_reference.clear = true;
     clear_reference.indirect = true;
@@ -519,7 +518,7 @@ bool the_air_plans_its_passes() {
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
     for (const bool air : {false, true}) {
         for (const bool indirect : {false, true}) {
-            RtPlanInput in{true, true, true};
+            RtPlanInput in = traced();
             in.volume = air;
             in.indirect = indirect;
             in.clear = true;
@@ -542,7 +541,7 @@ bool the_air_plans_its_passes() {
                                  : "no air: no volume");
         }
     }
-    RtPlanInput reference{true, true, true};
+    RtPlanInput reference = traced();
     reference.reference = true;
     reference.volume = true;
     reference.indirect = true;
@@ -1106,7 +1105,7 @@ bool active_runs_the_graph() {
     // The instances, the noise (once), the cache's second table cleared (once), and every node.
     const std::uint32_t nodes = real_time_nodes();
     ok &= expect(first.recorded == nodes && first.refused == 0u && first.factor, "every pass of the graph is recorded and the factor written");
-    ok &= expect(log.passes == nodes + 3u, "and the back end saw them with the instances' pass, the noise's and the second table's clear");
+    ok &= expect(log.passes == nodes - kByPlugin + 3u, "and the back end saw them with the instances' pass, the noise's and the second table's clear");
     ok &= expect(log.faults == 0u, "no buffer is both read and written");
     ok &= expect(log.images != 0u, "the images were made by the frame that needed them");
     const std::uint32_t images = log.images;
@@ -1115,7 +1114,7 @@ bool active_runs_the_graph() {
     const std::uint32_t passes = log.passes;
     const RtFrameReport second = walk.frame(world.input());
     // The radiance cache is cleared on its first frame alone.
-    ok &= expect(second.recorded == nodes - 1u && log.passes == passes + nodes, "the next frame fills no noise and clears no cache again");
+    ok &= expect(second.recorded == nodes - 1u && log.passes == passes + nodes - kByPlugin, "the next frame fills no noise and clears no cache again");
     ok &= expect(log.images == images, "and makes no image at the same size");
     ok &= expect(second.clear_texture == nullptr, "a frame with no water or glass gives the clear layer's colour to no pixel");
 
@@ -1824,7 +1823,7 @@ bool the_transient_images_share_memory_by_their_lives() {
     ok &= expect(started->start(nullptr, nullptr), "the walk starts");
     unsigned saves = 0u;  // the mixes whose heap is smaller than their images
     for (unsigned mix = 0u; mix < 128u; ++mix) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.sun = (mix & 1u) != 0u;
         in.lamps = (mix & 2u) != 0u;
         in.indirect = (mix & 4u) != 0u;
@@ -1891,7 +1890,7 @@ bool the_transient_images_share_memory_by_their_lives() {
     }
     ok &= expect(saves >= 127u, "and less in every mix but another denoiser's guides with no signal at all, whose images are all of one time");
     // The reference's and the path tracer's plans are not scheduled: nothing shares.
-    RtPlanInput reference_in{true, true, true};
+    RtPlanInput reference_in = traced();
     reference_in.reference = true;
     ok &= expect(rt_image_lives(rt_plan(reference_in)).empty(), "the reference's images are committed each on its own");
     started.reset();
@@ -1976,7 +1975,7 @@ bool the_transient_images_share_memory_by_their_lives() {
         }
     }
     for (unsigned mix = 0u; mix < 128u; ++mix) {
-        RtPlanInput in_mix{true, true, true};
+        RtPlanInput in_mix = traced();
         in_mix.sun = (mix & 1u) != 0u;
         in_mix.lamps = (mix & 2u) != 0u;
         in_mix.indirect = (mix & 4u) != 0u;
@@ -2084,9 +2083,8 @@ bool a_left_out_pixel_is_no_light() {
         const auto reads = [&node](RtRes res) { return std::ranges::find(node.reads, res) != std::ranges::end(node.reads); };
         const bool meets = node.shader == RtShader::Indirect || node.shader == RtShader::Reflect || node.shader == RtShader::Transmit;
         ok &= expect(!meets || !(reads(RtRes::LightsRaw) || reads(RtRes::IndirectRaw)), "no ray's hit takes its light from a picture with holes in it");
-        ok &= expect(!meets || !(reads(RtRes::DiffuseOut) || reads(RtRes::DiffuseFast) || reads(RtRes::LightSeen)), "nor waits for this frame's light");
-        ok &= expect(!meets || (node.shader == RtShader::Indirect && !node.guides ? reads(RtRes::DiffuseFastBefore) : reads(RtRes::LightSeenBefore)),
-                     "the next frame's rays read the denoiser's short memory, or the light shown held to it: the long one's lag went round again by every hit");
+        ok &= expect(!meets || !(reads(RtRes::DiffuseOut) || reads(RtRes::LightSeen)), "nor waits for this frame's light");
+        ok &= expect(!meets || reads(RtRes::LightSeenBefore), "they read the light on what the frame before showed");
     }
     const std::filesystem::path shaders = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders" / "rt";
     const auto text_of = [&shaders](const char* name) {
@@ -2390,10 +2388,6 @@ bool the_reference_traces_every_sample() {
     ok &= expect(walk.image(RtRes::MeanA) != rt::kNoImage && walk.image(RtRes::MeanB) != rt::kNoImage &&
                      rt::fake::log().images > images,
                  "the reference's means are made when it is asked for");
-    ok &= expect(reference.ran[static_cast<std::size_t>(std::find_if(std::begin(kRtNodes), std::end(kRtNodes), [](const RtNode& node) {
-                                    return node.shader == RtShader::SunTime;
-                                }) - std::begin(kRtNodes))] == 0u,
-                 "and the real-time filter does not run");
     ++world.frame_index;
     const RtFrameReport back = walk.frame(world.input());
     ok &= expect(back.factor && walk.image(RtRes::MeanA) == rt::kNoImage, "back to real time, the means go");
@@ -2406,7 +2400,7 @@ bool the_reference_traces_every_sample() {
 // none of the real-time filters or the sun's reference; its eight images made only while it is asked for.
 bool the_paths_trace_once_a_frame() {
     bool ok = true;
-    RtPlanInput plan_in{true, true, true};
+    RtPlanInput plan_in = traced();
     plan_in.paths = true;
     plan_in.reference = true;
     plan_in.indirect = plan_in.reflect = plan_in.clear = plan_in.volume = plan_in.lamps = plan_in.lines = true;
@@ -2449,7 +2443,7 @@ bool the_paths_trace_once_a_frame() {
         }
         ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 7u,
                      "without water or glass, none of the clear layer's");
-        RtPlanInput real_time{true, true, true};
+        RtPlanInput real_time = traced();
         real_time.indirect = real_time.reflect = real_time.lamps = real_time.lines = true;
         const RtPlan normal = rt_plan(real_time);
         bool any = false;
@@ -2489,7 +2483,7 @@ bool the_paths_trace_once_a_frame() {
                      paths.refused == 0u && paths.factor,
                  "the visibility buffer, the surfaces, the cache, the path tracer, its images, the specular picture, the factor");
     ok &= expect(ran(RtShader::Reference) == 1u && ran(RtShader::ReferenceOut) == 1u && ran(RtShader::ReflectOut) == 1u, "the path tracer once, its images once, the specular picture once");
-    ok &= expect(ran(RtShader::Sun) == 0u && ran(RtShader::SunTime) == 0u && ran(RtShader::DenoisePreblur) == 0u && ran(RtShader::Indirect) == 0u &&
+    ok &= expect(ran(RtShader::Sun) == 0u && ran(RtShader::RawHold) == 0u && ran(RtShader::Indirect) == 0u &&
                      ran(RtShader::Accumulate) == 0u,
                  "no real-time estimate and none of the sun's reference");
     ok &= expect(walk.image(RtRes::PathV) != rt::kNoImage && walk.image(RtRes::PathR) != rt::kNoImage, "its means are made when asked for");
@@ -3115,7 +3109,7 @@ bool what_a_ray_meets_is_lit_apart() {
     World world;
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
-    RtPlanInput all{true, true, true};
+    RtPlanInput all = traced();
     all.lamps = all.lines = all.indirect = all.reflect = all.clear = all.volume = true;
     for (const bool guides : {false, true}) {
         all.guides = guides;
@@ -3193,10 +3187,10 @@ bool what_a_ray_meets_is_lit_apart() {
     return ok;
 }
 
-// Every reader of the walk before's light (the denoiser's own two passes that keep one, the gather and the reflections, which take what the
-// screen showed) is told it is there only where the walk before ran the denoiser to its end: never after a frame without it, whose images are
-// an older frame's. Planted by the walks below: a refused pass, raw signals, the references, a cut, a new size, a new device.
-bool the_denoiser_reads_only_its_own_history() {
+// Every reader of the walk before's light (the gather and the reflections, which take what the screen showed) is told it is there only where the walk before
+// ran the pass that keeps it: never after a frame without it, whose image is an older frame's. Planted by the walks below: a refused pass, the references, a
+// cut, a new size, a new device.
+bool the_light_shown_is_read_from_the_frame_before_alone() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     rt::fake::reset_log();
@@ -3210,7 +3204,7 @@ bool the_denoiser_reads_only_its_own_history() {
         unsigned word;
         std::uint32_t bit;
     };
-    const Reader readers[] = {{RtShader::DenoisePreblur, 3u, 8u}, {RtShader::DenoiseTemporal, 3u, 1u}, {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u},
+    const Reader readers[] = {{RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u},
                               // The water's filter and the air's, which run on a frame with either alone.
                               {RtShader::ClearTime, 3u, 1u}, {RtShader::Volume, 2u, 1u}};
     struct Told {
@@ -3249,13 +3243,13 @@ bool the_denoiser_reads_only_its_own_history() {
         }
         return told;
     };
-    constexpr std::uint32_t kAll = 15u, kRays = 12u;
+    constexpr std::uint32_t kAll = 3u;
     const auto plain = [](RtFrameInput&) {};
     const auto there = [](const Told& t) { return t.ran == kAll && t.history == kAll; };
     const auto none = [](const Told& t) { return t.ran == kAll && t.history == 0u; };
     ok &= expect(none(frame(plain)), "the first frame has nothing before it");
     ok &= expect(there(frame(plain)), "the next reads it");
-    // Frames that ran none of it, each with a surface of its own: the references, and raw signals for an outside denoiser.
+    // Frames that ran none of it, each with a surface of its own: the references.
     const std::pair<const char*, std::function<void(RtFrameInput&)>> without[] = {
         {"the reference", [](RtFrameInput& in) { in.reference = true; }},
         {"the path tracer", [](RtFrameInput& in) { in.paths = true; }},
@@ -3266,27 +3260,22 @@ bool the_denoiser_reads_only_its_own_history() {
         ok &= expect(there(frame(plain)), (std::string(name) + ": and the one after that reads it").c_str());
     }
     const auto raw = [](RtFrameInput& in) { in.guides = true; };
-    const Told first_raw = frame(raw), second_raw = frame(raw);
-    ok &= expect(first_raw.ran == kRays && second_raw.ran == kRays, "raw signals: the rays alone, no denoiser pass");
-    ok &= expect(first_raw.history == 0u && second_raw.history == kRays, "the first of them has no light of the frame before's to read, the next the first's (LightSeen)");
-    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::RawHold);
-    (void)frame(raw);
-    ok &= expect(frame(raw).history == 0u, "that pass refused, none is read: the radiance cache answers");
-    rt::fake::log().refuse_shader = ~0u;
-    ok &= expect(none(frame(plain)) && there(frame(plain)), "the denoiser after raw signals starts again, once");
-    // Any of its passes refused, every other pass as before (so the walk keeps its history): its pictures are an older frame's.
-    for (const RtShader refused : {RtShader::DenoisePreblur, RtShader::DenoiseTemporal, RtShader::DenoiseBlur}) {
-        rt::fake::log().refuse_shader = static_cast<unsigned>(refused);
-        (void)frame(plain);
-        ok &= expect((frame(plain).history & kRays) == 0u, "a refused pass leaves the next frame's rays no picture to read");
+    ok &= expect(none(frame(raw)) && there(frame(raw)) && none(frame(plain)) && there(frame(plain)), "another denoiser starts again, once");
+    // The pass that keeps it refused, every other pass as before (so the walk keeps its history): the picture is an older frame's.
+    const std::pair<RtShader, std::function<void(RtFrameInput&)>> keeps[] = {{RtShader::RawHold, raw}, {RtShader::ReflectOut, plain}};
+    for (const auto& [pass, kind] : keeps) {
+        (void)frame(kind);
+        ok &= expect(there(frame(kind)), "the picture is there");
+        rt::fake::log().refuse_shader = static_cast<unsigned>(pass);
+        (void)frame(kind);
+        ok &= expect(none(frame(kind)), "that pass refused, none is read: the radiance cache answers");
         rt::fake::log().refuse_shader = ~0u;
-        ok &= expect(none(frame(plain)), "nor the denoiser a history");
-        ok &= expect(there(frame(plain)), "then it is there again");
+        ok &= expect(none(frame(kind)) && there(frame(kind)), "then it is there again");
     }
     // The first water or glass, and the first beam of light in the air, make images of their own: the rest of the picture keeps its history.
     const auto water = [](RtFrameInput& in) { in.clear = true; };
     const auto beam = [](RtFrameInput& in) { in.air = 1.0f; };
-    constexpr std::uint32_t kWater = 16u, kAir = 32u;
+    constexpr std::uint32_t kWater = 4u, kAir = 8u;
     const auto told = [](const Told& t, std::uint32_t ran, std::uint32_t history) { return t.ran == ran && t.history == history; };
     ok &= expect(told(frame(water), kAll | kWater, kAll), "the first water in view leaves the picture its history, and has none of its own");
     ok &= expect(told(frame(water), kAll | kWater, kAll | kWater), "then it has its own");
@@ -3306,104 +3295,20 @@ bool the_denoiser_reads_only_its_own_history() {
     return ok;
 }
 
-// The short denoiser, Low's alone (rt_short_denoiser): two passes, the rays' filter and the pass over time in one, and a last that reads no picture of the frame
-// before. What the long form's first pass hands its second is neither written, read nor kept in memory by it. From High to Low the memories go on.
-// Planted: the long form's plan held to the short one's names, and to its images.
-bool on_low_the_denoiser_is_short() {
-    bool ok = true;
-    rt::fake::ScopedRtOn on;
-    rt::fake::reset_log();
-    World world;
-    RtWalk walk;
-    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
-    ok &= expect(rt_short_denoiser(kRtPartsLow) && rt_short_denoiser(0u) && !rt_short_denoiser(kRtPartsMedium) && !rt_short_denoiser(kRtPartsHigh) && !rt_short_denoiser(kRtPartsUltra),
-                 "Low, none of the others");
-    // One signal of the three at Medium takes the long form for all: they share its passes.
-    for (const unsigned part : {1u, 2u, 3u}) {
-        ok &= expect(!rt_short_denoiser((kRtPartsLow & ~(3u << (2u * part))) | (2u << (2u * part))), "Low with one signal at Medium: the long form");
-    }
-    const auto names = [](bool short_form) {
-        RtPlanInput in{true, true, true};
-        in.lamps = in.indirect = in.reflect = true;
-        in.short_denoiser = short_form;
-        const RtPlan plan = rt_plan(in);
-        std::vector<std::string_view> found;
-        std::uint32_t pictures = 0u;
-        for (std::uint32_t n = 0; n < plan.count; ++n) {
-            const RtNode& node = kRtNodes[plan.nodes[n]];
-            if (rt_denoises(node)) {
-                found.emplace_back(node.name);
-            }
-            pictures += std::count(std::begin(node.writes), std::end(node.writes), RtRes::DiffuseOut) != 0 ? 1u : 0u;
-        }
-        const std::vector<RtImageLife> lives = rt_image_lives(plan);
-        const bool between = std::any_of(lives.begin(), lives.end(), [](const RtImageLife& life) { return life.res == RtRes::SignalsPre || life.res == RtRes::DenoiseMove; });
-        return std::tuple{found, pictures, between};
-    };
-    const auto [low, low_pictures, low_between] = names(true);
-    const auto [others, other_pictures, other_between] = names(false);
-    ok &= expect(low == std::vector<std::string_view>{"denoise-short", "denoise-blur-last"} && low.size() == rt::kBuiltInShortCount && low_pictures == 1u, "Low: exactly two passes, and its picture written once");
-    ok &= expect(others == std::vector<std::string_view>{"denoise-preblur", "denoise-temporal", "denoise-blur"} && others.size() == rt::kBuiltInPassCount && other_pictures == 1u, "the others: three");
-    ok &= expect(!low_between && other_between, "the two signals before their pass over time are an image of the three's alone");
-    walk.want(1u, triangle_mesh(0x10000u));
-    walk.want(2u, triangle_mesh(0x20000u));
-    const auto told = [&](std::uint32_t parts, RtShader shader) {  // its g_pass.w in the next frame; ~0: it did not run
-        ++world.frame_index;
-        RtFrameInput in = world.input();
-        in.parts = parts;
-        std::vector<RtUpload> uploads;
-        const RtAllocate inner = in.allocate;
-        in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
-            uploads.push_back(inner(bytes, alignment));
-            return uploads.back();
-        };
-        const unsigned index = static_cast<unsigned>(shader);
-        const std::uint32_t before = rt::fake::log().shader_passes[index];
-        (void)walk.frame(in);
-        std::uint32_t word = ~0u;
-        for (const RtUpload& up : uploads) {
-            if (rt::fake::log().shader_passes[index] == before + 1u && up.cpu != nullptr && up.gpu == rt::fake::log().shader_pass_constants[index]) {
-                RtPassConstants pc{};
-                std::memcpy(&pc, up.cpu, sizeof(pc));
-                word = pc.pass[3];
-            }
-        }
-        return word;
-    };
-    const auto past = [&](std::uint32_t parts, RtShader shader, std::uint32_t bit) {  // whether it ran and its memories are the walk before's
-        const std::uint32_t word = told(parts, shader);
-        return word != ~0u && (word & bit) != 0u;
-    };
-    const std::uint32_t first = told(kRtPartsLow, RtShader::DenoiseShort);
-    ok &= expect(first != ~0u && (first & 8u) == 0u, "Low's first frame has nothing before it");
-    ok &= expect(past(kRtPartsLow, RtShader::DenoiseShort, 8u), "Low's memory has its own past");
-    ok &= expect(told(kRtPartsLow, RtShader::DenoiseTemporal) == ~0u && told(kRtPartsLow, RtShader::DenoisePreblur) == ~0u && told(kRtPartsLow, RtShader::DenoiseBlur) == ~0u,
-                 "none of the three runs on Low");
-    // Medium's bounce remembers what Low has no images of: they are made in that frame, and all starts anew in it (ensure_images).
-    const std::uint32_t second = told(kRtPartsMedium, RtShader::DenoiseTemporal);
-    ok &= expect(second != ~0u && (second & 1u) == 0u, "Medium after Low: anew, once");
-    ok &= expect(past(kRtPartsMedium, RtShader::DenoiseTemporal, 1u), "and its own past from then on");
-    ok &= expect(past(kRtPartsHigh, RtShader::DenoiseTemporal, 1u), "High after Medium: too");
-    ok &= expect(past(kRtPartsLow, RtShader::DenoiseShort, 8u), "and Low after High");
-    walk.stop();
-    return ok;
-}
-
-// The sky's and the background's groups cost the denoiser one read (rt_surface_groups.hlsli): the surface pass says of each 8 x 8 pixels when they last showed a
-// surface, in an image that outlives the frame, and every pass of the denoiser, in both its forms, and the one that holds the raw signals read it at t36. They may
-// leave a group only once that same denoiser ran in the two walks before, in these images: each image of a pair then holds what an empty pixel has. Planted by the
-// walks below: the first ones, another denoiser, a refused pass, a new size.
-bool the_denoiser_leaves_the_skys_groups() {
+// The sky's and the background's groups cost the pass that holds the raw signals one read (rt_surface_groups.hlsli): the surface pass says of each 8 x 8 pixels
+// when they last showed a surface, in an image that outlives the frame, and that pass reads it at t36. It may leave a group only once it ran in the two walks
+// before, in these images: each image of a pair then holds what an empty pixel has. Planted by the walks below: the first ones, a refused pass, a new size.
+bool the_skys_groups_are_left() {
     bool ok = true;
     unsigned readers = 0u;
     for (const RtNode& node : kRtNodes) {
-        const bool reads = node.reads[rt::kPassReads] == RtRes::SurfaceGroups, asked = rt_denoises(node) || node.shader == RtShader::RawHold;
+        const bool reads = node.reads[rt::kPassReads] == RtRes::SurfaceGroups, asked = node.shader == RtShader::RawHold;
         const bool writes = std::count(std::begin(node.writes), std::end(node.writes), RtRes::SurfaceGroups) != 0;
         readers += reads ? 1u : 0u;
         ok &= expect(reads == asked && !(reads && rt_optional_read(node, RtRes::SurfaceGroups)), node.name);
         ok &= expect(writes == (node.shader == RtShader::Surface && !node.clear), "the opaque surfaces' pass says which groups show one");
     }
-    ok &= expect(readers == rt::kBuiltInPassCount + rt::kBuiltInShortCount + 1u, "all five passes of the denoiser's two forms, and the raw signals' own");
+    ok &= expect(readers == 1u, "the pass that holds the raw signals");
     const RtResInfo& info = rt_res_info(RtRes::SurfaceGroups);
     ok &= expect(info.size == RtSize::Groups && info.format == rt::ImageFormat::R32ui && !info.history && rt_res_kept(RtRes::SurfaceGroups), "a word a group, kept from frame to frame");
 
@@ -3414,8 +3319,8 @@ bool the_denoiser_leaves_the_skys_groups() {
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     walk.want(1u, triangle_mesh(0x10000u));
     walk.want(2u, triangle_mesh(0x20000u));
-    constexpr RtShader kPasses[] = {RtShader::DenoisePreblur, RtShader::DenoiseTemporal, RtShader::DenoiseBlur, RtShader::DenoiseShort, RtShader::DenoiseBlurLast, RtShader::RawHold};
-    // The passes that ran in the next frame, a bit each, and those told that they may leave a group (g_pass.y).
+    constexpr RtShader kPasses[] = {RtShader::RawHold};
+    // Whether it ran in the next frame, and whether it was told that it may leave a group (g_pass.y).
     const auto frame = [&](std::uint32_t parts, bool raw, unsigned less = 0u) {
         ++world.frame_index;
         RtFrameInput in = world.input();
@@ -3451,53 +3356,65 @@ bool the_denoiser_leaves_the_skys_groups() {
         return ran;
     };
     using Ran = std::pair<std::uint32_t, std::uint32_t>;
-    constexpr std::uint32_t kLong = 7u, kShort = 24u, kRaw = 32u;
-    const auto twice_then = [&](std::uint32_t parts, bool raw, std::uint32_t passes, const char* why) {
+    const auto twice_then = [&](std::uint32_t parts, bool raw, const char* why) {
         const Ran first = frame(parts, raw), second = frame(parts, raw), third = frame(parts, raw);
-        return expect(first == Ran{passes, 0u} && second == Ran{passes, 0u} && third == Ran{passes, passes}, why);
+        return expect(first == Ran{1u, 0u} && second == Ran{1u, 0u} && third == Ran{1u, 1u}, why);
     };
-    ok &= twice_then(kRtPartsHigh, false, kLong, "the first two frames empty both images of each pair; from the third on the groups are left");
-    ok &= twice_then(kRtPartsHigh, true, kRaw, "another denoiser's raw signals: the same, for the light the pass that holds them keeps");
-    ok &= twice_then(kRtPartsHigh, false, kLong, "and back");
-    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::DenoiseTemporal);
-    (void)frame(kRtPartsHigh, false);
+    ok &= twice_then(kRtPartsHigh, true, "the first two frames empty both images of each pair; from the third on the groups are left");
+    ok &= expect(frame(kRtPartsHigh, false) == Ran{0u, 0u} && frame(kRtPartsHigh, false) == Ran{0u, 0u}, "the built-in denoiser's frame has no such pass");
+    ok &= twice_then(kRtPartsHigh, true, "after it, two whole frames first");
+    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::RawHold);
+    (void)frame(kRtPartsHigh, true);
     rt::fake::log().refuse_shader = ~0u;
-    ok &= twice_then(kRtPartsHigh, false, kLong, "a frame without one of its passes emptied nothing");
-    ok &= expect(frame(kRtPartsHigh, false, 8u) == Ran{kLong, 0u} && frame(kRtPartsHigh, false, 8u) == Ran{kLong, 0u} && frame(kRtPartsHigh, false, 8u) == Ran{kLong, kLong},
+    ok &= twice_then(kRtPartsHigh, true, "a frame without that pass emptied nothing");
+    ok &= expect(frame(kRtPartsHigh, true, 8u) == Ran{1u, 0u} && frame(kRtPartsHigh, true, 8u) == Ran{1u, 0u} && frame(kRtPartsHigh, true, 8u) == Ran{1u, 1u},
                  "a new size of the picture: two whole frames first");
-    (void)twice_then(kRtPartsLow, false, kShort, "");  // (whose sky light has images of its own to make)
-    ok &= expect(frame(kRtPartsLow, false) == Ran{kShort, kShort}, "and Low's two passes leave them too");
     walk.stop();
     return ok;
 }
 
-// Raw signals (RtPlan::guides, kRtRawSignals): none of the denoiser's three passes, nor any pass that reads or writes one of its pictures; the
-// raw nodes stand in for the composite's, one for one; and the whole plan with every part on is at most twenty-four passes (the mirrors one and the
-// bounce one, whose rays and their order have passes of their own: rt_hit_record.hlsli) but for the ones the
-// opaque picture's sun and the clear layer's filter have (what those cost under raw signals is not the denoiser's: they are counted apart
-// here so that the count holds whether or not the plan leaves them out). Planted: the same plan without raw signals.
-bool raw_signals_skip_the_denoiser() {
+// Two denoisers, two plans. An outside denoiser's takes the signals raw (RtPlan::raw): no pass that reads a denoised picture, none of the built-in one's; the raw nodes stand
+// in for the composite's, one for one, and its guides come after. The built-in one's takes them packed and denoised: none of the raw nodes, and no raw signal in a composite.
+// Without either nothing is traced. The whole plan with every part on is at most twenty-five passes (the mirrors one and the bounce one, whose rays and their order have
+// passes of their own: rt_hit_record.hlsli) but for the clear layer's filter. Planted: the path-traced reference's plan, whose composite takes its means as denoised pictures.
+bool each_denoiser_has_its_plan() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
-    const auto denoiser_free = [](const RtPlan& plan) { return planned(plan, [](const RtNode& node) { return rt_takes_denoised(node); }).first == 0u; };
+    const auto takes_denoised = [](const RtPlan& plan) { return planned(plan, [](const RtNode& node) { return rt_takes_denoised(node); }).first; };
+    const auto of_raw = [](const RtPlan& plan) { return planned(plan, [](const RtNode& node) { return node.raw; }).first; };
+    const auto of_built_in = [](const RtPlan& plan) { return planned(plan, [](const RtNode& node) { return node.denoised; }).first; };
     for (unsigned mix = 0u; mix < 64u; ++mix) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.sun = (mix & 1u) != 0u, in.lamps = (mix & 2u) != 0u, in.indirect = (mix & 4u) != 0u;
         in.reflect = (mix & 8u) != 0u, in.clear = (mix & 16u) != 0u, in.volume = (mix & 32u) != 0u;
-        const RtPlan filtered = rt_plan(in);
+        const RtPlan built_in = rt_plan(in);
         in.guides = true;
-        const RtPlan raw = rt_plan(in);
-        ok &= expect(denoiser_free(raw) && !denoiser_free(filtered), "raw signals plan no pass that makes or takes a denoised picture");
-        const std::uint32_t own = planned(raw, [](const RtNode& node) {
-            return !(node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::SunBlur || node.shader == RtShader::ClearTime ||
-                     node.shader == RtShader::ReflectTrace || node.shader == RtShader::IndirectTrace || node.shader == RtShader::HitOrder);
-        }).first;
-        ok &= expect(own <= 25u, "at most twenty-five passes");
-        for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply, RtShader::Transmit, RtShader::SharcUpdate}) {
-            const auto is = [shader](const RtNode& node) { return node.shader == shader; };
-            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "the specular picture, the composite, the light through glass and the cache's paths once, raw or not");
+        const RtPlan outside = rt_plan(in);
+        in.denoiser = false;
+        const RtPlan without = rt_plan(in);
+        in.guides = false;
+        const RtPlan none = rt_plan(in);
+        in.paths = true;
+        const RtPlan paths = rt_plan(in);
+        const bool signals = in.lamps || in.indirect || in.reflect;
+        ok &= expect(outside.raw && !outside.denoised && takes_denoised(outside) == 0u && of_built_in(outside) == 0u && of_raw(outside) == (signals ? 3u : 2u),
+                     "an outside denoiser's plan takes the signals raw");
+        ok &= expect(built_in.denoised && !built_in.raw && !built_in.guides && of_raw(built_in) == 0u && takes_denoised(built_in) == 2u && of_built_in(built_in) == (in.sun ? 4u : 2u),
+                     "the built-in one's takes them denoised");
+        ok &= expect(without.count == outside.count, "the outside one's needs no plug-in");
+        ok &= expect(none.count == 0u && none.why != nullptr, "without a denoiser nothing is traced");
+        ok &= expect(paths.count != 0u && takes_denoised(paths) != 0u && of_built_in(paths) == 0u, "the path-traced reference needs none, and its means stand in for the denoised pictures");
+        for (const RtPlan* const plan : {&built_in, &outside}) {
+            const std::uint32_t own = planned(*plan, [](const RtNode& node) {
+                return !(node.shader == RtShader::ClearTime ||
+                         node.shader == RtShader::ReflectTrace || node.shader == RtShader::IndirectTrace || node.shader == RtShader::HitOrder);
+            }).first;
+            ok &= expect(own <= 25u, "at most twenty-five passes");
+            for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply}) {
+                ok &= expect(planned(*plan, [shader](const RtNode& node) { return node.shader == shader; }).first == 1u, "the specular picture and the composite once");
+            }
         }
     }
     return ok;
@@ -3512,7 +3429,7 @@ bool the_guides_are_made_when_asked() {
     {
         RtWalk started;
         ok &= expect(started.start(nullptr, nullptr), "the walk starts");
-        RtPlanInput plan_in{true, true, true};
+        RtPlanInput plan_in = traced();
         plan_in.indirect = plan_in.reflect = true;
         const RtPlan without = rt_plan(plan_in);
         plan_in.guides = true;
@@ -3525,8 +3442,7 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 7u && with.count + 5u == without.count && at_rays < at_guides,
-                     "asked: one guides pass, after the reflections, the raw sun, the bounce and the cache's paths that read it, the light the next frame's hits take, the specular picture and the composite, and none of the denoiser's three or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && raw_count == 1u && !without.guides && at_rays < at_guides, "asked: one guides pass, after the reflections");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }
@@ -3614,9 +3530,8 @@ bool the_open_sky_is_its_own_albedo() {
     return ok;
 }
 
-// Raw signals hold no picture of the filters they go without: a pass that would read the frame before's finds an empty slot (its flag
-// says not to read it), and is recorded all the same. The pairs come back with the filters.
-bool raw_signals_hold_no_filters_history() {
+// The denoised pictures are the built-in denoiser's and the path-traced reference's: a frame for another denoiser holds none.
+bool the_denoised_pictures_are_held_by_who_makes_them() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
     rt::fake::reset_log();
@@ -3625,15 +3540,15 @@ bool raw_signals_hold_no_filters_history() {
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     walk.want(1u, triangle_mesh(0x10000u));
     walk.want(2u, triangle_mesh(0x20000u));
-    constexpr RtRes kPairs[2] = {RtRes::SunAverage, RtRes::DiffuseOut};
-    for (const bool raw : {false, false, true, true, false}) {
+    for (const unsigned kind : {0u, 0u, 1u, 1u, 2u, 0u}) {  // plain, for another denoiser, the reference
         ++world.frame_index;
         RtFrameInput in = world.input();
-        in.guides = raw;
+        in.guides = kind == 1u;
+        in.paths = kind == 2u;
         const RtFrameReport report = walk.frame(in);
-        ok &= expect(report.factor && report.refused == 0u && report.guides == raw, "every pass is recorded, raw or filtered");
-        for (const RtRes pair : kPairs) {
-            ok &= expect((walk.image(pair) != rt::kNoImage) == !raw, "a filter's pair is held by the plan that filters alone");
+        ok &= expect(report.factor && report.refused == 0u && report.guides == (kind == 1u), "every pass is recorded");
+        for (const RtRes picture : {RtRes::SunOut, RtRes::DiffuseOut, RtRes::SpecularOut}) {
+            ok &= expect((walk.image(picture) != rt::kNoImage) == (kind != 1u), "a denoised picture is held by the plan that makes it alone");
         }
     }
     walk.stop();
@@ -3661,7 +3576,7 @@ bool the_signals_are_measured_only_when_asked() {
         return found;
     };
     for (std::uint32_t mode = 0u; mode < 3u; ++mode) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.lamps = in.lines = in.indirect = in.reflect = in.clear = in.volume = true;
         in.reference = mode == 1u;
         in.paths = mode == 2u;
@@ -3669,7 +3584,7 @@ bool the_signals_are_measured_only_when_asked() {
         in.signals = true;
         ok &= expect(steps(rt_plan(in)) == (mode == 0u ? 0x1BEu : 0u), "asked: every signal of the real-time graph, after the composite");
     }
-    RtPlanInput in{true, true, true};
+    RtPlanInput in = traced();
     in.sun = false;
     in.signals = true;
     ok &= expect(steps(rt_plan(in)) == 0u, "no signal runs: none is measured");
@@ -3704,8 +3619,7 @@ bool the_signals_are_measured_only_when_asked() {
     return ok;
 }
 
-// While an outside denoiser takes the signals (the guides are made), the built-in filters copy them through
-// (g_more.z kRtRawSignals); otherwise they filter. A reference frame never hands them over.
+// The shaders are told of an outside denoiser (g_more.z kRtRawSignals) with its guides alone.
 bool the_signals_go_raw_only_with_the_guides() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
@@ -3736,9 +3650,9 @@ bool the_signals_go_raw_only_with_the_guides() {
         ok &= expect(report.factor && constants != nullptr && report.guides == guides, "a frame with its constants");
         return constants != nullptr ? constants->more[2] : 0u;
     };
-    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: the built-in filters run");
-    ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: the signals go raw");
-    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: filtered again");
+    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: not told");
+    ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: told");
+    ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: not told");
     // The clear layer's filter: copied through as the others for a denoiser that takes every pixel, running for one that leaves
     // that layer alone (rt::GuideForm::clear_apart); the others' signals go raw either way.
     const auto raw_to = [&](RtShader shader, bool guides, bool apart) -> bool {
@@ -3830,7 +3744,7 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
     ok &= expect(placed.size() == 3u && placed[2].from == rt::kPlaceFromView && placed[0].from == rt::kPlaceFromRows &&
                      placed[1].from == rt::kPlaceFromRows,
                  "it is placed by the camera's view, the standing meshes by their rows");
-    ok &= expect(log.passes == passes + real_time_nodes() + 4u, "one skin pass besides the instances', the noise's, the second table's clear and the graph's");
+    ok &= expect(log.passes == passes + real_time_nodes() - kByPlugin + 4u, "one skin pass besides the instances', the noise's, the second table's clear and the graph's");
 
     ++world.frame_index;
     in = world.input();
@@ -4779,8 +4693,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
     for (unsigned mix = 0u; mix < 64u; ++mix) {
-        RtPlanInput in{true, true, true};
-        in.short_denoiser = (mix & 64u) != 0u;
+        RtPlanInput in = traced();
         in.sun = (mix & 1u) != 0u;
         in.lamps = (mix & 2u) != 0u;
         in.indirect = (mix & 4u) != 0u;
@@ -4802,17 +4715,15 @@ bool every_mix_of_parts_plans_a_whole_graph() {
                 }
             }
             for (const RtRes res : node.reads) {
-                const bool filtered =
-                    // (The bounce lights what its rays met by the sun as traced; that light has its own filter after it. So has what the radiance cache takes of the
-                    // sun and the lamps: a cell's mean of many frames.)
+                const bool held =
+                    // (The radiance cache takes the sun and the lamps as traced: a cell is a mean of many frames.)
                     (res == RtRes::SunRaw || res == RtRes::LightsRaw) && node.shader == RtShader::SharcUpdate ? true
-                    : res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::Indirect
+                    : res == RtRes::SunRaw ? node.shader == RtShader::Indirect || node.shader == RtShader::ReflectOut || node.shader == RtShader::Apply
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
-                        ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort || node.shader == RtShader::RawHold || rt_shows_signal(node)
-                    : rt_res_base(res) == res && res >= RtRes::SignalsPre && res <= RtRes::DenoiseNoise ? rt_denoises(node) || rt_shows_signal(node)
+                        ? node.shader == RtShader::NrdPack || rt_shows_signal(node)
                     : res == RtRes::Clear ? node.shader == RtShader::ClearTime
                                           : true;
-                if (!filtered) {
+                if (!held) {
                     std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " as traced\n";
                     quiet = false;
                 }
@@ -4820,7 +4731,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
             for (const RtRes res : node.writes) {
                 written[static_cast<std::size_t>(res)] = res != RtRes::None || written[static_cast<std::size_t>(res)];
             }
-            sun = sun || (node.shader == RtShader::SunBlur && !node.clear);
+            sun = sun || (node.shader == RtShader::Sun && !node.clear);
             lights = lights || (node.shader == RtShader::Lights && !node.indirect);
             indirect = indirect || node.shader == RtShader::Indirect;
             reflect = reflect || node.shader == RtShader::Reflect;
@@ -4829,7 +4740,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
             cache = cache || node.shader == RtShader::SharcUpdate;
         }
         ok &= expect(whole, "a mix of parts plans a graph with every input written");
-        ok &= expect(quiet, "in no mix of parts does a signal reach the picture as traced: its own filter reads it first");
+        ok &= expect(quiet, "in no mix of parts does a signal but the sun reach the picture past the denoiser");
         ok &= expect(sun == in.sun && lights == in.lamps && indirect == in.indirect && reflect == in.reflect && clear == in.clear &&
                          volume == in.volume && cache == (in.indirect || in.reflect || in.clear),
                      "each part's passes are planned with it alone; the cache with any part that reads it");
@@ -4850,7 +4761,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     int most_more = 0;  // levels a frame takes past its own at a wider plan's
     for (unsigned mix = 0u; mix < 128u; ++mix) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.sun = (mix & 1u) != 0u;
         in.lamps = (mix & 2u) != 0u;
         in.indirect = (mix & 4u) != 0u;
@@ -4922,7 +4833,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
             const RtNode& node = kRtNodes[schedule.nodes[n]];
             for (const RtRes res : node.reads) {
                 if (res != RtRes::None && rt_res_base(res) == res && writes[static_cast<std::size_t>(res)] &&
-                    !written[static_cast<std::size_t>(res)]) {
+                    !written[static_cast<std::size_t>(res)] && !(node.shader == RtShader::Sun && res == RtRes::SunOut)) {  // (the frame before's shadow)
                     std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " before it is written\n";
                     reads_written = false;
                 }
@@ -4976,34 +4887,34 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     // the graph cannot show that rule): a later writer of what an earlier node reads or writes waits for it; readers of
     // one image, and a reader of an image's history, do not wait for each other.
     {
-        const RtNode reads_sun{RtShader::SunTiles, "reads", {RtRes::SunRaw}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode reads_sun{RtShader::Indirect, "reads", {RtRes::SunRaw}, {RtRes::Motion}, RtCache::None, RtGrid::Tiles, 0u, 0u};
         const RtNode writes_sun{RtShader::Sun, "writes", {}, {RtRes::SunRaw}, RtCache::None, RtGrid::Pixels, 0u, 0u};
-        const RtNode also_reads{RtShader::SunTiles, "also", {RtRes::SunRaw}, {RtRes::SunBlur}, RtCache::None, RtGrid::Tiles, 0u, 0u};
-        const RtNode writes_tiles{RtShader::SunTiles, "tiles", {}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode also_reads{RtShader::Indirect, "also", {RtRes::SunRaw}, {RtRes::Material}, RtCache::None, RtGrid::Tiles, 0u, 0u};
+        const RtNode writes_tiles{RtShader::Surface, "tiles", {}, {RtRes::Motion}, RtCache::None, RtGrid::Tiles, 0u, 0u};
         ok &= expect(rt_node_needs(writes_sun, reads_sun), "a write after a read waits for the read");
         ok &= expect(rt_node_needs(writes_tiles, reads_sun), "a write after a write waits for it");
         ok &= expect(rt_node_needs(reads_sun, writes_sun), "a read after a write waits for the write");
         ok &= expect(!rt_node_needs(also_reads, reads_sun) && !rt_node_needs(reads_sun, also_reads), "two readers do not wait");
     }
     // The whole real-time graph: the sun and the glowing lines start side by side after the surfaces.
-    RtPlanInput all{true, true, true};
+    RtPlanInput all = traced();
     all.lamps = all.lines = all.indirect = all.reflect = all.clear = all.volume = true;
     const RtPlan plan = rt_plan(all);
     const RtSchedule schedule = rt_schedule(plan);
     int sun_level = -1, lines_level = -1, lines_at = -1, reflect_at = -1, lights_level = -1, cache_level = -1, gather_level = -1, first_filter = -1;
     for (std::uint32_t n = 0; n < schedule.count; ++n) {
         const std::string_view name = kRtNodes[schedule.nodes[n]].name;
-        sun_level = name == "sun" ? static_cast<int>(schedule.level[n]) : sun_level;
+        sun_level = name == "sun-shade" ? static_cast<int>(schedule.level[n]) : sun_level;
         lines_level = name == "lines" ? static_cast<int>(schedule.level[n]) : lines_level;
         lines_at = name == "lines" ? static_cast<int>(n) : lines_at;
         reflect_at = name == "reflect-trace" ? static_cast<int>(n) : reflect_at;
         lights_level = name == "lights" ? static_cast<int>(schedule.level[n]) : lights_level;
         cache_level = name == "sharc-update" ? static_cast<int>(schedule.level[n]) : cache_level;
         gather_level = name == "indirect-trace" ? static_cast<int>(schedule.level[n]) : gather_level;
-        first_filter = name == "denoise-preblur" ? static_cast<int>(schedule.level[n]) : first_filter;
+        first_filter = name == "nrd-pack" ? static_cast<int>(schedule.level[n]) : first_filter;
     }
-    ok &= expect(gather_level >= 0 && gather_level <= lights_level && cache_level > lights_level && cache_level == first_filter,
-                 "the cache's paths begin on this frame's lamps beside the first filter, and neither the gather nor the reflections wait for them");
+    ok &= expect(gather_level >= 0 && gather_level <= lights_level && cache_level > lights_level && cache_level <= first_filter,
+                 "the cache's paths begin on this frame's lamps no later than the pass that holds the signals, and neither the gather nor the reflections wait for them");
     ok &= expect(sun_level >= 0 && sun_level == lines_level, "the sun and the glowing lines share a level");
     ok &= expect(reflect_at >= 0 && reflect_at < lines_at, "in their level the reflections' rays come before the lines, which cast none");
     ok &= expect(schedule.levels * 2u <= schedule.count + 4u, "the whole graph runs in about half as many levels as passes");
@@ -5022,7 +4933,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
                 if (!needed[j]) {
                     continue;
                 }
-                if (later.shader == RtShader::Lights || later.shader == RtShader::RawHold || later.shader == RtShader::Reflect || rt_denoises(later) ||
+                if (later.shader == RtShader::Lights || later.shader == RtShader::RawHold || later.shader == RtShader::Reflect ||
                     (later.indirect && !rt_keeps_cache(later))) {
                     found = later.name;
                 }
@@ -5639,7 +5550,7 @@ bool the_passes_aside_run_beside_the_rest() {
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     const auto plan_of = [](unsigned mix) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.sun = (mix & 1u) != 0u;
         in.lamps = in.lines = (mix & 2u) != 0u;
         in.indirect = (mix & 4u) != 0u;
@@ -5679,7 +5590,7 @@ bool the_passes_aside_run_beside_the_rest() {
         ok &= expect(within.aside_from == whole.aside_from && within.aside_to == whole.aside_to && aside_fault(within).empty(), "and so in a wider plan's layout");
     }
     ok &= expect(with == 224u, "every mix with rays that meet surfaces, and a cache");
-    // The whole graph: the cache's update beside the denoiser, the clear layer and the composite, from past the lamps to the resolve.
+    // The whole graph: the cache's update beside the clear layer and the composite, from past the lamps to the resolve.
     RtSchedule whole = rt_schedule(plan_of(63u));
     std::uint32_t beside = 0u, aside = 0u;
     int lamps_at = -1, resolve_at = -1;
@@ -5692,7 +5603,7 @@ bool the_passes_aside_run_beside_the_rest() {
     }
     std::cout << "  the whole graph: " << aside << " passes on the compute queue beside " << beside << " of the graphics queue's, levels " << whole.aside_from << " to "
               << whole.aside_to - 1u << '\n';
-    ok &= expect(aside == 1u && beside >= 8u && static_cast<int>(whole.aside_from) == lamps_at + 1 && static_cast<int>(whole.aside_to) == resolve_at &&
+    ok &= expect(aside == 1u && beside >= 5u && static_cast<int>(whole.aside_from) == lamps_at + 1 && static_cast<int>(whole.aside_to) == resolve_at &&
                      whole.aside_to + 1u == whole.levels, "the cache's update, beside all that comes after the lamps");
     // Planted: the levels beside them one too early, one too late.
     RtSchedule wrong = whole;
@@ -5825,7 +5736,7 @@ bool the_changes_begun_ahead_are_the_schedules() {
         return faults + (list.size() > due ? list.size() - due : 0u);
     };
     for (unsigned mix = 0u; mix < 128u; ++mix) {
-        RtPlanInput in{true, true, true};
+        RtPlanInput in = traced();
         in.sun = (mix & 1u) != 0u;
         in.lamps = in.lines = (mix & 2u) != 0u;
         in.indirect = (mix & 4u) != 0u;
@@ -5881,6 +5792,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--preset-map") {
         return write_preset_map(argv[2]) ? 0 : 1;
     }
+    const rt::fake::ScopedNrd denoiser;  // the built-in denoiser's plug-in is there
     bool ok = true;
     ok &= an_object_keeps_its_number_wherever_it_stands();
     ok &= every_timed_pass_has_a_bucket();
@@ -5934,13 +5846,12 @@ int main(int argc, char** argv) {
     ok &= a_whole_surface_is_drawn_before_the_tracers_point();
     ok &= a_marking_laid_over_a_surface_is_its_paint();
     ok &= the_paths_trace_once_a_frame();
-    ok &= the_denoiser_reads_only_its_own_history();
-    ok &= on_low_the_denoiser_is_short();
-    ok &= the_denoiser_leaves_the_skys_groups();
-    ok &= raw_signals_skip_the_denoiser();
+    ok &= the_light_shown_is_read_from_the_frame_before_alone();
+    ok &= the_skys_groups_are_left();
+    ok &= each_denoiser_has_its_plan();
     ok &= the_guides_are_made_when_asked();
     ok &= the_open_sky_is_its_own_albedo();
-    ok &= raw_signals_hold_no_filters_history();
+    ok &= the_denoised_pictures_are_held_by_who_makes_them();
     ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();

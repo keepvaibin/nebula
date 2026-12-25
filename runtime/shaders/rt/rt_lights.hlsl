@@ -14,7 +14,7 @@
 // The reservoirs are shared by what each of the two could have kept of a light, shadow and all (rt_lights_reuse.hlsli), so on
 // average a pixel gets the sum of every light with its shadow, by as many rays however many lights there are: one for this
 // frame's sample, one from each neighbour that sample might have come from, one more where the kept light is another's. The denoiser
-// (rt_denoise_preblur.hlsl) takes what noise is left. Not on itself.
+// takes what noise is left. Not on itself.
 // Where all of them arrive whole it shows the sum of what they lay there, by the share that arrives (lamp_all_shown): the one it kept says how
 // much, never which.
 // The kept light also gives its highlight on every lit surface (the surface's own lobes, its coat's too, widened by the

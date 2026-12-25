@@ -91,6 +91,15 @@ struct OwnProgram {
 // Made through the driver cache the passes use; what refused it, or empty.
 [[nodiscard]] std::string_view make_own_program(ID3D12Device* device, std::string_view name, std::span<const ProgramBinding> layout, OwnProgram& out);
 
+// A program from outside this build (ProgramCode): root parameter 0 its constants, 1 the two samplers, 2 the images, those read then those written.
+struct CodeProgram {
+    ProgramCode code{};
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12PipelineState> pipeline;  // none: refused
+};
+// Made of its code through the driver cache the passes use; what refused it, or empty.
+[[nodiscard]] std::string_view make_code_program(ID3D12Device* device, CodeProgram& program);
+
 // A start's passes: one root signature for every pass (rt_bindings.hlsli), a pipeline a shader, and the threads that make
 // them (RtMaking). Apart from the State, for ray tracing turned off while a pass still compiles leaves this alone behind
 // (leave_passes) and the State goes at once.
@@ -106,6 +115,10 @@ struct PassSet {
     std::array<OwnProgram, water::kWaterPrograms> water;
     std::array<std::atomic<bool>, water::kWaterPrograms> water_made{};
     void make_water(unsigned at);
+    // The programs from outside: the start's (g_start_codes), made by the same threads after the water's, then those asked for since.
+    std::array<CodeProgram, kStartCodesMost> codes;
+    unsigned code_count = 0u;
+    void make_code(unsigned at);
     std::chrono::steady_clock::time_point making_since{};
     unsigned making_count = 0u, making_later = 0u;
     RtMaking maker;  // last: its threads write the rest, and it waits for them before the rest goes
@@ -433,6 +446,16 @@ void PassSet::make_water(unsigned at) {
     }
 }
 
+void PassSet::make_code(unsigned at) {
+    const auto began = std::chrono::steady_clock::now();
+    if (const std::string_view why = make_code_program(device.Get(), codes[at]); why.empty()) {
+        ::galaxy::bench::note_pipeline(codes[at].code.name, ::galaxy::bench::PipelineSet::Tracer, began, true);
+    } else {
+        codes[at].pipeline.Reset();
+        std::fprintf(stderr, "[rt] program %s: %.*s\n", codes[at].code.name, static_cast<int>(why.size()), why.data());
+    }
+}
+
 namespace {
 
 // The passes of a start turned off while they were being made (Backend::stop): one set, the render thread's. It keeps what its
@@ -510,6 +533,11 @@ void Backend::State::make_start_passes() {
     for (unsigned at = 0; at < water::kWaterPrograms; ++at) {
         passes.push_back(kPassCount + at);
     }
+    set->code_count = static_cast<unsigned>(std::min<std::size_t>(g_start_codes.size(), kStartCodesMost));
+    for (unsigned at = 0; at < set->code_count; ++at) {
+        set->codes[at].code = g_start_codes[at];
+        passes.push_back(kPassCount + water::kWaterPrograms + at);
+    }
     set->making_since = making;
     set->making_later = later;
     set->making_count = static_cast<unsigned>(passes.size());
@@ -517,8 +545,12 @@ void Backend::State::make_start_passes() {
         if (index < kPassCount) {
             return of->make_pipeline(index);
         }
-        of->make_water(index - kPassCount);
-        return true;  // (a refused one is make_program's to tell: the tracer runs without the water)
+        if (index < kPassCount + water::kWaterPrograms) {
+            of->make_water(index - kPassCount);
+        } else {
+            of->make_code(index - kPassCount - water::kWaterPrograms);
+        }
+        return true;  // (a refused one is told: the tracer runs without the water, or the plug-in)
     });
 }
 
@@ -955,6 +987,11 @@ constexpr DXGI_FORMAT format_of(ImageFormat format) noexcept {
     case ImageFormat::R32ui: return DXGI_FORMAT_R32_UINT;
     case ImageFormat::Rg32f: return DXGI_FORMAT_R32G32_FLOAT;
     case ImageFormat::R16ui: return DXGI_FORMAT_R16_UINT;
+    case ImageFormat::R11g11b10f: return DXGI_FORMAT_R11G11B10_FLOAT;
+    case ImageFormat::R32f: return DXGI_FORMAT_R32_FLOAT;
+    case ImageFormat::Rg8: return DXGI_FORMAT_R8G8_UNORM;
+    case ImageFormat::Rgba16: return DXGI_FORMAT_R16G16B16A16_UNORM;
+    case ImageFormat::Rg16: return DXGI_FORMAT_R16G16_UNORM;
     }
     return DXGI_FORMAT_UNKNOWN;
 }
@@ -2140,6 +2177,125 @@ std::string_view make_own_program(ID3D12Device* device, std::string_view name, s
     const std::wstring wide(name.begin(), name.end());
     program.pipeline->SetName(wide.c_str());
     return {};
+}
+
+std::string_view make_code_program(ID3D12Device* device, CodeProgram& program) {
+    const ProgramCode& code = program.code;
+    if (const std::string_view fault = program_code_fault(code); !fault.empty()) {
+        return fault;
+    }
+    D3D12_DESCRIPTOR_RANGE images[2]{};
+    UINT ranges = 0u;
+    if (code.reads != 0u) {
+        images[ranges++] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, code.reads, code.read_at, code.picture_space, 0u};
+    }
+    images[ranges++] = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, code.writes, code.write_at, code.picture_space, code.reads};
+    const D3D12_DESCRIPTOR_RANGE samplers{D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 2u, code.sampler_at, code.other_space, 0u};
+    D3D12_ROOT_PARAMETER params[3]{};
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    params[0].Descriptor = {code.constants_at, code.other_space};
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[1].DescriptorTable = {1u, &samplers};
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[2].DescriptorTable = {ranges, images};
+    D3D12_ROOT_SIGNATURE_DESC desc{};
+    desc.NumParameters = 3u;
+    desc.pParameters = params;
+    if (FAILED(core::make_root_signature(device, desc, &program.root))) {
+        return "the root signature was refused";
+    }
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc{};
+    pipeline_desc.pRootSignature = program.root.Get();
+    pipeline_desc.CS = {code.bytes.data(), code.bytes.size()};
+    const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);
+    if (FAILED(cold ? core::compile_pipeline(device, pipeline_desc, &program.pipeline) : core::utility_pipeline(device, pipeline_desc, &program.pipeline))) {
+        return "the driver refused its pipeline";
+    }
+    program.pipeline->SetName(std::wstring(code.name, code.name + std::strlen(code.name)).c_str());
+    return {};
+}
+
+std::uint32_t Backend::make_program_bytecode(const ProgramCode& code) {
+    if (state_ == nullptr || !state_->running || code.name == nullptr) {
+        return kNoProgram;  // (the start's threads may be making it)
+    }
+    PassSet& set = *state_->set;
+    const std::string_view name = code.name;
+    unsigned at = 0u;
+    while (at < set.code_count && name != set.codes[at].code.name) {
+        ++at;
+    }
+    if (at == set.code_count) {
+        if (at == kStartCodesMost) {
+            return kNoProgram;
+        }
+        set.codes[at].code = code;
+        ++set.code_count;
+        set.make_code(at);
+        g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);  // the driver cache's file is written again (Pipelines::follow_saves)
+    }
+    return set.codes[at].pipeline != nullptr ? at : kNoProgram;
+}
+
+bool Backend::dispatch_bytecode(std::uint32_t program, std::span<const std::uint32_t> images, const BufferView& constants, std::uint32_t groups_x,
+                                std::uint32_t groups_y) {
+    if (state_ == nullptr) {
+        return false;
+    }
+    State& s = *state_;
+    if (!s.running || program >= s.set->code_count || s.commands == nullptr || s.descriptors == nullptr || groups_x == 0u || groups_y == 0u || constants.at == 0u) {
+        return false;
+    }
+    const CodeProgram& of = s.set->codes[program];
+    const ProgramCode& code = of.code;
+    if (of.pipeline == nullptr || images.size() != std::size_t{code.reads} + code.writes ||
+        std::any_of(images.begin(), images.end(), [&s](std::uint32_t image) { return image >= s.images.size() || s.images[image].texture == nullptr; })) {
+        return false;
+    }
+    ID3D12GraphicsCommandList4* const list = s.commands.Get();
+    s.forget_prepared();
+    BarriersD3D12 uses{list};
+    s.written_again.clear();
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        State::Image& image = s.images[images[i]];
+        const bool writes = i >= code.reads;
+        if (writes && image.use == gpu::Use::ComputeWrite && !image.begun) {
+            s.written_again.push_back(uav_barrier(image.texture.Get()));  // the write before is finished first
+        }
+        State::take(uses, image, writes ? gpu::Use::ComputeWrite : gpu::Use::ComputeRead);
+    }
+    uses.issue();
+    if (!s.written_again.empty()) {
+        list->ResourceBarrier(static_cast<UINT>(s.written_again.size()), s.written_again.data());
+    }
+    const UINT step = s.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const DescriptorRing::Table table = s.descriptors->allocate(static_cast<std::uint32_t>(images.size()));
+    D3D12_CPU_DESCRIPTOR_HANDLE at = table.cpu;
+    for (std::size_t i = 0; i < images.size(); ++i, at.ptr += step) {
+        const State::Image& image = s.images[images[i]];
+        if (i < code.reads) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC read{};
+            read.Format = image.format;
+            read.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            read.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            read.Texture2D.MipLevels = 1;
+            s.device->CreateShaderResourceView(image.texture.Get(), &read, at);
+        } else {
+            D3D12_UNORDERED_ACCESS_VIEW_DESC write{};
+            write.Format = image.format;
+            write.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            s.device->CreateUnorderedAccessView(image.texture.Get(), nullptr, &write, at);
+        }
+    }
+    list->SetComputeRootSignature(of.root.Get());
+    list->SetPipelineState(of.pipeline.Get());
+    s.descriptors->bind(list);
+    list->SetComputeRootConstantBufferView(0u, constants.at);
+    list->SetComputeRootDescriptorTable(1u, s.descriptors->wrap_sampler(1u));
+    list->SetComputeRootDescriptorTable(2u, table.gpu);
+    list->SetMarker(1u, code.name, static_cast<UINT>(std::strlen(code.name) + 1u));
+    list->Dispatch(groups_x, groups_y, 1u);
+    return true;
 }
 
 // Mip `mip` of a program image (every layer) into `after`, the barriers appended to `out`; what programs wrote there

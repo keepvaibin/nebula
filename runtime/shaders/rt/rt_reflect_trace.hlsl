@@ -17,7 +17,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     uint2 px = thread.xy, other = thread.xy;
     bool both = false;
     if ((g_pass.z & 40u) != 0u) {
-        const uint turn = (thread.y ^ g_more.y) & 1u;  // the one of the pair whose (x ^ y ^ frame) & 1 is 0
+        // The one of the pair whose (x ^ y ^ frame) & 1 is 1: the built-in denoiser takes the body's light at one half of the board and the faces' at the other
+        // (rt_nrd_pack.hlsl). Another denoiser's composite has both at the same half.
+        const uint turn = (thread.y ^ g_more.y ^ ((g_more.z & 2048u) != 0u ? 0u : 1u)) & 1u;
         px = uint2(thread.x * 2u + turn, thread.y);
         other = uint2(thread.x * 2u + 1u - turn, thread.y);
         if (other.x < width && other.y < height) {

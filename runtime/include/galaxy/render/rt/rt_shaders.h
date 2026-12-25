@@ -31,33 +31,32 @@ namespace galaxy::render {
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
-// render/rt/rt_pose_pass.h). The Denoise passes are the built-in denoiser's three and its short form's last (rt_denoise_*.hlsl; rt_denoiser.h). Signals and SignalsLight measure or show one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
+// render/rt/rt_pose_pass.h). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
 // SurfaceClear and ApplyLens are Surface and Apply built with the parts few frames want, the waves and the black holes' bent rays
 // (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
 // Lines finds the glowing lines' segments that light each tile, LineLight sums them at each pixel (rt_lines.hlsli).
-// RawHold holds the raw signals' lone bright rays where another denoiser takes them, and keeps the light on what the screen shows for the rays that meet it (rt_raw_hold.hlsl);
-// that light is else the built-in denoiser's last pass's to keep.
+// RawHold holds the raw signals' lone bright rays for the composite, and keeps the light on what the screen shows for the rays that meet it (rt_raw_hold.hlsl).
 // ReflectOut makes the opaque layer's specular picture (rt_reflect_out.hlsl), which Apply adds.
 // ReflectTrace and IndirectTrace cast the mirrors' and the bounce's rays, HitOrder sorts what they met for the pass that lights it (rt_hit_record.hlsli);
 // IndirectSky is Low's sky light, whose rays are lit where they are cast.
 enum class RtShader : unsigned {
-    Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
+    Probe, Skin, Surface, Sun, Lights, NoiseFill, Reactive, Reference, ReferenceOut, Indirect, Reflect,
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
-    SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals, SignalsLight,
-    SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseBlur, DenoiseBlurLast, DenoiseShort, Lines, LineLight,
-    RawHold, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
+    SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
+    SurfaceClear, ApplyLens, SunSoft, Lines, LineLight,
+    RawHold, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, NrdPack, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
 inline constexpr const char* kRtShaderNames[] = {
-    "probe", "skin", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time", "sun_blur", "reactive", "reference",
+    "probe", "skin", "surface", "sun", "lights", "noise_fill", "reactive", "reference",
     "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
-    "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "signals_light", "surface_clear",
-    "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_blur", "denoise_blur_last", "denoise_short",
+    "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
+    "apply_lens", "sun_soft",
     "lines", "line_light", "raw_hold", "reflect_trace", "hit_order",
-    "indirect_trace", "indirect_sky"};
+    "indirect_trace", "indirect_sky", "nrd_pack"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -84,9 +83,9 @@ inline constexpr std::size_t kRtStartPassBytesMost = 528u * 1024u;
 // dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
 [[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
     // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10). Signals: a
-    // developer's measure of the filters (--diagnostics rt-signals, rt-signal-*) alone.
+    // developer's measure of the signals (--diagnostics rt-signals, rt-signal-*) alone.
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
-           shader == RtShader::VolumeReference || shader == RtShader::Accumulate || shader == RtShader::Signals || shader == RtShader::SignalsLight;
+           shader == RtShader::VolumeReference || shader == RtShader::Accumulate || shader == RtShader::Signals;
 }
 
 // Whether a pass is made with the start's: every one but the reference's, and those too when a diagnostic draws them
@@ -96,7 +95,7 @@ inline constexpr std::size_t kRtStartPassBytesMost = 528u * 1024u;
 // measure is made with them too where this run asks for it.
 [[nodiscard]] inline bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
     return reference_drawn || !rt_shader_made_on_first_use(shader) ||
-           ((shader == RtShader::Signals || shader == RtShader::SignalsLight) && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals | ::galaxy::kRtDiagnoseSignal));
+           (shader == RtShader::Signals && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals | ::galaxy::kRtDiagnoseSignal));
 }
 
 // Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves

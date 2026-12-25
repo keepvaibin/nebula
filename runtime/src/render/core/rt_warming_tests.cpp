@@ -27,8 +27,8 @@ constexpr std::size_t at(RtWarmStep step) { return static_cast<std::size_t>(step
 
 // Work in units of so many milliseconds each. `heeds` false: a step that does all of it whatever the time (the old first frame).
 struct Work final : RtWarmWork {
-    unsigned left[4] = {3u, 12u, 8u, 60u};
-    double unit_ms[4] = {2.0, 2.5, 3.0, 1.5};
+    unsigned left[5] = {3u, 12u, 5u, 8u, 60u};
+    double unit_ms[5] = {2.0, 2.5, 1.0, 3.0, 1.5};
     bool heeds = true;
     bool refuse_water = false;
     bool endless = false;
@@ -51,7 +51,7 @@ struct Work final : RtWarmWork {
         }
         return units != 0u ? RtWarmResult::More : RtWarmResult::Done;
     }
-    [[nodiscard]] bool done() const { return left[0] + left[1] + left[2] + left[3] == 0u; }
+    [[nodiscard]] bool done() const { return left[0] + left[1] + left[2] + left[3] + left[4] == 0u; }
 };
 
 RtWarmKey key_of(std::uint64_t stage = 1u, std::uint32_t width = 3840u) {
@@ -87,8 +87,8 @@ bool the_work_is_spread() {
     ok &= expect(warming.frames() > 20u && warming.longest_ms() == longest, "150 ms of work over many frames, the longest told");
     ok &= expect(warming.step_ms(warming.longest_step()) > 0.0, "and the step that took the most of it");
     // The last frame asked each step once, in order, and found nothing.
-    const std::vector<RtWarmStep> last(work.asked.end() - 4, work.asked.end());
-    ok &= expect(last == std::vector<RtWarmStep>{RtWarmStep::Programs, RtWarmStep::Images, RtWarmStep::Water, RtWarmStep::Structures},
+    const std::vector<RtWarmStep> last(work.asked.end() - 5, work.asked.end());
+    ok &= expect(last == std::vector<RtWarmStep>{RtWarmStep::Programs, RtWarmStep::Images, RtWarmStep::Denoiser, RtWarmStep::Water, RtWarmStep::Structures},
                  "finished only on a frame that asked every step and found nothing left");
     // A step does not begin late in a frame's share: a ring of 3 ms after 1.5 ms of images would hold the frame 4.5.
     {

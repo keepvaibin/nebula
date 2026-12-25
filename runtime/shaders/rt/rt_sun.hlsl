@@ -5,12 +5,13 @@
 // average over time holds the share of the disc and of the pixel a hard edge covers). Writes V raw:
 //   rgb  1 where the ray reaches the sun, 0 where something solid stands on it, else what the blended things on it
 //        let through (let_through: a red crystal's shadow is red);
-//   a    how far along the ray the nearest such thing stood, in units (kNoOccluder: nothing): the sun filter's blur
-//        follows the penumbra's true width by it (rt_sun_time, rt_sun_blur).
+//   a    how far along the ray the nearest such thing stood, in units (kNoOccluder: nothing): a denoiser
+//        follows the penumbra's true width by it.
 // A surface turned from the sun takes none of its key whatever V is (but where light wanders inside it, whose shade's
-// edge takes some: kPbrWrapMost past it, the ray asked as on the lit side): no ray, V = 1 and no occluder, so the filter
-// draws no edge there; the light pass puts the facing in (rt_apply.hlsl).
-// Pass constants: g_pass.w 1: the walk before's average and guide are this filter's own (t13, t14: sun_before); g_pass.y the clear
+// edge takes some: kPbrWrapMost past it, the ray asked as on the lit side): no ray, V = 1 and no occluder, so no
+// edge is drawn there; the light pass puts the facing in (rt_apply.hlsl).
+// And, for the built-in denoiser (g_pass.z 1), the same in its two forms: how wide the shade's edge is, and what comes through (rt_nrd_words.hlsli).
+// Pass constants: g_pass.w 1: the walk before's shadow and guide are there (t13, t14: sun_before); g_pass.y the clear
 // layer's checkerboard (rt_checker.hlsli), 0 on the opaque layer.
 #include "rt_common.hlsli"
 #include "rt_same_surface.hlsli"
@@ -18,27 +19,37 @@
 #include "rt_history.hlsli"
 #include "rt_checker.hlsli"
 #include "rt_clear_tiles.hlsli"
+#include "rt_nrd_words.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_motion : register(t11);
 Texture2D<float4> g_material : register(t12);
-Texture2D<float4> g_average_before : register(t13);  // the walk before's V over time (rt_sun_time.hlsl g_out: a 0 no sample)
+Texture2D<float4> g_shadow_before : register(t13);  // yzw the square root of the walk before's V as its denoiser left it
 Texture2D<float4> g_guide_before : register(t14);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_sun_raw : register(u0);
+RT_FORMAT(r16f) RWTexture2D<float> g_soft_edge : register(u1);
+RT_FORMAT(rgba8) RWTexture2D<float4> g_shade : register(u2);
 // The farthest caster's distance written: the largest half float under kNoOccluder (kNoOccluder - 1 rounds up to
-// kNoOccluder in this image, and a caster past 65488 units then gave the blur no distance: rt_sun_time).
+// kNoOccluder in this image, and a caster past 65488 units then gave the denoiser no distance).
 static const float kFarthestOccluder = 65472.0f;
 
 // A place within the pixel keeps this much of its triangle's least weight (rt_on_triangle): clear of its edges.
 static const float kWithinEdge = 0.02f;
 
-// A V's one number, as the filter's (rt_sun_time.hlsl).
+void sun_write(uint2 px, float4 v) {
+    g_sun_raw[px] = rt_finite(v);
+    if (g_pass.z != 0u) {
+        g_soft_edge[px] = nrd_soft_edge(v.a, g_sun.w);
+        g_shade[px] = nrd_shade(v.rgb, v.a);
+    }
+}
+
+// A V's one number.
 float sun_mean(float3 v) { return dot(v, (1.0f / 3.0f).xxx); }
-// The pixel's V in the average of the walk before, or under 0 where it has none of its own: the clear layer, a reference, raw signals. The
-// place read is rt_sun_time.hlsl was_at's, which counts the rays by the same rule (rt_toss_twice).
+// The pixel's V in the walk before's shadow, or under 0 where it has none of its own: the clear layer, a reference, raw signals.
 float sun_before(int2 px, float4 guide, int2 size) {
-    if (g_pass.w == 0u || (g_more.z & 2048u) != 0u || !rt_history()) {
+    if (g_pass.w == 0u || !rt_history()) {
         return -1.0f;
     }
     const float4 motion = g_motion.Load(int3(px, 0));
@@ -47,8 +58,7 @@ float sun_before(int2 px, float4 guide, int2 size) {
         !rt_same_surface_before(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
         return -1.0f;
     }
-    const float4 was = g_average_before.Load(int3(from, 0));
-    return was.a > 0.0f ? sun_mean(was.rgb) : -1.0f;
+    return sun_mean(nrd_sun_of(g_shadow_before.Load(int3(from, 0))));
 }
 
 // What the sun is asked of a pixel's surface, and the way to it.
@@ -176,7 +186,7 @@ float4 sun_ray(int2 pixel, bool second) {
 // Two turns of it. First every second pixel (the opaque layer's by the frame, the clear layer's those its passes show this frame:
 // rt_checker.hlsli), and each one whose history finds rays that part, at once with both of Ultra's. Then the others: one whose pixels
 // left, right, over and under it lie on its surface and all found the same, which is what its own history holds, takes their answer;
-// any other traces its own. A penumbra, an edge and a thing thinner than a pixel differ by themselves, there or in the history.
+// any other traces its own, and every pixel of the opaque layer does where there is no history. A penumbra, an edge and a thing thinner than a pixel differ by themselves, there or in the history.
 static const uint kGroupSide = 16u, kGroupThreads = kGroupSide * kGroupSide;
 static const uint kRaySecond = kGroupThreads;     // a ray: its pixel's place in the group (4 bits across, 4 down)
 static const float kSunAlike = 0.02f, kSunHeld = 0.1f;  // answers that are one; and how near that one the history's lies
@@ -231,7 +241,7 @@ void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat :
     const int2 pixel = int2(id.xy);
     const uint item = id.x < width && id.y < height ? g_item_map.Load(int3(pixel, 0)).x : 0u;
     bool asked = false, first = false, second = false;
-    float was = -1.0f;  // its V in the walk before's average
+    float was = -1.0f;  // its V in the walk before's shadow
     if (id.x < width && id.y < height && (!layer_two || item != 0u)) {
         const float4 guide = g_guide.Load(int3(pixel, 0));
         const bool none = guide.a == 0.0f || (g_more.z & 1u) == 0u || rt_part(kPartSun) == 0u;
@@ -254,12 +264,12 @@ void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat :
             // Ultra: a second ray to another point of the sun's disc where the pixel's history finds rays that part, the two averaged (half
             // the noise in a penumbra before the filters), its blended things' tint its own; the distance the nearer of the two's, a solid's
             // or a blended thing's, whichever ray met it (kNoOccluder, past every distance, where neither met a thing): by the first ray's
-            // own wherever it had one, a penumbra's width depended on which of the two rays was drawn first. The clear layer keeps no
-            // history: its second waits for what the group's first ones find.
-            second = !layer_two && rt_part_ultra(kPartSun) && rt_toss_twice(was);
+            // own wherever it had one, a penumbra's width depended on which of the two rays was drawn first. Without a history
+            // the second waits for what the group's first ones find.
+            second = was >= 0.0f && rt_part_ultra(kPartSun) && rt_toss_twice(was);
             first = layer_two ? !rt_checker_skipped(id.xy) : ((id.x + id.y + g_more.y) & 1u) == 0u || rt_toss_twice(was);
         } else {
-            g_sun_raw[id.xy] = rt_finite(v);
+            sun_write(id.xy, v);
         }
     }
     float4 taken = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -297,7 +307,7 @@ void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat :
                 own = !sun_beside(flat, item + 1u, taken) || (!layer_two && abs(sun_mean(taken.rgb) - was) > kSunHeld);
                 asks_first = own;
             }
-            if (layer_two && own && rt_part_ultra(kPartSun) && float(s_most - min(s_least, s_most)) > 255.0f * kSunAlike) {
+            if (was < 0.0f && own && rt_part_ultra(kPartSun) && float(s_most - min(s_least, s_most)) > 255.0f * kSunAlike) {
                 second = true;
                 asks_second = true;
             }
@@ -309,6 +319,6 @@ void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat :
             const float4 other = sun_unpacked(s_seen[flat | kRaySecond]);
             v = float4(0.5f * (v.rgb + other.rgb), min(v.w, other.w));
         }
-        g_sun_raw[id.xy] = rt_finite(v);
+        sun_write(id.xy, v);
     }
 }

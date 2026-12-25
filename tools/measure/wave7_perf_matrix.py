@@ -210,7 +210,7 @@ def window_flags(states: dict, config: Config) -> list:
                 flags.append(f"parts: {' '.join(said['levels'])} (word {said['word']}) in the window, {preset} is {' '.join(want)}")
     if denoiser:
         found = sorted(set(states["denoiser"]))
-        if not found or any(("own filters" in f) != (denoiser == "built-in") for f in found):
+        if not found or any(("the built-in denoiser" in f) != (denoiser == "built-in") for f in found):
             flags.append(f"denoiser: the log says {'; '.join(found) or 'nothing'} in the window, asked for {denoiser}")
     for plan in states["plan"]:
         if "unreadable" in plan:
@@ -773,7 +773,7 @@ def self_test() -> int:
                 text += f"[benchmark] {i + 2}/7 {stage} your settings\n" + (inside if i == 2 else "")
             return text + "[benchmark] complete: result written\n"
 
-        good = "[rt] parts: preset high (x)\n[rt] denoiser: the tracer's own filters\n"
+        good = "[rt] parts: preset high (x)\n[rt] denoiser: the built-in denoiser (NVIDIA NRD)\n"
         parts_ok = "[rt] parts: preset high sun high lights high gi high reflections high clear high volume high (word 0x00fff)\n"
         plan_ok = '[rt] plan: {"mode": "high", "integrator": "real-time", "reconstruction": "built-in", "frame_generation": "off"}\n'
         cases = (
@@ -783,7 +783,7 @@ def self_test() -> int:
             (run_log(good, calibration="[rt] parts: preset low (x)\n[rt] denoiser: DLSS RR\n" + good), None),
             (run_log(good.replace("high", "ultra")), "preset"),
             (run_log(good, inside="[rt] parts: preset low (x)\n"), "preset"),
-            (run_log(good.replace("the tracer's own filters", "DLSS RR")), "denoiser"),
+            (run_log(good.replace("the built-in denoiser (NVIDIA NRD)", "DLSS RR")), "denoiser"),
             (run_log(good, inside="[rt] denoiser: DLSS RR\n"), "denoiser"),
             (run_log(good + parts_ok.replace("reflections high", "reflections low")), "parts"),
             (run_log(good + plan_ok.replace('"off"', '"dlss"')), "plan"),

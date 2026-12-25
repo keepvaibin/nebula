@@ -89,6 +89,14 @@ bool shaders_load(gpu::Device* device) {
     return ok;
 }
 
+// A program from outside this build (ProgramCode): its two descriptor sets' layouts by their numbers, the pipeline's own, the pipeline (none: refused).
+struct CodeProgram {
+    ProgramCode code{};
+    VkDescriptorSetLayout sets[2]{};
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+};
+
 // A start's passes: the layouts and the sampler they are made over, a pipeline a shader, and the threads that make them
 // (RtMaking). Apart from the State, for ray tracing turned off while a pass still compiles leaves this alone behind
 // (Backend::stop) and the State goes at once.
@@ -101,11 +109,20 @@ struct PassSet {
     VkPipeline pipelines[static_cast<unsigned>(RtShader::Count)]{};
     bool refused[static_cast<unsigned>(RtShader::Count)]{};
     [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered), or no layout yet
+    // The programs from outside: the start's (g_start_codes), made by the same threads after the passes, then those asked for since. They share the
+    // two clamping samplers and no layout of the passes'.
+    std::array<CodeProgram, kStartCodesMost> codes;
+    unsigned code_count = 0u;
+    VkSampler code_samplers[2]{};  // nearest, linear
+    [[nodiscard]] bool make_code_samplers();
+    void make_code(unsigned at);
     // What its threads and its end call, and the cache they compile with, as they were at its making: a set can outlive its
     // device's place in the Context (rt_release_left), whose volk pointers and cache are the next device's by then.
     PFN_vkCreateShaderModule create_module = vkCreateShaderModule;
     PFN_vkDestroyShaderModule destroy_module = vkDestroyShaderModule;
     PFN_vkCreateComputePipelines create_pipelines = vkCreateComputePipelines;
+    PFN_vkCreateDescriptorSetLayout create_set_layout = vkCreateDescriptorSetLayout;
+    PFN_vkCreatePipelineLayout create_layout = vkCreatePipelineLayout;
     PFN_vkDestroyPipeline destroy_pipeline = vkDestroyPipeline;
     PFN_vkDestroyPipelineLayout destroy_layout = vkDestroyPipelineLayout;
     PFN_vkDestroySampler destroy_sampler = vkDestroySampler;
@@ -124,11 +141,26 @@ struct PassSet {
                 destroy_pipeline(device, pipeline, nullptr);
             }
         }
+        for (const CodeProgram& program : codes) {
+            if (program.pipeline != VK_NULL_HANDLE) {
+                destroy_pipeline(device, program.pipeline, nullptr);
+            }
+            if (program.layout != VK_NULL_HANDLE) {
+                destroy_layout(device, program.layout, nullptr);
+            }
+            for (const VkDescriptorSetLayout set : program.sets) {
+                if (set != VK_NULL_HANDLE) {
+                    destroy_set_layout(device, set, nullptr);
+                }
+            }
+        }
         if (layout != VK_NULL_HANDLE) {
             destroy_layout(device, layout, nullptr);
         }
-        if (sampler != VK_NULL_HANDLE) {
-            destroy_sampler(device, sampler, nullptr);
+        for (const VkSampler one : {sampler, code_samplers[0], code_samplers[1]}) {
+            if (one != VK_NULL_HANDLE) {
+                destroy_sampler(device, one, nullptr);
+            }
         }
         if (set_layout != VK_NULL_HANDLE) {
             destroy_set_layout(device, set_layout, nullptr);
@@ -340,16 +372,28 @@ constexpr VkFormat format_of(ImageFormat format) noexcept {
     case ImageFormat::R32ui: return VK_FORMAT_R32_UINT;
     case ImageFormat::Rg32f: return VK_FORMAT_R32G32_SFLOAT;
     case ImageFormat::R16ui: return VK_FORMAT_R16_UINT;
+    case ImageFormat::R11g11b10f: return VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    case ImageFormat::R32f: return VK_FORMAT_R32_SFLOAT;
+    case ImageFormat::Rg8: return VK_FORMAT_R8G8_UNORM;
+    case ImageFormat::Rgba16: return VK_FORMAT_R16G16B16A16_UNORM;
+    case ImageFormat::Rg16: return VK_FORMAT_R16G16_UNORM;
     }
     return VK_FORMAT_UNDEFINED;
 }
 
 constexpr ImageFormat kImageFormats[] = {ImageFormat::Rgba8, ImageFormat::Rgba16f, ImageFormat::Rg16f,   ImageFormat::R16f,
                                          ImageFormat::R8,    ImageFormat::Rgb10a2, ImageFormat::Rgba32f, ImageFormat::Rgba32ui,
-                                         ImageFormat::Rg32ui, ImageFormat::R32ui};
+                                         ImageFormat::Rg32ui, ImageFormat::R32ui,   ImageFormat::R32f};
 // The tracer's own formats (every one written and sampled by its passes, asked at the start); Rg32f and R16ui are the
-// programs' (make_program_image asks for what each image needs as it is made).
-static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::R32ui) + 1u, "every tracer ImageFormat once");
+// programs' (make_program_image asks for what each image needs as it is made), and those after R32f the denoiser plug-in's (make_image asks).
+static_assert(std::size(kImageFormats) == static_cast<std::size_t>(ImageFormat::R32ui) + 2u, "every tracer ImageFormat once");
+
+constexpr VkFormatFeatureFlags kStoredAndSampled = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+bool stores_and_samples(ImageFormat format) {
+    VkFormatProperties formats{};
+    vkGetPhysicalDeviceFormatProperties(vk::Context::get().physical_device(), format_of(format), &formats);
+    return (formats.optimalTilingFeatures & kStoredAndSampled) == kStoredAndSampled;
+}
 
 constexpr std::uint8_t kWritten = 1u, kRead = 2u, kCopied = 4u;
 
@@ -772,6 +816,98 @@ bool PassSet::make_pipeline(unsigned index) {
     return made;
 }
 
+bool PassSet::make_code_samplers() {
+    for (unsigned i = 0; i < 2u; ++i) {
+        if (code_samplers[i] != VK_NULL_HANDLE) {
+            continue;
+        }
+        VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        info.magFilter = info.minFilter = i == 0u ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if (vkCreateSampler(device, &info, nullptr, &code_samplers[i]) != VK_SUCCESS) {
+            code_samplers[i] = VK_NULL_HANDLE;
+            return false;
+        }
+    }
+    return true;
+}
+
+void PassSet::make_code(unsigned at) {
+    CodeProgram& program = codes[at];
+    const ProgramCode& code = program.code;
+    const auto refuse = [&](std::string_view why) {
+        std::fprintf(stderr, "[rt] program %s: %.*s\n", code.name, static_cast<int>(why.size()), why.data());
+    };
+    if (const std::string_view fault = program_code_fault(code); !fault.empty()) {
+        return refuse(fault);
+    }
+    if (code.picture_space + code.other_space != 1u || code.bytes.size() % 4u != 0u || code_samplers[1] == VK_NULL_HANDLE) {
+        return refuse("its sets, its code or its samplers cannot be bound");
+    }
+    std::vector<VkDescriptorSetLayoutBinding> slots;
+    const auto slot = [&slots](std::uint32_t binding, VkDescriptorType type, const VkSampler* sampler_of) {
+        VkDescriptorSetLayoutBinding one{};
+        one.binding = binding;
+        one.descriptorType = type;
+        one.descriptorCount = 1u;
+        one.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        one.pImmutableSamplers = sampler_of;
+        slots.push_back(one);
+    };
+    const auto set_of = [&](std::uint32_t number) {
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount = static_cast<std::uint32_t>(slots.size());
+        info.pBindings = slots.data();
+        const bool made = create_set_layout(device, &info, nullptr, &program.sets[number]) == VK_SUCCESS;
+        slots.clear();
+        return made;
+    };
+    for (std::uint32_t i = 0; i < code.reads; ++i) {
+        slot(code.read_at + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr);
+    }
+    for (std::uint32_t i = 0; i < code.writes; ++i) {
+        slot(code.write_at + i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, nullptr);
+    }
+    bool made = set_of(code.picture_space);
+    slot(code.constants_at, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr);
+    slot(code.sampler_at, VK_DESCRIPTOR_TYPE_SAMPLER, &code_samplers[0]);
+    slot(code.sampler_at + 1u, VK_DESCRIPTOR_TYPE_SAMPLER, &code_samplers[1]);
+    made = made && set_of(code.other_space);
+    VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout_info.setLayoutCount = 2u;
+    layout_info.pSetLayouts = program.sets;
+    if (!made || create_layout(device, &layout_info, nullptr, &program.layout) != VK_SUCCESS) {
+        program.layout = VK_NULL_HANDLE;
+        return refuse("its layout was refused");
+    }
+    // (The words of a module are read as 32 bits: the plug-in's bytes may lie anywhere.)
+    std::vector<std::uint32_t> words(code.bytes.size() / 4u);
+    std::memcpy(words.data(), code.bytes.data(), code.bytes.size());
+    VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    module_info.codeSize = code.bytes.size();
+    module_info.pCode = words.data();
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (create_module(device, &module_info, nullptr, &module) != VK_SUCCESS) {
+        return refuse("its shader module was refused");
+    }
+    VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    info.stage.module = module;
+    info.stage.pName = code.entry;
+    info.layout = program.layout;
+    const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);
+    const auto began = std::chrono::steady_clock::now();
+    made = create_pipelines(device, cold ? VK_NULL_HANDLE : cache, 1u, &info, nullptr, &program.pipeline) == VK_SUCCESS;
+    destroy_module(device, module, nullptr);
+    if (!made) {
+        program.pipeline = VK_NULL_HANDLE;
+        return refuse("the driver refused its pipeline");
+    }
+    ::galaxy::bench::note_pipeline(code.name, ::galaxy::bench::PipelineSet::Tracer, began, !cold);
+}
+
 // Every pass's pipeline, made with the passes' layout (a pass's first use in a frame never waits on the driver's
 // compile): at the start, and again only should the renderer's image set layout change (begin). The reference's
 // (rt_shader_made_on_first_use) are made at their first dispatch instead, unless a diagnostic draws them
@@ -796,16 +932,32 @@ bool Backend::State::make_pipelines(bool behind) {
             passes.push_back(index);
         }
     }
+    // The programs from outside once, whatever becomes of the renderer's image set.
+    constexpr unsigned kPassCount = static_cast<unsigned>(RtShader::Count);
+    if (set->code_count == 0u && set->make_code_samplers()) {
+        set->code_count = static_cast<unsigned>(std::min<std::size_t>(g_start_codes.size(), kStartCodesMost));
+        for (unsigned at = 0; at < set->code_count; ++at) {
+            set->codes[at].code = g_start_codes[at];
+            passes.push_back(kPassCount + at);
+        }
+    }
+    const auto make = [of = set.get()](unsigned index) {
+        if (index < kPassCount) {
+            return of->make_pipeline(index);
+        }
+        of->make_code(index - kPassCount);
+        return true;  // (a refused one is told: the tracer runs without the plug-in)
+    };
     // Side by side (rt_make_each): each pass's module and pipeline its own; the start's on threads of their own.
     const auto made = static_cast<unsigned>(passes.size());
     if (behind) {
         set->making_since = making;
         set->making_count = made;
         set->making_later = later;
-        set->maker.begin(std::move(passes), [of = set.get()](unsigned index) { return of->make_pipeline(index); });
+        set->maker.begin(std::move(passes), make);
         return true;
     }
-    if (!rt_make_each(passes, [this](unsigned index) { return set->make_pipeline(index); })) {
+    if (!rt_make_each(passes, make)) {
         return false;  // (make_pipeline named the pass)
     }
     std::fprintf(stderr, "[rt] passes: %u pipelines made in %.1f ms, %u at their first use\n", made,
@@ -865,7 +1017,7 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
     // at the first set (C10).
     constexpr std::uint32_t kStorageBuffers = vk_pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     static_assert(kStorageBuffers == kPassBuffers + 2u + kPassMeshBuffers + 4u, "every storage buffer slot counted");
-    // Work groups: rt_omm.hlsl [numthreads(256, 1, 1)] and rt_sun_tiles.hlsl [numthreads(16, 16, 1)] are above the
+    // Work groups: rt_omm.hlsl [numthreads(256, 1, 1)] and rt_sun.hlsl [numthreads(16, 16, 1)] are above the
     // minimum every Vulkan device must take (128 invocations, 128 across); a change there changes these.
     if (device_limits.maxComputeWorkGroupInvocations < 256u || device_limits.maxComputeWorkGroupSize[0] < 256u ||
         device_limits.maxComputeWorkGroupSize[1] < 16u) {
@@ -882,10 +1034,7 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
     // Every image of the tracer's is written and sampled by passes: a device that cannot store one of its formats (only
     // some are a requirement of every Vulkan device) does not start, rather than give up image by image.
     for (const ImageFormat format : kImageFormats) {
-        VkFormatProperties formats{};
-        vkGetPhysicalDeviceFormatProperties(context.physical_device(), format_of(format), &formats);
-        constexpr VkFormatFeatureFlags kNeeded = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-        if ((formats.optimalTilingFeatures & kNeeded) != kNeeded) {
+        if (!stores_and_samples(format)) {
             std::fprintf(stderr, "[rt] the device cannot write and sample format %d in a pass\n", static_cast<int>(format_of(format)));
             return false;
         }
@@ -1347,8 +1496,8 @@ std::shared_ptr<vk::Texture> make_volume(std::uint32_t width, std::uint32_t heig
 }  // namespace
 
 std::uint32_t Backend::make_image(ImageFormat format, std::uint32_t width, std::uint32_t height, const char* name, std::uint32_t depth) {
-    if (width == 0u || height == 0u) {
-        return kNoImage;  // (every format stores and samples: start asked)
+    if (width == 0u || height == 0u || (std::find(std::begin(kImageFormats), std::end(kImageFormats), format) == std::end(kImageFormats) && !stores_and_samples(format))) {
+        return kNoImage;  // (of the tracer's own formats start has asked)
     }
     std::shared_ptr<vk::Texture> image =
         depth > 1u ? make_volume(width, height, depth, format_of(format))
@@ -2533,6 +2682,97 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
     vk::Context::get().set_name(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(program.pipeline), named.c_str());
     s.programs.push_back(std::move(program));
     return static_cast<std::uint32_t>(s.programs.size() - 1u);
+}
+
+std::uint32_t Backend::make_program_bytecode(const ProgramCode& code) {
+    if (state_ == nullptr || !state_->running || code.name == nullptr) {
+        return kNoProgram;  // (the start's threads may be making it)
+    }
+    PassSet& set = *state_->set;
+    const std::string_view name = code.name;
+    unsigned at = 0u;
+    while (at < set.code_count && name != set.codes[at].code.name) {
+        ++at;
+    }
+    if (at == set.code_count) {
+        if (at == kStartCodesMost || !set.make_code_samplers()) {
+            return kNoProgram;
+        }
+        set.codes[at].code = code;
+        ++set.code_count;
+        set.make_code(at);
+        g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);  // the driver cache's file is written again (Pipelines::follow_saves)
+    }
+    return set.codes[at].pipeline != VK_NULL_HANDLE ? at : kNoProgram;
+}
+
+bool Backend::dispatch_bytecode(std::uint32_t program, std::span<const std::uint32_t> images, const BufferView& constants, std::uint32_t groups_x,
+                                std::uint32_t groups_y) {
+    if (state_ == nullptr) {
+        return false;
+    }
+    State& s = *state_;
+    if (!s.running || program >= s.set->code_count || s.commands == VK_NULL_HANDLE || groups_x == 0u || groups_y == 0u || constants.at == 0u) {
+        return false;
+    }
+    const CodeProgram& of = s.set->codes[program];
+    const ProgramCode& code = of.code;
+    if (of.pipeline == VK_NULL_HANDLE || images.size() != std::size_t{code.reads} + code.writes ||
+        std::any_of(images.begin(), images.end(), [&s](std::uint32_t image) { return image >= s.images.size() || s.images[image] == nullptr; })) {
+        return false;
+    }
+    VkDescriptorSet sets[2]{};
+    for (unsigned number = 0; number < 2u; ++number) {
+        sets[number] = s.allocate_program_set(of.sets[number]);
+        if (sets[number] == VK_NULL_HANDLE) {
+            return false;
+        }
+    }
+    // The images as a pass's reads and writes: the same layouts and the same waits (dispatch).
+    PassBinds binds;
+    std::array<VkDescriptorImageInfo, kCodeReadsMost + kCodeWritesMost> views{};
+    std::array<VkWriteDescriptorSet, kCodeReadsMost + kCodeWritesMost + 1u> writes{};
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        const bool written = i >= code.reads;
+        vk::Texture& image = *s.images[images[i]];
+        if (written || image.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+            image_to(s.commands, image, VK_IMAGE_LAYOUT_GENERAL);
+        }
+        (written ? binds.writes[i - code.reads] : binds.reads[i]) = images[i];
+    }
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        const bool written = i >= code.reads;
+        const vk::Texture& image = *s.images[images[i]];
+        views[i] = {VK_NULL_HANDLE, image.view, image.layout};
+        writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        writes[i].dstSet = sets[code.picture_space];
+        writes[i].dstBinding = written ? code.write_at + static_cast<std::uint32_t>(i) - code.reads : code.read_at + static_cast<std::uint32_t>(i);
+        writes[i].descriptorCount = 1u;
+        writes[i].descriptorType = written ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        writes[i].pImageInfo = &views[i];
+    }
+    const vk::Context::BufferOffset place = vk::Context::get().resolve(constants.at);
+    const VkDescriptorBufferInfo block{place.buffer, place.offset, constants.bytes};
+    VkWriteDescriptorSet& last = writes[images.size()];
+    last = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    last.dstSet = sets[code.other_space];
+    last.dstBinding = code.constants_at;
+    last.descriptorCount = 1u;
+    last.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    last.pBufferInfo = &block;
+    vkUpdateDescriptorSets(s.device, static_cast<std::uint32_t>(images.size() + 1u), writes.data(), 0u, nullptr);
+    if (const VkPipelineStageFlags2 after = s.waits_for(binds); after != 0u) {
+        vk::BarriersVk barriers(s.commands);
+        barriers.memory(after, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+        barriers.issue();
+        s.forget((after & VK_PIPELINE_STAGE_2_COPY_BIT) != 0u);
+    }
+    s.touched(binds);
+    vkCmdBindPipeline(s.commands, VK_PIPELINE_BIND_POINT_COMPUTE, of.pipeline);
+    vkCmdBindDescriptorSets(s.commands, VK_PIPELINE_BIND_POINT_COMPUTE, of.layout, 0u, 2u, sets, 0u, nullptr);
+    vkCmdDispatch(s.commands, groups_x, groups_y, 1u);
+    return true;
 }
 
 void Backend::State::destroy_program(Program& program) noexcept {

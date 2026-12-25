@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The denoiser plumbing (galaxy/render/rt/rt_denoiser.h and rt_denoiser_dlssd.h): which tier a run uses from the caps it
 // has, the options Streamline's Ray Reconstruction is given (the latest transformer preset on every mode, linear HDR colour,
-// packed normals), the built-in denoiser's three passes, its histories starting over once a shot
-// (ShotContinuityTracker), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
+// packed normals), and that the built-in denoiser stays a plug-in: none of its maker's sources, shaders or libraries in the tree.
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
 #include "galaxy/render/render_config.h"
@@ -12,12 +11,13 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
-#include <vector>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -40,8 +40,14 @@ RtCaps full() {
 bool the_tier_follows_the_caps() {
     bool ok = true;
     DenoiserCaps c;
-    // Nothing offered: the built-in filters.
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "nothing offered: the built-in filters");
+    // Nothing installed, nothing offered: none, and so no traced picture.
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "nothing installed: none");
+    c.nrd_installed = true;
+    for (const DenoiserApi api : {DenoiserApi::D3D12, DenoiserApi::Vulkan, DenoiserApi::Metal}) {
+        c.api = api;
+        ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "its plug-in installed: the built-in denoiser, on every API");
+    }
+    c.api = DenoiserApi::D3D12;
     // NVIDIA with the plug-in, the player on DLSS: Ray Reconstruction, on both Windows APIs.
     c.dlss_rr_supported = c.player_chose_dlss = true;
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "plug-in and DLSS chosen: tier 1");
@@ -49,12 +55,15 @@ bool the_tier_follows_the_caps() {
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "tier 1 on Vulkan too");
     // The plug-in without the player's choice does not replace the upscaler: the built-in denoiser.
     c.player_chose_dlss = false;
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "DLSS not chosen: the built-in denoiser");
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "DLSS not chosen: the built-in denoiser");
     c.dlss_rr_supported = false;
     c.player_chose_dlss = true;
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "DLSS chosen on a GPU without the plug-in: built-in");
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "DLSS chosen on a GPU without the plug-in: built-in");
     c.dlss_rr_supported = true;
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "both facts: tier 1");
+    c.nrd_installed = false;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "Ray Reconstruction needs no other plug-in");
+    c.nrd_installed = true;
     // A device that cannot trace has nothing to denoise.
     RtCaps weak = full();
     weak.ray_queries = false;
@@ -67,22 +76,25 @@ bool the_tier_follows_the_caps() {
 bool the_players_choice_narrows_the_tier() {
     bool ok = true;
     DenoiserCaps c;
-    c.dlss_rr_supported = c.player_chose_dlss = true;
+    c.dlss_rr_supported = c.player_chose_dlss = c.nrd_installed = true;
     c.choice = kDenoiseAuto;
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "auto: the best that runs");
     c.choice = kDenoiseBuiltIn;
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "built-in: the tracer's own denoiser, whatever else runs");
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "built-in: that one, whatever else runs");
     c.choice = 3u;
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "an older build's retired choice: the built-in denoiser");
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "an older build's retired choice: the built-in denoiser");
     c.choice = kDenoiseDlss;
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::RayReconstruction, "Ray Reconstruction chosen: it runs");
     c.player_chose_dlss = false;
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None,
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd,
                  "Ray Reconstruction chosen without DLSS upscaling: the built-in denoiser");
+    c.nrd_installed = false;
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "and none where that is not installed");
+    c.nrd_installed = true;
     c.api = DenoiserApi::Metal;
     c.metalfx_denoised = c.player_chose_metalfx = true;
     c.choice = kDenoiseBuiltIn;
-    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "Metal too takes the built-in choice");
+    ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::Nrd, "Metal too takes the built-in choice");
     return ok;
 }
 
@@ -91,26 +103,26 @@ bool metal_has_its_own_tiers() {
     DenoiserCaps m;
     m.api = DenoiserApi::Metal;
     m.dlss_rr_supported = m.player_chose_dlss = true;  // never Metal's
-    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::None, "Metal before macOS 26: the fallback, never DLSS");
+    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::None, "a device that loads no plug-in and has no denoised scaler: none, never DLSS");
+    m.nrd_installed = true;
+    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::Nrd, "Metal before macOS 26: the built-in denoiser");
     m.metalfx_denoised = true;
-    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::None, "the scaler without MetalFX upscaling chosen: the built-in denoiser");
+    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::Nrd, "the scaler without MetalFX upscaling chosen: the built-in denoiser");
     m.player_chose_metalfx = true;
     ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::MetalFxDenoised, "macOS 26 with the scaler: tier 3");
     ok &= expect(std::strcmp(denoiser_tier_name(DenoiserTier::MetalFxDenoised), "MTLFXTemporalDenoisedScaler") == 0,
                  "tier 3 is named for its class");
-    ok &= expect(std::strstr(kMetalFallbackName, "spatiotemporal") != nullptr && std::strstr(kMetalFallbackName, "MTLFXTemporalScaler") != nullptr,
-                 "the fallback is named");
     ok &= expect(!metalfx_denoised_scaler_available(), "the hook says no where there is no Metal");
     return ok;
 }
 
 bool the_tiers_have_distinct_names() {
-    const DenoiserTier all[] = {DenoiserTier::None, DenoiserTier::RayReconstruction, DenoiserTier::MetalFxDenoised};
+    const DenoiserTier all[] = {DenoiserTier::None, DenoiserTier::RayReconstruction, DenoiserTier::Nrd, DenoiserTier::MetalFxDenoised};
     bool ok = expect(static_cast<int>(DenoiserTier::None) == 0 && static_cast<int>(DenoiserTier::RayReconstruction) == 1 &&
-                         static_cast<int>(DenoiserTier::MetalFxDenoised) == 3,
+                         static_cast<int>(DenoiserTier::Nrd) == 2 && static_cast<int>(DenoiserTier::MetalFxDenoised) == 3,
                      "the tiers keep their numbers (the log's and the settings file's)");
-    for (unsigned i = 0; i < 3u; ++i) {
-        for (unsigned j = i + 1u; j < 3u; ++j) {
+    for (unsigned i = 0; i < 4u; ++i) {
+        for (unsigned j = i + 1u; j < 4u; ++j) {
             ok &= expect(std::strcmp(denoiser_tier_name(all[i]), denoiser_tier_name(all[j])) != 0, "each tier has its own name");
         }
     }
@@ -140,67 +152,6 @@ bool the_dlssd_options_pin_the_latest_model() {
     return ok;
 }
 
-// The built-in denoiser: three passes over the two signals, and Low's short form two, in their order, each its own shader and node, each writing light past a
-// display's range. Planted: a pass out of its place, a pass that writes bytes, the long form taken for the short.
-bool the_builtin_denoisers_passes() {
-    bool ok = expect(kBuiltInPassCount == 3u && kBuiltInShortCount == 2u, "three passes, and two");
-    const std::vector<BuiltInPass> three{{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
-                                         {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
-                                         {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::R32ui, "denoise-blur"}};
-    const std::vector<BuiltInPass> two{{BuiltInStep::Short, RtShader::DenoiseShort, ImageFormat::Rg32ui, "denoise-short"},
-                                       {BuiltInStep::Blur, RtShader::DenoiseBlurLast, ImageFormat::R32ui, "denoise-blur-last"}};
-    const auto right = [](std::span<const BuiltInPass> passes, const std::vector<BuiltInPass>& want) {
-        return std::equal(passes.begin(), passes.end(), want.begin(), want.end(), [](const BuiltInPass& pass, const BuiltInPass& wanted) {
-            return pass.step == wanted.step && pass.shader == wanted.shader && holds_light(pass.writes) && pass.node != nullptr && std::strcmp(pass.node, wanted.node) == 0;
-        });
-    };
-    ok &= expect(right(builtin_denoiser_passes(), three), "before time, over time, over space: each its shader and node, in light");
-    ok &= expect(right(builtin_denoiser_passes(true), two) && !right(builtin_denoiser_passes(true), three), "Low: before and over time in one, then over space");
-    std::vector<BuiltInPass> planted = three;
-    std::swap(planted[1], planted[2]);
-    ok &= expect(!right(planted, three), "a pass out of its place is told");
-    std::swap(planted[1], planted[2]);
-    planted[2].writes = ImageFormat::Rgba8;
-    ok &= expect(!right(planted, three), "a pass that writes bytes is told");
-    ok &= expect(!holds_light(ImageFormat::Rgba8) && !holds_light(ImageFormat::Rgb10a2), "the check refuses other formats");
-    ok &= expect(kRtSameFacing == 0.96f, "a history or tap keeps its facing within 0.96");
-    return ok;
-}
-
-PictureRequest picture(std::uint64_t step, std::uint64_t shot, CutReason reason, std::uint32_t index) {
-    PictureRequest p;
-    p.step_index = step;
-    p.shot_id = shot;
-    p.cut_reason = reason;
-    p.picture_index = index;
-    return p;
-}
-
-// The histories start over once a shot: at the first picture, and at the first picture of each newer shot, however many
-// pictures its cutting step has; never within a shot; never for an older shot's picture.
-bool the_histories_start_over_once_a_shot() {
-    bool ok = true;
-    BuiltInDenoiser d;
-    std::uint32_t index = 0u;
-    ok &= expect(d.reset_at(picture(1u, 1u, CutReason::FirstStep, index++)), "the first picture starts the histories");
-    for (std::uint64_t step = 2u; step < 6u; ++step) {
-        for (int sub = 0; sub < 4; ++sub) {  // four pictures a step (240 Hz)
-            ok &= expect(!d.reset_at(picture(step, 1u, CutReason::None, index++)), "within the shot: no reset");
-        }
-    }
-    unsigned resets = 0u;
-    for (int sub = 0; sub < 4; ++sub) {  // the step that cut: four pictures of shot 2
-        resets += d.reset_at(picture(6u, 2u, CutReason::CameraMove, index++)) ? 1u : 0u;
-    }
-    ok &= expect(resets == 1u, "a camera's cut: one reset, at the shot's first picture");
-    ok &= expect(!d.reset_at(picture(5u, 1u, CutReason::None, index++)), "an older shot's picture resets nothing");
-    ok &= expect(d.reset_at(picture(7u, 3u, CutReason::GameCut, index++)), "a game cut: the next shot starts over");
-    ok &= expect(d.resets() == 3u && d.shot() == 3u, "three shots, three resets");
-    d.forget();
-    ok &= expect(d.reset_at(picture(8u, 3u, CutReason::None, index++)), "histories lost (a resize): the next picture starts over");
-    return ok;
-}
-
 std::string read_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     std::ostringstream text;
@@ -208,45 +159,36 @@ std::string read_file(const std::string& path) {
     return text.str();
 }
 
-// Whether `text` holds the retired third-party denoiser's name as a word or a word's part, any case ("N", "R", "D"
-// spelled out: this test's own source does not hold it): after a non-letter, an underscore or a lower-case letter
-// (camel case: kDenoiseNrd), and before anything but a lower-case letter (NrdSettings, nrd_built, Nrd::).
-bool names_retired_tier(const std::string& text) {
-    const char word[3] = {'n', 'r', 'd'};
-    for (std::size_t i = 0; i + 3u <= text.size(); ++i) {
-        bool same = true;
-        for (std::size_t k = 0; k < 3u && same; ++k) {
-            same = std::tolower(static_cast<unsigned char>(text[i + k])) == word[k];
-        }
-        const unsigned char before = i == 0u ? ' ' : static_cast<unsigned char>(text[i - 1u]);
-        const bool camel = std::isupper(static_cast<unsigned char>(text[i])) != 0 && std::islower(before) != 0;
-        const bool start = !std::isalpha(before) || camel;
-        const bool end = i + 3u == text.size() || !std::islower(static_cast<unsigned char>(text[i + 3u]));
-        if (same && start && end) {
-            return true;
-        }
-    }
-    return false;
+// What only the plug-in denoiser's own sources and shaders say (its licence keeps them out of this tree; tools/nrd_plugin builds them from the maker's). The words are
+// in two halves: this test's own text holds none.
+bool holds_its_makers_text(const std::string& text) {
+    static const char* const kWords[] = {"REBLUR" "_", "SIGMA" "_", "NRD_" "FrontEnd", "NRD_" "BackEnd", "NRD_" "INPUT", "NRI_" "RESOURCE", "NVIDIA" " CORPORATION"};
+    return std::any_of(std::begin(kWords), std::end(kWords), [&](const char* word) { return text.find(word) != std::string::npos; });
 }
 
-// The retired tier is gone from the denoiser's sources (its header, its code), and its pack shader with it.
-bool the_retired_tier_is_gone(const char* root) {
+// The built-in denoiser is a plug-in: the tracer's shaders and the renderer hold none of its maker's text, and no library of it lies in the tree.
+bool the_denoiser_is_a_plug_in(const char* root) {
     bool ok = true;
-    const std::string base = root;
-    for (const char* file : {"runtime/src/render/rt/rt_denoiser.cpp", "runtime/include/galaxy/render/rt/rt_denoiser.h"}) {
-        const std::string text = read_file(base + "/" + file);
-        ok &= expect(!text.empty(), "the denoiser's source is read");
-        ok &= expect(!names_retired_tier(text), file);
+    const std::filesystem::path base = root;
+    std::size_t read = 0u;
+    std::error_code error;
+    for (const char* folder : {"runtime/shaders/rt", "runtime/src/render/rt", "runtime/src/render/core", "runtime/include/galaxy/render/rt"}) {
+        for (const auto& entry : std::filesystem::directory_iterator(base / folder, error)) {
+            const std::string name = entry.path().filename().string(), kind = entry.path().extension().string();
+            ok &= expect(kind != ".dll" && kind != ".so" && kind != ".dylib" && kind != ".metallib", name.c_str());
+            if (entry.is_regular_file(error)) {
+                ++read;
+                ok &= expect(!holds_its_makers_text(read_file(entry.path().string())), name.c_str());
+            }
+        }
     }
-    ok &= expect(read_file(base + "/runtime/shaders/rt/rt_nrd_pack.hlsl").empty(), "the retired pack shader is deleted");
-    ok &= expect(!names_retired_tier(read_file(base + "/runtime/shaders/rt/shaders.tsv")), "no shader table row of it");
-    ok &= expect(names_retired_tier("x NRD y") && names_retired_tier("kDenoiseNrd") && names_retired_tier("Nrd::") &&
-                     names_retired_tier("NrdSettings") && names_retired_tier("nrd_built") && names_retired_tier("rt_nrd_pack") &&
-                     !names_retired_tier("hundred") && !names_retired_tier("Underdone"),
-                 "the word check finds the name in any symbol and nothing else");
+    ok &= expect(read > 100u, "the tracer's files are read");
+    ok &= expect(holds_its_makers_text("x = REBLUR" "_FrontEnd(y)") && holds_its_makers_text("Copyright (c) 2022, NVIDIA" " CORPORATION.") &&
+                     !holds_its_makers_text("the built-in denoiser (NVIDIA NRD), NEBULA_NRD_LIGHT, rt_nrd_pack.hlsl"),
+                 "its maker's text is told from this tree's");
     // R7: no exposure is claimed to the denoiser: the bridges tag no exposure buffer (pre-exposure 1, scale 1).
     for (const char* file : {"runtime/src/render/streamline_bridge.cpp", "runtime/src/render/vk/streamline_vk.cpp"}) {
-        const std::string text = read_file(base + "/" + file);
+        const std::string text = read_file((base / file).string());
         ok &= expect(!text.empty() && text.find("kBufferType" "Exposure") == std::string::npos, file);
     }
     return ok;
@@ -327,9 +269,7 @@ int main(int argc, char** argv) {
     ok &= metal_has_its_own_tiers();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();
-    ok &= the_builtin_denoisers_passes();
-    ok &= the_histories_start_over_once_a_shot();
-    ok &= the_retired_tier_is_gone(root);
+    ok &= the_denoiser_is_a_plug_in(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();
     ok &= the_renderers_run_and_log_the_fallback(root);
     ok &= the_d3d12_backend_has_one_table(root);

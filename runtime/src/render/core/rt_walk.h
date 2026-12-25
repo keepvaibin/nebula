@@ -17,22 +17,20 @@
 //     PrimaryVis   the visibility buffer: a camera ray a pixel, the item and triangle it meets where the frame's depth
 //                  has that surface (rt_primary_vis.hlsl), read at t6 by every later pass: no raster prepass
 //     Surface      the surfaces of what it names (rt_surface.hlsl): distance and object, normals, motion, material, colour
-//     Sun          the sun's visibility, one ray a pixel (rt_sun.hlsl), and its filter: the penumbra's tiles, the
-//                  average over time, two blurs as wide as the penumbra (rt_sun_tiles, rt_sun_time, rt_sun_blur)
+//     Sun          the sun's visibility, one ray a pixel (rt_sun.hlsl)
 //     Apply        the factor the renderer multiplies the scene's colour by (rt_apply.hlsl; RenderCore::rt_scene_end)
 //   or, for the reference picture (--diagnostics rt-reference, RtFrameInput::reference), PrimaryVis and Surface, then the
 //   Sun pass kRtReferenceSamples times, each with the next sample of its sequence, added into a running mean with no
 //   filter (rt_accumulate.hlsl), and Apply from that mean: the same model at 1024 samples a pixel, the truth the
-//   real-time filter is measured against (tools/rt_verify).
+//   real-time picture is measured against (tools/rt_verify).
 //   or, for the path-traced reference (--diagnostics rt-paths, RtFrameInput::paths), PrimaryVis and Surface, then the
 //   path tracer once a frame, kRtPathsEach paths a pixel added into running means of V, D, I and R kept over the frames
-//   while the view and the world hold (rt_reference.hlsl; up to kRtPathsMost paths), those means as the images the filters leave
+//   while the view and the world hold (rt_reference.hlsl; up to kRtPathsMost paths), those means as the images a denoiser leaves
 //   (rt_reference_out.hlsl), and the real-time composite over them (ReflectOut, the lit Apply); with water or glass in
 //   the frame, the clear layer with T the path tracer's too (rt_transmit_ref.hlsl), its mirror ray ending in the
 //   radiance cache kept up as in real time.
 // The bindings of each node are the shaders' own registers, by position (rt_bindings.hlsli: t9 up read, u0 up written),
-// as the ray-tracing branch's walk bound the same shaders (51ccb7646 rt_walk.cpp rt_pass_surface, rt_pass_sun,
-// rt_sun_filter). The radiance cache's buffers (SHaRC, spec 2.2) are made at the start; its passes join the graph with
+// as the ray-tracing branch's walk bound the same shaders (51ccb7646 rt_walk.cpp rt_pass_surface, rt_pass_sun). The radiance cache's buffers (SHaRC, spec 2.2) are made at the start; its passes join the graph with
 // the indirect light that reads them.
 //
 // What a frame needs that it was not given is checked, not guessed: with no instance with a structure, no depth, or no
@@ -44,6 +42,7 @@
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
+#include "galaxy/render/rt/rt_nrd_pass.h"
 #include "galaxy/render/rt/rt_transient_heap.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
@@ -90,7 +89,8 @@ enum class RtRes : std::uint8_t {
     ItemMap,                                           // the visibility buffer: item from 1, triangle (rg32ui)
     Guide, GuideBefore, Normals, NormalsBefore, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
     SurfaceGroups,  // which groups of 8 x 8 pixels show one: the last walk that found it there, a word each (rt_surface_groups.hlsli)
-    SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
+    SunRaw,  // the sun's V as traced, a how far off what stands on the ray (rt_sun.hlsl)
+    SunOut,  // V as the denoiser leaves it (rt_nrd_words.hlsli), which its next frame begins from, or the path-traced reference (rt_reference_out.hlsl)
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
@@ -98,11 +98,10 @@ enum class RtRes : std::uint8_t {
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
-    // The light on what the screen shows, the lamps' and the bounce's in one, a word a pixel: what a ray that meets such a thing takes in the next frame. The
-    // built-in denoiser's last pass writes it (rt_denoise_common.hlsli denoise_seen_light); where another denoiser gets the signals raw, of this frame's rays
-    // alone, the pass that holds those (rt_raw_hold.hlsl).
+    // The light on what the screen shows, the lamps' and the bounce's in one, a word a pixel: what a ray that meets such a thing takes in the next frame. The denoised
+    // light (rt_reflect_out.hlsl), or where another denoiser follows this frame's rays alone, by the pass that holds those (rt_raw_hold.hlsl).
     LightSeen, LightSeenBefore,
-    // The raw signals as that denoiser's composite takes them, a word a pixel each: the lamps' light, their highlights, the bounce, the reflections, their lone bright
+    // The raw signals as the composite takes them where another denoiser follows, a word a pixel each: the lamps' light, their highlights, the bounce, the reflections, their lone bright
     // rays held to what is about them where they were cast.
     LampsHeld, ShineHeld, BounceHeld, MirrorHeld,
     // The reflections (rt_reflect.hlsl): R raw (rgb the radiance seen, a the ray's length: 0 not traced, -1 no ray this frame); of what the
@@ -111,18 +110,16 @@ enum class RtRes : std::uint8_t {
     ReflectRaw, ReflectHitInfo,
     // What each mirror ray met first (rt_hit_record.hlsli), and the order that is lit in (rt_hit_order.hlsl); the bounce rays' the same.
     ReflectHits, ReflectOrder, IndirectHits, IndirectOrder,
-    // The unified denoiser (rt_denoise_*.hlsl): two signals, the diffuse (the lamps' and the bounce's light in one) and the specular (the reflections and the
-    // lamps' highlights in one), 32 bits a signal and image, nowhere more (rt_denoise_packed.hlsli). As its first pass leaves them (Signals*: a light each in one
-    // texel); what that pass tells of a pixel: how far off the specular's image stands, its lobe's roughness, how wide the diffuse's disc goes, the frames it may
-    // hold; the specular image's move; the slow averages, the fast ones, both signals' ages and strays; what the last pass and the reactive mask are told;
-    // and the two as the composite takes them.
-    SignalsPre, SignalsHit, SignalsHitBefore, DenoiseMove,
-    SignalsSlow, SignalsSlowBefore, DiffuseFast, DiffuseFastBefore, SpecularFast, SpecularFastBefore, SignalsAge, SignalsAgeBefore, DenoiseNoise,
-    DiffuseOut, DiffuseOutBefore, SpecularOut, SpecularOutBefore,
+    // What the built-in denoiser takes (rt_nrd_pack.hlsl; the sun's two rt_sun.hlsl): the depth, the surface (normal, roughness, kind), the motion, the two lights, how far
+    // their histories are to be trusted, the shade's soft edge and what comes through it; and its picture of all these (rt-signal-near: 6), made where that is asked for.
+    NrdViewZ, NrdSurface, NrdMotion, NrdDiffuse, NrdSpecular, NrdDiffuseTrust, NrdSpecularTrust, NrdSoftEdge, NrdShade, NrdShown,
+    // Two lights as the composite takes them, denoised or the path-traced reference's (rt_nrd_words.hlsli, rt_reference_out.hlsl): the lamps' and the bounce's in one, the
+    // reflections and the lamps' highlights in one.
+    DiffuseOut, SpecularOut,
     // The opaque layer's specular picture (rgb) and its diffuse share (a), which the apply composes.
     Mirror,
     BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
-    // What the renderer multiplies the scene's colour by, and what it then adds: the traced colour. A packed colour each (rt_denoise_packed.hlsli).
+    // What the renderer multiplies the scene's colour by, and what it then adds: the traced colour. A packed colour each (rt_light_words.hlsli).
     Factor, Added,
     MeanA, MeanB,                                      // the reference's running mean, by turns (rgb the mean, a samples)
     // The path-traced reference's running means (rt_reference.hlsl), this frame's and the frame before's: V (a its
@@ -203,9 +200,12 @@ struct RtNode {
     bool clear = false;      // a node of the clear layer: t6 is its visibility buffer, g_pass.x 1 (planned with RtPlan::clear)
     bool volume = false;     // a node of the light in the air (planned with RtPlan::volume)
     bool paths = false;      // a node of the path-traced reference's frame alone (RtPlan::paths)
-    bool guides = false;     // a node of an outside denoiser's frame alone (RtPlan::guides): its guides, and with the signals raw
-                             // (RtPlan::raw) the sun as traced and the composite of the raw signals
+    bool guides = false;     // a node of an outside denoiser's frame alone (RtPlan::guides): its guides
+    bool raw = false;        // a node of the raw signals' composite (RtPlan::raw)
+    bool denoised = false;   // a node of the built-in denoiser's frame alone (RtPlan::denoised)
 };
+// The shader of a node that is the denoiser plug-in's (rt::NrdPass): none of this build's.
+inline constexpr RtShader kRtByPlugin = RtShader::Count;
 
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
 // (rt_walk_tests.cpp checks it for every node).
@@ -219,20 +219,10 @@ inline constexpr RtNode kRtNodes[] = {
      0u, 0u, false, false, false, true},
     {RtShader::Surface, "surface", {RtRes::Guide2, RtRes::Material2}, {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Base, RtRes::None, RtRes::None, RtRes::SurfaceGroups},
      RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::Sun, "sun",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::SunAverageBefore, RtRes::GuideBefore}, {RtRes::SunRaw}, RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::SunTiles, "sun-tiles", {RtRes::SunRaw, RtRes::None, RtRes::Guide}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::SunTime, "sun-time",
-     {RtRes::SunRaw, RtRes::SunAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SunTiles, RtRes::SunDistanceBefore},
-     {RtRes::SunAverage, RtRes::SunDistance}, RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::SunBlur, "sun-blur", {RtRes::SunAverage, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunTiles}, {RtRes::SunBlur},
-     RtCache::None, RtGrid::Tiles, 0u, 0u},
-    {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunTiles}, {RtRes::SunOut},
-     RtCache::None, RtGrid::Tiles, 1u, 1u},
-    // Raw signals (RtPlan::raw): V as traced goes straight where the filter's last step would put it.
-    {RtShader::Sun, "sun-raw",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::SunAverageBefore, RtRes::GuideBefore}, {RtRes::SunOut}, RtCache::None, RtGrid::Tiles, 0u, 0u,
-     false, false, false, false, false, false, true},
+    {RtShader::Sun, "sun", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::SunRaw}, RtCache::None, RtGrid::Tiles, 0u, 0u},
+    // The same where the built-in denoiser follows: with the frame before's shadow, which says where a second ray is worth it, and the two forms that denoiser takes.
+    {RtShader::Sun, "sun-shade", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::SunOut, RtRes::GuideBefore},
+     {RtRes::SunRaw, RtRes::NrdSoftEdge, RtRes::NrdShade}, RtCache::None, RtGrid::Tiles, 0u, 1u, false, false, false, false, false, false, false, false, true},
     // The glowing lines before the lamps, whose pass casts their shadow ray (not dispatched on a frame without one: rt_optional_read).
     {RtShader::Lines, "lines", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base}, {RtRes::LineTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::LineLight, "line-light", {RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LineTiles},
@@ -254,15 +244,8 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::HitOrder, "indirect-order", {RtRes::IndirectHits}, {RtRes::IndirectOrder}, RtCache::None, RtGrid::RaySquares, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseFastBefore, RtRes::GuideBefore, RtRes::SunRaw, RtRes::IndirectHits, RtRes::IndirectOrder},
+      RtRes::LightSeenBefore, RtRes::GuideBefore, RtRes::SunRaw, RtRes::IndirectHits, RtRes::IndirectOrder},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true},
-    // The same with the signals raw (RtPlan::raw): the sun as traced stands in SunOut there. (Never the filtered sun: the bounce would wait
-    // for the whole of its filter, five passes one after another.)
-    {RtShader::Indirect, "indirect-raw",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::LightSeenBefore, RtRes::GuideBefore, RtRes::SunOut, RtRes::IndirectHits, RtRes::IndirectOrder},
-     {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
-    // (The light on what the frame before showed: the denoiser's short memory of it, DiffuseFast. The long one's lag went round again by every hit.)
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
     // cache, which run for them whatever the sky and bounce light's part). Three passes: the rays, the order of what they met, its light.
     {RtShader::ReflectTrace, "reflect-trace",
@@ -273,60 +256,44 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::LightSeenBefore, RtRes::NormalsBefore, RtRes::Base, RtRes::None,
       RtRes::ReflectHits, RtRes::GuideBefore, RtRes::ReflectOrder},
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
+    // The built-in denoiser: this frame's rays in the forms it takes, then its own passes (rt::NrdPass), the sun's shadow's and the light's.
+    {RtShader::NrdPack, "nrd-pack",
+     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo, RtRes::Normals, RtRes::Material, RtRes::Motion},
+     {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdDiffuse, RtRes::NrdSpecular, RtRes::NrdDiffuseTrust, RtRes::NrdSpecularTrust, RtRes::NrdMotion}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, false, false, true},
+    {kRtByPlugin, "denoise-sun", {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdMotion, RtRes::NrdSoftEdge, RtRes::NrdShade}, {RtRes::SunOut}, RtCache::None, RtGrid::Pixels,
+     0u, 0u, false, false, false, false, false, false, false, false, true},
+    {kRtByPlugin, "denoise-light",
+     {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdMotion, RtRes::NrdDiffuse, RtRes::NrdSpecular, RtRes::NrdDiffuseTrust, RtRes::NrdSpecularTrust},
+     {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::NrdShown}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, false, false, true},
     // The raw signals' lone rays held, before the composite gives any pixel a ray of its neighbours; and the light on what the screen shows, for the next frame's rays.
     {RtShader::RawHold, "raw-hold",
      {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo, RtRes::None, RtRes::None, RtRes::None,
       RtRes::None, RtRes::None, RtRes::None, RtRes::SurfaceGroups},
      {RtRes::LampsHeld, RtRes::ShineHeld, RtRes::BounceHeld, RtRes::MirrorHeld, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
-     false, false, false, false, false, false, true},
-    // The cache's update rays. Their paths begin on what the screen shows, by the sun and the lamps as traced there (the raw node as the gather's), so they come
+     false, false, false, false, false, false, false, true},
+    // The cache's update rays. Their paths begin on what the screen shows, by the sun and the lamps as traced there, so they come
     // after the lamps, and nothing waits for them.
     {RtShader::SharcUpdate, "sharc-update", {RtRes::SunRaw, RtRes::LightsRaw}, {}, RtCache::Add, RtGrid::Sparse, 0u, 0u, false, true},
-    {RtShader::SharcUpdate, "sharc-update-raw", {RtRes::SunOut, RtRes::LightsRaw}, {}, RtCache::Add, RtGrid::Sparse, 0u, 0u, false, true, false, false, false, false, true},
-    // The built-in denoiser (rt::BuiltInDenoiser): both signals together, three passes (Low's short form two), wherever a part of them was traced and no outside
-    // denoiser takes them raw (rt_plan). What was not traced this frame its first pass reads none of (rt_optional_read). Each pass leaves the groups that show no
-    // surface at its first read (SurfaceGroups, at t36 in all of them).
-    {RtShader::DenoisePreblur, "denoise-preblur",
-     {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::LightsSpec, RtRes::Guide, RtRes::Material, RtRes::Normals,
-      RtRes::ReflectHitInfo, RtRes::Motion, RtRes::GuideBefore, RtRes::SignalsHitBefore, RtRes::NormalsBefore, RtRes::SurfaceGroups},
-     {RtRes::SignalsPre, RtRes::SignalsHit, RtRes::DenoiseMove}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::DenoiseTemporal, "denoise-temporal",
-     {RtRes::SignalsPre, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::DenoiseMove, RtRes::SignalsSlowBefore, RtRes::DiffuseFastBefore,
-      RtRes::SpecularFastBefore, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore, RtRes::SignalsHit, RtRes::SignalsAgeBefore, RtRes::SurfaceGroups},
-     {RtRes::SignalsSlow, RtRes::DiffuseFast, RtRes::SpecularFast, RtRes::SignalsAge, RtRes::DenoiseNoise}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::DenoiseBlur, "denoise-blur",
-     {RtRes::SignalsSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseNoise, RtRes::SignalsHit, RtRes::DiffuseFast, RtRes::SignalsAge, RtRes::Motion,
-      RtRes::DenoiseMove, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore, RtRes::None, RtRes::SurfaceGroups},
-     {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    // The short denoiser's two (rt_short_denoiser) in place of the three: the first and the second in one, then the last, steadied by nothing the frame before showed.
-    {RtShader::DenoiseShort, "denoise-short",
-     {RtRes::LightsRaw, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::LightsSpec, RtRes::Guide, RtRes::Material, RtRes::Normals,
-      RtRes::ReflectHitInfo, RtRes::Motion, RtRes::GuideBefore, RtRes::SignalsHitBefore, RtRes::NormalsBefore, RtRes::SurfaceGroups,
-      RtRes::SignalsSlowBefore, RtRes::DiffuseFastBefore, RtRes::SpecularFastBefore, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore, RtRes::SignalsAgeBefore},
-     {RtRes::SignalsSlow, RtRes::DiffuseFast, RtRes::SpecularFast, RtRes::SignalsAge, RtRes::DenoiseNoise, RtRes::SignalsHit}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::DenoiseBlurLast, "denoise-blur-last",
-     {RtRes::SignalsSlow, RtRes::Guide, RtRes::Normals, RtRes::DenoiseNoise, RtRes::SignalsHit, RtRes::DiffuseFast, RtRes::SignalsAge, RtRes::None, RtRes::None,
-      RtRes::None, RtRes::None, RtRes::None, RtRes::SurfaceGroups},
-     {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The path-traced reference (RtPlan::paths): the path tracer adds this frame's paths to the frame before's means
-    // (none where the view moved or the frame before was not the reference's); its means as the denoiser's images. The
+    // (none where the view moved or the frame before was not the reference's); its means as the composite's images. The
     // real-time ReflectOut and Apply follow.
     {RtShader::Reference, "paths",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::PathVBefore, RtRes::PathDBefore, RtRes::PathIBefore, RtRes::PathRBefore},
      {RtRes::PathV, RtRes::PathD, RtRes::PathI, RtRes::PathR}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, true},
     {RtShader::ReferenceOut, "paths-out", {RtRes::PathV, RtRes::PathD, RtRes::PathI, RtRes::PathR, RtRes::Guide},
      {RtRes::SunOut, RtRes::DiffuseOut, RtRes::SpecularOut}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, true},
-    // The opaque layer's specular picture, every frame: what the denoiser leaves of the specular signal by what the surface mirrors, and the
-    // sun's highlight; the diffuse share in alpha. Where neither ran (every part but the sun's off), the open sky's. The raw node: the same of
-    // this frame's rays, held, for an outside denoiser.
+    // The opaque layer's specular picture, every frame: the specular signal by what the surface mirrors, and the sun's highlight; the diffuse share in alpha.
+    // Where neither the lamps nor the reflections ran, the open sky's. And the light on what the screen shows, for the next frame's rays. The raw node: the picture of this
+    // frame's rays, held.
     {RtShader::ReflectOut, "reflect-out",
      {RtRes::SpecularOut, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::None, RtRes::SunOut, RtRes::None, RtRes::None,
       RtRes::DiffuseOut},
-     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Mirror, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::ReflectOut, "reflect-out-raw",
-     {RtRes::None, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::ShineHeld, RtRes::SunOut, RtRes::BounceHeld,
+     {RtRes::None, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::ShineHeld, RtRes::SunRaw, RtRes::BounceHeld,
       RtRes::MirrorHeld},
-     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
+     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, false, true},
     // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
     // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
     // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
@@ -347,7 +314,7 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::ClearTiles, 1u, 0u, false, false, false, true},
     {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::ClearTiles, 2u, 1u, false, false, false, true},
     // T's last hit through glass takes the light on the opaque layer where the frame before showed it, as a mirror's hit does (t15 that frame's guide,
-    // t18 the light): this frame's kept the clear layer behind the lamps, the bounce and the whole of the denoiser, and nothing beside it. t17 the opaque
+    // t18 the light): this frame's kept the clear layer behind the lamps and the bounce, and nothing beside it. t17 the opaque
     // layer's item map: whether what stands behind the water moves.
     {RtShader::Transmit, "transmit",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::GuideBefore, RtRes::None, RtRes::ItemMap,
@@ -378,44 +345,36 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion,
       RtRes::RrRoughness},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
-    // The traced colour: the light on the body (t14, the denoiser's), the specular picture (t17), the air (t18), each read where it was
-    // written this frame (rt_optional_read). The raw node: this frame's rays, held (t13 the lamps', t16 the bounce's), for an outside denoiser.
+    // The traced colour: the light on the body (t14), the specular picture (t17), the air (t18), each read where it was
+    // written this frame (rt_optional_read). The raw node: this frame's rays, held (t13 the lamps', t16 the bounce's).
     {RtShader::Apply, "apply",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::None, RtRes::DiffuseOut, RtRes::Base, RtRes::None,
       RtRes::Mirror, RtRes::Scatter},
      {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::Apply, "apply-raw",
-     {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::LampsHeld, RtRes::None, RtRes::Base, RtRes::BounceHeld,
+     {RtRes::Guide, RtRes::Normals, RtRes::SunRaw, RtRes::Material, RtRes::LampsHeld, RtRes::None, RtRes::Base, RtRes::BounceHeld,
       RtRes::Mirror, RtRes::Scatter},
-     {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
+     {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, false, true},
     // The cache's means, into the table every pass of this frame read: past them all.
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     // The tracer's signals, each measured or shown alone (rt_signals.hlsl, its step the signal's number): planned only
     // under --diagnostics rt-signals or rt-signal-* (RtPlan::signals), where the signal's own passes run; a view goes in
     // place of the composite's picture, so after it.
-    {RtShader::Signals, "signal-sun",
-     {RtRes::SunRaw, RtRes::SunAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SunOut, RtRes::None, RtRes::SunAverageBefore,
-      RtRes::SunDistance, RtRes::SunDistanceBefore},
+    {RtShader::Signals, "signal-sun", {RtRes::SunRaw, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 1u, 0u},
-    {RtShader::SignalsLight, "signal-lamps",
-     {RtRes::LightsRaw, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::DiffuseOut, RtRes::DenoiseNoise,
-      RtRes::DiffuseOutBefore, RtRes::Reservoirs, RtRes::ReservoirsBefore, RtRes::None, RtRes::SignalsSlow},
+    {RtShader::Signals, "signal-lamps",
+     {RtRes::LightsRaw, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::None, RtRes::None, RtRes::None, RtRes::Reservoirs, RtRes::ReservoirsBefore},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 2u, 0u},
-    {RtShader::SignalsLight, "signal-highlights",
-     {RtRes::LightsSpec, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SpecularOut, RtRes::DenoiseNoise,
-      RtRes::SpecularOutBefore, RtRes::None, RtRes::None, RtRes::None, RtRes::SignalsSlow},
+    {RtShader::Signals, "signal-highlights", {RtRes::LightsSpec, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 3u, 0u},
-    {RtShader::SignalsLight, "signal-reflections",
-     {RtRes::ReflectRaw, RtRes::SignalsHit, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SpecularOut, RtRes::DenoiseNoise,
-      RtRes::SpecularOutBefore, RtRes::None, RtRes::None, RtRes::SignalsHitBefore, RtRes::SignalsSlow},
+    {RtShader::Signals, "signal-reflections", {RtRes::ReflectRaw, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 4u, 0u},
-    {RtShader::SignalsLight, "signal-bounce",
-     {RtRes::IndirectRaw, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::DiffuseOut, RtRes::DenoiseNoise,
-      RtRes::DiffuseOutBefore, RtRes::None, RtRes::None, RtRes::None, RtRes::SignalsSlow},
+    {RtShader::Signals, "signal-bounce", {RtRes::IndirectRaw, RtRes::None, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 5u, 0u},
+    {RtShader::Signals, "signal-denoiser", {RtRes::NrdShown, RtRes::None, RtRes::Guide}, {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 6u, 0u,
+     false, false, false, false, false, false, false, false, true},
     {RtShader::Signals, "signal-clear",
-     {RtRes::Clear, RtRes::ClearAverage, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2, RtRes::ClearAverage, RtRes::None,
-      RtRes::ClearAverageBefore},
+     {RtRes::Clear, RtRes::None, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2, RtRes::ClearAverage, RtRes::None, RtRes::ClearAverageBefore},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 7u, 0u},
     {RtShader::Signals, "signal-air",
      {RtRes::None, RtRes::None, RtRes::Guide, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None,
@@ -453,44 +412,30 @@ inline constexpr const char* kRtBuildsName = "builds";
 // The graphics queue's after the wait for the async work, the compute queue's, the graphics queue's before that wait, and the walk's own on the
 // compute queue (RtSchedule::aside).
 inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raster", "tracer async"};
-// Whether a node is the built-in denoiser's.
-[[nodiscard]] constexpr bool rt_denoises(const RtNode& node) noexcept {
-    return node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoiseBlur ||
-           node.shader == RtShader::DenoiseShort || node.shader == RtShader::DenoiseBlurLast;
-}
 // Whether a node measures or shows one signal alone (rt_signals.hlsl).
-[[nodiscard]] constexpr bool rt_shows_signal(const RtNode& node) noexcept {
-    return node.shader == RtShader::Signals || node.shader == RtShader::SignalsLight;
-}
-// Whether it runs in this form of the denoiser: the short one (rt_short_denoiser) has two passes of its own.
-[[nodiscard]] constexpr bool rt_denoises_so(const RtNode& node, bool short_form) noexcept {
-    return rt_denoises(node) && short_form == (node.shader == RtShader::DenoiseShort || node.shader == RtShader::DenoiseBlurLast);
-}
-// Whether a node takes or makes the built-in denoiser's pictures: none of them is planned where an outside denoiser takes the signals raw
-// (RtPlan::guides); the composite's raw nodes run in their place.
+[[nodiscard]] constexpr bool rt_shows_signal(const RtNode& node) noexcept { return node.shader == RtShader::Signals; }
+// Whether a node takes the denoised pictures: none of them is planned where the signals go out raw (RtPlan::raw); the composite's raw nodes run in their place.
 [[nodiscard]] constexpr bool rt_takes_denoised(const RtNode& node) noexcept {
-    if (rt_denoises(node)) {
-        return true;
-    }
     for (const RtRes res : node.reads) {
-        if (res >= RtRes::SignalsPre && res <= RtRes::SpecularOutBefore) {
+        if (res == RtRes::DiffuseOut || res == RtRes::SpecularOut) {
             return true;
         }
     }
     return false;
 }
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
-// none): a signal whose part is off, the denoiser's pictures where every part of them is, the specular picture where its pass was
-// refused, the clear layer's colour on a frame without it.
+// none): a signal whose part is off, the specular picture where its pass was
+// refused, the clear layer's colour on a frame without it, and the shadow a frame's own denoiser has yet to write over the frame before's. The denoised lights are never
+// gone without: a frame whose denoiser did not run shows no traced picture.
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool raw = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw ||
                      res == RtRes::ReflectHitInfo;
     const bool held = res >= RtRes::LampsHeld && res <= RtRes::MirrorHeld;
-    const bool denoised = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
-    return (node.shader == RtShader::Apply && (held || denoised || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
-           (node.shader == RtShader::ReflectOut && (held || denoised || res == RtRes::SunOut)) ||
-           ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort || node.shader == RtShader::RawHold) && raw) ||
-           (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
+    const bool sun = res == RtRes::SunOut || res == RtRes::SunRaw;
+    return (node.shader == RtShader::Apply && (held || res == RtRes::Mirror || res == RtRes::Scatter || (sun && !node.reference))) ||
+           (node.shader == RtShader::ReflectOut && (held || sun)) ||
+           ((node.shader == RtShader::RawHold || node.shader == RtShader::NrdPack) && raw) || (node.shader == RtShader::Sun && res == RtRes::SunOut) ||
+           (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && res == RtRes::SunRaw) ||
            (node.shader == RtShader::SharcUpdate && res != RtRes::None) ||
            (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
@@ -503,6 +448,8 @@ inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raste
 [[nodiscard]] constexpr bool rt_guide_made(RtRes res, bool roughness_apart) noexcept {
     return res == RtRes::RrRoughness ? roughness_apart : res != RtRes::RrSpecularMotion || !roughness_apart;
 }
+// The signal that is the denoiser's own picture of what it takes.
+inline constexpr std::uint32_t kRtSignalDenoiser = 6u;
 // The reference picture's samples a pixel (even: the last mean is in MeanB).
 inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
 static_assert(kRtReferenceSamples % 2u == 0u);
@@ -533,8 +480,6 @@ struct RtResInfo {
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
            : res == RtRes::NormalsBefore     ? RtRes::Normals
-           : res == RtRes::SunAverageBefore  ? RtRes::SunAverage
-           : res == RtRes::SunDistanceBefore ? RtRes::SunDistance
            : res == RtRes::PathVBefore       ? RtRes::PathV
            : res == RtRes::PathDBefore       ? RtRes::PathD
            : res == RtRes::PathIBefore       ? RtRes::PathI
@@ -544,13 +489,6 @@ struct RtResInfo {
            : res == RtRes::GiReservoirsBefore    ? RtRes::GiReservoirs
            : res == RtRes::GiWeightsBefore       ? RtRes::GiWeights
            : res == RtRes::LightSeenBefore       ? RtRes::LightSeen
-           : res == RtRes::SignalsHitBefore      ? RtRes::SignalsHit
-           : res == RtRes::SignalsAgeBefore      ? RtRes::SignalsAge
-           : res == RtRes::SignalsSlowBefore     ? RtRes::SignalsSlow
-           : res == RtRes::DiffuseFastBefore     ? RtRes::DiffuseFast
-           : res == RtRes::SpecularFastBefore     ? RtRes::SpecularFast
-           : res == RtRes::DiffuseOutBefore      ? RtRes::DiffuseOut
-           : res == RtRes::SpecularOutBefore     ? RtRes::SpecularOut
            : res == RtRes::VolumeBefore          ? RtRes::Volume
            : res == RtRes::VolumeLightsBefore    ? RtRes::VolumeLights
            : res == RtRes::Guide2Before          ? RtRes::Guide2
@@ -848,8 +786,7 @@ struct RtPassConstants {
 static_assert(sizeof(RtPassConstants) == 64u);
 
 // The flags of RtFrameConstants::more.z the walk sets.
-// kRtRawSignals: an outside denoiser takes the signals as traced (the guides are made): the built-in denoiser
-// is not planned (rt_takes_denoised) and the sun's filters copy V through (rt_sun_time.hlsl, rt_sun_blur.hlsl), so nothing is filtered twice.
+// kRtRawSignals: an outside denoiser takes the composite of the signals as traced (the guides are made).
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u,
                                  kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u,
                                  kRtSunBothWays = 1u << 23u;  // 22: rt_tone.hlsli kRtSceneLinear
@@ -877,7 +814,7 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 // indirect, reflect, transmit, volume from the low bits), by its quality (RenderConfig::ray_tracing_quality):
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low: the lamps and the glowing lines light bodies alone, reflections up to
 //           roughness 0.25, one turn in glass; the sky's light alone for the bounce, how open each place is to it (one short ray, no light at its hit);
-//           no air, no light cache, the denoiser's short form;
+//           no air, no light cache;
 //   Medium  every part at medium: the same rays as High's, but four lamps tried at a pixel (rt_lights_reuse.hlsli kLampTriesFew), the glowing lines without
 //           their highlights (rt_lines.hlsli line_mirrors), reflections up to roughness 0.45 (rt_reflect_ray.hlsli kTracedRoughMediumPreset) and no ray on from a metal they meet, no shadow ray for the lamps where a reflection or a
 //           bounce lands, no lamp ray behind glass (its light is the cache's), fewer paths for the light cache, half the air's cells a frame;
@@ -955,7 +892,7 @@ struct RtPartsRequest {
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
 // level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections below Ultra, the bounce light at every level, where its rays
-// cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
+// cost more than all of a denoiser and its light changes little from a pixel to the next.
 // `raw`: another denoiser takes the signal as it is. It is given both at every pixel but on Low: pixels left out of the bounce are what it draws as grain on a
 // moving body, and pixels left out of the mirrors beside a whole bounce as grain on a glossy one.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part, bool raw) noexcept {
@@ -979,10 +916,12 @@ struct RtPartsRequest {
 // every pixel. `raw`: another denoiser is given all of them.
 [[nodiscard]] constexpr bool rt_half_wide_lobes(std::uint32_t parts, bool raw) noexcept { return !raw && rt_part_level(parts, 3u) >= 4u; }
 
-// Whether the built-in denoiser takes its short form (rt_denoises_so): where every signal it filters, the lamps', the bounce light and the reflections, is at
-// low or off: Low alone. Two passes in place of three, the last of which reads nothing of what the frame before showed, its disc standing still.
-[[nodiscard]] constexpr bool rt_short_denoiser(std::uint32_t parts) noexcept {
-    return rt_part_level(parts, 1u) <= 1u && rt_part_level(parts, 2u) <= 1u && rt_part_level(parts, 3u) <= 1u;
+// How the built-in denoiser runs: by the highest level of the lamps', the bounce's and the reflections' parts. Its two lights come on a board where the lamps and the
+// reflections have half the pixels each (rt_nrd_pack.hlsl); a part that is off has none to leave out.
+[[nodiscard]] constexpr rt::NrdPreset rt_denoise_preset(std::uint32_t parts) noexcept {
+    const unsigned lamps = rt_part_level(parts, 1u), bounce = rt_part_level(parts, 2u), mirrors = rt_part_level(parts, 3u);
+    const unsigned level = lamps > bounce ? (lamps > mirrors ? lamps : mirrors) : (bounce > mirrors ? bounce : mirrors);
+    return rt::nrd_preset(level, lamps <= 3u && mirrors <= 3u);
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
@@ -2086,7 +2025,12 @@ private:
     void free_images(std::uint64_t frame_index) noexcept;
     void retire_heap(std::uint64_t frame_index) noexcept;  // the transient heap and its placed images, as retired
     void release_retired(std::uint64_t frame_index) noexcept;
-    bool bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_apart) const;
+    bool bind_node(const RtNode& node, rt::PassBinds& binds, const RtPlan& plan) const;
+    // The denoiser plug-in's node: its own passes over the frame's pictures.
+    bool record_denoiser(const RtNode& node, const RtFrameInput& in, const RtPlan& plan);
+    [[nodiscard]] rt::NrdPass::Retire retiring(std::uint64_t frame_index) {
+        return [this, frame_index](std::uint32_t image) { retired_.emplace_back(frame_index, image); };
+    }
     bool fill_noise(const RtFrameInput& in, const rt::PassBinds& common);
 
     rt::Backend backend_;
@@ -2179,14 +2123,13 @@ private:
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
-    bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
     bool seen_before_ = false;        // the frame before kept the light on what it showed (LightSeen)
-    // The walks in a row in which one denoiser ran to its end in these images, up to two, and which (1 the built-in one in either form, 2 the pass that holds the raw
-    // signals for another): from two on both images of each of its pairs hold what an empty pixel has, and the groups that show no surface may be left
+    bool shade_before_ = false;       // and its built-in denoiser the sun's shadow (SunOut)
+    rt::NrdPass denoiser_;            // the built-in one
+    // The walks in a row in which the pass that holds the raw signals ran in these images, up to two: from two on both images of each of its pairs hold what an empty pixel has, and the groups that show no surface may be left
     // (rt_surface_groups.hlsli). `groups_left_`: so in this walk.
-    std::uint32_t emptied_walks_ = 0u, emptied_by_ = 0u;
+    std::uint32_t emptied_walks_ = 0u;
     bool groups_left_ = false;
-    bool sun_before_ = false;         // the frame before ran the sun's filter: its average is the sun pass's to read
     bool clear_before_ = false;       // the frame before ran the clear layer's filter: its average and guide are its
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs are there
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
@@ -2280,11 +2223,13 @@ struct RtPlanInput {
     bool reflect = false;   // the reflections' part is on: R traced
     bool clear = false;     // the frame holds water or glass and the clear layer's part is on
     bool volume = false;    // the frame has air, water about the eye or a beam, and the volume's part is on
-    // The sun's part is on: its rays and filter over the opaque layer. Off, the apply and the specular picture take the
+    // The sun's part is on: its rays over the opaque layer. Off, the apply and the specular picture take the
     // sun unshadowed and the passes are not planned. Each part plans its own passes alone:
     // the radiance cache and the shading frame run wherever any part that shades hits does (RtPlan::cache).
     bool sun = true;
-    bool short_denoiser = false;  // rt_short_denoiser
+    // The built-in denoiser is there (rt::nrd_library): without it, and with no outside one, nothing is traced, for no picture is shown as its rays leave it.
+    bool denoiser = false;
+    rt::NrdPreset preset{};  // and how it runs (rt_denoise_preset)
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order
@@ -2292,9 +2237,11 @@ struct RtPlan {
     bool reference = false;
     bool paths = false;
     bool guides = false;
-    // Raw signals: an outside denoiser takes the noise, so none of the walk's own filters is planned (rt_plan raw_drops).
-    // Not while a signal is measured or shown, which reads the filters' images.
+    // Raw signals: the composite takes this frame's rays as they are, for a denoiser that follows it.
     bool raw = false;
+    bool denoised = false;  // the built-in denoiser's frame
+    bool shows = false;     // and its picture of what it takes is asked for (kRtSignalDenoiser)
+    rt::NrdPreset preset{};
     bool roughness_apart = false;
     bool lamps = false;
     bool lines = false;
@@ -2302,17 +2249,20 @@ struct RtPlan {
     bool reflect = false;
     bool clear = false;
     bool volume = false;
-    bool sun = false;    // the sun's rays and filter over the opaque layer
+    bool sun = false;    // the sun's rays over the opaque layer
     bool cache = false;  // the radiance cache's passes (cleared, updated, resolved): the gather, the reflections or the clear layer read it
     const char* why = nullptr;  // count 0: why
 };
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;
+// Whether a frame of this plan makes an image a node of it writes.
+[[nodiscard]] constexpr bool rt_image_made(RtRes res, const RtPlan& plan) noexcept {
+    return res == RtRes::NrdShown ? plan.shows : rt_guide_made(res, plan.roughness_apart);
+}
 
 // Whether node `later` must be recorded after node `earlier` when both are in a frame's plan: it reads an image the
 // earlier one writes (a `Before` only where its pair is one image), it writes an image the earlier one reads or writes,
 // both touch the radiance cache and one of them writes it, it reads the visibility buffer of the layer the earlier one
-// makes (t6: every node after the opaque layer's, every clear node after the clear layer's), or its pass constants say
-// what the earlier one wrote (the denoiser's first pass, g_pass.w: RtWalk::frame).
+// makes (t6: every node after the opaque layer's, every clear node after the clear layer's).
 [[nodiscard]] bool rt_node_needs(const RtNode& later, const RtNode& earlier) noexcept;
 // The real-time plan in the order RtWalk::frame records it: by levels of the frame graph, each node one level past the
 // last node it needs (rt_node_needs); within a level those that cast rays first, else in the plan's order. The nodes of a level need nothing of each

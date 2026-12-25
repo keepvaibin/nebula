@@ -28,10 +28,10 @@
 // between trees. Not over the sky: the game's sky is a picture with its own air painted in (the volume's reach of air
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
-// Factor and Added are one word a pixel each (rt_denoise_packed.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
+// Factor and Added are one word a pixel each (rt_light_words.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
 // Pass constants: g_pass.w bit 0 the lamps' raw light (t13), bit 1 the denoiser's diffuse (t14: the raw two are not read), bit 2 the raw I (t16), both as traced this
 // frame, their lone rays held (rt_raw_hold.hlsl); bit 3 the specular picture (t17; not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11;
-// its part off: none). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
+// its part off: none), bit 6 in the denoiser's form (rt_nrd_words.hlsli). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
 // Two builds: NEBULA_RT_LENS 1 (rt_apply_lens.hlsl) on a frame with a black hole in view, 0 on every other, with no bent ray in it.
 #ifndef NEBULA_RT_LENS
 #define NEBULA_RT_LENS 0
@@ -45,13 +45,14 @@
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
 #include "../pbr/exact_hit.hlsli"
 #include "rt_denoise_common.hlsli"  // denoise_raw
+#include "rt_nrd_words.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
-Texture2D<float4> g_sun_v : register(t11);     // rgb V filtered (rt_sun_blur's last step)
+Texture2D<float4> g_sun_v : register(t11);     // rgb V as traced, or as the denoiser leaves it: bit 6
 Texture2D<float4> g_material : register(t12);
-Texture2D<uint> g_lamps : register(t13);       // D raw (rt_lights.hlsl), a word as the denoiser's; bit 0
-Texture2D<uint> g_diffuse : register(t14);     // DiffuseOut: D + I, the light on the body from all but the sun; bit 1
+Texture2D<uint> g_lamps : register(t13);       // D raw (rt_lights.hlsl), a word a pixel; bit 0
+Texture2D<float4> g_diffuse : register(t14);   // DiffuseOut (rt_nrd_words.hlsli): D + I, the light on the body from all but the sun; bit 1
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
 Texture2D<uint> g_indirect : register(t16);    // I raw, the sky and bounce light (rt_indirect.hlsl); bit 2
 Texture2D<float4> g_mirror : register(t17);    // rgb the specular picture in light units, a the diffuse share (rt_reflect_out.hlsl); bit 3
@@ -428,7 +429,7 @@ float3 sun_lines(float3 at, float3 normal) {
 float3 lit_at(int2 pixel, float4 guide) {
     float3 body = max(g_sky_light.rgb, 0.0f);
     [branch] if ((g_pass.w & 2u) != 0u) {
-        body = denoise_light(g_diffuse.Load(int3(pixel, 0)));
+        body = nrd_light_of(g_diffuse.Load(int3(pixel, 0)));
     } else {
         uint across, high;
         g_guide.GetDimensions(across, high);
@@ -581,7 +582,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
     // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed.
     const bool sun_traced = (g_more.z & 1u) != 0u;
-    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : float3(1.0f, 1.0f, 1.0f);
+    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 64u) != 0u ? nrd_sun_of(g_sun_v.Load(pixel))
+                           : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : float3(1.0f, 1.0f, 1.0f);
     // What it is made of (rt_mirror.hlsli), as a ray finds it. A face turned from the sun takes none of it, but for a thin
     // sheet (a leaf, a petal, a crown of leaves: PbrLook::behind), whose far side the sun lights (rt_sun.hlsl traces V from
     // that side), and for one where light wanders inside (skin, fruit, snow), whose shade's edge is soft and warm (PbrLook::wrap,

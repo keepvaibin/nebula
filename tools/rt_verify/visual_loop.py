@@ -594,7 +594,7 @@ def observed(folder: pathlib.Path) -> dict:
 
 # A lost card in every renderer's words (tools/fleet/verdict.py's own list).
 LOST = re.compile(r"DEVICE REMOVED|DEVICE LOST|VK_ERROR_DEVICE_LOST|device was removed", re.I)
-DENOISERS = {"dlss": "DLSS Ray Reconstruction", "built-in": "the tracer's own filters"}
+DENOISERS = {"dlss": "DLSS Ray Reconstruction", "built-in": "the built-in denoiser"}
 
 
 def candidate_faults(seen: dict, denoiser: str) -> list:
@@ -926,7 +926,7 @@ def mask_box(mask: np.ndarray) -> tuple:
 # reference how much of the place before is in each moving picture: m_i = r_i + a (r_(i-1) - r_i), block by block at a
 # quarter of the size, on blocks both show alike and the place changes. a is 0 for the place's own picture, 1 for the one before.
 HISTORY_BLOCK, HISTORY_ALIKE, HISTORY_CHANGE, HISTORY_BLOCKS = 24, 0.95, 4.0, 50
-# Half way between the tracer's own filters at the shore (0.19) and the same pictures with a quarter of the one before (0.43).
+# Half way between the built-in denoiser at the shore (0.19) and the same pictures with a quarter of the one before (0.43).
 HISTORY_LIMIT = 0.31
 # A trail in a part of the picture moves no median. 24 clean shore captures: at most 0.013 of a picture's blocks hold over half of the
 # picture before, each alone (no two touch). The left third holding it whole: 0.27 and more, 15 and more of them joined.
@@ -1594,7 +1594,7 @@ def self_test() -> int:
     good = {"started": True, "gave_up": False, "passes": 38, "refused": 0, "denoiser": "DLSS Ray Reconstruction (x)", "internal": "2560x1440",
             "output": "3840x2160", "taken": [("2560x1440", "3840x2160", "3840x2160")], "device_lost": False, "software": "0", "ended": True, "parts": "preset high sun high"}
     expect(not candidate_faults(good, "dlss") and candidate_faults(good, "built-in"), "a traced run is refused")
-    for change in ({"started": False}, {"gave_up": True}, {"passes": 0}, {"refused": 2}, {"denoiser": "the tracer's own filters"}, {"denoiser": None},
+    for change in ({"started": False}, {"gave_up": True}, {"passes": 0}, {"refused": 2}, {"denoiser": "the built-in denoiser"}, {"denoiser": None},
                    {"internal": "3840x2160"}, {"output": "3840x2119"},
                    {"taken": [("2560x1413", "3840x2119", "3840x2119"), ("2560x1440", "3840x2160", "3840x2160")]}, {"taken": [("2560x1440", "3840x2160", "3840x2119")]}, {"device_lost": True}, {"software": "1"}, {"software": None}, {"ended": False}, {"parts": "preset low sun low"}):
         faults = candidate_faults({**good, **change}, "dlss")
