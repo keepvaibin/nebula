@@ -34,7 +34,7 @@ Texture2D<float4> g_reservoirs_before : register(t12);  // the frame before's
 Texture2D<float4> g_guide_before : register(t13);       // and its guide: what surface each of those pixels was
 Texture2D<float4> g_material : register(t14);           // S.material: r roughness, g metal, b class and flags
 Texture2D<float4> g_base : register(t15);               // S.base: a metal's F0 colour
-Texture2D<float4> g_line_light : register(t16);         // what the glowing lines lay and show, and the segment to ask (rt_line_light.hlsl)
+Texture2D<float4> g_line_light : register(t16);         // what the glowing lines lay and show, and the segment to ask (rt_line_light.hlsl, rt_line_shine.hlsl)
 Texture2D<float4> g_line_shine : register(t17);
 Texture2D<uint4> g_line_pick : register(t18);
 Texture2D<uint2> g_line_tiles : register(t19);

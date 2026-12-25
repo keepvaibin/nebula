@@ -259,7 +259,7 @@ uint2 line_run(uint many, uint n, uint parts) {
 // from the segment but the way the face looks is worked out once a place (LineAround).
 // Which lines show a highlight there, and how much it bends over the quarter. A line's tree is walked once for all its segments: what a joint settles, the next
 // segments under it are not looked at for (a line far off is settled whole, by its top), and the walk goes on from the joints not yet looked at. Which joints a
-// highlight is summed from each pixel finds for itself (rt_line_light.hlsl): fine enough for every pixel of a round body's patch they were four for its one.
+// highlight is summed from each pixel finds for itself (rt_line_shine.hlsl): fine enough for every pixel of a round body's patch they were four for its one.
 void line_weigh(uint own, uint many) {
     const uint q = own & 3u, lobe = own >> 2u & 1u, part = own >> 3u;
     const LinePatch patch_ = patch_of(q);

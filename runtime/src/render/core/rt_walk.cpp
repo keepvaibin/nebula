@@ -51,6 +51,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Line Light", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Shine", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Line Pick", ImageFormat::Rgba32ui, RtSize::Full, false},
+    {"Nebula RT Line Try", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Full, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Full, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -211,7 +212,7 @@ constexpr bool in_paths(const RtNode& node) noexcept {
 }
 
 // The glowing lines' nodes (rt_lines.hlsli): planned on a frame with a line alone.
-constexpr bool for_lines(const RtNode& node) noexcept { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight; }
+constexpr bool for_lines(const RtNode& node) noexcept { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight || node.shader == RtShader::LineShine; }
 // The game's lamps' nodes (rt_lights.hlsl), the lines' with them: planned on a frame with emitters alone.
 constexpr bool for_lamps(const RtNode& node) noexcept { return node.shader == RtShader::Lights || for_lines(node); }
 // The sun's rays over the opaque layer (the real-time graph's; the clear layer's sun pass stays, its shader
@@ -602,6 +603,7 @@ bool casts_rays(RtShader shader) noexcept {
         case RtShader::PrimaryVis:
         case RtShader::Sun:
         case RtShader::LineLight:
+        case RtShader::LineShine:
         case RtShader::Lights:
         case RtShader::SharcUpdate:
         case RtShader::IndirectSky:
@@ -2970,7 +2972,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::Apply && in.landing_cue) {
                 std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)
             }
-            if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight) {
+            if (node.shader == RtShader::Lights || node.shader == RtShader::LineLight || node.shader == RtShader::LineShine) {
                 pc.pass[1] = lamps_halved ? 1u : 0u;  // g_pass.y: the checkerboard (rt_lines.hlsli)
                 pc.pass[2] = plan.denoised && node.shader == RtShader::Lights ? 1u : 0u;  // z: their unshadowed light is kept (u3)
             }

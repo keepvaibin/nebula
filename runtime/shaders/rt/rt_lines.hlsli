@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The glowing lines (rt_strand.hlsli: the list's first g_grid.w emitters) on the screen. No tile lists them and no reservoir holds one: what each lays and
-// shows at a pixel is added whole, in closed form, so nothing of a ring's light is a matter of chance but its shadow. Three passes:
+// shows at a pixel is added whole, in closed form, so nothing of a ring's light is a matter of chance but its shadow. Four passes:
 //   rt_lines.hlsl       a tile of 16 x 16 pixels: the segments that light it, as finely as any place in it needs them (the walk of the lines' trees, once for
 //                       256 pixels). For each quarter of it, a patch of 8 x 8: the light of all segments far off at six points (rt_line_fit.hlsli), which
 //                       segments are near, and which can show their highlight there, in a wide lobe and in a sharp one;
-//   rt_line_light.hlsl  a pixel: the patch's light, the near segments' and the highlights. A face's wide lobe and its sharp one (a clear coat's, a polished
+//   rt_line_light.hlsl  a pixel: the patch's light and the near segments';
+//   rt_line_shine.hlsl  a pixel: the highlights. A face's wide lobe and its sharp one (a clear coat's, a polished
 //                       metal's) are apart: the wide one takes many segments and hardly turns from pixel to pixel, the sharp one few;
 //   rt_lights.hlsl      the shadow ray, to one segment drawn by what it shows.
 // A tile's 256 texels of RtRes::LineTiles:

@@ -227,7 +227,7 @@ std::uint32_t clear_nodes() {
 std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
-        const bool lamps = node.shader == RtShader::Lights || node.shader == RtShader::Lines || node.shader == RtShader::LineLight;
+        const bool lamps = node.shader == RtShader::Lights || node.shader == RtShader::Lines || node.shader == RtShader::LineLight || node.shader == RtShader::LineShine;
         count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides || rt_shows_signal(node) ||
                          node.shader == RtShader::IndirectSky || node.raw || (node.shader == RtShader::Sun && !node.denoised)
                      ? 0u
@@ -328,10 +328,10 @@ bool the_lamps_plan_their_passes() {
         const RtPlan plan = rt_plan(in);
         const auto [lights, at_lights] = planned(plan, is_lamps);
         ok &= expect(plan.lamps == in.lamps && lights == (in.lamps ? 1u : 0u), "the lamps' pass where they are traced");
-        const auto is_lines = [](const RtNode& node) { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight; };
+        const auto is_lines = [](const RtNode& node) { return node.shader == RtShader::Lines || node.shader == RtShader::LineLight || node.shader == RtShader::LineShine; };
         RtPlanInput lined = in;
         lined.lines = true;
-        ok &= expect(planned(plan, is_lines).first == 0u && planned(rt_plan(lined), is_lines).first == (in.lamps ? 2u : 0u), "the glowing lines' passes on a frame with one alone");
+        ok &= expect(planned(plan, is_lines).first == 0u && planned(rt_plan(lined), is_lines).first == (in.lamps ? 3u : 0u), "the glowing lines' passes on a frame with one alone");
         std::vector<std::string_view> names;
         std::uint32_t first = ~0u, rays = 0u;
         for (std::uint32_t n = 0; n < plan.count; ++n) {

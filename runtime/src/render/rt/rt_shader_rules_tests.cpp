@@ -1415,8 +1415,8 @@ bool a_passes_groups_are_its_grids() {
         // (The reference's is transmit's own main.)
         file = file == "rt_transmit_reference" ? "rt_transmit" : file;
         const std::string text = shader((file + ".hlsl").c_str());
-        // (rt_lines.hlsl: a thread has four pixels; rt_line_light.hlsl: one in each quarter of two tiles.)
-        const int side = side_of(text) * (holds(text, "group.xy * 16u") ? 2 : holds(text, "corner = group.xy * uint2(32u, 16u)") ? 4 : 1);
+        // (rt_lines.hlsl: a thread has four pixels; rt_line_group.hlsli: one in each quarter of two tiles.)
+        const int side = side_of(text) * (holds(text, "group.xy * 16u") ? 2 : holds(text, "line_gather(group.xy, flat, ") ? 4 : 1);
         ++nodes;
         wide += asked >= 16 ? 1 : 0;
         wrong += side != asked ? 1 : 0;
@@ -1592,35 +1592,30 @@ bool a_checkerboard_reaches_every_pixel() {
 
 // No number read from an image or a buffer may set how long a loop runs without a limit of its own: a wrong one hangs the card (12-23, a trial).
 bool the_lines_loops_end() {
-    const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), light = shader("rt_line_light.hlsl"), strand = shader("rt_strand.hlsli");
+    const std::string list = shader("rt_lines.hlsli"), tiles = shader("rt_lines.hlsl"), group = shader("rt_line_group.hlsli"), strand = shader("rt_strand.hlsli");
     return expect(holds(list, "line_.count = index < min(g_grid.w, 512u) ? rt_strand_count(words.y) : 0u;") && holds(strand, "return kind_word >> 16u & 0x3FFFu;") &&
                       holds(strand, "if (walk.level <= walk.least) {") && holds(tiles, "own_row = min(walk.level, walk.top);") &&
-                      holds(tiles, "const uint many = min(s_found[cut != 0u ? kLineCuts : 0u], kLineMost);") && holds(tiles, "[loop] while (starts != 0u && slot < kLineMost) {") && holds(light, "const uint2 many = min(uint2(one.x, other.x), kLineMost);") &&
-                      holds(light, "[loop] while (quarter + 1u < kLineQuarters && k - first >= here) {") && holds(light, "min(k - first, kLineThreads - 1u)"),
+                      holds(tiles, "const uint many = min(s_found[cut != 0u ? kLineCuts : 0u], kLineMost);") && holds(tiles, "[loop] while (starts != 0u && slot < kLineMost) {") && holds(group, "    many = min(uint2(one.x, other.x), kLineMost);") &&
+                      holds(group, "[loop] while (turn.quarter + 1u < kLineQuarters && k - turn.first >= turn.here) {") && holds(group, "min(k - turn.first, kLineThreads - 1u)"),
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
-// No thread leaves a pixel's work in the lines' light half-way (rt_line_light.hlsl): with a `return` for the sky in line_pixel and a `continue` in the walk over a
-// line's joints the pass never came back on Direct3D 12 (NVIDIA 621.47) at one picture of a play of Dreadnought, every time, and once in a play of 75 minutes on
-// 12-25; with either of the two alone it still did not. Planted: each of the two as it was.
-bool no_thread_leaves_a_pixels_lines() {
-    const std::string light = shader("rt_line_light.hlsl");
-    const auto through = [](const std::string& text) {
-        const std::size_t work = text.find("float4 lines_light(LineOn on) {"), last = text.find("void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {");
-        const std::string shine = body(text, "float4 lines_shine(LineOn on, LineFace face, bool fine, float u, out uint shown) {"),
-                          pixel = body(text, "void line_pixel(int2 pixel, float4 guide, uint quarter, uint asked, uint many) {");
-        return work != std::string::npos && last != std::string::npos && work < last && !shine.empty() && !pixel.empty() && !holds(text.substr(work), "continue;") &&
-               !holds(text.substr(work), "return;") && !holds(text.substr(work), "break;") && shine.find("return ") == shine.rfind("return ") &&
-               holds(text.substr(last), "[branch] if (guide.a != 0.0f) {");
+// What the lines lay and what they show are two passes (rt_line_light.hlsl, rt_line_shine.hlsl). As one, the step never came back on Direct3D 12 (NVIDIA 621.47) at
+// one picture of a play of Dreadnought, every time, and once in a play of 75 minutes on 12-25: whichever of its two halves was left out, it came back; with every
+// loop held to a count, alone on the card, made afresh and on a copy of all it reads, it did not. Neither pass has any of the other's work, and the second asks for a
+// highlight's segment only where a line shows one. Planted: the highlights' sum in the first; the light's in the second; the segment asked for with no line.
+bool the_lines_light_and_shine_apart() {
+    const std::string light = shader("rt_line_light.hlsl"), shine = shader("rt_line_shine.hlsl");
+    const auto apart = [](const std::string& lays, const std::string& shows) {
+        return holds(lays, "lines_light(on)") && holds(lays, "line_try(on") && !holds(lays, "rt_strand_shine_of(") && !holds(lays, "lines_shine(") && !holds(lays, "line_shaded(") &&
+               holds(shows, "lines_shine(on") && holds(shows, "line_shaded(on, wide_line") && !holds(shows, "lines_light(") && !holds(shows, "line_try(") &&
+               holds(shows, "[branch] if (wide_line != kLineNone && faces > 0.0f && ");
     };
-    const auto planted = [&](const std::string& from, const std::string& to) {
-        const std::size_t at = light.find(from);
-        return at == std::string::npos ? light : light.substr(0u, at) + to + light.substr(at + from.size());
-    };
-    return expect(through(light), "rt_line_light.hlsl: no thread leaves a pixel's work, or a turn of the walk over a line's joints, half-way") &
-           expect(!through(planted("--walk.level;", "--walk.level;\n                continue;")) &&
-                      !through(planted("    LineOn on;\n", "    if (guide.a == 0.0f) {\n        return;\n    }\n    LineOn on;\n")),
-                  "a way out of the walk, and one for the sky's pixels, are refused");
+    std::string guess = shine;
+    const std::string guard = "wide_line != kLineNone && ";
+    guess.erase(std::min(guess.find(guard), guess.size()), guard.size());
+    return expect(apart(light, shine), "rt_line_light.hlsl, rt_line_shine.hlsl: what the lines lay and what they show are worked out apart") &
+           expect(!apart(light + "lines_shine(on", shine) && !apart(light, shine + "lines_light(on)") && !apart(light, guess), "either's work in the other, and a segment of no line, are refused");
 }
 
 // The tiles' pass (rt_lines.hlsl) reads each picture at one place in it, for all it needs of a pixel; goes to the shared memory once a wave, never once a thread;
@@ -1652,7 +1647,7 @@ bool the_lines_tiles_are_read_once() {
     return expect(once(tiles) && !once(again) && !once(all), "rt_lines.hlsl: each picture read at one place, an atomic a wave");
 }
 
-// A pixel's lines are one thread's from its surface to what is written (rt_line_light.hlsl): the group waits for its words and for the list of its pixels and never
+// A pixel's lines are one thread's from its surface to what is written (rt_line_group.hlsli and its two passes): the group waits for its words and for the list of its pixels and never
 // again, a pixel's surface is made at one place and lies in no shared memory, and a wave asks for its places in the list at once. Planted: a third wait.
 bool a_pixels_lines_are_one_threads() {
     const auto count = [](const std::string& text, const char* what) {
@@ -1663,18 +1658,18 @@ bool a_pixels_lines_are_one_threads() {
         return many;
     };
     const auto alone = [&](const std::string& text) {
-        return count(text, "GroupMemoryBarrierWithGroupSync();") == 2 && count(text, "mirror_surface(") == 1 && count(text, "g_normals.Load(") == 1 && count(text, "g_base.Load(") == 1 &&
+        return count(text, "GroupMemoryBarrierWithGroupSync();") == 2 && count(text, "mirror_surface(") == 1 && count(text, "g_normals.Load(") == 2 && count(text, "g_base.Load(") == 1 &&
                count(text, "groupshared") == 2 && holds(text, "groupshared uint2 s_word[2u * kLineMost], s_patch[kLineQuarters * kLinePatch];") &&
                holds(text, "groupshared uint s_asked[kLineQuarters * kLineThreads], s_many[2];") && count(text, "Interlocked") == 2 && holds(text, "if (WaveIsFirstLane() && (sum.x | sum.y) != 0u) {");
     };
-    const std::string light = shader("rt_line_light.hlsl"), last = "    [loop] for (uint k = flat; k < all_; k += kLineThreads) {\n";
+    const std::string light = shader("rt_line_group.hlsli") + shader("rt_line_light.hlsl") + shader("rt_line_shine.hlsl"), last = "    [loop] for (uint k = flat; k < all_; k += kLineThreads) {\n";
     std::string waits = light;
     waits.insert(std::min(waits.find(last), waits.size()), "    GroupMemoryBarrierWithGroupSync();\n");
-    return expect(alone(light) && !alone(waits), "rt_line_light.hlsl: a thread has the whole of a pixel, and none waits for another");
+    return expect(alone(light) && !alone(waits), "rt_line_group.hlsli: a thread has the whole of a pixel, and none waits for another");
 }
 
 // A line's highlight is one closed form a lobe and segment (rt_strand_shine.hlsli), and every segment that a patch lists is summed in every frame
-// (rt_line_light.hlsl): no loop over pieces, no arc's angle, no picture read, nothing of a frame before. Planted: a loop; the frame's number in the grid.
+// (rt_line_shine.hlsl): no loop over pieces, no arc's angle, no picture read, nothing of a frame before. Planted: a loop; the frame's number in the grid.
 bool the_lines_shine_in_closed_form() {
     const auto closed = [](const std::string& text) {
         const std::string sums = body(text, "float rt_lobe_line(") + body(text, "float3 rt_strand_shine_of(");
@@ -1683,19 +1678,19 @@ bool the_lines_shine_in_closed_form() {
     };
     const auto whole = [](const std::string& text, const std::string& fit) {
         return holds(text, "rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2)") && holds(text, "rt_strand_walk(line_.first, line_.count, face.mirror, kRtStrandDull, kRtStrandFine)") &&
-               text.rfind("before") == text.find("before. A highlight takes") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
+               !holds(text, "before") && holds(fit, "LineGrid line_grid(int2 pixel, bool thin) {") &&
                body(fit, "LineGrid line_grid(").find("g_more") == std::string::npos;
     };
-    const std::string shine = shader("rt_strand_shine.hlsli"), light = shader("rt_line_light.hlsl"), fit = shader("rt_line_fit.hlsli");
+    const std::string shine = shader("rt_strand_shine.hlsli"), light = shader("rt_line_shine.hlsl"), fit = shader("rt_line_fit.hlsli");
     const auto after = [](std::string text, const std::string& line, const char* more) { return text.insert(std::min(text.find(line), text.size() - line.size()) + line.size(), more); };
     return expect(closed(shine) && !closed(after(shine, "    // g from there on.\n", "    for (uint k = 0u; k < 2u; ++k) {}\n")), "rt_strand_shine.hlsli: a segment's highlight is worked out once a lobe") &
-           expect(whole(light, fit) && !whole(light, after(fit, "    LineGrid grid;\n", "    pixel.x += int(g_more.y & 1u);\n")), "rt_line_light.hlsl: every segment, in every frame, at the same pixels");
+           expect(whole(light, fit) && !whole(light, after(fit, "    LineGrid grid;\n", "    pixel.x += int(g_more.y & 1u);\n")), "rt_line_shine.hlsl: every segment, in every frame, at the same pixels");
 }
 
 // The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
 // that are worked out and those that take from them ask the one function, and the checkerboard keeps no pixel for them but the ones it says.
 bool the_lines_pixels_take_turns() {
-    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl"), lamps = shader("rt_lights.hlsl");
+    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_group.hlsli"), shine = shader("rt_line_shine.hlsl"), tiles = shader("rt_lines.hlsl"), lamps = shader("rt_lights.hlsl");
     const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
     // Whose segment a pixel's ray asks for (rt_emitters_tests.cpp test_a_patch_asks_many_segments). Planted: its own patch's; one on any face.
     const auto asks_about = [](const std::string& text) {
@@ -1707,7 +1702,7 @@ bool the_lines_pixels_take_turns() {
     // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
     const auto low_is_plain = [&](const std::string& text) {
         return holds(text, "return rt_part(kPartLights) >= 3u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
-               holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "wide = line_mirrors(material) && material.r >= kHalfRough, fine = (asked & kLineAskSharp) != 0u && line_sharp(material, item);");
+               holds(tiles, "const bool shines = line_mirrors(material);") && holds(shine, "wide = line_mirrors(material) && material.r >= kHalfRough, fine = (asked & kLineAskSharp) != 0u && line_sharp(material, item);");
     };
     std::string planted = list;
     const std::size_t at = planted.find("rt_part(kPartLights) >= 3u && ");
@@ -1715,7 +1710,7 @@ bool the_lines_pixels_take_turns() {
            expect(holds(list, "four.grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;") && holds(list, "from[k] = line_from(four.grid, k);") &&
                       holds(light, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(light, "if (even && line_beside(grid, pixel) >= kLineEnough) {") &&
                       holds(light, "if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide)) {"),
-                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at") &
+                  "rt_lines.hlsli, rt_line_group.hlsli: one grid says which pixels the lines are worked out at") &
            expect(asks_about(lamps) && !asks_about(changed(lamps, "        pick = line_about(pixel, guide, pick);\n", "")) && !asks_about(changed(lamps, "dot(rt_unpack_normal(theirs.a), n) < kLineAlike", "false")),
                   "rt_lights.hlsl: where four pixels stand for a patch each asks for a segment of one about it, on its own face");
 }
@@ -2458,7 +2453,7 @@ bool a_look_off_the_waters_underside_meets_no_other_wave() {
 bool each_pixel_is_of_its_own_side_of_the_sea() {
     bool ok = expect(holds(body(shader("rt_frame.hlsli"), "bool rt_eye_under()"), "return ((g_more.z & 4096u) != 0u) != s_rt_eye_other;"),
                      "rt_frame.hlsli: the pixel's side stands over the eye's");
-    for (const char* const name : {"rt_apply.hlsl", "rt_sun.hlsl", "rt_lights.hlsl", "rt_line_light.hlsl", "rt_lines.hlsli", "rt_air.hlsli", "rt_volume.hlsl", "rt_scatter.hlsl",
+    for (const char* const name : {"rt_apply.hlsl", "rt_sun.hlsl", "rt_lights.hlsl", "rt_line_group.hlsli", "rt_lines.hlsli", "rt_air.hlsli", "rt_volume.hlsl", "rt_scatter.hlsl",
                                    "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_transmit.hlsl"}) {
         const std::string text = shader(name);
         const bool told = holds(text, "rt_eye_side((") || holds(text, "rt_eye_side_clear(") || holds(text, "rt_eye_side_column(") || std::string(name) == "rt_lines.hlsli";
@@ -3452,7 +3447,7 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
-    ok &= no_thread_leaves_a_pixels_lines();
+    ok &= the_lines_light_and_shine_apart();
     ok &= the_lines_tiles_are_read_once();
     ok &= a_pixels_lines_are_one_threads();
     ok &= the_lines_shine_in_closed_form();
