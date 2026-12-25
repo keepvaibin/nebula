@@ -16,6 +16,7 @@ These devices work at the same time:
 * Nintendo Switch Pro Controller, Joy-Con (a left and a right half play as one controller) and Nintendo Switch 2 Pro Controller
 * PlayStation controllers: DualShock 4, DualSense and DualSense Edge
 * Steam Controller (2026 and 2015) and the Steam Deck's controls
+* GameSir G7 Pro 8K (Linux)
 * Generic HID game controllers
 * A real Wii Remote. For more information, see [Using a Wii Remote](using-a-wii-remote.md).
 
@@ -219,6 +220,7 @@ When Steam starts Nebula as a game, Steam Input reads its own controllers and pa
 | DualShock 4, DualSense, DualSense Edge | USB or Bluetooth | Nebula reads the motion calibration, sets the light bar to gray once and uses the light motor for vibration. Buttons, sticks, analog triggers, the touchpad click, mute and the Edge's paddles and Fn buttons are read. The touchpad surface, Sony's USB wireless adapter and third-party copies are not supported. |
 | Steam Controller (2026) | USB, Bluetooth LE or wireless receiver | See [Steam Deck, Steam Controller and 8BitDo](#steam-deck-steam-controller-and-8bitdo). |
 | Steam Controller (2015) | USB or wireless receiver | See [Steam Deck, Steam Controller and 8BitDo](#steam-deck-steam-controller-and-8bitdo). |
+| GameSir G7 Pro 8K | USB, wireless dongle or Bluetooth | Linux. Uses the Steam layout. No gyro and no back buttons over Bluetooth or in XInput mode. When you start Nebula from Steam, turn Steam Input off for Nebula to use the gyro. |
 | Generic controller | USB or Bluetooth (HID) | Any HID joystick or gamepad that no other row covers, listed by its product name. No vibration. |
 
 ### Generic controller layout
