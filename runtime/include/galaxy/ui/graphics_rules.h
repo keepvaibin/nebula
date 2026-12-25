@@ -33,7 +33,19 @@ struct Capabilities {
     // Whose low latency the REFLEX row drives when it is not Reflex: galaxy::math::LatencyVendor's AntiLag2 or XeLL (Off
     // and On alone: neither has Boost); 0 (None) or Reflex: NVIDIA's.
     std::uint8_t latency_vendor = 0;
+    // What cleans a ray traced picture beside DLSS Ray Reconstruction. The built-in denoiser is a library Nebula downloads
+    // (galaxy/nrd_library.h), which an iPad or iPhone never loads; MetalFX's own runs while MetalFX upscales.
+    bool built_in_denoiser = true;
+    bool metalfx_denoiser = false;
 };
+
+// RAY TRACED's offer: a device that `traces` (rt/rt_caps.h rt_refusal alone says so; `cannot`: what the row says else) has it
+// wherever a denoiser can run. A traced picture nothing cleans is never offered.
+[[nodiscard]] constexpr Offer ray_traced_offer(bool traces, const char* cannot, bool built_in, bool metalfx) noexcept {
+    if (!traces) return {false, cannot};
+    if (!built_in && !metalfx) return {false, "NO DENOISER FOR THIS DEVICE"};
+    return {true, nullptr};
+}
 
 inline constexpr unsigned kEngineFsr1 = 1u, kEngineFsr3 = 2u, kEngineDlss = 3u, kEngineXess = 4u, kEngineSgsr2 = 5u,
                           kEngineMetalFx = 6u;
@@ -71,8 +83,16 @@ inline constexpr unsigned kEngineFsr1 = 1u, kEngineFsr3 = 2u, kEngineDlss = 3u, 
     return render::Look::Original;
 }
 
+// A ray traced scene only MetalFX's denoiser can clean here: MetalFX upscales it, and no other denoiser is chosen.
+[[nodiscard]] constexpr bool metalfx_alone_cleans(const render::RenderConfig& render, const Capabilities& can) noexcept {
+    return look_run(render, can) == render::Look::RayTraced && !can.built_in_denoiser;
+}
+
 // Null where the choice runs; else the reason its row shows.
 [[nodiscard]] constexpr const char* denoiser_needs(const render::RenderConfig& render, const Capabilities& can) noexcept {
+    if (metalfx_alone_cleans(render, can)) {
+        return upscaler_run(render, can) == kEngineMetalFx && render.chosen.rt_denoiser != render::RtDenoiser::BuiltIn ? nullptr : "NEEDS METALFX";
+    }
     if (render.chosen.rt_denoiser != render::RtDenoiser::RayReconstruction) return nullptr;
     if (!can.ray_reconstruction.runs) return can.ray_reconstruction.why;
     return upscaler_run(render, can) == kEngineDlss ? nullptr : "NEEDS DLSS";
@@ -98,8 +118,9 @@ inline constexpr unsigned kEngineFsr1 = 1u, kEngineFsr3 = 2u, kEngineDlss = 3u, 
 struct Normalized {
     bool frames_off = false;     // FSR's frame generation with DLSS
     bool scale_to_100 = false;   // above the output's size with an upscaler
-    bool upscaler_auto = false;  // SGSR 2 with a ray traced scene
-    [[nodiscard]] constexpr bool any() const noexcept { return frames_off || scale_to_100 || upscaler_auto; }
+    bool upscaler_auto = false;  // SGSR 2 with a ray traced scene, or any but MetalFX where its denoiser is the only one
+    bool denoiser_auto = false;  // the built-in denoiser where MetalFX's is the only one
+    [[nodiscard]] constexpr bool any() const noexcept { return frames_off || scale_to_100 || upscaler_auto || denoiser_auto; }
 };
 
 // Choices that contradict each other, whatever the device: the later rule sees what the earlier left.
@@ -112,9 +133,15 @@ struct Normalized {
 }
 inline Normalized normalize(render::RenderConfig& render, const Capabilities& can) noexcept {
     Normalized done;
-    if (contradictions(render.chosen, 0u).upscaler_auto) {
+    const bool metalfx_alone = metalfx_alone_cleans(render, can);
+    if (contradictions(render.chosen, 0u).upscaler_auto ||
+        (metalfx_alone && render.chosen.upscaler != render::UpscalerChoice::Auto && render.chosen.upscaler != render::UpscalerChoice::MetalFx)) {
         render.chosen.upscaler = render::UpscalerChoice::Auto;
         done.upscaler_auto = true;
+    }
+    if (metalfx_alone && render.chosen.rt_denoiser == render::RtDenoiser::BuiltIn) {
+        render.chosen.rt_denoiser = render::RtDenoiser::Auto;
+        done.denoiser_auto = true;
     }
     const Normalized rest = contradictions(render.chosen, upscaler_run(render, can));
     if (rest.frames_off) render.chosen.frame_generation = render::FrameGeneration::Off;

@@ -44,6 +44,8 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
 1. Select your disc image and click **Install**.
 1. Launch **Nebula** from the Start menu.
 
+The [ray tracing denoiser](#the-ray-tracing-denoiser) is selected for download in Setup. Clear its checkbox to install without it, which needs no internet connection.
+
 On Windows 7 and 8.1, Setup requires the Universal C Runtime update (`KB2999226`) if Windows Update has not installed it. On Windows 7, custom mod shaders on Direct3D 11 also require the shader compiler update (`KB4019990`).
 
 You can also use Nebula Setup to update, repair, or uninstall Nebula. Each update retains the previous version; to revert, open Nebula Setup and select **Restore Nebula VERSION**.
@@ -112,6 +114,7 @@ Run `./install.sh --help` to view all available options.
 | Option | Effect |
 |---|---|
 | `--disc IMAGE` | Uses the specified disc image or extracted disc folder instead of prompting. Optional when updating an installation that already has prepared game data. |
+| `--no-denoiser` | Installs without the [ray tracing denoiser](#the-ray-tracing-denoiser) and without asking about it. |
 | `--portable FOLDER` | Installs Nebula into `FOLDER` and stores saves and settings inside it. |
 | `--yes` | Runs non-interactively. Installs for the current user unless `--portable` is also specified. |
 
@@ -124,6 +127,16 @@ Run `uninstall.sh` from the installation directory, or right-click Nebula in you
 ```
 
 By default, your saves, settings, mods, and game files are kept. To remove them as well, run `./uninstall.sh --all`.
+
+## The ray tracing denoiser
+
+The **Ray Traced** look cleans its picture with a denoiser, NVIDIA NRD, which Nebula downloads once from its own release page (less than 1 MB). The **Original** and **Enhanced** looks do not use it, nor does the **Ray Traced** look while DLSS Ray Reconstruction or MetalFX cleans the picture.
+
+* Nebula Setup on Windows and `install.sh` on Linux offer to download it while they install Nebula. An installation without an internet connection finishes without it.
+* If it is not installed when you apply the **Ray Traced** look, Nebula asks to download it, and then to restart so that it can prepare its shaders. Without an internet connection, or if you decline, your settings stay as they were.
+* On iPhone and iPad, Nebula cannot download it. The **Ray Traced** look is available there only on devices where MetalFX can denoise the picture; on others, the **Visual style** setting says why it is not available.
+
+By downloading the denoiser, you accept the [NVIDIA RTX SDKs License](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/LICENSE.txt). The license is also included in the download. Nebula checks the SHA-256 of every file and does not load a denoiser that differs from the one its version names.
 
 ## Updating Nebula
 

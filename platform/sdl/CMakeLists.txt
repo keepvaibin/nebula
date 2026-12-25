@@ -482,7 +482,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # The update check and install of the home screen (runtime/include/galaxy/update.h): libcurl is opened at run time.
     target_sources(main PRIVATE ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_transport_curl.cpp
-        ${rt}/update/update_install_linux.cpp ${rt}/update/update_probe_posix.cpp)
+        ${rt}/update/update_install_linux.cpp ${rt}/update/update_probe_posix.cpp ${rt}/vendor_download.cpp)
     target_compile_definitions(main PRIVATE NEBULA_UPDATE_CHECK=1)
     target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_UPDATE_CHECK=1)  # the settings' UPDATES rows
     target_link_libraries(main PRIVATE ${CMAKE_DL_LIBS})
@@ -493,7 +493,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # macOS: NSURLSession for the check, the signed app bundle replaced in place (update_install_macos.mm).
     target_sources(main PRIVATE ${rt}/update/update.cpp ${rt}/update/update_crypto.cpp ${rt}/update/update_transport_apple.mm
-        ${rt}/update/update_install_macos.mm ${rt}/update/update_probe_posix.cpp)
+        ${rt}/update/update_install_macos.mm ${rt}/update/update_probe_posix.cpp ${rt}/vendor_download.cpp)
     target_compile_definitions(main PRIVATE NEBULA_UPDATE_CHECK=1)
     target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_UPDATE_CHECK=1)
     target_link_libraries(main PRIVATE "-framework Security" "-framework CFNetwork")

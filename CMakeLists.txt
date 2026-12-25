@@ -845,6 +845,8 @@ endif()
 galaxy_test(galaxy_inflate_chunk_tests SOURCES ${rt}/inflate_chunk_tests.cpp LIBS nebula_zinflate)
 # The settings menu's view per page: the same rows on every ask, and an ask's time (P-088).
 galaxy_test(galaxy_native_settings_view_tests SOURCES ${rt}/ui/native_settings_view_tests.cpp LIBS galaxy_render)
+# Ray tracing turned on without its denoiser's plug-in: the question, the download from a server of the test's, the restart.
+galaxy_test(galaxy_native_settings_denoiser_tests SOURCES ${rt}/ui/native_settings_denoiser_tests.cpp LIBS galaxy_render)
 # The MODS page with Dev Mode's toolkit: its row, the mod it stands in for, and its page without REMOVE or BLOCK.
 # The menu steps a mod UI test is written in (tools/lumacore/luma_test.py), on real mods in a folder of its own.
 galaxy_test(galaxy_menu_steps_tests SOURCES ${rt}/ui/menu_steps_tests.cpp LIBS galaxy_render)
@@ -897,7 +899,7 @@ galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphi
 galaxy_test(galaxy_vendor_latency_tests SOURCES ${rt}/render/vendor_latency_tests.cpp LIBS galaxy_render)
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
-# The DLSS and XeSS downloader over a zip served from memory.
+# The downloader of DLSS, XeSS and the denoiser over a zip served from memory, the denoiser's also from a server on 127.0.0.1.
 galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render
     ARGS "$<TARGET_FILE:galaxy_paths_probe>" "$<TARGET_FILE:galaxy_paths_probe_dep>")
 add_dependencies(galaxy_vendor_download_tests galaxy_paths_probe)

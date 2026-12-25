@@ -45,6 +45,7 @@ CODE_PINS = [
     ("third_party/boringssl.cmake", r"BoringSSL (\d+(?:\.\d+)+)", "BoringSSL"),
     ("CMakeLists.txt", r"Streamline SDK (\d+(?:\.\d+)+)", "Streamline"),
     ("runtime/src/vendor_download.cpp", r"XeSS_SDK_(\d+(?:\.\d+)+)\.zip", "XeSS"),
+    ("tools/nrd_plugin/CMakeLists.txt", r"NRD_PIN [0-9a-f]{40}\)\s+# v(\d+(?:\.\d+)+)", "NRD"),
     ("tools/fetch_build_deps.sh", r"(?m)^SDL=(\d+(?:\.\d+)+)", "SDL"),
     ("third_party/bcdec/bcdec.h", r"BCDEC_VERSION_MAJOR (\d+)\s*#define BCDEC_VERSION_MINOR (\d+)", "bcdec"),
 ]

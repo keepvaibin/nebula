@@ -3,9 +3,10 @@
 #pragma once
 
 // NVIDIA DLSS (with Ray Reconstruction and Frame Generation) and Intel XeSS, installed on the player's request from their
-// makers' releases on GitHub: Nebula ships neither. Only the files the runtime loads are read out of each release zip
-// (ranged requests), and each must match its SHA-256. One job runs at a time, on its own thread; a package asked for while
-// another downloads waits its turn. What a dropped connection left is kept beside the target and continued from its length.
+// makers' releases on GitHub, and the ray tracing denoiser, NVIDIA NRD, from Nebula's own release: Nebula's package holds
+// none of them. Only the files the runtime loads are read out of each release zip (ranged requests; on Linux and macOS, where
+// the denoiser is the one package, its small zip whole), and each must match its SHA-256. One job runs at a time, on its own
+// thread; a package asked for while another downloads waits its turn. What a dropped connection left is continued from its length.
 
 #include <cstddef>
 #include <cstdint>
@@ -17,11 +18,11 @@
 
 namespace galaxy::vendor_download {
 
-enum class Package : unsigned { Dlss, Xess };
+enum class Package : unsigned { Dlss, Xess, Nrd };
 enum class State : unsigned { Idle, Running, Done, Failed, Canceled };
 // What the player can use of a package. A package grows (Ray Reconstruction came after DLSS): a player who has the older
 // files keeps what they run and is offered only what is missing.
-enum class Feature : unsigned { DlssUpscaling, DlssRayReconstruction, DlssFrameGeneration, Xess };
+enum class Feature : unsigned { DlssUpscaling, DlssRayReconstruction, DlssFrameGeneration, Xess, NrdDenoiser };
 // Why a download ended without its files.
 enum class Failure : unsigned {
     None,
@@ -32,7 +33,7 @@ enum class Failure : unsigned {
     Disk,      // the folder cannot be written
 };
 
-// What a download of the whole package reads, in megabytes.
+// What a download of the whole package reads, in megabytes; 0 where this system has none of it.
 [[nodiscard]] unsigned download_megabytes(Package package);
 // What a download into `directory` still has to read, in megabytes (0: the package is whole; never 0 while a file is missing).
 [[nodiscard]] unsigned missing_megabytes(Package package, const std::filesystem::path& directory);
@@ -43,6 +44,9 @@ enum class Failure : unsigned {
 // `file` is the pinned file of its name in `package`, read now (no memory of an earlier look). Whoever loads it holds it
 // against writes first: any program can write to the folder it lies in.
 [[nodiscard]] bool is_pinned(Package package, const std::filesystem::path& file);
+
+// The denoiser is there, in the program's folder or the player's (nrd_library.h).
+[[nodiscard]] bool nrd_installed();
 
 // Starts the download of what is missing into `directory`, or queues it behind the one that runs. False when this package
 // already downloads or waits.
@@ -63,7 +67,7 @@ void acknowledge();
 // Why the last job failed (None after one that did not); kept past acknowledge() for the message.
 [[nodiscard]] Failure last_failure();
 
-// The maker's license, read from the release zip (a few kilobytes), on its own thread. `text` is complete when ready.
+// The maker's license, read from the release zip, on its own thread. `text` is complete when ready.
 struct License {
     bool ready = false;
     bool failed = false;
@@ -88,13 +92,14 @@ public:
 
 struct TestPart {
     std::string entry;
-    std::wstring file;
+    std::string file;
     std::string sha256;
     std::uint64_t size = 0u;
     std::uint64_t compressed = 0u;
     Feature feature = Feature::Xess;
 };
 struct TestRelease {
+    std::string url;  // read over the system's own HTTP when no source is given (a test's server on 127.0.0.1)
     std::uint64_t archive_size = 0u;
     std::string license_entry;
     std::vector<TestPart> parts;
@@ -102,6 +107,7 @@ struct TestRelease {
 void use_for_test(Package package, TestRelease release, std::function<std::unique_ptr<Source>()> source);
 void set_waits_for_test(std::vector<unsigned> milliseconds);
 void set_free_space_for_test(std::uint64_t bytes);  // UINT64_MAX: ask the disk again
+void set_online_for_test(std::function<bool()> online);  // in place of the system's own word (connectivity.h)
 // The pinned list of the game's own package, whatever a test put in its place.
 [[nodiscard]] std::vector<TestPart> pinned_parts(Package package);
 

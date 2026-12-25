@@ -6,8 +6,10 @@
 #      NEBULA_DEV, NEBULA_RELEASE or a test option (NEBULA_OPTION_TEST_), or includes tools/test_driver; no CMake file
 #      defines either name.
 #   1b. By name, among -Path's files and the entries of every package and archive: no test part (the test extension
-#      nebula_test_extension, the game half luma-test, a unit test program galaxy_*_tests) and no Nintendo game file (a
-#      disc image, the disc's own files, the game's archives, models, sounds and movies, or a packed game, game.pak).
+#      nebula_test_extension, the game half luma-test, a unit test program galaxy_*_tests), no Nintendo game file (a
+#      disc image, the disc's own files, the game's archives, models, sounds and movies, or a packed game, game.pak) and
+#      no library of NVIDIA's or Intel's (DLSS, Streamline, XeSS, the denoiser plug-in): players download those, the
+#      plug-in as nebula-nrd-<system>.zip, the one place it may be in.
 #   1c. Every Windows and Linux program that draws with Direct3D 12 or Vulkan (Nebula.exe, NebulaVk.exe, the Linux
 #      nebula) holds the ray tracer: the text its code prints about the tracer's development shaders is only in a program
 #      built with the tracer's shaders.
@@ -193,6 +195,10 @@ public static class NebulaReleaseScan
     private static readonly Regex GameFile = new Regex(
         @"^(?:boot\.bin|bi2\.bin|fst\.bin|apploader\.img|[^/]+\.(?:arc|ast|aw|baa|bmg|bnr|brres|brstm|ciso|dol|gcz|iso|nds|pak|rarc|rel|rso|rvz|sel|szs|thp|wad|wbfs|wia))$",
         Opt | RegexOptions.IgnoreCase, Limit);
+    private static readonly Regex VendorPart = new Regex(
+        @"^(?:nvngx_[a-z0-9_]+\.(?:dll|so)|sl\.[a-z0-9_.]+\.dll|libxess[a-z0-9_]*\.dll|(?:lib)?nebula_nrd\.(?:dll|so|dylib))$",
+        Opt | RegexOptions.IgnoreCase, Limit);
+    private static readonly Regex DenoiserArchive = new Regex(@"^nebula-nrd-[a-z0-9]+\.zip!(?:lib)?nebula_nrd\.[a-z]+$", Opt, Limit);
     // A program that must hold the ray tracer: the Windows programs that draw with Direct3D 12 or Vulkan, in Setup's app
     // folder (start\Nebula.exe is only the starter) or as files of a folder, and the Linux program, in the archive
     // (files/nebula) or in the AppImage.
@@ -207,7 +213,9 @@ public static class NebulaReleaseScan
         string file = name.Replace('\\', '/').TrimEnd('/');
         file = file.Substring(file.LastIndexOf('/') + 1);
         string kind = TestPart.IsMatch(file) ? "a test part: tests attach it, a release never holds it"
-                    : GameFile.IsMatch(file) ? "a Nintendo game file by its name: no release holds the game's data" : null;
+                    : GameFile.IsMatch(file) ? "a Nintendo game file by its name: no release holds the game's data"
+                    : VendorPart.IsMatch(file) && !DenoiserArchive.IsMatch(label)
+                        ? "a library of NVIDIA's or Intel's: players download it, a package never holds it" : null;
         if (kind == null) return null;
         foreach (string allowed in o.Allow)
         {

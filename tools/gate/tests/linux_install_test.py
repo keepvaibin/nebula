@@ -13,9 +13,14 @@ called, and the game's folder is a planted one. The cases:
   - the installed folder starts (nebula-launch from support/ lies in the install folder) and a package missing its support folder
     says so;
   - portable goes only into an empty folder, and the player's own files there stay through an update and uninstall.sh --all;
+  - the ray tracing denoiser comes from a server on 127.0.0.1 in the release's place: whole beside the saves, or not at all and
+    said, and Nebula is installed either way;
   - an older download over a newer Nebula is refused without --allow-older; every update keeps a copy of the saves, three of them.
 Exit 0 when every case holds.
 """
+import hashlib
+import http.server
+import io
 import os
 import pathlib
 import platform
@@ -23,6 +28,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 TREE = HERE.parents[2]
@@ -97,6 +104,50 @@ def plant_strict_importer(top):
 def plant_arch(top, arch):
     """The package made for `arch`: its support/ARCH."""
     (top / "support" / "ARCH").write_text(arch, encoding="utf-8")
+
+
+class Release:
+    """The denoiser's archive on 127.0.0.1, and the package's support/denoiser that names it."""
+    FILES = (("libnebula_nrd.so", b"library" * 40000), ("NRD-LICENSE.txt", b"NVIDIA's terms"), ("NOTICE-NVIDIA.txt", b"the notice"))
+
+    def __init__(self):
+        made = io.BytesIO()
+        with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in self.FILES:
+                archive.writestr(name, data)
+        self.whole = self.bytes = made.getvalue()
+        self.asked = 0
+        release = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                release.asked += 1
+                self.send_response(200 if release.bytes else 404)
+                self.send_header("Content-Length", str(len(release.bytes)))
+                self.end_headers()
+                self.wfile.write(release.bytes)
+
+            def log_message(self, *_):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def name_in(self, top):
+        rows = [("http://127.0.0.1:%d/nebula-nrd-linux64.zip" % self.server.server_address[1], self.whole)] + list(self.FILES)
+        (top / "support" / "denoiser").write_text("".join("%s %s %d\n" % (name, hashlib.sha256(data).hexdigest(), len(data)) for name, data in rows),
+                                                  encoding="utf-8", newline="\n")
+
+    def holds(self, saved):
+        """The whole plug-in under `saved`, some of it (False), or nothing (None)."""
+        folder = saved / "plugins" / "nrd"
+        if not folder.exists():
+            return None
+        return {p.name: p.read_bytes() for p in folder.iterdir()} == dict(self.FILES)
 
 
 def stand_ins(folder, chosen_disc=None, names=("zenity", "kdialog", "notify-send", "xmessage"), works=("zenity",)):
@@ -242,6 +293,54 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
     check(not (own / "data").exists() and not (own / "content" / "game.pak").exists() and not (own / "nebula-launch").exists() and
           not (own / "versions" / "2.0.1" / "nebula").exists(),
           "and takes what is Nebula's: %r" % sorted(tree(own)))
+
+    # The ray tracing denoiser: a first install downloads it, an update keeps what is there.
+    release = Release()
+    top, xdg = fresh("t")
+    release.name_in(top)
+    root = xdg / "Nebula"
+    done = run(top, "--disc", str(disc), terminal=True, xdg=xdg)
+    check(done.returncode == 0 and release.holds(root) is True and release.asked == 1 and "NVIDIA RTX SDKs License" in done.stdout and
+          "was not installed" not in done.stdout, "the denoiser is downloaded with its licence named: %r %r" % (done.stdout, done.stderr))
+    done = run(top, terminal=True, xdg=xdg)
+    check(done.returncode == 0 and release.holds(root) is True and release.asked == 1, "an update downloads nothing that is there")
+    (root / "plugins" / "nrd" / "libnebula_nrd.so").write_bytes(b"another version's")
+    done = run(top, terminal=True, xdg=xdg)
+    check(done.returncode == 0 and release.holds(root) is True and release.asked == 2, "an update replaces another version's")
+    gone = subprocess.run([bash(), str(root / "uninstall.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "HOME": (xdg.parent / "home").as_posix(), "XDG_DATA_HOME": xdg.as_posix(), "NEBULA_TERMINAL": "1"})
+    check(gone.returncode == 0 and not (root / "plugins").exists() and (root / "content" / "game.pak").is_file(),
+          "uninstall.sh takes it away and leaves the game's files: %r" % gone.stdout)
+    top, xdg = fresh("u")
+    release.name_in(top)
+    portable = xdg.parent / "portable"
+    done = run(top, "--disc", str(disc), "--portable", str(portable), terminal=True, xdg=xdg)
+    check(done.returncode == 0 and release.holds(portable / "data") is True and release.asked == 3, "portable: it is in the data folder")
+    top, xdg = fresh("v")
+    release.name_in(top)
+    done = run(top, "--disc", str(disc), "--no-denoiser", terminal=True, xdg=xdg)
+    check(done.returncode == 0 and release.holds(xdg / "Nebula") is None and release.asked == 3, "--no-denoiser downloads nothing")
+    done = run(top, terminal=True, xdg=xdg)
+    check(done.returncode == 0 and release.holds(xdg / "Nebula") is None and release.asked == 3, "and an update asks for none by itself")
+
+    def without(name, reason, terminal=True):
+        top, xdg = fresh(name)
+        release.name_in(top)
+        done = run(top, "--disc", str(disc), terminal=terminal, xdg=xdg)
+        said = done.stdout if terminal else read(top / "nebula-message.txt")
+        root = xdg / "Nebula"
+        check(done.returncode == 0 and (root / "current.json").is_file() and (root / "content" / "game.pak").is_file() and "is installed" in said and
+              "denoiser was not installed: %s" % reason in said and release.holds(root) is None,
+              "%s: Nebula is whole, nothing of the denoiser stays, and it is said: %r %r" % (reason, done.returncode, said))
+
+    middle = len(release.whole) // 2
+    release.bytes = release.whole[:middle] + bytes([release.whole[middle] ^ 1]) + release.whole[middle + 1:]
+    without("w", "the download does not match its checksum")
+    release.bytes = b""
+    without("x", "the download failed")
+    release.stop()
+    without("y", "there is no internet connection")
+    without("z", "there is no internet connection", terminal=False)
 
     # An older download over a newer Nebula: never without saying so.
     top, xdg = fresh("r")

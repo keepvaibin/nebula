@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Installs Nebula, or updates an installed copy.
 #
-#   ./install.sh [--disc <image or folder>] [--portable <folder>] [--yes] [--allow-older]
+#   ./install.sh [--disc <image or folder>] [--portable <folder>] [--yes] [--allow-older] [--no-denoiser]
 #
 # --disc      Your Super Mario Galaxy disc image (.iso, .rvz, .wbfs and others) or extracted game folder. Not
 #             needed when updating an install that already has the game.
@@ -11,6 +11,9 @@
 #             Without --portable, Nebula installs to ~/.local/share/Nebula and adds a menu entry.
 # --yes       Do not ask questions.
 # --allow-older  Install over a newer Nebula without asking: the older one may not read what the newer one saved.
+# --no-denoiser  Do not download the ray tracing denoiser, NVIDIA NRD. A first install downloads it otherwise, and by
+#             downloading it you accept the NVIDIA RTX SDKs License. Without it, or without an internet connection,
+#             Nebula is complete and offers the download when ray tracing is turned on.
 #
 # Started in a terminal, it asks there. Started without one (a file manager, a launcher), it asks and answers in windows
 # of the desktop (zenity or kdialog, and notify-send or xmessage for answers): whether to install for the account or as a
@@ -82,6 +85,7 @@ portable=
 ask=0
 windows=0
 older=0
+denoiser=1
 if [ -t 0 ]; then
     ask=1
 elif has_window_tool; then
@@ -94,7 +98,8 @@ while [ $# -gt 0 ]; do
         --portable) [ $# -ge 2 ] || fail "--portable needs a folder after it"; portable=$2; shift 2 ;;
         --yes) ask=0; shift ;;
         --allow-older) older=1; shift ;;
-        -h | --help) sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --no-denoiser) denoiser=0; shift ;;
+        -h | --help) sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "unknown option $1 (see ./install.sh --help)" ;;
     esac
 done
@@ -228,6 +233,68 @@ run_import() {
 # is four, a quote \\"), and % doubled (a field code otherwise).
 desktop_quoted() {
     printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')"
+}
+
+# The ray tracing denoiser: NVIDIA's NRD in a library of its own, which this package cannot hold. It is downloaded into plugins/nrd
+# beside the saves, where updates leave it. support/denoiser names it (installer/package-linux.sh): the archive's address, SHA-256
+# and size, then a line a file with its name, SHA-256 and size, the library first. A package without that file has none.
+denoiser_whole() {
+    sed 1d "$support/denoiser" | while read -r name hash size; do
+        [ "$(sha256sum "$1/$name" 2>/dev/null | cut -d ' ' -f 1)" = "$hash" ] || exit 1
+    done
+}
+# Downloads it into the folder $1, whole or not at all; `reason` says why not. Three seconds for a connection, a minute in all.
+denoiser_fetch() {
+    work=$1/.download
+    rm -rf "${work:?}"
+    reason="$1 cannot be written"
+    mkdir -p "$work/files" || return 1
+    read -r url hash size < "$support/denoiser"
+    status=0
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 3 --max-time 60 -o "$work/nrd.zip" "$url" 2>/dev/null || status=$?
+        offline="6 7 28"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q --tries=1 --timeout=3 -O "$work/nrd.zip" "$url" 2>/dev/null || status=$?
+        offline=4
+    else
+        reason="neither curl nor wget is installed"
+        return 1
+    fi
+    if [ "$status" != 0 ]; then
+        reason="the download failed"
+        case " $offline " in *" $status "*) reason="there is no internet connection" ;; esac
+        return 1
+    fi
+    reason="the download does not match its checksum"
+    [ "$(sha256sum "$work/nrd.zip" | cut -d ' ' -f 1)" = "$hash" ] || return 1
+    reason="unzip, bsdtar or python3 is needed to unpack it"
+    unzip -q -o "$work/nrd.zip" -d "$work/files" >/dev/null 2>&1 || bsdtar -xf "$work/nrd.zip" -C "$work/files" 2>/dev/null ||
+        python3 -I -m zipfile -e "$work/nrd.zip" "$work/files" >/dev/null 2>&1 || return 1
+    reason="the download does not match its checksum"
+    denoiser_whole "$work/files" || return 1
+    # The library last: with it there, the rest is.
+    reason="$1 cannot be written"
+    for name in $(sed '1,2d' "$support/denoiser" | cut -d ' ' -f 1) $(sed -n 2p "$support/denoiser" | cut -d ' ' -f 1); do
+        mv -f "$work/files/$name" "$1/$name" || return 1
+    done
+}
+# Whether the person wants it, with NVIDIA's licence named: yes unless they say no. Nobody to ask: a first install has it, an update
+# has it when the version before had it.
+denoiser_wanted() {
+    words="Nebula cleans ray traced light with NVIDIA NRD, a download of its own ($(sed -n 1p "$support/denoiser" | awk '{ printf "%.1f", $3 / 1048576 }') MB). By downloading, you accept the NVIDIA RTX SDKs License: https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/LICENSE.txt"
+    if [ "$ask" = 0 ]; then
+        [ -z "$previous" ] || [ -f "$1/$(sed -n 2p "$support/denoiser" | cut -d ' ' -f 1)" ] || return 1
+        say "$words"
+    elif [ "$windows" = 1 ] && command -v zenity >/dev/null 2>&1; then
+        zenity --question --title=Nebula --text="$words" --ok-label=Download --cancel-label="Not now" >/dev/null 2>&1
+    elif [ "$windows" = 1 ]; then
+        kdialog --title Nebula --yes-label Download --no-label "Not now" --yesno "$words" >/dev/null 2>&1
+    else
+        printf '%s\nDownload it? [Y/n]: ' "$words"
+        read -r answer || return 1
+        case $answer in [Nn] | [Nn][Oo]) return 1 ;; esac
+    fi
 }
 
 say "Nebula $version"
@@ -449,11 +516,24 @@ done
 rm -f "${root:?}/.nebula-list"
 game_unlock
 
+# Nebula is installed; what follows does not change that.
+plugin=$saved/plugins/nrd
+without=
+if [ "$denoiser" = 1 ] && [ -f "$support/denoiser" ] && ! denoiser_whole "$plugin" && denoiser_wanted "$plugin"; then
+    if denoiser_fetch "$plugin"; then
+        say "The ray tracing denoiser is installed."
+    else
+        without=" The ray tracing denoiser was not installed: $reason. Nebula offers it again when you turn on ray tracing."
+    fi
+    rm -rf "${plugin:?}/.download"
+    rmdir "$plugin" "$saved/plugins" 2>/dev/null || true
+fi
+
 say ""
 copy=
 [ -z "$game_kept" ] || copy=" A copy of the saves and settings from before is in $game_kept."
 if [ -n "$portable" ]; then
-    tell info "Portable Nebula $version is ready. To play, run: $root/nebula-launch$copy"
+    tell info "Portable Nebula $version is ready. To play, run: $root/nebula-launch$without$copy"
 else
-    tell info "Nebula $version is installed. Start it from your app menu (Nebula), or run: nebula-launch$copy"
+    tell info "Nebula $version is installed. Start it from your app menu (Nebula), or run: nebula-launch$without$copy"
 fi

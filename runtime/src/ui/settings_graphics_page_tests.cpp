@@ -849,9 +849,92 @@ void temporal_rule() {
           "upscaler: the size follows the one that runs, else the one chosen");
 }
 
+// Which choices need the built-in denoiser's plug-in: every ray traced one but DLSS with Ray Reconstruction running, and
+// MetalFX where the system denoises with it (rt/rt_denoiser.h select_denoiser_tier).
+void built_in_denoiser() {
+    Capabilities can = plain_pc();
+    const auto runs = [&can](Look look, UpscalerChoice upscaler, RtDenoiser denoiser, bool metalfx_denoiser = false) {
+        can.metalfx_denoiser = metalfx_denoiser;
+        RenderConfig config = config_of(upscaler, look);
+        config.chosen.rt_denoiser = denoiser;
+        return built_in_denoiser_runs(config, can);
+    };
+    can.upscalers[kEngineDlss] = kRuns;
+    check(!runs(Look::RayTraced, UpscalerChoice::Off, RtDenoiser::BuiltIn), "a card that cannot trace needs no denoiser");
+    can.ray_traced = kRuns;
+    check(!runs(Look::Enhanced, UpscalerChoice::Off, RtDenoiser::BuiltIn) && !runs(Look::Original, UpscalerChoice::Dlss, RtDenoiser::Auto),
+          "nor does another look");
+    check(runs(Look::RayTraced, UpscalerChoice::Off, RtDenoiser::Auto) && runs(Look::RayTraced, UpscalerChoice::Fsr3, RtDenoiser::Auto) &&
+              runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::Auto),
+          "ray tracing does, with DLSS too while Ray Reconstruction does not run");
+    can.ray_reconstruction = kRuns;
+    check(!runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::Auto) && !runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::RayReconstruction),
+          "Ray Reconstruction is a denoiser of its own");
+    check(runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::BuiltIn) && runs(Look::RayTraced, UpscalerChoice::Fsr3, RtDenoiser::RayReconstruction),
+          "Built-in chosen, or Ray Reconstruction without DLSS: the built-in denoiser");
+    can.upscalers[kEngineMetalFx] = kRuns;
+    check(runs(Look::RayTraced, UpscalerChoice::MetalFx, RtDenoiser::Auto) && !runs(Look::RayTraced, UpscalerChoice::MetalFx, RtDenoiser::Auto, true) &&
+              runs(Look::RayTraced, UpscalerChoice::MetalFx, RtDenoiser::BuiltIn, true),
+          "MetalFX cleans it where the system's MetalFX can, unless Built-in is chosen");
+}
+
+// An iPad: no library is loaded there, so MetalFX's denoiser is the only one, and a traced picture nothing cleans is not offered.
+void metalfx_denoiser_alone() {
+    for (const auto [built_in, metalfx] : {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}}) {
+        check(ray_traced_offer(true, "WHY", built_in, metalfx).runs, "a device that traces is refused nothing while a denoiser runs");
+    }
+    for (const bool built_in : {false, true}) {
+        const Offer offer = ray_traced_offer(false, "WHY", built_in, true);
+        check(!offer.runs && std::string(offer.why) == "WHY", "one that does not trace says so");
+    }
+    Host host;
+    host.upscalers = {0u, 1u, 2u, 5u, 6u};
+    host.can.upscalers[kEngineMetalFx] = kRuns;
+    host.can.built_in_denoiser = false;
+    host.can.ray_traced = ray_traced_offer(true, "WHY", false, false);
+    RenderConfig config = config_of(UpscalerChoice::Fsr1, Look::Enhanced);
+    step(host, config, "LOOK", 1);
+    check(config.chosen.look == Look::Enhanced && help_of(host, config, "LOOK").find("RAY TRACED: NO DENOISER FOR THIS DEVICE") != std::string::npos,
+          "no denoiser: the look is not stepped to, and the row says why");
+    host.can.metalfx_denoiser = true;
+    host.can.ray_traced = ray_traced_offer(true, "WHY", false, true);
+    step(host, config, "LOOK", 1);
+    check(config.chosen.look == Look::RayTraced && config.chosen.upscaler == UpscalerChoice::Auto && !built_in_denoiser_runs(config, host.can),
+          "ray traced brings the upscaler whose denoiser cleans it");
+    check(value_of(host, config, "UPSCALING") == "AUTO (METALFX)" && value_of(host, config, "  DENOISER") == "AUTO (METALFX)" &&
+              help_of(host, config, "  DENOISER").find("BUILT-IN") == std::string::npos,
+          "both rows name MetalFX, and none the built-in denoiser");
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::Auto, "the built-in denoiser is not stepped to");
+    for (const UpscalerChoice expected : {UpscalerChoice::MetalFx, UpscalerChoice::MetalFx}) {
+        step(host, config, "UPSCALING", 1);
+        check(config.chosen.upscaler == expected, "nor an upscaler that leaves the picture unclean");
+    }
+    // A file from another device.
+    config = config_of(UpscalerChoice::Fsr1, Look::RayTraced);
+    check(value_of(host, config, "  DENOISER") == "AUTO (NEEDS METALFX)", "a file's choices that do not run say what they need");
+    config.chosen.rt_denoiser = RtDenoiser::BuiltIn;
+    const Normalized done = normalize(config, host.can);
+    check(done.upscaler_auto && done.denoiser_auto && config.chosen.upscaler == UpscalerChoice::Auto && config.chosen.rt_denoiser == RtDenoiser::Auto &&
+              !normalize(config, host.can).any() && denoiser_needs(config, host.can) == nullptr,
+          "and settle once, on the ones that run");
+    config = config_of(UpscalerChoice::Fsr1, Look::Enhanced);
+    check(!normalize(config, host.can).any(), "another look keeps its upscaler");
+    // A Mac has both.
+    host.can.built_in_denoiser = true;
+    config = config_of(UpscalerChoice::MetalFx, Look::RayTraced);
+    check(!normalize(config, host.can).any() && value_of(host, config, "  DENOISER") == "AUTO (METALFX)", "a Mac's MetalFX cleans what it upscales");
+    host.can.metalfx_denoiser = false;
+    check(value_of(host, config, "  DENOISER") == "AUTO (BUILT-IN)", "an older Mac's does not");
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn, "and Built-in is offered there");
+}
+
 int main() {
     try {
         temporal_rule();
+        built_in_denoiser();
+        metalfx_denoiser_alone();
         look_rows();
         upscaler_account();
         upscaler_seen_running();

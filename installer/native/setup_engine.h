@@ -2,6 +2,7 @@
 // updates from GitHub.
 #pragma once
 
+#include "../../runtime/include/galaxy/nrd_packages.h"
 #include "archive.h"
 
 namespace nebula::setup {
@@ -34,6 +35,9 @@ struct InstallRequest {
     bool DesktopShortcut = false;
     // A portable copy: everything (saves and settings too) in InstallRoot, nothing registered with Windows.
     bool Portable = false;
+    // The ray tracing denoiser (NVIDIA NRD) goes in beside the program, downloaded where no folder here has it: the player saw its
+    // licence notice. Without this, an install that has one keeps it, and no other gets it.
+    bool Denoiser = false;
 };
 
 class Progress {
@@ -106,6 +110,21 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// The ray tracing denoiser's plug-in in a version folder: plugins\nrd, where the game looks first (galaxy/nrd_library.h).
+namespace denoiser {
+// What it is and where it lies (galaxy/nrd_packages.h).
+const galaxy::NrdPackage& Package();
+// A test's own archive in its place; null: the real one.
+void UseForTest(const galaxy::NrdPackage* package);
+// Whether a folder has the library, of this version or another.
+bool Holds(const wstring& folder);
+// Puts its three files into `app`: from the first of `folders` that holds them whole, else, with `download`, from the archive.
+// Nothing but a cancel ends the install here: without a connection, or with an archive that does not match its size and
+// SHA-256, the folder stays without them and `log` says why. True when they are in place.
+bool Put(const wstring& app, const std::vector<wstring>& folders, bool download, const CancelToken& cancel,
+         const std::function<void(const wstring&)>& log);
+}  // namespace denoiser
 
 // Start menu shortcuts, file and link associations, the Add/Remove Programs entry, rollback and uninstall.
 namespace integration {

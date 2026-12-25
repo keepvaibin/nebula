@@ -12,6 +12,27 @@ or binary form must preserve this NOTICE file, all SPDX-FileCopyrightText
 copyright headers, and attribution to keepvaibin and the Nebula Engine in
 documentation and user-facing legal/About notices.
 
+Additional permission under GNU GPL version 3 section 7
+
+keepvaibin gives this additional permission for the original source code of the
+Nebula Engine, of which keepvaibin holds the copyright. The Nebula Engine, or a
+covered work based on it, may load these optional graphics libraries at run time
+and call them, and may be linked or combined with them for that, in their
+original form or modified:
+
+  - NVIDIA Streamline and the NVIDIA DLSS and Reflex libraries it loads,
+  - NVIDIA Real-Time Denoisers (NRD), also as the denoiser plug-in that
+    tools/nrd_plugin/ builds from it,
+  - Intel Xe Super Sampling (XeSS).
+
+You may convey the resulting work. The libraries remain under their own
+licenses: the GNU General Public License does not extend to them, and the
+Corresponding Source of the covered work does not include their source.
+
+This permission covers only code whose copyright keepvaibin holds. The work of
+others in the Nebula Engine (THIRD-PARTY-NOTICES.md) remains under its own terms.
+You may remove this additional permission from any copy you convey.
+
 Third-party components and the Petari decompilation (native/petari/, CC0-1.0)
 remain under their respective licenses and copyright notices; see
 THIRD-PARTY-NOTICES.md and native/petari/LICENSE.

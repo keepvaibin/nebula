@@ -64,6 +64,11 @@ if [ -n "$helper" ]; then
     rmdir "${root:?}/versions" 2>/dev/null || true
 fi
 rm -f "${root:?}/current.json" "${root:?}/current.json.new" "${root:?}/nebula-launch"
+# The ray tracing denoiser, which install.sh or the game downloaded beside the saves.
+saved=$root
+[ ! -f "$root/portable.txt" ] || saved=$root/data
+rm -f "${saved:?}/plugins/nrd/libnebula_nrd.so" "${saved:?}/plugins/nrd/NRD-LICENSE.txt" "${saved:?}/plugins/nrd/NOTICE-NVIDIA.txt"
+rmdir "${saved:?}/plugins/nrd" "${saved:?}/plugins" 2>/dev/null || true
 if [ ! -f "$root/portable.txt" ]; then
     share=${XDG_DATA_HOME:-$HOME/.local/share}
     rm -f "$share/applications/dev.nebula.galaxy.desktop" "$share/mime/packages/dev.nebula.galaxy.xml" \

@@ -24,6 +24,9 @@ name: Release
 # AMD's FSR 3 is in the Windows, Linux and Android packages: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
 # (cmake/fidelityfx_vk_shaders.cmake). Its shader compiler runs on Windows only: the ffx-shaders job makes the headers and the Linux
 # job takes them (.github/actions/ffx-vk-shaders). Each package is checked to hold it (tools/check_fsr3_package.py).
+# The denoiser jobs build the ray tracing denoiser's plug-in for each system (tools/nrd_plugin) and keep the archives as the run's
+# artifacts. They add nothing to the release: the program takes only the archives runtime/include/galaxy/nrd_packages.h names, by
+# their SHA-256, and a person puts those on the draft by hand. The last of these jobs fails until they are there.
 on:
   push:
     tags: ['v*']
@@ -1009,6 +1012,141 @@ jobs:
           path: ${{ runner.temp }}/dist/*
           retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
+
+  # The ray tracing denoiser's plug-in (tools/nrd_plugin), NVIDIA's denoiser in one library for each system. Its source is fetched
+  # into the runner's temporary folder, outside the checkout, and no package holds any of it: players download the archive.
+  # Its shaders are compiled where the DirectX Shader Compiler runs, for all three systems.
+  denoiser-windows:
+    name: Denoiser plug-in (win64)
+    needs: release
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - name: DirectX Shader Compiler
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o dxc.zip \
+            "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DXC_RELEASE/$DXC_ARCHIVE"
+          echo "$DXC_SHA256  dxc.zip" | sha256sum -c -
+          # The archive's paths use backslashes, which unzip warns about (exit 1); .NET's reader takes them as folders.
+          pwsh -NoProfile -Command 'Expand-Archive -LiteralPath dxc.zip -DestinationPath dxc'
+      - name: Build, test and pack it
+        shell: pwsh
+        run: |
+          . .\tools\enter_msvc_environment.ps1 | Out-Null
+          $temp = $env:RUNNER_TEMP -replace '\\', '/'
+          foreach ($step in { cmake -S tools/nrd_plugin -B "$temp/nrd" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DNEBULA_NRD_DXC=$temp/dxc/bin/x64/dxc.exe" },
+                            { cmake --build "$temp/nrd" }, { ctest --test-dir "$temp/nrd" --output-on-failure },
+                            { cmake --install "$temp/nrd" --prefix "$temp/nrd-files" },
+                            { python -X utf8 -I tools/nrd_plugin/pack.py selftest },
+                            { python -X utf8 -I tools/nrd_plugin/pack.py zip win64 "$temp/nrd-files" "$temp/nrd-archive" }) {
+            & $step
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: denoiser-shaders
+          path: ${{ runner.temp }}/nrd/programs
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: nebula-nrd-win64
+          path: ${{ runner.temp }}/nrd-archive/*
+          if-no-files-found: error
+
+  denoiser:
+    name: Denoiser plug-in (${{ matrix.system }})
+    needs: [release, denoiser-windows]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux64
+            runner: ubuntu-24.04
+          - system: macos
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: denoiser-shaders
+          path: ${{ runner.temp }}/nrd-programs
+      - name: Ninja
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install ninja; else sudo apt-get update; sudo apt-get install -y --no-install-recommends ninja-build; fi
+      - name: SPIRV-Cross
+        if: runner.os == 'macOS'
+        run: |
+          sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps" apple
+          cmake -S "$RUNNER_TEMP"/deps/SPIRV-Cross-* -B "$RUNNER_TEMP/spirv-cross" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPIRV_CROSS_ENABLE_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/spirv-cross" --target spirv-cross
+      - name: Build, test and pack it
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          set --
+          if [ "$RUNNER_OS" = macOS ]; then
+            set -- "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+              "-DNEBULA_NRD_SPIRV_CROSS=$RUNNER_TEMP/spirv-cross/spirv-cross"
+          fi
+          cmake -S tools/nrd_plugin -B "$RUNNER_TEMP/nrd" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DNEBULA_NRD_PROGRAMS=$RUNNER_TEMP/nrd-programs" "$@"
+          cmake --build "$RUNNER_TEMP/nrd"
+          ctest --test-dir "$RUNNER_TEMP/nrd" --output-on-failure
+          cmake --install "$RUNNER_TEMP/nrd" --prefix "$RUNNER_TEMP/nrd-files"
+          python3 -X utf8 -I tools/nrd_plugin/pack.py zip "$SYSTEM" "$RUNNER_TEMP/nrd-files" "$RUNNER_TEMP/nrd-archive"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: nebula-nrd-${{ matrix.system }}
+          path: ${{ runner.temp }}/nrd-archive/*
+          if-no-files-found: error
+
+  # Whether players can download the archives this version of Nebula asks for. Other compilers than those the table's archives
+  # were built with give other bytes, so this run's own archives are told, not judged; what lies on the release is judged.
+  denoiser-check:
+    name: The denoiser archives this version asks for
+    needs: [release, denoiser-windows, denoiser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: nebula-nrd-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/built
+      - name: This run's archives
+        run: |
+          python3 -X utf8 -I tools/nrd_plugin/pack.py rows "$RUNNER_TEMP/built"
+          python3 -X utf8 -I tools/nrd_plugin/pack.py check "$RUNNER_TEMP/built" ||
+            echo "Players get the archives nrd_packages.h names. To hand out these instead, write the table from them (pack.py table) before tagging."
+      - name: The release's archives
+        if: needs.release.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for system in win64 linux64 macos; do
+            read -r address _ < <(python3 -X utf8 -I tools/nrd_plugin/pack.py list "$system")
+            name=${address##*/}; at=${address%/*}; at=${at##*/}
+            gh release download "$at" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/asked" ||
+              { echo "The release $at has no $name. Add the archive nrd_packages.h names to it by hand, then run this job again."; exit 1; }
+          done
+          python3 -X utf8 -I tools/nrd_plugin/pack.py check "$RUNNER_TEMP/asked"
 
   # The release check (tools/release_check.ps1) on every package, and only then the package goes on the release: nothing
   # else in this workflow adds to it, so a package that was not checked, or was refused, is not handed out. Each package on
