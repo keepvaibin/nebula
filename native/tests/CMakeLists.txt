@@ -89,6 +89,8 @@ native_test(native_widen_line_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/widen_lin
 # a window frame's coordinates (all header only).
 native_test(native_hud_frame_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/hud_frame_tests.cpp")
 native_test(native_window_coords_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/window_coords_tests.cpp")
+# Where the air gauge stands on the picture (Game/Screen/SubMeterPlace.hpp, header only).
+native_test(native_sub_meter_place_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sub_meter_place_tests.cpp")
 native_test(native_panel_fit_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/panel_fit_tests.cpp")
 native_test(native_row_buttons_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/row_buttons_tests.cpp")
 native_test(native_mods_page_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mods_page_tests.cpp")

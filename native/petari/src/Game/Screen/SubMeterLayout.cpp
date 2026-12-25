@@ -1,4 +1,5 @@
 #include "Game/Screen/SubMeterLayout.hpp"
+#include "Game/Screen/SubMeterPlace.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/LumaCore.hpp"
@@ -122,8 +123,10 @@ void SubMeterLayout::control() {
     if (!MR::isHiddenLayout(this)) {
         Vec2f screenPos;
         MR::calcScreenPosition(&screenPos, *MR::getPlayerPos());
-        screenPos.x += ::sScreenOffsetX;
-        screenPos.y += ::sScreenOffsetY;
+        Vec3f inView;
+        MR::getCameraViewMtx().mult(*MR::getPlayerPos(), inView);
+        screenPos.x = SubMeterPlace::at(-inView.z, MR::getScreenWidth() * 0.5f, screenPos.x) + ::sScreenOffsetX;
+        screenPos.y = SubMeterPlace::at(-inView.z, MR::getScreenHeight() * 0.5f, screenPos.y) + ::sScreenOffsetY;
         setTrans(screenPos);
     }
 }
