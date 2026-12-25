@@ -191,6 +191,7 @@ unit/windows	galaxy_rt_judge_run_old_pictures_tests
 unit/windows	galaxy_rt_judge_run_other_trees_tests
 unit/windows	galaxy_rt_judge_run_rest_tests
 unit/windows	galaxy_rt_light_wide_tests
+unit/windows	galaxy_rt_nrd_tests
 unit/windows	galaxy_rt_particles_tests
 unit/windows	galaxy_rt_pass_times_tests
 unit/windows	galaxy_rt_patterns_tests
