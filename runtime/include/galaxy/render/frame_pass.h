@@ -106,6 +106,14 @@ inline constexpr std::uint8_t kCopyLayoutDisplay = 4u;
     return channels < kCopyLayoutDisplay ? channels : 0u;
 }
 
+// Vulkan: whether a copy of the frame is made by a transfer (vkCmdBlitImage) and not by a draw that samples the scene
+// target. A copy the game asks for (`from_scene`: read from the target its later draws go on in) is one; the frame shown,
+// and a copy read from another picture, are drawn. Intel's Windows driver (UHD 750, 101.7092, 2026-12) read the picture
+// as black in the draw after one that had sampled the target it then drew into again: Beach Bowl under water was black.
+[[nodiscard]] constexpr bool frame_copy_by_transfer(bool from_scene, std::uint8_t layout) noexcept {
+    return from_scene && layout != kCopyLayoutDisplay;
+}
+
 struct ScaledSceneRect {
     std::int32_t left = 0;
     std::int32_t top = 0;

@@ -121,6 +121,12 @@ int main() {
             "runtime scene target capture shader compiles as ps_5_0");
     }
     passed &= test_scaled_display_resource_allocation();
+    // Vulkan: the game's copy of the frame it goes on drawing is a transfer (Beach Bowl under water was black on Intel).
+    passed &= expect(galaxy::render::frame_copy_by_transfer(true, galaxy::render::frame_copy_layout(0u)),
+                     "the game's copy of the scene target is a transfer, never a draw that samples it");
+    passed &= expect(!galaxy::render::frame_copy_by_transfer(false, 0u), "a copy read from another picture is drawn");
+    passed &= expect(!galaxy::render::frame_copy_by_transfer(true, galaxy::render::kCopyLayoutDisplay),
+                     "the frame shown is drawn (its filter)");
 
     {
         const galaxy::render::FrameMap frame(1280u, 912u);
