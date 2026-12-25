@@ -324,6 +324,7 @@ void clear_pixel(uint3 id, bool lone) {
     if (klass != kBuildClass) {
         return;
     }
+    rt_eye_side_clear(int2(id.xy));
     // The census of items (rt_apply.hlsl): the clear layer's item counts its pixels too, so the census names a glass, a
     // crystal or water over the opaque surface it shows.
     if ((g_more.z & kRtCountItems) != 0u && item < kRtItemCensusRows && !lone) {
@@ -351,7 +352,7 @@ void clear_pixel(uint3 id, bool lone) {
     }
     rt_shade_begin(g_pass.w);
     const RtSurface s = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
-    if (water && (g_more.z & 4096u) != 0u) {
+    if (water && rt_eye_under()) {
         // The surface seen from inside (rt_transmit.hlsl: what reaches its underside), through the water between it
         // and the eye (rt_eye_medium).
         const bool air_traced = (g_pass.z & 2u) != 0u;

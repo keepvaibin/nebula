@@ -303,13 +303,13 @@ inline constexpr RtNode kRtNodes[] = {
     // (rt_clear.hlsl). The raster leaves those draws out (RenderCore::rt_hides_clear).
     // The light in the air, where its part is on and the frame has air, water about the eye or a beam (RtPlan::volume): the stage's light and the lamps'
     // in each froxel, averaged over frames (rt_volume.hlsl); then the air integrated front to back (rt_scatter.hlsl).
-    {RtShader::Volume, "volume", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore}, {RtRes::Volume, RtRes::VolumeLights}, RtCache::None,
+    {RtShader::Volume, "volume", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore, RtRes::Material}, {RtRes::Volume, RtRes::VolumeLights}, RtCache::None,
      RtGrid::Froxels, 0u, 0u, false, false, false, false, true},
     // The path-traced reference's (RtPlan::paths where the stage has air): the same volume with the light every way at
     // each froxel's point by the path tracer's paths (rt_volume_ref.hlsl); the scatter pass after it as in real time.
-    {RtShader::VolumeReference, "volume-paths", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore}, {RtRes::Volume, RtRes::VolumeLights},
+    {RtShader::VolumeReference, "volume-paths", {RtRes::VolumeBefore, RtRes::VolumeLightsBefore, RtRes::Material}, {RtRes::Volume, RtRes::VolumeLights},
      RtCache::None, RtGrid::Froxels, 0u, 0u, false, false, false, false, true, true},
-    {RtShader::Scatter, "scatter", {RtRes::Volume, RtRes::VolumeLights}, {RtRes::Scatter}, RtCache::None, RtGrid::FroxelColumns, 0u, 0u,
+    {RtShader::Scatter, "scatter", {RtRes::Volume, RtRes::VolumeLights, RtRes::Material}, {RtRes::Scatter}, RtCache::None, RtGrid::FroxelColumns, 0u, 0u,
      false, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
      RtGrid::ClearTiles, 0u, 0u, false, false, false, true},
@@ -402,6 +402,24 @@ inline constexpr const char* rt_timed_name(std::size_t n) {
 // The build of its shader a node takes this frame: a black hole's bent rays and the waves' normals are in builds of their own (rt_apply_lens.hlsl,
 // rt_surface_clear.hlsl), so a frame or a layer without them runs the passes without them. `lens`: a black hole is in view. `clear_on`: the
 // clear layer's part is on, which takes every water however the game draws it; off, water drawn opaque is the opaque layer's.
+// A frame of halves (rt_frame.hlsli rt_eye_halves): the camera goes through the sea's face, and by the lens each pixel's look begins at, kRtEyeLens
+// ahead of the eye, some look of the picture may begin on another side of it than another. By the corners of `viewport` (`ray`: rt_eye_ray's;
+// `sea`: RtFrameInput::eye_sea), the wind's waves, which the card alone knows, kRtEyeWaves either way.
+inline constexpr float kRtEyeLens = 25.0f, kRtEyeWaves = 15.0f;
+[[nodiscard]] constexpr bool rt_eye_halves(const float (&sea)[4], const float (&ray)[4], const float (&viewport)[4]) noexcept {
+    if (sea[0] == 0.0f && sea[1] == 0.0f && sea[2] == 0.0f) {
+        return false;
+    }
+    bool over = false, under = false;
+    for (unsigned corner = 0; corner < 4u; ++corner) {
+        const float x = (viewport[0] + ((corner & 1u) != 0u ? viewport[2] : 0.0f)) * ray[0] + ray[1];
+        const float y = (viewport[1] + ((corner & 2u) != 0u ? viewport[3] : 0.0f)) * ray[2] + ray[3];
+        const float height = sea[3] + kRtEyeLens * (sea[0] * x + sea[1] * y - sea[2]);
+        over = over || height > -kRtEyeWaves;
+        under = under || height < kRtEyeWaves;
+    }
+    return over && under;
+}
 [[nodiscard]] constexpr RtShader rt_node_shader(const RtNode& node, bool lens, bool clear_on, bool under_water) noexcept {
     return node.shader == RtShader::Apply && lens                            ? RtShader::ApplyLens
            : node.shader == RtShader::Surface && (node.clear || !clear_on) ? RtShader::SurfaceClear
@@ -762,6 +780,7 @@ struct RtFrameConstants {
     float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
     float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
     float water_low[4], water_high[4];  // g_water_low, g_water_high: RtWaterBox
+    float eye_sea[4];                    // g_eye_sea: RtFrameInput::eye_sea on a frame of halves (rt_eye_halves), else 0
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -777,7 +796,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 54u * 16u);
+static_assert(sizeof(RtFrameConstants) == 55u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -997,8 +1016,12 @@ enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
 //                  never a second, painted Mario over it (the console's ice and water copies, modes 3 and 7, are left
 //                  undrawn by LookChoices::reflectScreenBox in the same way). Its depth pass also left his mirrored depth
 //                  under the floor for every later draw. The original and enhanced looks draw it as the console did.
+//   WaterBall:     a ball of water's face (OceanSphere::draw) with the camera by it. It is the one sea the game draws before the
+//                  tracer's point, too early to be left out with the clear layer's draws; that layer covered it whole. With each
+//                  pixel on its own side of the sea it does not: Bonefin's sky over the traced waves showed the game's still ball
+//                  from inside, a flat film.
 //   None:          any other draw.
-enum class RtStandsFor : unsigned { None, MirrorView, ShadowCapture, GameShadow, WallShade, FloorCopy };
+enum class RtStandsFor : unsigned { None, MirrorView, ShadowCapture, GameShadow, WallShade, FloorCopy, WaterBall };
 struct RtRasterDraw {
     std::uint32_t layer = NEBULA_LAYER_SCENE;  // its pass's NEBULA_LAYER_*
     bool target = false;                       // its pass draws into a texture target
@@ -1008,6 +1031,7 @@ struct RtRasterDraw {
     std::uint32_t site_shader = 0u;            // its site program's NEBULA_SHADER_*, 0 for a model's
     std::uint32_t state = 0u;                  // its pipeline's state word (NEBULA_STATE_* in nebula_model.h)
     bool clear_traced = false;                 // the tracer draws the clear layer this frame
+    bool by_sea = false;                       // the camera is by the water's face, and the traced water stood in the frame before
 };
 // MR::DrawType_PlayerIndirect (30 the player's body, 31 its indirect draws: MarioActor::drawIndirectModel) as a category.
 inline constexpr std::uint32_t kRtCategoryPlayerIndirect = NEBULA_CATEGORY_DRAW + 31u;
@@ -1047,6 +1071,9 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
     }
     if (rt_floor_copy_draw(d.category, d.site_shader, d.state)) {
         return RtStandsFor::FloorCopy;
+    }
+    if (d.site_shader == NEBULA_SHADER_OCEAN_SPHERE && d.clear_traced && d.by_sea) {
+        return RtStandsFor::WaterBall;
     }
     return RtStandsFor::None;
 }
@@ -1378,7 +1405,8 @@ struct RtFrameInput {
     bool paths_held = false;               // with it, kRtPathsEach only while the world is held (--diagnostics rt-paths-held)
     bool guides = false;                   // an outside denoiser asks for its guides (rt_denoiser.h: DLSS Ray Reconstruction)
     rt::GuideForm guide_form{};            // and in what form
-    bool under_water = false;
+    bool under_water = false;              // the eye is in water, by the surface as it is drawn
+    float eye_sea[4]{};                    // the way out of the water by the eye, in its space, and its height over the surface; 0: no water by it
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
     float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water_absorb.w)
@@ -1685,6 +1713,13 @@ public:
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
     [[nodiscard]] const rt::RtWaterScene& water() const noexcept { return water_scene_; }
+    // Whether the frame before `frame_index` had every body of water in view traced by its rings, none still at its first build: what the
+    // walk's start may leave of the game's own (RtStandsFor::WaterBall), the tracer's point being later in the frame.
+    [[nodiscard]] bool water_stood(std::uint64_t frame_index) const noexcept { return water_stood_ + 1u == frame_index; }
+    // This frame is one of halves (rt_eye_halves): where the sea's rings are traced, and in no reference.
+    [[nodiscard]] bool eye_halves(const RtFrameInput& in) const noexcept {
+        return rings_placed_ && !in.reference && !in.paths && rt_eye_halves(in.eye_sea, in.ray, in.viewport);
+    }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
     // The placed water rings' table (water_table_), as the last frame made it.
@@ -2099,6 +2134,7 @@ private:
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
     bool rings_placed_ = false;
+    std::uint64_t water_stood_ = ~std::uint64_t{0} - 1u;  // the last frame of water_stood; before the first none
     RtWaterBox water_box_{};  // this frame's
     void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);
     // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance

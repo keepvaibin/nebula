@@ -18,8 +18,8 @@
 // froxel's centre is found in the frame before's volumes (the camera's move undone), and the new values take 0.1 of the
 // sum; out of those volumes, or with no frame before, the new values alone. Below High half of the froxels cast rays a frame, in turn (volume_turns). What
 // the lamps' part held of lamps no longer there is let go (air_lights `most`), and a spike meets the limit of every signal.
-// Binds: t4 the shading frame (rt_shade.hlsli), t9 the frame before's volume, t10 its lights' part, u0 this frame's
-// volume, u1 its lights' part. Pass constants:
+// Binds: t4 the shading frame (rt_shade.hlsli), t9 the frame before's volume, t10 its lights' part, t11 the opaque
+// layer's material (on which side of the sea its pixels are), u0 this frame's volume, u1 its lights' part. Pass constants:
 // g_pass.y the preset (0 Medium, 1 High, 2 Low), g_pass.z bit 0 a frame before to read, g_pass.w the shading frame's
 // first byte. Dispatch: 12 x (7 x 48) groups of 8 x 8 (a slice is 7 group rows).
 #include "rt_shade.hlsli"
@@ -35,6 +35,7 @@ static const float kRefAirKeep = 0.983f;
 
 Texture3D<float4> g_before_volume : register(t9);
 Texture3D<float4> g_before_lights : register(t10);
+Texture2D<float4> g_sides : register(t11);  // rt_air.hlsli rt_eye_side_column
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_volume : register(u0);
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_lights : register(u1);
 
@@ -181,6 +182,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     if (any(froxel >= kAirCells)) {
         return;
     }
+    rt_eye_side_column(g_sides, froxel.xy);
     float4 kept, kept_lamps;
     const bool known = volume_before(froxel, kept, kept_lamps);
     const uint turns = volume_turns();
@@ -234,7 +236,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // deep blue, and the light about its vents was lost in it. By the nearest blended thing a bubble rising 50 units
     // over the point (a Kingfin's swim bubbles, an air bubble) stood for the surface 1500 units up: bright spikes in
     // the water's light and a mottled ceiling (RTAAA-028).
-    if ((g_more.z & 4096u) != 0u) {
+    if (rt_eye_under()) {
         const float3 toward = rt_sun_traced() ? rt_sun_axis() : dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
         if (dot(toward, toward) > 0.25f) {
             uint met;
@@ -274,7 +276,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // share 0, so the sky and the bounce are the paths' alone and not the real-time estimate's (one ray up, kSkyHidden,
     // a fixed ground). The sun's part by its own ray (V), the lamps' straight to the air (air_lights), as above. Under
     // water, and with the emitters alone, the real-time volume's as it is.
-    if ((g_more.z & (4096u | 128u)) == 0u) {
+    if (!rt_eye_under() && (g_more.z & 128u) == 0u) {
         float3 around = float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < kRefAirPaths; ++k) {
             const float2 w = rt_random2(seed);

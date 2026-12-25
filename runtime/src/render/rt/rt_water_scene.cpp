@@ -10,6 +10,7 @@
 #include <complex>
 #include <cstring>
 #include <limits>
+#include <optional>
 
 namespace galaxy::render::rt {
 
@@ -22,6 +23,14 @@ namespace {
 }
 [[nodiscard]] bool channel_kind(FluidBodyKind k) noexcept {
     return k == FluidBodyKind::Ring || k == FluidBodyKind::Road || k == FluidBodyKind::River || k == FluidBodyKind::Tunnel;
+}
+// How far a bowl's swell stands over its still level at `p` of it; 0 for every other body.
+[[nodiscard]] float swell_at(const FluidBodyDesc& on, const WaterBodyState& waves, Vec3 p) noexcept {
+    if (on.kind != FluidBodyKind::Bowl) {
+        return 0.0f;
+    }
+    const Vec3 d = p - body_surface(on);
+    return bowl_rate(length(Vec2{dot(d, on.side), dot(d, on.front)}), on.size.x) * bowl_height(waves.bowl_clock, waves.bowl_share, p.x, p.z);
 }
 // plan_water_compute's clipmap bodies (water_compute.cpp uses_clipmap).
 [[nodiscard]] bool clipmap_kind(FluidBodyKind k) noexcept {
@@ -306,6 +315,27 @@ void channel_state(WaterBodyState& state, const ChannelDesc& channel, const std:
     state.bowl_share = turns[1];
 }
 
+// How far a ring's waves stand over its rail at `at`, as water_displace_clipmap.hlsl displace_surface raises them; none where `at` is not by its water.
+std::optional<float> ring_raised(const std::vector<RtWaterRow>& rows, bool closed, Vec3 level, const WaterBodyState& waves, Vec3 mario, Vec3 at) {
+    if (rows.size() < 2u || !(waves.ring_rate > 0.0f)) {
+        return std::nullopt;
+    }
+    const RowLine line = row_line(rows);
+    const RailSpot spot = rail_spot(line.places, line.along, closed, at);
+    const float s = std::clamp(spot.share, 0.0f, 1.0f);
+    const Vec3 from = rows[spot.stretch].normal, to = rows[spot.stretch + 1u].normal;
+    const float bank = std::max((length(from) * (1.0f - s) + length(to) * s - 1.0f) / kRingBankShare, 0.0f);
+    const Vec3 up = normalize(from * (1.0f - s) + to * s), off = at - spot.place;
+    const float over = dot(off, up), across = dot(off, normalize(cross(up, spot.way)));
+    if (!(std::fabs(over) < kRtRaisedBy) || !(std::fabs(across) < bank)) {
+        return std::nullopt;
+    }
+    const float share = ring_bank(across, bank) * ring_share(bank, dot(up, level), length(at - up * over - mario));
+    constexpr float kFromBank = 1200.0f;  // water_common.hlsli ring_across
+    return share * ring_height(waves.ring_wave[0], waves.ring_wave[1], waves.ring_wave[2], waves.ring_wave[3], kFromBank - across, spot.along, waves.ring_rate,
+                               {waves.bowl_clock, waves.bowl_share});
+}
+
 }  // namespace
 
 bool rt_water_slide(std::span<const RtWaterRow> rows) noexcept {
@@ -431,6 +461,7 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
     plan_ = WaterComputePlan{};
     told_ = false;
     focus_known_ = false;   // where Mario was belongs to the stage he was in
+    drawn_.clear();         // and so do its waves
 }
 
 void RtWaterScene::prepare_bodies() {
@@ -723,11 +754,7 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
         state.ripple_centre = rt_body_plane(on, view.focus);
         const auto over = [&](Vec3 p) {
             const Vec3 d = p - body_surface(on);
-            const Vec2 at{dot(d, on.side), dot(d, on.front)};
-            const float h0 = on.kind == FluidBodyKind::Bowl
-                                 ? bowl_rate(length(at), on.size.x) * bowl_height(waves.bowl_clock, waves.bowl_share, p.x, p.z)
-                                 : 0.0f;
-            return Vec3{at.x, dot(d, on.up) - h0, at.y};
+            return Vec3{dot(d, on.side), dot(d, on.up) - swell_at(on, waves, p), dot(d, on.front)};
         };
         if (view.game_step) {
             const auto stir = [&](Vec3 last, Vec3 now, float radius) {
@@ -745,7 +772,21 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
         last_focus_ = view.focus;
         focus_known_ = true;
     }
+    drawn_ = state.bodies;
+    drawn_focus_ = view.focus;
     return pass_.record_async(device, plan_, compute_, input, geometry_, state);
+}
+
+float RtWaterScene::raised(Vec3 at, double seconds) const {
+    for (std::size_t i = 0; i < drawn_.size() && i < bodies_.size(); ++i) {
+        const Body& b = bodies_[i];
+        if (b.compute.desc.kind == FluidBodyKind::Ring) {
+            if (const std::optional<float> ring = ring_raised(b.rows, b.channel.closed, b.compute.desc.up, drawn_[i], drawn_focus_, at)) {
+                return *ring;
+            }
+        }
+    }
+    return rt_water_raised(descs_, at, seconds);
 }
 
 std::vector<RtWaterContact> rt_take_water_contacts(const float (*rows)[8], std::uint32_t count, bool game_step) {
@@ -874,6 +915,17 @@ WaterBodyState rt_water_body_state(FluidBodyKind kind, const RtSeaWaves& waves, 
         s.ring_rate = 1.0f;
     }
     return s;
+}
+
+float rt_water_raised(std::span<const FluidBodyDesc> bodies, Vec3 at, double seconds) noexcept {
+    const WaterBodyState waves = rt_water_body_state(FluidBodyKind::Bowl, {}, wave_clock(seconds));
+    for (const FluidBodyDesc& on : bodies) {
+        const Vec3 d = at - body_surface(on);
+        if (on.kind == FluidBodyKind::Bowl && std::fabs(dot(d, on.up)) < kRtRaisedBy && length(Vec2{dot(d, on.side), dot(d, on.front)}) < on.size.x) {
+            return swell_at(on, waves, at);
+        }
+    }
+    return 0.0f;
 }
 
 const RtWaterMedium& RtWaterScene::medium() const noexcept {

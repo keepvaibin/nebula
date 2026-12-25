@@ -18,13 +18,14 @@
 // the stage's (the shading frame). The source times the air's colour, g_pass_value[0].yzw (the stage's air colour:
 // the share of each colour its particles scatter, the rest taken in: a desert's dust takes blue, its haze golden;
 // white air 1 1 1); what it lets through stays grey (its extinction).
-// Binds: t4 the shading frame, t9 this frame's volume, t10 its lights' part, u0 the integral. Dispatch: 12 x 7 groups
+// Binds: t4 the shading frame, t9 this frame's volume, t10 its lights' part, t11 the opaque layer's material, u0 the integral. Dispatch: 12 x 7 groups
 // of 8 x 8.
 #include "rt_shade.hlsli"
 #include "rt_air.hlsli"
 
 Texture3D<float4> g_air : register(t9);
 Texture3D<float4> g_air_lamps : register(t10);
+Texture2D<float4> g_sides : register(t11);  // rt_air.hlsli rt_eye_side_column
 RT_FORMAT(rgba16f) RWTexture3D<float4> g_scatter : register(u0);
 
 static const float kForward = 0.6f;  // Henyey-Greenstein's g for the sun: air scatters forward
@@ -58,6 +59,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x >= kAirCells.x || id.y >= kAirCells.y) {
         return;
     }
+    rt_eye_side_column(g_sides, id.xy);
     rt_shade_begin(g_pass.w);
     // The air's extinction (the eye under water takes the water's below: one medium on the eye's way).
     const float sigma = g_pass_value[0].x;
@@ -78,7 +80,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float rise = sun && dot(g_up.xyz, g_up.xyz) > 0.25f ? saturate(dot(g_sun.xyz, normalize(g_up.xyz))) : 0.0f;
     const float3 ground_share = rt_air_sun() * (0.5f * kAirGround * rise) * stage;
     const float3 colour = saturate(g_pass_value[0].yzw);  // the air's colour (rt_stages.tsv "air colour")
-    if ((g_more.z & 4096u) != 0u) {
+    if (rt_eye_under()) {
         // The eye under water: the water is the medium (rt_water_view, rt_water_cover). Over each slice the share of
         // the picture the water takes away, cover(t1) - cover(t0), comes back as the water's own light: its colour
         // (kWaterBody) under the stage's light, the sun by the froxel's visibility (a cave's water dark, open water
@@ -115,7 +117,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                            before * caught * (beam_hue * g_sun_light.rgb * ((sun ? air_v : lamps.a) * sun_phase) + 0.25f * lamps.rgb);
             t_from = t_to;
             cover_from = cover_to;
-            g_scatter[uint3(id.xy, w)] = rt_finite(float4(water_light, 1.0f - cover_to));
+            g_scatter[uint3(id.xy, w)] = rt_air_told(rt_finite(float4(water_light, 1.0f - cover_to)));
         }
         return;
     }

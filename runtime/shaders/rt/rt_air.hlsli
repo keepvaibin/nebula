@@ -18,16 +18,72 @@ float air_depth_slice(float depth) {
     return log(max(depth, 1.0f) / kAirNear) / log(kAirFar / kAirNear) * float(kAirCells.z);
 }
 
+// On a frame of halves (rt_eye_halves) a column of the volume is of one medium: that of the pixel at its middle, as rt_surface.hlsl told it
+// (`sides`: the opaque layer's material, kSurfaceUnder). By the sea's plane at the eye the whole volume was water while the waves of a ball
+// (Bonefin), which no plane knows, still stood under the upper half of the picture: its sky and rocks turned blue from one picture to the next.
+void rt_eye_side_column(Texture2D<float4> sides, uint2 column) {
+    [branch] if (rt_eye_halves()) {
+        const float2 middle = g_viewport.xy + (float2(column) + 0.5f) / float2(kAirCells.xy) * g_viewport.zw;
+        rt_eye_side((uint(sides.Load(int3(int2(middle), 0)).b * 255.0f + 0.5f) & kSurfaceUnder) != 0u);
+    }
+}
+// Its integral there: the a of a column of water as -1 - a, so the reader knows the two apart.
+float4 rt_air_told(float4 air) {
+    return rt_eye_halves() && rt_eye_under() ? float4(air.rgb, -1.0f - air.a) : air;
+}
+// A column's integral at `slice` (from the first slice's middle), and whether it is of the pixel's own medium.
+bool air_column(Texture3D<float4> scatter, int2 column, float slice, out float4 air) {
+    const int last = int(kAirCells.z) - 1, from = clamp(int(floor(slice)), 0, last);
+    column = clamp(column, int2(0, 0), int2(kAirCells.xy) - 1);
+    const float4 near_ = scatter.Load(int4(column, from, 0));
+    air = lerp(near_, scatter.Load(int4(column, min(from + 1, last), 0)), saturate(slice - float(from)));
+    const bool under = near_.a < 0.0f;
+    air.a = under ? -1.0f - air.a : air.a;
+    return under == rt_eye_under();
+}
+// On a frame of halves a pixel by the water's line takes the columns of its own medium alone: those of the four about it, else the nearest up to
+// three off, else no air, or the water's own light over its `way`. Between the four as they come it read of both, a band along the line.
+float4 air_own(Texture3D<float4> scatter, float2 across, float slice, float way) {
+    const float2 cell = clamp(across * float2(kAirCells.xy) - 0.5f, 0.0f, float2(kAirCells.xy) - 1.0f), part = frac(cell);
+    float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f), air;
+    float whole = 0.0f;
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        const int2 step_ = int2(int(k & 1u), int(k >> 1u));
+        const float weight = (step_.x != 0 ? part.x : 1.0f - part.x) * (step_.y != 0 ? part.y : 1.0f - part.y);
+        if (air_column(scatter, int2(cell) + step_, slice, air)) {
+            sum += weight * air;
+            whole += weight;
+        }
+    }
+    if (whole > 1e-3f) {
+        return sum / whole;
+    }
+    [loop] for (int n = 4; n < 16; ++n) {
+        const int off = n / 4, side = (n & 1) != 0 ? off : -off;
+        if (air_column(scatter, int2(cell + 0.5f) + ((n & 2) != 0 ? int2(side, 0) : int2(0, side)), slice, air)) {
+            return air;
+        }
+    }
+    return rt_eye_under() ? float4(rt_under_scattered(way, float3(1.0f, 1.0f, 1.0f)), 1.0f - rt_water_cover(way)) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+}
+
 // The air in front of a point `depth` units along the view's axis at `pixel` (the scene's pixels, g_viewport): the
 // integral trilinearly between the froxels' centres. The slice integral is kept at each slice's middle, so a depth
 // nearer than the first middle blends from no air at all (rgb 0, a 1) at the eye.
 float4 rt_air_seen(Texture3D<float4> scatter, SamplerState linear_, float2 pixel, float depth) {
     const float2 across = clamp((pixel - g_viewport.xy) / g_viewport.zw, 0.0f, 1.0f);
     const float slice = air_depth_slice(depth) - 0.5f;
+    float4 own = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    [branch] if (rt_eye_halves()) {
+        own = air_own(scatter, across, slice, depth * length(rt_eye_ray(g_ray, pixel)));
+    }
     if (slice <= 0.0f) {
-        const float4 first = scatter.SampleLevel(linear_, float3(across, 0.5f / float(kAirCells.z)), 0.0f);
+        const float4 first = rt_eye_halves() ? own : scatter.SampleLevel(linear_, float3(across, 0.5f / float(kAirCells.z)), 0.0f);
         const float share = saturate(depth / max(air_slice_depth(0.5f), 1.0f));
         return lerp(float4(0.0f, 0.0f, 0.0f, 1.0f), first, share);
+    }
+    if (rt_eye_halves()) {
+        return own;
     }
     // Inside the volume's texel centres on every axis, so the sampler never wraps.
     const float3 inner = float3(clamp(across, 0.5f / float2(kAirCells.xy), 1.0f - 0.5f / float2(kAirCells.xy)),
@@ -93,7 +149,7 @@ float under_beams(float3 look, float way) {
 // volume on Low). Under water the raster's water draws are left out (the clear layer's), so this is all of its look.
 float3 rt_eye_medium(float3 colour, float4 air, bool traced, float3 at) {
     const float way = length(at);
-    if ((g_more.z & 4096u) != 0u) {
+    if (rt_eye_under()) {
         // Near by, his eye is used to the water (kUnderUsed): what he looks at keeps its colours, and the water before it is all but clear.
         const float3 near_ = colour * pow(rt_water_view(way), kUnderNear) + kUnderNear * (traced ? max(air.rgb, 0.0f) : rt_under_scattered(way, float3(1.0f, 1.0f, 1.0f)));
         // Past a swimmer's sight the water's own light (rt_under_far), as far as the stage's light comes down to the water on the way: the light the

@@ -1149,6 +1149,12 @@ bool transmit_takes(uint3 id) {
             takes = klass == kClassWater || klass == kClassWaterFoam || klass == kClassGlass;
 #else
             takes = klass == kBuildClass;
+#if RT_TRANSMIT_PIXELS == 1 || RT_TRANSMIT_PIXELS == 2
+            // On a frame of halves both builds of the water run, each for the looks of its own side.
+            [branch] if (takes && rt_eye_halves()) {
+                takes = rt_clear_under(int2(id.xy)) == (RT_TRANSMIT_PIXELS == 2);
+            }
+#endif
 #endif
         }
     }
@@ -1169,6 +1175,7 @@ void transmit_pixel(uint3 id, bool lone) {
     const bool foam = klass == kClassWaterFoam;
     const bool water = klass == kClassWater;
     const float thickness = max(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f);  // a record's word: finite, never under 0
+    rt_eye_side_clear(int2(id.xy));
     const bool from_under = water && rt_eye_under();
     rt_shade_begin(g_pass.w);
 #if RT_TRANSMIT_PIXELS == 0 || RT_TRANSMIT_PIXELS == 2

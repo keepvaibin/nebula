@@ -1447,7 +1447,7 @@ void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned wi
 #endif
     // The images of the parts this picture needs, as the first traced frame finds them: another set would be laid out anew.
     const NebulaFrameList& list = *walk_.now->list;
-    in.air = core::rt_stage_row(core::rt_stage_now()).air > 0.0f || walk_.eye_in_water;
+    in.air = core::rt_stage_row(core::rt_stage_now()).air > 0.0f || walk_.eye_in_water || walk_.eye_water.known();
     for (std::uint32_t i = 0; i < list.item_count && !in.clear; ++i) {
         const NebulaFrameItem& item = list.items[i];
         in.clear = (item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) == 0u && item.mesh < registries_.mesh_count() &&
@@ -1617,7 +1617,23 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
                                                   list.world_steps, walk_.time.t);
+        // A run of fixed steps: the game's own frames, standing while the world is held.
+        const bool water_moved = core::rt_water_moves(fixed_steps, in.reference || in.paths, in.stage_seconds, rt_->water_stage_seconds);
+        rt_->water_stage_seconds = in.stage_seconds;
+        if (water_moved) {
+            rt_->water_seconds = fixed_steps ? static_cast<double>(list.game_frame) / ::galaxy::kGameStepRate
+                                             : std::chrono::duration<double>(clock_now.time_since_epoch()).count();
+        }
+        // Whether the eye is in the water as it is drawn at that time, its swell with it.
+        const float raised = walk_.eye_water.known() ? rt_->water().raised({world_from_eye[3], world_from_eye[7], world_from_eye[11]}, rt_->water_seconds) : 0.0f;
+        walk_.eye_in_water = core::eye_in_water(walk_.eye_water, walk_.time.t, raised);
         in.under_water = walk_.eye_in_water;
+        if (const core::EyeWater& by = walk_.eye_water; by.known()) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                in.eye_sea[r] = view_now[r * 4u] * by.up[0] + view_now[r * 4u + 1u] * by.up[1] + view_now[r * 4u + 2u] * by.up[2];
+            }
+            in.eye_sea[3] = by.over - raised;
+        }
         rt_->frame_world_steps = list.world_steps;
         const auto items_from = std::chrono::steady_clock::now();
         rt_scene_items(pass, in);
@@ -1696,13 +1712,6 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             w.near_plane = projection.near_z > 0.0f ? projection.near_z : 10.0f;
             w.water_drawn = rt_->frame_water_drawn;
             w.focus = rt_->frame_cue_on ? water::Vec3{rt_->frame_cue[0][0], rt_->frame_cue[0][1], rt_->frame_cue[0][2]} : w.eye;
-            // A run of fixed steps: the game's own frames, standing while the world is held.
-            const bool water_moved = core::rt_water_moves(fixed_steps, in.reference || in.paths, in.stage_seconds, rt_->water_stage_seconds);
-            rt_->water_stage_seconds = in.stage_seconds;
-            if (water_moved) {
-                rt_->water_seconds = fixed_steps ? static_cast<double>(list.game_frame) / ::galaxy::kGameStepRate
-                                                 : std::chrono::duration<double>(clock_now.time_since_epoch()).count();
-            }
             w.time = rt_->water_seconds;
             // Held, no wave comes due: one whose turn fell in a frame of the same time would change the water under a reference.
             w.frame_dt = !water_moved ? 0.0 : rt_->frame_interval > 0.0f ? rt_->frame_interval : 1.0 / 60.0;
@@ -2764,6 +2773,7 @@ void RenderCore::rt_review_hidden() {
         // to TrampleStar under the traced one, and the wall shade laid an 8 x 8 mask's ring on the traced wall.
         {
             std::vector<std::uint32_t>& review_hidden = rt_->frame_hidden_review;
+            const bool by_sea = walk_.eye_water.known() && rt_->water_stood(frame_index_);
             for (std::uint32_t p = 0; p < list.pass_count; ++p) {
                 const NebulaFramePass& draws = list.passes[p];
                 if (draws.kind != NEBULA_PASS_DRAW) {
@@ -2782,12 +2792,14 @@ void RenderCore::rt_review_hidden() {
                     d.site_shader = program_written(pipeline.desc.vertex) ? rt_site_shader(pipeline.desc.vertex) : 0u;
                     d.state = pipeline.desc.state;
                     d.clear_traced = clear_traced;
+                    d.by_sea = by_sea;
                     switch (core::rt_stands_for(d)) {
                     case core::RtStandsFor::None: break;
                     case core::RtStandsFor::GameShadow:
                     case core::RtStandsFor::FloorCopy: review_hidden.push_back(i); break;  // the scene's: its review list
                     case core::RtStandsFor::MirrorView:
                     case core::RtStandsFor::ShadowCapture:
+                    case core::RtStandsFor::WaterBall:
                     case core::RtStandsFor::WallShade: site_hidden.push_back(i); break;  // left out in whichever layer
                     }
                 }

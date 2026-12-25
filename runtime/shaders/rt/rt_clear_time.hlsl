@@ -286,6 +286,7 @@ void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID) {
         return;
     }
     const int2 pixel = int2(id.xy);
+    rt_eye_side_clear(pixel);
     const float4 guide = g_guide.Load(int3(pixel, 0));
     // Left out this frame, and not traced as a lone one (rt_checker_lone: rt_transmit.hlsl and rt_clear.hlsl wrote it).
     const bool skipped = rt_checker_skipped(id.xy) && !rt_checker_lone(pixel, g_guide, width, height);

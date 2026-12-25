@@ -90,6 +90,7 @@ cbuffer FrameConstants : register(b0) {
                             // stage (rt_walk.h RtSkyAxis); 0: none known yet
     float4 g_water_low;     // xyz: the box every water face a ray can meet lies in this frame, in g_world_from_eye's world
     float4 g_water_high;    // (rt_walk.h RtWaterBox; rt_shade.hlsli rt_water_on_way); w unused
+    float4 g_eye_sea;       // on a frame of halves (rt_eye_halves) the way out of the water by the eye, in its space, and its height over the sea; else 0
 };
 
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).
@@ -99,13 +100,29 @@ float3 rt_lin(float3 c) {
     return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
 }
 
-// The camera stands under water (g_more.z bit 12): a constant in a build made for one side of the surface (RT_EYE_UNDER).
+// The camera stands under water (g_more.z bit 12): a constant in a build made for one side of the surface (RT_EYE_UNDER). On a frame of halves the
+// pixel's look does (rt_eye_side).
+static bool s_rt_eye_other = false;  // this pixel's look begins on the other side than the eye
 bool rt_eye_under() {
 #ifdef RT_EYE_UNDER
     return RT_EYE_UNDER;
 #else
-    return (g_more.z & 4096u) != 0u;
+    return ((g_more.z & 4096u) != 0u) != s_rt_eye_other;
 #endif
+}
+// A frame of halves: the camera goes through the water's face (rt_walk.h rt_eye_halves). An eye that is a point is on one side of it alone, and
+// between two pictures the whole of it went over; so on these frames the eye is a lens: a pixel's look begins kEyeLens ahead, over the sea or
+// under it as that place is, and the picture has the wave's line across it, water under it and air over it.
+static const float kEyeLens = 25.0f;  // rt_walk.h kRtEyeLens
+bool rt_eye_halves() {
+    return any(g_eye_sea.xyz != 0.0f);
+}
+void rt_eye_side(bool under) {
+    s_rt_eye_other = under != ((g_more.z & 4096u) != 0u);
+}
+// How far `place` stands over the sea's face, by the way the face lies at the eye.
+float rt_sea_over(float3 place) {
+    return dot(g_eye_sea.xyz, place) + g_eye_sea.w;
 }
 
 // The way toward the sun's middle where the eye is: under water bent down through the surface by Snell's law, so a low sun still
@@ -226,7 +243,7 @@ static const uint kOwnWhole = 0x80000000u;
 static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEmissive = 6u, kClassPainted = 7u, kClassTranslucent = 8u,
                   kClassWater = 9u, kClassWaterFoam = 10u;
 // What S.material's b says of a pixel beside its class (rt_common.hlsli).
-static const uint kSurfaceLit = 16u, kSurfaceEmissive = 32u, kSurfaceEnvironment = 64u, kSurfaceTwoSided = 128u;
+static const uint kSurfaceLit = 16u, kSurfaceEmissive = 32u, kSurfaceUnder = 64u, kSurfaceTwoSided = 128u;
 // Whether a pixel of a surface takes no traced light, by that b: a thing that shows itself, whose light is the game's picture's own; under a clear coat it still mirrors.
 // The lamps, the lines and the denoiser leave it out.
 bool rt_takes_none(float material) {

@@ -1895,6 +1895,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
     // in.wave_origin once the eye is far from the stage's origin (rt_glue.cpp kRtSharcAnchorStep).
     rings_placed_ = false;
     ring_bodies_placed_.fill(false);
+    const auto waited = report.waiting;
     water_table_.clear();
     const auto first = static_cast<std::uint32_t>(scene_.placed().size());  // the rings follow one another from here
     std::vector<std::uint32_t> bodies;                                      // each placed ring's body
@@ -1919,6 +1920,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         rings_placed_ = true;
         ring_bodies_placed_[ring.owner] = true;
     }
+    water_stood_ = rings_placed_ && report.waiting == waited ? in.frame_index : water_stood_;
     const bool waves = sea_now_[0].texture != nullptr;
     if (bodies.empty() && !waves) {
         return;
@@ -1954,7 +1956,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         const std::span<const rt::RtWaterRow> rows = water_scene_.body_rows(bodies[n]);
         water_table_[ring] = static_cast<std::uint32_t>(water_table_.size() * 4u);
         water_table_[ring + 1u] = static_cast<std::uint32_t>(rows.size());
-        water_table_[ring + 3u] = rt::rt_water_slide(rows) ? 1u : 0u;
+        water_table_[ring + 3u] = (rt::rt_water_slide(rows) ? 1u : 0u) | (water_scene_.wound_under(bodies[n]) ? 2u : 0u);
         float along = 0.0f;
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const rt::RtWaterRow& row = rows[r];
@@ -2434,7 +2436,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The light volume where the stage has air, wherever the camera is under water (the water the medium on the eye's
     // way, rt_scatter.hlsl: its scattered light and the lamps' glow in it, in a stage with no air too), and wherever a
     // beam's cone shines (its own dust lit in a stage with no air).
-    plan_in.volume = ((in.air > 0.0f && std::isfinite(in.air)) || in.under_water || in.beams) && volume_level(in.parts) != 0u;
+    plan_in.volume = ((in.air > 0.0f && std::isfinite(in.air)) || in.under_water || eye_halves(in) || in.beams) && volume_level(in.parts) != 0u;
     plan_in.denoiser = rt::nrd_library() != nullptr;
     plan_in.preset = rt_denoise_preset(in.parts);
     const RtPlan plan = rt_plan(plan_in);
@@ -2726,6 +2728,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.room, in.room, sizeof(fc.room));
     std::memcpy(fc.sky_axis, in.sky_axis, sizeof(fc.sky_axis));
     water_box_.write(fc.water_low, fc.water_high);
+    if (eye_halves(in)) {
+        std::memcpy(fc.eye_sea, in.eye_sea, sizeof(fc.eye_sea));
+    }
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
@@ -2944,6 +2949,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                                      written[static_cast<std::size_t>(RtRes::Material2)] != 0u
                                  ? 1u
                                  : 0u;
+                // g_pass.w 1: this frame's clear layer says on which side of the sea each pixel is, whoever reads the surface.
+                pc.pass[3] = plan.clear && written[static_cast<std::size_t>(RtRes::Material2)] != 0u ? 1u : 0u;
             } else if (node.shader == RtShader::PrimaryVis) {
                 pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
@@ -3114,6 +3121,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             beside.groups_at = binds.groups_at;
             done = done && backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u, in.under_water), beside,
                                              staged.groups[0], staged.groups[1]);
+            if (done && node.shader == RtShader::Transmit && eye_halves(in)) {  // the water's looks that begin on the other side than the eye
+                beside.write_apart = true;
+                done = backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u, !in.under_water), beside,
+                                         staged.groups[0], staged.groups[1]);
+            }
             if (done && node.shader == RtShader::SharcClear) {  // the cache's other table
                 rt::PassBinds second = binds;
                 second.sharc_hash_write = sharc_hash_[sharc_rest_ ^ 1u];

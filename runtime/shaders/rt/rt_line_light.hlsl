@@ -135,7 +135,7 @@ struct LineFace {
 // drawn by what it shows, for the one shadow ray (`u` a number from 0 to 1).
 float4 lines_shine(LineOn on, LineFace face, bool fine, float u, out uint shown) {
     const float laid = line_unpack(s_patch[on.patch_ + 2u]).w;  // what they lay on the patch
-    const bool under = (g_more.z & 4096u) != 0u;
+    const bool under = rt_eye_under();
     const float2 alphas = rt_lobe_alphas(face.lobes.body, face.lobes.body.base), rough = sqrt(float2(face.lobes.body.base, face.lobes.coat.base));
     const bool body = !fine || !face.wide, over = fine && face.lobes.coat.mirror.x > 0.0f;  // the lobes it sums: the body's, the coat's
     const float sharp = max(min(body ? min(alphas.x, alphas.y) : 1.0f, over ? face.lobes.coat.base : 1.0f), kPbrAlphaLeast);
@@ -246,6 +246,9 @@ void line_pixel(int2 pixel, uint quarter, uint asked, uint many) {
         return;  // (nothing takes from the sky)
     }
     const float4 normals = g_normals.Load(int3(pixel, 0)), material = g_material.Load(int3(pixel, 0));
+    [branch] if (rt_eye_halves()) {
+        rt_eye_side((uint(material.b * 255.0f + 0.5f) & kSurfaceUnder) != 0u);
+    }
     const uint item = g_item_map.Load(int3(pixel, 0)).x, seed = uint(pixel.x) + uint(pixel.y) * 8192u + g_more.y * 9781u;
     const RtSurface s = rt_surface(pixel, guide, normals, 0.0f);
     const PbrSurface made = mirror_surface(item, material, g_base.Load(int3(pixel, 0)).rgb);

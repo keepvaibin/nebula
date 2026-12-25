@@ -196,7 +196,7 @@ RtStrandLight line_lays(LampLine line_, RtSeen seen, float3 n) {
 float4 line_adds(LampLine line_, RtSeen seen, float3 n) {
     const RtStrandLight lays = line_lays(line_, seen, n);
     const float way = max(length(lays.to), 1.0f);
-    return float4(line_.colour * lays.share * ((g_more.z & 4096u) != 0u ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)), dot(line_.colour, kLuminance) * lays.share / way);
+    return float4(line_.colour * lays.share * (rt_eye_under() ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f)), dot(line_.colour, kLuminance) * lays.share / way);
 }
 
 // The segment of line `index` a highlight's shadow ray goes to: one by what it lays there, as for its light, so a line has one shadow.

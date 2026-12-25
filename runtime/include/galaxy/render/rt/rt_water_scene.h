@@ -120,6 +120,11 @@ inline constexpr std::uint32_t kRtWaterRowsMost = 64u;
 // turn from the first's or more. A ring that lies level (Sea Slide's) is none.
 [[nodiscard]] bool rt_water_slide(std::span<const RtWaterRow> rows) noexcept;
 
+// How far the surface as it is drawn stands over its still level at `at`, a place by it, at `seconds` of display time (RtWaterView::time): a
+// sea's swell, under 0 in its hollows; 0 for all other water (a ring's: RtWaterScene::raised). The wind's waves over it are the card's alone.
+inline constexpr float kRtRaisedBy = 200.0f;  // a place this far over or under a sea's level is by it
+[[nodiscard]] float rt_water_raised(std::span<const water::FluidBodyDesc> bodies, water::Vec3 at, double seconds) noexcept;
+
 class RtWaterScene {
 public:
     RtWaterScene() = default;
@@ -170,6 +175,12 @@ public:
     [[nodiscard]] std::span<const RtWaterRow> body_rows(std::uint32_t body) const noexcept {
         return body < bodies_.size() ? std::span<const RtWaterRow>(bodies_[body].rows) : std::span<const RtWaterRow>{};
     }
+    // Whether a body's triangles face down into its water: a flat body's lie in its frame's side and front, which turn round the way down; a
+    // channel's and a ball's face out of it.
+    [[nodiscard]] bool wound_under(std::uint32_t body) const noexcept { return body < bodies_.size() && bodies_[body].clipmap; }
+    // rt_water_raised over the stage's, and a ring's own waves (OceanRing's, those Mario swims on) as the last frame recorded drew them: Sea
+    // Slide's stand up to 180 units over its rail, and its water drew as from over it with the camera that far under it.
+    [[nodiscard]] float raised(water::Vec3 at, double seconds) const;
     // The bed under a body (null past the stage's bodies, or where its stage gives it none).
     [[nodiscard]] const water::DepthField* bed(std::uint32_t body) const noexcept {
         return body < beds_.size() && beds_[body].width != 0u ? &beds_[body] : nullptr;
@@ -183,6 +194,8 @@ private:
     water::Vec3 last_focus_{};
     water::Vec3 last_eye_{};
     bool focus_known_ = false;
+    std::vector<water::WaterBodyState> drawn_;  // each body's waves as the last frame recorded drew them (none before the first), Mario there
+    water::Vec3 drawn_focus_{};
     // What a body is drawn with, whole for one place of the eye.
     struct Mesh {
         bool built = false;

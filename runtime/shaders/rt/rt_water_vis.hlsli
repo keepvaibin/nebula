@@ -27,28 +27,77 @@ float water_vis_reach(float drawn_z) {
 // units of the ray (rt_eye_ray: the place is the ray times it), or false where the ray meets none within `reach` and
 // `items` of the frame's table. An item so marked with no ring under it is an effect's bubbles, which no raster draws as
 // spheres, or a water mesh the raster draws with holes: `triangle_` names the one of its own the ray met; kItemNoTriangle for a ring.
-bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out uint triangle_, out float t) {
+// On a frame of halves the look begins at the lens (rt_eye_halves), and `under` says whether it came to the ring from under it.
+bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out uint triangle_, out float t, out bool under) {
+    item = 0u;
+    triangle_ = kItemNoTriangle;
+    t = reach;
+    under = false;
+    const float from = rt_eye_halves() ? kEyeLens : 0.0f;
+    if (!(reach > from)) {
+        return false;
+    }
     RayDesc ray;
     ray.Origin = float3(0.0f, 0.0f, 0.0f);
     ray.Direction = rt_eye_ray(g_ray, centre);
-    ray.TMin = 0.0f;
+    ray.TMin = from;
     ray.TMax = reach;
     NEBULA_RAY_QUERY(RAY_FLAG_CULL_NON_OPAQUE) query;
     query.TraceRayInline(g_scene, RAY_FLAG_CULL_NON_OPAQUE, kMaskBlended, ray);
     query.Proceed();  // no candidate is left to judge: the walk ends on the nearest
-    item = 0u;
-    triangle_ = kItemNoTriangle;
-    t = reach;
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT || rt_hit_item(query.CommittedInstanceID()) >= items) {
         return false;
     }
     t = query.CommittedRayT();
     item = rt_hit_item(query.CommittedInstanceID());
     // No ring's: a bubble, or a water mesh whose own draw leaves holes in it (rt_walk.h rt_holed_flags).
-    if (rt_item_ring(g_at.x + item * kItemBytes) == 0u) {
+    const uint ring = rt_item_ring(g_at.x + item * kItemBytes);
+    if (ring == 0u) {
         triangle_ = rt_hit_triangle(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex());
+    } else {
+        // (A ring is placed with the turn that makes its front the side its corners go round clockwise on: Beach Bowl's, wound down into the
+        // water, shows its front from over it.)
+        under = query.CommittedTriangleFrontFace() != ring_wound_under(ring);
     }
     return true;
+}
+
+// The nearest ring of the sea from `origin` along `way`, no farther than `to`: how far, and whether the look came to it from under it. The two short
+// looks of a frame of halves, below.
+bool water_ring_near(float3 origin, float3 way, float to, uint items, out float t, out bool under) {
+    t = to;
+    under = false;
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = way;
+    ray.TMin = 0.0f;
+    ray.TMax = to;
+    NEBULA_RAY_QUERY(RAY_FLAG_CULL_NON_OPAQUE) query;
+    query.TraceRayInline(g_scene, RAY_FLAG_CULL_NON_OPAQUE, kMaskBlended, ray);
+    query.Proceed();
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT || rt_hit_item(query.CommittedInstanceID()) >= items) {
+        return false;
+    }
+    const uint ring = rt_item_ring(g_at.x + rt_hit_item(query.CommittedInstanceID()) * kItemBytes);
+    t = query.CommittedRayT();
+    under = query.CommittedTriangleFrontFace() != ring_wound_under(ring);
+    return ring != 0u;
+}
+// Whether the eye is under the sea as it is drawn, on a frame of halves: by a look straight up through it, from kEyeLook under the eye to as far over it.
+// rt_glue.cpp's own figure (g_eye_sea.w) has the swell and not the wind's waves, which stand some units off it; it stands where the look meets none.
+static const float kEyeLook = 40.0f;  // rt_walk.h kRtEyeLens and kRtEyeWaves
+bool water_eye_under(uint items) {
+    float t;
+    bool under;
+    return water_ring_near(-kEyeLook * g_eye_sea.xyz, g_eye_sea.xyz, 2.0f * kEyeLook, items, t, under) ? t > kEyeLook : g_eye_sea.w < 0.0f;
+}
+// The side the look through `centre` begins on, on a frame of halves, where it meets no water from the lens on: the eye's (`eye_under`), or the other
+// where it goes through the sea on its way to the lens. By no plane laid through the sea at the eye: a wave's face is tilted, a ball of water (Bonefin)
+// is round and a channel ends at its bank, and between the plane and the water the sky or a cave's wall stood in a flat strip of the wrong side.
+bool water_begins_under(float2 centre, uint items, bool eye_under) {
+    float t;
+    bool under;
+    return water_ring_near(float3(0.0f, 0.0f, 0.0f), rt_eye_ray(g_ray, centre), kEyeLens, items, t, under) ? !under : eye_under;
 }
 
 // How far along the eye's ray through `centre` the plane of item `item`'s triangle `triangle_` lies (rt_eye_ray's units),

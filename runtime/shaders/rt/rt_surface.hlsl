@@ -584,7 +584,23 @@ void main(uint3 thread : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 wi
                    (second || g_pass.y == 0u || !hidden_by_water(pixel))) {
             p = surface_pixel(pixel, named.x, named.y, depth, second);
         }
-        g_guide[id.xy] = rt_finite(p.guide);
+        // On a frame of halves the side its look begins on goes with the surface (kSurfaceUnder), and with a pixel of none (rt_air.hlsli
+        // rt_eye_side_column). The opaque layer's, seen through the sea, is the sea's; g_pass.w 1: the clear layer's surfaces are there to say it.
+        [branch] if (rt_eye_halves() && (!second || p.guide.a != 0.0f)) {
+            bool under;
+            if (second) {
+                under = rt_clear_under(pixel);
+            } else {
+                const float4 over = g_pass.w != 0u ? g_clear_guide.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+                const uint kind = over.a != 0.0f ? uint(g_clear_material.Load(int3(pixel, 0)).b * 255.0f + 0.5f) : 0u;
+                under = (kind & 15u) == kClassWater ? (kind & kSurfaceUnder) != 0u : g_pass.w != 0u && over.a == 0.0f ? rt_empty_under(over) : rt_look_under(pixel);
+            }
+            p.material.b += under ? float(kSurfaceUnder) / 255.0f : 0.0f;
+        }
+        // (One of the clear layer that is empty has its guide from rt_primary_vis.hlsl: none, and the side of the sea it is on.)
+        [branch] if (!second || named.x != 0u) {
+            g_guide[id.xy] = rt_finite(p.guide);
+        }
         g_normals[id.xy] = rt_finite(p.normals);
         if (second) {
             g_shape[id.xy] = rt_finite(p.shape);
