@@ -5618,6 +5618,13 @@ bool level_ground_is_lit_as_its_plane(bool planted) {
     // Wound the other way round, the same: a face looks where its vertices do.
     std::swap(corners[1], corners[2]), std::swap(corners[4], corners[5]), std::swap(corners[7], corners[8]), std::swap(corners[10], corners[11]);
     ok &= level() == lawn;
+    // The trench's floor meets the wall's foot, with vertices of its own: the wall between the two is lit with the lawn.
+    places.insert(places.end(), {0, 352, 0, 0, 352, 600, -60, 352, 0, -60, 352, 600});
+    own.insert(own.end(), {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}});
+    corners.insert(corners.end(), {6, 8, 7, 7, 8, 9});
+    for (const std::array<float, 3>& n : level()) {
+        ok &= n[1] > 0.9999f;
+    }
     // A hill's top, four slopes of one size: no plane holds most of it, and its own normal stays.
     places = {0, 100, 0, 300, 0, 300, 300, 0, -300, -300, 0, -300, -300, 0, 300};
     own.assign(5u, {0, 1, 0});
