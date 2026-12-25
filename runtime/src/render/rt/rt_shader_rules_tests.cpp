@@ -887,20 +887,40 @@ bool transmit_tells_its_pixels_apart_first() {
     return ok;
 }
 
-// The rolling rock's ruby (a deep stone) is polished round: its mirror, its highlight and its view through lie on its smooth shape, so one soft
-// highlight goes over it as it rolls. By the triangles' own normals, or by smaller faces still, each flashed white by itself.
-bool a_deep_stone_is_polished_round() {
+// The rolling rock's ruby (a deep stone) is polished round and looked into: its mirror, its highlights and its view through lie on its smooth
+// shape, so a few small highlights glide over it as it rolls (by the triangles' own normals each flashed white by itself), and inside stand the
+// large planes at its back, two deep, each one even pane of the stone's own red by its own normal.
+bool a_deep_stone_is_looked_into() {
     const std::string clear = shader("rt_clear.hlsl"), transmit = shader("rt_transmit.hlsl"), common = shader("rt_common.hlsli");
     const std::string mirror = body(clear, "void clear_pixel(uint3 id"), through = body(transmit, "void transmit_pixel(uint3 id, bool lone)");
     bool ok = expect(holds(mirror, "const float3 n = crystal && !deep ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ :") &&
                          holds(through, "const float3 n_eye = crystal && !deep_stone ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ :"),
                      "a deep stone's mirror and its view through are by its smooth shape, every other cut stone's by its facets");
     ok &= expect(!holds(common, "rt_deep_cut") && !holds(mirror, "rt_deep_cut") && !holds(through, "rt_deep_cut"), "it is not cut finer than its mesh");
-    ok &= expect(holds(mirror, "r = max(r, rt_studio(dir, n, 0.0f) * sqrt(whole));"), "it mirrors the studio's soft box alone: the strip was a bent bright line across it");
-    // One highlight: at 10 degrees from the sun's mirror less than half of it is left, at 25 none.
+    // The skin: small highlights, none of them on the rim, and no closed line round it.
+    const std::size_t from = mirror.find("if (deep && !under_look) {"), to = mirror.find("} else if (crystal && !under_look", from == std::string::npos ? 0u : from);
+    const std::string skin = from == std::string::npos || to == std::string::npos ? std::string() : mirror.substr(from, to - from);
+    ok &= expect(holds(skin, "r += max(g_sun_light.rgb, 0.0f) * deep_shine(n, look, dir);") && !holds(skin, "rt_studio"),
+                 "its highlights are its own small ones: the studio's box and strip lay across it as a bent bright line");
     const double sharp = constant(clear, "kDeepSparkSharp");
-    ok &= expect(std::pow(std::cos(10.0 * 3.14159265 / 180.0), sharp) < 0.5 && std::pow(std::cos(25.0 * 3.14159265 / 180.0), sharp) < 0.01, "its highlight is a small one");
-    ok &= expect(constant(transmit, "kDeepDark") < 0.1 && constant(transmit, "kDeepBright") <= 1.0, "it is dark under its highlight and never brighter inside than what lights it");
+    ok &= expect(std::pow(std::cos(5.0 * 3.14159265 / 180.0), sharp) < 0.25 && std::pow(std::cos(10.0 * 3.14159265 / 180.0), sharp) < 0.01, "the sun's spark is a small one");
+    const std::string shine = body(clear, "float3 deep_shine(float3 n, float3 look, float3 dir)");
+    ok &= expect(holds(shine, "side, float2(0.19f, 0.085f))") && holds(shine, "side, float2(0.15f, 0.10f))") && holds(shine, "return spots * smoothstep(0.15f, 0.4f, c) +"),
+                 "the studio's two ovals are small and stay off its rim");
+    ok &= expect(constant(clear, "kDeepRim") <= 0.25 && holds(shine, "* smoothstep(0.80f, 0.96f, where_);"), "its rim is dark, with a bright line only where the light stands");
+    // Inside: the first plane met and the one it sends the look back to, each by its own normal, in the stone's own hue.
+    ok &= expect(holds(through, "met.n = dot(h.ng, dir) < 0.0f ? h.ng : -h.ng;") && holds(through, "if (segment >= min(inside_segments, 2u)) {") &&
+                     holds(through, "dir = reflect(dir, met.n);"),
+                 "two planes deep, each one pane");
+    ok &= expect(holds(through, "passed = gem_hue(placed_cast) * gem_in_scatter(s.at, n_eye, look, lerp(sun_v, 1.0f, kDeepOpen)) * deep_light(n_eye, look, went_in, stone[0], stone[1]);"),
+                 "what is seen inside is of its own hue, never white");
+    // The brightest pane (its share 1, toward the light, past the critical angle) against the darkest, and neither brighter than what lights it.
+    const std::string light = body(transmit, "float deep_light(float3 n, float3 look, float3 in_, StonePlane first, StonePlane second)");
+    const double first = constant(transmit, "kDeepFirst"), second = constant(transmit, "kDeepSecond"), dark = constant(transmit, "kDeepDark");
+    ok &= expect(holds(light, "kDeepFirst * lerp(0.06f, 1.0f, first.own * sqrt(first.own)) * lerp(0.4f, 1.6f,") &&
+                     holds(light, "kDeepSecond * second.own * second.own * second.own * lerp(0.3f, 1.6f,"),
+                 "each pane by its own share and how it stands to the light");
+    ok &= expect((dark + first) / (dark + first * 0.06) > 4.0 && dark + first * 1.6 * 1.7 + second * 1.6 < 1.0, "its panes stand dark and bright against each other");
     return ok;
 }
 
@@ -3624,7 +3644,7 @@ int main(int argc, char** argv) {
     ok &= the_clear_layer_averages_light();
     ok &= a_dull_mirror_takes_the_skys_light();
     ok &= a_pale_stone_is_tinted_palely();
-    ok &= a_deep_stone_is_polished_round();
+    ok &= a_deep_stone_is_looked_into();
     ok &= a_glass_rim_goes_by_its_shine();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
