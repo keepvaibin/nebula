@@ -726,42 +726,6 @@ namespace {
         expand(rDst, pattern.c_str(), ppArgs, argCount);
     }
 
-    // A line too long in a language written without spaces (Japanese, Chinese), in two: between the characters at its
-    // middle, moved on past closing punctuation, which never starts a line. False when it has a break already.
-    bool breakUnspaced(MR::Text16& rText) {
-        char16_t* pText = rText.data();
-        s32 length = 0;
-        while (pText[length] != 0) {
-            if (pText[length] == u'\n') {
-                return false;
-            }
-            length++;
-        }
-        if (length < 2) {
-            return false;
-        }
-        pText = rText.grow(static_cast< u32 >(length) + 1, static_cast< u32 >(length) + 2);
-        s32 at = 0;
-        static const char16_t cClosing[] = u"\u3001\u3002\uFF0C\uFF0E\uFF01\uFF1F\uFF09\u300D\u300F)!?.,";
-        at = length / 2;
-        const auto closing = [](char16_t c) {
-            for (const char16_t* p = cClosing; *p != 0; p++) {
-                if (*p == c) {
-                    return true;
-                }
-            }
-            return false;
-        };
-        while (at < length - 1 && closing(pText[at])) {
-            at++;
-        }
-        for (s32 i = length; i >= at; i--) {
-            pText[i + 1] = pText[i];
-        }
-        pText[at] = u'\n';
-        return true;
-    }
-
     // NebulaText's `pId` with {n} as `number`.
     void getNumbered(MR::Text16& rDst, const char* pId, s32 number) {
         const MR::FormattedName digits("%d", static_cast< int >(number));
@@ -3294,7 +3258,7 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
     }
     setTextSize(mQuestionText, cTextSize + 1.0f);
     setText(mQuestionText, text.c_str());
-    // Too long for its window: broken at its spaces (or, written without spaces, in two), then smaller if need be.
+    // Too long for its window: broken at its spaces (or, written without spaces, between characters), then smaller if need be.
     const f32 room = cQuestionWidth - 48.0f;
     measure(mQuestionText, 4000.0f, &width, &height);
     if (width > room) {
@@ -3304,9 +3268,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         }
         if (spaced) {
             wrapWords(mQuestionText, text.c_str(), room, &width, &height);
-        } else if (breakUnspaced(text)) {
-            setText(mQuestionText, text.c_str());
-            measure(mQuestionText, 4000.0f, &width, &height);
+        } else {
+            breakLines(mQuestionText, text.c_str(), room, &width, &height);
         }
     }
     // Still too wide (a word longer than the window): smaller, down to cLeastScale of its size, as the long questions.

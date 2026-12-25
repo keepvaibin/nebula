@@ -29,6 +29,7 @@
 #include "galaxy/render/galaxy_select.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/render/renderer_choice.h"
 #include "galaxy/render/renderer_common.h"
@@ -60,6 +61,7 @@
 #include "galaxy/mods.h"
 #include "galaxy/game_paths.h"
 #include "galaxy/native_settings_pad.h"
+#include "galaxy/nrd_library.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/runtime_settings.h"
 #include "galaxy/wiimote_link.h"
@@ -91,8 +93,6 @@
 #include "galaxy/stats.h"
 #include "galaxy/save_transfer.h"
 #if defined(NEBULA_UPDATE_CHECK)
-#include "galaxy/nrd_library.h"
-#include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/update.h"
 #include "galaxy/vendor_download.h"
 #endif
