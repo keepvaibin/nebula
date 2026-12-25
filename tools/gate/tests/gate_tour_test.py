@@ -53,6 +53,6 @@ class GateTour(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    result = unittest.main(exit=False).result
+    result = unittest.main(argv=[sys.argv[0]], exit=False).result      # the gate gives every self-test --work
     print("gate_tour_test: %s (%d tests)" % ("pass" if result.wasSuccessful() else "FAIL", result.testsRun))
     sys.exit(0 if result.wasSuccessful() else 1)
