@@ -156,7 +156,7 @@ void test_only_what_is_there() {
     check(core.drawn(table) == kDisc, "a new device knows none until the models are told again");
 }
 
-// A list's second draw of a walk names its textures again, a target among them (the ending movie, a mirror drawn twice).
+// A list's second draw of a walk names its textures again: a target among them (a mirror drawn twice), a movie's planes.
 void test_a_target_is_no_picture() {
     Core core;
     (void)a_room(core);
@@ -165,6 +165,8 @@ void test_a_target_is_no_picture() {
     core.is_traced = true;
     check(drawn_picture(core.clean, core, 0x80000000u) == 0x80000000u && drawn_picture(core.clean, core, 0xFFFFFFFEu) == 0xFFFFFFFEu,
           "a target stays itself, and no list grows to its number");
+    check(drawn_picture(core.clean, core, 0x7FFFFF00u) == 0x7FFFFF00u && drawn_picture(core.clean, core, 0x7FFFFF02u) == 0x7FFFFF02u,
+          "nor to a movie's");
     check(drawn_picture(core.clean, core, 1u) == 40u, "and the disc's picture beside it still takes its copy");
 }
 
