@@ -99,7 +99,10 @@ uint held_ray(uint signal, int middle, uint own, uint item, out float4 about) {
     const RtRays rays = rt_rays(first[kind], square[kind], count[kind]);
     about = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint held = word;
-    [branch] if (cast_ ? !tile_steady(middle, signal) && rt_ray_kept(rays, top[kind]) < 1.0f : signal == kLamps || signal == kBounce) {
+    // The sky's light on Low is all or nothing in each ray (rt_indirect_sky.hlsl): a dark ray alone among light ones is no thing of the scene, and the denoiser that
+    // follows kept it as a black dot. There every pixel, with a ray or without, is given the mean of the rays about it.
+    const bool sky = signal == kBounce && rt_part(kPartIndirect) == 1u;
+    [branch] if (sky ? rays.count > 0.0f : cast_ ? !tile_steady(middle, signal) && rt_ray_kept(rays, top[kind]) < 1.0f : signal == kLamps || signal == kBounce) {
         float3 light = float3(0.0f, 0.0f, 0.0f);
         [loop] for (int n = 0; n < 25; ++n) {
             const int at = middle + (n / 5 - 2) * kTileSide + n % 5 - 2;
@@ -108,12 +111,17 @@ uint held_ray(uint signal, int middle, uint own, uint item, out float4 about) {
                 continue;
             }
             const float3 ray = denoise_light(s_rays[at][signal]);
+            if (sky) {
+                light += ray / rays.count;
+                about += float4(ray, 1.0f);
+                continue;
+            }
             const float kept = rt_mirror_kept(rays, luma, tile_steady(at, signal));
             light += (n == 12 ? kept : 0.0f) * ray + ray * (rt_ray_given(rays, luma, kept) / rays.count);
             const bool beside = abs(n % 5 - 2) <= 1 && abs(n / 5 - 2) <= 1 && (own >> uint(n) & 1u) != 0u;
             about += beside ? float4(ray * kept, 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         }
-        held = cast_ ? denoise_packed(light) : word;
+        held = cast_ || sky ? denoise_packed(light) : word;
     }
     return held;
 }
