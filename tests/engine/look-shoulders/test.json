@@ -1,0 +1,134 @@
+{
+  "harness": 1,
+  "name": "look-shoulders",
+  "about": "Mario waits in Gusty Garden and looks at the Star Bunny on his right: his right shoulder stays lifted by the whole 8 units, step for step as on the console (read from the original over 1553 steps of the wait). The neck's limit once held the shoulder back with the head: the waiting animation turns the head by itself, so the shoulder fell from 8 to 0, the last 3.4 in one step, and rose again every three seconds.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "CosmosGardenGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderR"
+      ],
+      "fact": "at40.ShoulderR"
+    },
+    {
+      "at": 40,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderL"
+      ],
+      "fact": "at40.ShoulderL"
+    },
+    {
+      "at": 80,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderR"
+      ],
+      "fact": "at80.ShoulderR"
+    },
+    {
+      "at": 80,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderL"
+      ],
+      "fact": "at80.ShoulderL"
+    },
+    {
+      "at": 100,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderR"
+      ],
+      "fact": "at100.ShoulderR"
+    },
+    {
+      "at": 100,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderL"
+      ],
+      "fact": "at100.ShoulderL"
+    },
+    {
+      "at": 120,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderR"
+      ],
+      "fact": "at120.ShoulderR"
+    },
+    {
+      "at": 120,
+      "call": "MR::getPlayerJointOffset",
+      "signature": "f32(const char *)",
+      "args": [
+        "ShoulderL"
+      ],
+      "fact": "at120.ShoulderL"
+    },
+    {
+      "at": 130,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "at40.ShoulderR",
+      "near": 8.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at40.ShoulderL",
+      "near": 0.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at80.ShoulderR",
+      "near": 8.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at80.ShoulderL",
+      "near": 0.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at100.ShoulderR",
+      "near": 8.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at100.ShoulderL",
+      "near": 0.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at120.ShoulderR",
+      "near": 8.0,
+      "within": 0.1
+    },
+    {
+      "fact": "at120.ShoulderL",
+      "near": 0.0,
+      "within": 0.1
+    }
+  ]
+}

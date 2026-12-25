@@ -101,6 +101,10 @@ namespace MR {
     // mode 0, in the model and in the pose drawn) and its first joint is where he is. The checks that failed (0: none),
     // 0xffffffff without a player.
     u32 checkPlayerMirrorDraw();
+    // How far the look at a target has moved one of the player's joints along its own x (tests/engine/look-shoulders):
+    // MarioAnimator::setHoming lifts ShoulderR for a target on his right, ShoulderL for one on his left. -1 without a
+    // player.
+    f32 getPlayerJointOffset(const char* pJoint);
 }  // namespace MR
 
 // MarioActor::mModHidden's bits (player.set_drawn; luma_player.h LUMA_PLAYER_DRAWN_*).
