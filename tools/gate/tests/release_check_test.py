@@ -395,6 +395,21 @@ case("a unit test program in the folder", lambda folder: (folder / "galaxy_rt_ca
 case("the game's program file inside the .tar.gz", linux({"disc/main.dol": b"x"}), False, ["files/disc/main.dol: a Nintendo game file"])
 case("a packed game inside a mod inside the .tar.gz", linux({"game.pak": b"x"}), False, ["files/game.pak: a Nintendo game file"])
 case("a game archive inside Setup's payload", windows_setup({"app/data/Mario.arc": b"x"}), False, ["app/data/Mario.arc: a Nintendo game file"])
+case("the denoiser plug-in inside the .tar.gz", linux({"plugins/nrd/libnebula_nrd.so": b"x"}), False,
+     ["files/plugins/nrd/libnebula_nrd.so: a library of NVIDIA's"])
+case("Streamline inside Setup's payload", windows_setup({"app/vendor/sl.interposer.dll": b"x"}), False,
+     ["app/vendor/sl.interposer.dll: a library of NVIDIA's"])
+
+
+def denoiser_archive(name):
+    def build(folder):
+        with zipfile.ZipFile(folder / name, "w") as archive:
+            archive.writestr("libnebula_nrd.so", b"\x7fELF")
+    return build
+
+
+case("the denoiser plug-in in its own archive", denoiser_archive("nebula-nrd-linux64.zip"), True)
+case("the denoiser plug-in in another archive", denoiser_archive("Nebula-macOS.zip"), False, ["libnebula_nrd.so: a library of NVIDIA's"])
 case("the Linux program with the tracer", linux({"nebula": PROGRAM}), True)
 case("the Linux program without the tracer", linux({"nebula": b"\x7fELF no shaders"}), False, ["files/nebula: holds no ray tracer"])
 case("Setup's Vulkan program without the tracer", windows_setup({"app/NebulaVk.exe": b"MZ no shaders"}), False,

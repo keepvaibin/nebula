@@ -2,8 +2,8 @@
 
     python -X utf8 -I tools/gate/tests/tier0_rules_test.py
 
-Each fault is planted alone in a scratch tree that passes without it: the removed denoiser's name in a shader, a setting and a text
-row; a license file without a section, a section without its file, a stated version the vendored file does not say, a fetched source and a downloaded library nobody names, a font
+Each fault is planted alone in a scratch tree that passes without it: a source file of NVIDIA's denoiser with its license's words and
+without them, a compiled part, an archive and a renamed one; a license file without a section, a section without its file, a stated version the vendored file does not say, a fetched source and a downloaded library nobody names, a font
 without its license, and a language whose font lacks a character. Exit 0 when every case holds.
 """
 import pathlib
@@ -44,8 +44,9 @@ GOOD = {
     "third_party/stb/LICENSE": "MIT\n",
     "third_party/stb/stb_image.h": "/* stb_image - v2.30 - public domain image loader */\n",
     "CMakeLists.txt": 'FetchContent_Declare(widget\n  URL https://github.com/maker/widget/archive/v1.zip\n  URL_HASH SHA256=00)\n',
-    "runtime/src/vendor_download.cpp": 'part.path = L"/Maker/Streams/releases/download/v1/a.zip";\n',
-    "runtime/src/render/rt/rt_denoiser.cpp": "// the denoisers\nint standard = 1;\n",
+    "runtime/src/vendor_download.cpp": 'part.url = "https://github.com/Maker/Streams/releases/download/v1/a.zip";\n',
+    # Our own side of the denoiser names it, and says whose it is.
+    "runtime/src/render/rt/rt_nrd_adapter.cpp": "// Calls NVIDIA NRD's plug-in: REBLUR and SIGMA. NRD_NONE and m_Time are two names.\nint nebula_nrd = 1;\n",
     "assets/fonts/face/Face.ttf": "font",
     "assets/fonts/face/OFL.txt": "OFL",
     "docs/modding/reference/validator-rules.md": "# Rules\n\n| Code | Level | Words |\n|---|---|---|\n| L100 | Error | {mod}: {why}. |\n| L101 | Note | {mod}. |\n\n"
@@ -57,10 +58,17 @@ GOOD = {
     "crates/luma-validate/src/saved.rs": "//! luma-saved\t3\npub const FORM: u32 = 3;\n",
 }
 FAULTS = (
-    ("a shader that packs for the removed denoiser", "runtime/shaders/rt/rt_nrd_pack.hlsl", "// NRD front end\n", "removed-names"),
-    ("a setting that names it", "runtime/src/render/rt/rt_denoiser.cpp", "const int kRtDenoiserNrd = 3;\n", "removed-names"),
-    ("a text row that names it", "localization/NebulaText.tsv", "S.NRD\tNRD\n", "removed-names"),
-    ("a Python tool that names it", "tools/x.py", "nrd = 1\n", "removed-names"),
+    ("a source file under NVIDIA's license", "tools/nrd_plugin/Timer.h", "// NVIDIA CORPORATION and its licensors retain\n// all intellectual property\n",
+     "Timer.h: under NVIDIA's"),
+    ("a shader with the license's words taken off", "runtime/shaders/rt/blur.hlsl", "Texture2D<float> gIn_ViewZ;\nfloat2 gRectSize;\nbool gOrthoMode;\n",
+     "blur.hlsl: text of NVIDIA's denoiser"),
+    ("a C++ file of it, in a document", "docs/notes.md", "m_Desc = {}; m_Time = 0; m_Delta = NRD_NONE;\n", "docs/notes.md: text of"),
+    ("its shader by name", "third_party/x/REBLUR_Blur.cs.hlsl", "void main() {}\n", "REBLUR_Blur.cs.hlsl: a file of"),
+    ("its settings by name", "runtime/include/NRDSettings.h", "\n", "NRDSettings.h: a file of"),
+    ("the plug-in", "platform/libnebula_nrd.so", "\x7fELF", "libnebula_nrd.so: a file of"),
+    ("the plug-in's archive", "installer/nebula-nrd-win64.zip", "PK", "nebula-nrd-win64.zip: a file of"),
+    ("the table of its compiled shaders", "runtime/src/nebula_nrd_programs.cpp", "\n", "nebula_nrd_programs.cpp: a file of"),
+    ("the plug-in under another name", "assets/denoiser.bin", "MZ\0\0nebula_nrd_create\0", "denoiser.bin: the denoiser plug-in"),
     ("a license file without a section", "third_party/xess/LICENSE.txt", "Intel\n", "third_party/xess/LICENSE.txt"),
     ("a section that names a file that is not there", "THIRD-PARTY-NOTICES.md",
      GOOD["THIRD-PARTY-NOTICES.md"] + "`third_party/gone/LICENSE`\n", "third_party/gone/LICENSE"),
@@ -71,7 +79,10 @@ FAULTS = (
     ("a fetched source nobody names", "CMakeLists.txt",
      GOOD["CMakeLists.txt"] + "  URL https://github.com/maker/gadget/archive/v1.zip\n", "gadget"),
     ("a downloaded library nobody names", "runtime/src/vendor_download.cpp",
-     'part.path = L"/Other/Library/releases/download/v1/a.zip";\n', "Other/Library"),
+     GOOD["runtime/src/vendor_download.cpp"] + 'part.url = "https://github.com/Other/Library/releases/download/v1/a.zip";\n', "Other/Library"),
+    ("a source the denoiser's build fetches and nobody names", "tools/nrd_plugin/CMakeLists.txt", "GIT_REPOSITORY https://github.com/maker/noise.git\n", "noise"),
+    ("a denoiser's address nobody names", "runtime/include/galaxy/nrd_packages.h", '    "https://github.com/Other/Plugin/releases/download/v1/a.zip",\n', "Other/Plugin"),
+    ("downloads this check no longer reads", "runtime/src/vendor_download.cpp", 'part.url = kHost + kPath;\n', "no address of a download"),
     ("a font without its license", "assets/fonts/plain/Plain.ttf", "font", "without its license"),
     ("a kept report described in another form", "crates/luma-validate/src/saved.rs", "//! luma-saved\t2\npub const FORM: u32 = 3;\n", "describes form 2"),
     ("a reason the document has not", "localization/NebulaText.tsv", GOOD["localization/NebulaText.tsv"] + "Validator.Rt.New\tnew words\n", "Rt.New: not in the document"),
@@ -82,24 +93,13 @@ FAULTS = (
 )
 
 OWED_DOC, rules.OWED_DOC = rules.OWED_DOC, ""
-# A list of the test's own: the tree's grows shorter, and may be empty one day.
-OWED, rules.OWED = rules.OWED, (("tools/owed_file.py", "a test's file"), ("tools/owed_folder/", "a test's folder"))
 with tempfile.TemporaryDirectory() as tmp:
     for number, (what, name, text, says) in enumerate(((None, None, None, None), *FAULTS)):
         tree = pathlib.Path(tmp) / str(number)
         for good, body in GOOD.items():
             write(tree, good, body)
-        # The places that still owe their edit, so that their lines in OWED are not stale.
-        for place, _ in rules.OWED:
-            write(tree, place + "owed.py" if place.endswith("/") else place, "// NRD\n")
         if name is None:
             check(not found(tree), "the scratch tree passes: %s" % found(tree))
-            for place, _ in rules.OWED:
-                name = place + "owed.py" if place.endswith("/") else place
-                write(tree, name, "// clean\n")
-                check(any(place in line and "take its line out of OWED" in line for line in found(tree)),
-                      "an owed place that was mended is said: %s" % found(tree))
-                write(tree, name, "// NRD\n")
             continue
         write(tree, name, text)
         lines = found(tree)
@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("### Tables of surfaces, lamps, water and skies" in (tree / "docs/modding/reference/validator-rules.md").read_text(encoding="utf-8"), "a new family has its heading")
     rules.OWED_DOC = "x"
     check(any("empty OWED_DOC" in line for line in rules.validator_doc(tree, quiet)), "an owed document that was mended is said")
-rules.OWED, rules.OWED_DOC = OWED, OWED_DOC
+rules.OWED_DOC = OWED_DOC
 
 # The disc's fonts draw every text: the tree's own check of the texts against the disc font's measures is run and what it
 # names is said; one without the other is refused; a font of Nebula's own, planted where a package or the program would

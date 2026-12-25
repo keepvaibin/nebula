@@ -1,0 +1,7 @@
+This software contains source code provided by NVIDIA Corporation.
+
+This is the denoiser plug-in of Nebula Engine, used by its Ray Traced look. It is built from NVIDIA Real-Time Denoisers
+(NRD) 4.18.0, which is under the NVIDIA RTX SDKs License: see NRD-LICENSE.txt beside this file. It is provided for use
+with Nebula Engine only. NVIDIA does not sponsor or endorse Nebula Engine.
+
+It also contains these libraries, which NRD uses, under the MIT License:

@@ -137,6 +137,94 @@ const std::vector<wstring>& RunningPrograms() {
     return names;
 }
 
+// ---- the ray tracing denoiser ------------------------------------------------------------------------------------
+
+namespace denoiser {
+namespace {
+const galaxy::NrdPackage* g_test = nullptr;
+constexpr DWORD kTimeoutMs = 3000;             // each step of the connection
+constexpr ULONGLONG kLongestMs = 60000;        // the whole download
+const wchar_t* const kFolder = L"plugins\\nrd";
+
+wstring FileIn(const wstring& folder, const galaxy::NrdFile& file) { return PathCombine(folder, Widen(file.name)); }
+
+bool Whole(const wstring& folder) {
+    for (const galaxy::NrdFile& file : Package().files) {
+        const wstring path = FileIn(folder, file);
+        if (!FileExists(path) || FileSize(path) != static_cast<long long>(file.size) || Sha256File(path) != Widen(file.sha256)) return false;
+    }
+    return true;
+}
+
+// The archive's bytes, their size and SHA-256 right; a Web error where they cannot be read.
+Bytes Download(const CancelToken& cancel) {
+    const galaxy::NrdPackage& package = Package();
+    const wstring url = Widen(package.url);
+    const ULONGLONG started = GetTickCount64();
+    HttpRequest request(url, L"GET", http::kSetupAgent, true, kTimeoutMs);
+    request.Send();
+    if (request.Status() != 200) http::FailStatus(url, request.Status());
+    Bytes bytes(static_cast<size_t>(package.size) + 1);    // one more: an archive that is longer is seen
+    size_t have = 0;
+    while (have < bytes.size()) {
+        cancel.ThrowIfCanceled();
+        if (GetTickCount64() - started > kLongestMs) Fail(ErrorKind::Web, L"The download took too long.");
+        const size_t read = request.Read(bytes.data() + have, bytes.size() - have);
+        if (read == 0) break;
+        have += read;
+    }
+    bytes.resize(have);
+    if (have != package.size || Sha256Bytes(bytes.data(), have) != Widen(package.sha256))
+        Fail(ErrorKind::InvalidData, L"The download does not match its checksum.");
+    return bytes;
+}
+}  // namespace
+
+const galaxy::NrdPackage& Package() { return g_test ? *g_test : galaxy::kNrdWin64; }
+void UseForTest(const galaxy::NrdPackage* package) { g_test = package; }
+bool Holds(const wstring& folder) { return FileExists(FileIn(PathCombine(folder, kFolder), Package().files[0])); }
+
+bool Put(const wstring& app, const std::vector<wstring>& folders, bool download, const CancelToken& cancel,
+         const std::function<void(const wstring&)>& log) {
+    const wstring target = PathCombine(app, kFolder);
+    try {
+        for (const wstring& folder : folders) {
+            const wstring from = PathCombine(folder, kFolder);
+            if (!Whole(from)) continue;
+            CreateDirs(target);
+            for (const galaxy::NrdFile& file : Package().files) CopyFileOrThrow(FileIn(from, file), FileIn(target, file), true);
+            if (!Whole(target)) Fail(ErrorKind::InvalidData, L"Its copy does not match its checksum.");
+            log(L"The ray tracing denoiser was kept from " + from);
+            return true;
+        }
+        if (!download) return false;
+        const Bytes archive = Download(cancel);
+        const auto zip = ZipReader::OpenMemory(archive.data(), archive.size());
+        CreateDirs(target);
+        for (const galaxy::NrdFile& file : Package().files) {
+            const ZipReader::Entry* entry = zip->Find(file.name);
+            if (!entry) Fail(ErrorKind::InvalidData, L"The download has no " + Widen(file.name) + L".");
+            const Bytes bytes = zip->Read(*entry, file.size);
+            WriteAllBytes(FileIn(target, file), bytes.data(), bytes.size());
+        }
+        if (!Whole(target)) Fail(ErrorKind::InvalidData, L"A file of the download does not match its checksum.");
+        log(L"The ray tracing denoiser (NVIDIA NRD) was downloaded.");
+        return true;
+    } catch (const std::exception& error) {
+        try {
+            if (DirExists(PathCombine(app, L"plugins"))) DeleteTree(PathCombine(app, L"plugins"));
+        } catch (const std::exception&) {
+            // What stays is not the plug-in: the game checks it before it loads it.
+        }
+        if (IsKind(error, ErrorKind::Canceled)) throw;
+        log(L"The ray tracing denoiser was not installed: " + ErrorText(error) +
+            L" Nebula is complete without it and offers the download when Ray Tracing is turned on.");
+        return false;
+    }
+}
+
+}  // namespace denoiser
+
 // ---- system checks -----------------------------------------------------------------------------------------------
 
 namespace {
@@ -814,6 +902,21 @@ struct InstallEngine::Impl {
         }
     }
 
+    // The denoiser of the version installed now, else the one the game downloaded into the player's folder, else a download.
+    void PutDenoiser(const wstring& app, const std::optional<InstalledInfo>& current) {
+        std::vector<wstring> folders;
+        bool wanted = request.Denoiser;
+        if (current) {
+            folders.push_back(layout.VersionDir(current->Version));
+            wanted = wanted || denoiser::Holds(folders.back());
+        }
+        if (wanted) {
+            folders.push_back(paths::DataRoot());
+            Stage(0.90, 0.04, Of(L"Downloading the ray tracing denoiser"));
+        }
+        denoiser::Put(app, folders, wanted, cancel, [this](const wstring& line) { Log(line); });
+    }
+
     // Asks until nothing of Nebula runs from `folder`; unattended (or on Cancel) it fails.
     void WaitUntilClosed(const wstring& folder) {
         while (auto running = RunningFrom(folder, RunningPrograms())) {
@@ -857,6 +960,7 @@ struct InstallEngine::Impl {
             if (!FileExists(path) || FileSize(path) == 0) Fail(ErrorKind::InvalidData, L"The new version's " + wstring(name) + L" is missing or empty.");
         }
         WriteAllText(PathCombine(app, L"runtime-isa.txt"), kNativeIsa);
+        PutDenoiser(app, current);
         Json hashes = Json::Object();
         for (const wstring& path : ListFiles(app, true)) hashes.Set(TrimStart(path.substr(app.size()), L"\\"), Json::Str(Sha256File(path)));
         Json install = Json::Object();

@@ -3,13 +3,19 @@
 // vendor_download.h.
 #include "galaxy/vendor_download.h"
 
+#if defined(_WIN32)
 #include "galaxy/windows_api.h"
-#include <bcrypt.h>
 #include <winhttp.h>
+#else
+#include "update/update_internal.h"
+#endif
 
 #include <zlib.h>
 
+#include "galaxy/connectivity.h"
 #include "galaxy/inflate_chunk.h"
+#include "galaxy/nrd_library.h"
+#include "galaxy/sha256.h"
 
 #include <algorithm>
 #include <array>
@@ -29,8 +35,9 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
 #pragma comment(lib, "winhttp.lib")
-#pragma comment(lib, "bcrypt.lib")
+#endif
 
 namespace galaxy::vendor_download {
 
@@ -40,7 +47,7 @@ using Source = detail::Source;
 
 struct Part {
     const char* entry;
-    const wchar_t* file;
+    const char* file;
     const char* sha256;
     std::uint64_t size;
     std::uint64_t compressed;
@@ -48,8 +55,7 @@ struct Part {
 };
 
 struct Release {
-    const wchar_t* host;
-    const wchar_t* path;
+    const char* url;
     std::uint64_t archive_size;
     const char* license_entry;
     const Part* parts;
@@ -63,33 +69,42 @@ constexpr Feature kGeneration = Feature::DlssFrameGeneration;
 // Streamline's interposer and plug-ins, DLSS, DLSS Ray Reconstruction, DLSS Frame Generation, Reflex (Frame Generation
 // needs it), the licenses. NVIDIA's licence for DLSS covers Ray Reconstruction: the zip holds no file of its own for it.
 constexpr Part kDlssParts[] = {
-    {"bin/x64/sl.interposer.dll", L"sl.interposer.dll", "8c87c9499461da561edd529aa9bf7831d67d7b94ebb1c1a5ed54ef4934e1ea4c", 652928u, 284550u, kUpscaling},
-    {"bin/x64/sl.common.dll", L"sl.common.dll", "82924a8954dd671e09351c5de0eb87ad0eb25b944cc9f9ab955ca1d9950de15d", 843392u, 390298u, kUpscaling},
-    {"bin/x64/sl.dlss.dll", L"sl.dlss.dll", "73bf52c0cfaa5900a8f3f4a91306e4625e7cca696dfb305aae44c9f97b582e1f", 422016u, 194964u, kUpscaling},
-    {"bin/x64/nvngx_dlss.dll", L"nvngx_dlss.dll", "3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983", 58956912u, 31123319u, kUpscaling},
-    {"bin/x64/nvngx_dlss.license.txt", L"nvngx_dlss.license.txt", "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294", 26727u, 9256u, kUpscaling},
-    {"license.txt", L"streamline.license.txt", "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d", 1591u, 883u, kUpscaling},
-    {"bin/x64/sl.dlss_d.dll", L"sl.dlss_d.dll", "026b9f4f9ea848f2f5aa0e2024fc6b1c885f57eea5d41078124dba14f873b86b", 437376u, 198360u, kReconstruction},
-    {"bin/x64/nvngx_dlssd.dll", L"nvngx_dlssd.dll", "4bc7ea5fcb2f32cf86bc2cb072e8d2860914a0be511cbdcb2fc206c1d9d83b80", 48343664u, 21565278u, kReconstruction},
-    {"bin/x64/sl.dlss_g.dll", L"sl.dlss_g.dll", "f4a6b2b14dcc0b1485989e430d3b4e3a44ac1800b92ba1ad74f476e64fb2b09c", 636032u, 290880u, kGeneration},
-    {"bin/x64/nvngx_dlssg.dll", L"nvngx_dlssg.dll", "ff6e90eb78b827927dff5b4ecc6b1c870c2e9bca29ed9f48c7d348cc9e170b82", 7460976u, 3717448u, kGeneration},
-    {"bin/x64/sl.reflex.dll", L"sl.reflex.dll", "0ce9725e3e03ea9e7f81d008b57f33ee365973d2e349131c8b1c3e3378fe2db0", 388736u, 180983u, kGeneration},
-    {"bin/x64/sl.pcl.dll", L"sl.pcl.dll", "f13d51cfa05f4cd514df2026049e2db8adf359221713170ad386fd499915b582", 360064u, 167265u, kGeneration},
-    {"bin/x64/reflex.license.txt", L"reflex.license.txt", "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe", 20504u, 7617u, kGeneration},
+    {"bin/x64/sl.interposer.dll", "sl.interposer.dll", "8c87c9499461da561edd529aa9bf7831d67d7b94ebb1c1a5ed54ef4934e1ea4c", 652928u, 284550u, kUpscaling},
+    {"bin/x64/sl.common.dll", "sl.common.dll", "82924a8954dd671e09351c5de0eb87ad0eb25b944cc9f9ab955ca1d9950de15d", 843392u, 390298u, kUpscaling},
+    {"bin/x64/sl.dlss.dll", "sl.dlss.dll", "73bf52c0cfaa5900a8f3f4a91306e4625e7cca696dfb305aae44c9f97b582e1f", 422016u, 194964u, kUpscaling},
+    {"bin/x64/nvngx_dlss.dll", "nvngx_dlss.dll", "3975567b8943c53acce397f2b72380092f84f162d00b0d2c7d08a1025c563983", 58956912u, 31123319u, kUpscaling},
+    {"bin/x64/nvngx_dlss.license.txt", "nvngx_dlss.license.txt", "3027f23ca5a46dd9cb8183fbd522983a86f64d7daac5982912bf9f214671f294", 26727u, 9256u, kUpscaling},
+    {"license.txt", "streamline.license.txt", "7b6f23e7d6f3ad6292f9308d2b42cdc3d82ae4e9b2abb55f230279d83bedd43d", 1591u, 883u, kUpscaling},
+    {"bin/x64/sl.dlss_d.dll", "sl.dlss_d.dll", "026b9f4f9ea848f2f5aa0e2024fc6b1c885f57eea5d41078124dba14f873b86b", 437376u, 198360u, kReconstruction},
+    {"bin/x64/nvngx_dlssd.dll", "nvngx_dlssd.dll", "4bc7ea5fcb2f32cf86bc2cb072e8d2860914a0be511cbdcb2fc206c1d9d83b80", 48343664u, 21565278u, kReconstruction},
+    {"bin/x64/sl.dlss_g.dll", "sl.dlss_g.dll", "f4a6b2b14dcc0b1485989e430d3b4e3a44ac1800b92ba1ad74f476e64fb2b09c", 636032u, 290880u, kGeneration},
+    {"bin/x64/nvngx_dlssg.dll", "nvngx_dlssg.dll", "ff6e90eb78b827927dff5b4ecc6b1c870c2e9bca29ed9f48c7d348cc9e170b82", 7460976u, 3717448u, kGeneration},
+    {"bin/x64/sl.reflex.dll", "sl.reflex.dll", "0ce9725e3e03ea9e7f81d008b57f33ee365973d2e349131c8b1c3e3378fe2db0", 388736u, 180983u, kGeneration},
+    {"bin/x64/sl.pcl.dll", "sl.pcl.dll", "f13d51cfa05f4cd514df2026049e2db8adf359221713170ad386fd499915b582", 360064u, 167265u, kGeneration},
+    {"bin/x64/reflex.license.txt", "reflex.license.txt", "ebf83c07fb3b2939908c3795d887afde3161c89a28ba391724efc784ce1bdabe", 20504u, 7617u, kGeneration},
 };
 
 constexpr Part kXessParts[] = {
-    {"bin/libxess.dll", L"libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704u, 59737353u, Feature::Xess},
+    {"bin/libxess.dll", "libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", 77795704u, 59737353u, Feature::Xess},
     // Intel XeLL, the low latency on Intel GPUs (render/vendor_latency.h): in the same SDK.
-    {"bin/libxell.dll", L"libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", 415368u, 137708u, Feature::Xess},
-    {"LICENSE.txt", L"LICENSE.txt", "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df", 4194u, 1970u, Feature::Xess},
-    {"third-party-programs.txt", L"third-party-programs.txt", "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c", 35788u, 9217u, Feature::Xess},
+    {"bin/libxell.dll", "libxell.dll", "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", 415368u, 137708u, Feature::Xess},
+    {"LICENSE.txt", "LICENSE.txt", "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df", 4194u, 1970u, Feature::Xess},
+    {"third-party-programs.txt", "third-party-programs.txt", "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c", 35788u, 9217u, Feature::Xess},
 };
 
+// The denoiser, from the table of its archives (nrd_packages.h).
+constexpr const NrdPackage& kNrd = nrd_package() != nullptr ? *nrd_package() : kNrdWin64;
+constexpr Part nrd_part(const NrdFile& file) { return {file.name, file.name, file.sha256, file.size, file.packed, Feature::NrdDenoiser}; }
+// The library last: once it is there, its licence and its notice are.
+constexpr Part kNrdParts[] = {nrd_part(kNrd.files[1]), nrd_part(kNrd.files[2]), nrd_part(kNrd.files[0])};
+constexpr Release kNrdRelease =
+    nrd_package() != nullptr ? Release{kNrd.url, kNrd.size, kNrd.files[1].name, kNrdParts, std::size(kNrdParts)} : Release{};
+
 constexpr Release kReleases[] = {
-    {L"github.com", L"/NVIDIA-RTX/Streamline/releases/download/v2.14.1/streamline-sdk-v2.14.1.zip", 275994000u,
+    {"https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.1/streamline-sdk-v2.14.1.zip", 275994000u,
      "bin/x64/nvngx_dlss.license.txt", kDlssParts, std::size(kDlssParts)},
-    {L"github.com", L"/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip", 76839749u, "LICENSE.txt", kXessParts, std::size(kXessParts)},
+    {"https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip", 76839749u, "LICENSE.txt", kXessParts, std::size(kXessParts)},
+    kNrdRelease,
 };
 
 // The unit tests' stand-ins (detail::use_for_test); none in the game.
@@ -109,18 +124,18 @@ const Release& release_of(Package package) {
     return test != test_packages().end() ? test->second.view : kReleases[static_cast<unsigned>(package)];
 }
 
+#if defined(_WIN32)
 // One connection, following GitHub's redirect to its storage once; ranges then go there directly.
 class Remote final : public Source {
 public:
-    explicit Remote(const Release& release) : release_(release) {
+    Remote(const Release& release, const std::filesystem::path&) : release_(release) {
         session_ = WinHttpOpen(L"Nebula", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0u);
         if (session_ != nullptr) {
             DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
             WinHttpSetOption(session_, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
             WinHttpSetTimeouts(session_, 30000, 30000, 30000, 30000);
         }
-        host_ = release.host;
-        path_ = release.path;
+        address();
     }
     ~Remote() override {
         close_request();
@@ -135,9 +150,10 @@ public:
         for (int hop = 0; hop < 6; ++hop) {
             close_request();
             if (aborted_.load(std::memory_order_acquire)) return Open::Aborted;
-            if (session_ == nullptr || !connect()) return Open::Offline;
+            if (session_ == nullptr || host_.empty() || !connect()) return Open::Offline;
             const HINTERNET request =
-                WinHttpOpenRequest(connection_, L"GET", path_.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+                WinHttpOpenRequest(connection_, L"GET", path_.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                   secure_ ? WINHTTP_FLAG_SECURE : 0u);
             if (request == nullptr) return Open::Offline;
             if (!hold(request)) return Open::Aborted;
             DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
@@ -161,7 +177,7 @@ public:
             wchar_t location[4096]{};
             size = sizeof(location);
             if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, location, &size, WINHTTP_NO_HEADER_INDEX) ||
-                !follow(location)) {
+                !follow(location, true)) {
                 return Open::Refused;
             }
         }
@@ -179,13 +195,12 @@ public:
     }
 
     void restart() override {
-        host_ = release_.host;
-        path_ = release_.path;
         close_request();
         if (connection_ != nullptr) {
             WinHttpCloseHandle(connection_);
             connection_ = nullptr;
         }
+        address();
     }
 
     // Closing the request's handle ends the send, the wait or the read another thread has on it (WinHttpCloseHandle), so a
@@ -200,7 +215,7 @@ private:
         if (connection_ != nullptr) {
             return true;
         }
-        connection_ = WinHttpConnect(session_, host_.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0u);
+        connection_ = WinHttpConnect(session_, host_.c_str(), port_, 0u);
         return connection_ != nullptr;
     }
     // The request the next calls use; false, and the request closed, once the download was cancelled.
@@ -223,7 +238,10 @@ private:
         }
         if (request != nullptr) WinHttpCloseHandle(request);
     }
-    bool follow(const wchar_t* location) {
+    // The release's own address.
+    void address() { (void)follow(std::wstring(release_.url, release_.url + std::char_traits<char>::length(release_.url)).c_str(), false); }
+    // A redirect never leaves HTTPS.
+    bool follow(const wchar_t* location, bool redirect) {
         URL_COMPONENTSW parts{};
         parts.dwStructSize = sizeof(parts);
         wchar_t host[256]{};
@@ -235,7 +253,7 @@ private:
         parts.dwUrlPathLength = static_cast<DWORD>(std::size(path));
         parts.lpszExtraInfo = extra;
         parts.dwExtraInfoLength = static_cast<DWORD>(std::size(extra));
-        if (!WinHttpCrackUrl(location, 0u, 0u, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS) {
+        if (!WinHttpCrackUrl(location, 0u, 0u, &parts) || (redirect && parts.nScheme != INTERNET_SCHEME_HTTPS)) {
             return false;
         }
         if (host_ != host && connection_ != nullptr) {
@@ -243,6 +261,8 @@ private:
             connection_ = nullptr;
         }
         host_ = host;
+        port_ = parts.nPort;
+        secure_ = parts.nScheme == INTERNET_SCHEME_HTTPS;
         path_ = std::wstring(path) + extra;
         return true;
     }
@@ -255,7 +275,56 @@ private:
     std::atomic<bool> aborted_{false};
     std::wstring host_;
     std::wstring path_;
+    INTERNET_PORT port_ = INTERNET_DEFAULT_HTTPS_PORT;
+    bool secure_ = true;
 };
+#else
+// The update check's own HTTPS (update/update_internal.h: libcurl, NSURLSession) gives a file and not a part of one: the zip is
+// read whole into `file`, going on from where a connection broke, and its ranges come from there. The file goes with it.
+class Remote final : public Source {
+public:
+    Remote(const Release& release, std::filesystem::path file) : release_(release), file_(std::move(file)) {}
+    ~Remote() override {
+        input_.close();
+        std::error_code error;
+        std::filesystem::remove(file_, error);
+    }
+    Remote(const Remote&) = delete;
+    Remote& operator=(const Remote&) = delete;
+
+    Open open(std::uint64_t offset, std::uint64_t) override {
+        if (!whole_) {
+            if (aborted_.load(std::memory_order_acquire)) return Open::Aborted;
+            const int status =
+                update::detail::platform_transport().download(release_.url, file_, release_.archive_size, aborted_, [](std::uint64_t) {});
+            if (aborted_.load(std::memory_order_acquire)) return Open::Aborted;
+            std::error_code error;
+            whole_ = std::filesystem::file_size(file_, error) == release_.archive_size && !error;
+            if (!whole_) {
+                if (status > 0) std::cerr << "[download] the server answered " << status << '\n';
+                return status < 0 && status != -2 ? Open::Offline : Open::Refused;
+            }
+            input_.open(file_, std::ios::binary);
+        }
+        input_.clear();
+        input_.seekg(static_cast<std::streamoff>(offset));
+        return input_ ? Open::Ok : Open::Refused;
+    }
+    std::size_t read(void* buffer, std::size_t bytes) override {
+        input_.read(static_cast<char*>(buffer), static_cast<std::streamsize>(bytes));
+        return static_cast<std::size_t>(input_.gcount());
+    }
+    void restart() override {}
+    void abort() override { aborted_.store(true, std::memory_order_release); }
+
+private:
+    const Release& release_;
+    std::filesystem::path file_;
+    std::ifstream input_;
+    bool whole_ = false;
+    std::atomic<bool> aborted_{false};
+};
+#endif
 
 std::uint32_t u16_at(const std::vector<unsigned char>& b, std::size_t i) { return b[i] | static_cast<std::uint32_t>(b[i + 1u]) << 8u; }
 std::uint32_t u32_at(const std::vector<unsigned char>& b, std::size_t i) { return u16_at(b, i) | u16_at(b, i + 2u) << 16u; }
@@ -267,39 +336,6 @@ struct Entry {
     std::uint64_t offset = 0u;
 };
 
-class Sha256 {
-public:
-    Sha256() {
-        if (BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_SHA256_ALGORITHM, nullptr, 0u) >= 0) {
-            BCryptCreateHash(algorithm_, &hash_, nullptr, 0u, nullptr, 0u, 0u);
-        }
-    }
-    ~Sha256() {
-        if (hash_ != nullptr) BCryptDestroyHash(hash_);
-        if (algorithm_ != nullptr) BCryptCloseAlgorithmProvider(algorithm_, 0u);
-    }
-    void add(const void* data, std::size_t bytes) {
-        if (hash_ != nullptr) BCryptHashData(hash_, static_cast<PUCHAR>(const_cast<void*>(data)), static_cast<ULONG>(bytes), 0u);
-    }
-    [[nodiscard]] std::string finish() {
-        std::array<unsigned char, 32> digest{};
-        if (hash_ == nullptr || BCryptFinishHash(hash_, digest.data(), static_cast<ULONG>(digest.size()), 0u) < 0) {
-            return {};
-        }
-        std::string text;
-        char hex[3]{};
-        for (const unsigned char byte : digest) {
-            std::snprintf(hex, sizeof(hex), "%02x", byte);
-            text += hex;
-        }
-        return text;
-    }
-
-private:
-    BCRYPT_ALG_HANDLE algorithm_ = nullptr;
-    BCRYPT_HASH_HANDLE hash_ = nullptr;
-};
-
 std::string file_sha256(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -309,9 +345,9 @@ std::string file_sha256(const std::filesystem::path& path) {
     std::vector<char> buffer(1u << 20u);
     while (in) {
         in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        hash.add(buffer.data(), static_cast<std::size_t>(in.gcount()));
+        hash.update(buffer.data(), static_cast<std::size_t>(in.gcount()));
     }
-    return hash.finish();
+    return hash.hex();
 }
 
 std::atomic<State> s_state{State::Idle};
@@ -330,6 +366,7 @@ struct Jobs {
     Source* source = nullptr;  // the running job's, for cancel to end the read it waits in
     std::vector<unsigned> waits{2000u, 5000u, 15000u, 30000u};  // before each try after the first, in milliseconds
     std::uint64_t free_space_for_test = UINT64_MAX;
+    std::function<bool()> online = [] { return system_online(); };
 };
 Jobs& jobs() {
     static Jobs* const all = new Jobs;
@@ -348,11 +385,23 @@ std::size_t tries() {
     const std::lock_guard<std::mutex> lock(j.mutex);
     return j.waits.size() + 1u;
 }
-
-std::unique_ptr<Source> source_of(Package package) {
+// Whether the system has a way to the internet; a test's own source needs none.
+bool online(Package package) {
     const auto test = test_packages().find(package);
-    if (test != test_packages().end()) return test->second.source();
-    return std::make_unique<Remote>(release_of(package));
+    if (test != test_packages().end() && test->second.source) return true;
+    std::function<bool()> ask;
+    {
+        const std::lock_guard<std::mutex> lock(jobs().mutex);
+        ask = jobs().online;
+    }
+    return ask();
+}
+
+// `file`: where a zip read whole lies meanwhile.
+std::unique_ptr<Source> source_of(Package package, const std::filesystem::path& file) {
+    const auto test = test_packages().find(package);
+    if (test != test_packages().end() && test->second.source) return test->second.source();
+    return std::make_unique<Remote>(release_of(package), file);
 }
 
 // Outlives the process's static destructors: a detached thread may still be reading when the game exits.
@@ -366,11 +415,12 @@ LicenseStore& license_store() {
     return *store;
 }
 
-// Exactly `bytes` from `offset`, a dropped connection tried again from where it broke; `why` says what stopped it.
-bool read_range(Source& remote, std::uint64_t offset, std::size_t bytes, std::vector<unsigned char>& out, Failure& why) {
+// Exactly `bytes` from `offset`, a dropped connection tried again from where it broke; `why` says what stopped it. The first
+// range of a download is tried twice at most: a server that never answered is not reachable, and the player is told so soon.
+bool read_range(Source& remote, std::uint64_t offset, std::size_t bytes, std::vector<unsigned char>& out, Failure& why, bool first = false) {
     out.resize(bytes);
     std::size_t filled = 0u;
-    const std::size_t most = tries();
+    const std::size_t most = first ? std::min<std::size_t>(2u, tries()) : tries();
     for (std::size_t failed = 0u; failed < most; ++failed) {
         if (failed != 0u) {
             remote.restart();
@@ -396,7 +446,7 @@ bool read_range(Source& remote, std::uint64_t offset, std::size_t bytes, std::ve
 bool read_directory(const Release& release, Source& remote, std::unordered_map<std::string, Entry>& entries, Failure& why) {
     const std::size_t tail_bytes = static_cast<std::size_t>(std::min<std::uint64_t>(release.archive_size, 65536u + 22u));
     std::vector<unsigned char> tail;
-    if (!read_range(remote, release.archive_size - tail_bytes, tail_bytes, tail, why)) {
+    if (!read_range(remote, release.archive_size - tail_bytes, tail_bytes, tail, why, true)) {
         return false;
     }
     std::size_t end = SIZE_MAX;
@@ -589,7 +639,7 @@ bool fetch_packed(Source& remote, std::uint64_t data, std::uint64_t bytes, const
 // `partial` unpacked into `target`, whole and of the pinned hash, or not at all.
 bool unpack_part(const Part& part, unsigned method, const std::filesystem::path& partial, const std::filesystem::path& target, Failure& why) {
     std::filesystem::path unpacked = target;
-    unpacked += L".unpacked";
+    unpacked += ".unpacked";
     std::error_code error;
     bool good = false;
     bool wrote = true;
@@ -608,13 +658,13 @@ bool unpack_part(const Part& part, unsigned method, const std::filesystem::path&
             if (got == 0u) break;
             good = unpack.feed(buffer.data(), got, [&](const unsigned char* bytes, std::size_t count) {
                 out.write(reinterpret_cast<const char*>(bytes), static_cast<std::streamsize>(count));
-                hash.add(bytes, count);
+                hash.update(bytes, count);
                 written += count;
             });
         }
         out.close();
         wrote = wrote && out.good();
-        good = good && wrote && unpack.whole() && written == part.size && hash.finish() == part.sha256;
+        good = good && wrote && unpack.whole() && written == part.size && hash.hex() == part.sha256;
     }
     if (good) {
         std::filesystem::rename(unpacked, target, error);
@@ -633,7 +683,7 @@ bool install_part(Source& remote, const Part& part, const Entry& entry, const st
     }
     const std::filesystem::path target = directory / part.file;
     std::filesystem::path partial = target;
-    partial += L".partial";
+    partial += ".partial";
     const std::uint64_t data = entry_data(remote, entry, why);
     if (data == 0u) return false;
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -650,7 +700,7 @@ bool install_part(Source& remote, const Part& part, const Entry& entry, const st
 
 void remove_partials(const Release& release, const std::filesystem::path& directory) {
     for (std::size_t i = 0u; i < release.part_count; ++i) {
-        for (const wchar_t* const suffix : {L".partial", L".unpacked"}) {
+        for (const char* const suffix : {".partial", ".unpacked"}) {
             std::filesystem::path file = directory / release.parts[i].file;
             file += suffix;
             std::error_code error;
@@ -685,8 +735,12 @@ void run(Package package, const std::filesystem::path& directory) {
             why = Failure::NoRoom;
             good = false;
         }
+        if (good && !missing.empty() && !online(package)) {
+            why = Failure::Offline;
+            good = false;
+        }
         if (good && !missing.empty()) {
-            const std::unique_ptr<Source> remote = source_of(package);
+            const std::unique_ptr<Source> remote = source_of(package, directory / "release.zip.partial");
             {
                 const std::lock_guard<std::mutex> lock(jobs().mutex);
                 jobs().source = remote.get();
@@ -745,6 +799,7 @@ void begin_locked(Package package, const std::filesystem::path& directory) {
 
 bool parts_in_place(Package package, const std::filesystem::path& directory, const Feature* feature) {
     const Release& release = release_of(package);
+    if (release.part_count == 0u) return false;
     for (std::size_t i = 0u; i < release.part_count; ++i) {
         const Part& part = release.parts[i];
         // Ray Reconstruction and Frame Generation run through DLSS upscaling's own files.
@@ -763,7 +818,17 @@ unsigned megabytes(std::uint64_t bytes) {
 bool installed(Package package, const std::filesystem::path& directory) { return parts_in_place(package, directory, nullptr); }
 
 bool installed(Feature feature, const std::filesystem::path& directory) {
-    return parts_in_place(feature == Feature::Xess ? Package::Xess : Package::Dlss, directory, &feature);
+    const Package package = feature == Feature::Xess ? Package::Xess : feature == Feature::NrdDenoiser ? Package::Nrd : Package::Dlss;
+    return parts_in_place(package, directory, &feature);
+}
+
+bool nrd_installed() {
+    const Release& release = release_of(Package::Nrd);
+    if (release.part_count == 0u) return false;
+    for (const std::filesystem::path& directory : nrd_directories()) {
+        if (!directory.empty() && part_in_place(release.parts[release.part_count - 1u], directory)) return true;
+    }
+    return false;
 }
 
 bool is_pinned(Package package, const std::filesystem::path& file) {
@@ -861,10 +926,11 @@ void fetch_license(Package package) {
         std::string text;
         bool good = false;
         try {
-            const std::unique_ptr<Source> remote = source_of(package);
+            const std::unique_ptr<Source> remote = source_of(
+                package, std::filesystem::temp_directory_path() / ("nebula-license-" + std::to_string(current_process_id()) + "-" + std::to_string(fetch)));
             std::unordered_map<std::string, Entry> entries;
             Failure why = Failure::None;
-            if (read_directory(release, *remote, entries, why)) {
+            if (online(package) && read_directory(release, *remote, entries, why)) {
                 const auto found = entries.find(release.license_entry);
                 const bool takes = found != entries.end() && found->second.compressed != 0u && found->second.compressed <= kLicenseLimit;
                 const std::uint64_t data = takes ? entry_data(*remote, found->second, why) : 0u;
@@ -904,7 +970,7 @@ void use_for_test(Package package, TestRelease release, std::function<std::uniqu
     for (const TestPart& part : test.release.parts) {
         test.parts.push_back({part.entry.c_str(), part.file.c_str(), part.sha256.c_str(), part.size, part.compressed, part.feature});
     }
-    test.view = {L"", L"", test.release.archive_size, test.release.license_entry.c_str(), test.parts.data(), test.parts.size()};
+    test.view = {test.release.url.c_str(), test.release.archive_size, test.release.license_entry.c_str(), test.parts.data(), test.parts.size()};
 }
 
 void set_waits_for_test(std::vector<unsigned> milliseconds) {
@@ -915,6 +981,11 @@ void set_waits_for_test(std::vector<unsigned> milliseconds) {
 void set_free_space_for_test(std::uint64_t bytes) {
     const std::lock_guard<std::mutex> lock(jobs().mutex);
     jobs().free_space_for_test = bytes;
+}
+
+void set_online_for_test(std::function<bool()> online) {
+    const std::lock_guard<std::mutex> lock(jobs().mutex);
+    jobs().online = std::move(online);
 }
 
 std::vector<TestPart> pinned_parts(Package package) {

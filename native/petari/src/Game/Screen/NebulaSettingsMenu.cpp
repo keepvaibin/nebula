@@ -225,6 +225,23 @@ namespace {
          {"SettingsChoiceRestart", "SettingsChoiceLater", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
          {KeyApply, KeyBack, 0}},
+        {NEBULA_SETTINGS_STATUS_DENOISER_ASK, "SettingsDenoiserAsk", "SettingsDenoiserAsk", 3,
+         {"SettingsChoiceDownload", "SettingsChoiceLicense", "SettingsChoiceNotNow"},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_REVERT, NEBULA_SETTINGS_CLOSE},
+         {KeyApply, KeyUndo, KeyBack}},
+        {NEBULA_SETTINGS_STATUS_DENOISER_INSTALLING, "SettingsDenoiserInstalling", "SettingsDenoiserInstalling", 1,
+         {"SettingsChoiceCancel", nullptr, nullptr},
+         {NEBULA_SETTINGS_CLOSE, 0, 0},
+         {KeyBack, 0, 0}},
+        {NEBULA_SETTINGS_STATUS_DENOISER_RESTART, "SettingsDenoiserRestart", "SettingsDenoiserRestart", 2,
+         {"SettingsChoiceRestart", "SettingsChoiceLater", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}},
+        // Without an internet connection (1), or for another reason.
+        {NEBULA_SETTINGS_STATUS_DENOISER_NOT_INSTALLED, "SettingsDenoiserFailed", "SettingsDenoiserOffline", 1,
+         {"Diag.Ok", nullptr, nullptr},
+         {NEBULA_SETTINGS_APPLY, 0, 0},
+         {KeyApply, 0, 0}},
         // Its text is the page the host sends (fillTexts).
         {NEBULA_SETTINGS_STATUS_LICENSE, "SettingsLicenseLoading", "SettingsLicenseLoading", 3,
          {"SettingsChoicePrevious", "SettingsChoiceNext", "SettingsBack"},
@@ -389,6 +406,12 @@ namespace {
     bool isSendScreen(u32 status) {
         return status == NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_ASK || status == NEBULA_SETTINGS_STATUS_BENCHMARK_SENDING ||
                status == NEBULA_SETTINGS_STATUS_BENCHMARK_SENT || status == NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_FAILED;
+    }
+
+    // A download's window, with its bar.
+    bool isDownloading(u32 status) {
+        return status == NEBULA_SETTINGS_STATUS_DLSS_INSTALLING || status == NEBULA_SETTINGS_STATUS_XESS_INSTALLING ||
+               status == NEBULA_SETTINGS_STATUS_DENOISER_INSTALLING;
     }
 
     // The height of the results window, and of its send screens, `width` wide where at most `tallest` fits.
@@ -3319,8 +3342,7 @@ void NebulaSettingsScreen::setQuestion(s32 question) {
         }
     }
     mQuestion->SetVisible(question >= 0);
-    const bool bar = question >= 0 && (cQuestions[question].mStatus == NEBULA_SETTINGS_STATUS_DLSS_INSTALLING ||
-                                       cQuestions[question].mStatus == NEBULA_SETTINGS_STATUS_XESS_INSTALLING);
+    const bool bar = question >= 0 && isDownloading(cQuestions[question].mStatus);
     mProgressTrack->SetVisible(bar);
     mProgressFill->SetVisible(bar);
     mJoyCon->SetVisible(question >= 0 && cQuestions[question].mStatus == NEBULA_SETTINGS_STATUS_JOYCON);
@@ -6143,7 +6165,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         const f32 headerRoom = header ? static_cast< f32 >(NEBULA_ABOUT_HEADER_ROWS) * cLicenseTextSize * NebulaRichPage::cLineGap : 0.0f;
         // The send asked from the results window: its question and screens in the window's place, at its size.
         const bool inResults = isSendScreen(rView.status) && (rView.status_number & NEBULA_BENCHMARK_FROM_RESULTS) != 0;
-        const bool bar = rView.status == NEBULA_SETTINGS_STATUS_DLSS_INSTALLING || rView.status == NEBULA_SETTINGS_STATUS_XESS_INSTALLING;
+        const bool bar = isDownloading(rView.status);
         // The benchmark's questions: as wide and as tall as fillLongQuestion measured them, inside the menu's window.
         const f32 widest = mPanelWidth - cLicenseInset * 2.0f;
         const f32 tallest = mPanelHeight - cLicenseInset * 2.0f;

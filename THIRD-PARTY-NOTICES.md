@@ -166,13 +166,27 @@ accepts the NVIDIA RTX SDKs license.
 License: `third_party/xess/LICENSE.txt`. The XeSS library (`libxess.dll`) is not part of Nebula: the settings download it
 from Intel's release when the player asks for XeSS, with Intel's license and its list of third-party programs beside it.
 
-## Optional DLSS and XeSS libraries
+## NVIDIA Real-Time Denoisers (NRD) 4.18.0 (NVIDIA RTX SDKs License)
+
+The built-in denoiser of the Ray Traced look is a plug-in, a library of its own that `tools/nrd_plugin/` builds from
+<https://github.com/NVIDIA-RTX/NRD> (tag v4.18.0). This software contains source code provided by NVIDIA Corporation.
+Copyright (c) 2022, NVIDIA CORPORATION. None of NRD's source, shaders or binaries is in Nebula's repository or in its
+packages. The plug-in's archive lies beside Nebula's packages on its own release page, <https://github.com/keepvaibin/nebula>,
+and holds NVIDIA's license (`NRD-LICENSE.txt`) and a notice (`NOTICE-NVIDIA.txt`).
+It also contains MathLib (MIT, <https://github.com/NVIDIA-RTX/MathLib>), ShaderMake (MIT,
+<https://github.com/NVIDIA-RTX/ShaderMake>) and, on macOS, sse2neon (MIT, <https://github.com/DLTcollab/sse2neon>); the
+notice in the archive holds their licenses.
+
+## Optional DLSS, XeSS and NRD libraries
 
 Nebula ships no NVIDIA or Intel binary. The Streamline and DLSS libraries and Intel's `libxess.dll` are optional
 plugins: Setup or the settings download them from NVIDIA's or Intel's own release only when the player asks for DLSS
 or XeSS and accepts that vendor's license. They are kept in Nebula's data folder (`vendor/`), and the runtime loads
-them while it runs only if they are there and carry their vendor's signature. Nothing in Nebula links against them,
-and without them those options are simply not offered. Each is covered by its vendor's license, not by Nebula's.
+them while it runs only if they are there and carry their vendor's signature. The denoiser plug-in is downloaded from
+Nebula's release when the player asks for ray tracing or leaves it chosen in Setup or `install.sh`; it is kept in
+`plugins/nrd/` beside the program or in the data folder, and loaded only if its SHA-256 is the one Nebula names.
+Nothing in Nebula links against any of them, and without them those options are simply not offered. Each is covered by
+its vendor's license, not by Nebula's; [NOTICE](NOTICE) holds the additional permission for them.
 
 ## stb_image and stb_image_write (MIT or public domain)
 

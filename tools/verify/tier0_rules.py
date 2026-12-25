@@ -6,9 +6,10 @@
 
 Each rule prints its findings as `rule: file:line: what`; exit 1 when there is one.
 
-  removed-names   A part that was taken out stays out: its names appear nowhere in runtime, native, localization and tools but in
-                  the lines of ALLOWED (what reads old files, and what checks that). OWED names places whose owner still has to
-                  take the word out; each is printed, and an entry that no longer holds the word is itself a finding.
+  nvidia-source   No source, shader, compiled part or archive of NVIDIA's denoiser is in the repository: its license keeps it out of a
+                  GPL work's source. tools/nrd_plugin fetches it into a folder outside, and players download what that builds. Known
+                  by the license's words over its files, by names only its files use, by file names, and in a compiled part by the
+                  name of the plug-in's own functions.
   notices         Every license file under third_party/ is named in THIRD-PARTY-NOTICES.md, and every one it names exists. Every
                   source the build downloads (FetchContent_Declare, the pinned download lists) is named there by its address's
                   project. Every font file and font pak in the tree has its own section and its license beside it.
@@ -33,28 +34,25 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 NOTICES = "THIRD-PARTY-NOTICES.md"
 
-# ---- removed-names ----
+# ---- nvidia-source ----
 
-# The denoiser library whose licence cannot go with Nebula's. Word and prefix forms (nrd_pack, kRtDenoiserNrd, NrdPacking).
-REMOVED = re.compile(r"(?<![A-Za-z])(?:nrd|NRD|Nrd)(?![a-z])|(?<=[a-z])Nrd(?![a-z])")
-REMOVED_PLACES = ("runtime", "native", "localization", "tools", "crates", "platform")
+# The words over every source file of NVIDIA's denoiser (and of the rest of its RTX SDKs), however a comment breaks them.
+NVIDIA_WORDS = re.compile(rb"licensors[\s/*#]+retain[\s/*#]+all[\s/*#]+intellectual[\s/*#]+property")
+# Names its files use and no file of ours. Without those words, too, all but three of its 107 files hold three of these or more.
+NVIDIA_NAMES = (
+    "gIn_ViewZ gIn_Tiles gOrthoMode gRectSize gRectSizeInv gViewVectorWorld g_Poisson8 g_Poisson64 g_Poisson96 m_Delta m_Desc m_Interface "
+    "m_SmoothedDelta m_Time m_iCore NRD_CALL NRD_CS_MAIN NRD_EPS NRD_FP16_MAX NRD_HAS_SPEC NRD_MAKE_SHADER_CONSTANT NRD_NONE NRD_OUTPUT "
+    "NRD_OUTPUTS_END NRD_SETTINGS_VERSION_MINOR NRD_SURFACE NRD_VERSION_MAJOR NRD_VERSION_MINOR REBLUR_DUMMY REBLUR_SplitScreen "
+    "REFERENCE_Copy REFERENCE_TemporalAccumulation RELAX_Copy RELAX_DUMMY SIGMA_POST_BLUR_PERMUTATION_NUM SIGMA_Shadow "
+    "SIGMA_ShadowTranslucency SIGMA_SplitScreen").split()
+NVIDIA_NAME = re.compile(rb"\b(?:" + "|".join(NVIDIA_NAMES).encode() + rb")\b")
+NVIDIA_FILE = re.compile(
+    r"(?:^|/)(?:(?:lib)?(?:nebula_)?nrd\.(?:dll|lib|a|so|dylib|pdb|metallib)|nebula-nrd-[\w-]+\.zip|nebula_nrd_programs\.cpp|NRD-LICENSE\.txt|"
+    r"NRD(?:Config|Descs|Settings|Wrapper)?\.(?:hlsli|h|hpp)|(?:REBLUR|RELAX|SIGMA|REFERENCE)_\w+(?:\.cs)?\.(?:hlsli?|dxil|dxbc|spirv|spv|metal|h))$", re.I)
 TEXT = {".h", ".hpp", ".inc", ".cpp", ".c", ".mm", ".m", ".hlsl", ".hlsli", ".metal", ".tsv", ".py", ".ps1", ".sh", ".cmake", ".txt", ".json",
         ".rs", ".kt", ".java", ".md"}
-# (file, text the line holds): the lines that may name it.
-ALLOWED = (
-    ("runtime/src/render/render_config.cpp", "Alias{\"nrd\", 0u}"),
-    ("runtime/src/render/render_config_tests.cpp", "old_choice"),
-    # The denoiser's own test, which refuses the name in its sources.
-    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "(camel case: kDenoiseNrd), and before"),
-    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "/runtime/shaders/rt/rt_nrd_pack.hlsl\").empty()"),
-    ("runtime/src/render/rt/rt_denoiser_tests.cpp", "names_retired_tier(\""),
-    ("runtime/src/render/render_config_tests.cpp", "ray_tracing_denoiser=nrd"),
-    ("runtime/src/ui/settings_transaction_tests.cpp", "ray_tracing_denoiser=nrd"),
-)
-ALLOWED_FILES = ("tools/verify/tier0_rules.py", "tools/gate/tests/tier0_rules_test.py")
-# (file or folder/, whose it is): still to be taken out by its owner. None now: tools/rt_verify/ names the built-in
-# denoiser in its place (W4).
-OWED = ()
+# The rules and their test hold the names they look for.
+OWN_FILES = ("tools/verify/tier0_rules.py", "tools/gate/tests/tier0_rules_test.py")
 
 
 def tracked(tree, places=()):
@@ -78,27 +76,22 @@ def tracked(tree, places=()):
     return sorted(out)
 
 
-def removed_names(tree, say=print):
-    found, owed = [], {place: 0 for place, _ in OWED}
-    for name in tracked(tree, REMOVED_PLACES):
-        if pathlib.PurePosixPath(name).suffix not in TEXT or name in ALLOWED_FILES or name.startswith("third_party/"):
+def nvidia_source(tree, say=print):
+    found = []
+    for name in tracked(tree):
+        if NVIDIA_FILE.search(name):
+            found.append("nvidia-source: %s: a file of NVIDIA's denoiser, or one built from it" % name)
             continue
-        text = (pathlib.Path(tree) / name).read_bytes()
-        if b"nrd" not in text.lower():
+        if name in OWN_FILES:
             continue
-        for number, line in enumerate(text.decode("utf-8", "replace").splitlines(), 1):
-            if not REMOVED.search(line):
-                continue
-            place = next((p for p, _ in OWED if name == p or (p.endswith("/") and name.startswith(p))), None)
-            if place is not None:
-                owed[place] += 1
-            elif not any(name == f and part in line for f, part in ALLOWED):
-                found.append("removed-names: %s:%d: names the removed denoiser: %s" % (name, number, line.strip()[:80]))
-    for place, why in OWED:
-        if owed[place]:
-            say("owed: %s: %d line(s) name the removed denoiser (%s)" % (place, owed[place], why))
-        elif (pathlib.Path(tree) / NOTICES).is_file():
-            found.append("removed-names: %s: no longer names it; take its line out of OWED (tools/verify/tier0_rules.py)" % place)
+        data = (pathlib.Path(tree) / name).read_bytes()
+        if NVIDIA_WORDS.search(data):
+            found.append("nvidia-source: %s: under NVIDIA's RTX SDKs license" % name)
+        elif b"\0" in data:
+            if b"nebula_nrd" in data:
+                found.append("nvidia-source: %s: the denoiser plug-in, or an archive of it, under another name" % name)
+        elif len(names := sorted({n.decode() for n in NVIDIA_NAME.findall(data)})) > 2:
+            found.append("nvidia-source: %s: text of NVIDIA's denoiser (%s)" % (name, ", ".join(names[:4])))
     return found
 
 
@@ -189,7 +182,7 @@ def notices(tree, say=print):
     for name in sorted(set(NAMED_LICENSE.findall(text))):
         if LICENSE_NAME.match(name.rsplit("/", 1)[-1]) and name not in present:
             found.append("notices: %s names %s, which is not in the tree" % (NOTICES, name))
-    for name in ["CMakeLists.txt", *[n for n in tracked(tree, ("cmake", "native/CMakeLists.txt")) if n.endswith((".cmake", ".txt"))]]:
+    for name in ["CMakeLists.txt", *[n for n in tracked(tree, ("cmake", "native/CMakeLists.txt", "tools/nrd_plugin")) if n.endswith((".cmake", ".txt"))]]:
         if not (tree / name).is_file():
             continue
         for number, line in enumerate((tree / name).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
@@ -199,7 +192,13 @@ def notices(tree, say=print):
                     found.append("notices: %s:%d: the build fetches %s, which %s does not name" % (name, number, what, NOTICES))
     vendor = tree / "runtime/src/vendor_download.cpp"
     if vendor.is_file():
-        for owner, what in re.findall(r'L"/([\w.-]+)/([\w.-]+)/releases/download/', vendor.read_text(encoding="utf-8")):
+        # The denoiser's addresses stand in the table beside it (tools/nrd_plugin/pack.py writes it).
+        table = tree / "runtime/include/galaxy/nrd_packages.h"
+        addresses = "".join(path.read_text(encoding="utf-8") for path in (vendor, table) if path.is_file())
+        downloads = sorted(set(re.findall(r'"https://github\.com/([\w.-]+)/([\w.-]+)/releases/download/', addresses)))
+        if not downloads:
+            found.append("notices: runtime/src/vendor_download.cpp: no address of a download found in it (this check reads them)")
+        for owner, what in downloads:
             if ("github.com/%s/%s" % (owner, what)).lower() not in plain:
                 found.append("notices: runtime/src/vendor_download.cpp: downloads %s/%s, which %s does not name" % (owner, what, NOTICES))
     found += versions(tree, text)
@@ -257,14 +256,14 @@ TEXT_FONTS_TOOL = "tools/disc_font_metrics.py"
 # Nebula ships no font of its own: the disc's fonts draw the game's text and Nebula's. These name the pak of fonts it once
 # made, the argument that handed it over, their source folder and the host's service that read it.
 SHIPPED_FONT = re.compile(r"nebula-fonts\.pak|--text-fonts|assets/fonts/nebula-text|\btext_font\b|NEBULA_TEXT_FONT_")
-SHIPPED_PLACES = REMOVED_PLACES + ("installer", "cmake", "assets")
+SHIPPED_PLACES = ("runtime", "native", "localization", "tools", "crates", "platform", "installer", "cmake", "assets")
 
 
 def text_fonts(tree, say=print):
     tree = pathlib.Path(tree)
     found = []
     for name in tracked(tree, SHIPPED_PLACES):
-        if name in ALLOWED_FILES or name.startswith("third_party/"):
+        if name in OWN_FILES or name.startswith("third_party/"):
             continue
         if name.startswith("assets/fonts/nebula-text/") or name.endswith("fonts.pak"):
             found.append("text-fonts: %s: a font of Nebula's own; the disc's fonts draw every text" % name)
@@ -330,7 +329,7 @@ def text_prose(tree, say=print):
     return ["text-prose: %s" % line for line in lines[-8:] or ["the check ended with %d" % r.returncode]]
 
 
-RULES = {"removed-names": removed_names, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts,
+RULES = {"nvidia-source": nvidia_source, "notices": notices, "validator-doc": validator_doc, "text-fonts": text_fonts,
          "text-fit": text_fit, "text-prose": text_prose}
 
 

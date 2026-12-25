@@ -20,6 +20,8 @@ python -X utf8 -I tools/gate/tests/release_workflow_test.py
 - The Mac app holds the tracer's shaders (release.yml and apple.yml): the rt-spirv job compiles them on Windows
   (.github/actions/rt-spirv), the Mac job waits for it, builds with -R on its artifact and has check_macos_app.py look for every
   one in the program. Each link of that is taken away in turn, which must be refused.
+- The denoiser jobs build, test and keep the plug-in's three archives and add nothing to the release. The step that looks at the
+  release's archives is run by bash on planted ones: the table's pass; one that is missing, or has other bytes, is refused.
 Exit 0 when every case holds.
 """
 import os
@@ -478,6 +480,75 @@ with tempfile.TemporaryDirectory(prefix="release-upload-") as folder:
     sent = [line for line in asked.splitlines() if line.startswith("release upload")]
     check(code == 0 and len(sent) == 1 and all(n in sent[0] for n in ("Nebula-Linux-x64.tar.gz", "Nebula-Linux-x86_64.AppImage", "Nebula-Setup.exe")),
           "the check job adds every file of the artifact: %d %r %s" % (code, sent, out[-300:]))
+
+DENOISER_JOBS = ("denoiser-windows", "denoiser", "denoiser-check")
+
+
+def denoiser_faults(workflow):
+    """What keeps `workflow` from building the denoiser's archives, or lets it hand them out by itself."""
+    def job(name):
+        match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(name), workflow, flags=re.S | re.M)
+        return match.group(1) if match else ""
+
+    jobs = {name: job(name) for name in DENOISER_JOBS}
+    bad = ["no %s job" % name for name, text in jobs.items() if not text]
+    for name, text in jobs.items():
+        if re.search(r"release_upload\.sh|gh release (?:upload|create|edit)|gh api|continue-on-error", text):
+            bad.append("the %s job hands something out, or goes on past a failure" % name)
+    for name in DENOISER_JOBS[:2]:
+        if "ctest --test-dir" not in jobs[name] or "pack.py zip" not in jobs[name]:
+            bad.append("the %s job does not test the plug-in, or does not pack it" % name)
+    if "system: linux64" not in jobs["denoiser"] or "system: macos" not in jobs["denoiser"]:
+        bad.append("a system is missing")
+    if "name: nebula-nrd-win64" not in jobs["denoiser-windows"] or "name: nebula-nrd-${{ matrix.system }}" not in jobs["denoiser"]:
+        bad.append("an archive is not kept under its name")
+    if "if: needs.release.outputs.publish == 'true'\n" not in jobs["denoiser-check"]:
+        bad.append("the release's archives are not looked at in a release")
+    if [n for n in PACKAGE_JOBS + ("check",) if "denoiser" in job(n).split("runs-on")[0]]:
+        bad.append("a package waits for the denoiser")
+    return bad
+
+
+check(not denoiser_faults(WORKFLOW), "release.yml's denoiser jobs: %s" % denoiser_faults(WORKFLOW))
+for what, taken, given in (
+        ("an archive added to the release", '          python3 -X utf8 -I tools/nrd_plugin/pack.py check "$RUNNER_TEMP/asked"\n',
+         '          gh release upload "$TAG" "$RUNNER_TEMP"/built/*\n'),
+        ("a plug-in that is not tested", '          ctest --test-dir "$RUNNER_TEMP/nrd" --output-on-failure\n', ""),
+        ("no plug-in for the Mac", "          - system: macos\n", "          - system: other\n"),
+        ("an archive under another name", "          name: nebula-nrd-win64\n", "          name: plugin\n"),
+        ("a release whose archives nobody looks at", "      - name: The release's archives\n        if: needs", "      - name: The release's archives\n        if: false && needs")):
+    planted = WORKFLOW.replace(taken, given, 1)
+    check(planted != WORKFLOW and denoiser_faults(planted), "planted: %s is refused" % what)
+sys.path.insert(0, str(TREE / "tools" / "nrd_plugin"))
+import pack  # noqa: E402
+with tempfile.TemporaryDirectory(prefix="release-denoiser-") as folder:
+    folder = pathlib.Path(folder)
+    heads = {"win64": b"MZ", "linux64": b"\x7fELF\x02", "macos": b"\xca\xfe\xba\xbe"}
+    archives = {system: pack.zipped(system, {library: heads[system] + b"library", "NRD-LICENSE.txt": b"NVIDIA RTX SDKs LICENSE",
+                                             "NOTICE-NVIDIA.txt": pack.SENTENCE}) for system, _, library in pack.SYSTEMS}
+    for name, data in (("tools/nrd_plugin/pack.py", (TREE / "tools/nrd_plugin/pack.py").read_bytes()),
+                       ("runtime/include/galaxy/nrd_packages.h", pack.table_text(archives, "v9.8.7").encode())):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    step = step_script("The release's archives")
+    # The stand-in gh takes a file of the planted release v9.8.7: gh release download TAG --repo R --pattern NAME --dir DIR.
+    head = ('python3() { "%s" "$@"; }\ngh() { [ "$1 $2 $3" = "release download v9.8.7" ] && mkdir -p "$9" && cp "release/$7" "$9/"; }\n'
+            % pathlib.Path(sys.executable).as_posix())
+    other = pack.zipped("macos", {"libnebula_nrd.dylib": heads["macos"] + b"another build", "NRD-LICENSE.txt": b"NVIDIA RTX SDKs LICENSE",
+                                  "NOTICE-NVIDIA.txt": pack.SENTENCE})
+    for what, release, right in (("the table's archives", archives, True), ("no archive for Linux", {**archives, "linux64": None}, False),
+                                 ("another build's archive", {**archives, "macos": other}, False)):
+        shutil.rmtree(folder / "release", ignore_errors=True)
+        shutil.rmtree(folder / "temp", ignore_errors=True)
+        (folder / "release").mkdir()
+        (folder / "temp").mkdir()
+        for system, data in release.items():
+            if data is not None:
+                (folder / "release" / pack.archive_name(system)).write_bytes(data)
+        env = dict(os.environ, RUNNER_TEMP=(folder / "temp").as_posix(), GITHUB_REPOSITORY="owner/repo", GH_TOKEN="x")
+        done = subprocess.run([bash(), "-e", "-o", "pipefail", "-c", head + step], cwd=folder, env=env, capture_output=True, text=True)
+        said = done.stdout + done.stderr
+        check((done.returncode == 0) == right and (right or "nebula-nrd-" in said), "%s on the release: %d %s" % (what, done.returncode, said[-300:]))
 
 upload = 'sh tools/release_upload.sh "$TAG" dist/Nebula-Setup.exe'
 code, asked, _ = with_gh(upload, "draft")
