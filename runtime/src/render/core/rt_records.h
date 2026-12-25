@@ -63,6 +63,7 @@ struct RtStageLight {
     float glow[3];             // the part of that mean the soft glow gives (rt_sky.hlsli), past the drawn sky
     float drawn = 1.0f;        // the share of the drawn picture in the lighting sky (the row's gains)
     float white = kRtWhiteDefault;
+    float air[3]{};            // what a closed place's own air carries (rt_room.hlsli): what the game lays there, a room's by its row's gains
     float body[3]{};           // the second body's light where it lies (fill_light), the scene's units
     float body_rim = 1.0f;     // the cosine of its radius
     float held = 0.0f;         // the share of its saturation the sky's light has given up (rt_white_held)
@@ -124,7 +125,8 @@ constexpr void rt_pale_cool_flame(double (&hue)[3]) noexcept {
 // with none kRtOpenShare in the open and what the game lays about the player, in a room kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
 // colours no shade); by the row's sky and ambient gains. No `record` (a mod's stage): an even white sun, the least
 // kRtSkyShare.
-// `place`: the light the game itself lays on things where the player is, over white (RenderCore::rt_room), or null.
+// `place`: the light the game itself lays on things where the player is, over white (RenderCore::rt_room), or null. In a room it stands for the
+// lamps, the fire and the windows, and the row's sky and ambient gains say how much of it is left beside those that are traced.
 [[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome, const float* place = nullptr) noexcept;
 inline constexpr float kRtSkyShare = 0.127f;
 // A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).

@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -179,6 +180,27 @@ void the_stage_light() {
     expect(near(room_at(nullptr), 10.0f / rt_stage_light(&indoors, plain, black).white) && near(room_at(lit), luma(lit)) && room_at(dim_place) == room_at(nullptr) &&
                near(room_at(glaring), kRtPlaceMost),
            "a room's shade is no darker than the game keeps it, never as bright as its light from above");
+    // What a closed place's air carries: what the game lays there, to the last bit, wherever the row's gains are 1 (every stage's but two), in the
+    // open whatever they are, and with no record. A room whose lamps and fire are traced (the library) keeps the share its row says, in its hue.
+    RtStage hearth = plain;
+    hearth.sky_gain = 0.1f;
+    const auto air_at = [&](const RtStageRecord* stage, const RtStage& row, const float* place) { return rt_stage_light(stage, row, black, place); };
+    for (const RtStageRecord* stage : std::initializer_list<const RtStageRecord*>{&space, &dark, &beach, &indoors, nullptr}) {
+        for (const RtStage* row : std::initializer_list<const RtStage*>{&plain, &hearth}) {
+            if (stage == &indoors && row == &hearth) {
+                continue;
+            }
+            const RtStageLight all = air_at(stage, *row, glaring), some = air_at(stage, *row, lit), none = air_at(stage, *row, nullptr);
+            expect(std::equal(all.air, all.air + 3, glaring) && std::equal(some.air, some.air + 3, lit) && luma(none.air) == 0.0f, "a closed place's air is the game's light there");
+        }
+    }
+    const RtStageLight whole = air_at(&indoors, plain, lit), by_fire = air_at(&indoors, hearth, lit);
+    bool share = true;
+    for (int c = 0; c < 3; ++c) {
+        share = share && near(by_fire.air[c], 0.1f * lit[c]) && near(by_fire.sky[c], 0.1f * whole.sky[c]);
+    }
+    expect(share, "a room's even light goes by its row's gain, all of it alike");
+    expect(std::equal(by_fire.sun, by_fire.sun + 3, whole.sun) && by_fire.white == whole.white, "its light from above and its white stay");
     // Under a low sun the sky gives level ground its share of white; under a high one it stays as it is.
     RtStageRecord low = beach;
     const float faint[3] = {0.07f, 0.18f, 0.40f};
@@ -1679,7 +1701,7 @@ void the_air_is_thin(const std::string& golden) {
 }
 
 // A stage is lit by its own sky and sun, never by a number raised by hand to make up for a missing floor: only the Star
-// Festival's night, the owner's own order, gives its sun or sky another strength.
+// Festival's night and the library's fireside, the owner's own orders, give their sun or sky another strength.
 void no_hand_floor(const std::string& golden) {
     std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
     expect(static_cast<bool>(table), "the stages' table opens");
@@ -1690,7 +1712,7 @@ void no_hand_floor(const std::string& golden) {
         for (std::string cell; std::getline(in, cell, '\t');) {
             cells.push_back(cell);
         }
-        if (cells.size() < 8u || cells[0][0] == '#' || cells[0] == "stage" || cells[0] == "PeachCastleGardenGalaxy") {
+        if (cells.size() < 8u || cells[0][0] == '#' || cells[0] == "stage" || cells[0] == "PeachCastleGardenGalaxy" || cells[0] == "LibraryRoom") {
             continue;
         }
         for (const int column : {2, 4, 5}) {
@@ -1712,6 +1734,21 @@ void the_star_festivals_night(const std::string& golden) {
     const RtStage* night = rows.find(rt_stage_hash("PeachCastleGardenGalaxy"));
     expect(night != nullptr && night->sun_gain == 0.42f && night->sky_gain == 0.55f && night->ambient_gain == 1.0f,
            "the castle garden's night is its row's numbers");
+}
+
+// The library is a warm fireside: a small share of the even light the game lays in the room beside its traced lamps and fire, and no other room's
+// is touched (rt_stage_light).
+void the_librarys_fireside(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    const std::string text{std::istreambuf_iterator<char>(table), std::istreambuf_iterator<char>()};
+    RtStageTable rows;
+    rows.read(text);
+    const RtStage* library = rows.find(rt_stage_hash("LibraryRoom"));
+    expect(library != nullptr && library->sky_gain == 0.08f && library->ambient_gain == 1.0f && library->sun_gain == 1.0f, "the library's fireside is its row's number");
+    for (const char* other : {"FactoryGalaxy", "DarkRoomGalaxy"}) {
+        const RtStage* room = rows.find(rt_stage_hash(other));
+        expect(room != nullptr && room->sky_gain == 1.0f && room->ambient_gain == 1.0f, "the other rooms keep all of the game's light");
+    }
 }
 
 // A light change (a `phase` row) is read by nothing until the game asks for it (celestial_set_phase has no caller), so
@@ -1776,6 +1813,7 @@ int main(int count, char** arguments) {
     the_air_is_thin(arguments[1]);
     no_hand_floor(arguments[1]);
     the_star_festivals_night(arguments[1]);
+    the_librarys_fireside(arguments[1]);
     no_unasked_light_change(arguments[1]);
     the_near_hull();
     the_live_colour();

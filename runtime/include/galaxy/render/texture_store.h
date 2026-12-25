@@ -56,6 +56,10 @@ void expand_record_level(std::uint8_t layout, const std::uint8_t* texels, std::u
 inline constexpr double kAuthoredLevelsChange = 8.0;
 [[nodiscard]] bool authored_levels(std::uint8_t layout, const std::uint8_t* texels, std::uint32_t width,
                                    std::uint32_t height, std::uint32_t levels);
+// Whether an image (a record's image_id) is a picture of lava whose levels were drawn by hand: red with yellow veins at the
+// first, one flat yellow at the last, so that the level a draw reads is the lava's colour. The game draws every lava of
+// its models with one of four, and which models those are no other data says: Freezeflame's volcano calls its lava "Red_v".
+[[nodiscard]] bool lava_picture(std::uint64_t image_id) noexcept;
 // How many times authored_levels has run in this process (texture_pack_tests: a restage runs it no more).
 [[nodiscard]] std::uint64_t authored_judgements() noexcept;
 }  // namespace detail
@@ -76,6 +80,8 @@ struct TextureHandle {
     bool lod_arbitrary = false;  // its levels pair with the game's by index (make_sampler_key)
     // The game's own levels were drawn by hand (detail::authored_levels): a draw shows the level the game showed.
     bool authored_levels = false;
+    // Such levels of a picture of lava (detail::lava_picture), a replacement's too.
+    bool lava = false;
 };
 
 class TextureStore {
@@ -237,6 +243,7 @@ private:
         PackName name;
         bool generated = false;
         bool authored = false;  // the record's levels drawn by hand: its cook's bit, or detail::authored_levels
+        bool lava = false;      // and its image a picture of lava (detail::lava_picture)
         // `trimmed`: a record's first level alone, its generated levels left out (the look reads the first level only:
         // follow_made_levels).
         // `full_levels`: the levels the image has.

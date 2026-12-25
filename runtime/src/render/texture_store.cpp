@@ -28,6 +28,7 @@
 #include <deque>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -186,6 +187,16 @@ void detail::expand_record_level(std::uint8_t layout, const std::uint8_t* src, s
 
 std::uint64_t detail::authored_judgements() noexcept {
     return g_authored_judgements.load(std::memory_order_relaxed);
+}
+
+bool detail::lava_picture(std::uint64_t image_id) noexcept {
+    static constexpr std::uint64_t kLavas[] = {
+        0xefb7885b915ac15aull,  // LavaSun, 256 texels: thirty-three models, Melty Molten's and Freezeflame's lava among them
+        0xc745dded8c9a6b2dull,  // LavaSun, 128 texels: suns of lava
+        0x12ac538c2df7d694ull,  // LavaBallLava: Freezeflame's lava plates
+        0x8b7ada8e7eedf7b1ull,  // Lava_02: the lava of asteroidblockplanet
+    };
+    return std::find(std::begin(kLavas), std::end(kLavas), image_id) != std::end(kLavas);
 }
 
 bool detail::authored_levels(std::uint8_t layout, const std::uint8_t* texels, std::uint32_t width, std::uint32_t height,
@@ -635,6 +646,7 @@ bool TextureStore::stage_image(Op& op, const void* bytes, std::uint32_t size, st
     } else {
         op.authored = detail::authored_levels(record->layout, texels, record->width, record->height, record->levels);
     }
+    op.lava = op.authored && detail::lava_picture(record->image_id);
     if (drop != 0u) {
         // The levels after the dropped ones, in the record's own order; the name stays with the whole texture.
         const std::uint8_t* kept = texels;
@@ -1117,6 +1129,7 @@ void TextureStore::make_own(Entry& entry, const Op& op, bool once) {
     own.mip_levels = static_cast<std::uint8_t>(levels);
     own.generated_mips = op.generated;
     own.authored_levels = op.authored;
+    own.lava = op.lava;
     backend_.write_view(own.srv_index, gpu::raw(entry.texture), levels);
 }
 

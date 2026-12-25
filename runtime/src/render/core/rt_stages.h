@@ -11,7 +11,8 @@
 //   sun gain       multiplies the sun's light (0 to 4; rt_records.h, rt_stage_light)
 //   sun size       the tangent of the sun disc's half angle (0 to 0.2)
 //   ambient gain   multiplies the sky's light, in the display's encoding (0 to 4)
-//   sky gain       multiplies the sky dome as light (0 to 4)
+//   sky gain       multiplies the sky dome as light (0 to 4); in a closed room (celestial.tsv interior) all of its even
+//                  light, what the game lays there too
 //   air            the extinction of the air that scatters light toward the eye, per unit (0 to 0.01; none: space)
 //   air colour     three numbers 0 to 1: the share of red, green and blue its particles scatter, the rest they take
 //                  in (a desert's dust takes blue: its haze golden); empty white, 1 1 1

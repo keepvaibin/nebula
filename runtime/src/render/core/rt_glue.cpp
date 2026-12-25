@@ -6595,6 +6595,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     }
     rt_room(list, in);  // what the game lights the place by: a closed room's air, and the least of an open sky
     const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr, in.room);
+    std::copy_n(light.air, 3u, in.room);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sun, 3u, rt_->light_sun);
     std::copy_n(light.sky, 3u, rt_->light_sky);

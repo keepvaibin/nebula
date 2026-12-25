@@ -817,6 +817,8 @@ void test_judged_once(Gpu& gpu) {
     };
     std::vector<std::byte> cooked = record(6u, NEBULA_TEXTURE_AUTHORED_LEVELS);  // RGBA8 on the disc
     std::vector<std::byte> made = record(NEBULA_TEXTURE_MADE, 0u);
+    reinterpret_cast<NebulaTexture*>(cooked.data())->image_id = 0xefb7885b915ac15aull;  // the game's LavaSun
+    reinterpret_cast<NebulaTexture*>(made.data())->image_id = 0xefb7885b915ac15bull;
     const auto image_of = [](std::vector<std::byte>& bytes) {
         NebulaTextureImage image{};
         image.bytes = bytes.data();
@@ -853,6 +855,7 @@ void test_judged_once(Gpu& gpu) {
     const TextureHandle cooked_whole = store.handle(cooked_id);
     const TextureHandle made_whole = store.handle(made_id);
     expect(cooked_whole.authored_levels && cooked_whole.mip_levels == 3u, "the cook's bit reaches the handle");
+    expect(cooked_whole.lava && !made_whole.lava, "a picture of lava reaches the handle as one, and no other image does");
     // Named by no walk for a few frames, then far over the budget: both are staged again with top levels left out.
     for (unsigned i = 0; i < 8u; ++i) {
         next_frame();
@@ -865,7 +868,8 @@ void test_judged_once(Gpu& gpu) {
     const TextureHandle cooked_reduced = store.handle(cooked_id);
     const TextureHandle made_reduced = store.handle(made_id);
     expect(cooked_reduced.mip_levels < 3u && cooked_reduced.authored_levels &&
-               made_reduced.mip_levels < 3u && made_reduced.authored_levels == made_whole.authored_levels,
+               made_reduced.mip_levels < 3u && made_reduced.authored_levels == made_whole.authored_levels &&
+               cooked_reduced.lava && !made_reduced.lava,
            "a reduced texture keeps the answer it was registered with");
     gpu.run();
     store.backend().set_upload_list(nullptr);
