@@ -720,9 +720,9 @@ void DescriptorRing::bind(ID3D12GraphicsCommandList* list) {
     bound_heap_ = heap_.Get();
 }
 
-D3D12_GPU_DESCRIPTOR_HANDLE DescriptorRing::wrap_sampler() const noexcept {
+D3D12_GPU_DESCRIPTOR_HANDLE DescriptorRing::wrap_sampler(unsigned past) const noexcept {
     D3D12_GPU_DESCRIPTOR_HANDLE at = sampler_heap_->GetGPUDescriptorHandleForHeapStart();
-    at.ptr += UINT64{kWrapSamplerSlot} * device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+    at.ptr += UINT64{kWrapSamplerSlot + past} * device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
     return at;
 }
 
@@ -1280,6 +1280,12 @@ void RendererD3D12::fill_sampler_heap(ID3D12DescriptorHeap* heap, const RenderCo
     sd.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     sd.MipLODBias = 0.0f;
     device_->CreateSampler(&sd, h);
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    for (const D3D12_FILTER filter : {D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_FILTER_MIN_MAG_MIP_LINEAR}) {
+        h.ptr += stride;
+        sd.Filter = filter;
+        device_->CreateSampler(&sd, h);
+    }
 }
 
 // Between frames, with nothing recorded (core::renew_samplers): when the settings change or fewer than

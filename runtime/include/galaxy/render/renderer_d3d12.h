@@ -141,9 +141,9 @@ inline constexpr DXGI_FORMAT kBackbufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     const SamplerKey& key,
     const RenderConfig& cfg) noexcept;
 
-// The sampler heap's last slot, which no draw is given: the sampler of the tracer's passes, linear and wrapping. They have no
-// static one (utility_pipeline_d3d12.h make_root_signature).
-inline constexpr unsigned kWrapSamplerSlot = kSamplerHeapSlots - 1u;
+// The sampler heap's last slots, which no draw is given: the samplers of the tracer's passes and programs, linear and wrapping,
+// nearest and clamping, linear and clamping, in this order. They have no static ones (utility_pipeline_d3d12.h make_root_signature).
+inline constexpr unsigned kWrapSamplerSlot = kSamplerHeapSlots - 3u;
 
 // The one shader-visible CBV/SRV/UAV heap, bound once per command list:
 //   [texture region][persistent descriptors][one segment per frame in flight]
@@ -246,8 +246,9 @@ public:
     // Sets the heap (and the sampler heap given to set_sampler_heap) on `list` unless this list already has them. A new
     // frame or a new heap asks again; forget_bound() after code that sets heaps of its own (a library's dispatch).
     void bind(ID3D12GraphicsCommandList* list);
-    // The sampler heap's slot kWrapSamplerSlot, once bind() has set it.
-    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE wrap_sampler() const noexcept;
+    // The sampler heap's slot kWrapSamplerSlot + `past` (0 linear and wrapping, 1 nearest and clamping, 2 linear and clamping),
+    // once bind() has set it.
+    [[nodiscard]] D3D12_GPU_DESCRIPTOR_HANDLE wrap_sampler(unsigned past = 0u) const noexcept;
     void forget_bound() noexcept { bound_list_ = nullptr; }
 
 private:
