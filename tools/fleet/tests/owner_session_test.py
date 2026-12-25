@@ -321,4 +321,4 @@ class Live(Base):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main(argv=[sys.argv[0]], verbosity=2)      # the gate gives every self-test --work
