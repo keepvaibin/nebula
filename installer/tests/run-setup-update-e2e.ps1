@@ -95,7 +95,8 @@ $held = Start-Process -FilePath $runner -ArgumentList '/c ping -n 8 127.0.0.1 > 
 Start-Sleep -Milliseconds 400
 $result = Run-Setup @('--rollback')
 Check ($result -ne 0 -and (Current).version -eq $New) "with Nebula running, rollback refuses (exit $result) and $New stays"
-Stop-Process -Id $held.Id -Force; $held.WaitForExit()
+# The stand-in and the ping it waits on: ending the stand-in alone leaves the ping running after the test.
+& taskkill.exe /F /T /PID $held.Id | Out-Null; $held.WaitForExit()
 Remove-Item -LiteralPath $runner -Force
 if ($hadExe) { Move-Item -LiteralPath $fake $runner }
 
