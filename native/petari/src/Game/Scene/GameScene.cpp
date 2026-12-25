@@ -37,6 +37,7 @@
 #include "Game/Map/OceanBowl.hpp"
 #include "Game/Map/OceanRing.hpp"
 #include "Game/Map/OceanSphere.hpp"
+#include "Game/Map/WaterAreaHolder.hpp"
 #include "Game/Map/WaterPoint.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Player/MarioAccess.hpp"
@@ -623,8 +624,10 @@ void GameScene::draw3D() const {
     MotionSignal::sceneCamera(sceneCamera);
     NebulaHost::gameStage(MR::getCurrentStageName());
     Frame::sceneBegin(sceneCamera);
-    if (MR::isCameraInWater()) {
-        Frame::sceneInWater();  // ray tracing's view from inside the water (its medium, Snell's window)
+    Vec3f surface;
+    Vec3f surfaceUp;
+    if (WaterAreaFunction::findSurfaceOver(MR::getCamPos(), &surface, &surfaceUp)) {
+        Frame::sceneInWater(&surface.x, &surfaceUp.x);  // ray tracing's view from inside the water (its medium, Snell's window)
     }
     GameLightSignal::frame();    // the ray-tracing record opens (the game's own lamps, the sun, the landing cue's input)
     luma::draw::light::frame();  // the mods' lights (draw.light); one load while no mod has one

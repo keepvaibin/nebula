@@ -2895,8 +2895,13 @@ namespace Frame {
         }
     }
 
-    void sceneInWater() {
-        store()->mList.flags |= NEBULA_FRAME_CAMERA_IN_WATER;
+    void sceneInWater(const f32* pPoint, const f32* pUp) {
+        NebulaFrameList& rList = store()->mList;
+        rList.flags |= NEBULA_FRAME_CAMERA_IN_WATER;
+        for (u32 k = 0; k < 3; k++) {
+            rList.water_point[k] = pPoint[k];
+            rList.water_up[k] = pUp[k];
+        }
     }
 
     void sceneView() {

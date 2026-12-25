@@ -818,6 +818,31 @@ void test_empty_bloom() {
         s.pass(NEBULA_PASS_SHOW);                   // 2
         check(plan_of(s).dropped == 0u, "a simple bloom after a hold: kept");
     }
+    // A traced picture that leaves out all a bloom would take leaves the bloom out too (bloom_left_out: a dive in Beach Bowl); one object it
+    // shows, nothing at all, another ending or a clear between keeps it.
+    {
+        List l;
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);     // 0: items 0
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 1
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);     // 2: a sea's bloom
+        l.draw({{3u, 0u}}, NEBULA_LAYER_SCENE);     // 3: another
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 4
+        const NebulaFrameList list = keyed(l);
+        const std::uint32_t first = list.passes[2].first_item, second = list.passes[3].first_item;
+        check(first != second && bloom_left_out(list, 1u, [&](std::uint32_t i) { return i == first || i == second; }), "all left out: no bloom");
+        check(!bloom_left_out(list, 1u, [&](std::uint32_t i) { return i == first; }), "one of them shown: the bloom stays");
+        check(!bloom_left_out(list, 0u, [](std::uint32_t) { return true; }) && !bloom_left_out(list, 4u, [](std::uint32_t) { return true; }), "asked at the hold alone");
+        List none;
+        none.pass(NEBULA_PASS_BLOOM_HOLD);
+        none.pass(NEBULA_PASS_BLOOM_NORMAL);
+        check(!bloom_left_out(keyed(none), 0u, [](std::uint32_t) { return true; }), "nothing drawn: the plan's to drop (empty_bloom)");
+        List cleared;
+        cleared.pass(NEBULA_PASS_BLOOM_HOLD);
+        cleared.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);
+        cleared.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE).load = 1u;
+        cleared.pass(NEBULA_PASS_BLOOM_NORMAL);
+        check(!bloom_left_out(keyed(cleared), 0u, [](std::uint32_t) { return true; }), "a clear between: the bloom stays");
+    }
     // The bloom at 0 %: gone with its objects, and a simple one too; what is drawn around it and after it stays.
     {
         List l;

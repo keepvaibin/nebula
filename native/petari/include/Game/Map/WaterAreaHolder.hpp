@@ -50,6 +50,9 @@ namespace WaterAreaFunction {
     bool tryInOceanArea(const Vec3f&, WaterInfo*);
     bool tryInWhirlPoolAccelerator(const Vec3f&, Vec3f*);
     bool isCameraInWaterForCameraUtil();
+    // Whether `rPos` is in water now, a point of the surface over it and the way out there: asked of the areas themselves, for the picture
+    // (the holder's own answer is one of its movement, which stands still in some scenes and never sees a mod's camera).
+    bool findSurfaceOver(const Vec3f& rPos, Vec3f* pPoint, Vec3f* pUp);
     f32 getCameraWaterDepth();
     WaterInfo* getCameraWaterInfo();
     void pauseOffWaterArea();

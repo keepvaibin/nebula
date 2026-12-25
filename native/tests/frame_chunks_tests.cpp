@@ -615,6 +615,8 @@ namespace {
             word(rList.camera_epoch);
             put(rList.sky_up, sizeof(rList.sky_up));
             word(rList.sky_up_known);
+            put(rList.water_point, sizeof(rList.water_point));
+            put(rList.water_up, sizeof(rList.water_up));
         }
         // The list's instance sources: in any order across instances, each instance's in its own.
         __attribute__((noinline)) void sources() {

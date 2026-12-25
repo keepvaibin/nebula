@@ -1437,7 +1437,7 @@ void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned wi
 #endif
     // The images of the parts this picture needs, as the first traced frame finds them: another set would be laid out anew.
     const NebulaFrameList& list = *walk_.now->list;
-    in.air = core::rt_stage_row(core::rt_stage_now()).air > 0.0f || (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
+    in.air = core::rt_stage_row(core::rt_stage_now()).air > 0.0f || walk_.eye_in_water;
     for (std::uint32_t i = 0; i < list.item_count && !in.clear; ++i) {
         const NebulaFrameItem& item = list.items[i];
         in.clear = (item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) == 0u && item.mesh < registries_.mesh_count() &&
@@ -1607,7 +1607,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
                                                   list.world_steps, walk_.time.t);
-        in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
+        in.under_water = walk_.eye_in_water;
         rt_->frame_world_steps = list.world_steps;
         const auto items_from = std::chrono::steady_clock::now();
         rt_scene_items(pass, in);
@@ -2622,8 +2622,9 @@ void RenderCore::rt_review_hidden() {
     const NebulaFrameList& list = *walk_.now->list;
     // The code-drawn stand-ins the traced picture replaces, in every layer: a water sphere's painted inside
     // (OCEAN_SPHERE_ENV: the traced sphere gives both its sides), and where the clear layer is traced, the screen's
-    // underwater warp and darkening while the camera is in water (WATER_CAMERA: the traced water's volume and bend are
-    // that view; over it the picture was fogged twice and its edges warped) and a sea's bloom (OCEAN_BOWL_BLOOM,
+    // underwater warp and darkening (WATER_CAMERA: the traced water's volume and bend are that view; over it the picture was
+    // fogged twice and its edges warped; the game fades it out over 13 steps once the camera has left the water, and at a cut shows it for one:
+    // it flashed dark there) and a sea's bloom (OCEAN_BOWL_BLOOM,
     // OCEAN_RING_BLOOM: over the traced water it brightened it twice). Beside them, the blended surfaces traced as solids
     // (a normal-mapped object, a lit prop), which the raster draws as solids (frame_solid_site).
     const std::uint32_t parts = rt_requested_parts();
@@ -2632,7 +2633,6 @@ void RenderCore::rt_review_hidden() {
     // the reference, a water sphere showed no water at all (C5).
     const bool clear_traced = core::rt_part_level(parts, 4u) != 0u && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
     {
-        const bool under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
         // The tracer's point: draws before it are in the depth it reads.
         std::uint32_t tracer_at = list.pass_count;
         for (std::uint32_t p = 0; p < list.pass_count && tracer_at == list.pass_count; ++p) {
@@ -2740,7 +2740,7 @@ void RenderCore::rt_review_hidden() {
                 if (normal_blended || prop_lit) {
                     rt_->frame_solid_site.push_back(i);
                 } else if ((clear_traced && shader == NEBULA_SHADER_OCEAN_SPHERE_ENV) ||
-                    (clear_traced && ((shader == NEBULA_SHADER_WATER_CAMERA && under_water) || shader == NEBULA_SHADER_OCEAN_BOWL_BLOOM ||
+                    (clear_traced && (shader == NEBULA_SHADER_WATER_CAMERA || shader == NEBULA_SHADER_OCEAN_BOWL_BLOOM ||
                                       shader == NEBULA_SHADER_OCEAN_RING_BLOOM))) {
                     site_hidden.push_back(i);
                 }
@@ -4616,8 +4616,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         words[12] = 0x00FFFFFFu;  // untinted: an air bubble or a film, as the hero bubble
                         words[13] = walk_previous_[item.block] + add;
                         // A film, and a bubble clear of the water, is water's index in air; one in water is air's.
-                        const bool eye_under = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
-                        words[15] = core::rt_bubble_index(!rt_item_in_air(list, item) && !effect->film && (eye_under || rt_->frame_water_drawn));
+                        words[15] = core::rt_bubble_index(!rt_item_in_air(list, item) && !effect->film && (walk_.eye_in_water || rt_->frame_water_drawn));
                         words[20] = kRtNoMap;
                         words[23] = 255u;
                         words[core::kRtItemChangesWord] = core::kRtItemChanges;  // its film runs
@@ -4933,7 +4932,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 words[23] = 255u;  // all passes, the class's own body and shine; no painted reflection
                 if (site_bubble) {
                     words[11] = kRtSiteBubbleLook;
-                    words[15] = core::rt_bubble_index((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u);
+                    words[15] = core::rt_bubble_index(walk_.eye_in_water);
                     words[8] = kRtNoMap;  // its film's colours are the film's (rt_film_swing), not its painted rainbow
                     words[20] = kRtNoMap;
                     const NebulaFrameConstants* const bubble =

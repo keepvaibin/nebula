@@ -32,6 +32,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -90,6 +91,25 @@ struct WalkTime {
     bool reset = false;       // motion history starts again
 };
 
+// Whether the eye of a picture at `t` between two steps is in water, `was` and `is` whether the steps' own cameras are. Where they
+// differ it passes the surface in between, a plane by the step that is in it (`point` of it, `up` the way out, world space; NebulaFrameList
+// water_point): by where `eye` itself is. By the step's own word alone every picture of the step the camera dives in was drawn as from
+// under water, the sky and all that is far gone in the water's dark, with the eye still in the air. A plane not known: the nearer step's.
+[[nodiscard]] inline bool eye_in_water(bool was, bool is, const float (&point)[3], const float (&up)[3], const float (&eye)[3], float t) noexcept {
+    if (was == is) {
+        return is;
+    }
+    float square = 0.0f, over = 0.0f;
+    for (unsigned k = 0; k < 3u; ++k) {
+        square += up[k] * up[k];
+        over += up[k] * (eye[k] - point[k]);
+    }
+    if (!(square > 0.5f) || !std::isfinite(over)) {
+        return t < 0.5f ? was : is;
+    }
+    return over < 0.0f;
+}
+
 // A form of a model's material that reads a map, as its first stage's colour or in any other way: what a ray that meets
 // its draw samples (a hit's colour), and for a form that tests alpha with one compare (NEBULA_FORM_KIND_ALPHA_TESTED;
 // FORM's alpha_mode NEBULA_FORM_ALPHA_GREATER to _LEQUAL) where it is there (a leaf, a fence, a flower card). The form is
@@ -147,7 +167,7 @@ inline bool glow_lights_by_surface(float strength, bool long_shape, bool blended
 struct GpuMesh {
     gpu::Address positions = 0u;
     gpu::Address attributes = 0u;
-    // The attribute stream the tracer reads where the game gives the mesh no normals (made_normals.h); 0: its own.
+    // The attribute stream the tracer reads where the mesh has no normals, or is level ground (made_normals.h); 0: its own.
     gpu::Address made_attributes = 0u;
     gpu::Address matrices = 0u;
     gpu::Address further = 0u;

@@ -171,6 +171,22 @@ bool WaterAreaFunction::isCameraInWaterForCameraUtil() {
     return MR::isExistSceneObj(SceneObj_WaterAreaHolder) && ::getWaterAreaHolder()->mCamInWater;
 }
 
+bool WaterAreaFunction::findSurfaceOver(const Vec3f& rPos, Vec3f* pPoint, Vec3f* pUp) {
+    if (!MR::isExistSceneObj(SceneObj_WaterAreaHolder)) {
+        return false;
+    }
+
+    WaterInfo info;
+    if (!MR::getWaterAreaObj(&info, rPos)) {
+        return false;
+    }
+
+    MR::getWaterAreaInfo(&info, rPos, Vec3f(0.0f, -1.0f, 0.0f), false);
+    pPoint->set(info.mSurfacePos);
+    pUp->set(info.mSurfaceNormal);
+    return true;
+}
+
 f32 WaterAreaFunction::getCameraWaterDepth() {
     if (MR::isExistSceneObj(SceneObj_WaterAreaHolder)) {
         return ::getWaterAreaHolder()->mWaterInfo.mCamWaterDepth;

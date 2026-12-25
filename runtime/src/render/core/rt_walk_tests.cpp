@@ -1938,14 +1938,16 @@ bool the_transient_images_share_memory_by_their_lives() {
         ok &= expect((report.clear_texture != nullptr) == dry.clear && (dry.clear ? report.recorded == before_dry.recorded : report.recorded < before_dry.recorded),
                      "without water none of the clear layer's passes runs");
     }
-    // The air's first frame lays the images out once more; from then on it may come and go too.
+    // A beam that shines and a camera that dives find the light volume's images there: made at the first dive, the whole heap was laid out
+    // anew in that frame (one frame of black and a stall).
     for (int frame = 0; frame < 4; ++frame) {
         ++world.frame_index;
         RtFrameInput airy = world.input();
         airy.beams = frame % 2 == 0;
+        airy.under_water = frame == 1;
         const RtFrameReport report = walk.frame(airy);
-        ok &= expect(report.refused == 0u && log.heaps == 2u && log.alias_faults == 0u && log.faults == 0u,
-                     "a beam lays the images out once, not at each coming");
+        ok &= expect(report.refused == 0u && log.heaps == 1u && log.images == made && log.alias_faults == 0u && log.faults == 0u,
+                     "a beam and a dive make no image and no heap");
     }
     // And a lamp and a glowing line: a line at the edge of the view that came and went made the heap anew every few pictures (Honeyhive, 25 ms each).
     RtEmitterList lamp_alone, lamp_and_line;
@@ -1976,7 +1978,7 @@ bool the_transient_images_share_memory_by_their_lives() {
         RtFrameInput lit = world.input();
         lit.emitters = lit_by(frame);
         const RtFrameReport report = walk.frame(lit);
-        ok &= expect(report.refused == 0u && log.heaps == 3u && log.alias_faults == 0u && log.faults == 0u,
+        ok &= expect(report.refused == 0u && log.heaps == 2u && log.alias_faults == 0u && log.faults == 0u,
                      "a lamp and a glowing line lay the images out once, not at each coming");
         with_line = frame == 0 ? report.recorded : with_line;
         ok &= expect(frame % 3 == 0 ? report.recorded == with_line : report.recorded < with_line, "without them none of their passes runs");
@@ -1986,7 +1988,7 @@ bool the_transient_images_share_memory_by_their_lives() {
     RtFrameInput other = world.input();
     other.parts = rt_parts_without(other.parts, 4u);
     const RtFrameReport third = walk.frame(other);
-    ok &= expect(third.refused == 0u && log.heaps == 4u && log.alias_faults == 0u, "another mix of parts packs a heap of its own");
+    ok &= expect(third.refused == 0u && log.heaps == 3u && log.alias_faults == 0u, "another mix of parts packs a heap of its own");
     // Over every mix of the parts and the outside denoiser's guides, the water and the air coming and going: no pass touches memory another image took, and each mix
     // packs its heap once for all four.
     std::uint32_t shifted = 0u, empty_levels = 0u;
@@ -5577,6 +5579,54 @@ bool a_mesh_without_normals_is_round_where_its_faces_are() {
     return ok;
 }
 
+// The eye is in water by where the picture's own camera is, not by the step's word (eye_in_water): a dive from 40 units over the
+// surface to 20 under it in one step is in the air for the first two thirds of its pictures, and as long coming out.
+bool the_eye_dives_where_the_surface_is(bool planted) {
+    const float point[3] = {500.0f, 100.0f, -200.0f}, up[3] = {0.0f, 1.0f, 0.0f}, none[3] = {0.0f, 0.0f, 0.0f};
+    const auto at = [&](bool was, bool is, float from, float to, float t, const float (&way)[3]) {
+        const float eye[3] = {0.0f, from + (to - from) * t, 0.0f};
+        return planted ? is : core::eye_in_water(was, is, point, way, eye, t);
+    };
+    bool ok = true;
+    for (int k = 0; k <= 10; ++k) {
+        const float t = static_cast<float>(k) / 10.0f;
+        ok &= at(false, true, 140.0f, 80.0f, t, up) == (t > 0.67f);
+        ok &= at(true, false, 80.0f, 140.0f, t, up) == (t < 0.33f);
+        ok &= at(true, true, 80.0f, 60.0f, t, up) && !at(false, false, 180.0f, 160.0f, t, up);
+        ok &= at(false, true, 140.0f, 80.0f, t, none) == (t >= 0.5f);  // no plane given: the nearer step's
+    }
+    return ok;
+}
+
+// Level ground is lit as its planes (level_normals): the Terrace's lawn, flat to the lip of a trench, has at the lip the mean of the
+// lawn and of the trench's wall for a normal, 45 degrees over, on triangles hundreds of units long. A rounded hill keeps its own.
+bool level_ground_is_lit_as_its_plane(bool planted) {
+    bool ok = true;
+    const float lean = std::sqrt(0.5f);
+    // The lawn's two long triangles and the wall's narrow ones under the lip (x = 0), which share the lip's vertices.
+    std::vector<float> places = {0, 392, 0, 0, 392, 600, 900, 392, 0, 900, 392, 600, 0, 352, 0, 0, 352, 600};
+    std::vector<std::array<float, 3>> own = {{-lean, lean, 0}, {-lean, lean, 0}, {0, 1, 0}, {0, 1, 0}, {-1, 0, 0}, {-1, 0, 0}};
+    std::vector<std::uint16_t> corners = {0, 1, 2, 2, 1, 3, 0, 4, 1, 1, 4, 5};
+    const auto level = [&] {
+        return planted ? own
+                       : core::level_normals(reinterpret_cast<const std::byte*>(places.data()), static_cast<std::uint32_t>(own.size()),
+                                             [&](std::uint32_t n) { return std::uint32_t{corners[n]}; }, static_cast<std::uint32_t>(corners.size()),
+                                             [&](std::uint32_t v) { return own[v]; });
+    };
+    const auto lawn = level();
+    ok &= lawn[0][1] > 0.9999f && lawn[1][1] > 0.9999f && lawn[2] == own[2] && lawn[4][0] < -0.9999f;
+    // Wound the other way round, the same: a face looks where its vertices do.
+    std::swap(corners[1], corners[2]), std::swap(corners[4], corners[5]), std::swap(corners[7], corners[8]), std::swap(corners[10], corners[11]);
+    ok &= level() == lawn;
+    // A hill's top, four slopes of one size: no plane holds most of it, and its own normal stays.
+    places = {0, 100, 0, 300, 0, 300, 300, 0, -300, -300, 0, -300, -300, 0, 300};
+    own.assign(5u, {0, 1, 0});
+    corners = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1};
+    const auto hill = level();
+    ok &= hill[0] == own[0];
+    return ok;
+}
+
 // An object keeps its number while others before it in the list come, go and change places, and has it again when it comes
 // back; blocks alike of one object keep theirs in order; a new stage's objects take none that was given before.
 bool an_object_keeps_its_number_wherever_it_stands() {
@@ -6015,6 +6065,10 @@ int main(int argc, char** argv) {
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
     ok &= a_mesh_without_normals_is_round_where_its_faces_are();
+    ok &= expect(the_eye_dives_where_the_surface_is(false), "a picture between two steps is under water where its own eye is");
+    ok &= expect(!the_eye_dives_where_the_surface_is(true), "planted: every picture of the step by the step's word");
+    ok &= expect(level_ground_is_lit_as_its_plane(false), "level ground is lit as its plane up to its rim, and a hill keeps its own normals");
+    ok &= expect(!level_ground_is_lit_as_its_plane(true), "planted: the lawn with the normals it came with");
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

@@ -561,6 +561,12 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
         depth.depthTestEnable = VK_TRUE;
         depth.depthCompareOp = VK_COMPARE_OP_GREATER;
         depth.depthWriteEnable = VK_TRUE;
+        // Never cut by the near plane (pipelines_d3d12.cpp).
+        if (layout->depth_clamp) {
+            raster.depthClampEnable = VK_TRUE;
+            depth_clip.depthClipEnable = VK_FALSE;
+            raster.pNext = layout->depth_clip_enable ? &depth_clip : nullptr;
+        }
     }
 
     const bool target = (variant & kSceneVariantTarget) != 0u;

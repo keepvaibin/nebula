@@ -194,6 +194,26 @@ inline std::uint32_t empty_bloom(const NebulaFrameList& list, std::uint32_t bloo
     return p < list.pass_count && list.passes[p].kind == NEBULA_PASS_BLOOM_NORMAL ? p + 1u : 0u;
 }
 
+// Whether the traced picture leaves out all a bloom would take: pass `bloom` holds the scene, every draw up to the normal bloom that
+// ends it is one `left_out(item)` names, and there is one. The hold, the black it leaves and the way back are then for nothing: in
+// Beach Bowl and Sea Slide a dive turned this bloom on, and its full-size pictures were all made in that frame.
+template <typename LeftOut>
+[[nodiscard]] bool bloom_left_out(const NebulaFrameList& list, std::uint32_t bloom, LeftOut&& left_out) {
+    if (bloom >= list.pass_count || list.passes[bloom].kind != NEBULA_PASS_BLOOM_HOLD) {
+        return false;
+    }
+    std::uint32_t p = bloom + 1u, draws = 0u;
+    for (; p < list.pass_count && (draws_nothing(list.passes[p]) || draws_on_scene(list.passes[p])); ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        for (std::uint32_t i = pass.first_item; i < pass.first_item + pass.item_count; ++i, ++draws) {
+            if (!left_out(i)) {
+                return false;
+            }
+        }
+    }
+    return draws != 0u && p < list.pass_count && list.passes[p].kind == NEBULA_PASS_BLOOM_NORMAL;
+}
+
 // The keys a run reads of the versions before it (its own passes' reads of keys it has not written yet, and its partial
 // writes' keys) and the keys it writes (each with whether its first write of it is whole).
 struct RunKeys {

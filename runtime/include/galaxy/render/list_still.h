@@ -103,6 +103,8 @@ private:
     h.value(l.camera_epoch);
     h.value(l.sky_up_known);
     h.add(l.sky_up, sizeof(l.sky_up));
+    h.add(l.water_point, sizeof(l.water_point));
+    h.add(l.water_up, sizeof(l.water_up));
     return h.result();
 }
 

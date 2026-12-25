@@ -1995,7 +1995,7 @@ private:
     [[nodiscard]] RtPlan layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept;
     std::uint32_t layout_parts_ = 0u;
     std::uint64_t layout_stage_ = 0u;  // water_changes_
-    bool layout_clear_ = false, layout_volume_ = false, layout_lamps_ = false, layout_lines_ = false;
+    bool layout_clear_ = false, layout_lamps_ = false, layout_lines_ = false;
     bool images_left_ = false;  // ensure_images stopped at its `until`: some are still to make
     double image_ms_per_byte_ = 0.0;  // the slowest so far: what the next one may take
     [[nodiscard]] bool follow_water_stage();

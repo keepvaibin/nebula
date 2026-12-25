@@ -601,6 +601,10 @@ typedef struct NebulaFrameList {
     uint32_t camera_epoch;     /* the game's camera cuts so far: two lists with different ones blend nothing between them */
     float sky_up[3];           /* the player's up, unit length, in eye space of the scene's view */
     uint32_t sky_up_known;
+    /* With NEBULA_FRAME_CAMERA_IN_WATER: a point of the water's surface over the camera and the way out of the water there, unit
+       length, world space: where a picture between two steps passes it (rt_walk.h rt_eye_in_water). */
+    float water_point[3];
+    float water_up[3];
     uint32_t game_frame;       /* set by the host: the game frame that made the list */
     /* Set by the renderer when it no longer reads this list: written with nebula_frame_list_release, read with
        nebula_frame_list_released (the game's other writes come before submit_frame). */

@@ -612,6 +612,9 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
         pd.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
         pd.BlendState.RenderTarget[0].BlendEnable = FALSE;
         pd.BlendState.AlphaToCoverageEnable = FALSE;
+        // Never cut by the near plane: with the eye less than it over the water, the surface before him was left out along a straight
+        // line and the bottom stood there dry, up to the moment he went under.
+        pd.RasterizerState.DepthClipEnable = FALSE;
     }
     pd.SampleDesc.Count = 1u << samples_log2;
 
