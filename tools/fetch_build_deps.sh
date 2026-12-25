@@ -9,7 +9,7 @@
 #   android  also libadrenotools with linkernsbypass (the Android app's Vulkan driver loader)
 #   apple    also SPIRV-Cross and MoltenVK's macOS release
 #
-# A folder already there is kept: the script fetches only what is missing. curl and tar are taken from PATH.
+# A folder already there is kept: the script fetches only what is missing. curl, tar and patch are taken from PATH.
 set -eu
 
 [ $# -ge 1 ] || { sed -n '7,12p' "$0" >&2; exit 2; }
@@ -45,6 +45,9 @@ fetch() {
 
 github=https://github.com
 fetch "$github/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.tar.gz" "SDL3-$SDL" "SDL3-$SDL"
+# SDL 3.4 has no driver for GameSir controllers: SDL's own, from its main branch.
+[ -f "$deps/SDL3-$SDL/src/joystick/hidapi/SDL_hidapi_gamesir.c" ] ||
+    patch -d "$deps/SDL3-$SDL" -p1 < "$(dirname "$0")/../third_party/sdl/gamesir.patch"
 fetch "$github/KhronosGroup/Vulkan-Headers/archive/refs/tags/$VULKAN_SDK.tar.gz" "Vulkan-Headers-$VULKAN_SDK" \
     "Vulkan-Headers-$VULKAN_SDK"
 fetch "$github/zeux/volk/archive/refs/tags/$VULKAN_SDK.tar.gz" "volk-$VULKAN_SDK" "volk-$VULKAN_SDK"

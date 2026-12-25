@@ -649,6 +649,9 @@ galaxy::input::ControlScheme scheme_of(SDL_Gamepad* pad) noexcept {
     if (SDL_GetGamepadVendor(pad) == galaxy::input::steam::kValveVendorId) {
         return galaxy::input::ControlScheme::Steam;
     }
+    if (SDL_GetGamepadVendor(pad) == 0x3537 && SDL_GetGamepadProduct(pad) == 0x10b8) {
+        return galaxy::input::ControlScheme::Steam;  // GameSir G7 Pro 8K: Xbox buttons, a gyro and four back buttons
+    }
     if (SDL_GetGamepadVendor(pad) == sw::kNintendoVendorId) {
         switch (SDL_GetGamepadProduct(pad)) {
         case sw::kPro2ControllerProductId:

@@ -294,6 +294,9 @@ SDL 3.4.18, <https://github.com/libsdl-org/SDL>, is the window, input and sound 
 SDL platforms (`platform/sdl`: Android, Linux, macOS), and its Java half is the Android app's
 game activity. Copyright (C) 1997-2026 Sam Lantinga. License: Zlib, its `LICENSE.txt`.
 
+Nebula builds an altered SDL: `third_party/sdl/gamesir.patch` adds the GameSir controller driver of
+SDL's main branch, changed to fit SDL 3.4 and to time its motion samples by their arrival.
+
 ## Android app
 
 - AndroidX Core, Activity, Lifecycle and Jetpack Compose (UI, Foundation, Animation, Material 3,
