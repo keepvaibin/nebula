@@ -141,6 +141,8 @@ fi
 printf '%s\n' "$version" > "$support/VERSION"
 # The processor family the programs are built for: install.sh refuses a computer of another.
 printf '%s\n' "$arch" > "$support/ARCH"
+# What install.sh downloads the ray tracing denoiser by; there is one for x64.
+[ "$arch" != x64 ] || python3 -I "$repo/tools/nrd_plugin/pack.py" list linux64 > "$support/denoiser"
 # The icon: the largest picture in installer/assets/nebula.ico (each is a PNG or a BMP; the PNG is taken).
 python3 - "$repo/installer/assets/nebula.ico" "$support/dev.nebula.galaxy.png" <<'EOF'
 import struct, sys

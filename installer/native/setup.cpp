@@ -1,5 +1,5 @@
 // Nebula-Setup.exe [--update [--yes] | --apply-update [--launch] | --uninstall | --rollback] [--input PATH] [--root PATH]
-//   [--portable] [--desktop-shortcut] [--unattended] [--remove-user-data]
+//   [--portable] [--desktop-shortcut] [--no-denoiser] [--unattended] [--remove-user-data]
 // Nebula-Setup.exe --finish-uninstall PID --root PATH (the temporary copy that removes Setup after an uninstall)
 //
 // --update checks GitHub for a newer release, downloads its Setup, checks its signature and version and runs it with
@@ -106,7 +106,7 @@ private:
     bool older_ = false;
     wstring installFolder_, portableFolder_;
     std::vector<HWND> choose_, work_;
-    HWND input_ = nullptr, root_ = nullptr, folderLabel_ = nullptr, log_ = nullptr, desktop_ = nullptr, modeRepair_ = nullptr,
+    HWND input_ = nullptr, root_ = nullptr, folderLabel_ = nullptr, log_ = nullptr, desktop_ = nullptr, denoiser_ = nullptr, modeRepair_ = nullptr,
          modeRestore_ = nullptr, modeUninstall_ = nullptr, modeInstall_ = nullptr, modePortable_ = nullptr, step_ = nullptr,
          elapsed_ = nullptr, overall_ = nullptr, stepBar_ = nullptr, start_ = nullptr, cancelButton_ = nullptr, launch_ = nullptr,
          openLog_ = nullptr, openFolder_ = nullptr;
@@ -310,6 +310,22 @@ void SetupForm::BuildChoosePage() {
         desktop_ = Add(choose_, Check(form, Of(L"Create a desktop shortcut"), 20, y, 700, 24));
         y += 28;
     }
+    // The ray tracing denoiser, ticked; an install that has it keeps it without a question. Without a connection the install
+    // goes on without it.
+    if (!installed_ || !denoiser::Holds(layout_.VersionDir(installed_->Version))) {
+        denoiser_ = Add(choose_, Check(form, Of(L"Download the ray tracing denoiser, NVIDIA NRD ({0})",
+                                                {FormatBytes(static_cast<long long>(denoiser::Package().size))}),
+                                       20, y, 700, 24));
+        SetChecked(denoiser_, true);
+        y += 24;
+        Add(choose_, Link(form, Of(L"By downloading, you accept the NVIDIA RTX SDKs License."), 38, y, 680, 22, [] {
+            try {
+                OpenWithShell(L"https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/LICENSE.txt");
+            } catch (const std::exception&) {
+            }
+        }));
+        y += 26;
+    }
 
     Add(choose_, Label(form, Of(L"Requires Windows 7 SP1 or later (64-bit), 4 GB of RAM and {0} of free space.",
                                 {FormatBytes(InstallEngine::RequiredFreeBytes(true))}),
@@ -450,6 +466,7 @@ void SetupForm::StartWork(InstallMode mode) {
     request.GameInput = game;
     request.InstallRoot = layout_.root;
     request.DesktopShortcut = desktop_ && Checked(desktop_) && !portableInstalled_;
+    request.Denoiser = denoiser_ && Checked(denoiser_);
     request.Portable = portableInstalled_;
     request.Older = older_;
 
@@ -694,6 +711,8 @@ static int Unattended(const Options& options) {
         if (Has(options, L"input")) request.GameInput = options.at(L"input");
         request.InstallRoot = layout.root;
         request.DesktopShortcut = Has(options, L"desktop-shortcut");
+        // A first install gets the denoiser; an update or repair keeps what is there.
+        request.Denoiser = !current && !Has(options, L"no-denoiser");
         request.Portable = Has(options, L"portable");
         request.Older = Has(options, L"allow-older");
         if (request.Portable && DirExists(layout.root) && !paths::IsPortableRoot(layout.root) && !IsDirectoryEmpty(layout.root))

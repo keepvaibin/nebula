@@ -335,6 +335,12 @@ enum class NativeSettingsStatus : unsigned {
                          // last place, status_text the level (next or save: Apply, back: Revert, cancel: Close; the
                          // slider: Change, SetValue)
     KeepInput,           // keep this input mode? status_number the seconds left (yes: Apply, no: Close)
+    DenoiserAsk,         // ray tracing needs its denoiser, NVIDIA NRD: download it? status_number megabytes (yes: Apply, its
+                         // license: Revert, no: Close)
+    DenoiserInstalling,  // it downloads (status_number percent; Close stops it)
+    DenoiserRestart,     // it is installed: restart now? (yes: Apply, later: Close)
+    DenoiserNotInstalled, // it is not, and nothing was applied: status_number 1 without an internet connection (OK: Apply or
+                          // Close)
 };
 // A picture the menu shows (a mod's icon or one of its pictures): RGBA8 rows, tightly packed, straight alpha.
 struct NativeSettingsPicture {

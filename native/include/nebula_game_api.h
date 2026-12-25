@@ -803,6 +803,12 @@ enum {
                                                 the picture (NEBULA_HDR_BOX_*) on black, the window under it; at the
                                                 paper white step the game shows as it is over the window. */
     NEBULA_SETTINGS_STATUS_KEEP_INPUT,      /* keep this input mode? the countdown in `status_number` (yes: APPLY, undo: CLOSE) */
+    NEBULA_SETTINGS_STATUS_DENOISER_ASK,    /* ray tracing needs its denoiser, NVIDIA NRD: download it (`status_number`
+                                                megabytes)? yes: APPLY, its license: REVERT, no: CLOSE */
+    NEBULA_SETTINGS_STATUS_DENOISER_INSTALLING, /* it downloads (`status_number` percent); CLOSE stops it */
+    NEBULA_SETTINGS_STATUS_DENOISER_RESTART, /* it is installed: restart now? yes: APPLY, later: CLOSE */
+    NEBULA_SETTINGS_STATUS_DENOISER_NOT_INSTALLED, /* it is not, and nothing was applied: `status_number` 1 without an
+                                                internet connection. OK: APPLY or CLOSE */
 };
 /* A line of the leave question's list: which of its words are shown as they are, not translated. */
 #define NEBULA_SETTINGS_LEAVE_LINES 8

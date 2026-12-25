@@ -3201,6 +3201,9 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::XessAsk) == NEBULA_SETTINGS_STATUS_XESS_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::License) == NEBULA_SETTINGS_STATUS_LICENSE &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::KeepInput) == NEBULA_SETTINGS_STATUS_KEEP_INPUT &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::DenoiserAsk) == NEBULA_SETTINGS_STATUS_DENOISER_ASK &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::DenoiserNotInstalled) ==
+                  NEBULA_SETTINGS_STATUS_DENOISER_NOT_INSTALLED &&
               galaxy::render::kJoyConLeftBit == NEBULA_JOYCON_LEFT && galaxy::render::kJoyConRightBit == NEBULA_JOYCON_RIGHT &&
               galaxy::render::kJoyConLeftHeldBit == NEBULA_JOYCON_LEFT_HELD &&
               galaxy::render::kJoyConRightHeldBit == NEBULA_JOYCON_RIGHT_HELD &&
