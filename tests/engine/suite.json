@@ -90,6 +90,7 @@
     "internal-resolution-low-memory",
     "look-change-in-play",
     "rt-arrival",
+    "rt-dynamic-resolution",
     "rt-off-cold",
     "rt-off-cold-fixed",
     "rt-on-in-play-cold",

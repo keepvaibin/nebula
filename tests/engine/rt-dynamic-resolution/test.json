@@ -1,0 +1,236 @@
+{
+  "harness": 1,
+  "name": "rt-dynamic-resolution",
+  "about": "The Observatory with the Ray Traced look while dynamic resolution walks its steps: the pool's glass, which the tracer draws in a layer of its own, stays on the pool at every step. Direct3D 12 shrank that layer a second time (the glass, the waterfalls and a sign hung in the air at 12/16 of their place).",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "time": "real",
+  "stage": {
+    "name": "AstroGalaxy",
+    "scenario": 1
+  },
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1
+      ]
+    },
+    "grand_stars": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 600,
+  "settings": [
+    "GALAXY_LOOK=ray_traced",
+    "GALAXY_UPSCALER=off",
+    "GALAXY_RENDER_SCALE=100",
+    "GALAXY_MAX_FPS=60"
+  ],
+  "diagnostics": [
+    "resolution-steps"
+  ],
+  "steps": [
+    {
+      "at": 600,
+      "freeze": true
+    },
+    {
+      "at": 640,
+      "picture": "p00"
+    },
+    {
+      "at": 700,
+      "picture": "p01"
+    },
+    {
+      "at": 760,
+      "picture": "p02"
+    },
+    {
+      "at": 820,
+      "picture": "p03"
+    },
+    {
+      "at": 880,
+      "picture": "p04"
+    },
+    {
+      "at": 940,
+      "picture": "p05"
+    },
+    {
+      "at": 1000,
+      "picture": "p06"
+    },
+    {
+      "at": 1060,
+      "picture": "p07"
+    },
+    {
+      "at": 1120,
+      "picture": "p08"
+    },
+    {
+      "at": 1180,
+      "picture": "p09"
+    },
+    {
+      "at": 1240,
+      "picture": "p10"
+    },
+    {
+      "at": 1300,
+      "picture": "p11"
+    },
+    {
+      "at": 1360,
+      "picture": "p12"
+    },
+    {
+      "at": 1420,
+      "picture": "p13"
+    },
+    {
+      "at": 1480,
+      "picture": "p14"
+    },
+    {
+      "at": 1540,
+      "picture": "p15"
+    },
+    {
+      "at": 1560,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "picture": "p00",
+      "box": [
+        460,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        38,
+        77,
+        73
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p00",
+      "box": [
+        740,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        43,
+        89,
+        77
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p05",
+      "box": [
+        460,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        38,
+        77,
+        73
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p05",
+      "box": [
+        740,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        43,
+        89,
+        77
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p10",
+      "box": [
+        460,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        38,
+        77,
+        73
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p10",
+      "box": [
+        740,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        43,
+        89,
+        77
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p15",
+      "box": [
+        460,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        38,
+        77,
+        73
+      ],
+      "within": 12
+    },
+    {
+      "picture": "p15",
+      "box": [
+        740,
+        316,
+        70,
+        22
+      ],
+      "mean_rgb": [
+        43,
+        89,
+        77
+      ],
+      "within": 12
+    }
+  ]
+}
