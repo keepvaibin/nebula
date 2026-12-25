@@ -184,6 +184,8 @@ galaxy::input::NativeSettingsPadState g_menu_pad{};
 std::optional<galaxy::input::DeviceKey> g_capture_device;
 std::optional<galaxy::input::InputSource> g_capture_result;
 std::uint32_t g_capture_previous = 0u;
+// The press that completed a binding capture: its poll drives no menu key.
+std::atomic<bool> g_capture_consumed{false};
 // Each pad's motion integrator, its last gyro sample's sensor time and its last accelerometer sample, touch surface
 // state: SDL's thread.
 std::array<galaxy::input::switch_hid::SwitchMotion, kMaxPads> g_motion{};
@@ -1144,6 +1146,7 @@ void sample_gamepads() {
             }
             // The menu waits for the press: told as the Windows host tells it, it takes the input and binds it.
             if (g_capture_result.has_value()) {
+                g_capture_consumed.store(true);
                 const std::lock_guard<std::mutex> keys(g_menu_keys_mutex);
                 g_menu_keys.push_back(galaxy::host::kBindingCaptureKey);
             }
@@ -2154,6 +2157,7 @@ void pump_events(int timeout_ms) noexcept {
     }
     // Pad 0 of the connected ones drives the menu as a controller does on Windows.
     {
+        const bool capture_finished = g_capture_consumed.exchange(false);
         const InputState state = input_state();
         for (const galaxy::input::PadSample& sample : state.pads) {
             if (!sample.connected) {
@@ -2165,7 +2169,8 @@ void pump_events(int timeout_ms) noexcept {
                 g_menu_pad, buttons, sample.axes[0], sample.axes[1],
                 galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible() ||
                     galaxy::ui::launcher_visible() || galaxy::bench::running(), galaxy::steady_ms());
-            for (std::size_t i = 0; i < step.key_count; ++i) {
+            // The step still runs, so the held button is remembered and not pressed again next poll.
+            for (std::size_t i = 0; !capture_finished && i < step.key_count; ++i) {
                 galaxy::render::native_settings_post_key(step.keys[i] | (((step.repeats >> i) & 1u) != 0u ? galaxy::render::kMenuKeyRepeat : 0u));
             }
             break;
