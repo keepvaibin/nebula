@@ -2344,6 +2344,65 @@ bool water_from_under_is_hidden_behind_the_drawn() {
                   "rt_transmit.hlsl: the surface from below is hidden behind what is drawn");
 }
 
+// A look off the water's underside keeps to its side of the still surface (rt_transmit.hlsl level_kept) and meets no other wave of the surface
+// it has left (rt_shade.hlsli rt_water_candidate), so it ends in the bed, the far water or the sky. By the distance from where it left, the
+// planted fault, a look along under Beach Bowl's sea met the next wave's hollow, was turned back whole there and gave the near water's own dark
+// colour: flat dark patches as wide as the wave, moving with it. The far side of a ball of water (Bonefin) is another surface and is met.
+bool a_look_off_the_waters_underside_meets_no_other_wave() {
+    const std::string transmit = shader("rt_transmit.hlsl"), shade = shader("rt_shade.hlsli");
+    bool ok = expect(holds(body(transmit, "float3 level_kept(float3 dir, float3 level)"), "return down < 0.0f ? dir - (2.0f * down) * level : dir;") &&
+                         holds(transmit, "const float3 mirror_dir = level_kept(reflect(eye_dir, mirror_face), level);") && holds(transmit, "un) : -un, -level);") &&
+                         holds(transmit, "g_water_left_level = level;"),
+                     "rt_transmit.hlsl: both looks off the underside keep to their side of the still surface");
+    ok &= expect(holds(body(transmit, "float3 water_down("), "return ring != 0u ? -rt_ring_normal(ring, place) :"),
+                 "rt_transmit.hlsl: down into the water is by the body, not by the look");
+    ok &= expect(holds(body(shade, "bool rt_water_candidate("),
+                       "(!left || abs(dot(origin + dir * at_t - g_water_left_at, g_water_left_level)) >= kClearSheetGap)"),
+                 "rt_shade.hlsli: a face of the surface left is known by its height, not by its distance");
+    const double gap = constant(shader("rt_shade.hlsli") + shader("rt_common.hlsli"), "kClearSheetGap");
+    ok &= expect(gap > 48.0 && gap < 200.0, "kClearSheetGap stands over a sea's swell from hollow to crest");
+    // The sea lies at y = 0 with a swell 12 high and 900 long, the wind's waves 3 high on it; the eye is 6 to 60 under it and looks a little up.
+    const auto sea = [](double x) { return 12.0 * std::sin(x * 6.2831853 / 900.0) + 3.0 * std::sin(x * 6.2831853 / 140.0 + 1.0); };
+    int seen = 0, dark_now = 0, dark_planted = 0;
+    for (double deep = 20.0; deep <= 60.0; deep += 8.0) {
+        for (double rise = 0.01; rise < 0.35; rise += 0.007) {
+            double x = 0.0, y = -deep;
+            const double cx = std::cos(rise), cy = std::sin(rise);
+            while (y < sea(x) && x < 60000.0) {
+                x += 0.5 * cx, y += 0.5 * cy;
+            }
+            if (x >= 60000.0) {
+                continue;
+            }
+            ++seen;
+            const double slope = (sea(x + 0.5) - sea(x - 0.5)), len = std::sqrt(1.0 + slope * slope);
+            const double nx = slope / len, ny = -1.0 / len, along = cx * nx + cy * ny;  // the face, down into the water
+            const double rx = cx - 2.0 * along * nx, ry = cy - 2.0 * along * ny;
+            const auto turned_back = [&](bool planted) {
+                const double dy = planted ? ry : ry > 0.0 ? -ry : ry;
+                const double x0 = x, y0 = y;
+                bool under = true;
+                for (double t = 1.0; t < 20000.0; t += 1.0) {
+                    const double px = x0 + rx * t, py = y0 - 0.5 + dy * t;
+                    const bool still_under = py < sea(px);
+                    if (under && !still_under && (planted ? std::hypot(px - x0, py - y0) : std::abs(py - y0)) >= gap) {
+                        return true;
+                    }
+                    under = still_under;
+                }
+                return false;
+            };
+            dark_now += turned_back(false) ? 1 : 0;
+            dark_planted += turned_back(true) ? 1 : 0;
+        }
+    }
+    ok &= expect(seen > 100 && dark_now == 0, "no look off the underside is turned back by another wave of the same sea");
+    ok &= expect(dark_planted * 40 > seen, "planted: by the distance and its own way some of them are (16 of 294), the dark patches");
+    // A ball of water 1500 across: straight through it, the far side is 3000 under the level it left.
+    ok &= expect(2.0 * 1500.0 >= gap, "the far side of a ball of water is another surface");
+    return ok;
+}
+
 // Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
@@ -3181,6 +3240,7 @@ int main(int argc, char** argv) {
     ok &= metal_reflects_metal();
     ok &= the_waves_light_is_laid_on_after_the_filters();
     ok &= a_miss_in_water_is_deep_water();
+    ok &= a_look_off_the_waters_underside_meets_no_other_wave();
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();
