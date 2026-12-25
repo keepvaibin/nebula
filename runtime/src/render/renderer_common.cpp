@@ -201,6 +201,14 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     return float4(channels * asfloat((103u + (light >> 27u)) << 23u), 1.0);
 }
 )HLSL";
+// The clear layer's colour (rt_clear.hlsl), one pixel to one from the scene's corner too: under dynamic resolution its texture is
+// larger than the part the tracer drew. Vulkan and Metal take it by scene_conversion_shader_source.
+constexpr char kOverPs[] = R"HLSL(
+Texture2D over : register(t0);
+float4 main(float4 pos : SV_Position) : SV_Target {
+    return over.Load(int3(int2(pos.xy), 0));
+}
+)HLSL";
 
 }  // namespace
 
@@ -216,6 +224,9 @@ std::string_view traced_pixel_shader_source() noexcept {
     return {kTracedPs, sizeof(kTracedPs) - 1u};
 }
 
+std::string_view over_pixel_shader_source() noexcept {
+    return {kOverPs, sizeof(kOverPs) - 1u};
+}
 
 std::string_view blit_vertex_shader_source() noexcept {
     return {kBlitVs, sizeof(kBlitVs) - 1u};

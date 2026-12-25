@@ -6720,10 +6720,10 @@ void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, RtBlit
             pipeline = pipelines[i].Get();
         } else if (!pipelines[i]) {
             // The tracer's words, one pixel to one, under a multiply blend (the colour becomes colour x factor) or an add (colour + the
-            // traced light), or a picture (one texture, linear and clamped, over the whole target) over the colour by its alpha (the clear
-            // layer's); the target's alpha stays.
+            // traced light), or a picture, one pixel to one as well, over the colour by its alpha (the clear layer's); the target's
+            // alpha stays.
             const UtilityShaderBytes vs = utility_shader(UtilityShader::BlitVs);
-            const UtilityShaderBytes ps = utility_shader(mode == RtBlit::Over ? UtilityShader::BlitPs : UtilityShader::TracedPs);
+            const UtilityShaderBytes ps = utility_shader(mode == RtBlit::Over ? UtilityShader::OverPs : UtilityShader::TracedPs);
             D3D12_GRAPHICS_PIPELINE_STATE_DESC pd{};
             pd.pRootSignature = s_blit_root_sig.Get();
             pd.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};

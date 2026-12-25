@@ -198,6 +198,7 @@ inline constexpr unsigned kSceneConversionConstantCount = 7u;
 [[nodiscard]] std::string_view depth_copy_pixel_shader_source() noexcept;
 // The tracer's factor or its added light (core/rt_walk.h RtRes::Factor, Added), a word a pixel, as the colour a blend takes.
 [[nodiscard]] std::string_view traced_pixel_shader_source() noexcept;
+[[nodiscard]] std::string_view over_pixel_shader_source() noexcept;
 [[nodiscard]] std::string_view blit_vertex_shader_source() noexcept;
 [[nodiscard]] std::string_view blit_pixel_shader_source() noexcept;
 [[nodiscard]] std::string_view clear_pixel_shader_source() noexcept;
