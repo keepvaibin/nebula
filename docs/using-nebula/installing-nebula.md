@@ -134,7 +134,7 @@ The **Ray Traced** look cleans its picture with a denoiser, NVIDIA NRD, which Ne
 
 * Nebula Setup on Windows and `install.sh` on Linux offer to download it while they install Nebula. An installation without an internet connection finishes without it.
 * If it is not installed when you apply the **Ray Traced** look, Nebula asks to download it, and then to restart so that it can prepare its shaders. Without an internet connection, or if you decline, your settings stay as they were.
-* On iPhone and iPad, Nebula cannot download it. The **Ray Traced** look is available there only on devices where MetalFX can denoise the picture; on others, the **Look** setting says why it is not available.
+* On iPhone and iPad, Nebula cannot download it. The **Ray Traced** look is available there only on devices where MetalFX can denoise the picture; on others, the **Visual style** setting says why it is not available.
 
 By downloading the denoiser, you accept the [NVIDIA RTX SDKs License](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/LICENSE.txt). The license is also included in the download. Nebula checks the SHA-256 of every file and does not load a denoiser that differs from the one its version names.
 
