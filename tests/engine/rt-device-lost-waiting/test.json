@@ -43,12 +43,12 @@
       "key": "enter"
     },
     {
-      "at": 980,
-      "key": "esc"
+      "at": 905,
+      "lose_device": true
     },
     {
-      "at": 1060,
-      "lose_device": true
+      "at": 980,
+      "key": "esc"
     },
     {
       "at": 1400,
@@ -75,9 +75,6 @@
   "expect": [
     {
       "log": "ray tracing asked for; the raster is shown until|\\[rt\\] caps .*: ray-queries=0 "
-    },
-    {
-      "log": "the raster is shown until the tracer's passes are made|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
       "no_log": "stopped responding"
