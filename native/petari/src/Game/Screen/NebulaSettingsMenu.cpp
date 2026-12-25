@@ -90,6 +90,7 @@ namespace {
     const f32 cValueMin = 120.0f;  // a setting's value between its arrows, the same on every row
     const f32 cValueMax = 250.0f;
     const f32 cSliderHeight = 8.0f;  // a question's bar; its knob is the game's round button
+    const f32 cBarGap = 14.0f;          // a download's text and its bar
     const f32 cRowSliderHeight = 6.0f;  // a row's slider track
     const f32 cRowButtonLeast = 18.0f;  // a row button's face on the lowest row
     const f32 cKnobSize = 32.0f;
@@ -6201,10 +6202,13 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         mQuestionBody->mTranslate = Vec3f(0.0f, mTurnDrops ? (1.0f - turn) * cTurnDrop : 0.0f, 0.0f);
         const f32 answersY = -height * 0.5f + cQuestionMargin + cButtonHeight * 0.5f;
         const f32 top = height * 0.5f - cQuestionMargin;
+        // A download's text and its bar are one block, in the middle between the window's ring and the answers.
+        const f32 roomMiddle = (height * 0.5f - cQuestionRing + answersY + cButtonHeight * 0.5f) * 0.5f;
         // A screen without answers (the send under way) has its text on the window's middle.
         const f32 textY = joycon               ? top - picture - gap - mQuestionInk * 0.5f
                           : mChoiceCount == 0 ? 0.0f
-                                               : (height * 0.5f + answersY + cButtonHeight * 0.5f) * 0.5f + (bar ? cSliderHeight * 1.5f : 0.0f);
+                          : bar               ? roomMiddle + (cBarGap + cSliderHeight) * 0.5f
+                                               : (height * 0.5f + answersY + cButtonHeight * 0.5f) * 0.5f;
         if (hdr) {
             placeHdr(rView, panelWidth, height);
         } else if (results) {
@@ -6234,8 +6238,8 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
                             answersY + cButtonHeight * 0.5f + gap);
         }
         if (bar) {
-            const f32 barWidth = cQuestionWidth - cQuestionMargin * 2.0f;
-            const f32 barY = textY - (cTextSize + 1.0f) * 0.5f - cSliderHeight * 2.0f;
+            const f32 barWidth = panelWidth - cQuestionMargin * 2.0f;
+            const f32 barY = roomMiddle - (cCapHeight * (cTextSize + 1.0f) + cBarGap) * 0.5f;
             const f32 percent = clamp(static_cast< f32 >(rView.status_number), 0.0f, 100.0f) / 100.0f;
             const f32 fill = barWidth * percent > cSliderHeight ? barWidth * percent : cSliderHeight;
             shape(mProgressTrack, 0.0f, barY, barWidth, cSliderHeight, cSliderHeight * 0.5f);

@@ -217,8 +217,9 @@ bool Put(const wstring& app, const std::vector<wstring>& folders, bool download,
             // What stays is not the plug-in: the game checks it before it loads it.
         }
         if (IsKind(error, ErrorKind::Canceled)) throw;
-        log(L"The ray tracing denoiser was not installed: " + ErrorText(error) +
-            L" Nebula is complete without it and offers the download when Ray Tracing is turned on.");
+        wstring why = ErrorText(error);
+        while (!why.empty() && why.back() == L'.') why.pop_back();
+        log(L"Skipped the ray tracing denoiser download (" + why + L"). You can download it later when enabling Ray Tracing.");
         return false;
     }
 }
@@ -728,7 +729,7 @@ struct InstallEngine::Impl {
         // Before anything changes: an older Nebula over a newer one only when the player said yes to it.
         if (const std::optional<wstring> newer = InstallEngine::NewerInstalled(layout); newer && !request.Older)
             Fail(ErrorKind::InvalidOperation,
-                 Of(L"Nebula {0} is installed here. Nebula {1} is older and may not be able to read its saves and settings. Nothing was changed.",
+                 Of(L"Nebula {0} is installed here. Nebula {1} is older and may not be able to read its saves and settings. Installation was canceled.",
                     {*newer, build::kVersion}));
         CreateDirs(layout.root);
         // The record that the folder is Setup's comes before anything else in it: an install ended here can be taken up or removed.
@@ -1003,7 +1004,7 @@ struct InstallEngine::Impl {
             marker.Set(L"formatVersion", Json::Int(kContentFormatVersion));
             marker.Set(L"createdUtc", Json::Str(UtcNowIso()));
             SaveJson(PathCombine(newContent, L"content.json"), marker);
-            if (!StoreOpens(newContent)) Fail(ErrorKind::InvalidData, Of(L"The game files could not be verified. Nothing was changed."));
+            if (!StoreOpens(newContent)) Fail(ErrorKind::InvalidData, Of(L"The game files could not be verified. Installation was canceled."));
         }
         CreateDirs(layout.Versions());
         // The saves, the settings and the mods' small files stay where they are; a copy is taken before every update or repair,

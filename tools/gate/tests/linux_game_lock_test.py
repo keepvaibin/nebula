@@ -155,7 +155,7 @@ def version_cases(tmp):
     p.game()
     before = (p.data / "current.json").read_bytes()
     code, said = p.run("--rollback")  # nobody answers: nothing changes
-    if code != 0 or "may not be able to read" not in said or "Nothing was changed" not in said or (p.data / "current.json").read_bytes() != before:
+    if code != 0 or "may not be able to read" not in said or "was kept" not in said or (p.data / "current.json").read_bytes() != before:
         wrong.append("rollback to an older version with no yes: exit %s: %r" % (code, said[-300:]))
     for now in ("2.0.0", "2.1.0"):
         code, said = p.run("--rollback", "--yes") if now == "2.0.0" else p.run("--rollback")

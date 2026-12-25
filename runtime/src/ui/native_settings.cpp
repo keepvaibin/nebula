@@ -1273,7 +1273,7 @@ void settle_settings_apply(bool wait) {
     } else if (outcome == Outcome::WriteFailed) {
         std::cerr << "[settings] not applied: the settings files could not be written\n";
         galaxy::extensions::log_line("settings:", "not applied: the settings files could not be written");
-        show_controls_message("COULD NOT SAVE THE SETTINGS. NOTHING WAS CHANGED");
+        show_controls_message("COULD NOT SAVE THE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
     }
     if (s_save_after_apply.exchange(false, std::memory_order_acq_rel)) {
         s_settings_save.dirty.store(true, std::memory_order_release);
@@ -1320,7 +1320,7 @@ void apply_native_settings_draft() {
         s_close_after_apply = false;
         if (s_transaction.outcome() == ui::SettingsTransaction::Outcome::RebuildFailed) {
             std::cerr << "[settings] not applied: " << s_transaction.why() << '\n';
-            show_controls_message("COULD NOT START THE GRAPHICS WITH THESE SETTINGS. NOTHING WAS CHANGED");
+            show_controls_message("COULD NOT START THE GRAPHICS WITH THESE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
         }
         return;
     }
@@ -5324,7 +5324,7 @@ std::vector<SettingsRow> install_page_locked() {
                 settle_settings_apply(true);  // an Apply being written has the same file
                 InstallAnswerPart never(asker);
                 if (!ui::SettingsTransaction::apply_alone(never, render_config_file().parent_path())) {
-                    show_controls_message("COULD NOT SAVE THE SETTINGS. NOTHING WAS CHANGED");
+                    show_controls_message("COULD NOT SAVE THE SETTINGS. YOUR PREVIOUS SETTINGS WERE KEPT");
                 }
             }
             const std::lock_guard<std::mutex> lock(s_ask_mutex);

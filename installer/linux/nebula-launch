@@ -130,7 +130,7 @@ if [ "${1:-}" = --rollback ]; then
         answered=0
         confirm "$words" "Go back to Nebula $previous?" || answered=$?
         [ "$answered" != 2 ] || stop "$words To go back all the same, run: nebula-launch --rollback --yes"
-        [ "$answered" = 0 ] || { tell "Nothing was changed: Nebula $version stays." info; exit 0; }
+        [ "$answered" = 0 ] || { tell "Nebula $version was kept." info; exit 0; }
     fi
     game_lock "$root" || stop "Nebula is being installed, or its game files are being prepared. Try again when that is done."
     game_keep_player_data "$data" "$version"

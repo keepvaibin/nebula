@@ -330,7 +330,7 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
         said = done.stdout if terminal else read(top / "nebula-message.txt")
         root = xdg / "Nebula"
         check(done.returncode == 0 and (root / "current.json").is_file() and (root / "content" / "game.pak").is_file() and "is installed" in said and
-              "denoiser was not installed: %s" % reason in said and release.holds(root) is None,
+              "Skipped the ray tracing denoiser download (%s)." % reason in said and release.holds(root) is None,
               "%s: Nebula is whole, nothing of the denoiser stays, and it is said: %r %r" % (reason, done.returncode, said))
 
     middle = len(release.whole) // 2

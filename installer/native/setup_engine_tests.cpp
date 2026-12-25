@@ -358,7 +358,7 @@ void Denoiser(const World& w) {
     const auto without = [&](const fs::path& root, const char* what) {
         expect(w.Run(L"", L"install", root, true) == 0 && Version(root) == "2.0.0" && StoreOf(root / "content") == 40, std::string("installed whole ") + what);
         expect(!fs::exists(root / "versions/2.0.0/plugins"), std::string("and nothing of the denoiser is there ") + what);
-        expect(g_log.find("The ray tracing denoiser was not installed: ") != std::string::npos, std::string("the log says so ") + what);
+        expect(g_log.find("Skipped the ray tracing denoiser download (") != std::string::npos, std::string("the log says so ") + what);
         expect(w.Run(L"", L"uninstall", root) == 0 && !fs::exists(root), std::string("and it uninstalls ") + what);
     };
 

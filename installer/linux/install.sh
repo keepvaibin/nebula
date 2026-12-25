@@ -523,7 +523,7 @@ if [ "$denoiser" = 1 ] && [ -f "$support/denoiser" ] && ! denoiser_whole "$plugi
     if denoiser_fetch "$plugin"; then
         say "The ray tracing denoiser is installed."
     else
-        without=" The ray tracing denoiser was not installed: $reason. Nebula offers it again when you turn on ray tracing."
+        without=" Skipped the ray tracing denoiser download ($reason). You can download it later when enabling Ray Tracing."
     fi
     rm -rf "${plugin:?}/.download"
     rmdir "$plugin" "$saved/plugins" 2>/dev/null || true
