@@ -22,7 +22,6 @@ static const float kMostM = 20.0f, kMostQuarterM = 14.0f;  // what the frame bef
 bool gi_sees(float3 at, float3 n, float3 sample_at);
 #include "rt_indirect_reuse.hlsli"
 #include "rt_history.hlsli"  // rt_shuffled, rt_lasts
-#include "rt_rr_motion.hlsli"  // rr_jitter_step
 #include "rt_same_surface.hlsli"
 #include "rt_hit_record.hlsli"
 
@@ -81,12 +80,10 @@ float3 gi_goes(int2 pixel, float away, float4 motion, float3x4 now_from_before) 
 }
 
 // The pixel of the frame before whose reservoir is the pixel's own, `at` where its point stood, and that one's guide.
-int2 gi_own_from(int2 at, int2 size, float4 motion, out float4 was) {
+int2 gi_own_from(int2 at, int2 size, out float4 was) {
     was = g_guide_before.Load(int3(at, 0));
-    // Raw signals: rt_shuffled. Not where the point is still (it has moved by less than a quarter of a pixel in the picture, the upscaler's jitter aside):
-    // there the exchange is all that changes, and the other denoiser shows it as a shimmer.
-    const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);
-    [branch] if ((g_more.z & 2048u) != 0u && !still) {
+    // Raw signals: rt_shuffled, where the point stands as where it moves. A kept bright sample that stays in its pixel is drawn sharp by the denoiser that follows.
+    [branch] if ((g_more.z & 2048u) != 0u) {
         const int2 beside = clamp(rt_shuffled(at, rt_hash(g_more.y)), int2(0, 0), size - 1);
         const float4 other = g_guide_before.Load(int3(beside, 0));
         if (other.a != 0.0f && other.g == was.g && other.b == was.b &&
@@ -156,7 +153,7 @@ GiRay gi_ray(int2 pixel, int2 size, bool reuses) {
     r.again = false;
     [branch] if (r.stands && gi_looks_again(gi_slice())) {
         float4 was;
-        const int2 at = gi_own_from(int2(floor(r.stood)), size, r.motion, was);
+        const int2 at = gi_own_from(int2(floor(r.stood)), size, was);
         GiOther o;
         r.again = gi_other(at, was, true, r.guide, r.motion, r.x, r.n, r.s.away, gi_goes(pixel, r.guide.r, r.motion, r.now_from_before), r.now_from_before, o) && gi_may_look(o, r.x, r.n);
         r.dir = r.again ? normalize(o.r.at - r.x) : r.dir;

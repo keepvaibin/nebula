@@ -956,10 +956,11 @@ struct RtPartsRequest {
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
 // level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections below Ultra, the bounce light at every level, where its rays
 // cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
-// `raw`: another denoiser takes the signal as it is; at Ultra it is given a ray at every pixel.
+// `raw`: another denoiser takes the signal as it is. It is given the bounce at every pixel but on Low (left out pixels are what it draws as grain on a moving body), and the
+// mirrors at every pixel on Ultra.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, part);
-    return level >= 1u && ((part == 2u && !raw) || level <= 3u);
+    return level >= 1u && (part == 2u ? !raw || level == 1u : level <= 3u);
 }
 // Whether the bounce light's are cast at one pixel in four (rt_indirect.hlsl, g_pass.z bit 5): below Ultra, whose bounce is at half the pixels of
 // a picture of any size. `raw`: another denoiser takes the signal as it is.

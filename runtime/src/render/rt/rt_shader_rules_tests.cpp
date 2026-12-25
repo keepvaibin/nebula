@@ -3044,16 +3044,15 @@ bool the_hot_passes_ask_for_less() {
                      !levels(changed(indirect, "(mode == kModeHigh ? kRtShadeLightRay : 0u)", "kRtShadeLightRay")) &&
                      !levels(changed(indirect, "if ((g_pass.z & 2u) != 0u && rt_screen", "if (mode == kModeHigh && (g_pass.z & 2u) != 0u && rt_screen")),
                  "rt_indirect.hlsl: what stands stays, and what Medium spares is the lamps' shadow rays");
-    // Where another denoiser follows, the bounce's reservoir is handed on from another pixel of the same piece of surface (rt_shuffled), and there alone. Not where the
-    // point stands in the picture. Planted: from the pixel's own; from any surface; where it stands too; the jitter taken for a move.
+    // Where another denoiser follows, the bounce's reservoir is handed on from another pixel of the same piece of surface (rt_shuffled), and there alone,
+    // where the point stands as where it moves. Planted: from the pixel's own; from any surface; from its own where it stands.
     const auto shuffles = [](const std::string& text) {
-        return holds(text, "if ((g_more.z & 2048u) != 0u && !still) {") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
-               holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ") &&
-               holds(text, "const bool still = all(abs(motion.xy - rr_jitter_step(g_ray, g_ray_before)) < 0.25f);");
+        return holds(text, "[branch] if ((g_more.z & 2048u) != 0u) {\n        const int2 beside = ") && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
+               holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
     };
-    ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "(g_more.z & 2048u) != 0u && !still", "false")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
-                     !shuffles(changed(indirect, " && !still)", ")")) && !shuffles(changed(indirect, "motion.xy - rr_jitter_step(g_ray, g_ray_before)", "motion.xy")),
-                 "raw signals: the bounce's kept sample is taken over from another pixel of the same piece of surface each frame, but where the point stands");
+    ok &= expect(shuffles(indirect) && !shuffles(changed(indirect, "(g_more.z & 2048u) != 0u) {\n        const int2 beside", "false) {\n        const int2 beside")) && !shuffles(changed(indirect, "rt_same_piece(dot(", "(0.0f < dot(")) &&
+                     !shuffles(changed(indirect, "(g_more.z & 2048u) != 0u) {\n        const int2 beside", "(g_more.z & 2048u) != 0u && !still) {\n        const int2 beside")),
+                 "raw signals: the bounce's kept sample is taken over from another pixel of the same piece of surface each frame");
     // The lamps' stays the pixel's own whatever denoiser follows: exchanged, theirs brought nothing in films, and a bright one walks. Planted: one taken from beside.
     const auto own_place = [](const std::string& lamps) {
         return holds(lamps, "float2 from_at = then.was;\n            if (j != 0u) {") && holds(lamps, "const int2 from = int2(floor(from_at));\n            float4 there, theirs;\n            if (!lamp_was_here(then, from, there, theirs)) {") &&

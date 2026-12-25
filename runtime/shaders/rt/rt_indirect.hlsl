@@ -231,7 +231,7 @@ void indirect_at(int2 pixel, int2 size, RtRayHit hit) {
             }
             float4 was;
             [branch] if (own) {
-                at = gi_own_from(at, size, motion, was);
+                at = gi_own_from(at, size, was);
             } else {
                 was = g_guide_before.Load(int3(at, 0));
             }
