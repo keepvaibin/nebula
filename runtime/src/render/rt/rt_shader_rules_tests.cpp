@@ -1600,6 +1600,29 @@ bool the_lines_loops_end() {
                   "the glowing lines' passes: every loop has a limit that no image can move");
 }
 
+// No thread leaves a pixel's work in the lines' light half-way (rt_line_light.hlsl): with a `return` for the sky in line_pixel and a `continue` in the walk over a
+// line's joints the pass never came back on Direct3D 12 (NVIDIA 621.47) at one picture of a play of Dreadnought, every time, and once in a play of 75 minutes on
+// 12-25; with either of the two alone it still did not. Planted: each of the two as it was.
+bool no_thread_leaves_a_pixels_lines() {
+    const std::string light = shader("rt_line_light.hlsl");
+    const auto through = [](const std::string& text) {
+        const std::size_t work = text.find("float4 lines_light(LineOn on) {"), last = text.find("void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {");
+        const std::string shine = body(text, "float4 lines_shine(LineOn on, LineFace face, bool fine, float u, out uint shown) {"),
+                          pixel = body(text, "void line_pixel(int2 pixel, float4 guide, uint quarter, uint asked, uint many) {");
+        return work != std::string::npos && last != std::string::npos && work < last && !shine.empty() && !pixel.empty() && !holds(text.substr(work), "continue;") &&
+               !holds(text.substr(work), "return;") && !holds(text.substr(work), "break;") && shine.find("return ") == shine.rfind("return ") &&
+               holds(text.substr(last), "[branch] if (guide.a != 0.0f) {");
+    };
+    const auto planted = [&](const std::string& from, const std::string& to) {
+        const std::size_t at = light.find(from);
+        return at == std::string::npos ? light : light.substr(0u, at) + to + light.substr(at + from.size());
+    };
+    return expect(through(light), "rt_line_light.hlsl: no thread leaves a pixel's work, or a turn of the walk over a line's joints, half-way") &
+           expect(!through(planted("--walk.level;", "--walk.level;\n                continue;")) &&
+                      !through(planted("    LineOn on;\n", "    if (guide.a == 0.0f) {\n        return;\n    }\n    LineOn on;\n")),
+                  "a way out of the walk, and one for the sky's pixels, are refused");
+}
+
 // The tiles' pass (rt_lines.hlsl) reads each picture at one place in it, for all it needs of a pixel; goes to the shared memory once a wave, never once a thread;
 // and adds the chances up by the waves' own sums. Planted: a second reading; an atomic of every thread's.
 bool the_lines_tiles_are_read_once() {
@@ -3260,6 +3283,35 @@ bool the_skys_mean_is_the_stages() {
                   "rt_shade.hlsli: the sky's mean is counted about the stage's one axis, in the world");
 }
 
+// A pass that counts the sky's mean does so before any of its threads leaves (rt_reference.hlsl): the count is a ray search most threads skip,
+// and past an early way out at the picture's edge, which leaves part of a wave, it hung the card on Direct3D 12 in every play whose picture had
+// a side that is no whole number of a wave's threads (985x554, 1281x720, 1280x721). Planted: the way out ahead of the count, as it was.
+bool the_skys_mean_is_counted_before_a_thread_leaves() {
+    const auto first = [](const std::string& text) {
+        const std::size_t main = text.find("[numthreads("), count = text.find("rt_count_dome_directions(", main), out = text.find("return;", main);
+        return main != std::string::npos && count != std::string::npos && (out == std::string::npos || count < out);
+    };
+    bool ok = true;
+    unsigned counting = 0u;
+    for (const auto& file : std::filesystem::directory_iterator(g_root + "/runtime/shaders/rt")) {
+        const std::string name = file.path().filename().string();
+        if (!name.ends_with(".hlsl")) {
+            continue;
+        }
+        const std::string text = shader(name.c_str());
+        if (holds(text, "rt_count_dome_directions(")) {
+            ++counting;
+            ok &= expect(first(text), (name + ": the sky's mean is counted before a thread leaves").c_str());
+        }
+    }
+    std::string planted = shader("rt_reference.hlsl");
+    const std::string mark = "    // The counts only while the host reads them";
+    const std::size_t at = planted.find(mark);
+    ok &= expect(at != std::string::npos && !first(planted.insert(at == std::string::npos ? 0u : at, "    if (id.x >= 985u) {\n        return;\n    }\n")),
+                 "a way out ahead of the count is refused");
+    return ok & expect(counting == 3u, "three passes count the sky's mean");
+}
+
 // The lines the waves draw of the sun on what stands under water run, and gather several times its light: the sun's pass leaves them out of its
 // visibility, which the filters average with where they had been and the composite holds between 0 and 1, and the composite lays them on after,
 // whole. Planted: left in the visibility; laid on under the limit; not laid on at all.
@@ -3400,6 +3452,7 @@ int main(int argc, char** argv) {
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= the_lines_loops_end();
+    ok &= no_thread_leaves_a_pixels_lines();
     ok &= the_lines_tiles_are_read_once();
     ok &= a_pixels_lines_are_one_threads();
     ok &= the_lines_shine_in_closed_form();
@@ -3433,6 +3486,7 @@ int main(int argc, char** argv) {
     ok &= every_history_forgets_by_one_rule();
     ok &= a_number_is_told_by_its_bits();
     ok &= the_skys_mean_is_the_stages();
+    ok &= the_skys_mean_is_counted_before_a_thread_leaves();
     ok &= the_clear_layer_averages_light();
     ok &= a_dull_mirror_takes_the_skys_light();
     ok &= a_pale_stone_is_tinted_palely();

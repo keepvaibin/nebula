@@ -149,6 +149,7 @@ float4 lines_shine(LineOn on, LineFace face, bool fine, float u, out uint shown)
     shown = kLineNone;
     LineTake take = line_take(on.patch_ + (fine ? 15u : 12u));
     // One loop over the lines and the joints of each, so that a pixel with a few does not wait for one with many at every line.
+    // (Each turn runs through to its end, no `continue`: see line_pixel.)
     [loop] while (take.left != 0u || walk.piece < line_.count) {
         if (walk.piece >= line_.count) {
             const uint word = s_word[on.words + line_next(take)].x;
@@ -162,32 +163,31 @@ float4 lines_shine(LineOn on, LineFace face, bool fine, float u, out uint shown)
                 walk = rt_strand_walk(line_.first, line_.count, face.mirror, kRtStrandDull, kRtStrandFine);
                 line_.count = line_.slot != on.self && share > 0.0f ? line_.count : 0u;
             }
-            continue;
-        }
-        const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.at);
-        const LineShines shines = line_shines(seen, face.mirror, 0.0f, sharp, dull, 0.0f, r);
-        const bool shows = shines.most > kShineShows[level] * whole;
-        if (shows && walk.level != 0u && !line_whole(seen, shines, whole, line_.reach2, level)) {
-            --walk.level;
-            continue;
-        }
-        walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
-        walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
-        if (!shows) {
-            continue;
-        }
-        const float way = rt_segment_far(seen);
-        const float3 adds = rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f));
-        const float more = dot(adds, kLuminance);
-        if (more > 0.0f) {
-            sum += float4(adds / face.mirrored, more / way);
-            bright += more;
-            const float chance = more / bright;
-            if (u < chance) {
-                shown = last;
-                u /= chance;
+        } else {
+            const RtSeen seen = rt_segment_seen(rt_strand_at(walk), on.at);
+            const LineShines shines = line_shines(seen, face.mirror, 0.0f, sharp, dull, 0.0f, r);
+            const bool shows = shines.most > kShineShows[level] * whole;
+            if (shows && walk.level != 0u && !line_whole(seen, shines, whole, line_.reach2, level)) {
+                --walk.level;
             } else {
-                u = (u - chance) / max(1.0f - chance, 1e-6f);
+                walk.piece = ((walk.piece >> walk.level) + 1u) << walk.level;
+                walk.level = min(uint(firstbitlow(walk.piece)), walk.top);
+                if (shows) {
+                    const float way = rt_segment_far(seen);
+                    const float3 adds = rt_strand_shine_of(seen, face.lobes, r / way, line_.r2, line_.reach2) * line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f));
+                    const float more = dot(adds, kLuminance);
+                    if (more > 0.0f) {
+                        sum += float4(adds / face.mirrored, more / way);
+                        bright += more;
+                        const float chance = more / bright;
+                        if (u < chance) {
+                            shown = last;
+                            u /= chance;
+                        } else {
+                            u = (u - chance) / max(1.0f - chance, 1e-6f);
+                        }
+                    }
+                }
             }
         }
     }
@@ -239,12 +239,9 @@ uint line_shaded(LineOn on, uint index, uint seed) {
 float4 line_kept(float4 shine, float3 mirrored) {
     return rt_finite(float4(rt_radiance(shine.rgb * mirrored, 32.0f) / mirrored, shine.a > 0.0f ? min(dot(shine.rgb * mirrored, kLuminance) / shine.a, kNoOccluder) : kNoOccluder));
 }
-// All that is asked of a pixel. `quarter` of the group.
-void line_pixel(int2 pixel, uint quarter, uint asked, uint many) {
-    const float4 guide = g_guide.Load(int3(pixel, 0));
-    if (guide.a == 0.0f) {
-        return;  // (nothing takes from the sky)
-    }
+// All that is asked of a pixel. `quarter` of the group. No thread leaves this or a turn of lines_shine's walk half-way: with a `return` for the sky here and a
+// `continue` there, NVIDIA's Direct3D 12 driver (621.47) never came back from this pass at some pictures of Dreadnought, though every loop has an end; Vulkan did.
+void line_pixel(int2 pixel, float4 guide, uint quarter, uint asked, uint many) {
     const float4 normals = g_normals.Load(int3(pixel, 0)), material = g_material.Load(int3(pixel, 0));
     [branch] if (rt_eye_halves()) {
         rt_eye_side((uint(material.b * 255.0f + 0.5f) & kSurfaceUnder) != 0u);
@@ -362,6 +359,10 @@ void main(uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
             here = line_listed(quarter);
         }
         const uint at = s_asked[quarter * kLineThreads + min(k - first, kLineThreads - 1u)];
-        line_pixel(int2(line_place(corner, quarter, at & 63u)), quarter, at >> 6u, quarter < 4u ? many.x : many.y);
+        const int2 pixel = int2(line_place(corner, quarter, at & 63u));
+        const float4 guide = g_guide.Load(int3(pixel, 0));
+        [branch] if (guide.a != 0.0f) {  // (nothing takes from the sky)
+            line_pixel(pixel, guide, quarter, at >> 6u, quarter < 4u ? many.x : many.y);
+        }
     }
 }

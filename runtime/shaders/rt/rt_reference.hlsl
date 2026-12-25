@@ -56,16 +56,18 @@ void count_paths(float total) {
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
-    uint width, height;
-    g_v.GetDimensions(width, height);
-    if (id.x >= width || id.y >= height) {
-        return;
-    }
-    // The counts only while the host reads them (g_pass.z bit 2): a hold past its measuring walks keeps the means.
+    // The counts only while the host reads them (g_pass.z bit 2): a hold past its measuring walks keeps the means. Before any thread leaves:
+    // on NVIDIA's Direct3D 12 driver (621.47) this part, a ray search some threads skip, hung the card where part of a wave had left at the
+    // picture's edge (a side of 985, 1281 or 721 pixels; 1280, 1288 and 540 ran).
     const bool counting = (g_pass.z & 4u) != 0u;
     if (counting && all(id.xy < uint2(64u, 64u))) {
         rt_shade_begin(g_pass.w);
         rt_count_dome_directions(id.xy);  // the dome's mean, as the indirect pass counts it
+    }
+    uint width, height;
+    g_v.GetDimensions(width, height);
+    if (id.x >= width || id.y >= height) {
+        return;
     }
     const int2 pixel = int2(id.xy);
     const int3 here = int3(pixel, 0);
