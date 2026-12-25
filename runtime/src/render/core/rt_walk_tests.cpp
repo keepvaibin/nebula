@@ -418,7 +418,7 @@ bool the_indirect_light_plans_its_passes() {
     // layer's (g_pass.y, rt_surface.hlsl hidden_by_water). The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
-            const bool signal = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw || res == RtRes::ReflectHitInfo;
+            const bool signal = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::LightsWhole || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw || res == RtRes::ReflectHitInfo;
             const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut, sun = res == RtRes::SunOut || res == RtRes::SunRaw;
             const bool held = res == RtRes::LampsHeld || res == RtRes::ShineHeld || res == RtRes::BounceHeld || res == RtRes::MirrorHeld;
             const bool allowed =
@@ -3646,6 +3646,76 @@ bool nothing_is_shown_as_its_rays_leave_it() {
     return ok;
 }
 
+// The built-in denoiser trusts its history of the lamps' light by how much of that light is another than a frame ago: the lamps' pass keeps it (g_pass.z), and the
+// pass that lays out the denoiser's pictures compares it with the walk before's where that is there (g_pass.w bit 3).
+bool the_lamps_light_is_known_a_frame_on() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};
+    struct Told {
+        bool kept, compared;
+    };
+    const auto told = [&](bool guides, bool cut, bool lit) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        RtEmitterList list;
+        list.begin();
+        RtLamp lamp;
+        lamp.id = 0x1234;
+        lamp.reach = 200.0f;
+        lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 1.0f;
+        if (lit) {
+            ok &= expect(list.add_lamp(lamp, eye), "a lamp");
+        }
+        list.finish(100.0f / 3.14159265f);
+        in.emitters = &list;
+        in.guides = guides;
+        in.cut = cut;
+        std::vector<std::pair<std::uint64_t, const void*>> given;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (up.cpu != nullptr && bytes >= sizeof(RtPassConstants)) {
+                given.emplace_back(up.gpu, up.cpu);
+            }
+            return up;
+        };
+        ok &= expect(walk.frame(in).factor, "a frame with a lamp");
+        const auto pass = [&](RtShader shader, unsigned word) -> std::uint32_t {
+            const std::uint64_t at = rt::fake::log().shader_pass_constants[static_cast<unsigned>(shader)];
+            for (const auto& [gpu, cpu] : given) {
+                if (gpu == at) {
+                    RtPassConstants pc{};
+                    std::memcpy(&pc, cpu, sizeof(pc));
+                    return pc.pass[word];
+                }
+            }
+            return 0u;
+        };
+        return Told{lit && (pass(RtShader::Lights, 2u) & 1u) != 0u, !guides && (pass(RtShader::NrdPack, 3u) & 8u) != 0u};
+    };
+    const Told first = told(false, false, true), second = told(false, false, true);
+    ok &= expect(first.kept && !first.compared, "the first frame keeps it and has none to compare it with");
+    ok &= expect(second.kept && second.compared, "the second compares");
+    ok &= expect(!told(false, true, true).compared && told(false, false, true).compared, "a cut has none before it, the frame after it has");
+    ok &= expect(!told(false, false, false).compared && !told(false, false, true).compared, "nor has a frame without lamps, or the one after it");
+    ok &= expect(told(false, false, true).compared, "two with lamps compare again");
+    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::Lights);
+    (void)told(false, false, true);
+    rt::fake::log().refuse_shader = ~0u;
+    ok &= expect(!told(false, false, true).compared, "a frame whose lamps' pass was refused left none");
+    ok &= expect(!told(true, false, true).kept, "an outside denoiser asks for none");
+    ok &= expect(!told(false, false, true).compared, "and leaves none");
+    walk.stop();
+    return ok;
+}
+
 // The shaders are told of an outside denoiser (g_more.z kRtRawSignals) with its guides alone.
 bool the_signals_go_raw_only_with_the_guides() {
     bool ok = true;
@@ -5881,6 +5951,7 @@ int main(int argc, char** argv) {
     ok &= the_denoised_pictures_are_held_by_who_makes_them();
     ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= nothing_is_shown_as_its_rays_leave_it();
+    ok &= the_lamps_light_is_known_a_frame_on();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();

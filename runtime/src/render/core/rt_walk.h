@@ -93,6 +93,7 @@ enum class RtRes : std::uint8_t {
     SunOut,  // V as the denoiser leaves it (rt_nrd_words.hlsli), which its next frame begins from, or the path-traced reference (rt_reference_out.hlsl)
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
+    LightsWhole, LightsWholeBefore,  // how bright they and the lines would be with nothing in their way: what the built-in denoiser knows a light's change by
     // The glowing lines (rt_lines.hlsli): each tile's segments; what they lay on a pixel and show at it, unshadowed, and the segment to ask.
     LineTiles, LineLight, LineShine, LinePick,
     // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
@@ -230,7 +231,7 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base, RtRes::LineLight,
       RtRes::LineShine, RtRes::LinePick, RtRes::LineTiles},
-     {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec, RtRes::LightsWhole}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone); the gather and the reflections read the table the frame before's resolve wrote.
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
@@ -258,7 +259,8 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     // The built-in denoiser: this frame's rays in the forms it takes, then its own passes (rt::NrdPass), the sun's shadow's and the light's.
     {RtShader::NrdPack, "nrd-pack",
-     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo, RtRes::Normals, RtRes::Material, RtRes::Motion},
+     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo, RtRes::Normals, RtRes::Material, RtRes::Motion,
+      RtRes::LightsWhole, RtRes::LightsWholeBefore, RtRes::None, RtRes::GuideBefore},
      {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdDiffuse, RtRes::NrdSpecular, RtRes::NrdDiffuseTrust, RtRes::NrdSpecularTrust, RtRes::NrdMotion}, RtCache::None,
      RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, false, false, true},
     {kRtByPlugin, "denoise-sun", {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdMotion, RtRes::NrdSoftEdge, RtRes::NrdShade}, {RtRes::SunOut}, RtCache::None, RtGrid::Pixels,
@@ -428,7 +430,7 @@ inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raste
 // refused, the clear layer's colour on a frame without it, and the shadow a frame's own denoiser has yet to write over the frame before's. The denoised lights are never
 // gone without: a frame whose denoiser did not run shows no traced picture.
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
-    const bool raw = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw ||
+    const bool raw = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::LightsWhole || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw ||
                      res == RtRes::ReflectHitInfo;
     const bool held = res >= RtRes::LampsHeld && res <= RtRes::MirrorHeld;
     const bool sun = res == RtRes::SunOut || res == RtRes::SunRaw;
@@ -479,6 +481,7 @@ struct RtResInfo {
 // The resource a `Before` is the frame before's image of; the resource itself otherwise.
 [[nodiscard]] constexpr RtRes rt_res_base(RtRes res) noexcept {
     return res == RtRes::GuideBefore         ? RtRes::Guide
+           : res == RtRes::LightsWholeBefore ? RtRes::LightsWhole
            : res == RtRes::NormalsBefore     ? RtRes::Normals
            : res == RtRes::PathVBefore       ? RtRes::PathV
            : res == RtRes::PathDBefore       ? RtRes::PathD
@@ -2125,6 +2128,7 @@ private:
     bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool seen_before_ = false;        // the frame before kept the light on what it showed (LightSeen)
     bool shade_before_ = false;       // and its built-in denoiser the sun's shadow (SunOut)
+    bool whole_before_ = false;       // and its lamps' pass their unshadowed light (LightsWhole)
     rt::NrdPass denoiser_;            // the built-in one
     // The walks in a row in which the pass that holds the raw signals ran in these images, up to two: from two on both images of each of its pairs hold what an empty pixel has, and the groups that show no surface may be left
     // (rt_surface_groups.hlsli). `groups_left_`: so in this walk.
@@ -2256,7 +2260,7 @@ struct RtPlan {
 [[nodiscard]] RtPlan rt_plan(const RtPlanInput& in) noexcept;
 // Whether a frame of this plan makes an image a node of it writes.
 [[nodiscard]] constexpr bool rt_image_made(RtRes res, const RtPlan& plan) noexcept {
-    return res == RtRes::NrdShown ? plan.shows : rt_guide_made(res, plan.roughness_apart);
+    return res == RtRes::NrdShown ? plan.shows : rt_res_base(res) == RtRes::LightsWhole ? plan.denoised : rt_guide_made(res, plan.roughness_apart);
 }
 
 // Whether node `later` must be recorded after node `earlier` when both are in a frame's plan: it reads an image the
