@@ -232,6 +232,14 @@ wstring FormatBytes(long long bytes) {
     return Num((long long)std::floor(double(bytes) / 1024.0 + 0.5)) + L" KB";
 }
 
+wstring FormatBytesIn(const wstring& column, long long bytes) {
+    wstring text = FormatBytes(bytes);
+    const bool point = column.empty() || EndsWith(column, L"English") || EndsWith(column, L"Japanese") || EndsWith(column, L"Korean") || EndsWith(column, L"Chinese");
+    if (!point) text = Replace(text, L".", L",");
+    if (EndsWith(column, L"French")) text = Replace(Replace(Replace(text, L"GB", L"Go"), L"MB", L"Mo"), L"KB", L"Ko");
+    return text;
+}
+
 // ---- time and identifiers ----------------------------------------------------------------------------------------
 
 wstring UtcNowIso() {
