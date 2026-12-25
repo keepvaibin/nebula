@@ -49,9 +49,9 @@ struct LinePatch {
     float room, turn;
 };
 
-// Whether a pixel shows highlights; whether one of its lobes is sharp.
+// Whether a pixel shows the lines' highlights, High's and Ultra's alone; whether one of its lobes is sharp.
 bool line_mirrors(float4 material) {
-    return rt_part(kPartLights) >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
+    return rt_part(kPartLights) >= 3u && mirror_lit(uint(material.b * 255.0f + 0.5f));
 }
 bool line_sharp(float4 material, uint item) {
     return line_mirrors(material) && !mirror_wide(material.r, item);

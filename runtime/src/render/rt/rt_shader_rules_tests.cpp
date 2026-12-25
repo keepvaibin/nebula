@@ -1756,11 +1756,11 @@ bool the_lines_pixels_take_turns() {
     const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl");
     // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
     const auto low_is_plain = [&](const std::string& text) {
-        return holds(text, "return rt_part(kPartLights) >= 2u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
+        return holds(text, "return rt_part(kPartLights) >= 3u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
                holds(tiles, "const bool shines = line_mirrors(material);") && holds(light, "wide = line_mirrors(material) && material.r >= kHalfRough, fine = (asked & kLineAskSharp) != 0u && line_sharp(material, item);");
     };
     std::string planted = list;
-    const std::size_t at = planted.find("rt_part(kPartLights) >= 2u && ");
+    const std::size_t at = planted.find("rt_part(kPartLights) >= 3u && ");
     return expect(low_is_plain(list) && !low_is_plain(planted.erase(std::min(at, planted.size()), 30u)), "rt_lines.hlsli: Low's lines light bodies alone") &
            expect(holds(list, "four.grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;") && holds(list, "from[k] = line_from(four.grid, k);") &&
                       holds(light, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(light, "if (even && line_beside(grid, pixel) >= kLineEnough) {") &&
@@ -2951,18 +2951,18 @@ bool the_hot_passes_ask_for_less() {
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a lamp's shadow by the one walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    // Every lamp that reaches the group is a candidate, whatever is held (half of eight showed their grain, 12-19); at Medium four of them, by its preset, and there
-    // no pixel shows a sum that was only guessed at. Planted: four at every preset; the four's sum taken for all of them; four that stand for four.
+    // Eight of the lamps that reach the group are candidates at High and Ultra, four below, and where there are more no pixel shows a sum that was only guessed at.
+    // Planted: four at every preset; the few's sum taken for all of them; four that stand for four.
     const auto candidates = [&](const std::string& text) {
-        return holds(text, "const uint words = min((lights + 31u) >> 5u, 16u);") && holds(text, "reaching += countbits(s_reach[w]);") && holds(text, "const bool some = level == 2u && reaching > kLampTries;") &&
-               holds(text, "const uint tries = some ? kLampTries : reaching;") && holds(text, "canon.count = min(float(some ? tries : lights), kLampsStand);") &&
+        return holds(text, "const uint words = min((lights + 31u) >> 5u, 16u);") && holds(text, "reaching += countbits(s_reach[w]);") && holds(text, "const uint most_tries = level >= 3u ? kLampTries : kLampTriesFew;") &&
+               holds(text, "const bool some = reaching > most_tries;") && holds(text, "const uint tries = some ? most_tries : reaching;") && holds(text, "canon.count = min(float(some ? tries : lights), kLampsStand);") &&
                holds(text, "if (some && passed++ != lamp_tried(tried, tries, reaching, start)) {") && holds(text, "sum *= some ? float(reaching) / float(tries) : 1.0f;") &&
-               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);") && constant(shader("rt_lights_reuse.hlsli"), "kLampTries") == 4.0;
+               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);") && constant(shader("rt_lights_reuse.hlsli"), "kLampTries") == 8.0 && constant(shader("rt_lights_reuse.hlsli"), "kLampTriesFew") == 4.0;
     };
     const auto without = [](std::string text, const std::string& from, const std::string& to) { return text.replace(std::min(text.find(from), text.size()), from.size(), to); };
-    ok &= expect(candidates(lights) && !candidates(without(lights, "level == 2u && reaching", "reaching")) && !candidates(without(lights, "some ? 0.0f : lamp_all_shown(arrives)", "lamp_all_shown(arrives)")) &&
+    ok &= expect(candidates(lights) && !candidates(without(lights, "level >= 3u ? kLampTries : kLampTriesFew", "kLampTriesFew")) && !candidates(without(lights, "some ? 0.0f : lamp_all_shown(arrives)", "lamp_all_shown(arrives)")) &&
                      !candidates(without(lights, "some ? float(reaching) / float(tries) : 1.0f", "1.0f")),
-                 "rt_lights.hlsl: every lamp that reaches the group is a candidate, four of them at Medium");
+                 "rt_lights.hlsl: eight of the lamps that reach the group are candidates, four below High");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
@@ -3214,7 +3214,7 @@ bool the_hot_passes_ask_for_less() {
                      holds(first_pass, "rt_frames_changing(") && holds(first_pass, "rt_met_changes(") && holds(time, "rt_frames_changing(most, traits_changes(traits) ? 1.0f : 0.0f, rate)"),
                  "what changes by itself is told, and held for a few frames");
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
-    ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);") &&
+    ok &= expect(holds(walk, "reflect_halved = rt_half_rays(in.parts, kPartReflect, plan.guides), wide_halved = rt_half_wide_lobes(in.parts, plan.guides);") &&
                      holds(shader("rt_rr_guides.hlsl"), "denoise_raw_from(have, g_guide, int2(id.xy), guide, from)") &&
                      holds(shader("rt_rr_guides.hlsl"), "held = own < 0.0f ? 1.0f : held;"),
                  "the reflections are halved for another denoiser too, and its guides fill what is left out");

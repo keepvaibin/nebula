@@ -2054,13 +2054,15 @@ bool the_clear_layer_is_checkered_below_ultra() {
 bool the_presets_trace_from_fewer_pixels() {
     bool ok = true;
     ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 8u &&
-                     rt_sharc_stride(kRtPartsLow) == 12u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 12u,
-                 "the cache: High and Ultra 1 in 36, Medium 1 in 64, with no traced bounce 1 in 144");
+                     rt_sharc_stride(kRtPartsLow) == 10u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 10u,
+                 "the cache: High and Ultra 1 in 36, Medium 1 in 64, with no traced bounce 1 in 100");
     for (const std::uint32_t parts : {kRtPartsLow, kRtPartsMedium, kRtPartsHigh, kRtPartsUltra}) {
         const bool ultra = parts == kRtPartsUltra;
-        ok &= expect(rt_half_rays(parts, 2u) && rt_half_rays(parts, 3u) == !ultra && rt_half_wide_lobes(parts) == ultra &&
-                         !rt_half_rays(rt_parts_without(parts, 2u), 2u) && !rt_half_wide_lobes(rt_parts_without(parts, 3u)),
+        ok &= expect(rt_half_rays(parts, 2u, false) && rt_half_rays(parts, 3u, false) == !ultra && rt_half_wide_lobes(parts, false) == ultra &&
+                         !rt_half_rays(rt_parts_without(parts, 2u), 2u, false) && !rt_half_wide_lobes(rt_parts_without(parts, 3u), false),
                      "half the pixels: the bounce everywhere, the reflections below Ultra, there their wide lobes alone; none of a part that is off");
+        ok &= expect(rt_half_rays(parts, 2u, true) == !ultra && rt_half_rays(parts, 3u, true) == !ultra && !rt_half_wide_lobes(parts, true),
+                     "another denoiser is given the bounce and the mirrors at every pixel at Ultra, at half of them below it");
     }
     ok &= expect(rt_quarter_bounce(kRtPartsMedium, false) && rt_quarter_bounce(kRtPartsHigh, false) && rt_quarter_bounce(kRtPartsLow, false) &&
                      !rt_quarter_bounce(kRtPartsUltra, false) && !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), false),
@@ -3165,9 +3167,9 @@ bool what_a_ray_meets_is_lit_apart() {
             const unsigned* sorted = groups(RtShader::HitOrder);
             const unsigned* cast = groups(RtShader::ReflectTrace);
             ok &= expect(lit[0] == (size[0] + 7u) / 8u && lit[1] == (size[1] + 7u) / 8u, "a thread a pixel lights them");
-            const unsigned across = rt_half_rays(parts, 3u) || rt_half_wide_lobes(parts) ? (size[0] + 1u) / 2u : size[0];
+            const unsigned across = rt_half_rays(parts, 3u, false) || rt_half_wide_lobes(parts, false) ? (size[0] + 1u) / 2u : size[0];
             ok &= expect(cast[0] == (across + 7u) / 8u && cast[1] == lit[1], "a thread a pixel, or a pair of them, casts them");
-            const unsigned every = !rt_half_rays(parts, 2u) ? 1u : rt_quarter_bounce(parts, false) ? 4u : 2u;
+            const unsigned every = !rt_half_rays(parts, 2u, false) ? 1u : rt_quarter_bounce(parts, false) ? 4u : 2u;
             const unsigned* bounced = groups(bounces != 0u ? RtShader::Indirect : RtShader::IndirectSky);
             const unsigned* sent = groups(bounces != 0u ? RtShader::IndirectTrace : RtShader::IndirectSky);
             ok &= expect(sent[0] == ((size[0] + every - 1u) / every + 7u) / 8u && sent[1] == lit[1] && bounced[0] == sent[0] && bounced[1] == sent[1],

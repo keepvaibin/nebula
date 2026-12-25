@@ -629,6 +629,7 @@ void rt_keep_glow_lamps(core::RtWalk& rt, std::vector<std::uint32_t>& items) {
         if (c.item < lamp.size()) {
             lamp[c.item] = true;
             items[std::size_t{c.item} * core::kRtItemWords + 14u] |= 3u << 24u;
+            items[std::size_t{c.item} * core::kRtItemWords + core::kRtItemChangesWord] |= c.lamp.kind == core::kRtEmitterStrand ? core::kRtItemLine : 0u;
             rt.frame_glow_lamps.push_back(c.lamp);
         }
     }

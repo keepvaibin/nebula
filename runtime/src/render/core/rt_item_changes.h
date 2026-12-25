@@ -19,7 +19,8 @@
 namespace galaxy::render::core {
 
 inline constexpr std::size_t kRtItemChangesWord = 25u;     // of an item's row (rt_frame.hlsli kItemChangesAt)
-inline constexpr std::uint32_t kRtItemChanges = 1u;        // that word where the thing changes (rt_frame.hlsli kItemChanges)
+inline constexpr std::uint32_t kRtItemChanges = 1u;        // that word's bit where the thing changes (rt_frame.hlsli kItemChanges)
+inline constexpr std::uint32_t kRtItemLine = 2u;           // and where it is a glowing line of the lamps' list (kItemLine)
 inline constexpr std::uint32_t kRtChangeSteps = 30u;       // the game's steps a change is remembered, and looked for: half a second
 inline constexpr std::uint32_t kRtChangeFrames = 512u;     // and the most pictures, for a game that stands (a pause)
 inline constexpr int kRtChangeColour = 8;                  // of 255: a thirtieth of white

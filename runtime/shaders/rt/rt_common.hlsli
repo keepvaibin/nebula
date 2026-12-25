@@ -53,6 +53,10 @@ float rt_map_bias(uint at_item) {
 bool rt_item_changes(uint item) {
     return (g_items.Load(g_at.x + item * kItemBytes + kItemChangesAt) & kItemChanges) != 0u;
 }
+// Whether it is a glowing line of the lamps' list.
+bool rt_item_line(uint item) {
+    return (g_items.Load(g_at.x + item * kItemBytes + kItemChangesAt) & kItemLine) != 0u;
+}
 
 // The game's fog over what a draw shows, in the display's values (item word 26: its block's byte in this buffer, 0 none;
 // rt_glue.cpp rt_fog): its colour by its amount at the point's distance from the eye, as the draw's program lays it

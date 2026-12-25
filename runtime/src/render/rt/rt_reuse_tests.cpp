@@ -2244,8 +2244,8 @@ static void four_are_tried_for_all() {
         for (uint d = 0u; d < 256u * kWithin; ++d) {
             const float drawn = (static_cast<float>(d >> 9u) + 0.5f) / 256.0f, u = g_blind ? drawn : lamp_first(drawn, ((d & 511u) << 23u) + (1u << 22u));
             uint last = 0xFFFFFFFFu;
-            for (uint k = 0u; k < kLampTries; ++k) {
-                const uint at = lamp_tried(k, kLampTries, reaching, u);
+            for (uint k = 0u; k < kLampTriesFew; ++k) {
+                const uint at = lamp_tried(k, kLampTriesFew, reaching, u);
                 apart = apart && at < reaching && (k == 0u || at > last);
                 last = at;
                 tried[std::min(at, reaching - 1u)] += static_cast<double>(reaching) / (4.0 * 256.0 * kWithin);

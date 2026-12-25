@@ -158,7 +158,8 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
     const PbrSurface made = ray.made;
     const float mirrors = ray.mirrors, roughness = ray.roughness;
     uint seed = ray.seed;
-    const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u;  // their highlights are there (rt_lights.hlsl)
+    // The lamps' highlights are there (rt_lights.hlsl), and the glowing lines' (rt_lines.hlsli line_mirrors).
+    const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u, lines_shine = lamps_shine && rt_part(kPartLights) >= 3u;
     float4 told = float4(0.0f, 0.0f, 0.0f, 0.0f);  // ReflectHitInfo
     const float cone = abs(g_ray.x) + 0.5f * roughness;
     const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = g_pass.y >= 2u && roughness <= kBounceRough && mirrors >= kFineLeast;
@@ -170,7 +171,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
     RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
     g_look_shells = false;
     bool changes = look_.changes;  // the light the ray brings changes by itself
-    if (look_.hit && look_.h.listed && lamps_shine) {
+    if (look_.hit && look_.h.listed && (rt_item_line(look_.h.item) ? lines_shine : lamps_shine)) {
         look_.h.emission *= 1.0f - shade_lamp_share(true, roughness);  // the rest is its lamp's highlight
     }
     const uint klass = uint(material.b * 255.0f + 0.5f) & 15u;
