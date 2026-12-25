@@ -91,7 +91,10 @@
 #include "galaxy/stats.h"
 #include "galaxy/save_transfer.h"
 #if defined(NEBULA_UPDATE_CHECK)
+#include "galaxy/nrd_library.h"
+#include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/update.h"
+#include "galaxy/vendor_download.h"
 #endif
 
 #include <luma_services.h>
@@ -195,6 +198,9 @@ bool dlss_downloaded_now();
 void hold_back_vendor_upscaler(RenderConfig& next, const RenderConfig& now);
 void ask_dlss_part_download(const RenderConfig& next, const RenderConfig& now);
 void ask_vendor_restart(const RenderConfig& applied);
+bool hold_for_denoiser();
+void ask_denoiser_restart(const RenderConfig& applied, const RenderConfig& before);
+void ask_missing_denoiser();
 bool dlss_prompt_key(std::uintptr_t key, bool was_down);
 bool restart_ask_key(std::uintptr_t key, bool was_down);
 bool mod_question_key(std::uintptr_t key, bool was_down);
@@ -1119,6 +1125,7 @@ public:
         if (!(next.config.render == before.config.render)) set_render_config(next.config.render, token);
         if (next.config.render.hdr && ui::setting_differs(next, before, "Hdr")) s_hdr_calibration_due = true;
         if (ui::setting_differs(next, before, "Upscaler")) ask_vendor_restart(next.config.render);
+        ask_denoiser_restart(next.config.render, before.config.render);
         if (galaxy::host::touch_controls_present()) {
             if (!(next.touch == before.touch)) {
                 galaxy::host::set_touch_controls_settings({next.touch.size, next.touch.opacity, next.touch.vibration});
@@ -1298,6 +1305,7 @@ void apply_native_settings_draft() {
         return;
     }
     if (hold_for_consent()) return;  // a mod turned on asks first; its last answer goes on with this Apply
+    if (hold_for_denoiser()) return;  // so does ray tracing whose denoiser is not on this computer yet
     s_applying_changes = pending_settings_changes();
     if (!s_transaction.prepare(s_settings_host)) {
         s_close_after_apply = false;
@@ -1619,6 +1627,7 @@ void set_native_settings_visible(bool visible) {
         refresh_controls_devices(true);
         settle_native_settings_row();
         ui::benchmark_menu::refresh();
+        ask_missing_denoiser();
 #if defined(_WIN32) && defined(_M_X64)
         // The renderer check, started with the window (open_game_window); here for a hidden window, which does not.
         (void)renderer_check();
@@ -6765,10 +6774,17 @@ std::vector<ui::SettingChange> settings_changes() {
     return list;
 }
 
-enum class VendorOffer : std::uint8_t { None, Ask, License, Downloading, Ready, Failed };
+// NotInstalled: the denoiser's download ended without it, said in a window of its own; Failed: the others', a line for a moment.
+enum class VendorOffer : std::uint8_t { None, Ask, License, Downloading, Ready, Failed, NotInstalled };
 // The question's state: the menu's (under s_native_settings_mutex), read by the render thread's poll with no lock.
 std::atomic<VendorOffer> s_vendor_offer{VendorOffer::None};
-unsigned s_vendor_upscaler = 3u;  // what it is about: 3 DLSS, 4 XeSS
+// What it is about: 3 DLSS, 4 XeSS, or the denoiser of ray tracing (NVIDIA NRD, galaxy/nrd_library.h), which is no upscaler and
+// whose download is the same on every desktop.
+constexpr unsigned kDenoiserOffer = 0u;
+unsigned s_vendor_upscaler = 3u;
+bool s_denoiser_apply = false;       // an Apply waits for it whole, and goes on once it is there
+bool s_denoiser_downloaded = false;  // this session: ray tracing starts with the next launch
+bool s_denoiser_asked = false;       // this session's question for settings that already ask for ray tracing
 // The question came from Ray Reconstruction or DLSS Frame Generation (ask_dlss_part_download): their choice is already
 // applied, so the download's end asks for the restart that starts them.
 bool s_vendor_for_part = false;
@@ -6852,8 +6868,7 @@ unsigned vendor_upscaler() { return s_vendor_upscaler; }
 
 // A question of its own is up: the page and its rows wait.
 bool vendor_prompting() {
-    return s_vendor_offer == VendorOffer::Ask || s_vendor_offer == VendorOffer::License || s_vendor_offer == VendorOffer::Downloading ||
-           s_vendor_offer == VendorOffer::Ready;
+    return s_vendor_offer != VendorOffer::None && s_vendor_offer != VendorOffer::Failed;
 }
 
 // DLSS Frame Generation (GRAPHICS > INTERPOLATION): offered while it runs, or with DLSS once its plugins are
@@ -6908,12 +6923,76 @@ void ask_vendor_restart(const RenderConfig& applied) {
 }
 
 void dlss_dismiss_prompt() {
-    if (s_vendor_offer == VendorOffer::Ask || s_vendor_offer == VendorOffer::License || s_vendor_offer == VendorOffer::Ready) {
-        s_vendor_offer = VendorOffer::None;
+    s_denoiser_apply = false;
+    if (vendor_prompting() && s_vendor_offer != VendorOffer::Downloading) s_vendor_offer = VendorOffer::None;
+}
+
+// Whether these choices trace rays with the built-in denoiser, and a download of its plug-in is there for this system.
+bool denoiser_wanted(const RenderConfig& render) {
+#if defined(NEBULA_UPDATE_CHECK) && !defined(NEBULA_GPU_D3D11)
+    return galaxy::vendor_download::download_megabytes(galaxy::vendor_download::Package::Nrd) != 0u &&
+           ui::built_in_denoiser_runs(render, graphics_capabilities(), rt::metalfx_denoised_scaler_available());
+#else
+    (void)render;
+    return false;
+#endif
+}
+bool denoiser_missing(const RenderConfig& render) {
+#if defined(NEBULA_UPDATE_CHECK)
+    return denoiser_wanted(render) && !galaxy::vendor_download::nrd_installed();
+#else
+    (void)render;
+    return false;
+#endif
+}
+
+void ask_for_denoiser() {
+    s_vendor_upscaler = kDenoiserOffer;
+    s_vendor_for_part = false;
+    s_vendor_offer = VendorOffer::Ask;
+}
+
+// An Apply that turns on ray tracing, or its built-in denoiser, without the plug-in waits whole for the player's answer: with the
+// plug-in there it goes on, without it nothing of it is applied.
+bool hold_for_denoiser() {
+    if (!denoiser_missing(s_settings_draft) || denoiser_missing(s_transaction.base().config.render)) return false;
+    s_denoiser_apply = true;
+    ask_for_denoiser();
+    return true;
+}
+
+// Settings that already ask for it (an update from a Nebula that had no plug-in, a folder moved): asked once, as the menu opens.
+void ask_missing_denoiser() {
+    if (s_denoiser_asked || vendor_prompting() || !denoiser_missing(s_transaction.base().config.render)) return;
+    s_denoiser_asked = true;
+    ask_for_denoiser();
+}
+
+// Downloaded this session and applied: the restart that prepares its shaders before the title and starts ray tracing.
+void ask_denoiser_restart(const RenderConfig& applied, const RenderConfig& before) {
+    if (!s_denoiser_downloaded || vendor_prompting() || !denoiser_wanted(applied) || denoiser_wanted(before)) return;
+    s_vendor_upscaler = kDenoiserOffer;
+    s_vendor_offer = VendorOffer::Ready;
+}
+
+// No denoiser: what asked for it goes back to what runs. The player's other changes stay on the pages, none of them applied.
+void give_up_denoiser() {
+    s_close_after_apply = false;
+    if (!std::exchange(s_denoiser_apply, false)) return;
+    const GraphicsChoices& now = s_transaction.base().config.render.chosen;
+    s_settings_draft.chosen.look = now.look;
+    if (denoiser_missing(s_settings_draft)) {
+        s_settings_draft.chosen.rt_denoiser = now.rt_denoiser;
+        s_settings_draft.chosen.upscaler = now.upscaler;
     }
+    derive_engine_fields(s_settings_draft, auto_upscaler());
 }
 
 void vendor_revert_draft() {
+    if (s_vendor_upscaler == kDenoiserOffer) {
+        give_up_denoiser();
+        return;
+    }
     if (s_settings_draft.chosen.upscaler == upscaler_choice(s_vendor_upscaler) &&
         !(s_vendor_upscaler == 3u ? s_dlss_installed_now : s_xess_installed_now)) {
         s_settings_draft.chosen.upscaler = s_transaction.base().config.render.chosen.upscaler;
@@ -6923,7 +7002,7 @@ void vendor_revert_draft() {
 
 void vendor_fail(const char* why) {
     vendor_revert_draft();
-    s_vendor_offer = VendorOffer::Failed;
+    s_vendor_offer = s_vendor_upscaler == kDenoiserOffer ? VendorOffer::NotInstalled : VendorOffer::Failed;
     s_vendor_failed_until_ms = galaxy::steady_ms() + 4000u;
     std::cerr << "[download] not installed: " << why << '\n';
 }
@@ -7060,6 +7139,52 @@ std::vector<std::string> license_pages(const std::string& text, std::size_t firs
     return pages;
 }
 
+// The download of what the question is about: the denoiser's here, DLSS's and XeSS's by the window.
+#if defined(NEBULA_UPDATE_CHECK)
+bool start_offered_download() {
+    if (s_vendor_upscaler != kDenoiserOffer) return host_window::start_vendor_install(s_vendor_upscaler);
+    const std::filesystem::path folder = galaxy::nrd_download_directory();
+    return !folder.empty() && galaxy::vendor_download::start(galaxy::vendor_download::Package::Nrd, folder);
+}
+void cancel_offered_download() {
+    if (s_vendor_upscaler != kDenoiserOffer) return host_window::cancel_vendor_install();
+    galaxy::vendor_download::cancel();
+}
+host_window::VendorInstall poll_offered_download(unsigned& percent) {
+    using galaxy::vendor_download::State;
+    if (s_vendor_upscaler != kDenoiserOffer) return host_window::poll_vendor_install(percent);
+    const galaxy::vendor_download::Progress progress = galaxy::vendor_download::progress();
+    percent = progress.total_bytes != 0u ? static_cast<unsigned>(progress.done_bytes * 100u / progress.total_bytes) : 0u;
+    if (progress.state == State::Running || progress.state == State::Idle) return host_window::VendorInstall::Running;
+    galaxy::vendor_download::acknowledge();
+    return progress.state == State::Done       ? host_window::VendorInstall::Done
+           : progress.state == State::Canceled ? host_window::VendorInstall::Canceled
+                                               : host_window::VendorInstall::Failed;
+}
+void fetch_offered_license() {
+    if (s_vendor_upscaler != kDenoiserOffer) return host_window::fetch_vendor_license(s_vendor_upscaler);
+    galaxy::vendor_download::fetch_license(galaxy::vendor_download::Package::Nrd);
+}
+host_window::VendorLicense offered_license(std::string& text) {
+    if (s_vendor_upscaler != kDenoiserOffer) return host_window::vendor_license(text);
+    galaxy::vendor_download::License license = galaxy::vendor_download::license();
+    if (license.ready) text = std::move(license.text);
+    return license.ready    ? host_window::VendorLicense::Ready
+           : license.failed ? host_window::VendorLicense::Failed
+                            : host_window::VendorLicense::Loading;
+}
+bool denoiser_download_offline() { return galaxy::vendor_download::last_failure() == galaxy::vendor_download::Failure::Offline; }
+unsigned denoiser_megabytes() { return galaxy::vendor_download::download_megabytes(galaxy::vendor_download::Package::Nrd); }
+#else
+bool start_offered_download() { return host_window::start_vendor_install(s_vendor_upscaler); }
+void cancel_offered_download() { host_window::cancel_vendor_install(); }
+host_window::VendorInstall poll_offered_download(unsigned& percent) { return host_window::poll_vendor_install(percent); }
+void fetch_offered_license() { host_window::fetch_vendor_license(s_vendor_upscaler); }
+host_window::VendorLicense offered_license(std::string& text) { return host_window::vendor_license(text); }
+bool denoiser_download_offline() { return false; }
+unsigned denoiser_megabytes() { return 0u; }
+#endif
+
 // The vendor questions' keys: Enter/Y, Backspace/X and Esc/B; other keys wait for an answer.
 bool dlss_prompt_key(std::uintptr_t key, bool was_down) {
     if (!vendor_prompting()) {
@@ -7074,12 +7199,12 @@ bool dlss_prompt_key(std::uintptr_t key, bool was_down) {
             vendor_revert_draft();
             s_vendor_offer = VendorOffer::None;
         } else if (key == VK_BACK) {
-            host_window::fetch_vendor_license(s_vendor_upscaler);
+            fetch_offered_license();
             s_license_pages.clear();
             s_license_page = 0u;
             s_vendor_offer = VendorOffer::License;
         } else if (key == VK_RETURN) {
-            if (host_window::start_vendor_install(s_vendor_upscaler)) {
+            if (start_offered_download()) {
                 s_vendor_percent.store(0u, std::memory_order_relaxed);
                 s_vendor_downloading.store(true, std::memory_order_release);
                 s_vendor_offer = VendorOffer::Downloading;
@@ -7100,7 +7225,7 @@ bool dlss_prompt_key(std::uintptr_t key, bool was_down) {
         break;
     case VendorOffer::Downloading:
         if (key == VK_ESCAPE) {
-            host_window::cancel_vendor_install();
+            cancel_offered_download();
         }
         break;
     case VendorOffer::Ready:
@@ -7110,7 +7235,14 @@ bool dlss_prompt_key(std::uintptr_t key, bool was_down) {
             s_vendor_offer = VendorOffer::None;
             if (host_window::restart_game(host_window::Restart::Start)) {
                 std::cerr << "[download] restarting\n";
+            } else {
+                show_controls_message("COULD NOT RESTART");
             }
+        }
+        break;
+    case VendorOffer::NotInstalled:
+        if (key == VK_ESCAPE || key == VK_RETURN) {
+            s_vendor_offer = VendorOffer::None;
         }
         break;
     default:
@@ -7147,7 +7279,7 @@ void poll_dlss_download() {
         return;
     }
     unsigned percent = 0u;
-    const host_window::VendorInstall install = host_window::poll_vendor_install(percent);
+    const host_window::VendorInstall install = poll_offered_download(percent);
     s_vendor_percent.store(percent, std::memory_order_relaxed);
     if (install == host_window::VendorInstall::Running) {
         return;
@@ -7160,7 +7292,7 @@ void poll_dlss_download() {
 void take_vendor_license() {
     if (s_vendor_offer == VendorOffer::License && s_license_pages.empty()) {
         std::string text;
-        if (host_window::vendor_license(text) == host_window::VendorLicense::Ready) {
+        if (offered_license(text) == host_window::VendorLicense::Ready) {
             s_license_pages = license_pages(text);
         }
     }
@@ -7181,7 +7313,19 @@ void take_vendor_install() {
         return;
     }
     if (install != host_window::VendorInstall::Done) {
-        vendor_fail("download failed");
+        vendor_fail(s_vendor_upscaler == kDenoiserOffer && denoiser_download_offline() ? "no internet connection" : "download failed");
+        return;
+    }
+    if (s_vendor_upscaler == kDenoiserOffer) {
+        s_denoiser_downloaded = true;
+        std::cerr << "[download] the ray tracing denoiser is installed; it starts with the next launch\n";
+        if (std::exchange(s_denoiser_apply, false)) {
+            // The Apply that waited; its end asks for the restart (ask_denoiser_restart).
+            s_vendor_offer = VendorOffer::None;
+            apply_native_settings_draft();
+        } else {
+            s_vendor_offer = denoiser_wanted(s_transaction.base().config.render) ? VendorOffer::Ready : VendorOffer::None;
+        }
         return;
     }
     (s_vendor_upscaler == 3u ? s_dlss_installed_now : s_xess_installed_now) = true;
@@ -7200,13 +7344,14 @@ void take_vendor_install() {
 // What the question's download reads: the files missing from the folder (an older DLSS folder: Ray Reconstruction's
 // alone), the whole package when none is there yet.
 unsigned vendor_question_megabytes() {
+    if (s_vendor_upscaler == kDenoiserOffer) return denoiser_megabytes();
     const unsigned missing = host_window::vendor_missing_megabytes(s_vendor_upscaler);
     return missing != 0u ? missing : host_window::vendor_megabytes(s_vendor_upscaler);
 }
 
 // The overlay's line for these questions.
 std::string dlss_footer(std::uint64_t now_ms, bool& error) {
-    const std::string name = s_vendor_upscaler == 3u ? "NVIDIA DLSS" : "INTEL XESS";
+    const std::string name = s_vendor_upscaler == kDenoiserOffer ? "DENOISER" : s_vendor_upscaler == 3u ? "NVIDIA DLSS" : "INTEL XESS";
     switch (s_vendor_offer) {
     case VendorOffer::Ask:
         return "DOWNLOAD " + name + " (" + std::to_string(vendor_question_megabytes()) + " MB)? ENTER/Y YES  ESC/B NO";
@@ -7223,6 +7368,9 @@ std::string dlss_footer(std::uint64_t now_ms, bool& error) {
         }
         s_vendor_offer = VendorOffer::None;
         return {};
+    case VendorOffer::NotInstalled:
+        error = true;
+        return name + " WAS NOT INSTALLED";
     default:
         return {};
     }
@@ -7235,6 +7383,12 @@ NativeSettingsStatus dlss_status(std::uint64_t now_ms) {
         return NativeSettingsStatus::Help;
     }
     const bool dlss = s_vendor_upscaler == 3u;
+    if (s_vendor_upscaler == kDenoiserOffer && s_vendor_offer != VendorOffer::License) {
+        return s_vendor_offer == VendorOffer::Ask           ? NativeSettingsStatus::DenoiserAsk
+               : s_vendor_offer == VendorOffer::Downloading ? NativeSettingsStatus::DenoiserInstalling
+               : s_vendor_offer == VendorOffer::Ready       ? NativeSettingsStatus::DenoiserRestart
+                                                            : NativeSettingsStatus::DenoiserNotInstalled;
+    }
     switch (s_vendor_offer) {
     case VendorOffer::Ask: return dlss ? NativeSettingsStatus::DlssAsk : NativeSettingsStatus::XessAsk;
     case VendorOffer::License: return NativeSettingsStatus::License;
@@ -7253,13 +7407,16 @@ void fill_vendor_view(NativeSettingsView& view) {
     case VendorOffer::Downloading:
         view.status_number = static_cast<int>(s_vendor_percent.load(std::memory_order_relaxed));
         break;
+    case VendorOffer::NotInstalled:
+        view.status_number = denoiser_download_offline() ? 1 : 0;
+        break;
     case VendorOffer::License:
         if (s_license_page < s_license_pages.size()) {
             view.status_number = static_cast<int>(s_license_page) + 1;
             view.long_text = s_license_pages[s_license_page];
         } else {
             std::string unused;
-            view.status_number = host_window::vendor_license(unused) == host_window::VendorLicense::Failed ? -2 : -1;
+            view.status_number = offered_license(unused) == host_window::VendorLicense::Failed ? -2 : -1;
         }
         break;
     default:

@@ -849,9 +849,38 @@ void temporal_rule() {
           "upscaler: the size follows the one that runs, else the one chosen");
 }
 
+// Which choices need the built-in denoiser's plug-in: every ray traced one but DLSS with Ray Reconstruction running, and
+// MetalFX where the system denoises with it (rt/rt_denoiser.h select_denoiser_tier).
+void built_in_denoiser() {
+    Capabilities can = plain_pc();
+    const auto runs = [&can](Look look, UpscalerChoice upscaler, RtDenoiser denoiser, bool metalfx_denoised = false) {
+        RenderConfig config = config_of(upscaler, look);
+        config.chosen.rt_denoiser = denoiser;
+        return built_in_denoiser_runs(config, can, metalfx_denoised);
+    };
+    can.upscalers[kEngineDlss] = kRuns;
+    check(!runs(Look::RayTraced, UpscalerChoice::Off, RtDenoiser::BuiltIn), "a card that cannot trace needs no denoiser");
+    can.ray_traced = kRuns;
+    check(!runs(Look::Enhanced, UpscalerChoice::Off, RtDenoiser::BuiltIn) && !runs(Look::Original, UpscalerChoice::Dlss, RtDenoiser::Auto),
+          "nor does another look");
+    check(runs(Look::RayTraced, UpscalerChoice::Off, RtDenoiser::Auto) && runs(Look::RayTraced, UpscalerChoice::Fsr3, RtDenoiser::Auto) &&
+              runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::Auto),
+          "ray tracing does, with DLSS too while Ray Reconstruction does not run");
+    can.ray_reconstruction = kRuns;
+    check(!runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::Auto) && !runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::RayReconstruction),
+          "Ray Reconstruction is a denoiser of its own");
+    check(runs(Look::RayTraced, UpscalerChoice::Dlss, RtDenoiser::BuiltIn) && runs(Look::RayTraced, UpscalerChoice::Fsr3, RtDenoiser::RayReconstruction),
+          "Built-in chosen, or Ray Reconstruction without DLSS: the built-in denoiser");
+    can.upscalers[kEngineMetalFx] = kRuns;
+    check(runs(Look::RayTraced, UpscalerChoice::MetalFx, RtDenoiser::Auto) && !runs(Look::RayTraced, UpscalerChoice::MetalFx, RtDenoiser::Auto, true) &&
+              runs(Look::RayTraced, UpscalerChoice::MetalFx, RtDenoiser::BuiltIn, true),
+          "MetalFX cleans it where the system's MetalFX can, unless Built-in is chosen");
+}
+
 int main() {
     try {
         temporal_rule();
+        built_in_denoiser();
         look_rows();
         upscaler_account();
         upscaler_seen_running();
