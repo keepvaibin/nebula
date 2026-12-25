@@ -835,6 +835,7 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
 struct TransmitFace {
     float3 at;
     float3 ns;
+    float3 ng;
     float3 vertex;
     float roughness;
 };
@@ -844,6 +845,7 @@ TransmitFace transmit_face(uint item, uint triangle_, float2 where_, float far_,
     TransmitFace f;
     f.at = h.at;
     f.ns = h.ns;
+    f.ng = h.ng;
     f.vertex = h.vertex;
     f.roughness = h.roughness;
     return f;
@@ -880,12 +882,31 @@ static const float kGemHeld = 1.0f;
 static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.05f, kGemLeast = 0.4f;
 static const float kSilverPasses = 0.3f;  // what a silver stone lets through of the light behind it
 static const float kGemDeep = 0.35f;
-// A deep stone's light inside, by the plane it leaves by (`n`): the sun's light comes in on the one side and gathers at the other, so the
-// stone is dark (kDeepDark) under its highlight and glows (kDeepBright) where it turns from the sun.
-static const float kDeepDark = 0.06f, kDeepBright = 0.9f;
-float deep_glow(float3 n) {
-    const float across = 0.5f - 0.5f * dot(n, rt_sun_about(n));
-    return lerp(kDeepDark, kDeepBright, across * across);
+// A deep stone is looked into: the look bent in through its polished skin meets one of the large planes at its back, is sent back, and meets
+// a second (StonePlane: the plane toward the look, its own share of the light, 0 to 1, and 1 on a line where it meets its neighbour). Each
+// plane is one even pane of red by its share and by how it stands to the light, brighter where it sends the look back whole (kDeepTurns, the
+// cosines about the critical angle), the second seen fainter through the first. So the planes stand dark and bright against each other, shift
+// behind the skin and change as the stone rolls. The light that comes in at the highlight gathers across the stone from it (kDeepGather,
+// cut by the planes); toward the skin's rim the stone is dark.
+struct StonePlane {
+    float3 n;
+    float own;
+    float edge;
+};
+static const float kDeepDark = 0.008f, kDeepFirst = 0.080f, kDeepSecond = 0.13f, kDeepGather = 1.1f, kDeepAcross = 0.35f;
+static const float kDeepOpen = 0.7f;  // the share of the sun's light in it that no shadow on its skin takes: it comes in all about
+static const float2 kDeepTurns = float2(0.72f, 0.97f);
+float deep_light(float3 n, float3 look, float3 in_, StonePlane first, StonePlane second) {
+    const float3 sun = rt_sun_about(n), up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun;
+    const float3 lamp = normalize(0.6f * up + 0.4f * sun);
+    const float turned = 1.0f - smoothstep(kDeepTurns.x, kDeepTurns.y, dot(-in_, first.n));
+    const float lit = kDeepFirst * lerp(0.06f, 1.0f, first.own * sqrt(first.own)) * lerp(0.4f, 1.6f, smoothstep(-0.75f, 0.75f, dot(first.n, lamp))) * lerp(0.6f, 1.7f, turned) +
+                      kDeepSecond * second.own * second.own * second.own * lerp(0.3f, 1.6f, smoothstep(-0.6f, 0.8f, dot(second.n, lamp)));
+    const float3 mid = normalize(sun - look), across = normalize(lerp(-look, 2.0f * dot(mid, look) * look - mid, kDeepAcross));
+    const float near_ = saturate(dot(normalize(n + 0.2f * first.n), across));
+    const float gathered = kDeepGather * (pow(near_, 140.0f) + 0.09f * pow(near_, 18.0f));
+    const float rim = smoothstep(0.05f, 0.45f, -dot(n, look));
+    return (kDeepDark + lit + 0.03f * first.edge + 0.02f * second.edge + gathered * (0.5f + 4.0f * lit)) * rim;
 }
 static const float kGemClearMost = 0.3f;  // the most body of a clear stone (rt_records.h kRtGemClear); a dyed one has more
 // Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
@@ -1460,7 +1481,7 @@ void transmit_pixel(uint3 id, bool lone) {
             fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye), -s.at.z * abs(g_ray.x), saturate(-dot(shape_eye, look)));
         }
     }
-    const uint colours = crystal ? 3u : 1u;
+    const uint colours = crystal && !deep_stone ? 3u : 1u;  // (a deep stone lets one colour through)
     // A fall's sheet: kFallLooks looks, by its normal a quarter pixel to either side across the screen (the neighbour's
     // own normal, of the same sheet, a quarter of the way), their mean T. One look bent by its pixel's rib alone switched
     // whole between the dark behind the fall and the sky past it where a crest bent it far enough: one- and two-pixel
@@ -1584,6 +1605,10 @@ void transmit_pixel(uint3 id, bool lone) {
             }
         }
         const float3 went_in = dir;
+        StonePlane stone[2];  // a deep stone: the planes its look meets inside
+        stone[0].n = stone[1].n = -went_in;
+        stone[0].own = 0.5f;
+        stone[1].own = stone[0].edge = stone[1].edge = 0.0f;
         float3 seen = float3(0.0f, 0.0f, 0.0f);
         bool deep = false;       // water: no bed, the way endless
         bool deep_test = false;  // water: the last look meeting nothing is deep water
@@ -1866,6 +1891,30 @@ void transmit_pixel(uint3 id, bool lone) {
                     placed = true;
                 }
                 inside += own_far;
+                if (deep_stone) {
+                    // Looked into as far as the second of its planes (deep_light).
+                    StonePlane met;
+                    met.n = dot(h.ng, dir) < 0.0f ? h.ng : -h.ng;
+                    met.own = float(rt_hash(own_triangle * 7u + 3u) & 0xFFFFu) / 65535.0f;
+                    const float3 corner = float3(1.0f - own_where.x - own_where.y, own_where);
+                    const float wide = max(0.016f, 1.5f * abs(g_ray.x) * -s.at.z / max(own_far, 1.0f));
+                    met.edge = 1.0f - smoothstep(0.25f * wide, wide, min(corner.x, min(corner.y, corner.z)));
+                    [flatten] if (segment == 0u) {
+                        stone[0] = met;
+                    } else {
+                        stone[1] = met;
+                    }
+                    ++segment;
+                    if (segment >= min(inside_segments, 2u)) {
+                        trapped = true;
+                        break;
+                    }
+                    dir = reflect(dir, met.n);
+                    from = h.at + met.n * s.skin;
+                    out_normal = met.n;
+                    phase = kStepFirst;
+                    continue;
+                }
                 from = h.at;
                 out_normal = -h.ns;  // h.ns faces the ray, inside
                 // Whether the way leaves or turns back by the middle index, so a crystal's colours take one way inside
@@ -2204,7 +2253,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
             // what lights it inside.
             // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
-            const float3 own_art = crystal ? 0.9f * (silver ? 1.0f.xxx : own_cast) * (deep_stone ? deep_glow(facet) / kGemDeep : 1.0f) : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
+            const float3 own_art = crystal ? 0.9f * (silver ? 1.0f.xxx : own_cast) : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
             const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (crystal ? gem_shine(n_eye, dir) : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
@@ -2233,6 +2282,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 const float against = smoothstep(1.0f, 1.4f, dot(passed, taken) / max(dot(taken, float3(1.0f, 1.0f, 1.0f)) * rt_lum(passed), 1e-4f));
                 passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), (shown < 1.0f ? kGemOwnClear : lerp(kGemOwnHue, kGemOwnMost, against)) * held * tint_share);
                 passed += tint_share * min(rim, 1.0f) * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
+            }
+            if (deep_stone) {
+                passed = gem_hue(placed_cast) * gem_in_scatter(s.at, n_eye, look, lerp(sun_v, 1.0f, kDeepOpen)) * deep_light(n_eye, look, went_in, stone[0], stone[1]);
             }
             if (colours == 3u) {
                 t[c] = passed[c];

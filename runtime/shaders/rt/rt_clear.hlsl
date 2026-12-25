@@ -90,10 +90,27 @@ float3 glass_rim(float c, float turn, float3 light) {
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
-// A deep stone's mirror keeps this share of its own colours, the rest in the stone's hue (a blue sky on a ruby made it violet). It
-// mirrors the studio's soft box without its fill and strip, and the sun stands on its round shape as one soft highlight (kDeepSpark of it),
-// in the shade too.
-static const float kDeepMirror = 0.1f, kDeepGlint = 0.1f, kDeepSpark = 10.0f, kDeepSparkSharp = 60.0f;
+// A deep stone's mirror: what stands about it, kDeepMirrored times as strong as its index sends it back, kDeepMirror of it in its own colours and
+// the rest in the stone's hue (a blue sky on a ruby made it violet), little of it along the rim, which is dark. On it stand the sun's spark and
+// two soft ovals of the studio, high and low, that glide on its round shape in the shade too, and on the rim a short thin line where the light is.
+static const float kDeepMirror = 0.5f, kDeepMirrored = 1.8f, kDeepRim = 0.2f, kDeepGlint = 0.1f, kDeepSpark = 30.0f, kDeepSparkSharp = 500.0f, kDeepLine = 1.2f;
+// An oval of light about `to` (unit), as wide as `wide` along `side` and across it.
+float deep_oval(float3 dir, float3 to, float3 side, float2 wide) {
+    const float3 off = dir - to;
+    const float2 far_ = float2(dot(off, side), dot(off, normalize(cross(to, side)))) / wide;
+    return dot(dir, to) > 0.0f ? exp(-dot(far_, far_)) : 0.0f;
+}
+float3 deep_shine(float3 n, float3 look, float3 dir) {
+    const float3 sun = rt_sun_about(n), up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun;
+    const float3 side = rt_safe_normalize(cross(look, up), float3(1.0f, 0.0f, 0.0f)), tall = cross(side, look);
+    const float c = saturate(-dot(n, look));
+    const float spots = kDeepSpark * pow(saturate(dot(dir, sun)), kDeepSparkSharp) +
+                        15.0f * deep_oval(dir, normalize(1.7f * tall - 0.05f * side - look), side, float2(0.19f, 0.085f)) +
+                        9.0f * deep_oval(dir, normalize(-0.95f * tall + 0.35f * side - look), side, float2(0.15f, 0.10f));
+    const float where_ = dot(n, rt_safe_normalize(sun + up - look * dot(sun + up, look), tall));
+    const float line_ = kDeepLine * smoothstep(0.10f, 0.17f, c) * (1.0f - smoothstep(0.17f, 0.28f, c)) * smoothstep(0.80f, 0.96f, where_);
+    return spots * smoothstep(0.15f, 0.4f, c) + line_ * float3(1.0f, 0.35f, 0.3f);
+}
 static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
 // A cut stone's edges: where a facet turns from the eye its mirror rises past Schlick's, the light caught by the
 // bevels and the facets behind it (a sparkle, (1 - n.v)^4 of the rest of the mirror at kCrystalSparkle).
@@ -509,9 +526,8 @@ void clear_pixel(uint3 id, bool lone) {
     }
     if (deep && !under_look) {
         const float3 whole = rt_clear_art(at);
-        r = max(r, rt_studio(dir, n, 0.0f) * sqrt(whole));
-        r = lerp(rt_lum(r) * (whole * whole) / max(rt_lum(whole * whole), 1e-4f), r, kDeepMirror);
-        r += sun * (kDeepSpark * pow(saturate(dot(dir, rt_sun_about(n))), kDeepSparkSharp));
+        r = lerp(rt_lum(r) * (whole * whole) / max(rt_lum(whole * whole), 1e-4f), r, kDeepMirror) * (kDeepMirrored * lerp(kDeepRim, 1.0f, smoothstep(0.1f, 0.5f, c)));
+        r += max(g_sun_light.rgb, 0.0f) * deep_shine(n, look, dir);
     } else if (crystal && !under_look && rt_optics(at).body > 0.0f) {  // (none: a hollow shell, rt_records.h kRtGemHollow)
         const float3 art = sqrt(rt_clear_art(at));  // in the stone's pale hue, by as much as the stone shows it
         r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * art);
