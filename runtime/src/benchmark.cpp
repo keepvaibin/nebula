@@ -2234,7 +2234,7 @@ int scene_frame(std::string_view current_stage, char* stage, std::uint32_t capac
         if (r.phase_frames >= kSettleFrames) enter(Phase::Pipelines);
         break;
     case Phase::Pipelines:
-        if (render::pipeline_progress().left_for_start() == 0u || r.phase_frames >= kPipelineFrames) {
+        if (render::pipeline_progress().left_for_benchmark() == 0u || r.phase_frames >= kPipelineFrames) {
             // On the stage the step measures already: no travel, only the settings changed.
             if (r.here_known && same_scene(r.here, r.items[r.index].stage) && current_stage == r.here.id) {
                 r.windows.emplace_back();
@@ -2291,7 +2291,7 @@ int scene_frame(std::string_view current_stage, char* stage, std::uint32_t capac
         // kQuietFrames, none left to build.
         const Counters seen = counters_now();
         if (seen.textures != r.warm_seen.textures || seen.pipelines != r.warm_seen.pipelines ||
-            render::pipeline_progress().left_for_start() != 0u) {
+            render::pipeline_progress().left_for_benchmark() != 0u) {
             r.warm_seen = seen;
             r.quiet_since = r.phase_frames;
         }

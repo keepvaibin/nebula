@@ -104,6 +104,8 @@ struct PipelineProgress {
 
     // What the first start's screen waits for: all of it, so the next start has nothing to compile.
     [[nodiscard]] constexpr std::uint32_t left_for_start() const noexcept { return passes + (warm ? 0u : left + later); }
+    // What the benchmark waits for before it measures: not the forms left for later, which are made out of play alone, and its whole run is play.
+    [[nodiscard]] constexpr std::uint32_t left_for_benchmark() const noexcept { return passes + (warm ? 0u : left); }
     // What a loaded scene waits for: its raster's. The tracer starts when its own are made, the raster drawing until then.
     [[nodiscard]] constexpr std::uint32_t left_for_load() const noexcept { return left - traced; }
     // How far it is, in 10,000ths. A pass counts as the pipelines a thread makes meanwhile (measured: 6 s against 23 ms).

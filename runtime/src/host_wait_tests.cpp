@@ -121,6 +121,7 @@ int main() {
         galaxy::render::PipelineProgress cold{.done = 100u, .left = 60u, .later = 10u, .traced = 40u, .passes_done = 1u, .passes = 3u};
         passed &= expect(cold.left_for_start() == 73u && cold.left_for_load() == 20u,
                          "the first start waits for all of it, a scene neither for what the tracer alone draws nor for the forms left out");
+        passed &= expect(cold.left_for_benchmark() == 63u, "the benchmark for all but the forms left out: none is made during its run");
         passed &= expect(cold.share() == (100u + 256u) * 10000u / (170u + 4u * 256u), "a pass counts as the pipelines made meanwhile");
         cold.warm = true;
         passed &= expect(cold.left_for_start() == 3u, "with every pipeline in the driver's cache it waits for the tracer's passes alone");
