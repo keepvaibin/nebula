@@ -65,6 +65,7 @@ namespace galaxy::render {
 using core::game_lod_bias;
 using core::kRowsPerLight;
 using core::kRowsPerMatrix;
+using core::levels_are_the_picture;
 using core::sampler_generation_in;
 using core::take_made_levels;
 using core::ListData;
@@ -1239,8 +1240,9 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
     core::TextureTable& table = registries_.table(id);
     table.last_frame = walk_.now->serial;
     table.retired = false;
-    const bool native_look = enhanced_lighting_ || rt::rt_wanted();
-    const std::uint32_t generation = sampler_generation_in(renderer_.sampler_generation(), native_look);
+    const bool traced = rt::rt_wanted();
+    const bool native_look = enhanced_lighting_ || traced;
+    const std::uint32_t generation = sampler_generation_in(renderer_.sampler_generation(), native_look, traced);
     // The targets' pictures stand until the next walk, a picture's view changed (a copy, a take, a target pass or the
     // scene published it in another image), a generated frame's copy was written or the generation moved (the null
     // slot): then the target slots are written again (core::TargetSlots).
@@ -1256,9 +1258,10 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
         [[nodiscard]] std::uint64_t walk() const noexcept { return core.walk_.serial; }
         [[nodiscard]] std::uint64_t state() const noexcept { return core.target_state_; }
         bool native_look;
+        bool traced;
         bool sky_only;  // samplers made for a sky's table are stale once another draw names it
         [[nodiscard]] std::uint32_t generation() const noexcept {
-            return sampler_generation_in(core.renderer_.sampler_generation(), native_look) << 1u | (sky_only ? 1u : 0u);
+            return sampler_generation_in(core.renderer_.sampler_generation(), native_look, traced) << 1u | (sky_only ? 1u : 0u);
         }
         [[nodiscard]] std::uint64_t revision() const noexcept { return core.pictures_revision(); }
         [[nodiscard]] static bool is_target(std::uint32_t texture) noexcept { return TextureStore::is_target(texture); }
@@ -1283,7 +1286,7 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             mode.mag_linear = t.mag_linear != 0u;
             mode.mip = t.mip_filter;
             mode.anisotropy = t.anisotropy;
-            mode.lod_bias = game_lod_bias(t.lod_bias, native_look, sky_only && (handle.lod_arbitrary || handle.authored_levels));
+            mode.lod_bias = game_lod_bias(t.lod_bias, native_look, levels_are_the_picture(handle, sky_only, traced));
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
             // Original keeps to the game's first level; Enhanced and Ray Traced read the cook's levels too.
@@ -1304,7 +1307,7 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             return chunk;
         }
     };
-    Host host{*this, native_look, table.sky_only()};
+    Host host{*this, native_look, traced, table.sky_only()};
     // The list lives as long as the table (core::TextureLists), written again only when a pair changed; a target is read
     // through the target slots of this state (FRAME-MODEL 2.10).
     if (!core::walk_list(table, host, texture_lists_, target_slots_, walk_handles_, walk_pairs_, targets)) {
@@ -1333,10 +1336,11 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
     const auto entry_of = [&](std::uint32_t i) -> const NebulaFrameTexture& {
         return table.count == 0u ? none : table.list[std::min(i, table.count - 1u)];
     };
-    const bool native_look = enhanced_lighting_ || rt::rt_wanted();
+    const bool traced = rt::rt_wanted();
+    const bool native_look = enhanced_lighting_ || traced;
     const bool sky_only = table.sky_only();
     const core::BoundNow now{pictures_revision(),
-                             sampler_generation_in(renderer_.sampler_generation(), native_look) << 1u | (sky_only ? 1u : 0u),
+                             sampler_generation_in(renderer_.sampler_generation(), native_look, traced) << 1u | (sky_only ? 1u : 0u),
                              walk_.serial, pictures_moved_ + generated_notes_, texture_store_.views_changed()};
     const core::BoundNeed need = core::bound_need(table, table.textures.ptr != 0u, table.samplers.ptr != 0u, now);
     // The tracer reads each map of the list by its slot in the array of every texture and its sampler's frame bias
@@ -1385,7 +1389,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 mode.mag_linear = t.mag_linear != 0u;
                 mode.mip = t.mip_filter;
                 mode.anisotropy = t.anisotropy;
-                mode.lod_bias = game_lod_bias(t.lod_bias, native_look, sky_only && (handle.lod_arbitrary || handle.authored_levels));
+                mode.lod_bias = game_lod_bias(t.lod_bias, native_look, levels_are_the_picture(handle, sky_only, traced));
                 mode.min_lod = t.min_lod;
                 mode.max_lod = t.max_lod;
                 // Original keeps to the game's first level; Enhanced and Ray Traced read the cook's levels too.

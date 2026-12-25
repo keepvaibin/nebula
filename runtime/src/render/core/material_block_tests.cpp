@@ -543,8 +543,14 @@ void made_levels_follow_the_look() {
     check(taken(point, true, true) == point, "a point-sampled map stays on its first level");
     check(taken(ground, false, true) == ground && taken(ground, false, false) == ground,
           "levels the game authored are sampled as its sampler asks, in every look");
-    check(sampler_generation_in(7u, true) != sampler_generation_in(7u, false), "a look change makes the sampler tables stale");
-    check(sampler_generation_in(7u, true) != sampler_generation_in(8u, true), "a generation change too");
+    // Original, Enhanced, Ray Traced (with and without the enhanced lighting under it is one), at two generations: all keys differ.
+    const std::uint32_t keys[] = {sampler_generation_in(7u, false, false), sampler_generation_in(7u, true, false), sampler_generation_in(7u, true, true),
+                                  sampler_generation_in(8u, false, false), sampler_generation_in(8u, true, false), sampler_generation_in(8u, true, true)};
+    for (std::size_t a = 0; a < std::size(keys); ++a) {
+        for (std::size_t b = 0; b < a; ++b) {
+            check(keys[a] != keys[b], "a look change makes the sampler tables stale, and a generation change too");
+        }
+    }
 #ifdef GALAXY_DRAW_WALKER_CPP
     std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
@@ -563,7 +569,7 @@ void made_levels_follow_the_look() {
           "every sampler builder asks take_made_levels with the look");
     check(count_of("handle.generated_mips") == count_of("take_made_levels(mode, handle.generated_mips, native_look);"),
           "no sampler judges made levels by itself");
-    check(count_of("sampler_generation_in(renderer_.sampler_generation(), native_look)") == 2u,
+    check(count_of("sampler_generation_in(renderer_.sampler_generation(), native_look, traced)") == 2u,
           "both caches key their samplers by the look");
 #endif
 }
@@ -575,7 +581,22 @@ void the_consoles_sharpening_is_the_originals_alone() {
     check(game_lod_bias(-1.5f, false, false) == -1.5f && game_lod_bias(0.75f, false, false) == 0.75f, "Original keeps the game's bias");
     check(game_lod_bias(-1.5f, true, false) == 0.0f && game_lod_bias(-0.01f, true, false) == 0.0f, "Enhanced and Ray Traced take none below 0");
     check(game_lod_bias(0.75f, true, false) == 0.75f && game_lod_bias(0.0f, true, false) == 0.0f, "a bias of 0 or more is the game's in every look");
-    check(game_lod_bias(-1.3f, true, true) == -1.3f && game_lod_bias(-1.3f, false, true) == -1.3f, "a sky's levels drawn by hand keep the game's bias in every look");
+    check(game_lod_bias(-1.3f, true, true) == -1.3f && game_lod_bias(-1.3f, false, true) == -1.3f, "levels that are the picture keep the game's bias in every look");
+    // Which levels are: a sky's drawn by hand in every look, a lava's while nothing is traced, and no other map's (water's waves).
+    struct Map {
+        bool lod_arbitrary, authored_levels, lava;
+    };
+    for (unsigned n = 0; n < 32u; ++n) {
+        const Map map{(n & 1u) != 0u, (n & 2u) != 0u, (n & 4u) != 0u};
+        const bool sky = (n & 8u) != 0u, traced = (n & 16u) != 0u;
+        const bool by_hand = map.lod_arbitrary || map.authored_levels;
+        check(levels_are_the_picture(map, sky, traced) == (by_hand && (sky || (map.lava && !traced))), "a sky's and, untraced, a lava's hand-drawn levels are the picture");
+    }
+    constexpr Map lava{false, true, true}, waves{false, true, false}, rock{false, false, false};
+    check(game_lod_bias(-1.3f, true, levels_are_the_picture(lava, false, false)) == -1.3f, "the Enhanced look reads a lava at the level the game showed");
+    check(game_lod_bias(-1.3f, true, levels_are_the_picture(lava, false, true)) == 0.0f, "ray tracing's draws read it as they did");
+    check(game_lod_bias(-1.0f, true, levels_are_the_picture(waves, false, false)) == 0.0f && game_lod_bias(-1.0f, true, levels_are_the_picture(rock, false, false)) == 0.0f,
+          "water's waves and every other map keep the look they have");
 #ifdef GALAXY_DRAW_WALKER_CPP
     std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
@@ -588,7 +609,7 @@ void the_consoles_sharpening_is_the_originals_alone() {
         return n;
     };
     const std::size_t builders = count_of("TextureSampler mode;");
-    check(builders >= 2u && count_of("mode.lod_bias = game_lod_bias(t.lod_bias, native_look, sky_only && (handle.lod_arbitrary || handle.authored_levels));") == builders &&
+    check(builders >= 2u && count_of("mode.lod_bias = game_lod_bias(t.lod_bias, native_look, levels_are_the_picture(handle, sky_only, traced));") == builders &&
               count_of("mode.lod_bias =") == builders,
           "each of the walker's sampler builders takes the game's bias through game_lod_bias, none as it is");
     // Which draw asks is told before the samplers are (TextureTable::name), at both of the walk's binds.

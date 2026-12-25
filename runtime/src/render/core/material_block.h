@@ -362,17 +362,24 @@ constexpr void take_made_levels(TextureSampler& mode, bool generated_mips, bool 
 // A game map's own level bias as a look takes it. The console sharpened some maps with a negative bias (-1 to -2) for its
 // 480-line picture; at a modern resolution that samples finer than a pixel's footprint, and the map shimmers as the camera
 // moves. The original look keeps the game's bias; the enhanced and the traced looks take none below 0 (rt_glue.cpp
-// rt_map_bias and rt_common.hlsli rt_map_bias do the same for the tracer's reads). But a sky's map with levels
-// drawn by hand (`painted_sky`: TextureTable::sky_only and SamplerFrameBias::lines) keeps it: it is read at the level the
-// game showed, the frame's lines added, so there it sharpens nothing but says which picture shows (Melty Molten's two suns,
-// vrsandwichsun: read 2.2 levels coarser they lost their clouds). No other draw's: water's waves have such levels too, and
-// their look stands as it is.
-[[nodiscard]] constexpr float game_lod_bias(float bias, bool native_look, bool painted_sky) noexcept {
-    return native_look && !painted_sky && bias < 0.0f ? 0.0f : bias;
+// rt_map_bias and rt_common.hlsli rt_map_bias do the same for the tracer's reads). But a map whose levels are the
+// picture (`painted`: levels_are_the_picture) keeps it: it is read at the level the game showed, the frame's lines added
+// (SamplerFrameBias::lines), so there it sharpens nothing but says which picture shows.
+[[nodiscard]] constexpr float game_lod_bias(float bias, bool native_look, bool painted) noexcept {
+    return native_look && !painted && bias < 0.0f ? 0.0f : bias;
 }
-// A renderer's sampler generation with the look in its lowest bit: samplers made for one look are stale in the other.
-[[nodiscard]] constexpr std::uint32_t sampler_generation_in(std::uint32_t generation, bool native_look) noexcept {
-    return generation << 1u | (native_look ? 1u : 0u);
+// Whether a map's levels, drawn by hand, are the picture its draw shows. On a sky (`sky_only`: TextureTable::sky_only) in
+// every look: Melty Molten's two suns (vrsandwichsun), read 2.2 levels coarser, lost their clouds. A picture of lava while the
+// game's own draws are the picture: at a bias of 0 the lava of Melty Molten and Freezeflame was its last levels' flat
+// yellow in the Enhanced look. Ray tracing (`traced`) shows lava by a picture of its own (rt_thick_lava.hlsli), and its
+// draws read the game's as they did. No other draw's: water's waves have such levels too, and their look stands as it is.
+template <class Handle>
+[[nodiscard]] constexpr bool levels_are_the_picture(const Handle& handle, bool sky_only, bool traced) noexcept {
+    return (handle.lod_arbitrary || handle.authored_levels) && (sky_only || (handle.lava && !traced));
+}
+// A renderer's sampler generation with the look in its lowest bits: samplers made for one look are stale in the others.
+[[nodiscard]] constexpr std::uint32_t sampler_generation_in(std::uint32_t generation, bool native_look, bool traced) noexcept {
+    return generation << 2u | (traced ? 2u : 0u) | (native_look ? 1u : 0u);
 }
 
 }  // namespace galaxy::render::core
