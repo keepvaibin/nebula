@@ -382,6 +382,7 @@ unit/game	native_stencil_volume_tests
 unit/game	native_story_event_tests
 unit/game	native_stream_clock_tests
 unit/game	native_stream_ring_tests
+unit/game	native_sub_meter_place_tests
 unit/game	native_swap_tables_tests
 unit/game	native_text_string_tests
 unit/game	native_traced_mesh_tests
