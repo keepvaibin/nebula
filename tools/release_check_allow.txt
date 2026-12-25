@@ -5,3 +5,6 @@
 # BoringSSL's assembly (third_party/boringssl.cmake; the x86-64 and ARM64 builds) names the CRYPTOGAMS author in each
 # module.
 appro@openssl.org
+
+# The address for legal questions in NVIDIA's RTX SDKs License (NRD-LICENSE.txt in the denoiser plug-in's archives).
+nvidia-rtx-license-questions@nvidia.com
