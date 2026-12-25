@@ -3,7 +3,7 @@
 // The mirror ray of a pixel: whether it has one this frame, where it starts and which way it goes. The pass that casts it (rt_reflect_trace.hlsl)
 // and the one that shades what it met (rt_reflect.hlsl) both make it here, from the same numbers, so it is one ray.
 // Pass constants, both passes': g_pass.y 3 Ultra, 2 High, 1 below High (their roughness by the part's level, traced_rough); g_pass.z bit 3 half the
-// pixels (every other pixel of a checkerboard that turns each frame, (x ^ y ^ frame) & 1), bit 5 that checkerboard for wide lobes alone (kHalfRough):
+// pixels (every other pixel of a checkerboard that turns each frame: rt_reflect_trace.hlsl), bit 5 that checkerboard for wide lobes alone (kHalfRough):
 // a smooth mirror has its ray at every pixel.
 // Included after rt_shade.hlsli.
 #ifndef NEBULA_RT_REFLECT_RAY_HLSLI

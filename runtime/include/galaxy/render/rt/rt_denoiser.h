@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// A denoiser of the traced light, chosen from what the device reports. DLSS Ray Reconstruction through Streamline takes the composite of this frame's
+// The denoiser of the traced light, chosen from what is installed and what the device reports. The built-in one is a plug-in the player downloads once
+// (rt_nrd_library.h, rt_nrd_pass.h); it runs in the tracer's own walk, before the composite, on every device that traces. DLSS Ray Reconstruction through Streamline takes the composite of this frame's
 // signals as traced (g_more.z bit 2048) and replaces the upscaler too, while the player has chosen DLSS, the tracer runs and NVIDIA's plug-in is
 // installed and supported: the tracer hands the guides below to the renderer, which tags them for the denoiser with the composited picture, depth and motion.
 
@@ -18,12 +19,11 @@
 
 namespace galaxy::render::rt {
 
-// The outside tiers, best first, and none. One is chosen from what the
-// device reports, never from which device it is. 0 stays the default every build runs. 2 is not used: the numbers are
-// the log's and the settings file's, and a value once given keeps its meaning.
+// One is chosen from what the device reports and what is installed, never from which device it is.
 enum class DenoiserTier : std::uint8_t {
-    None = 0,               // the built-in denoiser (the default, and the fallback of every tier below)
+    None = 0,               // there is none: nothing is traced, for no picture is shown as its rays leave it
     RayReconstruction = 1,  // DLSS Ray Reconstruction through Streamline (NVIDIA RTX, Direct3D 12 and Vulkan)
+    Nrd = 2,                // the built-in denoiser (the settings' name for it), NVIDIA's NRD as a plug-in: every device
     MetalFxDenoised = 3,    // MTLFXTemporalDenoisedScaler (macOS 26 and iOS 26, whose SDK names its protocol)
 };
 
@@ -36,25 +36,23 @@ struct DenoiserCaps {
     bool player_chose_dlss = false;    // the player's upscaler is DLSS (Ray Reconstruction replaces it too)
     bool metalfx_denoised = false;     // metalfx_denoised_scaler_available(): macOS 26 and the scaler's own check
     bool player_chose_metalfx = false;  // the player's upscaler is MetalFX (the denoised scaler replaces it too)
+    bool nrd_installed = false;         // the built-in denoiser's plug-in is loaded (nrd_library)
     // The player's DENOISER (RenderConfig::ray_tracing_denoiser): 0 auto (the best tier the facts above allow), 1 DLSS
-    // Ray Reconstruction alone, 2 the built-in denoiser alone; a tier chosen that cannot run, and any other value (a
+    // Ray Reconstruction, 2 the built-in denoiser alone; a tier chosen that cannot run, and any other value (a
     // settings file of an older build), falls back to the built-in denoiser, never to another tier.
     std::uint8_t choice = 0u;
 };
 inline constexpr std::uint8_t kDenoiseAuto = 0u, kDenoiseDlss = 1u, kDenoiseBuiltIn = 2u;
 
 // The tier this run uses. None unless the device can trace (rt_capable); then, on Direct3D 12 and Vulkan,
-// RayReconstruction when the plug-in supports it and the player chose DLSS, else None; on Metal, MetalFxDenoised when
-// the system has it and the player chose MetalFX, else None (the fallback below). The player's choice (DenoiserCaps::choice) narrows it: the built-in
-// denoiser alone, or only Ray Reconstruction.
+// RayReconstruction when the plug-in supports it and the player chose DLSS; on Metal, MetalFxDenoised when
+// the system has it and the player chose MetalFX; else Nrd where it is installed, else None. The player's choice (DenoiserCaps::choice) narrows it: the
+// built-in denoiser alone.
 [[nodiscard]] DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denoiser) noexcept;
 [[nodiscard]] const char* denoiser_tier_name(DenoiserTier tier) noexcept;
 
-// Metal before macOS 26 has no denoised scaler: the tracer's variance-guided spatiotemporal filters (reset on the
-// camera epoch, fed the shadow-terminator lift and the SHaRC low-noise input) feed the plain MTLFXTemporalScaler. This is the
-// name the log and the setting show for it.
+// The name the log and the setting show for Metal's. Before macOS 26 there is none: the built-in denoiser, then the plain MTLFXTemporalScaler.
 inline constexpr const char* kMetalDenoisedScalerClass = "MTLFXTemporalDenoisedScaler";
-inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLFXTemporalScaler";
 // The Metal hook, defined in mtl/rt_mtl_backend.mm on Apple (an @available(macOS 26.0, *) check and the device's own
 // capability for the scaler), false everywhere else. The renderer fills DenoiserCaps::metalfx_denoised from it.
 [[nodiscard]] bool metalfx_denoised_scaler_available() noexcept;
@@ -123,7 +121,7 @@ struct GuideForm {
 class Denoiser {
 public:
     virtual ~Denoiser() = default;
-    // The signals to hand over raw this frame (0: the built-in filters run).
+    // The signals to hand over raw this frame (0: the built-in denoiser runs).
     [[nodiscard]] virtual std::uint32_t raw_signals() const noexcept = 0;
     [[nodiscard]] virtual GuideForm guide_form() const noexcept { return {}; }
     // This frame's guides (after the tracer's passes, before the scene ends).

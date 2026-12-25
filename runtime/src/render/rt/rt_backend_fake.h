@@ -25,6 +25,15 @@ struct ProgramDispatch {
     ProgramBinds binds{};
 };
 
+// The same of a program from outside this build (Backend::dispatch_bytecode): its images, the first `reads` of them read.
+struct CodeDispatch {
+    std::string name;
+    std::vector<std::uint32_t> images;
+    std::uint32_t reads = 0u;
+    std::array<std::uint32_t, 2> groups{};
+    BufferView constants{};
+};
+
 struct Log {
     std::uint32_t builds = 0u, refits = 0u, barriers = 0u, compactions = 0u, asks = 0u;
     std::uint32_t scenes = 0u;           // top-level builds
@@ -100,6 +109,10 @@ struct Log {
     std::uint32_t programs = 0u, program_refusals = 0u, dispatch_refusals = 0u;
     std::vector<ProgramDispatch> program_dispatches;
     std::uint32_t program_images = 0u, filled_program_images = 0u, program_reads = 0u;
+    // Programs from outside this build: made, every one refused while a test says so, and their dispatches in order.
+    bool refuse_codes = false;
+    std::uint32_t codes = 0u;
+    std::vector<CodeDispatch> code_dispatches;
     std::uint32_t async_fills = 0u;  // buffers and images filled into the async queue's commands (of all filled)
     std::string last_dispatch_refusal;  // the last refused program dispatch: its row, binding and why
     std::vector<std::uint8_t> last_program_texels;

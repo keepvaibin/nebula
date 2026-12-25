@@ -10,6 +10,7 @@
 // A surface turned from the sun takes none of its key whatever V is (but where light wanders inside it, whose shade's
 // edge takes some: kPbrWrapMost past it, the ray asked as on the lit side): no ray, V = 1 and no occluder, so no
 // edge is drawn there; the light pass puts the facing in (rt_apply.hlsl).
+// And, for the built-in denoiser (g_pass.z 1), the same in its two forms: how wide the shade's edge is, and what comes through (rt_nrd_words.hlsli).
 // Pass constants: g_pass.w 1: the walk before's shadow and guide are there (t13, t14: sun_before); g_pass.y the clear
 // layer's checkerboard (rt_checker.hlsli), 0 on the opaque layer.
 #include "rt_common.hlsli"
@@ -18,6 +19,7 @@
 #include "rt_history.hlsli"
 #include "rt_checker.hlsli"
 #include "rt_clear_tiles.hlsli"
+#include "rt_nrd_words.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -26,12 +28,22 @@ Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_shadow_before : register(t13);  // yzw the square root of the walk before's V as its denoiser left it
 Texture2D<float4> g_guide_before : register(t14);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_sun_raw : register(u0);
+RT_FORMAT(r16f) RWTexture2D<float> g_soft_edge : register(u1);
+RT_FORMAT(rgba8) RWTexture2D<float4> g_shade : register(u2);
 // The farthest caster's distance written: the largest half float under kNoOccluder (kNoOccluder - 1 rounds up to
 // kNoOccluder in this image, and a caster past 65488 units then gave the denoiser no distance).
 static const float kFarthestOccluder = 65472.0f;
 
 // A place within the pixel keeps this much of its triangle's least weight (rt_on_triangle): clear of its edges.
 static const float kWithinEdge = 0.02f;
+
+void sun_write(uint2 px, float4 v) {
+    g_sun_raw[px] = rt_finite(v);
+    if (g_pass.z != 0u) {
+        g_soft_edge[px] = nrd_soft_edge(v.a, g_sun.w);
+        g_shade[px] = nrd_shade(v.rgb, v.a);
+    }
+}
 
 // A V's one number.
 float sun_mean(float3 v) { return dot(v, (1.0f / 3.0f).xxx); }
@@ -46,8 +58,7 @@ float sun_before(int2 px, float4 guide, int2 size) {
         !rt_same_surface_before(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
         return -1.0f;
     }
-    const float3 root = g_shadow_before.Load(int3(from, 0)).yzw;
-    return sun_mean(root * root);
+    return sun_mean(nrd_sun_of(g_shadow_before.Load(int3(from, 0))));
 }
 
 // What the sun is asked of a pixel's surface, and the way to it.
@@ -258,7 +269,7 @@ void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat :
             second = was >= 0.0f && rt_part_ultra(kPartSun) && rt_toss_twice(was);
             first = layer_two ? !rt_checker_skipped(id.xy) : ((id.x + id.y + g_more.y) & 1u) == 0u || rt_toss_twice(was);
         } else {
-            g_sun_raw[id.xy] = rt_finite(v);
+            sun_write(id.xy, v);
         }
     }
     float4 taken = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -308,6 +319,6 @@ void main(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID, uint flat :
             const float4 other = sun_unpacked(s_seen[flat | kRaySecond]);
             v = float4(0.5f * (v.rgb + other.rgb), min(v.w, other.w));
         }
-        g_sun_raw[id.xy] = rt_finite(v);
+        sun_write(id.xy, v);
     }
 }

@@ -375,6 +375,7 @@ private:
     std::uint32_t rt_waiting_told_ = 0u;  // the RtWait bits last named in the log while a start waits (rt_ready_told)
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
     bool rt_refusal_told_ = false;
+    bool rt_no_denoiser_told_ = false;  // said once: ray tracing is asked for and no denoiser is there
     // The tracer's sky picture (rt_sky_capture): the sky as the screen draws it, into six faces about the eye (a cube's,
     // side by side in one picture: three across, two down), every program and map of the sky's as drawn. What a ray that
     // leaves the scene shows and the lighting sky's colour are read from it along the ray (rt_shade.hlsli rt_sky_picture).

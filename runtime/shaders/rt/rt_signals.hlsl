@@ -30,7 +30,7 @@ RT_FORMAT(r32ui) RWTexture2D<uint> g_factor : register(u0);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_added : register(u1);
 
 static const uint kSignalSun = 1u, kSignalLamps = 2u, kSignalHighlights = 3u, kSignalReflections = 4u, kSignalBounce = 5u;
-static const uint kSignalClear = 7u, kSignalAir = 8u;  // (6 was the near field's)
+static const uint kSignalDenoiser = 6u, kSignalClear = 7u, kSignalAir = 8u;  // 6: the denoiser's own picture of what it takes, as it is
 static const uint kWords = 64u;  // words a signal, from the occluder bins' first (kOccluderFirst)
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 static const float kMostLight = 7.0f, kStep = 64.0f;  // a sum's most a pixel and its steps: 4K's pixels fit 32 bits
@@ -74,6 +74,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint signal = g_pass.y, stage = g_pass.w >> 4u & 7u;
     const bool shown = (g_pass.w & 4u) != 0u;
     const int2 p = int2(id.xy), size = int2(width, height);
+    if (signal == kSignalDenoiser) {
+        g_factor[id.xy] = denoise_packed(float3(0.0f, 0.0f, 0.0f));
+        g_added[id.xy] = denoise_packed(raw_at(p));
+        return;
+    }
     const float4 guide = g_guide.Load(int3(p, 0));
     if (signal == kSignalAir) {
         if (shown) {

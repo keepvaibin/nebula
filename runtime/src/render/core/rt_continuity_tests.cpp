@@ -8,6 +8,7 @@
 #include "galaxy/benchmark.h"
 #include "render/core/rt_walk.h"
 #include "render/rt/rt_backend_fake.h"
+#include "render/rt/rt_nrd_fake.h"
 
 #include <cmath>
 #include <cstdint>
@@ -29,6 +30,13 @@ bool expect(bool condition, const char* message) {
         std::cerr << "FAILED: " << message << '\n';
     }
     return condition;
+}
+
+// What a frame gives a plan at least: a scene, its depth and its rows; and the built-in denoiser is installed.
+RtPlanInput traced() {
+    RtPlanInput in{true, true, true};
+    in.denoiser = true;
+    return in;
 }
 
 struct World {
@@ -169,7 +177,7 @@ bool raw_signals_plan_no_filter() {
     rt::fake::ScopedRtOn on;
     RtWalk started;
     ok &= expect(started.start(nullptr, nullptr), "the walk starts");
-    RtPlanInput in{true, true, true};
+    RtPlanInput in = traced();
     in.lamps = in.indirect = in.reflect = in.clear = in.volume = true;
     in.guides = true;
     const RtPlan plan = rt_plan(in);
@@ -355,6 +363,7 @@ bool the_mirrors_copy_takes_no_turn() {
 }  // namespace
 
 int main() {
+    const rt::fake::ScopedNrd denoiser;  // the built-in denoiser's plug-in is there
     bool ok = missed_pictures_keep_the_history();
     ok &= a_resolution_step_keeps_images_and_history();
     ok &= raw_signals_plan_no_filter();

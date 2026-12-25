@@ -67,7 +67,7 @@ constexpr BucketName kBucketOf[] = {
     // The tracer's walk (core/rt_walk.h kRtNodes). A filter is the denoiser's, whichever light it filters.
     {"tlas", FrameBucket::TopLevel}, {"builds", FrameBucket::AsyncSimulation},
     {"primary-vis", FrameBucket::Visibility}, {"surface", FrameBucket::Surface},
-    {"sun", FrameBucket::DirectLight}, {"lights", FrameBucket::DirectLight},
+    {"sun", FrameBucket::DirectLight}, {"sun-shade", FrameBucket::DirectLight}, {"lights", FrameBucket::DirectLight},
     {"lines", FrameBucket::DirectLight}, {"line-light", FrameBucket::DirectLight},
     {"sharc-clear", FrameBucket::WorldCache}, {"sharc-update", FrameBucket::WorldCache},
     {"sharc-update-raw", FrameBucket::WorldCache}, {"sharc-resolve", FrameBucket::WorldCache},
@@ -83,11 +83,12 @@ constexpr BucketName kBucketOf[] = {
     {"paths-out", FrameBucket::Finish}, {"accumulate-first", FrameBucket::Finish},
     {"accumulate", FrameBucket::Finish}, {"accumulate-back", FrameBucket::Finish},
     {"clear-time", FrameBucket::Denoise},
+    {"nrd-pack", FrameBucket::Denoise}, {"denoise-sun", FrameBucket::Denoise}, {"denoise-light", FrameBucket::Denoise},
     {"raw-hold", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
     // A developer's measure of the signals (--diagnostics rt-signals, rt-signal-*), never in play.
     {"signal-sun", FrameBucket::Finish}, {"signal-lamps", FrameBucket::Finish}, {"signal-highlights", FrameBucket::Finish},
     {"signal-reflections", FrameBucket::Finish}, {"signal-bounce", FrameBucket::Finish},
-    {"signal-clear", FrameBucket::Finish}, {"signal-air", FrameBucket::Finish},
+    {"signal-denoiser", FrameBucket::Finish}, {"signal-clear", FrameBucket::Finish}, {"signal-air", FrameBucket::Finish},
     // The water's async submission beside the tracer's graphics work (core/rt_walk.cpp read_pass_times): the spectrum,
     // ripples, clipmap displacement and refits.
     {"water async", FrameBucket::AsyncSimulation},

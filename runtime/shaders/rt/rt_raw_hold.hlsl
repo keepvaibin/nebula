@@ -10,8 +10,8 @@
 // The window is read once for a group: 32 bytes a pixel, 4.6 KB.
 // Writes the four, a word a pixel (rt_light_words.hlsli): kNoLight where the pixel had no ray this frame, kNoLobe where its faces mirror nothing a ray was cast for.
 // And LightSeen, the light on what the screen shows, the lamps' and the bounce's in one: the next frame's rays that meet a thing this one showed take it from
-// there (rt_shade.hlsli rt_screen_cache_before), and so do its rays through glass and water (rt_transmit.hlsl). Where the built-in denoiser runs, its last pass writes
-// that picture (denoise_seen_light). Of this frame alone, no mean over frames: the denoiser that follows averages over time, and light it has met before is a
+// there (rt_shade.hlsli rt_screen_cache_before), and so do its rays through glass and water (rt_transmit.hlsl). Where the built-in denoiser runs, the specular picture's pass writes it
+// (rt_reflect_out.hlsl). Of this frame alone, no mean over frames: the denoiser that follows averages over time, and light it has met before is a
 // pattern to it, not grain. A pixel left out takes the mean of those beside it on its own surface; kNoLight where there is none (the sky, a surface that shows
 // itself, no ray about): a hit there asks the light cache.
 // Pass constants: g_pass.w bit 0 the lamps' rays ran, bit 1 the bounce's (else the open sky's mean stands for it, as on the picture), bit 2 the reflections'; g_pass.y:

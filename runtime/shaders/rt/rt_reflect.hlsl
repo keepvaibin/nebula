@@ -5,7 +5,7 @@
 // glossy metal, a saucer at 0.3, is traced; glass and water at any). One ray along the view turned at the smooth normal, a
 // mirror's own under roughness 0.03, else about a normal of the GGX distribution as the view sees it (Heitz 2018), from the
 // frame's blue noise, drawn again where it falls under the smooth or the geometric surface. Every pixel its own at High and
-// Ultra; below, every other pixel of a checkerboard that turns each frame ((x ^ y ^ frame) & 1), the ones left out marked
+// Ultra; below, every other pixel of a checkerboard that turns each frame (rt_reflect_trace.hlsl), the ones left out marked
 // (a -1) and filled by the denoiser's first pass from the four beside them.
 // This pass lights what those rays met. They are cast before it by a pass of their own (rt_reflect_trace.hlsl) and come in the order rt_hit_order.hlsl
 // put them in: each thread takes a ray of its square of 32 x 32, so a group of threads reads one material (rt_hit_record.hlsli).

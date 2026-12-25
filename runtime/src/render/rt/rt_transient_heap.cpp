@@ -22,21 +22,7 @@ bool bytes_meet(const HeapPlacement& a, const HeapPlacement& b) noexcept {
 }  // namespace
 
 std::uint32_t texel_bytes(ImageFormat format) noexcept {
-    switch (format) {
-    case ImageFormat::R8: return 1u;
-    case ImageFormat::R16f:
-    case ImageFormat::R16ui: return 2u;
-    case ImageFormat::Rgba8:
-    case ImageFormat::Rg16f:
-    case ImageFormat::Rgb10a2:
-    case ImageFormat::R32ui: return 4u;
-    case ImageFormat::Rgba16f:
-    case ImageFormat::Rg32ui:
-    case ImageFormat::Rg32f: return 8u;
-    case ImageFormat::Rgba32f:
-    case ImageFormat::Rgba32ui: return 16u;
-    }
-    return 4u;
+    return image_texel_bytes(format);
 }
 
 ImageFootprint estimated_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) noexcept {

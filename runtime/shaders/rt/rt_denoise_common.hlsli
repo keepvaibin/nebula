@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// What the passes that make signals and guides for a denoiser share (rt_raw_hold.hlsl, rt_rr_guides.hlsl, rt_reflect.hlsl): how a surface bends for the picture it
+// What the passes that make signals and guides for a denoiser share (rt_raw_hold.hlsl, rt_nrd_pack.hlsl, rt_rr_guides.hlsl, rt_reflect.hlsl): how a surface bends for the picture it
 // mirrors, and which ray stands for a pixel the checkerboard left out. A signal is light alone, the surface's colours divided out:
 //   diffuse   the lamps' light D and the sky and bounce light I (rt_lights.hlsl, rt_indirect.hlsl);
 //   specular  what the lobe sees, R, and the lamps' highlights over what the surface mirrors (rt_reflect.hlsl, rt_lights.hlsl).

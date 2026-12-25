@@ -275,6 +275,11 @@ MTLPixelFormat format_of(ImageFormat format) {
     case ImageFormat::R32ui: return MTLPixelFormatR32Uint;
     case ImageFormat::Rg32f: return MTLPixelFormatRG32Float;
     case ImageFormat::R16ui: return MTLPixelFormatR16Uint;
+    case ImageFormat::R11g11b10f: return MTLPixelFormatRG11B10Float;
+    case ImageFormat::R32f: return MTLPixelFormatR32Float;
+    case ImageFormat::Rg8: return MTLPixelFormatRG8Unorm;
+    case ImageFormat::Rgba16: return MTLPixelFormatRGBA16Unorm;
+    case ImageFormat::Rg16: return MTLPixelFormatRG16Unorm;
     }
     return MTLPixelFormatInvalid;
 }
@@ -297,8 +302,19 @@ constexpr unsigned kWaterCount = 0u;
 // and Direct3D 12's (RtMaking). Made one after another on the render thread, ray tracing turned on in play stood the picture
 // still for 16 s, and the water's programs, made at the warming, for 47 ms in one frame. Numbered for the maker: the passes by
 // RtShader, then the water's programs in the header's order.
+// A program from outside this build (ProgramCode): its pipeline (nil: refused).
+struct CodeProgram {
+    ProgramCode code{};
+    id<MTLComputePipelineState> state = nil;
+};
+
 struct PassSet {
     id<MTLDevice> device = nil;
+    // The programs from outside: the start's (g_start_codes), made by the same threads after the water's, then those asked for since; every one's
+    // function lies in one library, opened with the first.
+    std::array<CodeProgram, kStartCodesMost> codes;
+    unsigned code_count = 0u;
+    id<MTLLibrary> code_library = nil;
     Pipeline pipelines[kShaderCount];
     std::array<Pipeline, kWaterCount == 0u ? 1u : kWaterCount> water;
     std::array<std::atomic<bool>, kWaterCount == 0u ? 1u : kWaterCount> water_made{};
@@ -318,6 +334,40 @@ struct PassSet {
         for (Pipeline& pipeline : water) {
             release_later(pipeline.state);
         }
+        for (CodeProgram& program : codes) {
+            release_later(program.state);
+        }
+    }
+    void open_code_library(const ProgramCode& code) {
+        if (code_library == nil && !code.bytes.empty()) {
+            NSError* error = nil;
+            // (The bytes are copied: the plug-in's lie at no address the dispatch data may keep.)
+            dispatch_data_t data = dispatch_data_create(code.bytes.data(), code.bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+            code_library = [device newLibraryWithData:data error:&error];
+            if (code_library == nil) {
+                std::fprintf(stderr, "[rt] metal: the plug-in's library: %s\n", error != nil ? error.localizedDescription.UTF8String : "refused");
+            }
+        }
+    }
+    void make_code(unsigned at) {
+        CodeProgram& program = codes[at];
+        const char* const name = program.code.name;
+        if (const std::string_view fault = program_code_fault(program.code); !fault.empty()) {
+            std::fprintf(stderr, "[rt] metal: program %s: %.*s\n", name, static_cast<int>(fault.size()), fault.data());
+            return;
+        }
+        @autoreleasepool {
+            const auto began = std::chrono::steady_clock::now();
+            NSError* error = nil;
+            id<MTLFunction> function = [code_library newFunctionWithName:[NSString stringWithUTF8String:program.code.entry]];
+            program.state = function != nil ? [device newComputePipelineStateWithFunction:function error:&error] : nil;
+            if (program.state == nil || program.code.group_x * program.code.group_y > program.state.maxTotalThreadsPerThreadgroup) {
+                program.state = nil;
+                std::fprintf(stderr, "[rt] metal: program %s: %s\n", name, error != nil ? error.localizedDescription.UTF8String : "refused");
+                return;
+            }
+            ::galaxy::bench::note_pipeline(name, ::galaxy::bench::PipelineSet::Tracer, began, true);
+        }
     }
     // One of the maker's, or a pass at its first dispatch. False: the device refused it, said here.
     bool make(unsigned index) {
@@ -330,6 +380,10 @@ struct PassSet {
                 }
                 std::fprintf(stderr, "[rt] metal: shader %u: %s\n", index, why != nullptr ? why : "refused");
                 return false;
+            }
+            if (index >= kShaderCount + kWaterCount) {
+                make_code(index - kShaderCount - kWaterCount);
+                return true;  // (a refused one is told: the tracer runs without the plug-in)
             }
 #if defined(GALAXY_RT_MSL)
             const unsigned at = index - kShaderCount;
@@ -359,6 +413,12 @@ struct PassSet {
         }
         for (unsigned at = 0; at < kWaterCount; ++at) {
             passes.push_back(kShaderCount + at);
+        }
+        code_count = static_cast<unsigned>(std::min<std::size_t>(g_start_codes.size(), kStartCodesMost));
+        for (unsigned at = 0; at < code_count; ++at) {
+            codes[at].code = g_start_codes[at];
+            open_code_library(codes[at].code);
+            passes.push_back(kShaderCount + kWaterCount + at);
         }
         making_since = std::chrono::steady_clock::now();
         making_count = static_cast<unsigned>(passes.size());
@@ -406,6 +466,7 @@ struct Backend::State {
     std::vector<std::string> program_refused;  // told once a name
     const char* program_check_told = nullptr;
     id<MTLSamplerState> program_samplers[2]{};  // linear, every mip: clamped, wrapped (ProgramSampler)
+    id<MTLSamplerState> nearest = nil;          // clamped: the programs' from outside (ProgramCode), beside program_samplers[0]
     id<MTLSamplerState> wrap = nil;             // the table's s0 (rt_bindings.hlsli): linear, repeating, every mip
     Live live_now{};
     std::unique_ptr<PassSet> set;  // its passes and who makes them; kept past a stop while busy
@@ -763,11 +824,11 @@ bool Backend::start(gpu::Device*, void*) {
         }
         std::memset(state->null_buffer.contents, 0, kNullBufferBytes);
         // The samplers: the table's s0 (linear, repeating) and the programs' two (rt_vk_backend.cpp's immutable ones).
-        for (unsigned i = 0; i < 3u; ++i) {
+        for (unsigned i = 0; i < 4u; ++i) {
             MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
-            sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterLinear;
-            sampler.mipFilter = MTLSamplerMipFilterLinear;
-            const MTLSamplerAddressMode mode = i == 0u ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
+            sampler.minFilter = sampler.magFilter = i == 3u ? MTLSamplerMinMagFilterNearest : MTLSamplerMinMagFilterLinear;
+            sampler.mipFilter = i == 3u ? MTLSamplerMipFilterNearest : MTLSamplerMipFilterLinear;
+            const MTLSamplerAddressMode mode = i == 0u || i == 3u ? MTLSamplerAddressModeClampToEdge : MTLSamplerAddressModeRepeat;
             sampler.sAddressMode = sampler.tAddressMode = sampler.rAddressMode = mode;
             id<MTLSamplerState> made = [device newSamplerStateWithDescriptor:sampler];
             if (made == nil) {
@@ -775,6 +836,8 @@ bool Backend::start(gpu::Device*, void*) {
             }
             if (i < 2u) {
                 state->program_samplers[i] = made;
+            } else if (i == 3u) {
+                state->nearest = made;
             } else {
                 state->wrap = made;
             }
@@ -855,6 +918,7 @@ void Backend::stop() noexcept {
     release_later(s.program_samplers[0]);
     release_later(s.program_samplers[1]);
     release_later(s.wrap);
+    release_later(s.nearest);
     release_later(s.samples);
     for (id<MTLHeap> heap : s.heaps) {
         release_later(heap);
@@ -2155,6 +2219,61 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
     return true;
 }
 
+std::uint32_t Backend::make_program_bytecode(const ProgramCode& code) {
+    if (state_ == nullptr || !state_->running || code.name == nullptr) {
+        return kNoProgram;  // (the start's threads may be making it)
+    }
+    PassSet& set = *state_->set;
+    const std::string_view name = code.name;
+    unsigned at = 0u;
+    while (at < set.code_count && name != set.codes[at].code.name) {
+        ++at;
+    }
+    if (at == set.code_count) {
+        if (at == kStartCodesMost) {
+            return kNoProgram;
+        }
+        set.codes[at].code = code;
+        ++set.code_count;
+        set.open_code_library(code);
+        set.make_code(at);
+        g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
+    }
+    return set.codes[at].state != nil ? at : kNoProgram;
+}
+
+bool Backend::dispatch_bytecode(std::uint32_t program, std::span<const std::uint32_t> images, const BufferView& constants, std::uint32_t groups_x,
+                                std::uint32_t groups_y) {
+    if (state_ == nullptr) {
+        return false;
+    }
+    State& s = *state_;
+    if (!s.running || program >= s.set->code_count || groups_x == 0u || groups_y == 0u || constants.at == 0u) {
+        return false;
+    }
+    const CodeProgram& of = s.set->codes[program];
+    const ProgramCode& code = of.code;
+    if (of.state == nil || images.size() != std::size_t{code.reads} + code.writes ||
+        std::any_of(images.begin(), images.end(), [&s](std::uint32_t image) { return s.image_of(image) == nil; })) {
+        return false;
+    }
+    id<MTLComputeCommandEncoder> encoder = s.compute();
+    if (encoder == nil) {
+        return false;
+    }
+    [encoder setComputePipelineState:of.state];
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        const std::uint32_t at = static_cast<std::uint32_t>(i);
+        [encoder setTexture:s.image_of(images[i]) atIndex:at < code.reads ? code.read_at + at : code.write_at + at - code.reads];
+    }
+    const mtl::Context::BufferOffset place = mtl::Context::get().resolve(constants.at);
+    [encoder setBuffer:(__bridge id<MTLBuffer>)place.buffer offset:place.offset atIndex:code.constants_at];
+    [encoder setSamplerState:s.nearest atIndex:code.sampler_at];
+    [encoder setSamplerState:s.program_samplers[0] atIndex:code.sampler_at + 1u];
+    [encoder dispatchThreadgroups:MTLSizeMake(groups_x, groups_y, 1u) threadsPerThreadgroup:MTLSizeMake(code.group_x, code.group_y, 1u)];
+    return true;
+}
+
 // Metal orders what reads a tracked resource after the encoder that wrote it: the programs' writes reach the tracer's
 // passes, its builds and the renderer's draws without a barrier (an encoder boundary comes first: image_to_read,
 // program_image_to_read and end close the programs' encoder).
@@ -2285,6 +2404,8 @@ std::uint32_t Backend::make_program_image(const ProgramImageDesc&, const char*) 
 std::uint32_t Backend::make_filled_program_image(const ProgramImageDesc&, std::span<const std::uint8_t>, const char*) { return kNoImage; }
 void Backend::free_program_image(std::uint32_t) noexcept {}
 bool Backend::dispatch_program(std::uint32_t, const ProgramBinds&, std::uint32_t, std::uint32_t, std::uint32_t) { return false; }
+std::uint32_t Backend::make_program_bytecode(const ProgramCode&) { return kNoProgram; }
+bool Backend::dispatch_bytecode(std::uint32_t, std::span<const std::uint32_t>, const BufferView&, std::uint32_t, std::uint32_t) { return false; }
 void Backend::program_reads(std::span<const std::uint32_t>, std::span<const std::uint32_t>) {}
 TextureView Backend::program_image_to_read(std::uint32_t) { return {}; }
 std::uint32_t Backend::program_images_live(std::uint64_t& bytes) const noexcept {
@@ -2318,7 +2439,7 @@ bool shaders_load(gpu::Device*) {
 // The Metal denoiser hook (rt_denoiser.h, tier 3): Metal 4's neural denoiser and upscaler, macOS 26 and later and only
 // on a device whose descriptor says it takes it (the device's answer, mtl_context.mm caps_of: asked by name at run time,
 // so a build made with an older SDK still links). On an earlier macOS, on an Intel Mac and on any device the descriptor
-// refuses, the answer is false and the tracer's spatiotemporal filters feed the plain temporal scaler (kMetalFallbackName).
+// refuses, the answer is false and the built-in denoiser runs before the plain temporal scaler.
 bool metalfx_denoised_scaler_available() noexcept {
 #if defined(GALAXY_RT_METAL)
     return mtl::Context::get().ready() && mtl::Context::get().caps().metalfx_denoised;

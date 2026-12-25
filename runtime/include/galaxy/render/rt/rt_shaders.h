@@ -45,7 +45,7 @@ enum class RtShader : unsigned {
     ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals,
     SurfaceClear, ApplyLens, SunSoft, Lines, LineLight,
-    RawHold, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
+    RawHold, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, NrdPack, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -56,7 +56,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear",
     "apply_lens", "sun_soft",
     "lines", "line_light", "raw_hold", "reflect_trace", "hit_order",
-    "indirect_trace", "indirect_sky"};
+    "indirect_trace", "indirect_sky", "nrd_pack"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 

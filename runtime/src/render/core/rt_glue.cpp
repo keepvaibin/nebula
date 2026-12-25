@@ -1128,10 +1128,17 @@ void RenderCore::rt_follow_setting() {
     rt::set_rt_wanted(asked);
     // Off, on a first start: its pipelines are made behind the preparing screen all the same, for the driver's cache alone, and let
     // go with the screen. A run of fixed steps has no such screen.
+    // Where no denoiser is there (the built-in one's plug-in not downloaded, and no outside one chosen that runs), nothing is traced: no picture is shown as its rays
+    // leave it, and the raster's is whole.
+    const bool cleaned = asked && (renderer_.rt_denoiser_ahead() || rt::nrd_library() != nullptr);
+    if (asked && !cleaned && !std::exchange(rt_no_denoiser_told_, true)) {
+        std::fprintf(stderr, "[rt] ray tracing waits for a denoiser: the built-in one is not installed, and no other is chosen that runs here\n");
+    }
+    rt_no_denoiser_told_ = rt_no_denoiser_told_ && asked && !cleaned;
     const bool ahead = !asked && !start_prepared_.load(std::memory_order_acquire) && pipelines_.cold() &&
                        (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) == 0u;
     rt::set_rt_ahead(ahead);
-    const bool wanted = asked || ahead;
+    const bool wanted = cleaned || ahead;
     if (rt_ != nullptr) {
         if (ahead && !rt_->gave_up()) {
             return;
@@ -1143,7 +1150,7 @@ void RenderCore::rt_follow_setting() {
             // A start still waiting is let go here as well: the pass the driver compiles is not waited for (in play it held
             // the picture for the rest of the compile, 28 s measured), and a later start takes the passes up where they are
             // (RtMaking::let_go, Backend::stop).
-            std::fprintf(stderr, "[rt] ray tracing is off%s%s\n", wanted ? " until the setting is turned on again (the tracer gave up)" : "",
+            std::fprintf(stderr, "[rt] ray tracing is off%s%s\n", asked && !cleaned ? ": no denoiser" : wanted ? " until the setting is turned on again (the tracer gave up)" : "",
                          rt_ready_ ? "" : " (it had not drawn yet)");
             renderer_.rt_wait_idle();  // nothing the GPU still reads goes before it has finished
             rt_stop();
@@ -1286,12 +1293,12 @@ void RenderCore::rt_ready_told() {
             }
             rt::set_rt_warming(false);
             using Step = core::RtWarmStep;
-            static constexpr const char* kSteps[] = {"programs", "images", "water", "structures"};
-            std::fprintf(stderr, "[rt] warmed over %u frames: %.1f ms, the longest %.1f, most of it %s (programs %.1f, images %.1f, water %.1f, structures %.1f); "
+            static constexpr const char* kSteps[] = {"programs", "images", "denoiser", "water", "structures"};
+            std::fprintf(stderr, "[rt] warmed over %u frames: %.1f ms, the longest %.1f, most of it %s (programs %.1f, images %.1f, denoiser %.1f, water %.1f, structures %.1f); "
                          "begun again %u times%s\n",
                          warming.frames(), warming.total_ms(), warming.longest_ms(),
                          kSteps[static_cast<std::size_t>(warming.longest_step())], warming.step_ms(Step::Programs), warming.step_ms(Step::Images),
-                         warming.step_ms(Step::Water), warming.step_ms(Step::Structures), warming.restarts(),
+                         warming.step_ms(Step::Denoiser), warming.step_ms(Step::Water), warming.step_ms(Step::Structures), warming.restarts(),
                          warming.gave_up() ? "; some is left for the first traced frame" : "");
         }
         rt_ready_ = true;
@@ -1587,7 +1594,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             constexpr bool metalfx = false;
 #endif
             std::fprintf(stderr, "[rt] denoiser: %s%s%s%s\n",
-                         !in.guides ? "the tracer's own filters (space and time, per signal)"
+                         !in.guides ? "the built-in denoiser (NVIDIA NRD)"
                          : metalfx  ? "MetalFX's denoised scaler (the signals raw, five guides, the reactive mask)"
                                     : "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)",
                          refusal == nullptr ? "" : metalfx ? "; MetalFX's denoised scaler was asked for" : "; DLSS Ray Reconstruction was asked for",

@@ -118,6 +118,7 @@ struct Backend::State {
     std::vector<std::string> program_names;
     std::vector<std::vector<ProgramBinding>> program_layouts;
     std::vector<ProgramImageDesc> program_images;
+    std::vector<ProgramCode> codes;  // the programs from outside (make_program_bytecode)
     std::vector<bool> program_image_alive;
     [[nodiscard]] bool overlap(const Placed& a, const Placed& b) const noexcept {
         return a.heap == b.heap && a.offset < b.offset + b.bytes && b.offset < a.offset + a.bytes;
@@ -342,15 +343,7 @@ Backend::Live Backend::live() const noexcept {
 }
 
 ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t depth) const {
-    std::uint64_t texel = 4u;
-    switch (format) {
-    case ImageFormat::R8: texel = 1u; break;
-    case ImageFormat::R16f: case ImageFormat::R16ui: texel = 2u; break;
-    case ImageFormat::Rgba8: case ImageFormat::Rg16f: case ImageFormat::Rgb10a2: case ImageFormat::R32ui: texel = 4u; break;
-    case ImageFormat::Rgba16f: case ImageFormat::Rg32ui: case ImageFormat::Rg32f: texel = 8u; break;
-    case ImageFormat::Rgba32f: case ImageFormat::Rgba32ui: texel = 16u; break;
-    }
-    const std::uint64_t bytes = texel * width * height * (depth > 1u ? depth : 1u);
+    const std::uint64_t bytes = std::uint64_t{image_texel_bytes(format)} * width * height * (depth > 1u ? depth : 1u);
     return width == 0u || height == 0u ? ImageFootprint{} : ImageFootprint{(bytes + 65535u) & ~std::uint64_t{65535u}, 65536u};
 }
 
@@ -847,6 +840,41 @@ bool Backend::dispatch_program(std::uint32_t program, const ProgramBinds& binds,
         return false;
     }
     g_log.program_dispatches.push_back(fake::ProgramDispatch{state_->program_names[program], {groups_x, groups_y, groups_z}, state_->async_recording, binds});
+    return true;
+}
+
+std::uint32_t Backend::make_program_bytecode(const ProgramCode& code) {
+    if (state_ == nullptr || g_log.refuse_codes || !program_code_fault(code).empty()) {
+        return kNoProgram;
+    }
+    const auto known = std::find_if(state_->codes.begin(), state_->codes.end(), [&code](const ProgramCode& other) { return std::string_view(code.name) == other.name; });
+    if (known == state_->codes.end()) {
+        state_->codes.push_back(code);
+        ++g_log.codes;
+        return static_cast<std::uint32_t>(state_->codes.size() - 1u);
+    }
+    return static_cast<std::uint32_t>(known - state_->codes.begin());
+}
+
+bool Backend::dispatch_bytecode(std::uint32_t program, std::span<const std::uint32_t> images, const BufferView& constants, std::uint32_t groups_x,
+                                std::uint32_t groups_y) {
+    if (state_ == nullptr || program >= state_->codes.size() || groups_x == 0u || groups_y == 0u || constants.at == 0u || !state_->recording) {
+        return false;
+    }
+    const ProgramCode& code = state_->codes[program];
+    if (images.size() != std::size_t{code.reads} + code.writes || std::any_of(images.begin(), images.end(), [](std::uint32_t image) { return image >= g_log.images; })) {
+        return false;
+    }
+    if (constants.bytes > kCodeConstantsMost || constants.at % 256u != 0u) {
+        ++g_log.faults;
+    }
+    for (std::size_t i = 0; i < images.size(); ++i) {
+        state_->touch(images[i]);
+        state_->take(images[i], i >= code.reads);
+        state_->queue_touch(images[i], i >= code.reads);
+    }
+    fake::CodeDispatch one{code.name, std::vector<std::uint32_t>(images.begin(), images.end()), code.reads, {groups_x, groups_y}, constants};
+    g_log.code_dispatches.push_back(std::move(one));
     return true;
 }
 
