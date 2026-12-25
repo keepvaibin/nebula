@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="release-fps-") as folder:
     notes, page, html = ((root / n).read_text(encoding="utf-8") for n in FILES)
     check("TBD" not in notes and "| Ultra | 1440p | DLSS Quality | 905 | 105 |" in notes, "the notes hold the figures")
     check('"cell_6_3": "905"' in page and "<td>905</td>" in html, "the site holds the figures")
-    check(all("NVIDIA driver 621.47" in t for t in (notes, page, html)), "the driver is named")
+    check(all("NVIDIA driver 621.47" in " ".join(t.split()) for t in (notes, page, html)), "the driver is named")
 if failures:
     print("release_fps_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)

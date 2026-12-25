@@ -4,6 +4,7 @@
 // the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor
 // BLOCK (both shown unavailable), as the menu's view gives them to the game.
 #include "galaxy/asset_store.h"
+#include "galaxy/launch_args.h"
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/luma_mods_service.h"
 #include "galaxy/mod_import.h"
@@ -895,7 +896,10 @@ void lock_matrices(const std::filesystem::path& dropped) {
                     galaxy::modlog::begin(&fake_symbol, 1u);  // the log's button shows while it has an entry
                     int row = -1;
                     int place = -1;
-                    if (!button_of(view(), "LOG (1)", row, place)) return false;
+                    if (!button_of(view(), "LOG (1)", row, place)) {
+                        dump(view());  // what it says instead
+                        return false;
+                    }
                     galaxy::render::native_settings_input(NativeSettingsInput::SelectRow, row);
                     galaxy::render::native_settings_input(NativeSettingsInput::Press, place);
                     return true;
@@ -1122,6 +1126,9 @@ int main(int argc, char** argv) {
     const std::filesystem::path root = galaxy::test_temp_path("nebula_settings_mods_toolkit");
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
+    // Its own data folder: the player's holds the data of their own mods, and LOG counts those that are not installed here.
+    galaxy::g_launch_args.data = root / "data";
+    std::filesystem::create_directories(galaxy::g_launch_args.data, ec);
     write(root / "mods" / "Alpha" / "StageData" / "AlphaGalaxy" / "AlphaGalaxyScenario.arc", "a");
     write(root / "mods" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "player");
     write(root / "session" / "kit" / "StageData" / "KitGalaxy" / "KitGalaxyScenario.arc", "session");

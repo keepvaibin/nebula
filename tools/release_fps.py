@@ -94,7 +94,7 @@ def fill(root, source):
         html = once(cells, r"\g<1>%s\g<2>%s\g<3>" % figures[row], html, "%s, row %s" % (HTML, " / ".join(row)))
     json.loads(page)
     page = once(r"NVIDIA driver \d{3}\.\d\d", "NVIDIA driver " + driver, page, PAGE + ", driver")
-    html = once(r"NVIDIA driver \d{3}\.\d\d", "NVIDIA driver " + driver, html, HTML + ", driver")
+    html = once(r"(NVIDIA\s+driver\s+)\d{3}\.\d\d", r"\g<1>" + driver, html, HTML + ", driver")  # the page's lines are wrapped anywhere
     for name, text in ((NOTES, notes), (PAGE, page), (HTML, html)):
         (root / name).write_text(text, encoding="utf-8", newline="\n")
     print("filled from %s, driver %s" % (source, driver))
