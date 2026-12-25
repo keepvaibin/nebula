@@ -1092,10 +1092,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 ? MapVirtualKeyA((static_cast<UINT>(lp) >> 16u) & 0xffu, MAPVK_VSC_TO_VK_EX) : 0u;
             handled_key = galaxy::input::normalize_native_window_key(raw, shift, (static_cast<UINT>(lp) & (1u << 24u)) != 0u);
         }
-        if (native_settings_handle_window_key(wp, was_down, handled_key, (GetKeyState(VK_SHIFT) & 0x8000) != 0)) {
+        static galaxy::input::MenuTakenKeys s_menu_keys;
+        const bool taken = native_settings_handle_window_key(wp, was_down, handled_key, (GetKeyState(VK_SHIFT) & 0x8000) != 0);
+        const bool menus = s_menu_keys.keeps(static_cast<std::uint32_t>(wp), was_down, taken);
+        if (taken) {
             return 0;
         }
-        if (!galaxy::host::native_keyboard_capture_active()) {
+        if (!menus && !galaxy::host::native_keyboard_capture_active()) {
             const UINT key = static_cast<UINT>(wp);
             const UINT mapped_shift = key == VK_SHIFT
                 ? MapVirtualKeyA(

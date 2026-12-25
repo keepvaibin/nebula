@@ -503,6 +503,8 @@ std::string s_controls_message;
 std::uint64_t s_controls_message_until_ms = 0u;
 // The window thread's left/right-resolved code for the key being handled.
 std::uint32_t s_handled_key_normalized = 0u;
+// A key bound to a row, or one that ended its wait, is still held: its repeats do nothing until a key is pressed again.
+bool s_capture_key_held = false;
 // The controller key being handled is a held direction's repeat (native_settings_pad_key): the rows stop at the ends.
 bool s_pad_key_repeat = false;
 
@@ -1670,10 +1672,16 @@ bool handle_controls_key(std::uintptr_t key, bool was_down, bool from_pad) {
         return true;
     }
     expire_controls_capture();
+    if (!from_pad && was_down && s_capture_key_held) {
+        return true;
+    }
     if (controls_capturing()) {
-        if (key == VK_ESCAPE && !from_pad) {
+        // A controller's B ends a keyboard row's wait; in a controller row's wait every button is the row's.
+        if (key == VK_ESCAPE && (!from_pad || s_controls_scheme == galaxy::input::ControlScheme::Keyboard)) {
+            s_capture_key_held = !from_pad;
             end_controls_capture();
         } else if (s_controls_scheme == galaxy::input::ControlScheme::Keyboard && !from_pad && !was_down) {
+            s_capture_key_held = true;
             const std::uint32_t vk = s_handled_key_normalized != 0u ? s_handled_key_normalized
                                                                     : static_cast<std::uint32_t>(key);
             finish_controls_capture({galaxy::input::SourceKind::Key, static_cast<std::uint8_t>(vk & 0xffu)});
@@ -1942,8 +1950,13 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     }
     // A screenful of rows at once (the right stick), and the list's two ends (Home and End): the arrows again and again,
     // as a held one, so every screen takes them as it takes those and the list stops at its ends.
+    if (!from_pad && !was_down) {
+        s_capture_key_held = false;
+    }
+    // Home and End are a waiting row's input, not the list's ends.
     if (const ui::MenuMove move = ui::menu_move(key, from_pad);
-        move.steps != 0u && s_native_settings_visible.load(std::memory_order_relaxed) && !s_text_editing.load(std::memory_order_acquire)) {
+        move.steps != 0u && !controls_capturing() && s_native_settings_visible.load(std::memory_order_relaxed) &&
+        !s_text_editing.load(std::memory_order_acquire)) {
         for (unsigned step = 0u; step < move.steps; ++step) {
             const unsigned row = s_native_settings_row.load(std::memory_order_relaxed);
             (void)handle_native_settings_key(move.back ? VK_UP : VK_DOWN, true, from_pad);
@@ -2102,6 +2115,10 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     }
     switch (key) {
     case VK_ESCAPE:
+        // A press steps back once; held, it goes no further.
+        if (was_down) {
+            return true;
+        }
         if (settings_display_confirming()) {
             revert_display_settings();
             return true;

@@ -74,6 +74,8 @@ public:
             result.all.set_position(static_cast<std::uint8_t>('A'+i), physical || positions_[1][i] != 0 || position_pressed_[1][i]);
         }
         pressed_ = {}; position_pressed_ = {}; legacy_pressed_ = {};
+        add_generic_modifiers(result.all);
+        add_generic_modifiers(result.physical);
         return result;
     }
     void clear() {
@@ -82,6 +84,12 @@ public:
         legacy_held_ = {}; legacy_pressed_ = {}; legacy_injected_ = {};
     }
 private:
+    // Shift, Control and Alt are down while either side's key is: a binding may name them without a side.
+    static void add_generic_modifiers(KeyboardMouseLevels& levels) noexcept {
+        for (std::uint8_t side = 0xA0u; side <= 0xA5u; ++side) {
+            if (levels.key(side)) levels.set_key(static_cast<std::uint8_t>(0x10u + (side - 0xA0u) / 2u), true);
+        }
+    }
     struct Entry { std::uint32_t token; std::uint8_t key; std::uint8_t position; bool injected; };
     std::mutex mutex_;
     std::vector<Entry> held_;
