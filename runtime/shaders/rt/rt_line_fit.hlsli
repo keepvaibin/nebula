@@ -159,6 +159,12 @@ bool line_stands(int2 pixel) {
     const int x = pixel.x & 7, y = pixel.y & 7;
     return (x == 1 || x == 6) && (y == 1 || y == 6);
 }
+// One of them by chance, near `pixel`: up to kLineAbout to either side by the two numbers `u` of [0, 1), and there the one its quarter of the patch has.
+static const float kLineAbout = 16.0f;  // over so many pixels what the lines lay on a face is all but the same
+int2 line_stander(int2 pixel, float2 u) {
+    const int x = pixel.x + int(floor((2.0f * u.x - 1.0f) * kLineAbout)), y = pixel.y + int(floor((2.0f * u.y - 1.0f) * kLineAbout));
+    return int2(x - (x & 7) + 1 + 5 * ((x >> 2) & 1), y - (y & 7) + 1 + 5 * ((y >> 2) & 1));
+}
 
 // The highest row a segment's walk down its line's tree has to look at (rt_lines.hlsl line_weigh), `top` the tree's. Where the walk before it on the same line
 // settled all pieces up to `piece` (`on`), every joint over it that began before it was looked at then, and settled nothing.

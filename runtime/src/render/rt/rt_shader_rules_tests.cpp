@@ -1671,7 +1671,15 @@ bool the_lines_shine_in_closed_form() {
 // The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
 // that are worked out and those that take from them ask the one function, and the checkerboard keeps no pixel for them but the ones it says.
 bool the_lines_pixels_take_turns() {
-    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl");
+    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl"), lamps = shader("rt_lights.hlsl");
+    const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
+    // Whose segment a pixel's ray asks for (rt_emitters_tests.cpp test_a_patch_asks_many_segments). Planted: its own patch's; one on any face.
+    const auto asks_about = [](const std::string& text) {
+        return holds(text, "[branch] if ((four.rates & 3u) == 2u && pick != kLineNone) {\n        pick = line_about(pixel, guide, pick);\n    }") &&
+               holds(text, "const int2 from = line_stander(pixel, rt_sample(uint2(pixel), s_lamps_frame, kSampleLightTry | kSampleSecond));") &&
+               holds(text, "theirs.g != guide.g || theirs.b != guide.b || dot(rt_unpack_normal(theirs.a), n) < kLineAlike || abs(off) >") &&
+               holds(text, "(head.y >> (line_quarter_of(from) * 4u) & 3u) == 2u ? g_line_pick.Load(int3(from, 0)).x : kLineNone");
+    };
     // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
     const auto low_is_plain = [&](const std::string& text) {
         return holds(text, "return rt_part(kPartLights) >= 3u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
@@ -1683,7 +1691,9 @@ bool the_lines_pixels_take_turns() {
            expect(holds(list, "four.grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;") && holds(list, "from[k] = line_from(four.grid, k);") &&
                       holds(light, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(light, "if (even && line_beside(grid, pixel) >= kLineEnough) {") &&
                       holds(light, "if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide)) {"),
-                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
+                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at") &
+           expect(asks_about(lamps) && !asks_about(changed(lamps, "        pick = line_about(pixel, guide, pick);\n", "")) && !asks_about(changed(lamps, "dot(rt_unpack_normal(theirs.a), n) < kLineAlike", "false")),
+                  "rt_lights.hlsl: where four pixels stand for a patch each asks for a segment of one about it, on its own face");
 }
 
 // A moving body's image in a mirror goes by that body's own move (rt_reflect.hlsl ReflectHitInfo).
