@@ -77,12 +77,12 @@ public:
 std::vector<SettingsRow> graphics_page(const RenderConfig& render, const GraphicsPageHost& host);
 
 // Whether these choices trace rays and clean them with the built-in denoiser (NVIDIA NRD, galaxy/nrd_library.h): as the renderer
-// chooses (rt/rt_denoiser.h select_denoiser_tier), neither DLSS Ray Reconstruction nor, where `metalfx_denoised`, MetalFX's own.
-[[nodiscard]] constexpr bool built_in_denoiser_runs(const render::RenderConfig& render, const Capabilities& can, bool metalfx_denoised) noexcept {
+// chooses (rt/rt_denoiser.h select_denoiser_tier), neither DLSS Ray Reconstruction nor MetalFX's own.
+[[nodiscard]] constexpr bool built_in_denoiser_runs(const render::RenderConfig& render, const Capabilities& can) noexcept {
     if (look_run(render, can) != render::Look::RayTraced) return false;
     if (render.chosen.rt_denoiser == render::RtDenoiser::BuiltIn) return true;
     const unsigned engine = upscaler_run(render, can);
-    return !(engine == kEngineDlss && can.ray_reconstruction.runs) && !(engine == kEngineMetalFx && metalfx_denoised);
+    return !(engine == kEngineDlss && can.ray_reconstruction.runs) && !(engine == kEngineMetalFx && can.metalfx_denoiser);
 }
 
 // The temporal upscaler a configuration runs (engine numbering: 2 FSR 3, 3 DLSS, 4 XeSS, 5 SGSR 2, 6 MetalFX's temporal

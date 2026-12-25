@@ -304,9 +304,16 @@ ui::Capabilities graphics_capabilities() {
     const auto upscaler = [](unsigned engine, bool runs) { return ui::Offer{runs, runs ? nullptr : upscaler_needs(engine)}; };
     const bool rtx = host_window::rtx_adapter.load(std::memory_order_relaxed);
     const bool d3d11 = running_renderer() == RendererKind::kD3D11;
+    constexpr bool built_in_denoiser = galaxy::nrd_package() != nullptr;
+#if defined(__APPLE__)
+    const bool metalfx_denoiser = rt::metalfx_denoised_scaler_available();
+#else
+    constexpr bool metalfx_denoiser = false;
+#endif
     return {
         .enhanced = {true, nullptr},  // the core every renderer shares lights it
-        .ray_traced = offer(ray_tracing_offered(), d3d11 ? "NEEDS DIRECT3D 12 OR VULKAN" : "NEEDS A GRAPHICS CARD THAT TRACES RAYS"),
+        .ray_traced = ui::ray_traced_offer(ray_tracing_offered(), d3d11 ? "NEEDS DIRECT3D 12 OR VULKAN" : "NEEDS A GRAPHICS CARD THAT TRACES RAYS",
+                                           built_in_denoiser, metalfx_denoiser),
         .upscalers = {ui::Offer{true, nullptr}, ui::Offer{true, nullptr}, upscaler(2u, fsr3_available()), upscaler(3u, window.dlss),
                       upscaler(4u, window.xess), upscaler(5u, sgsr2_available()), upscaler(6u, metalfx_available())},
         .ray_reconstruction = offer(window.dlss_rr, rtx ? "NEEDS ITS DLSS FILES" : "NEEDS AN NVIDIA RTX GPU"),
@@ -316,6 +323,8 @@ ui::Capabilities graphics_capabilities() {
         .reflex = offer(caps.reflex.settings_exposed || caps.low_latency.settings_exposed, "NEEDS AN NVIDIA GPU"),
         .present_fast = offer(caps.present_fast.settings_exposed, "NOT ON THIS DISPLAY"),
         .latency_vendor = caps.reflex.settings_exposed ? std::uint8_t{0} : caps.low_latency_vendor,
+        .built_in_denoiser = built_in_denoiser,
+        .metalfx_denoiser = metalfx_denoiser,
     };
 }
 
@@ -6929,9 +6938,9 @@ void dlss_dismiss_prompt() {
 
 // Whether these choices trace rays with the built-in denoiser, and a download of its plug-in is there for this system.
 bool denoiser_wanted(const RenderConfig& render) {
-#if defined(NEBULA_UPDATE_CHECK) && !defined(NEBULA_GPU_D3D11)
+#if defined(NEBULA_UPDATE_CHECK)
     return galaxy::vendor_download::download_megabytes(galaxy::vendor_download::Package::Nrd) != 0u &&
-           ui::built_in_denoiser_runs(render, graphics_capabilities(), rt::metalfx_denoised_scaler_available());
+           ui::built_in_denoiser_runs(render, graphics_capabilities());
 #else
     (void)render;
     return false;

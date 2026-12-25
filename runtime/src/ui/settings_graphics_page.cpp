@@ -130,6 +130,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         std::string value = kDenoisers[static_cast<std::size_t>(render.chosen.rt_denoiser)];
         std::string help = "REMOVES NOISE FROM RAY TRACING. AUTO USES DLSS RAY RECONSTRUCTION WITH DLSS UPSCALING AND THE "
                            "BUILT-IN DENOISER OTHERWISE";
+        if (!state.can.built_in_denoiser) help = "METALFX REMOVES THE NOISE FROM RAY TRACING ON THIS DEVICE";
         const bool rr_waits = !state.can.ray_reconstruction.runs && state.rr_download;
         if (rr_waits && render.chosen.rt_denoiser == RtDenoiser::RayReconstruction) {
             value += state.dlss_downloaded ? " (AFTER RESTART)" : " (DOWNLOAD)";
@@ -144,12 +145,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                 help += ". THE BUILT-IN DENOISER RUNS UNTIL UPSCALING IS DLSS";
             }
         } else if (render.chosen.rt_denoiser == RtDenoiser::Auto) {
-            // What AUTO comes to with this draft, where that is known here (MetalFX's own is the renderer's to say).
+            // What AUTO comes to with this draft.
             const unsigned engine = upscaler_run(render, state.can);
             if (engine == kEngineDlss && state.can.ray_reconstruction.runs) {
                 value += " (RAY RECONSTRUCTION)";
-            } else if (engine != kEngineMetalFx) {
-                value += " (BUILT-IN)";
+            } else {
+                value += engine == kEngineMetalFx && state.can.metalfx_denoiser ? " (METALFX)" : " (BUILT-IN)";
             }
         }
         // What choosing it did to another row, while nothing else changed since.
@@ -165,7 +166,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             const GraphicsPageState now = host.query(draft);
                             std::vector<RtDenoiser> offered{RtDenoiser::Auto};
                             if (now.can.ray_reconstruction.runs || now.rr_download) offered.push_back(RtDenoiser::RayReconstruction);
-                            offered.push_back(RtDenoiser::BuiltIn);
+                            if (now.can.built_in_denoiser) offered.push_back(RtDenoiser::BuiltIn);
                             unsigned index = 0u;
                             for (std::size_t i = 0; i < offered.size(); ++i) {
                                 if (offered[i] <= draft.chosen.rt_denoiser) index = static_cast<unsigned>(i);
@@ -218,6 +219,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             for (const unsigned listed : now.upscalers) {
                                 // SGSR 2 has no part in a traced picture.
                                 if (listed == kEngineSgsr2 && draft.chosen.look == Look::RayTraced) continue;
+                                if (listed != kEngineMetalFx && metalfx_alone_cleans(draft, now.can)) continue;
                                 offered.push_back(upscaler_choice(listed));
                             }
                             unsigned index = 0u;
