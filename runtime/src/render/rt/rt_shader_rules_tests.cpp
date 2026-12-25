@@ -2503,6 +2503,66 @@ bool a_look_back_into_a_ball_of_water_ends_at_its_far_side() {
     return ok & expect(by_the_gap > 0.05 && endless > 0.1, "planted: by the gap alone a wave leaves a bright sliver; without a far side it jumps");
 }
 
+// Water the stage's own model draws has no ring (Deep Dark: one level sheet over pools at four heights): the camera goes through it by halves as
+// through a sea, each look from the lens on and by the sheet as it is drawn.
+bool the_camera_goes_through_a_drawn_sheet_by_halves() {
+    const std::string vis = shader("rt_primary_vis.hlsl"), sea = shader("rt_water_vis.hlsli");
+    bool ok = expect(holds(vis, "[branch] if (named && g_pass.x == 1u && rt_eye_sheet() && (g_items.Load(g_at.x + item * kItemBytes + 44u) & 255u) == kClassWater) {\n"
+                                "        named = water_vis_drawn_t(centre, item, primitive) >= kEyeLens;"),
+                     "rt_primary_vis.hlsl: a sheet before the lens is behind the look");
+    ok &= expect(holds(body(sea, "float water_sheet_over("), "TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);") &&
+                     holds(body(sea, "bool water_sheet_begins_under("),
+                           "return (sheet_over < kNoSheet ? sheet_over + kEyeLens * dot(g_eye_sea.xyz, rt_eye_ray(g_ray, centre)) : g_eye_sea.w) < 0.0f;"),
+                 "rt_water_vis.hlsli: the lens by the sheet as it is drawn");
+    ok &= expect(holds(body(shader("rt_common.hlsli"), "bool rt_clear_under("), "if (rt_eye_sheet() && named.x != 0u && (") &&
+                     holds(body(shader("rt_common.hlsli"), "bool rt_clear_under("), "== kClassWater) {\n        return dot(g_eye_sea.xyz, rt_eye_ray(g_ray, float2(pixel) + 0.5f)) > 0.0f;"),
+                 "rt_common.hlsli: a look that rises to a level sheet is under it");
+    // Asked on such a frame alone: a sea's own frames and all others take none of it.
+    const auto on_sheets_alone = [](const std::string& text) {
+        return holds(text, "[branch] if (g_pass.x == 1u && rt_eye_sheet()) {\n            s_sheet_over = water_sheet_over(table_items());\n") &&
+               holds(text, "[branch] if (rt_eye_sheet()) {\n            under = water_sheet_begins_under(centre, s_sheet_over);\n");
+    };
+    std::string every = vis;
+    if (const std::size_t at = every.find("g_pass.x == 1u && rt_eye_sheet()) {\n            s_sheet"); at != std::string::npos) {
+        every.replace(at, std::strlen("g_pass.x == 1u && rt_eye_sheet()"), "g_pass.x == 1u");
+    }
+    ok &= expect(on_sheets_alone(vis) && !on_sheets_alone(every), "rt_primary_vis.hlsl: the look at the sheet on a sheet's frame alone; planted: on every one is refused");
+    // The camera sinks through a sheet, a look down the picture every 0.1 degree. What each shows: the sheet where it met it from the lens on, from
+    // over it or under it, or else what lies on the lens's side. `game` the game's own height of the water over the sheet's.
+    struct Seen {
+        int wrong = 0;     // looks of the other side than their lens is on, or a sheet that lies behind it
+        int leap = 0;      // the most that go under from one height to the next, half a unit on
+        int half = 0;      // heights with both sides in the picture
+    };
+    constexpr double kLens = 25.0, kRad = 3.14159265 / 180.0;
+    const auto sink = [&](double game, bool from_eye) {
+        Seen seen;
+        int before = 0;
+        for (double over = 20.0; over >= -20.0; over -= 0.5) {
+            int below = 0, all = 0;
+            for (double pitch = -24.0; pitch <= 21.0; pitch += 0.1) {
+                const double rise = std::sin(pitch * kRad), met = std::abs(rise) > 1e-9 ? -over / rise : -1.0;
+                const bool shows = met >= (from_eye ? 0.0 : kLens);                             // the sheet itself
+                const bool under = shows ? rise > 0.0 : over - game + (from_eye ? 0.0 : kLens) * rise < 0.0;
+                const bool lens_under = over + kLens * rise < 0.0;
+                seen.wrong += under != lens_under || (shows && met < kLens) ? 1 : 0;
+                below += under ? 1 : 0;
+                ++all;
+            }
+            seen.half += below != 0 && below != all ? 1 : 0;
+            seen.leap = std::max(seen.leap, 100 * (below - before) / all);
+            before = below;
+        }
+        return seen;
+    };
+    const Seen now = sink(0.0, false), by_game = sink(2.0, false), whole = sink(0.0, true);
+    std::printf("through a drawn sheet: %d looks wrong, %d %% at most at once; by the game's height %d wrong; by the eye %d %% at once\n", now.wrong, now.leap, by_game.wrong,
+                whole.leap);
+    ok &= expect(now.wrong == 0 && now.leap <= 10 && now.half > 30, "the picture goes under a drawn sheet by its line, not whole");
+    ok &= expect(by_game.wrong > 100, "planted: by the game's own height 2 units off the sheet some looks are of the wrong side");
+    return ok & expect(whole.leap > 50, "planted: by the eye as a point the picture goes over whole");
+}
+
 // In the sea's face each pixel is of the side its look begins on (rt_frame.hlsli rt_eye_halves): every pass that asks whether the eye is under
 // water asks rt_eye_under, told the pixel's side first. Planted: a pass that reads the frame's bit has the whole picture go over at once.
 bool each_pixel_is_of_its_own_side_of_the_sea() {
@@ -2527,8 +2587,8 @@ bool each_pixel_is_of_its_own_side_of_the_sea() {
     const auto asked_on_halves_alone = [](const std::string& vis) {
         const auto once = [&vis](const char* what) { return vis.find(what) != std::string::npos && vis.find(what, vis.find(what) + 1u) == std::string::npos; };
         return once("water_eye_under(table_items()") && once("water_begins_under(") &&
-               holds(vis, "[branch] if (g_pass.x == 1u && g_pass.y == 1u && rt_eye_halves()) {\n            s_eye_under = water_eye_under(table_items());\n        }\n") &&
-               holds(vis, "[branch] if (g_pass.y == 1u && rt_eye_halves()) {\n            under = water_begins_under(centre, table_items(), s_eye_under);\n        }\n");
+               holds(vis, "else if (g_pass.x == 1u && g_pass.y == 1u && rt_eye_halves()) {\n            s_eye_under = water_eye_under(table_items());\n        }\n") &&
+               holds(vis, "else if (g_pass.y == 1u && rt_eye_halves()) {\n            under = water_begins_under(centre, table_items(), s_eye_under);\n        }\n");
     };
     const std::string vis = shader("rt_primary_vis.hlsl");
     ok &= expect(asked_on_halves_alone(vis), "rt_primary_vis.hlsl: the short looks at the sea by the eye are asked on a frame of halves alone");
@@ -3443,6 +3503,7 @@ int main(int argc, char** argv) {
     ok &= a_miss_in_water_is_deep_water();
     ok &= a_look_off_the_waters_underside_meets_no_other_wave();
     ok &= a_look_back_into_a_ball_of_water_ends_at_its_far_side();
+    ok &= the_camera_goes_through_a_drawn_sheet_by_halves();
     ok &= each_pixel_is_of_its_own_side_of_the_sea();
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();

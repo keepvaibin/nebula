@@ -291,10 +291,17 @@ bool rt_look_under(int2 pixel) {
 bool rt_empty_under(float4 clear_guide) {
     return clear_guide.g != 0.0f;
 }
-// One on the sea by the face it met, which its word holds (rt_primary_vis.hlsl). For the clear layer's passes, whose words are bound.
+// One on the sea by the face it met, which its word holds (rt_primary_vis.hlsl); one on water drawn as a level sheet (rt_eye_sheet) by its look, which
+// rises to a sheet it is under and falls to one it is over. For the clear layer's passes, whose words are bound.
 bool rt_clear_under(int2 pixel) {
     const uint2 named = g_item_map.Load(int3(pixel, 0));
-    return named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u ? (named.y & 1u) != 0u : rt_look_under(pixel);
+    if (named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u) {
+        return (named.y & 1u) != 0u;
+    }
+    if (rt_eye_sheet() && named.x != 0u && (g_items.Load(g_at.x + (named.x - 1u) * kItemBytes + 44u) & 255u) == kClassWater) {
+        return dot(g_eye_sea.xyz, rt_eye_ray(g_ray, float2(pixel) + 0.5f)) > 0.0f;
+    }
+    return rt_look_under(pixel);
 }
 void rt_eye_side_clear(int2 pixel) {
     [branch] if (rt_eye_halves()) {
