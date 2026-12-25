@@ -1,13 +1,20 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-// The DLSS and XeSS downloader (galaxy/vendor_download.h) over a zip served from memory: a whole download, a connection
-// that keeps breaking, a cancel while a read waits, a wrong file, a full disk, a refused request, the queue, each feature's
-// own answer, and the pinned files of the two releases.
+// The downloader of DLSS, XeSS and the denoiser (galaxy/vendor_download.h) over a zip served from memory: a whole download, a
+// connection that keeps breaking, a cancel while a read waits, a wrong file, a full disk, a refused request, the queue, each
+// feature's own answer, and the pinned files of the releases. The denoiser also over the system's own HTTP, from a server on
+// 127.0.0.1: installed, refused when its bytes are not the pinned ones, and no connection.
+#include "test_file_server.h"
+
+#include "galaxy/nrd_library.h"
+#include "galaxy/sha256.h"
 #include "galaxy/vendor_download.h"
+
+#if defined(_WIN32)
 #include "galaxy/render/xess_library.h"
 
 #include <windows.h>
-#include <bcrypt.h>
+#endif
 #include <zlib.h>
 
 #include <algorithm>
@@ -20,8 +27,6 @@
 #include <mutex>
 #include <string>
 #include <thread>
-
-#pragma comment(lib, "bcrypt.lib")
 
 namespace {
 
@@ -41,18 +46,9 @@ void check(bool condition, const std::string& what) {
 }
 
 std::string sha256(const std::string& data) {
-    unsigned char digest[32]{};
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0u);
-    BCryptHash(algorithm, nullptr, 0u, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())), static_cast<ULONG>(data.size()), digest, 32u);
-    BCryptCloseAlgorithmProvider(algorithm, 0u);
-    static constexpr char kHex[] = "0123456789abcdef";
-    std::string out;
-    for (const unsigned char byte : digest) {
-        out += kHex[byte >> 4];
-        out += kHex[byte & 15u];
-    }
-    return out;
+    galaxy::Sha256 hash;
+    hash.update(data.data(), data.size());
+    return hash.hex();
 }
 
 std::string deflated(const std::string& data) {
@@ -89,7 +85,7 @@ struct Zip {
     std::string directory;
     vd::detail::TestRelease release;
     unsigned entries = 0u;
-    void add(const std::string& entry, const wchar_t* file, const std::string& data, Feature feature) {
+    void add(const std::string& entry, const char* file, const std::string& data, Feature feature) {
         const std::string packed = deflated(data);
         const std::uint32_t offset = static_cast<std::uint32_t>(bytes.size());
         put(bytes, 0x04034B50u, 4);
@@ -216,8 +212,8 @@ std::string file_text(const std::filesystem::path& path) {
 
 bool any_partial(const std::filesystem::path& directory) {
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
-        const std::wstring name = entry.path().filename().wstring();
-        if (name.ends_with(L".partial") || name.ends_with(L".unpacked")) return true;
+        const std::string name = entry.path().filename().string();
+        if (name.ends_with(".partial") || name.ends_with(".unpacked")) return true;
     }
     return false;
 }
@@ -247,6 +243,23 @@ void pinned_files() {
                   part.entry + " has a SHA-256, sizes and a feature of its package");
         }
     }
+    // The denoiser's list is the table of its archives (nrd_packages.h), the library last.
+    const auto nrd = vd::detail::pinned_parts(Package::Nrd);
+    if (const galaxy::NrdPackage* const table = galaxy::nrd_package(); table != nullptr) {
+        check(nrd.size() == 3u && nrd.back().file == table->files[0].name && nrd.back().sha256 == table->files[0].sha256,
+              "the denoiser's library is its table's, and it comes last");
+        for (const vd::detail::TestPart& part : nrd) {
+            check(part.entry == part.file && part.sha256.size() == 64u && part.sha256.find_first_not_of("0123456789abcdef") == std::string::npos &&
+                      part.size != 0u && part.compressed != 0u && part.feature == Feature::NrdDenoiser,
+                  part.entry + " has a SHA-256 and sizes");
+        }
+        const std::string url = table->url;
+        check(url.starts_with("https://github.com/keepvaibin/nebula/releases/download/") && url.ends_with(".zip") && std::strlen(table->sha256) == 64u,
+              "the denoiser comes from Nebula's own release over HTTPS");
+        check(vd::download_megabytes(Package::Nrd) == 1u, "the denoiser reads 1 MB, not " + std::to_string(vd::download_megabytes(Package::Nrd)));
+    } else {
+        check(nrd.empty() && vd::download_megabytes(Package::Nrd) == 0u, "no denoiser is offered where none is made");
+    }
     check(vd::download_megabytes(Package::Dlss) == 58u, "DLSS with Ray Reconstruction reads 58 MB, not " + std::to_string(vd::download_megabytes(Package::Dlss)));
     // What a folder of before Ray Reconstruction is asked to download: its two files, 22 MB of the 58.
     std::uint64_t reconstruction_bytes = 0u;
@@ -258,6 +271,91 @@ void pinned_files() {
 
 }  // namespace
 
+// The denoiser from a server on 127.0.0.1, over the system's own HTTP and into the player's folder: what the settings menu does.
+void denoiser_over_http(const std::filesystem::path& root) {
+    if (galaxy::nrd_package() == nullptr) return;
+    galaxy::g_launch_args.data = root / "player";
+    const std::filesystem::path folder = galaxy::nrd_download_directory();
+    check(folder == root / "player" / "plugins" / "nrd", "it goes to the player's own folder");
+    Zip zip;
+    const std::string library = noise(700000u, 11u);
+    zip.add("license.txt", "NRD-LICENSE.txt", "NVIDIA's terms.\n", Feature::NrdDenoiser);
+    zip.add("notice.txt", "NOTICE-NVIDIA.txt", "The notice.\n", Feature::NrdDenoiser);
+    zip.add("library", galaxy::nrd_package()->files[0].name, library, Feature::NrdDenoiser);
+    zip.close();
+    galaxy::test::FileServer server(zip.bytes);
+    check(server.listening(), "the test's server listens");
+    vd::detail::TestRelease release = zip.release;
+    release.url = server.url();
+    vd::detail::use_for_test(Package::Nrd, release, {});
+    vd::detail::set_online_for_test([] { return true; });
+
+    // No way to the internet: said at once, and nothing is asked for or made.
+    vd::detail::set_online_for_test([] { return false; });
+    check(vd::start(Package::Nrd, folder), "the denoiser's download starts");
+    check(wait_for_end().failure == Failure::Offline && server.requests() == 0u && !vd::nrd_installed(), "offline: told so, and no server is asked");
+    vd::acknowledge();
+    vd::fetch_license(Package::Nrd);
+    vd::License license = vd::license();
+    const auto wait_for_license = [&] {
+        for (int i = 0; i < 10000 && !license.ready && !license.failed; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            license = vd::license();
+        }
+    };
+    wait_for_license();
+    check(license.failed && server.requests() == 0u, "offline: its licence cannot be read");
+    vd::detail::set_online_for_test([] { return true; });
+
+    // Other bytes than the pinned ones, in a zip that is whole: refused, and nothing of the library stays.
+    Zip wrong;
+    std::string changed = library;
+    changed[350000] = static_cast<char>(changed[350000] ^ 1);
+    wrong.add("license.txt", "NRD-LICENSE.txt", "NVIDIA's terms.\n", Feature::NrdDenoiser);
+    wrong.add("notice.txt", "NOTICE-NVIDIA.txt", "The notice.\n", Feature::NrdDenoiser);
+    wrong.add("library", galaxy::nrd_package()->files[0].name, changed, Feature::NrdDenoiser);
+    wrong.close();
+    check(wrong.bytes.size() == zip.bytes.size(), "the changed archive has the size of the right one");
+    server.hold(wrong.bytes);
+    vd::start(Package::Nrd, folder);
+    check(wait_for_end().failure == Failure::Checksum && !vd::nrd_installed() && !std::filesystem::exists(folder / galaxy::nrd_package()->files[0].name) &&
+              !any_partial(folder),
+          "a library that is not the pinned one is refused and does not stay");
+    vd::acknowledge();
+    server.hold(zip.bytes);
+
+    // The server says no.
+    server.answer(404);
+    const unsigned before = server.requests();
+    vd::start(Package::Nrd, folder);
+    check(wait_for_end().failure == Failure::Refused && !vd::nrd_installed(), "an archive the server does not have is told apart");
+    check(server.requests() - before == 2u, "and is asked for twice, not until the player tires");
+    vd::acknowledge();
+    server.answer(0);
+
+    // Whole.
+    vd::fetch_license(Package::Nrd);
+    license = vd::license();
+    wait_for_license();
+    check(license.ready && license.text == "NVIDIA's terms.\n", "its licence is read before the download");
+    vd::start(Package::Nrd, folder);
+    const vd::Progress end = wait_for_end();
+    check(end.state == State::Done && end.done_bytes == end.total_bytes && end.package == Package::Nrd, "the denoiser's download ends whole");
+    vd::acknowledge();
+    check(vd::nrd_installed() && vd::installed(Package::Nrd, folder) && vd::installed(Feature::NrdDenoiser, folder) && !any_partial(folder) &&
+              file_text(folder / galaxy::nrd_package()->files[0].name) == library,
+          "it is installed, with its licence and notice, and nothing partial is left");
+    std::filesystem::remove(folder / galaxy::nrd_package()->files[0].name);
+    check(!vd::nrd_installed(), "without its library it is not installed");
+
+    // The system says it is online and no server answers.
+    server.stop();
+    vd::start(Package::Nrd, folder);
+    check(wait_for_end().failure == Failure::Offline && !vd::nrd_installed(), "no answer: offline");
+    vd::acknowledge();
+}
+
+#if defined(_WIN32)
 // XeSS's libraries come from a folder any program can write (xess_library.h): only the pinned file of that name loads,
 // signed by someone else or not, and what it imports is never taken from that folder. `probe` imports `dependency`
 // (windows_paths_probe.cpp).
@@ -266,7 +364,7 @@ void loads_only_the_pinned_file(const std::filesystem::path& root, const std::fi
     const auto folder = root / "xess-load";
     std::filesystem::create_directories(folder);
     const auto load = [&](const wchar_t* name) { return galaxy::render::xess_library::load_pinned(folder.wstring(), name); };
-    const auto pin = [](std::initializer_list<std::pair<const wchar_t*, std::filesystem::path>> files) {
+    const auto pin = [](std::initializer_list<std::pair<const char*, std::filesystem::path>> files) {
         vd::detail::TestRelease release;
         for (const auto& [name, from] : files) {
             const std::string bytes = file_text(from);
@@ -279,7 +377,7 @@ void loads_only_the_pinned_file(const std::filesystem::path& root, const std::fi
     wchar_t system[MAX_PATH]{};
     GetSystemDirectoryW(system, MAX_PATH);
     std::filesystem::copy_file(std::filesystem::path(system) / "vcruntime140.dll", folder / "libxess.dll");
-    pin({{L"libxess.dll", probe}});
+    pin({{"libxess.dll", probe}});
     const HMODULE strange = load(L"libxess.dll");
     check(strange == nullptr, "a signed library that is not the pinned one is not loaded");
     if (strange != nullptr) FreeLibrary(strange);
@@ -304,24 +402,30 @@ void loads_only_the_pinned_file(const std::filesystem::path& root, const std::fi
     if (first != nullptr) FreeLibrary(first);
 }
 
+#endif
+
+#if defined(_WIN32)
 int wmain(int argc, wchar_t** argv) {
+#else
+int main() {
+#endif
     pinned_files();  // before the packages are replaced
 
     const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / ("nebula-vendor-tests-" + std::to_string(GetCurrentProcessId()));
+        std::filesystem::temp_directory_path() / ("nebula-vendor-tests-" + std::to_string(galaxy::current_process_id()));
     std::filesystem::remove_all(root);
     vd::detail::set_waits_for_test({1u, 1u, 1u, 1u});
 
     Zip dlss;
     const std::string upscaler = noise(900000u, 7u), reconstruction = noise(1500000u, 8u), generation = noise(300000u, 9u);
-    dlss.add("license.txt", L"license.txt", "The maker's terms.\n", Feature::DlssUpscaling);
-    dlss.add("bin/x64/sl.dlss.dll", L"sl.dlss.dll", upscaler, Feature::DlssUpscaling);
-    dlss.add("bin/x64/nvngx_dlssd.dll", L"nvngx_dlssd.dll", reconstruction, Feature::DlssRayReconstruction);
-    dlss.add("bin/x64/sl.dlss_g.dll", L"sl.dlss_g.dll", generation, Feature::DlssFrameGeneration);
+    dlss.add("license.txt", "license.txt", "The maker's terms.\n", Feature::DlssUpscaling);
+    dlss.add("bin/x64/sl.dlss.dll", "sl.dlss.dll", upscaler, Feature::DlssUpscaling);
+    dlss.add("bin/x64/nvngx_dlssd.dll", "nvngx_dlssd.dll", reconstruction, Feature::DlssRayReconstruction);
+    dlss.add("bin/x64/sl.dlss_g.dll", "sl.dlss_g.dll", generation, Feature::DlssFrameGeneration);
     dlss.close();
     Zip xess;
-    xess.add("license.txt", L"LICENSE.txt", "Intel's terms.\n", Feature::Xess);
-    xess.add("bin/libxess.dll", L"libxess.dll", noise(400000u, 10u), Feature::Xess);
+    xess.add("license.txt", "LICENSE.txt", "Intel's terms.\n", Feature::Xess);
+    xess.add("bin/libxess.dll", "libxess.dll", noise(400000u, 10u), Feature::Xess);
     xess.close();
     Line line;
     line.bytes = &dlss.bytes;
@@ -517,8 +621,11 @@ int wmain(int argc, wchar_t** argv) {
         }
         check(license.ready && license.text == "The maker's terms.\n", "the license is read whole");
     }
+    denoiser_over_http(root);
+#if defined(_WIN32)
     check(argc == 3, "the probe library and its import are given (CMakeLists.txt)");
     if (argc == 3) loads_only_the_pinned_file(root, argv[1], argv[2]);
+#endif
     std::error_code error;
     std::filesystem::remove_all(root, error);
     if (passed) std::cout << "vendor download tests passed\n";
