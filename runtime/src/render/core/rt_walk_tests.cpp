@@ -2048,8 +2048,8 @@ bool the_presets_trace_from_fewer_pixels() {
         ok &= expect(rt_half_rays(parts, 2u, false) && rt_half_rays(parts, 3u, false) == !ultra && rt_half_wide_lobes(parts, false) == ultra &&
                          !rt_half_rays(rt_parts_without(parts, 2u), 2u, false) && !rt_half_wide_lobes(rt_parts_without(parts, 3u), false),
                      "half the pixels: the bounce everywhere, the reflections below Ultra, there their wide lobes alone; none of a part that is off");
-        ok &= expect(rt_half_rays(parts, 2u, true) == (parts == kRtPartsLow) && rt_half_rays(parts, 3u, true) == !ultra && !rt_half_wide_lobes(parts, true),
-                     "another denoiser is given the bounce at every pixel, on Low at half of them, and the mirrors at every pixel at Ultra, at half of them below it");
+        ok &= expect(rt_half_rays(parts, 2u, true) == (parts == kRtPartsLow) && rt_half_rays(parts, 3u, true) == (parts == kRtPartsLow) && !rt_half_wide_lobes(parts, true),
+                     "another denoiser is given the bounce and the mirrors at every pixel, on Low at half of them");
     }
     ok &= expect(rt_quarter_bounce(kRtPartsMedium, false) && rt_quarter_bounce(kRtPartsHigh, false) && rt_quarter_bounce(kRtPartsLow, false) &&
                      !rt_quarter_bounce(kRtPartsUltra, false) && !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), false),
