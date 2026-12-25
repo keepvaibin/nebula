@@ -12,7 +12,9 @@ namespace {
 
 // The reach a way is told as a share of (rt_nrd_words.hlsli kNrdReachNear, kNrdReachGrows, kNrdReachMirror; the game's unit is about a centimetre).
 constexpr float kReach[3] = {300.0f, 0.1f, 20.0f};
-constexpr float kRange = 50000.0f;  // units: what lies farther is not denoised (rt_nrd_words.hlsli kNrdSkyZ is)
+// Units: what lies farther gets no answer at all, only what was in the picture's memory before (stripes on the Dreadnought's far props at 50000). NVIDIA's own
+// value; the packing holds every surface nearer than it and only the sky beyond (rt_nrd_words.hlsli kNrdFarthest, kNrdSkyZ).
+constexpr float kRange = 500000.0f;
 // The planes of the projection it is told: it takes the picture's angles from the matrix and every depth from its own picture.
 constexpr float kNear = 1.0f, kFar = 2.0f * kRange;
 // How wide it filters and how long it remembers, at NVIDIA's own values. The plug-in takes a 0 in any of these as told: no filter, no memory.

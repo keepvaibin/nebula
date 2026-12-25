@@ -244,9 +244,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float rough = rt_lobe_rough(pixel, material.r);
         const float3 flat_ = rt_unpack_normal(guide.a), smooth_ = rt_unoct(g_normals.Load(here).rg);
         const float3 n = dot(smooth_, rt_eye_ray(g_ray, float2(pixel) + 0.5f)) < 0.0f ? smooth_ : flat_;
-        view_z = -guide.r;
+        view_z = -min(guide.r, kNrdFarthest);
         surface = nrd_surface(normalize(float3(dot(g_world_from_eye[0].xyz, n), dot(g_world_from_eye[1].xyz, n), dot(g_world_from_eye[2].xyz, n))), rough, nrd_kind(pixel, material));
-        move = motion.z > 0.0f ? float4(motion.xy, motion.z - guide.r, 0.0f) : float4(kNowhere, kNowhere, 0.0f, 0.0f);
+        move = motion.z > 0.0f ? float4(motion.xy, min(motion.z, kNrdFarthest) + view_z, 0.0f) : float4(kNowhere, kNowhere, 0.0f, 0.0f);
         [branch] if (!rt_takes_none(material.b)) {
             Beside b;
             b.pixel = pixel;

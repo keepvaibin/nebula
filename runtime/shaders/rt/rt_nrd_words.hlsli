@@ -11,7 +11,8 @@
 
 static const float kNrdMost = 65504.0f;              // the largest half float
 static const float kNrdRoughLeast = 1.5f / 512.0f;   // no roughness of 0: its sign says which side of the fold the normal is on
-static const float kNrdSkyZ = -65504.0f;             // past the range that is denoised (rt_nrd_pass.cpp kRange)
+static const float kNrdSkyZ = -1.0e6f;               // past the range that is denoised (rt_nrd_pass.cpp kRange)
+static const float kNrdFarthest = 4.9e5f;            // and every surface within it, however far: one past it would get no answer
 // The reach: at the eye, for each unit of distance, and how many times as far for an exact mirror (rt_nrd_pass.cpp gives the plug-in the same three).
 static const float kNrdReachNear = 300.0f, kNrdReachGrows = 0.1f, kNrdReachMirror = 20.0f;
 

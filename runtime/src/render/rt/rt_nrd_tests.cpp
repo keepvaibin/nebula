@@ -329,7 +329,8 @@ bool the_settings_follow_the_preset_and_the_frame() {
     bool ok = expect(s.frame(f), "a frame is denoised");
     const NebulaNrdInstance& told = fake::g_nrd.last;
     ok &= expect(told.common.restart == 2u, "the first starts again, whatever the frame says");
-    ok &= expect(told.common.frame == 5u && told.common.has_confidence == 1u && told.common.validation == 0u && told.common.range == 50000.0f, "the frame's number");
+    ok &= expect(told.common.frame == 5u && told.common.has_confidence == 1u && told.common.validation == 0u, "the frame's number");
+    ok &= expect(told.common.range > words::kNrdFarthest && told.common.range < -words::kNrdSkyZ, "every surface lies within the range that is denoised, the sky beyond it");
     ok &= expect(close_to(told.common.motion_scale[0] * 960.0f, 1.0f, 1e-5f) && close_to(told.common.motion_scale[1] * 544.0f, 1.0f, 1e-5f) && told.common.motion_scale[2] == 1.0f,
                  "the motion in pixels of the part drawn, and in distance");
     ok &= expect(told.light.max_frames == 30u && told.light.checkerboard == 1u && told.light.reconstruct == 1u && told.light.anti_firefly == 1u && told.flags == 2u, "High");
