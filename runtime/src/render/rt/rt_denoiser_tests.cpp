@@ -116,6 +116,19 @@ bool metal_has_its_own_tiers() {
     return ok;
 }
 
+bool one_that_only_refuses_is_given_up() {
+    DenoiserRefusals refusals;
+    bool ok = true;
+    for (int round = 0; round < 3; ++round) {
+        ok &= expect(!refusals.last(false) && !refusals.last(false) && !refusals.last(false) && !refusals.last(true), "three frames refused and one drawn: it stays");
+    }
+    (void)refusals.last(false);
+    (void)refusals.last(false);
+    (void)refusals.last(false);
+    ok &= expect(refusals.last(false), "four in a row: it is given up");
+    return expect(!refusals.last(false), "once") && ok;
+}
+
 bool the_tiers_have_distinct_names() {
     const DenoiserTier all[] = {DenoiserTier::None, DenoiserTier::RayReconstruction, DenoiserTier::Nrd, DenoiserTier::MetalFxDenoised};
     bool ok = expect(static_cast<int>(DenoiserTier::None) == 0 && static_cast<int>(DenoiserTier::RayReconstruction) == 1 &&
@@ -267,6 +280,7 @@ int main(int argc, char** argv) {
     bool ok = the_tier_follows_the_caps();
     ok &= the_players_choice_narrows_the_tier();
     ok &= metal_has_its_own_tiers();
+    ok &= one_that_only_refuses_is_given_up();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();
     ok &= the_denoiser_is_a_plug_in(root);

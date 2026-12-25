@@ -385,6 +385,9 @@ bool Backend::poll() noexcept {
     std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", state_->set->making_count,
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->set->making_since).count(),
                  state_->set->making_later);
+    const core::UtilityPipelineCounts all = core::utility_pipeline_counts();
+    std::fprintf(stderr, "[rt] passes: with the renderer's own, %llu pipelines came from the driver cache and %llu were compiled\n",
+                 static_cast<unsigned long long>(all.loaded), static_cast<unsigned long long>(all.made));
     state_->running = true;
     note_backend_started();
     return true;

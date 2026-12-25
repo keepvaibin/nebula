@@ -717,8 +717,16 @@ public:
         streamline_common::fill_constants(constants, in, camera_);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
-        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
-            return evaluate_rr(in, *token, constants);
+        if (rr_ && std::exchange(guides_.valid, false)) {
+            const bool given = guides_.light != nullptr && guides_.light_out != nullptr;
+            const bool drew = given ? evaluate_rr(in, *token, constants) : failed("ray reconstruction light");
+            if (refusals_.last(drew)) {
+                g_api.dlssd = false;
+                std::cerr << "[dlss] ray reconstruction refused frame after frame: it is left out until the next start\n";
+            }
+            if (given) {
+                return drew;
+            }
         }
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
             return failed("constants");
@@ -909,6 +917,7 @@ private:
     bool wide_ = false;  // the colour holds light past white (colorBuffersHDR)
     unsigned smallest_width_ = 0u;
     rt::DenoiseGuides guides_{};
+    rt::DenoiserRefusals refusals_;
     sl::DLSSDOptions rr_options_{};
     float rr_view_[12] = {};
     bool rr_reported_ = false;

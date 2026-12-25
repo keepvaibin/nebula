@@ -117,6 +117,21 @@ struct GuideForm {
     friend bool operator==(const GuideForm&, const GuideForm&) = default;
 };
 
+// An outside denoiser that refuses frame after frame is given up until the next start: the built-in one takes the light, or nothing is traced. What its
+// upscaler shows of a refused frame is the light as the rays leave it. One frame refused (a new size) is none yet.
+class DenoiserRefusals {
+public:
+    // After each frame it was asked: true where this one's refusal is the last.
+    [[nodiscard]] bool last(bool drew) noexcept {
+        in_a_row_ = drew ? 0u : in_a_row_ + 1u;
+        return in_a_row_ == kMost;
+    }
+
+private:
+    static constexpr unsigned kMost = 4u;
+    unsigned in_a_row_ = 0u;
+};
+
 // What the renderer's denoiser asks of the tracer.
 class Denoiser {
 public:
