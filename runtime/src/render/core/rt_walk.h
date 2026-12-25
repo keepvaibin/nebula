@@ -275,8 +275,8 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::ReflectRaw, RtRes::ReflectHitInfo}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     // The raw signals' lone rays held, before the composite gives any pixel a ray of its neighbours; and the light on what the screen shows, for the next frame's rays.
     {RtShader::RawHold, "raw-hold",
-     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None,
-      RtRes::None, RtRes::None, RtRes::SurfaceGroups},
+     {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo, RtRes::None, RtRes::None, RtRes::None,
+      RtRes::None, RtRes::None, RtRes::None, RtRes::SurfaceGroups},
      {RtRes::LampsHeld, RtRes::ShineHeld, RtRes::BounceHeld, RtRes::MirrorHeld, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u,
      false, false, false, false, false, false, true},
     // The cache's update rays. Their paths begin on what the screen shows, by the sun and the lamps as traced there (the raw node as the gather's), so they come
@@ -967,10 +967,11 @@ struct RtPartsRequest {
     return !raw && level >= 1u && level <= 3u;
 }
 // Whether the lamps' and the glowing lines' light is worked out at every other pixel (rt_lines.hlsli lamps_left_out, g_pass.y): below Ultra, which has
-// it at every pixel of a picture of any size. Another denoiser is given them so too.
-[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts) noexcept {
+// it at every pixel of a picture of any size. `raw`: another denoiser takes the signal as it is, and is given it at every pixel: what a pixel left out
+// takes of its neighbours crawls over a body that moves.
+[[nodiscard]] constexpr bool rt_half_lamps(std::uint32_t parts, bool raw) noexcept {
     const unsigned level = rt_part_level(parts, 1u);
-    return level >= 1u && level <= 3u;
+    return !raw && level >= 1u && level <= 3u;
 }
 // Whether the reflections' wide lobes alone are (rt_mirror.hlsli kHalfRough; g_pass.z bit 5): at Ultra, whose smooth mirrors have a ray at
 // every pixel.
@@ -1301,7 +1302,6 @@ struct RtLightInput {
     unsigned frame_slot = 0u;
     std::uint64_t frame_index = 0u;
     rt::ScenePicture scene{};
-    bool rec709 = false;  // the light in Rec.709 (rt::GuideForm::rec709)
     RtAllocate allocate;
 };
 

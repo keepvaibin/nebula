@@ -144,7 +144,7 @@ struct DenoiseGuides {
                                        // two above are null: MetalFX takes neither
     void* left_alone = nullptr;        // R16F, with the roughness apart: 1 where the denoiser passes the pixel by (GuideForm
                                        // clear_apart), 0 elsewhere
-    // The whole picture as light (rt_light_boundary.hlsl, RGBA16F, linear, in the primaries of GuideForm): `light` at the render size, what the
+    // The whole picture as light (rt_light_boundary.hlsl, RGBA16F, linear, Rec.2020): `light` at the render size, what the
     // denoiser takes for its colour, and `light_out` at the output size, in storage use, where its answer goes; the
     // renderer then shows that in its own target (LightBack). Both null: no such picture this frame, and the denoiser must
     // not run on the scene's target, which holds the display's values.
@@ -166,17 +166,14 @@ struct ScenePicture {
 // use): given once a frame with the guides, called right after the upscaler. False: not recorded.
 using LightBack = std::function<bool(void* commands, void* descriptors, const ScenePicture& output)>;
 
-// The form a denoiser takes its guides and its light in (rt_rr_guides.hlsl, rt_light_boundary.hlsl). One word for both, so the
-// albedos and the light they divide are never in two sets of primaries.
+// The form a denoiser takes its guides in (rt_rr_guides.hlsl). Its light and its albedos are both in Rec.2020, the display curve's own
+// primaries: a cyan lamp's light lies outside Rec.709 (rt_light_boundary.hlsl).
 struct GuideForm {
     bool roughness_apart = false;  // the roughness in an image of its own, and no specular motion and no bounce ray's length
     // The clear layer (water, glass, ice) comes filtered by the tracer's own pass and marked to be left alone: for a denoiser
     // whose history smooths the waves away, which have no motion to give. With roughness_apart only.
     bool clear_apart = false;
     float clear_reactive = 0.0f;  // with clear_apart: the least the reactive mask holds over that layer (rt_reactive.hlsl)
-    // Albedos and light in Rec.709, else in Rec.2020. Light may lie outside Rec.709: cut to it, or paled until it fits, a cyan lamp's comes
-    // back another colour. So the way in has an exact way out (rt_light_wide.hlsli rt_light_given, rt_light_answered). DLSS Ray Reconstruction asks for it.
-    bool rec709 = false;
     friend bool operator==(const GuideForm&, const GuideForm&) = default;
 };
 

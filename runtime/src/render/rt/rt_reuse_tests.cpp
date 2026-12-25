@@ -920,8 +920,9 @@ static void a_light_that_changes_is_told_without_a_ray() {
     const bool changes = rt_frames_changing(30.0f, 1.0f, 1.0f) >= 6.0f && rt_frames_changing(30.0f, 1.0f, 1.0f) <= 8.0f && rt_frames_changing(30.0f, 0.25f, 1.0f) == kRtChangingFrames &&
                          rt_frames_changing(30.0f, 0.0f, 1.0f) == 30.0f && rt_frames_changing(120.0f, 1.0f, 4.0f) == 4.0f * kRtChangingFrames && rt_frames_changing(3.0f, 1.0f, 1.0f) == 3.0f;
     bool told = true;
-    for (int k = 0; k < 4; ++k) {
-        told = told && rt_met_moves(rt_met_told((k & 1) != 0, (k & 2) != 0)) == ((k & 1) != 0) && rt_met_changes(rt_met_told((k & 1) != 0, (k & 2) != 0)) == ((k & 2) != 0);
+    for (int k = 0; k < 8; ++k) {
+        const float met = rt_met_told((k & 1) != 0, (k & 2) != 0, (k & 4) != 0);
+        told = told && rt_met_moves(met) == ((k & 1) != 0) && rt_met_changes(met) == ((k & 2) != 0) && rt_met_steady(met) == ((k & 4) != 0);
     }
     double least[2] = {1.0, 1.0}, behind[2] = {};
     int soon = 99;
@@ -1158,6 +1159,58 @@ static void a_lone_ray_is_shown_by_no_neighbour() {
         std::printf("a lone ray of 45 in %s, whose own reach %.2f: %.2f is the most any pixel shows: %s\n", signal.name, static_cast<double>(most), static_cast<double>(shown),
                     good ? (g_blind ? "refused" : "ok") : "FAIL");
     }
+}
+// A bulb of three whites or thirty, one pixel wide or three, in an exact mirror of a dim room, whose walls hold a lone ray of chance as well: the bulb is shown whole, the
+// pixels about it take nothing of it, and the chance ray is held as everywhere. The fault: the bulb judged as a ray of chance, which dims it and lays a part about it.
+static void a_steady_light_in_a_mirror_stays() {
+    constexpr int kSize = 24, kAt = 12;
+    double dimmed = 0.0, about = 0.0, stray = 0.0;
+    uint seed = 97u;
+    for (const float bright : {3.0f, 30.0f}) {
+        for (const int half : {0, 1}) {
+            std::vector<float> room(kSize * kSize);
+            for (float& at : room) {
+                at = 0.1f + 0.02f * rt_random(seed);
+            }
+            const auto bulb = [&](int x, int y) { return std::abs(x - kAt) <= half && std::abs(y - kAt) <= half; };
+            for (int y = kAt - half; y <= kAt + half; ++y) {
+                for (int x = kAt - half; x <= kAt + half; ++x) {
+                    room[static_cast<size_t>(y * kSize + x)] = bright;
+                }
+            }
+            room[4u * kSize + 4u] = 8.0f;  // drawn by chance
+            for (int y = 2; y < kSize - 2; ++y) {
+                for (int x = 2; x < kSize - 2; ++x) {
+                    float first = 0.0f, square = 0.0f;
+                    for (int k = 0; k < 25; ++k) {
+                        const float seen = rt_perceived(room[static_cast<size_t>((y + k / 5 - 2) * kSize + x + k % 5 - 2)]);
+                        first += seen;
+                        square += seen * seen;
+                    }
+                    const RtRays rays = rt_rays(first, square, 25.0f);
+                    float light = 0.0f;
+                    for (int k = 0; k < 25; ++k) {
+                        const int across = x + k % 5 - 2, down = y + k / 5 - 2;
+                        const float ray = room[static_cast<size_t>(down * kSize + across)];
+                        const bool steady = !g_blind && rt_mirror_steady(0.02f, false, bulb(across, down) ? 0.05f : ray, ray);
+                        const float kept = rt_mirror_kept(rays, rt_perceived(ray), steady);
+                        light += (k == 12 ? kept * ray : 0.0f) + ray * rt_ray_given(rays, rt_perceived(ray), kept) / rays.count;
+                    }
+                    if (bulb(x, y)) {
+                        dimmed = std::max(dimmed, 1.0 - static_cast<double>(light / bright));
+                    } else if (x == 4 && y == 4) {
+                        stray = std::max(stray, static_cast<double>(light));
+                    } else if (std::abs(x - kAt) <= 3 && std::abs(y - kAt) <= 3) {
+                        about = std::max(about, static_cast<double>(light));
+                    }
+                }
+            }
+        }
+    }
+    const bool good = g_blind ? dimmed > 0.5 : dimmed < 1e-4 && about < 0.1201 && stray < 0.3;
+    g_ok = g_ok && good && !rt_mirror_steady(0.1f, false, 0.0f, 1.0f) && !rt_mirror_steady(0.02f, true, 0.0f, 1.0f) && !rt_mirror_steady(0.02f, false, 1.0f, 1.0f);
+    std::printf("a bulb in an exact mirror: %.1f %% of it lost at most, %.3f the most about it, a chance ray of 8 beside it shown as %.3f: %s\n", dimmed * 100.0, about, stray,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 // Nor does what is cut off it stand about it as a patch: a ray of one, two or eight whites on a wall of a tenth, and no pixel of its window is more than a seventh over
 // the wall's own brightest. The fault: held only where it is shown, and a pixel the board left out shows the whole of it.
@@ -3160,6 +3213,7 @@ int main() {
         a_lone_ray_is_shared();
         a_lone_ray_is_shown_by_no_neighbour();
         a_lone_ray_leaves_no_patch();
+        a_steady_light_in_a_mirror_stays();
     a_held_rays_light_stays();
         another_things_image();
         a_shadow_is_blurred_by_its_penumbra();

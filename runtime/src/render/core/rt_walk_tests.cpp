@@ -2066,8 +2066,9 @@ bool the_presets_trace_from_fewer_pixels() {
                      !rt_quarter_bounce(kRtPartsUltra, false) && !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), false),
                  "the bounce, and Low's sky light, at a pixel in four: Low to High; Ultra's at half of any picture");
     ok &= expect(!rt_quarter_bounce(kRtPartsHigh, true), "another denoiser takes the bounce at half the pixels, never a quarter");
-    ok &= expect(rt_half_lamps(kRtPartsLow) && rt_half_lamps(kRtPartsMedium) && rt_half_lamps(kRtPartsHigh) && !rt_half_lamps(kRtPartsUltra) &&
-                     !rt_half_lamps(rt_parts_without(kRtPartsHigh, 1u)),
+    ok &= expect(!rt_half_lamps(kRtPartsLow, true) && !rt_half_lamps(kRtPartsMedium, true) && !rt_half_lamps(kRtPartsHigh, true), "and the lamps at every pixel");
+    ok &= expect(rt_half_lamps(kRtPartsLow, false) && rt_half_lamps(kRtPartsMedium, false) && rt_half_lamps(kRtPartsHigh, false) && !rt_half_lamps(kRtPartsUltra, false) &&
+                     !rt_half_lamps(rt_parts_without(kRtPartsHigh, 1u), false),
                  "the lamps and the glowing lines at every other pixel from Low to High, at every one of any picture on Ultra");
     return ok;
 }

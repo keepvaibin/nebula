@@ -4,10 +4,9 @@
 // upscales linear HDR alone: Streamline's DLSS-RR guide). The scene's target holds one encoding (rt_tone.hlsli), the traced
 // picture's and the raster's: all of it becomes light at once here, right before the denoiser, and its answer takes that
 // encoding once, right after. The picture without the denoiser goes through no pass of these and shows the same.
-// Light goes through in Rec.2020 (display_transform.hlsli), as the albedo guides do (rt_rr_guides.hlsl). A denoiser that asks
-// for Rec.709 (rt_denoiser.h GuideForm) gets both so; a colour outside it is brought in, and taken out again of the answer (rt_light_wide.hlsli).
+// Light goes through in Rec.2020 (display_transform.hlsli), as the albedo guides do (rt_rr_guides.hlsl).
 // g_pass.x: 0 the target to light (u0), 1 the light to the output target (u7). g_pass.y: bit 0 the targets hold the wide
-// encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10); bit 2 the light is in Rec.709;
+// encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10);
 // bit 3 the guides' diffuse albedo is bound (u1).
 // g_pass.zw: the part drawn, in pixels from the corner.
 // What the raster's effects add ends at the display's white, as in the display's own target: a blue glow over a blue sky, 1.1
@@ -45,7 +44,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float3 c = g_from.Load(int3(id.xy, 0)).rgb;
     const bool wide = (g_pass.y & 1u) != 0u;
-    const bool rec709 = (g_pass.y & 4u) != 0u;
     if (g_pass.x == 0u) {
         float3 traced = denoise_light(g_added.Load(int3(id.xy, 0)));
         if ((g_pass.y & 2u) != 0u) {
@@ -56,7 +54,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             c = min(c, max(traced, 1.0f));
         }
         const float3 light = wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f);
-        const float4 given = rt_finite(float4(rec709 ? rt_light_given(light) : light, 1.0f));
+        const float4 given = rt_finite(float4(light, 1.0f));
         g_light[id.xy] = given;
         [branch] if ((g_pass.y & 8u) != 0u) {
             const float mark = g_albedo[id.xy].a;  // whose picture it is (rt_rr_guides.hlsl): 0 its own, up to 1 the tracer's by how much its surface sends back, 2 the clear layer's alone
@@ -66,13 +64,13 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // The target's own steps are no light laid over: a 4096th is let go.
                 const float3 over = max(g_from.Load(int3(id.xy, 0)).rgb - traced, 0.0f);
                 const float3 glow = wide ? rt_wide_to_light(over) : pbr_scene_2020(min(over, 1.0f), 1.0f);
-                const float3 laid = max((rec709 ? rt_light_given(glow) : glow) - 1.0f / 4096.0f, 0.0f) * rt_laid_share(mark);
+                const float3 laid = max(glow - 1.0f / 4096.0f, 0.0f) * rt_laid_share(mark);
                 g_albedo[id.xy] = rt_finite(float4((g_albedo[id.xy].rgb + laid) / (1.0f + max(laid.r, max(laid.g, laid.b))), 1.0f));
             }
         }
         return;
     }
-    const float3 light = rec709 ? rt_light_answered(c) : max(c, 0.0f);
+    const float3 light = max(c, 0.0f);
     const float3 shown = wide ? rt_light_to_wide(light) : pbr_encode_sdr(pbr_display_2020(light, 1.0f));
     g_shown[id.xy] = rt_finite(float4(shown, 1.0f));
 }

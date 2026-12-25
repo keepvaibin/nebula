@@ -56,6 +56,7 @@ struct MirrorRay {
     PbrSurface made;
     float mirrors;     // the share of the light its faces send back
     float roughness;   // the lobe's that was chosen
+    bool coated;       // it was chosen between a clear coat's and the body's
     float3 weight;     // what the ray's light is times (mirror_choose)
     float3 from, dir;
     uint seed;         // the pixel's own stream, past the draws of the lobe
@@ -63,7 +64,7 @@ struct MirrorRay {
 MirrorRay mirror_ray(uint2 px) {
     const int3 here = int3(px, 0);
     MirrorRay r;
-    r.cast_ = false;
+    r.cast_ = r.coated = false;
     r.guide = g_guide.Load(here);
     r.material = g_material.Load(here);
     r.n = float3(0.0f, 0.0f, 1.0f);
@@ -86,6 +87,7 @@ MirrorRay mirror_ray(uint2 px) {
         return r;
     }
     r.cast_ = true;
+    r.coated = shares.coat > 0.0f;
     r.seed = rt_seed(px, g_more.y, 41u);
     // The blue noise's slice: on the checkerboard by the frames the pixel is traced on (rt_indirect_ray.hlsli).
     const uint slice_frame = half_enough(r.material.r, item) ? g_more.y >> 1u : g_more.y;

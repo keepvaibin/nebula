@@ -32,7 +32,7 @@
 // that layer runs instead (rt_clear_time.hlsl). On Metal this pass is that build always (NEBULA_METAL).
 // The rows of audit 05 5.4 each guide answers:
 //   R1 the colour the denoiser takes is linear HDR light, the sky's and the effects' too (rt_light_boundary.hlsl), in
-//      Rec.2020; the albedos are given in the same primaries (g_pass.w bit 4: both in Rec.709, its edge bent alike);
+//      Rec.2020; the albedos are given in the same primaries;
 //   R2 a mirror ray that met nothing (its length kNoOccluder) has motion: its image stands at infinity and moves with
 //      the camera's turn (kRrFarImage), never zero;
 //   R3 the reflection's motion is that of the image behind the mirror: the camera's whole move, its step too, for a mirror at
@@ -58,7 +58,6 @@
 #include "rt_rr_motion.hlsli"
 #include "rt_denoise_common.hlsli"  // denoise_raw
 #include "../pbr/display_transform.hlsli"
-#include "rt_light_wide.hlsli"  // rt_brought_in
 
 Texture2D<float4> g_material : register(t9);   // S.material: r roughness, b the class and its flags (bytes)
 Texture2D<float4> g_base : register(t10);      // S.base
@@ -411,13 +410,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // In linear light, as the specular guide and the radiance they divide (S.base holds the colour encoded); half floats
     // (R6).
-    // In the light's own primaries (rt_light_boundary.hlsl g_pass.y bit 2): one word for both (rt_denoiser.h GuideForm).
-    const bool rec709 = (g_pass.w & 16u) != 0u;
+    // In the light's own primaries, Rec.2020 (rt_light_boundary.hlsl).
     // a: whose picture stands here, for the way to light (rt_light_boundary.hlsl): 0 a finished one, 2 a clear layer over one, between them the tracer's,
     // by how much light the pixel sends back.
     const float sends = clamp(pbr_luminance(diffuse) + pbr_luminance(specular), 1.0f / 256.0f, 1.0f);
-    g_diffuse[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(diffuse) : pbr_rec709_to_rec2020(diffuse), lit ? sends : layer ? 2.0f : 0.0f));
-    g_specular[id.xy] = rt_finite(float4(rec709 ? rt_brought_in(specular) : pbr_rec709_to_rec2020(specular), 1.0f));
+    g_diffuse[id.xy] = rt_finite(float4(pbr_rec709_to_rec2020(diffuse), lit ? sends : layer ? 2.0f : 0.0f));
+    g_specular[id.xy] = rt_finite(float4(pbr_rec709_to_rec2020(specular), 1.0f));
 #if RT_GUIDES_METALFX
     g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, 0.0f));
     g_roughness[id.xy] = rt_finite(guide_roughness);
