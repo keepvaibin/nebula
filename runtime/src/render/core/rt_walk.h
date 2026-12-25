@@ -782,7 +782,7 @@ struct RtFrameConstants {
     float room[4];  // g_room: the light a closed room's own air carries
     float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
     float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
-    float water_low[4], water_high[4];  // g_water_low, g_water_high: RtWaterBox
+    float water_low[4], water_high[4];  // g_water_low, g_water_high: RtWaterBox; water_low[3]: rt_eye_sheet
     float eye_sea[4];                    // g_eye_sea: RtFrameInput::eye_sea on a frame of halves (rt_eye_halves), else 0
 };
 
@@ -1719,9 +1719,10 @@ public:
     // Whether the frame before `frame_index` had every body of water in view traced by its rings, none still at its first build: what the
     // walk's start may leave of the game's own (RtStandsFor::WaterBall), the tracer's point being later in the frame.
     [[nodiscard]] bool water_stood(std::uint64_t frame_index) const noexcept { return water_stood_ + 1u == frame_index; }
-    // This frame is one of halves (rt_eye_halves): where the sea's rings are traced, and in no reference.
+    // This frame is one of halves (rt_eye_halves): where the sea's rings are traced or the stage's own model draws water (Deep Dark's pools), and
+    // in no reference.
     [[nodiscard]] bool eye_halves(const RtFrameInput& in) const noexcept {
-        return rings_placed_ && !in.reference && !in.paths && rt_eye_halves(in.eye_sea, in.ray, in.viewport);
+        return (rings_placed_ || sheet_drawn_) && !in.reference && !in.paths && rt_eye_halves(in.eye_sea, in.ray, in.viewport);
     }
     [[nodiscard]] const rt::Geometry& geometry() const noexcept { return geometry_; }
     [[nodiscard]] const rt::Scene& scene() const noexcept { return scene_; }
@@ -2137,6 +2138,7 @@ private:
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
     bool rings_placed_ = false;
+    bool sheet_drawn_ = false;    // no ring, but water in the frame's items as the stage's model draws it, and no ring of it still to come
     std::uint64_t water_stood_ = ~std::uint64_t{0} - 1u;  // the last frame of water_stood; before the first none
     RtWaterBox water_box_{};  // this frame's
     void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);

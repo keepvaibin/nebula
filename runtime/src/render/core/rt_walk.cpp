@@ -1923,6 +1923,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         ring_bodies_placed_[ring.owner] = true;
     }
     water_stood_ = rings_placed_ && report.waiting == waited ? in.frame_index : water_stood_;
+    sheet_drawn_ = !rings_placed_ && report.waiting == waited && rt_items_hold(in.items, kRtItemClassWater);
     const bool waves = sea_now_[0].texture != nullptr;
     if (bodies.empty() && !waves) {
         return;
@@ -2183,7 +2184,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (!in.guides) {
         free_light_images(in.frame_index);
     }
-    rings_placed_ = false;  // place_water's, this frame's alone
+    rings_placed_ = sheet_drawn_ = false;  // place_water's, this frame's alone
     sea_now_ = {};
     ring_bodies_placed_.fill(false);
     ringed_items_.clear();
@@ -2732,6 +2733,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     water_box_.write(fc.water_low, fc.water_high);
     if (eye_halves(in)) {
         std::memcpy(fc.eye_sea, in.eye_sea, sizeof(fc.eye_sea));
+        fc.water_low[3] = sheet_drawn_ ? 1.0f : 0.0f;  // rt_eye_sheet
     }
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));

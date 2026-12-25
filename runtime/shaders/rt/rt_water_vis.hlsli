@@ -100,6 +100,30 @@ bool water_begins_under(float2 centre, uint items, bool eye_under) {
     return water_ring_near(float3(0.0f, 0.0f, 0.0f), rt_eye_ray(g_ray, centre), kEyeLens, items, t, under) ? !under : eye_under;
 }
 
+// The same for water drawn as a level sheet (rt_eye_sheet): how far the eye stands over it, under 0 beneath it, by that look; kNoSheet: none is met.
+// Not by the game's height of the water: Deep Dark's sheet lies 2 units under that, and in between the sky and the walls were drawn as under water,
+// turquoise from edge to edge.
+static const float kNoSheet = 3.0e38f;
+float water_sheet_over(uint items) {
+    RayDesc ray;
+    ray.Origin = -kEyeLook * g_eye_sea.xyz;
+    ray.Direction = g_eye_sea.xyz;
+    ray.TMin = 0.0f;
+    ray.TMax = 2.0f * kEyeLook;
+    NEBULA_RAY_QUERY(RAY_FLAG_FORCE_NON_OPAQUE) query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskWater, ray);
+    float over = kNoSheet;
+    while (query.Proceed()) {
+        const float here = kEyeLook - query.CandidateTriangleRayT();
+        over = rt_hit_item(query.CandidateInstanceID()) < items && abs(here) < abs(over) ? here : over;
+    }
+    return over;
+}
+// Which side of it the look through `centre` begins on: the lens's; with none met the eye's, by the game's height.
+bool water_sheet_begins_under(float2 centre, float sheet_over) {
+    return (sheet_over < kNoSheet ? sheet_over + kEyeLens * dot(g_eye_sea.xyz, rt_eye_ray(g_ray, centre)) : g_eye_sea.w) < 0.0f;
+}
+
 // How far along the eye's ray through `centre` the plane of item `item`'s triangle `triangle_` lies (rt_eye_ray's units),
 // or the reach where the triangle cannot be read: which of a drawn clear surface and the rings is nearer.
 float water_vis_drawn_t(float2 centre, uint item, uint triangle_) {

@@ -100,6 +100,7 @@ void list_tile(uint2 tile, uint kinds, uint2 tiles) {
 }
 
 groupshared bool s_eye_under;  // water_eye_under: one look a tile, on a frame of halves alone
+groupshared float s_sheet_over;  // water_sheet_over: the same, on one of a drawn sheet
 
 // Names a pixel; what it holds of the clear layer, a bit a kind.
 uint vis_pixel(uint3 id) {
@@ -123,6 +124,10 @@ uint vis_pixel(uint3 id) {
         rt_count_sum(31u, named && !sky ? 0u : 1u);
         rt_count_sum(36u, sky ? 1u : 0u);
         rt_count_sum(37u, named || sky ? 0u : 1u);
+    }
+    // A sheet of water before the lens is behind the look, which begins on its other side.
+    [branch] if (named && g_pass.x == 1u && rt_eye_sheet() && (g_items.Load(g_at.x + item * kItemBytes + 44u) & 255u) == kClassWater) {
+        named = water_vis_drawn_t(centre, item, primitive) >= kEyeLens;
     }
     uint2 word = named ? uint2(item + 1u, primitive) : uint2(0u, kItemNoTriangle);
     [branch] if (g_pass.x == 1u && g_pass.y == 1u && in_viewport(centre)) {
@@ -149,7 +154,9 @@ uint vis_pixel(uint3 id) {
     if (word.x == 0u) {
         // On a frame of halves the guide of a pixel that meets nothing clear holds the side its look begins on (rt_common.hlsli rt_empty_under).
         bool under = false;
-        [branch] if (g_pass.y == 1u && rt_eye_halves()) {
+        [branch] if (rt_eye_sheet()) {
+            under = water_sheet_begins_under(centre, s_sheet_over);
+        } else if (g_pass.y == 1u && rt_eye_halves()) {
             under = water_begins_under(centre, table_items(), s_eye_under);
         }
         g_layer_guide[id.xy] = float4(0.0f, under ? 1.0f : 0.0f, 0.0f, 0.0f);
@@ -169,7 +176,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     if (flat == 0u) {
         s_kinds = 0u;
         s_eye_under = false;
-        [branch] if (g_pass.x == 1u && g_pass.y == 1u && rt_eye_halves()) {
+        s_sheet_over = kNoSheet;
+        [branch] if (g_pass.x == 1u && rt_eye_sheet()) {
+            s_sheet_over = water_sheet_over(table_items());
+        } else if (g_pass.x == 1u && g_pass.y == 1u && rt_eye_halves()) {
             s_eye_under = water_eye_under(table_items());
         }
         for (uint kind = 0u; g_pass.x == 0u && all(group.xy == 0u) && kind < kTileKinds; ++kind) {

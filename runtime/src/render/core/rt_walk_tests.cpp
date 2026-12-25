@@ -1441,6 +1441,7 @@ bool the_water_rings_are_traced_under_their_draw() {
     float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
     water::Vec3 eye{100.0f, 400.0f, 1500.0f};
     std::array<float, 4> eye_sea{};  // RtFrameInput::eye_sea of the next frames
+    bool pool_alone = false;         // of the water the pool alone is drawn, which no ring stands for
     const auto water_frame = [&](bool drawn, bool paths = false, std::uint64_t budget = 0u, bool water = true) {
         ++world.frame_index;
         RtFrameInput in = world.input();
@@ -1457,6 +1458,9 @@ bool the_water_rings_are_traced_under_their_draw() {
         std::vector<RtInstanceIn> instances = world.instances;
         if (!drawn) {
             instances.resize(2u);  // neither sea drawn
+            if (pool_alone) {
+                instances.push_back(pool);
+            }
         }
         in.instances = instances;
         in.water = water;
@@ -1561,18 +1565,21 @@ bool the_water_rings_are_traced_under_their_draw() {
     // The camera in the sea's face: a frame of halves (rt_eye_halves) has the way out of the water in its constants and runs both builds of the
     // water's T, each for its own side's pixels; well over the sea or under it, one build and no way.
     {
-        const auto at_height = [&](float over) {
+        bool sheet_frame = false;  // rt_frame.hlsli rt_eye_sheet of the last one
+        const auto at_height = [&](float over, bool drawn = true) {
             uploads.clear();
+            sheet_frame = false;
             eye_sea = {0.0f, 1.0f, 0.0f, over};
             const unsigned t0 = rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::Transmit)],
                            u0 = rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::TransmitUnder)];
-            last = water_frame(true);
+            last = water_frame(drawn);
             unsigned ways = 0u;
             for (const auto& [words, bytes] : uploads) {
                 if (words != nullptr && bytes >= sizeof(RtFrameConstants) && bytes < sizeof(RtFrameConstants) + 256u) {
                     RtFrameConstants fc{};
                     std::memcpy(&fc, words, sizeof(fc));
                     ways += fc.eye_sea[1] == 1.0f && fc.eye_sea[3] == over ? 1u : 0u;
+                    sheet_frame = sheet_frame || fc.water_low[3] != 0.0f;
                 }
             }
             return std::array<unsigned, 3>{ways != 0u ? 1u : 0u, rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::Transmit)] - t0,
@@ -1580,8 +1587,21 @@ bool the_water_rings_are_traced_under_their_draw() {
         };
         ok &= expect(at_height(2.0f) == std::array<unsigned, 3>{1u, 1u, 1u} && at_height(-2.0f) == std::array<unsigned, 3>{1u, 1u, 1u},
                      "in the sea's face: the picture is of two halves, over the water and under it");
+        ok &= expect(!sheet_frame, "and its waves' rings are what the looks go by, no drawn sheet");
         ok &= expect(at_height(300.0f) == std::array<unsigned, 3>{0u, 1u, 0u} && at_height(-300.0f) == std::array<unsigned, 3>{0u, 0u, 1u},
                      "well off the face the whole picture is of the eye's own side");
+        // Deep Dark's pools are one sheet of the stage's model, no body's: by it too, and with no water drawn by the eye not at all.
+        std::uint32_t& klass = table[6u * kRtItemWords + kRtItemClassWord];
+        const std::uint32_t was = klass;
+        ok &= expect(at_height(2.0f, false)[0] == 0u, "no water drawn: no halves");
+        klass = was | kRtItemClassWater;
+        pool_alone = true;
+        const auto over = at_height(2.0f, false), under = at_height(-2.0f, false);
+        ok &= expect(sheet_frame && last.water_placed == 0u && over == std::array<unsigned, 3>{1u, 1u, 1u} && under == over,
+                     "in the face of a pool the stage's model draws the picture is of two halves too");
+        ok &= expect(at_height(300.0f, false) == std::array<unsigned, 3>{0u, 1u, 0u} && !sheet_frame, "well over it, of one");
+        pool_alone = false;
+        klass = was;
         eye_sea = {};
         last = water_frame(true);
     }

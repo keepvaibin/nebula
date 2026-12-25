@@ -140,6 +140,12 @@ bool water_ball(uint triangle_) {
     const uint kind = body != 0u ? g_items.Load<SeaBody>(body).kind : kSeaRing;
     return kind == 2u || kind == 5u || kind == 10u;
 }
+// How far a look from `at` on its face (the eye's space) goes along `dir` through it to its far side, by the still ball; 0: no ball of water.
+float water_ball_way(uint triangle_, float3 at, float3 dir) {
+    uint row;
+    float share, along;
+    return water_ball(triangle_) && !rt_ring_stretch(triangle_, at, row, share, along) ? max(-2.0f * dot(dir, at - asfloat(g_items.Load3(row))), 0.0f) : 0.0f;
+}
 // Where its sheet lies a unit or a few over a level floor it is no shore's last edge either: its surface stays whole there, its waves as over
 // kPoolFloor units. Told from a shore by how level the floor lies (`level`: the floor's own face against the still water's). 0 to 1.
 static const float kPoolFloor = 150.0f;        // the depth its waves and their net have at least

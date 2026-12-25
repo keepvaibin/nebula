@@ -89,7 +89,7 @@ cbuffer FrameConstants : register(b0) {
     float4 g_sky_axis;      // xyz: the way the sky's mean is counted about (rt_count_dome_directions), in the world, one for a whole
                             // stage (rt_walk.h RtSkyAxis); 0: none known yet
     float4 g_water_low;     // xyz: the box every water face a ray can meet lies in this frame, in g_world_from_eye's world
-    float4 g_water_high;    // (rt_walk.h RtWaterBox; rt_shade.hlsli rt_water_on_way); w unused
+    float4 g_water_high;    // (rt_walk.h RtWaterBox; rt_shade.hlsli rt_water_on_way). g_water_low.w: rt_eye_sheet; g_water_high.w unused
     float4 g_eye_sea;       // on a frame of halves (rt_eye_halves) the way out of the water by the eye, in its space, and its height over the sea; else 0
 };
 
@@ -116,6 +116,10 @@ bool rt_eye_under() {
 static const float kEyeLens = 25.0f;  // rt_walk.h kRtEyeLens
 bool rt_eye_halves() {
     return any(g_eye_sea.xyz != 0.0f);
+}
+// One of them whose water is drawn as it is, a level sheet of the stage's own model that no ring stands for (Deep Dark's pools).
+bool rt_eye_sheet() {
+    return g_water_low.w != 0.0f;
 }
 void rt_eye_side(bool under) {
     s_rt_eye_other = under != ((g_more.z & 4096u) != 0u);
