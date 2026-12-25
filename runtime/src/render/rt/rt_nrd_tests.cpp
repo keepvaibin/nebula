@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <random>
 #include <string>
@@ -196,7 +197,7 @@ struct Stage {
         (void)backend.start(nullptr);
         backend.frame(0u);
         images.fill(kNoImage);
-        for (std::uint32_t at = NEBULA_NRD_IN_MOTION; at < NEBULA_NRD_OUT_VALIDATION; ++at) {
+        for (std::uint32_t at = NEBULA_NRD_IN_MOTION; at <= NEBULA_NRD_OUT_VALIDATION; ++at) {
             images[at] = backend.make_image(ImageFormat::Rgba16f, 1280u, 720u, "given");
         }
         backend.begin(this, 0u, nullptr);
@@ -230,8 +231,9 @@ bool the_pictures_are_made_once_a_size() {
     bool ok = expect(s.pass.prepare(s.backend, 1280u, 720u, false, s.retire()) && fake::log().images == before + 5u, "its five pictures are made");
     ok &= expect(s.pass.prepare(s.backend, 1280u, 720u, false, s.retire()) && fake::log().images == before + 5u && s.gone.empty(), "once");
     ok &= expect(s.pass.bytes() > 1280u * 720u * 12u, "and counted");
-    ok &= expect(s.pass.prepare(s.backend, 640u, 360u, false, s.retire()) && s.gone.size() == 5u && fake::g_nrd.destroyed == 1u, "another size gives them up");
-    ok &= expect(s.pass.prepare(s.backend, 640u, 360u, true, s.retire()) && s.gone.size() == 10u && (fake::g_nrd.last.flags & 1u) == 0u, "and another mode");
+    ok &= expect(s.pass.prepare(s.backend, 1280u, 700u, false, s.retire()) && s.gone.size() == 5u && fake::g_nrd.destroyed == 1u, "another height gives them up");
+    ok &= expect(s.pass.prepare(s.backend, 640u, 700u, false, s.retire()) && s.gone.size() == 10u && fake::g_nrd.destroyed == 2u, "and another width");
+    ok &= expect(s.pass.prepare(s.backend, 640u, 700u, true, s.retire()) && s.gone.size() == 15u && (fake::g_nrd.last.flags & 1u) == 0u, "and another mode");
     // Ahead of a stage's first frame, one at a time where the time is up.
     const auto past = std::chrono::steady_clock::now() - std::chrono::seconds(1);
     s.pass.release(s.retire());
@@ -262,6 +264,11 @@ bool a_frame_is_recorded_as_the_list_says() {
     ok &= expect(*reinterpret_cast<const std::uint32_t*>(s.uploads[0].data()) == 11u && *reinterpret_cast<const std::uint32_t*>(s.uploads[1].data()) == 1u,
                  "each pass's own numbers");
     ok &= expect(list[0].groups[0] == 120u && list[0].groups[1] == 68u, "over the part that is drawn");
+    NrdFrame shown = a_frame(6u);
+    shown.validation = true;
+    ok &= expect(s.frame(shown) && list.size() == 7u && s.uploads.size() == 5u && list[6].constants.at != list[5].constants.at &&
+                     *reinterpret_cast<const std::uint32_t*>(s.uploads[4].data()) != *reinterpret_cast<const std::uint32_t*>(s.uploads[3].data()),
+                 "a pass with other numbers has them sent");
     ok &= expect(fake::log().faults == 0u, "with nothing a real back end would refuse");
     return ok;
 }
@@ -276,10 +283,23 @@ bool the_settings_follow_the_preset_and_the_frame() {
     ok &= expect(close_to(told.common.motion_scale[0] * 960.0f, 1.0f, 1e-5f) && close_to(told.common.motion_scale[1] * 544.0f, 1.0f, 1e-5f) && told.common.motion_scale[2] == 1.0f,
                  "the motion in pixels of the part drawn, and in distance");
     ok &= expect(told.light.max_frames == 30u && told.light.checkerboard == 1u && told.light.reconstruct == 1u && told.light.anti_firefly == 1u && told.flags == 2u, "High");
+    // A 0 in these switches a filter or a memory off, and the light stays as grainy as its rays.
+    ok &= expect(told.light.max_fast_frames == 6u && told.light.max_stabilized_frames >= told.light.max_frames && told.light.history_fix_frames == 3u &&
+                     told.light.diffuse_prepass_radius == 30.0f && told.light.specular_prepass_radius == 50.0f && told.light.min_blur_radius == 1.0f &&
+                     told.light.max_blur_radius == 30.0f && told.sun.max_stabilized_frames == 5u,
+                 "every filter and every memory on");
+    ok &= expect(told.light.min_material_diffuse == 0.0f && told.light.min_material_specular == 0.0f, "no light from one kind of surface to another");
     ok &= expect(told.light.hit_distance[0] == words::kNrdReachNear && told.light.hit_distance[1] == words::kNrdReachGrows && told.light.hit_distance[2] == words::kNrdReachMirror,
                  "the reach the pictures were made with");
     ok &= expect(close_to(told.sun.to_light[1], 1.0f, 1e-5f), "the way to the sun, one long, in the world");
     f = a_frame(6u);
+    static constexpr float kSun[3] = {0.48f, 0.6f, 0.64f};
+    for (int i = 0; i < 3; ++i) {
+        f.to_sun[i] = 2.0f * (f.eye_from_world[i][0] * kSun[0] + f.eye_from_world[i][1] * kSun[1] + f.eye_from_world[i][2] * kSun[2]);
+    }
+    s.pass.prepare(s.backend, f.width, f.height, f.preset.performance, s.retire());
+    ok &= expect(s.pass.begin(f) && close_to(told.sun.to_light[0], kSun[0], 1e-4f) && close_to(told.sun.to_light[1], kSun[1], 1e-4f) && close_to(told.sun.to_light[2], kSun[2], 1e-4f),
+                 "whichever way the eye looks");
     const float jitter_then = told.common.jitter[0], clip_then = told.common.view_to_clip[0];
     f.used_width = 800u;
     f.ray[0] *= 960.0f / 800.0f;
@@ -311,6 +331,7 @@ bool a_refused_pass_shows_nothing_and_starts_again() {
                       : static_cast<void>(s.backend.end()));  // (nothing is recorded outside a frame's commands)
         static const char* const kFaults[] = {"a picture that is not there", "no upload memory", "a picture without a name", "settings it refuses", "no commands"};
         ok &= expect(!s.frame(a_frame(3u)) && s.pass.why() != nullptr, kFaults[fault]);
+        ok &= expect(fault != 0 || std::strcmp(s.pass.why(), "a picture it asks for is not there") == 0, "and what was missing is told");
         s.images[NEBULA_NRD_IN_SPECULAR] = specular;
         s.full = false;
         fake::g_nrd.strange_picture = 0u;

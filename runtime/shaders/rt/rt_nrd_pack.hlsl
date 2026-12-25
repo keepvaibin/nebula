@@ -7,7 +7,8 @@
 //     loses its history without that third number;
 //   the light on the body, the lamps' and the bounce's in one, and what the faces see, the reflections and the lamps' highlights in one, each with how far off what
 //     brings it stands, by how much of the light each is (rt_fused_hit). A face no ray was cast for (too rough, too dim) sees what the body sees;
-//   how far the history is to be trusted: whole but where a mirror's ray met a thing that changes by itself (a flame, a screen) or the pixel's own thing does.
+//   how far the history is to be trusted: whole but where a mirror's ray met a thing that changes by itself (a flame, a screen), the less so the rougher the mirror,
+//     or the pixel's own thing does.
 // Where half the pixels are traced (g_pass.y 1) the two lights lie side by side in the left half of their pictures: the body's of the pixels whose (x ^ y ^ frame) & 1 is
 // 0, the faces' of the others, each at half its pixel's place across. The reflections' rays are cast at the others too (rt_reflect_trace.hlsl); the lamps' highlights,
 // cast beside the body's light, come from the pixels beside. A signal the board left out at a pixel that asks for it is the mean of the nearest that has it on the
@@ -36,6 +37,8 @@ RT_FORMAT(r8) RWTexture2D<float> g_specular_trust : register(u5);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u6);
 
 static const float kNrdChanging = 0.3f;  // the trust in a history of what changes by itself
+// A face this rough shows no picture a change could be seen in: which of its rays meet the thing is chance, and a trust that follows chance keeps no history at all.
+static const float kNrdWide = 0.25f;
 static const float kNowhere = 60000.0f;  // pixels: no place in the frame before
 
 // What a pixel is made of, by kinds whose light the denoiser never mixes: a body, metal, a body under a coat, and what shows itself and takes none.
@@ -164,7 +167,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             const bool own = rt_lobe_changes(pixel);
             diffuse_trust = own ? kNrdChanging : 1.0f;
-            specular_trust = own ? kNrdChanging : mirrors ? lerp(1.0f, kNrdChanging, changing_share(pixel, size)) : 1.0f;
+            specular_trust = own ? kNrdChanging : mirrors ? lerp(1.0f, kNrdChanging, changing_share(pixel, size) * saturate(1.0f - rough / kNrdWide)) : 1.0f;
         }
     }
     g_view_z[id.xy] = view_z;

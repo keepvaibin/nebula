@@ -15,6 +15,13 @@ constexpr float kReach[3] = {300.0f, 0.1f, 20.0f};
 constexpr float kRange = 50000.0f;  // units: what lies farther is not denoised (rt_nrd_words.hlsli kNrdSkyZ is)
 // The planes of the projection it is told: it takes the picture's angles from the matrix and every depth from its own picture.
 constexpr float kNear = 1.0f, kFar = 2.0f * kRange;
+// How wide it filters and how long it remembers, at NVIDIA's own values. The plug-in takes a 0 in any of these as told: no filter, no memory.
+constexpr std::uint32_t kFastFrames = 6u;      // the short memory that keeps the long one from lagging
+constexpr std::uint32_t kStableFrames = 63u;   // the last pass's; it holds to max_frames where that is less
+constexpr std::uint32_t kMendedFrames = 3u;    // after a start, filled from wider about
+constexpr float kFirstReachBody = 30.0f, kFirstReachFaces = 50.0f;  // pixels: the filter before the memory
+constexpr float kReachLeast = 1.0f, kReachMost = 30.0f;             // pixels: the filter after it, settled and new
+constexpr std::uint32_t kSunStableFrames = 5u;
 
 }  // namespace
 
@@ -180,11 +187,18 @@ bool NrdPass::begin(const NrdFrame& frame) {
     if (library_->set_common(instance_, &common) != NEBULA_NRD_OK) {
         return refuse("it takes the frame's view and size for wrong ones");
     }
-    // What is left 0 is NVIDIA's own value.
+    // What is left 0 is NVIDIA's own value; the least kind of a surface is 0, so that no light crosses from one kind to another (rt_nrd_pack.hlsl nrd_kind).
     NebulaNrdReblurSettings light{};
     light.struct_size = sizeof(light);
     std::copy(std::begin(kReach), std::end(kReach), light.hit_distance);
     light.max_frames = frame.preset.max_frames;
+    light.max_fast_frames = kFastFrames;
+    light.max_stabilized_frames = kStableFrames;
+    light.history_fix_frames = kMendedFrames;
+    light.diffuse_prepass_radius = kFirstReachBody;
+    light.specular_prepass_radius = kFirstReachFaces;
+    light.min_blur_radius = kReachLeast;
+    light.max_blur_radius = kReachMost;
     light.anti_firefly = 1u;
     light.checkerboard = frame.preset.board ? 1u : 0u;
     light.reconstruct = frame.preset.reconstruct ? 1u : 0u;
@@ -193,6 +207,7 @@ bool NrdPass::begin(const NrdFrame& frame) {
     }
     NebulaNrdSigmaSettings sun{};
     sun.struct_size = sizeof(sun);
+    sun.max_stabilized_frames = kSunStableFrames;
     // The way to the sun in the world: back from the eye by the view's turn.
     float way[3]{};
     for (int column = 0; column < 3; ++column) {

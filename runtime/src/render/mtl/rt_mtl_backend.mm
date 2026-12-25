@@ -6,6 +6,7 @@
 // compiled as C++, every method is a refusal the core links against. With it, as Objective-C++: structures in
 // placement heaps, bottom- and top-level builds, refits, compaction, and the passes: the tracer's shaders as MSL
 // (platform/apple/tools/rt_shaders_msl.cpp; their argument indices: rt_mtl_indices.h), one compute pipeline each, images, counters.
+#include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_denoiser.h"
