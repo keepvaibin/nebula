@@ -4060,7 +4060,59 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
     FramePassTarget& current = dest;
     vk::Texture& texture = *current.texture;
     const FramePassGeometry sampling = frame_pass_geometry(w, h, *live_map_);
-    record_conversion_blit(texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y, source);
+    if (frame_copy_by_transfer(source == nullptr, layout)) {
+        // The drawn part of the scene target is read by a transfer, so the target is never sampled. A part of the picture's
+        // size is copied onto the picture (a float scene's clamped to its levels, as the draw ends them). A smaller one is
+        // resampled: a linear blit need not clamp at the part's edge, so the part is copied as it is into a second picture
+        // of the scene's size and format, and the conversion draw reads that.
+        const VkExtent2D part = scene_part();
+        const bool whole = part.width == w && part.height == h;
+        vk::Texture& scene = *live_->color;
+        FramePassTarget* aside = nullptr;
+        if (!whole) {
+            aside = &frame_pass_targets_[dest_key ^ (0xFEull << 48u)];
+            if (!aside->texture || aside->texture->width != scene.width || aside->texture->height != scene.height ||
+                aside->texture->format != scene.format) {
+                if (aside->texture) {
+                    retire(std::move(aside->texture));
+                }
+                aside->texture = vk::Context::get().create_texture(
+                    scene.width, scene.height, 1u, scene.format,
+                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, true, "scene part picture");
+                if (!aside->texture) {
+                    frame_pass_targets_.erase(dest_key ^ (0xFEull << 48u));
+                    return false;
+                }
+            }
+        }
+        vk::Texture& to = whole ? texture : *aside->texture;
+        end_scene_pass();
+        image_barrier(commands_, scene.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::CopySource,
+                      gpu::Contents::Keep, 1u);
+        image_barrier(commands_, to.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ShaderRead, gpu::Use::CopyDest,
+                      gpu::Contents::Discard, 1u);
+        VkImageBlit region{};
+        region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.srcOffsets[1] = region.dstOffsets[1] = {static_cast<std::int32_t>(part.width),
+                                                       static_cast<std::int32_t>(part.height), 1};
+        vkCmdBlitImage(commands_, scene.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
+        image_barrier(commands_, scene.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::CopySource, gpu::Use::ColorWrite,
+                      gpu::Contents::Keep, 1u);
+        image_barrier(commands_, to.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::CopyDest, gpu::Use::ShaderRead,
+                      gpu::Contents::Keep, 1u);
+        to.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        if (whole) {
+            reset_draw_bindings();
+            bind_scene();
+        } else {
+            record_conversion_blit(texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x,
+                                   sampling.step_y, &to);
+        }
+    } else {
+        record_conversion_blit(texture, w, h, layout, sampling.src_x, sampling.src_y, sampling.step_x, sampling.step_y,
+                               source);
+    }
     return publish_frame_pass(params, current.texture, textures);
 }
 
