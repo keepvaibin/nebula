@@ -1712,6 +1712,13 @@ pub fn table_class(read: Class, reviewed: bool, blend: u8, family: Family, wante
     }
 }
 
+/// Glass the tracer takes for something else than a pane by the index its review row gives it (rt_transmit.hlsl crystal and
+/// water_body, rt_bubble.hlsli kRtAirMost): a cut stone, a globe of water, a body of air.
+fn known_by_its_index(r: &Reading) -> bool {
+    use super::rt_census::{AIR_MOST, WATER_GLOBE_IOR, WATER_GLOBE_THICKNESS};
+    r.ior >= 1.7 || r.ior < AIR_MOST || (r.ior - WATER_GLOBE_IOR).abs() < 0.015 && r.thickness >= WATER_GLOBE_THICKNESS
+}
+
 /// The table's last word over the cook's guesses and the shipped review rows: the class its substance is, and the
 /// record's own numbers, so the tracer and the surface record say one thing of the surface.
 fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
@@ -1729,10 +1736,11 @@ fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
             r.thickness = 0.0;
         }
     }
-    // What no substance says of a pane stays the review row's: its silvering (a back-silvered floor, a ring) and, of a cut
-    // stone (index 1.7 and over), its index and skin.
+    // What no substance says of a pane stays the review row's: its silvering (a back-silvered floor, a ring) and the index
+    // and skin of what the tracer knows by its index: a cut stone (1.7 and over), a ball of water in glass (a water globe:
+    // as a window pane's 1.5 it bent the view, and the planet's far side and core were not seen in it) and a body of air.
     let pane = reviewed && r.class == Class::Glass;
-    if !(pane && r.ior >= 1.7) {
+    if !(pane && known_by_its_index(r)) {
         r.roughness = t.surface.roughness;
         r.ior = t.surface.ior;
     }
@@ -2709,6 +2717,24 @@ lake	Body	painted				0.24 0.51 0.68
         for (signature, model, material) in [(0x3ca38ad91670fa39u64, "grandstar", "GrandStarEmpty"), (0x8419a4ea1dfad51e, "capsulecage", "CrystalBackFace")] {
             let r = cooked(signature, model, material);
             assert!(r.class == Class::Glass && r.ior >= 1.7 && r.roughness <= 0.02, "{model}/{material}: a cut shell cooked index {}, roughness {}", r.ior, r.roughness);
+        }
+    }
+
+    /// A water globe (Snow Cap's, Space Junk's) and Mario's air bubble are known to the tracer by the index their review row
+    /// gives them: the table's substance (a window pane, a soap film) leaves it to them.
+    #[test]
+    fn the_table_leaves_a_water_globe_and_an_air_bubble_their_index() {
+        use super::super::rt_census::{AIR_BUBBLES, AIR_INDEX, WATER_GLOBES, WATER_GLOBE_IOR, WATER_GLOBE_THICKNESS};
+        let tables = super::super::materials_table::shipped().unwrap();
+        let globes = WATER_GLOBES.iter().zip([0x84b22feef4b19929u64, 0xd4b568f3ae87454b]).map(|(g, s)| (g, s, WATER_GLOBE_IOR));
+        for (&(model, material), signature, index) in globes.chain(AIR_BUBBLES.iter().map(|b| (b, 0xfea4a30960131460, AIR_INDEX))) {
+            let row = tables.materials.row(signature, model, material).unwrap_or_else(|| panic!("{model}/{material}: no row"));
+            let of = OfTable::new(row, tables.substances.get(&row.substance).unwrap());
+            let mut r = read(&painted());
+            r.signals.blend = 1;
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(r.class == Class::Glass && (r.ior - index).abs() < 1e-6, "{model}/{material}: cooked {:?}, index {}, not {index}", r.class, r.ior);
+            assert!(index < 1.1 || r.thickness >= WATER_GLOBE_THICKNESS, "{model}/{material}: a ball of water {} deep", r.thickness);
         }
     }
 
