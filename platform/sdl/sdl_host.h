@@ -8,6 +8,7 @@
 
 #include "galaxy/controller_roster.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/menu_pads.h"
 #include "galaxy/render/variable_refresh.h"
 
 #include <array>
@@ -177,6 +178,8 @@ struct InputState {
     galaxy::input::KeyboardMouseLevels keys{};
     // Gamepads, in the unified layout (input_bindings.h).
     std::array<galaxy::input::PadSample, kMaxPads> pads{};
+    // What of them is Nebula's menu's and not the game's (menu_pads.h).
+    galaxy::input::MenuPadHold pad_hold{};
     std::array<std::uint32_t, kMaxPads> pad_ids{};
     // Each pad's button icon model: the DualShock 3's and the GameCube pad's own buttons, else the family's.
     std::array<galaxy::input::ButtonIconModel, kMaxPads> pad_icons{};

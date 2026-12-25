@@ -428,6 +428,10 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
             state.motion[i] = {};
         }
     }
+    // A press the menu took (the one that closed it too) stays the menu's until it is let go.
+    for (in::PadSample& pad : state.pads) {
+        in::hold_from_game(pad, state.pad_hold);
+    }
     // The input mode's own devices. Auto takes them all.
     const galaxy::RuntimeInputMode input_mode = galaxy::get_runtime_input_mode_state().mode;
     const bool use_keyboard =

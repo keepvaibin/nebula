@@ -285,9 +285,17 @@ struct ControlsConfig {
 
 // A key (virtual-key code) one of `bindings` names as a key; KeyPosition sources are to be turned into keys first
 // (key_positions.h key_position_labels).
+// Shift, Control and Alt match with and without a side (Windows' window keys come without one).
 [[nodiscard]] constexpr bool bindings_take_key(const TargetBindings& bindings, std::uint8_t vk) noexcept {
+    // VK_SHIFT, VK_CONTROL, VK_MENU for their left and right keys (0xA0 .. 0xA5); any other key itself.
+    const auto unsided = [](std::uint8_t key) {
+        return key >= 0xA0u && key <= 0xA5u ? static_cast<std::uint8_t>(0x10u + (key - 0xA0u) / 2u) : key;
+    };
     for (const InputSource& source : bindings) {
-        if (source.kind == SourceKind::Key && source.code == vk && vk != 0u) return true;
+        if (source.kind == SourceKind::Key && vk != 0u &&
+            (source.code == vk || source.code == unsided(vk) || unsided(source.code) == vk)) {
+            return true;
+        }
     }
     return false;
 }

@@ -71,6 +71,7 @@ struct NativeSettingsPadState {
     std::uint16_t repeat{};    // the held direction that auto-repeats
     std::uint64_t repeat_at_ms{};
     std::uint64_t repeat_since_ms{};  // when the repeating direction was pressed
+    bool menu_acted{};                // Menu, still held, has been given to the open menu
 };
 
 struct NativeSettingsPadStep {
@@ -121,9 +122,11 @@ struct NativeSettingsPadStep {
     if (stick_x >= kStickPress) held |= kRight;
     const auto pressed = static_cast<std::uint16_t>(held & ~state.previous);
     state.previous = held;
+    if ((held & kStart) == 0u) state.menu_acted = false;
 
     if ((held & kChord) == kChord && (pressed & kChord) != 0u) {
-        emit(kKeyToggle);
+        // Menu a moment before View has closed the menu already: the chord must not open it again.
+        if (!state.menu_acted) emit(kKeyToggle);
         state.hidden = buttons;
         state.repeat = 0u;
         step.game_neutral = true;
@@ -138,6 +141,7 @@ struct NativeSettingsPadStep {
             state.repeat = 0u;
         } else if ((pressed & kStart) != 0u) {
             emit(kKeyMenu);
+            state.menu_acted = true;
             state.repeat = 0u;
         } else {
             if ((pressed & kShoulderLeft) != 0u) emit(kKeyPreviousPage);
