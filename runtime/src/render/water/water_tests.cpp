@@ -3987,8 +3987,24 @@ void test_water_light() {
     }
     check(steep >= reach && steep <= 45.0f && shore({0.0f, 0.0f, 7.0f, 10.0f}, even, wall, steep) == 4.25f && shore({0.0f, 0.0f, 0.0f, 0.0f}, even, wall, steep) == 0.0f,
           "shore foam: a beach's edge keeps its own, and so does water over what stands above it");
-    check(flat.find("constfloat4wet=beds+step(beds,0.0f)*kDeepDepth;constfloatleast=min(min(wet.x,wet.y),min(wet.z,wet.w));constfloat4beach=shares*step(beds,min(min(beds.x,beds.y),"
-                    "min(beds.z,beds.w))+kShoreWall);shore=least>kShoreSteep&&any(beds>0.0f)?least:dot(beach,beds)/max(dot(beach,float4(1.0f,1.0f,1.0f,1.0f)),1e-4f);") !=
+    // The top edge of a wall a hand under water: one shallow texel with the basin's floor round it (Buoy Base, texel (182, 16)). A corner of a
+    // beach over a floor within reach has shallow water on two sides.
+    const float under = shader_constant(sea, "kShoreUnder")[0], close = shader_constant(sea, "kShoreNear")[0];
+    const auto edge = [&](std::array<float, 4> beds, std::array<float, 4> round, float sides) {
+        const float most = *std::min_element(beds.begin(), beds.end()) + wall;
+        const bool dropped = std::any_of(beds.begin(), beds.end(), [&](float b) { return b > most && b <= under; });
+        const auto shallow = std::count_if(round.begin(), round.end(), [&](float b) { return b > 0.0f && b <= close; });
+        return dropped && static_cast<float>(shallow) < sides ? steep : shore(beds, even, wall, steep);
+    };
+    const std::array<float, 4> top{359.8f, 357.0f, 359.0f, 8.5f};
+    check(under >= 500.0f && under <= 2000.0f && close >= reach && close <= wall && edge(top, {357.0f, 0.0f, 359.0f, 12.0f}, 2.0f) >= reach && edge(top, {357.0f, 0.0f, 359.0f, 12.0f}, 0.0f) < reach,
+          "shore foam: none on the top edge of a wall under water (planted: its one texel fills the cell)");
+    check(edge(top, {357.0f, 14.0f, 359.0f, 12.0f}, 2.0f) == 8.5f && edge(beach, {4298.0f, 0.0f, 0.0f, 9.0f}, 2.0f) < reach, "shore foam: a beach's corner keeps its own");
+    check(flat.find("[branch]if(least<=kShoreSteep&&any((1.0f-kept)*step(beds,kShoreUnder)>0.0f)){constint2at=i0+(wet.x==least?int2(0,0):wet.y==least?int2(1,0):wet.z==least?int2(0,1):int2(1,1));") !=
+                  std::string::npos && flat.find("shore=dot(step(round_,kShoreNear)*(1.0f-step(round_,0.0f)),float4(1.0f,1.0f,1.0f,1.0f))>1.5f?shore:kShoreSteep;}returndot(shares,beds);") != std::string::npos,
+          "shore foam: its neighbours are asked, the waves' depth stays every texel's");
+    check(flat.find("constfloat4wet=beds+step(beds,0.0f)*kDeepDepth;constfloatleast=min(min(wet.x,wet.y),min(wet.z,wet.w));constfloat4kept=step(beds,min(min(beds.x,beds.y),"
+                    "min(beds.z,beds.w))+kShoreWall);constfloat4beach=shares*kept;shore=least>kShoreSteep&&any(beds>0.0f)?least:dot(beach,beds)/max(dot(beach,float4(1.0f,1.0f,1.0f,1.0f)),1e-4f);") !=
                   std::string::npos && count_of(flat, ",stretch,shore,variance,meta);") == 1u && count_of(flat, ",long_,shore,unseen,seen);") == 1u,
           "shore foam: that depth is what the foam is given");
 }
