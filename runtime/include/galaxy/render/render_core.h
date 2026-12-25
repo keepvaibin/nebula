@@ -206,7 +206,7 @@ public:
         const std::uint32_t left = pipelines_.pending() + (count > queued ? count - queued : 0u);
         return {static_cast<std::uint32_t>(pipelines_.created()), left, pipelines_.later(),
                 rt::rt_active() ? 0u : std::min(pipelines_.vis_left(), left), g_rt_pipelines_made.load(std::memory_order_acquire),
-                g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm()};
+                g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm(), pipelines_.compiles()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
     void set_start_prepared() noexcept { start_prepared_.store(true, std::memory_order_release); }

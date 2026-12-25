@@ -120,6 +120,8 @@ public:
     [[nodiscard]] bool warm() const noexcept { return warm_.load(std::memory_order_acquire); }
     // Looked at, and it does not: a first start, or the first after an update or a new driver.
     [[nodiscard]] bool cold() const noexcept { return warm_decided_.load(std::memory_order_acquire) && !warm(); }
+    // cold(), and known from the renderer's own cache file: where it keeps none, the driver's own cache may still hold everything.
+    [[nodiscard]] bool compiles() const noexcept { return compiles_.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint64_t created() const noexcept { return created_.load(std::memory_order_relaxed); }
     // Pipelines a draw wanted before the workers had made them (missing): each form once, a timeline event each.
     [[nodiscard]] std::uint64_t misses() const noexcept { return misses_.load(std::memory_order_relaxed); }
@@ -291,7 +293,7 @@ private:
     std::atomic<std::uint64_t> start_settings_{0u};
     std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
     std::atomic<std::uint32_t> vis_left_{0u}, vis_needed_{0u};
-    std::atomic<bool> warm_{false}, warm_decided_{false};
+    std::atomic<bool> warm_{false}, warm_decided_{false}, compiles_{false};
     std::filesystem::path targets_file_;
     std::unordered_set<std::uint64_t> target_cached_;  // in the cache the driver took at the start
     std::unordered_set<std::uint64_t> target_stored_;  // put in the cache by this run, or there from the start

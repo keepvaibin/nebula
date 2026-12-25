@@ -43,4 +43,15 @@ private:
     std::chrono::milliseconds waited_{0};
 };
 
+// A start that compiles (its settings' first, or the first after an update or a new driver) shows its preparing screen at once.
+// One with everything in the driver's cache only loads it, and so may one whose cache is the system's own, which tells nothing
+// (Metal, Direct3D 11): the tracer's passes alone take a fast PC 0.6 s, so the screen flashed by at every start. Its screen
+// comes when the loading takes longer than this.
+inline constexpr std::chrono::milliseconds kStartLoadQuiet{3000};
+
+// NEBULA_OPTION_PREPARATION while the start waits: 2 with the screen, 1 without it.
+[[nodiscard]] constexpr std::uint32_t start_wait_phase(bool compiles, std::chrono::milliseconds waited) noexcept {
+    return compiles || waited >= kStartLoadQuiet ? 2u : 1u;
+}
+
 }  // namespace galaxy

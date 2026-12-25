@@ -4530,7 +4530,7 @@ uint32_t svc_option(void*, uint32_t what) {
             gPipelinesPrepared = true;
             galaxy::render::set_start_prepared();
         }
-        return gPipelinesPrepared ? 0u : 2u;
+        return gPipelinesPrepared ? 0u : galaxy::start_wait_phase(galaxy::render::pipeline_progress().compiles, gScenePipelinesWait.waited());
 #else
         return 0u;
 #endif

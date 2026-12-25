@@ -101,6 +101,7 @@ struct PipelineProgress {
     std::uint32_t traced = 0u;                     // of `left`: the forms the tracer alone draws, while it does not draw yet
     std::uint32_t passes_done = 0u, passes = 0u;  // the tracer's passes made, and being made
     bool warm = false;
+    bool compiles = false;  // the driver's cache does not hold the start's set: made from nothing (galaxy::start_wait_phase)
 
     // What the first start's screen waits for: all of it, so the next start has nothing to compile.
     [[nodiscard]] constexpr std::uint32_t left_for_start() const noexcept { return passes + (warm ? 0u : left + later); }

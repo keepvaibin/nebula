@@ -116,6 +116,21 @@ int main() {
                          "one made late starts the 60 s again, once");
     }
 
+    // The start's screen: at once while it compiles; a start that only loads what an earlier one made shows none, unless it takes long.
+    {
+        const Clock::time_point t0 = Clock::now();
+        galaxy::LoadWait start;
+        bool screen = false;
+        for (std::uint32_t ms = 0u; ms < 620u; ms += 16u) {  // the tracer's 72 passes out of the driver's cache, as measured on the player's PC
+            passed &= expect(start.waits(72u - ms / 9u, ms / 9u, t0 + std::chrono::milliseconds(ms)), "the start waits for the passes");
+            screen |= galaxy::start_wait_phase(false, start.waited()) != 1u;
+        }
+        passed &= expect(!screen, "a start with everything in the driver's cache shows no screen, though the title waits");
+        passed &= expect(galaxy::start_wait_phase(true, 0ms) == 2u && galaxy::start_wait_phase(true, 600ms) == 2u, "one that compiles shows it from the start");
+        passed &= expect(galaxy::start_wait_phase(false, 2999ms) == 1u && galaxy::start_wait_phase(false, 3000ms) == 2u,
+                         "and one whose loading takes long shows it after 3 s");
+    }
+
     // What each wait is for, and how far it is.
     {
         galaxy::render::PipelineProgress cold{.done = 100u, .left = 60u, .later = 10u, .traced = 40u, .passes_done = 1u, .passes = 3u};

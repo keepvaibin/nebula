@@ -1085,6 +1085,7 @@ void Pipelines::decide_warm() noexcept {
             targets_unsaved_ = true;  // written again for this run's programs and settings once its start's set drains
         }
         warm_.store(warm, std::memory_order_release);
+        compiles_.store(kept && !warm, std::memory_order_release);
         warm_decided_.store(true, std::memory_order_release);
         std::fprintf(stderr, "[pipelines] %s\n",
                      warm ? "the driver's cache holds the start's set: loaded behind the game, nothing waits for it"
