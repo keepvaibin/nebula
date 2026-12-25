@@ -354,6 +354,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(nebula_sdl_rt_dir "${rt}/render/rt")
     target_sources(galaxy_render_vk PRIVATE
         "${nebula_sdl_rt_dir}/rt_denoiser.cpp"
+        "${nebula_sdl_rt_dir}/rt_nrd_library.cpp"
+        "${nebula_sdl_rt_dir}/rt_nrd_pass.cpp"
         "${nebula_sdl_rt_dir}/rt_geometry.cpp"
         "${nebula_sdl_rt_dir}/rt_omm_upload.cpp"
         "${nebula_sdl_rt_dir}/rt_pose_pass.cpp"
