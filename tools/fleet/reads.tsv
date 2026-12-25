@@ -91,14 +91,7 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear_glass.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_common.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_counters.hlsli
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_blur.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_common.hlsli
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_preblur.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_rays.hlsli
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_short.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_temporal.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_tile.hlsli
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_denoise_time.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_environment.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_frame.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_fur.hlsli
@@ -142,12 +135,8 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sharc.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_signals.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_skin.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sky.hlsli
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_specular.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_blur.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_soft.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_tiles.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface_clear.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface_groups.hlsli

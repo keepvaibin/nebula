@@ -82,12 +82,8 @@ constexpr BucketName kBucketOf[] = {
     {"apply-reference", FrameBucket::Finish}, {"reflect-out", FrameBucket::Finish}, {"reflect-out-raw", FrameBucket::Finish},
     {"paths-out", FrameBucket::Finish}, {"accumulate-first", FrameBucket::Finish},
     {"accumulate", FrameBucket::Finish}, {"accumulate-back", FrameBucket::Finish},
-    {"sun-tiles", FrameBucket::Denoise}, {"sun-time", FrameBucket::Denoise}, {"sun-blur", FrameBucket::Denoise},
-    {"sun-blur-last", FrameBucket::Denoise},
     {"clear-time", FrameBucket::Denoise},
-    {"denoise-preblur", FrameBucket::Denoise}, {"denoise-temporal", FrameBucket::Denoise},
-    {"denoise-blur", FrameBucket::Denoise}, {"denoise-short", FrameBucket::Denoise}, {"denoise-blur-last", FrameBucket::Denoise}, {"raw-hold", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
-    {"sun-raw", FrameBucket::DirectLight},
+    {"raw-hold", FrameBucket::Denoise}, {"rr-guides", FrameBucket::Denoise},
     // A developer's measure of the signals (--diagnostics rt-signals, rt-signal-*), never in play.
     {"signal-sun", FrameBucket::Finish}, {"signal-lamps", FrameBucket::Finish}, {"signal-highlights", FrameBucket::Finish},
     {"signal-reflections", FrameBucket::Finish}, {"signal-bounce", FrameBucket::Finish},

@@ -28,7 +28,7 @@
 #include "rt_frame.hlsli"
 #include "../pbr/display_transform.hlsli"
 #include "rt_light_wide.hlsli"
-#include "rt_denoise_packed.hlsli"  // the traced picture's word
+#include "rt_light_words.hlsli"  // the traced picture's word
 
 Texture2D<float4> g_from : register(t5);
 Texture2D<uint> g_added : register(t9);     // to light: the traced picture (rt_apply.hlsl), 0 where the scene's colour stayed

@@ -865,7 +865,7 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
     // at the first set (C10).
     constexpr std::uint32_t kStorageBuffers = vk_pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     static_assert(kStorageBuffers == kPassBuffers + 2u + kPassMeshBuffers + 4u, "every storage buffer slot counted");
-    // Work groups: rt_omm.hlsl [numthreads(256, 1, 1)] and rt_sun_tiles.hlsl [numthreads(16, 16, 1)] are above the
+    // Work groups: rt_omm.hlsl [numthreads(256, 1, 1)] and rt_sun.hlsl [numthreads(16, 16, 1)] are above the
     // minimum every Vulkan device must take (128 invocations, 128 across); a change there changes these.
     if (device_limits.maxComputeWorkGroupInvocations < 256u || device_limits.maxComputeWorkGroupSize[0] < 256u ||
         device_limits.maxComputeWorkGroupSize[1] < 16u) {

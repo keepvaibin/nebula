@@ -46,7 +46,7 @@ bool half_enough(float roughness, uint item) {
 
 // How far over the face a mirror ray turned under it is laid (mirror_ray): along the face, just off it.
 static const float kReflectLift = 0.02f;
-// A lobe wider than kDullRough that mirrors under kDullLeast sees what the body sees: no ray, I in its place (rt_denoise_preblur.hlsl).
+// A lobe wider than kDullRough that mirrors under kDullLeast sees what the body sees: no ray, I in its place.
 static const float kDullRough = 0.65f, kDullLeast = 0.02f;
 
 struct MirrorRay {

@@ -28,7 +28,7 @@
 // between trees. Not over the sky: the game's sky is a picture with its own air painted in (the volume's reach of air
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
-// Factor and Added are one word a pixel each (rt_denoise_packed.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
+// Factor and Added are one word a pixel each (rt_light_words.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
 // Pass constants: g_pass.w bit 0 the lamps' raw light (t13), bit 1 the denoiser's diffuse (t14: the raw two are not read), bit 2 the raw I (t16), both as traced this
 // frame, their lone rays held (rt_raw_hold.hlsl); bit 3 the specular picture (t17; not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11;
 // its part off: none). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
@@ -48,7 +48,7 @@
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
-Texture2D<float4> g_sun_v : register(t11);     // rgb V filtered (rt_sun_blur's last step)
+Texture2D<float4> g_sun_v : register(t11);     // rgb V
 Texture2D<float4> g_material : register(t12);
 Texture2D<uint> g_lamps : register(t13);       // D raw (rt_lights.hlsl), a word as the denoiser's; bit 0
 Texture2D<uint> g_diffuse : register(t14);     // DiffuseOut: D + I, the light on the body from all but the sun; bit 1

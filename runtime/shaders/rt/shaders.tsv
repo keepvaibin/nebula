@@ -5,9 +5,6 @@ surface	rt_surface.hlsl	main	table
 sun	rt_sun.hlsl	main	table
 lights	rt_lights.hlsl	main	table
 noise_fill	rt_noise_fill.hlsl	main	table
-sun_tiles	rt_sun_tiles.hlsl	main	table
-sun_time	rt_sun_time.hlsl	main	table
-sun_blur	rt_sun_blur.hlsl	main	table
 reactive	rt_reactive.hlsl	main	table
 reference	rt_reference.hlsl	main	table
 reference_out	rt_reference_out.hlsl	main	table
@@ -38,15 +35,9 @@ clear_time	rt_clear_time.hlsl	main	table
 pose	rt_pose.hlsl	main	table
 light_boundary	rt_light_boundary.hlsl	main	table
 signals	rt_signals.hlsl	main	table
-signals_light	rt_signals_light.hlsl	main	table
 surface_clear	rt_surface_clear.hlsl	main	table
 apply_lens	rt_apply_lens.hlsl	main	table
 sun_soft	rt_sun_soft.hlsl	main	table
-denoise_preblur	rt_denoise_preblur.hlsl	main	table
-denoise_temporal	rt_denoise_temporal.hlsl	main	table
-denoise_blur	rt_denoise_blur.hlsl	main	table
-denoise_blur_last	rt_denoise_blur_last.hlsl	main	table
-denoise_short	rt_denoise_short.hlsl	main	table
 lines	rt_lines.hlsl	main	table
 line_light	rt_line_light.hlsl	main	table
 raw_hold	rt_raw_hold.hlsl	main	table

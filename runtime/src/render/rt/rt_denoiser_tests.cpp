@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The denoiser plumbing (galaxy/render/rt/rt_denoiser.h and rt_denoiser_dlssd.h): which tier a run uses from the caps it
 // has, the options Streamline's Ray Reconstruction is given (the latest transformer preset on every mode, linear HDR colour,
-// packed normals), the built-in denoiser's three passes, its histories starting over once a shot
-// (ShotContinuityTracker), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
+// packed normals), the Metal fallback's names, and no trace of the retired third-party tier in the sources.
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_denoiser_dlssd.h"
 #include "galaxy/render/render_config.h"
@@ -140,67 +139,6 @@ bool the_dlssd_options_pin_the_latest_model() {
     return ok;
 }
 
-// The built-in denoiser: three passes over the two signals, and Low's short form two, in their order, each its own shader and node, each writing light past a
-// display's range. Planted: a pass out of its place, a pass that writes bytes, the long form taken for the short.
-bool the_builtin_denoisers_passes() {
-    bool ok = expect(kBuiltInPassCount == 3u && kBuiltInShortCount == 2u, "three passes, and two");
-    const std::vector<BuiltInPass> three{{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rg32ui, "denoise-preblur"},
-                                         {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rg32ui, "denoise-temporal"},
-                                         {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::R32ui, "denoise-blur"}};
-    const std::vector<BuiltInPass> two{{BuiltInStep::Short, RtShader::DenoiseShort, ImageFormat::Rg32ui, "denoise-short"},
-                                       {BuiltInStep::Blur, RtShader::DenoiseBlurLast, ImageFormat::R32ui, "denoise-blur-last"}};
-    const auto right = [](std::span<const BuiltInPass> passes, const std::vector<BuiltInPass>& want) {
-        return std::equal(passes.begin(), passes.end(), want.begin(), want.end(), [](const BuiltInPass& pass, const BuiltInPass& wanted) {
-            return pass.step == wanted.step && pass.shader == wanted.shader && holds_light(pass.writes) && pass.node != nullptr && std::strcmp(pass.node, wanted.node) == 0;
-        });
-    };
-    ok &= expect(right(builtin_denoiser_passes(), three), "before time, over time, over space: each its shader and node, in light");
-    ok &= expect(right(builtin_denoiser_passes(true), two) && !right(builtin_denoiser_passes(true), three), "Low: before and over time in one, then over space");
-    std::vector<BuiltInPass> planted = three;
-    std::swap(planted[1], planted[2]);
-    ok &= expect(!right(planted, three), "a pass out of its place is told");
-    std::swap(planted[1], planted[2]);
-    planted[2].writes = ImageFormat::Rgba8;
-    ok &= expect(!right(planted, three), "a pass that writes bytes is told");
-    ok &= expect(!holds_light(ImageFormat::Rgba8) && !holds_light(ImageFormat::Rgb10a2), "the check refuses other formats");
-    ok &= expect(kRtSameFacing == 0.96f, "a history or tap keeps its facing within 0.96");
-    return ok;
-}
-
-PictureRequest picture(std::uint64_t step, std::uint64_t shot, CutReason reason, std::uint32_t index) {
-    PictureRequest p;
-    p.step_index = step;
-    p.shot_id = shot;
-    p.cut_reason = reason;
-    p.picture_index = index;
-    return p;
-}
-
-// The histories start over once a shot: at the first picture, and at the first picture of each newer shot, however many
-// pictures its cutting step has; never within a shot; never for an older shot's picture.
-bool the_histories_start_over_once_a_shot() {
-    bool ok = true;
-    BuiltInDenoiser d;
-    std::uint32_t index = 0u;
-    ok &= expect(d.reset_at(picture(1u, 1u, CutReason::FirstStep, index++)), "the first picture starts the histories");
-    for (std::uint64_t step = 2u; step < 6u; ++step) {
-        for (int sub = 0; sub < 4; ++sub) {  // four pictures a step (240 Hz)
-            ok &= expect(!d.reset_at(picture(step, 1u, CutReason::None, index++)), "within the shot: no reset");
-        }
-    }
-    unsigned resets = 0u;
-    for (int sub = 0; sub < 4; ++sub) {  // the step that cut: four pictures of shot 2
-        resets += d.reset_at(picture(6u, 2u, CutReason::CameraMove, index++)) ? 1u : 0u;
-    }
-    ok &= expect(resets == 1u, "a camera's cut: one reset, at the shot's first picture");
-    ok &= expect(!d.reset_at(picture(5u, 1u, CutReason::None, index++)), "an older shot's picture resets nothing");
-    ok &= expect(d.reset_at(picture(7u, 3u, CutReason::GameCut, index++)), "a game cut: the next shot starts over");
-    ok &= expect(d.resets() == 3u && d.shot() == 3u, "three shots, three resets");
-    d.forget();
-    ok &= expect(d.reset_at(picture(8u, 3u, CutReason::None, index++)), "histories lost (a resize): the next picture starts over");
-    return ok;
-}
-
 std::string read_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     std::ostringstream text;
@@ -327,8 +265,6 @@ int main(int argc, char** argv) {
     ok &= metal_has_its_own_tiers();
     ok &= the_tiers_have_distinct_names();
     ok &= the_dlssd_options_pin_the_latest_model();
-    ok &= the_builtin_denoisers_passes();
-    ok &= the_histories_start_over_once_a_shot();
     ok &= the_retired_tier_is_gone(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();
     ok &= the_renderers_run_and_log_the_fallback(root);

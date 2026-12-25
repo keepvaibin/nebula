@@ -162,12 +162,12 @@ constexpr std::uint32_t kRtSignalWords = 64u;
 void rt_print_signals(std::uint64_t frame, const std::uint32_t* bins) {
     static constexpr const char* kSignals[] = {"sun", "lamps", "highlights", "reflections", "bounce", "near", "clear"};
     static constexpr struct { unsigned word; bool sum; const char* name; } kWords[] = {
-        {1u, false, "left_out"}, {2u, true, "raw"}, {3u, true, "time"}, {4u, true, "result"}, {5u, true, "raw_off_time"},
+        {1u, false, "left_out"}, {2u, true, "raw"}, {3u, true, "time"}, {5u, true, "raw_off_time"},
         {6u, true, "grain"}, {7u, false, "bright_specks"}, {8u, false, "dark_specks"}, {9u, false, "spikes"},
-        {10u, true, "spike_light"}, {17u, true, "deviation"}, {11u, false, "age1"}, {12u, false, "age4"}, {13u, false, "age8"},
+        {10u, true, "spike_light"}, {11u, false, "age1"}, {12u, false, "age4"}, {13u, false, "age8"},
         {14u, false, "age16"}, {15u, false, "age32"}, {16u, false, "older"}, {18u, false, "kept"}, {19u, false, "no_frame_before"},
         {20u, false, "unknown_before"}, {21u, false, "off_picture"}, {22u, false, "other_item"}, {23u, false, "other_distance"},
-        {24u, false, "other_facing"}, {25u, true, "change"}, {26u, false, "moves_itself"}, {31u, false, "far_end_moved"},
+        {24u, false, "other_facing"}, {25u, true, "change"}, {26u, false, "moves_itself"}, 
         {27u, false, "alone"}, {28u, false, "taps_to_5"}, {29u, false, "taps_to_15"}, {30u, false, "taps_to_24"},
         {32u, false, "lamp_kept"}, {33u, false, "lamp_changed"}, {34u, false, "no_lamp"}, {35u, false, "lamp_gone"}};
     for (std::size_t s = 0; s < std::size(kSignals); ++s) {

@@ -3,12 +3,12 @@
 // The path-traced reference's means (rt_reference.hlsl, --diagnostics rt-paths) as the images the real-time passes
 // leave for the composite, in their own encodings, so the reference picture is the real-time composite (rt_apply's
 // lit form) over the truth of each signal and differs from a preset's by its estimates alone:
-//   SunOut       rgb V, the sun's visibility (rt_sun_blur's last step's), 1 where no surface is;
+//   SunOut       rgb V, the sun's visibility, 1 where no surface is;
 //   DiffuseOut   rgb D + I, every local light shadowed with the sky and bounce light, the open sky where no surface is;
-//   SpecularOut  rgb the radiance the pixel's lobe sees; where it has none, I (rt_denoise_blur.hlsl's two).
+//   SpecularOut  rgb the radiance the pixel's lobe sees; where it has none, I.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
-#include "rt_denoise_packed.hlsli"
+#include "rt_light_words.hlsli"
 
 Texture2D<float4> g_v : register(t9);       // rgb V, a the samples
 Texture2D<float4> g_d : register(t10);      // rgb D
