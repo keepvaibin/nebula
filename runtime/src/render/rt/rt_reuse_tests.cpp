@@ -1749,6 +1749,33 @@ static void a_disc_lies_along_a_bend() {
     std::printf("of a wide disc's taps %.0f in a hundred meet a bevel three pixels wide: %s\n", 100.0 * share, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// Where another denoiser follows, a pixel takes a kept sample over from another pixel of its square each frame (rt_shuffled): no two pixels take the
+// same one, none reaches over three pixels, the checkerboard's traced pixels take traced ones, and a sample moves on every frame. The fault: each
+// takes its own, and a bright sample stands on one pixel for as long as it is kept.
+static void a_kept_sample_moves_on() {
+    std::mt19937 any(5u);
+    bool whole = true;
+    int stood = 0, asked = 0;
+    for (int frame = 0; frame < 64; ++frame) {
+        const uint turn = any();
+        std::vector<int> taken;
+        for (int y = 8; y < 24; ++y) {
+            for (int x = 8; x < 24; ++x) {
+                const int2 from = g_blind ? int2(x, y) : rt_shuffled(int2(x, y), turn);
+                whole = whole && std::abs(from.x - x) <= 3 && std::abs(from.y - y) <= 3 && ((from.x + from.y) & 1) == ((x + y) & 1);
+                taken.push_back(from.y * 64 + from.x);
+                stood += from.x == x && from.y == y ? 1 : 0;
+                ++asked;
+            }
+        }
+        std::sort(taken.begin(), taken.end());
+        whole = whole && std::adjacent_find(taken.begin(), taken.end()) == taken.end();
+    }
+    const bool moves = stood == 0, good = g_blind ? !moves : moves && whole;
+    g_ok = g_ok && good;
+    std::printf("of the samples handed on %d of %d stay on their pixel: %s\n", stood, asked, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // A lamp's light on a ceiling over a dark floor goes out, or comes on: how much of the change the bounce still lacks three rays after, eight and sixteen, over
 // all pixels, and the most any pixel shows against the lit truth. The fault: no kept sample is looked at again.
 static void a_light_that_changes() {
@@ -3186,6 +3213,7 @@ int main() {
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();
         a_disc_lies_along_a_bend();
+        a_kept_sample_moves_on();
         a_slope_is_no_grain();
         asked_and_sure();
         a_light_that_changes();

@@ -13,6 +13,19 @@
 #define RT_OUT(type) out type
 #endif
 
+// ---- Whose kept bounce sample a pixel takes over where another denoiser follows (raw signals: rt_walk.h kRtRawSignals): one's of its own square of four
+// by four, another each frame, all the picture's the same way (`turn`: a number of the frame's), and none taken twice (Wyman and Panteleev's
+// permutation sampling). Handed on from the pixel's own place a bright sample stood there for as long as it was kept: no noise to that denoiser
+// but the cloth's own pattern, which it drew sharp, a sleeve full of red sparks. The square's own checkerboard stays as it is.
+int2 rt_shuffled(int2 at, uint turn) {
+    const int across = int(turn & 3u), down = int(turn >> 2u & 3u);
+    return int2(((at.x + across) ^ 3) - across, ((at.y + down) ^ 3) - down);
+}
+// Only from the same piece of surface: `facing` the two normals' dot, `away` and `other` their distances.
+bool rt_same_piece(float facing, float away, float other) {
+    return facing >= 0.9f && abs(other - away) < 0.01f * away + 1.0f;
+}
+
 // ---- Perceptual colour: x = log2(1 + luma), y and z the orange and the green chroma as shares of the luma (Co within -2 to
 // 2, Cg within -1 to 1), weighed by x. A light of 0.002 is told from one of 0.004 as surely as 1 from 2, and red from blue of one
 // brightness; near black the chroma counts for as little as the light does.
