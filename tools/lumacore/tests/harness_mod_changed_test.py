@@ -63,6 +63,7 @@ USERS = {
     "runtime/include/galaxy/render/mtl/renderer_mtl.h", "runtime/include/galaxy/render/renderer_d3d12.h", "runtime/include/galaxy/render/vk/renderer_vk.h",
     "runtime/src/render/core/program_table.cpp", "runtime/src/render/d3d11/compile_stage_d3d11.cpp", "runtime/src/runtime_settings.cpp",
     "runtime/src/ui/native_settings.cpp", "runtime/src/ui/refused/allowed.cpp", "runtime/src/ui/refused/mods_setter_without_token.cpp",
+    "runtime/include/galaxy/ui/log_groups.h",
 }
 MOD_HEADER = re.compile(rb'^\s*#\s*include\s*[<"](?:luma[a-z_]*\.h|galaxy/(?:[a-z0-9_]+/)*(?:mod|luma)[a-z_]*\.h)[>"]', re.M)
 including = {p.relative_to(TREE).as_posix() for top in ("runtime", "native", "platform") for p in (TREE / top).rglob("*")
