@@ -161,6 +161,10 @@ float sea_bed_texel(SeaBody b, int2 at, uint2 size) {
 // shallowest texels alone: along a beach the ones under the dry sand hold what lies far under it (4,300 units at Beach Bowl), and
 // blended in they made the last strip before the sand the deep, cell by cell.
 static const float kShoreWall = 100.0f;  // units: a bed that falls away by more within a texel (25) is no beach
+// Told from the foot of a wall that stands in deep water by how far under the deep ones lie: a wall's stand on the basin's own floor and count,
+// so the depth falls away from it at once. Left out there, one texel on the wall made its whole cell depth 0 and the swash drew white squares
+// along the rim and the foot of Gusty Garden's fountain.
+static const float kShoreUnder = 1000.0f;
 float sea_bed(SeaBody b, float2 p, out float shore) {
     shore = kDeepDepth;
     const uint2 size = uint2(b.bed_size & 0xFFFFu, b.bed_size >> 16u);
@@ -176,7 +180,7 @@ float sea_bed(SeaBody b, float2 p, out float shore) {
     const float4 beds = float4(sea_bed_texel(b, i0, size), sea_bed_texel(b, i0 + int2(1, 0), size), sea_bed_texel(b, i0 + int2(0, 1), size),
                                sea_bed_texel(b, i0 + int2(1, 1), size));
     const float4 shares = float4((1.0f - t.x) * (1.0f - t.y), t.x * (1.0f - t.y), (1.0f - t.x) * t.y, t.x * t.y);
-    const float4 beach = shares * step(beds, min(min(beds.x, beds.y), min(beds.z, beds.w)) + kShoreWall);
+    const float4 beach = shares * step(beds, max(min(min(beds.x, beds.y), min(beds.z, beds.w)) + kShoreWall, kShoreUnder));
     shore = dot(beach, beds) / max(dot(beach, float4(1.0f, 1.0f, 1.0f, 1.0f)), 1e-4f);
     return dot(shares, beds);
 }

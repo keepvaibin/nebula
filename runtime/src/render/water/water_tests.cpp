@@ -3964,20 +3964,24 @@ void test_water_light() {
           "white water: threads of two octaves, their cover evenly where a pixel spans them");
     // The strip before the sand is a shore: the texels under the dry sand hold what lies far under it.
     const std::string sea = strip_comments(shader_source("rt/rt_sea.hlsli")), flat = squash(sea);
-    const float wall = shader_constant(sea, "kShoreWall")[0];
-    const auto shore = [](std::array<float, 4> beds, std::array<float, 4> shares, float step) {
+    const float wall = shader_constant(sea, "kShoreWall")[0], under = shader_constant(sea, "kShoreUnder")[0];
+    const auto shore = [](std::array<float, 4> beds, std::array<float, 4> shares, float step, float floor) {
         const float least = *std::min_element(beds.begin(), beds.end());
         float sum = 0.0f, held = 0.0f;
         for (std::size_t k = 0; k < 4u; ++k) {
-            const float w = beds[k] <= least + step ? shares[k] : 0.0f;
+            const float w = beds[k] <= std::max(least + step, floor) ? shares[k] : 0.0f;
             sum += w * beds[k], held += w;
         }
         return sum / std::max(held, 1e-4f);
     };
     const std::array<float, 4> beach{4298.25f, 0.75f, 5.0f, 7.5f}, shares{0.4f, 0.1f, 0.3f, 0.2f};  // Beach Bowl's own, texel (60, 343)
-    check(wall >= 50.0f && wall <= 200.0f && shore(beach, shares, wall) < reach && shore(beach, shares, 1e9f) > 1000.0f,
+    check(wall >= 50.0f && wall <= 200.0f && shore(beach, shares, wall, under) < reach && shore(beach, shares, wall, 1e9f) > 1000.0f,
           "shore foam: the last strip before the sand is a shore (planted: by every texel it is the deep)");
-    check(flat.find("constfloat4beach=shares*step(beds,min(min(beds.x,beds.y),min(beds.z,beds.w))+kShoreWall);shore=dot(beach,beds)/max(dot(beach,float4(1.0f,1.0f,1.0f,1.0f)),1e-4f);") !=
+    // A wall that stands in deep water is none: beside the one texel that lies on it the basin's floor counts.
+    const std::array<float, 4> foot{2.0f, 220.0f, 220.0f, 220.0f}, even{0.25f, 0.25f, 0.25f, 0.25f};
+    check(under >= 500.0f && under <= 2000.0f && shore(foot, even, wall, under) > reach && shore(foot, even, wall, 0.0f) < reach,
+          "shore foam: none along the foot of a wall in deep water (planted: the wall's texel alone makes its cell a shore)");
+    check(flat.find("constfloat4beach=shares*step(beds,max(min(min(beds.x,beds.y),min(beds.z,beds.w))+kShoreWall,kShoreUnder));shore=dot(beach,beds)/max(dot(beach,float4(1.0f,1.0f,1.0f,1.0f)),1e-4f);") !=
                   std::string::npos && count_of(flat, ",stretch,shore,variance,meta);") == 1u && count_of(flat, ",long_,shore,unseen,seen);") == 1u,
           "shore foam: that depth is what the foam is given");
 }
