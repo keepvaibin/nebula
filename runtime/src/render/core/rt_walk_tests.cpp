@@ -334,9 +334,10 @@ bool the_lamps_plan_their_passes() {
             }
             rays = node.shader == RtShader::Lights || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ? n : rays;
         }
+        const auto [out, at_out] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::ReflectOut; });
         const auto [applies, at_apply] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::Apply; });
-        ok &= expect(applies == 1u && at_apply + (plan.cache ? 2u : 1u) == plan.count, "one composite, last but for the cache's means");
-        ok &= expect(mix == 0u ? names.empty() : names == whole && rays < first && first + 2u < at_apply,
+        ok &= expect(out == 1u && applies == 1u && at_out < at_apply && at_apply + (plan.cache ? 2u : 1u) == plan.count, "one specular picture, one composite, last but for the cache's means");
+        ok &= expect(mix == 0u ? names.empty() : names == whole && rays < first && first + 2u < at_out,
                      mix == 0u ? "no signal, no denoiser" : "one denoiser for every mix of the signals, after their rays, before the composite");
     }
     RtPlanInput reference{true, true, true};
@@ -414,7 +415,8 @@ bool the_indirect_light_plans_its_passes() {
             const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
             const bool held = res == RtRes::LampsHeld || res == RtRes::ShineHeld || res == RtRes::BounceHeld || res == RtRes::MirrorHeld;
             const bool allowed =
-                (node.shader == RtShader::Apply && (held || picture || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+                (node.shader == RtShader::Apply && (held || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+                (node.shader == RtShader::ReflectOut && (held || picture || res == RtRes::SunOut)) ||
                 ((node.shader == RtShader::Indirect || node.shader == RtShader::SharcUpdate) && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
                 (node.shader == RtShader::SharcUpdate && res == RtRes::LightsRaw) || ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort) && signal) ||
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
@@ -2416,7 +2418,7 @@ bool the_paths_trace_once_a_frame() {
         }
         const std::vector<std::string_view> expected{"primary-vis",       "primary-vis-clear", "surface-clear", "surface",
                                                      "sharc-clear",       "sharc-update",
-                                                     "paths",             "paths-out",
+                                                     "paths",             "paths-out",         "reflect-out",
                                                      "volume-paths",      "scatter",        "sun-clear",   "sun-soft-1", "sun-soft-2", "transmit-paths",
                                                      "clear",             "apply",          "sharc-resolve"};
         std::string got;
@@ -2480,10 +2482,10 @@ bool the_paths_trace_once_a_frame() {
     const auto cache_ran = [&](const RtFrameReport& report) {
         return ran_in(report, RtShader::SharcClear) + ran_in(report, RtShader::SharcUpdate) + ran_in(report, RtShader::SharcResolve);
     };
-    ok &= expect(paths.recorded == 5u + cache_ran(paths) && ran(RtShader::SharcUpdate) == 1u && ran(RtShader::SharcResolve) == 1u &&
+    ok &= expect(paths.recorded == 6u + cache_ran(paths) && ran(RtShader::SharcUpdate) == 1u && ran(RtShader::SharcResolve) == 1u &&
                      paths.refused == 0u && paths.factor,
-                 "the visibility buffer, the surfaces, the cache, the path tracer, its images, the factor");
-    ok &= expect(ran(RtShader::Reference) == 1u && ran(RtShader::ReferenceOut) == 1u, "the path tracer once, its images once");
+                 "the visibility buffer, the surfaces, the cache, the path tracer, its images, the specular picture, the factor");
+    ok &= expect(ran(RtShader::Reference) == 1u && ran(RtShader::ReferenceOut) == 1u && ran(RtShader::ReflectOut) == 1u, "the path tracer once, its images once, the specular picture once");
     ok &= expect(ran(RtShader::Sun) == 0u && ran(RtShader::SunTime) == 0u && ran(RtShader::DenoisePreblur) == 0u && ran(RtShader::Indirect) == 0u &&
                      ran(RtShader::Accumulate) == 0u,
                  "no real-time estimate and none of the sun's reference");
@@ -2494,7 +2496,7 @@ bool the_paths_trace_once_a_frame() {
     in = world.input();
     in.paths = true;
     const RtFrameReport again = walk.frame(in);
-    ok &= expect(again.recorded == 5u + cache_ran(again) && again.factor && walk.image(RtRes::PathV) != first && walk.image(RtRes::PathVBefore) == first,
+    ok &= expect(again.recorded == 6u + cache_ran(again) && again.factor && walk.image(RtRes::PathV) != first && walk.image(RtRes::PathVBefore) == first,
                  "the next frame's paths go into the pair's other image, over the first's means");
     // The means start again where the world moved, though the view held; rt-paths-held traces the least until it holds.
     const auto pass_of = [&](bool held_only, float seconds) {
@@ -3489,10 +3491,10 @@ bool raw_signals_skip_the_denoiser() {
             return !(node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::SunBlur || node.shader == RtShader::ClearTime ||
                      node.shader == RtShader::ReflectTrace || node.shader == RtShader::IndirectTrace || node.shader == RtShader::HitOrder);
         }).first;
-        ok &= expect(own <= 24u, "at most twenty-four passes");
-        for (const RtShader shader : {RtShader::Apply, RtShader::Transmit, RtShader::SharcUpdate}) {
+        ok &= expect(own <= 25u, "at most twenty-five passes");
+        for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply, RtShader::Transmit, RtShader::SharcUpdate}) {
             const auto is = [shader](const RtNode& node) { return node.shader == shader; };
-            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "the composite, the light through glass and the cache's paths once, raw or not");
+            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "the specular picture, the composite, the light through glass and the cache's paths once, raw or not");
         }
     }
     return ok;
@@ -3520,8 +3522,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 6u && with.count + 5u == without.count && at_rays < at_guides,
-                     "asked: one guides pass, after the reflections, the raw sun, the bounce and the cache's paths that read it, the light the next frame's hits take and the composite, and none of the denoiser's three or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 7u && with.count + 5u == without.count && at_rays < at_guides,
+                     "asked: one guides pass, after the reflections, the raw sun, the bounce and the cache's paths that read it, the light the next frame's hits take, the specular picture and the composite, and none of the denoiser's three or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }

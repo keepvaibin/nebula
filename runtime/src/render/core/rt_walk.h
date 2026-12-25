@@ -27,7 +27,7 @@
 //   or, for the path-traced reference (--diagnostics rt-paths, RtFrameInput::paths), PrimaryVis and Surface, then the
 //   path tracer once a frame, kRtPathsEach paths a pixel added into running means of V, D, I and R kept over the frames
 //   while the view and the world hold (rt_reference.hlsl; up to kRtPathsMost paths), those means as the images the filters leave
-//   (rt_reference_out.hlsl), and the real-time composite over them (the lit Apply); with water or glass in
+//   (rt_reference_out.hlsl), and the real-time composite over them (ReflectOut, the lit Apply); with water or glass in
 //   the frame, the clear layer with T the path tracer's too (rt_transmit_ref.hlsl), its mirror ray ending in the
 //   radiance cache kept up as in real time.
 // The bindings of each node are the shaders' own registers, by position (rt_bindings.hlsli: t9 up read, u0 up written),
@@ -119,6 +119,8 @@ enum class RtRes : std::uint8_t {
     SignalsPre, SignalsHit, SignalsHitBefore, DenoiseMove,
     SignalsSlow, SignalsSlowBefore, DiffuseFast, DiffuseFastBefore, SpecularFast, SpecularFastBefore, SignalsAge, SignalsAgeBefore, DenoiseNoise,
     DiffuseOut, DiffuseOutBefore, SpecularOut, SpecularOutBefore,
+    // The opaque layer's specular picture (rgb) and its diffuse share (a), which the apply composes.
+    Mirror,
     BlueNoise,                                         // the samples' noise (rt_sample.hlsli t20), filled once
     // What the renderer multiplies the scene's colour by, and what it then adds: the traced colour. A packed colour each (rt_denoise_packed.hlsli).
     Factor, Added,
@@ -308,12 +310,23 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::DiffuseOut, RtRes::SpecularOut, RtRes::LightSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The path-traced reference (RtPlan::paths): the path tracer adds this frame's paths to the frame before's means
     // (none where the view moved or the frame before was not the reference's); its means as the denoiser's images. The
-    // real-time Apply follows.
+    // real-time ReflectOut and Apply follow.
     {RtShader::Reference, "paths",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::PathVBefore, RtRes::PathDBefore, RtRes::PathIBefore, RtRes::PathRBefore},
      {RtRes::PathV, RtRes::PathD, RtRes::PathI, RtRes::PathR}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, true},
     {RtShader::ReferenceOut, "paths-out", {RtRes::PathV, RtRes::PathD, RtRes::PathI, RtRes::PathR, RtRes::Guide},
      {RtRes::SunOut, RtRes::DiffuseOut, RtRes::SpecularOut}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, true},
+    // The opaque layer's specular picture, every frame: what the denoiser leaves of the specular signal by what the surface mirrors, and the
+    // sun's highlight; the diffuse share in alpha. Where neither ran (every part but the sun's off), the open sky's. The raw node: the same of
+    // this frame's rays, held, for an outside denoiser.
+    {RtShader::ReflectOut, "reflect-out",
+     {RtRes::SpecularOut, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::None, RtRes::SunOut, RtRes::None, RtRes::None,
+      RtRes::DiffuseOut},
+     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    {RtShader::ReflectOut, "reflect-out-raw",
+     {RtRes::None, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::ShineHeld, RtRes::SunOut, RtRes::BounceHeld,
+      RtRes::MirrorHeld},
+     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
     // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
     // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
@@ -365,16 +378,15 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion,
       RtRes::RrRoughness},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
-    // The traced colour with its specular picture, in one pass: the denoiser's two (t14 the light on the body, t17 what the faces see), the air (t18), each
-    // read where it was written this frame (rt_optional_read). The raw node: this frame's rays, held (t13 the lamps', t16 the bounce's, t19 the lamps' highlights,
-    // t20 the mirrors'), for an outside denoiser.
+    // The traced colour: the light on the body (t14, the denoiser's), the specular picture (t17), the air (t18), each read where it was
+    // written this frame (rt_optional_read). The raw node: this frame's rays, held (t13 the lamps', t16 the bounce's), for an outside denoiser.
     {RtShader::Apply, "apply",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::None, RtRes::DiffuseOut, RtRes::Base, RtRes::None,
-      RtRes::SpecularOut, RtRes::Scatter},
+      RtRes::Mirror, RtRes::Scatter},
      {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::Apply, "apply-raw",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::LampsHeld, RtRes::None, RtRes::Base, RtRes::BounceHeld,
-      RtRes::None, RtRes::Scatter, RtRes::ShineHeld, RtRes::MirrorHeld},
+      RtRes::Mirror, RtRes::Scatter},
      {RtRes::Factor, RtRes::Added}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The cache's means, into the table every pass of this frame read: past them all.
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
@@ -468,13 +480,15 @@ inline constexpr const char* kRtQueueNames[4] = {"tracer", "water async", "raste
     return false;
 }
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
-// none): a signal whose part is off, the denoiser's pictures where every part of them is, the clear layer's colour on a frame without it.
+// none): a signal whose part is off, the denoiser's pictures where every part of them is, the specular picture where its pass was
+// refused, the clear layer's colour on a frame without it.
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool raw = res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw ||
                      res == RtRes::ReflectHitInfo;
     const bool held = res >= RtRes::LampsHeld && res <= RtRes::MirrorHeld;
     const bool denoised = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
-    return (node.shader == RtShader::Apply && (held || denoised || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+    return (node.shader == RtShader::Apply && (held || denoised || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+           (node.shader == RtShader::ReflectOut && (held || denoised || res == RtRes::SunOut)) ||
            ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort || node.shader == RtShader::RawHold) && raw) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::SharcUpdate && res != RtRes::None) ||

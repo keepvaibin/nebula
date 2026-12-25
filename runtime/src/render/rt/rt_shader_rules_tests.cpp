@@ -237,7 +237,7 @@ bool ray_reconstruction_takes_linear_light() {
                  "the albedo guides are half floats (R6)");
     ok &= expect(!holds(body(guides, "void main(uint3 id"), "rt_tone("), "no guide is tone-mapped");
     // The specular albedo is what the composite multiplies the reflection by, the paint's colour under a coat too.
-    ok &= expect(holds(shader("rt_specular.hlsli"), "mirror_in_paint(made, shares, mirrors * seen + broad, about)") &&
+    ok &= expect(holds(shader("rt_reflect_out.hlsl"), "mirror_in_paint(made, shares, mirrors * seen + broad, about)") &&
                      holds(guides, "mirrors = mirror_in_paint(made, shares, mirrors * shown, about) / shown;") &&
                      holds(guides, "specular = lit ? saturate(rr_in_paint("),
                  "the specular albedo is in the paint's colour where the composite's mirror is");
@@ -318,7 +318,7 @@ bool the_air_is_the_one_fog() {
     ok &= expect(holds(apply, "rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at)") &&
                      holds(apply, "freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;"),
                  "a glow is freed of the fog its draw laid, by the eye-space point");
-    for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_specular.hlsli", "rt_tone.hlsli"}) {
+    for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_reflect_out.hlsl", "rt_tone.hlsli"}) {
         const std::string text = shader(pass);
         ok &= expect(!text.empty() && !holds(text, "lerp(shown, fog.rgb, fog.a)"), "no pass lays the game's fog over what it traced");
     }
@@ -377,7 +377,7 @@ bool a_traced_glow_is_light() {
 // full strength.
 bool the_air_lies_before_a_glow() {
     const std::string apply = shader("rt_apply.hlsl");
-    const std::size_t at = apply.find("if (shows_itself) {");
+    const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
     bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
     const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
     ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(mirror.a)) * shine), 1.0f / 2.2f)) * air_through;") &&
@@ -570,7 +570,7 @@ bool a_black_hole_leaves_near_solids_in_place() {
 bool no_pass_veils_lava() {
     const auto whole = [](const std::string& text) { return text.find("pbr_look(") == std::string::npos; };
     bool ok = true;
-    for (const char* name : {"rt_apply.hlsl", "rt_specular.hlsli", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
+    for (const char* name : {"rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
                              "rt_reference_paths.hlsli", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_transmit.hlsl", "rt_clear.hlsl"}) {
         ok &= expect(whole(shader(name)), (std::string(name) + " takes an item's look from rt_item_look or mirror_look").c_str());
     }
@@ -1065,12 +1065,12 @@ bool a_goo_is_drawn_by_its_near_side() {
 // pale floor as a grey veil. Its coat's sharp highlight is not in it, and white or black paint keeps the picture's colours. Planted: it is.
 bool a_faint_mirror_over_paint_takes_its_colour() {
     const std::string own = body(shader("rt_mirror.hlsli"), "float3 mirror_in_paint(");
-    std::string out = shader("rt_specular.hlsli");
+    std::string out = shader("rt_reflect_out.hlsl");
     const auto laid = [](const std::string& text) { return holds(text, "mirror_in_paint(made, shares, mirrors * seen + broad, about) + sharp,"); };
     bool ok = expect(holds(own, "saturate(4.0f * own / max(own + seen, 1e-6f)) * (1.0f - s.metalness)") && holds(own, "o.coat > 0.0f ?") &&
                          holds(own, "pbr_hue(s.albedo), faint)"),
                      "rt_mirror.hlsli: by how faint it is, under a coat, on no metal");
-    ok &= expect(laid(out), "rt_specular.hlsli: the coat's sharp highlight stays the sun's");
+    ok &= expect(laid(out), "rt_reflect_out.hlsl: the coat's sharp highlight stays the sun's");
     const std::size_t at = out.find("mirrors * seen + broad, about) + sharp,");
     if (at != std::string::npos) out.replace(at, 39u, "mirrors * seen + broad + sharp, about),");
     ok &= expect(!laid(out), "planted: the highlight in the paint's colour is seen");
@@ -1078,7 +1078,7 @@ bool a_faint_mirror_over_paint_takes_its_colour() {
     const auto kept = [](const std::string& text) {
         return holds(text, "const float shines = rt_body_wide(g_sun.w) ? made.metalness : 1.0f;") && holds(text, "g_sun_light.rgb * v * shines, broad");
     };
-    ok &= expect(kept(out), "rt_specular.hlsli: a wide body's highlight is metal's alone");
+    ok &= expect(kept(out), "rt_reflect_out.hlsl: a wide body's highlight is metal's alone");
     const std::size_t taken = out.find(" * v * shines,");
     if (taken != std::string::npos) out.replace(taken, 14u, " * v,");
     return ok & expect(!kept(out), "planted: a planet's highlight on paint is seen");
@@ -1350,7 +1350,7 @@ bool every_surface_takes_the_sun_it_faces() {
                                       {"rt_volume.hlsl", "rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) :"}}) {
         ok &= expect(holds(shader(file), asked), (std::string(file) + ": a wide body's shadow ray goes to the part of it that lights the place").c_str());
     }
-    for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_specular.hlsli", "rt_clear.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
+    for (const char* file : {"rt_sun.hlsl", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_clear.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli",
                              "rt_shade.hlsli", "rt_surface.hlsl", "rt_transmit.hlsl"}) {
         const std::string text = shader(file);
         ok &= expect(holds(text, "rt_sun_about(") && !holds(text, "g_sun.xyz"), (std::string(file) + ": its surfaces by the sun they face").c_str());
@@ -1450,7 +1450,7 @@ bool the_denoiser_is_one_of_three() {
     const std::string table = shader("shaders.tsv");
     std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
     const std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space", "reflect_out", "denoise_gradient",
+    for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space", "denoise_gradient",
                              "denoise_confidence", "denoise_postblur"}) {
         ok &= expect(shader((std::string("rt_") + name + ".hlsl").c_str()).empty() && !holds(table, ("\n" + std::string(name) + "\t").c_str()), name);
     }
@@ -1600,21 +1600,21 @@ bool no_neighbour_stands_in_for_the_pixel() {
     return ok & expect(from != std::string::npos && fills(last) && !fills(copies.replace(from, 25u, "!= 0u ? near[n] : own;")), "rt_denoise_blur.hlsl: at an edge a speck is measured against its own surface");
 }
 
-// Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_specular.hlsli
+// Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_reflect_out.hlsl
 // multiplies the one specular signal by that once; the one diffuse signal holds the lamps' and the bounce's light, and the composite adds no lamp
 // beside it; a hit the screen shows takes that light and none of the grid's lamps after it. Planted: the lamps added again beside it.
 bool each_light_is_counted_once() {
-    const std::string lights = shader("rt_lights.hlsl"), out = shader("rt_specular.hlsli"), pre = denoiser_rays(), apply = shader("rt_apply.hlsl");
+    const std::string lights = shader("rt_lights.hlsl"), out = shader("rt_reflect_out.hlsl"), pre = denoiser_rays(), apply = shader("rt_apply.hlsl");
     bool ok = expect(holds(lights, "/ max(pbr_mirrors(on.look), 1e-3f),") && holds(lights, "rt_in_its_colour(pbr_light_mirror(lit, wide, v, l), on.look.mirror)"),
                      "rt_lights.hlsl: the highlight over what the surface mirrors, each lobe in the colour it mirrors");
     std::size_t times = 0u;
     for (std::size_t at = out.find("mirrors * "); at != std::string::npos; at = out.find("mirrors * ", at + 1u)) {
         ++times;
     }
-    ok &= expect(times == 1u, "rt_specular.hlsli: what the surface mirrors, once");
+    ok &= expect(times == 1u, "rt_reflect_out.hlsl: what the surface mirrors, once");
     ok &= expect(holds(pre, "own_d.a < 0.0f || own_i.a < 0.0f"), "rt_denoise_preblur.hlsl: D and I in one");
     const std::string composite = body(apply, "void main(uint3");
-    const std::string taken = body(apply, "Lit lit_at(");
+    const std::string taken = body(apply, "float3 lit_at(");
     const std::size_t kept = taken.find("[branch] if ((g_pass.w & 2u) != 0u) {"), otherwise = taken.find("} else {"), traced = taken.find("(g_pass.w & 1u) != 0u");
     ok &= expect(kept != std::string::npos && kept < otherwise && otherwise < traced && traced != std::string::npos && !holds(composite, "g_diffuse") && !holds(composite, "g_lamps"),
                  "rt_apply.hlsl: the denoiser's light, or this frame's as traced");
@@ -2393,9 +2393,9 @@ bool a_soap_bubble_sends_back_no_more_than_it_meets() {
 // The sun's highlight lies in the same shadow of the surface's own relief as its body (rt_surface.hlsl's material alpha): one
 // factor on the sun's V, which the body and the specular picture take, none on the sky's mirror.
 bool a_reliefs_shadow_is_on_its_highlight() {
-    const std::string apply = shader("rt_apply.hlsl"), mirror = shader("rt_specular.hlsli");
+    const std::string apply = shader("rt_apply.hlsl"), mirror = shader("rt_reflect_out.hlsl");
     return expect(holds(shader("rt_surface.hlsl"), "float((class_ & 15u) | flags) / 255.0f, 1.0f - relief_shade);") &&
-                      holds(apply, ": rt_untraced_v(falls.about)) * (1.0f - material.a));") && holds(apply, "reached * (1.0f - material.a)") && !holds(mirror, "material.a") && holds(mirror, "mirrors * seen + broad, about) + sharp"),
+                      holds(apply, "reached * (1.0f - material.a)") && holds(mirror, ": rt_untraced_v(about)) * (1.0f - material.a);") && holds(mirror, "mirrors * seen + broad, about) + sharp"),
                   "rt_apply.hlsl: the relief's own shadow is on the sun's light once, and on no mirrored sky");
 }
 
@@ -2515,7 +2515,7 @@ bool every_history_forgets_by_one_rule() {
     ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_time.hlsli"), "about.lone * smooth_)") &&
                      !holds(shader("rt_history.hlsli"), "if (has > usual) {"),
                  "each signal's one way with a spike");
-    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_rays.hlsli", "rt_denoise_short.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_specular.hlsli", "rt_frame.hlsli"}) {
+    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_rays.hlsli", "rt_denoise_short.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_frame.hlsli"}) {
         const std::string text = shader(file);
         ok &= expect(!text.empty() && !holds(text, "rt_lone_most(") && !holds(text, "rt_indirect_held("), (std::string(file) + ": no light is cut on its way").c_str());
     }
@@ -3160,16 +3160,18 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(apart(mirror) && !apart(changed(mirror, "o = min(o, known);\n                lamps = known - o;", "o = known;")), "rt_reflect.hlsl: a hit's lamps and its bounce told apart");
     // Another denoiser gets no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane, and each as it was held where it was cast.
     // Planted: a signal read as it is; the normal not asked; the lamps' highlights, and the mirrors' rays, handed on unheld.
-    const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl");
-    const auto fed = [](const std::string& text) {
-        return holds(text, "denoise_raw(g_indirect, g_guide, pixel, guide, size)") && holds(text, "denoise_raw(g_lamps, g_guide, pixel, guide, size)") &&
-               holds(text, "denoise_raw(g_reflect, g_guide, pixel, guide, size)") && holds(text, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size)") &&
-               !holds(text, "g_lamps.Load(") && !holds(text, "g_lights_spec.Load(") && !holds(text, "g_reflect.Load(");
+    const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl"), picture = shader("rt_reflect_out.hlsl");
+    const auto fed = [](const std::string& body_of, const std::string& mirror_of) {
+        return holds(body_of, "denoise_raw(g_indirect, g_guide, pixel, guide, size)") && holds(body_of, "denoise_raw(g_lamps, g_guide, pixel, guide, size)") &&
+               holds(mirror_of, "denoise_raw(g_bounce, g_guide, pixel, guide, size)") && holds(mirror_of, "denoise_raw(g_reflect, g_guide, pixel, guide, size)") &&
+               holds(mirror_of, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size)") && !holds(body_of, "g_lamps.Load(") && !holds(mirror_of, "g_lights_spec.Load(") &&
+               !holds(mirror_of, "g_reflect.Load(");
     };
     const auto surface = [](const std::string& text) {
         return holds(text, "if (!denoise_same_item(guide, theirs)) {\n            continue;") && holds(text, "const float share = facing >= kRtSameFacing && off < 1.0f ? exp(");
     };
-    ok &= expect(fed(apply) && !fed(changed(apply, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size)", "g_lights_spec.Load(int3(pixel, 0))")) && surface(common) &&
+    ok &= expect(fed(apply, picture) && !fed(apply, changed(picture, "denoise_raw(g_lights_spec, g_guide, pixel, guide, size)", "g_lights_spec.Load(int3(pixel, 0))")) &&
+                     !fed(changed(apply, "denoise_raw(g_lamps, g_guide, pixel, guide, size)", "g_lamps.Load(int3(pixel, 0))"), picture) && surface(common) &&
                      !surface(changed(common, "facing >= kRtSameFacing && off < 1.0f ? exp(", "true ? exp(")),
                  "the raw signals another denoiser reads: of the pixel's own surface");
     const std::string hold = shader("rt_raw_hold.hlsl");

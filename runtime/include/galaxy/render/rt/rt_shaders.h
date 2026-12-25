@@ -38,11 +38,12 @@ namespace galaxy::render {
 // Lines finds the glowing lines' segments that light each tile, LineLight sums them at each pixel (rt_lines.hlsli).
 // RawHold holds the raw signals' lone bright rays where another denoiser takes them, and keeps the light on what the screen shows for the rays that meet it (rt_raw_hold.hlsl);
 // that light is else the built-in denoiser's last pass's to keep.
+// ReflectOut makes the opaque layer's specular picture (rt_reflect_out.hlsl), which Apply adds.
 // ReflectTrace and IndirectTrace cast the mirrors' and the bounce's rays, HitOrder sorts what they met for the pass that lights it (rt_hit_record.hlsli);
 // IndirectSky is Low's sky light, whose rays are lit where they are cast.
 enum class RtShader : unsigned {
     Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
-    Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
+    ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, TransmitFall, Omm, SharcClear,
     SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, ClearGlass, ClearFall, VolumeReference, ClearTime, Pose, LightBoundary, Signals, SignalsLight,
     SurfaceClear, ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseBlur, DenoiseBlurLast, DenoiseShort, Lines, LineLight,
     RawHold, ReflectTrace, HitOrder, IndirectTrace, IndirectSky, Count
@@ -51,7 +52,7 @@ enum class RtShader : unsigned {
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
 inline constexpr const char* kRtShaderNames[] = {
     "probe", "skin", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time", "sun_blur", "reactive", "reference",
-    "reference_out", "indirect", "reflect", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
+    "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
     "transmit_glass", "transmit_fall", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
     "clear_glass", "clear_fall", "volume_ref", "clear_time", "pose", "light_boundary", "signals", "signals_light", "surface_clear",
     "apply_lens", "sun_soft", "denoise_preblur", "denoise_temporal", "denoise_blur", "denoise_blur_last", "denoise_short",

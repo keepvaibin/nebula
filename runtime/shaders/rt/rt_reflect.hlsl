@@ -12,12 +12,12 @@
 // Where the ray lands: that surface's radiance by the shared model (rt_hit_radiance: its sun traced, the grid's lights, or all the
 // light the frame before's picture had on that very surface), a glowing thing as it shines, a clear thing seen through (rt_look);
 // where it meets nothing, the sky's dome along it as the eye sees it (the miss rule). The sun's mirror image is its highlight
-// (rt_specular.hlsli), never a ray's.
+// (rt_reflect_out.hlsl), never a ray's.
 // A surface under a clear coat mirrors twice, its coat's lobe and its own: a ray takes either by the light it carries
 // (rt_mirror.hlsli mirror_choose). Below High a ray's hit takes the lamps' light without a shadow ray of its own, where neither the screen nor the
 // light cache knows it, and a metal it meets sends no further ray. A glowing body of the lamps' list shows here by the share its lamp's highlight leaves
 // (shade_core.hlsli shade_lamp_share).
-// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_specular.hlsli), a the
+// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_reflect_out.hlsl), a the
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
 // mirror image moved on the picture since the frame before, pixels (previous less current, as the surface's motion); z 1 where it
 // is a thing that moves or bends by itself, 2 more where the light it brings changes by itself (rt_history.hlsli rt_met_told: a pulsing lamp, a picture that runs

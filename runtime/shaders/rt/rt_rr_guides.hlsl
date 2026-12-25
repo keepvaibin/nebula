@@ -6,7 +6,7 @@
 //   diffuse albedo: what the body sends back (the closure's diffuse, sheen and through shares); white where the sky is and
 //     on a surface that shows itself;
 //   specular albedo: what its faces mirror, its own and its clear coat's (pbr_mirrors of rt_mirror.hlsli mirror_surface), in its
-//     paint's colour as far as the composite puts it so (rr_in_paint): the weight on R (rt_specular.hlsli); 0 at the sky;
+//     paint's colour as far as the composite puts it so (rr_in_paint): the weight on R (rt_reflect_out.hlsl); 0 at the sky;
 //   normal and roughness: the shading normal in the world (S.normal's, whole, where g_pass.w bit 1 says it is bound at
 //     t13; else the guide's packed one; rows of the eye-to-world turn in g_pass_value), the roughness of the faces that
 //     mirror (pbr_mirrors_rough) in w (Streamline's packed mode);
@@ -89,7 +89,7 @@ Texture2D<float4> g_motion : register(t19);       // S.motion: xy the point's mo
                                                   // distance there (0: not known)
 Texture2D<float4> g_motion2 : register(t20);      // the same of the clear layer's point, where g_pass.w bit 3
 
-// What the faces mirror, as the composite weighs it (rt_specular.hlsli): under a clear coat in the paint's colour, as far as the paint's own light
+// What the faces mirror, as the composite weighs it (rt_reflect_out.hlsl): under a clear coat in the paint's colour, as far as the paint's own light
 // covers it (mirror_in_paint). Given white there, a red pipe's red veil was no light its guides explain. How far is asked of all the rays about the pixel, each
 // the less the brighter it is: of its own ray alone the guide would hold that ray's noise. The sun's highlight is not in it.
 float3 rr_in_paint(int2 pixel, int2 size, float4 guide, PbrSurface made, PbrLook shares) {
