@@ -50,7 +50,8 @@
 #      tools/release_manifest.py) must name the package beside it with its size and SHA-256, and its <package>.manifest.sig
 #      is held to the same rule as an installer's .sig. -NotSignedYet (installer/sign-release.ps1, which runs this before it
 #      signs) reports a missing .sig as "unsigned"; one that is there still has to verify.
-#   5. Microsoft Defender finds nothing in any file (scanned without remediation); -SkipDefender leaves this out.
+#   5. Microsoft Defender finds nothing in any file (tools/defender_scan.ps1: a file it did not scan is a failure too);
+#      -SkipDefender leaves this out.
 param(
     [string]$Path = "",
     [string[]]$ReleaseNotes = @(),
@@ -1131,18 +1132,10 @@ foreach ($item in @($shipped | Where-Object { -not $_.Installer -and $_.Full -ma
 if ($SkipDefender) {
     $notes.Add("Defender scan skipped (-SkipDefender)")
 } else {
-    $defender = Join-Path $env:ProgramFiles "Windows Defender\MpCmdRun.exe"
-    if (-not (Test-Path -LiteralPath $defender)) {
-        $failures.Add("Microsoft Defender's command line scanner is missing: nothing was scanned")
-    } else {
-        $ErrorActionPreference = "Continue"
-        foreach ($item in $shipped) {
-            $output = & $defender -Scan -ScanType 3 -File $item.Full -DisableRemediation 2>&1
-            if ($LASTEXITCODE -ne 0) {
-                $failures.Add("$($item.Label): Defender reports a threat or failed to scan (exit $LASTEXITCODE): $(($output | Select-Object -Last 3) -join ' ')")
-            }
-        }
-        $ErrorActionPreference = "Stop"
+    $defender = Join-Path $PSScriptRoot "defender_scan.ps1"
+    foreach ($item in $shipped) {
+        $output = & $defender -Path $item.Full
+        if ($LASTEXITCODE -ne 0) { $failures.Add("$($item.Label): $(($output | Select-Object -Last 3) -join ' ')") }
     }
 }
 
