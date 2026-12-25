@@ -1,4 +1,5 @@
 #include "Game/Util/DrawUtil.hpp"
+#include "Game/Animation/XanimeCore.hpp"
 #include "Game/Screen/ScreenLens.hpp"
 #include "Game/Util/GameLightSignal.hpp"
 #include "Game/LiveActor/MaterialUpdater.hpp"
@@ -1118,5 +1119,14 @@ namespace MR {
         }
         nebula_log("player mirror draw: %u checks failed\n", failed);
         return failed;
+    }
+
+    f32 getPlayerJointOffset(const char* pJoint) {
+        MarioActor* const pMario = MR::isExistSceneObj(SceneObj_MarioHolder) ? MarioAccess::getPlayerActor() : nullptr;
+        if (pMario == nullptr) {
+            return -1.0f;
+        }
+        XanimeCore* const pCore = pMario->mMarioAnim->mXanimePlayer->getCore();
+        return pCore->getJointTransform(MR::getJointIndex(pMario, pJoint))->mTranslateOffset.x;
     }
 }  // namespace MR
