@@ -14,6 +14,7 @@
 #     fall, leaves, cloud   light comes through it
 #     metal, paint        a being's part that is metal; a metal under coloured paint
 #     fades               the Observatory: a paint the game fades to black while its light is away. No hit runs its program; its record follows it
+#     level               on a model and on its material: level ground whose own normals lean at its rims; the tracer lights it by its planes
 #     light:K             the kind of light a glowing one is: lava, electric, fire, crystal, lamp, star
 #     of:K                the kind of metal a metal one is: gold, silver, copper, iron, chrome, brass, platinum
 material	_mat_eye_l	eye
@@ -240,6 +241,7 @@ material	goldmetal1_v	of:gold metal
 material	goldmetal_v	of:gold metal
 material	goldpowdermat	of:gold
 material	grandstarempty	light:star
+material	grassmat_v	level
 material	gravitylightmat_v_x	light:lamp
 material	graymetal_v	metal
 material	greencaterpillarbigeye_v	eye
@@ -653,7 +655,7 @@ model	assemblyblockpartsicec	over-ice
 model	assemblyblockpartsiced	over-ice
 model	assemblyblockpartsicee	over-ice
 model	assemblyblockpartstimerabloom	copy
-model	astrobasea	fades
+model	astrobasea	fades level
 model	astrobaseb	fades
 model	astrobasecentera	fades
 model	astrobasecenterb	fades

@@ -232,6 +232,10 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
     }
     const float gives = kLuma[0] * drawn[0] + kLuma[1] * drawn[1] + kLuma[2] * drawn[2];
     float least = record != nullptr ? std::max(record->lighting, 0.0f) / white : kRtSkyShare;
+    // An open stage that says how much its shade has is taken at its word (a night, a ship over a dark planet): neither the open sky's
+    // share, nor the light the game lays about the player, nor a low sun's lifts it. At 0.42 of white the Observatory's shade was flat
+    // and Mario stood in its dark parts as bright as by day.
+    const bool told = record != nullptr && !record->room && record->lighting > 0.0f;
     if (!lit && !(least > 0.0f)) {
         least = kRtRoomShare;
     }
@@ -240,7 +244,7 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         const float here = std::clamp(std::isfinite(laid) ? laid : 0.0f, 0.0f, kRtPlaceMost);
         if (record->room) {
             least = std::max(least, here);  // what the light from above does not reach is as light as the game keeps it
-        } else {
+        } else if (!told) {
             const float dark = std::clamp(1.0f - gives / kRtOpenShare, 0.0f, 1.0f);  // a sky that lights by itself: as it is drawn
             least = std::max(least, kRtOpenShare + (std::max(here, kRtOpenShare) - kRtOpenShare) * dark);
             if (record->key.kind == pbr::CelestialKind::Sun || record->key.kind == pbr::CelestialKind::AuthoredSkySun) {
@@ -288,7 +292,7 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         const float face = kLuma[0] * out.sun[0] + kLuma[1] * out.sun[1] + kLuma[2] * out.sun[2];
         const float takes = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * out.sky[2];
         // Never under the open stage's own floor: a shaded hedge yard stays readable by day as by night.
-        const float least_day = std::max(record->lighting / white, kRtOpenShare);
+        const float least_day = told ? record->lighting / white : kRtOpenShare;
         const float most = std::max(kRtFullSun * face / kRtSunToSky, least_day);
         const float day = ramp(0.65f, 0.85f, face) * ramp(0.04f, 0.065f, gives);  // above the clouds is 0.066, space 0.04
         // A day's sun is warm or neutral: a snow stage's bluish one comes to neutral, its blue left to the shade.

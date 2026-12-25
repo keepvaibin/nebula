@@ -81,9 +81,6 @@ static const float kShadePast = 250.0f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
-// What a switched-off part shows with no light on it (row 298), in linear light: a matte grey, this much and this share of
-// the root of its art's brightness (dark art stays legible), about as dark as the game draws its own locked walkways.
-static const float kItemOffSeen = 0.003f, kItemOffSeenArt = 0.024f;
 
 // A black hole's core (g_lens: centre in the eye's space, radius R, the horizon): a ray from the eye passing within
 // kLensReach R of its centre is bent toward it as a point mass bends light: what is seen at b from the centre comes
@@ -301,11 +298,6 @@ void rod_bodies(float3 dir, float far_) {
     }
 }
 
-// kItemOffSeen's grey for a face turned `facing` to the sun.
-float off_grey(float3 art, float facing) {
-    return (kItemOffSeen + kItemOffSeenArt * sqrt(dot(art, float3(0.2126f, 0.7152f, 0.0722f)))) * (0.6f + 0.4f * facing);
-}
-
 void apply_put(uint2 id, float3 factor, float3 added) {
     factor *= g_rod_through;
     added = added * g_rod_through + g_rod_light;
@@ -516,7 +508,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 hot_at = place_at(pixel.xy);
             hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
         }
-        hot *= rt_item_lit(hot_flags);  // a part that is switched off shows nothing of the game's picture of it either
+        hot *= rt_item_lit(hot_flags);  // a lamp that comes on: the share of the game's picture of it that is there (off, it is a lit surface)
         // The game's picture first freed of the fog its draw laid, which was painted over the end of the console's reach: what
         // lies between the eye and a glow is the traced medium alone, the water's or the air's, as for every surface.
         const float3 glow_at = place_at(pixel.xy);
@@ -529,11 +521,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         [branch] if (over > 1.0f) {
             const float3 own = own_light(pixel.xy, hot_item, named.y);
             brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);
-        }
-        // Switched off, it is the matte grey every other part is (below), in place of its picture.
-        const float off = 1.0f - rt_item_lit(hot_flags);
-        if (off > 0.0f) {
-            brighter += off * rt_tone(off_grey(rt_lin(base.rgb), saturate(dot(smooth_, rt_sun_about(smooth_)))).xxx);
         }
         // Under water it comes to the eye through the water as every surface does (rt_eye_medium): its colour by what the
         // water lets through, and the water's light added.
@@ -566,7 +553,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // The mirror's light is added to the picture's as light, by the colour the picture has there: laid on in the display's
                 // encoding a dim blue mirror image took a gold star to pale yellow.
                 const float3 body = rt_lin(base.rgb);
-                const float3 mirrored = rt_tone(body + max(mirror.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);
+                const float3 mirrored = rt_tone(body + max(mirror.rgb, 0.0f) * shine * rt_item_lit(hot_flags)) - rt_tone(body);
                 apply_put(id.xy, freed * through, (laid + brighter) * through + mirrored * air_through + haze);
             } else {
                 apply_put(id.xy, freed * air_through, (laid + brighter) * air_through + haze);
@@ -603,7 +590,6 @@ void main(uint3 id : SV_DispatchThreadID) {
             rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
         }
     }
-    const float3 colour = rt_lin(base.rgb);
     // The sun on a face square to it, and what the body shows of it (its fur's strands between the sun and the skin).
     float3 square = sun_traced ? rt_sun_light() * v : float3(0.0f, 0.0f, 0.0f);
     [branch] if (rt_eye_under() && any(square > 0.0f)) {
@@ -658,9 +644,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
     shaded += own_light(pixel.xy, own_item, named.y);
-    // A part the game holds switched off: nothing of the light's colour or mirrors, a matte grey read by its form.
-    const float lit = own_item != 0u ? rt_item_lit(g_items.Load(own_at + 4u)) : 1.0f;
-    shaded = lerp(off_grey(colour, saturate(turned)).xxx, shaded, lit);
     {
         const bool air_traced = (g_pass.w & 16u) != 0u;
         const float3 seen_at = place_at(pixel.xy);

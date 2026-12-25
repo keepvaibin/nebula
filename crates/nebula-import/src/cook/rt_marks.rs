@@ -44,6 +44,8 @@ pub const METAL: Marks = Marks(1 << 16);
 pub const PAINT: Marks = Marks(1 << 17);
 /// The Observatory's: the game fades its paint by a register less one half while its light is away.
 pub const FADES: Marks = Marks(1 << 32);
+/// Level ground whose own normals lean at its rims (model_write.rs MESH_LEVEL): on the model and on the material, both.
+pub const LEVEL: Marks = Marks(1 << 33);
 
 /// The kinds of light: the word of rt_glow.tsv's `class:` rows and the luminance (candela a square metre) without one.
 pub const LIGHTS: [(&str, f32); 6] = [("lava", 300.0), ("electric", 600.0), ("fire", 400.0), ("crystal", 40.0), ("lamp", 250.0), ("star", 200.0)];
@@ -52,7 +54,7 @@ pub const PLAIN_LIGHT: (&str, f32) = ("glow", 150.0);
 const LIGHT_AT: u32 = 18;
 const METAL_AT: u32 = 24;
 
-const WORDS: [(&str, Marks); 19] = [
+const WORDS: [(&str, Marks); 20] = [
     ("shadow", SHADOW),
     ("no-shadow", NO_SHADOW),
     ("copy", COPY),
@@ -72,6 +74,7 @@ const WORDS: [(&str, Marks); 19] = [
     ("metal", METAL),
     ("paint", PAINT),
     ("fades", FADES),
+    ("level", LEVEL),
 ];
 
 impl Marks {

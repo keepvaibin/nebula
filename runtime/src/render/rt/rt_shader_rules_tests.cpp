@@ -377,7 +377,7 @@ bool the_air_lies_before_a_glow() {
                      holds(branch, "apply_put(id.xy, freed * air_through, (laid + brighter) * air_through + haze);"),
                  "a glow's picture is dimmed by the air and takes the air's light");
     // The coat's mirror over that picture is light on light: added in the display's encoding a dim one bleached a gold star.
-    ok &= expect(holds(branch, "const float3 mirrored = rt_tone(body + max(mirror.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);"),
+    ok &= expect(holds(branch, "const float3 mirrored = rt_tone(body + max(mirror.rgb, 0.0f) * shine * rt_item_lit(hot_flags)) - rt_tone(body);"),
                  "a coat's mirror is added to the picture under it as light");
     return ok;
 }
@@ -664,7 +664,7 @@ bool a_glow_is_one_number_seen_and_mirrored() {
     ok &= expect(holds(apply, "brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);") &&
                      holds(apply, "(laid + brighter) * air_through + haze);"),
                  "a lamp's picture gets what its light is over white, by the display's curve");
-    ok &= expect(holds(surface, "const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));"),
+    ok &= expect(holds(surface, "const float shines = lava || m.gold || off || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));"),
                  "whether a surface shows itself is its material's, one answer for all its pixels");
     ok &= expect(holds(shader("rt_shade.hlsli"), "return h.emission * rt_hot_seen(h);") &&
                      holds(body(shader("rt_shade.hlsli"), "float rt_hot_seen(RtHit h)"), "max(1.0f / (most * most * kRtEmissionMost), 1.0f)"),
@@ -711,7 +711,7 @@ bool a_painted_light_shows_itself() {
                  "one that shows itself is emissive (a coated painted one gloss under its coat); a de-baked one is lit");
     const std::string pixel = body(surface, "SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, bool second)");
     ok &= expect(holds(pixel, "w3 = RT_WIDE(g_items, at + 48u)"), "w3 is item words 12 to 15");
-    ok &= expect(holds(pixel, "const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));"),
+    ok &= expect(holds(pixel, "const bool shows_itself = star || (!lava && !off && rt_shows_itself(class_, shines, w3.w, w0.y));"),
                  "the surface pass asks it of item word 15 and the item's flags (word 1), of all but lava, whose light is its own picture");
     ok &= expect(holds(pixel, "const bool sky = (w0.y & kItemSky) != 0u;") &&
                      holds(pixel, "const uint shine = sky || (w0.y & kRtItemHot) != 0u ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;") &&

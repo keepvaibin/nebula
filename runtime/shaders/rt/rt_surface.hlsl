@@ -460,11 +460,13 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         const bool lava = thick && rt_is_lava(m);
         class_ = lava ? kClassGloss : class_;
         // Nor is a gold with a light of its own, however bright: a mirror with that light over it (rt_coin_look).
-        const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));
-        const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
+        // Nor is a lamp that is switched off: dark glass and metal in the room's light, and no picture of it lit.
+        const bool off = m.lit < kItemOffGlow;
+        const float shines = lava || m.gold || off || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));
+        const bool glows = shines >= kShowsItself || (class_ == kClassEmissive && !off);
         const bool sky = (w0.y & kItemSky) != 0u;
         const bool star = !sky && !second && rt_star(at);  // in every stage's light: the Grand Star's own light is in its painted shine
-        const bool shows_itself = star || (!lava && rt_shows_itself(class_, shines, w3.w, w0.y));
+        const bool shows_itself = star || (!lava && !off && rt_shows_itself(class_, shines, w3.w, w0.y));
         // The dome and a hot body (a sun, burning all over) take no coat; a star is under one always.
         const uint shine = sky || (w0.y & kRtItemHot) != 0u ? 0u : star ? 1u : g_items.Load(at + 92u) >> 16u & 255u;
         class_ = rt_surface_class(star ? kClassPainted : class_, shows_itself, shine);

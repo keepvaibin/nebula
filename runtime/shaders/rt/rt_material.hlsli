@@ -23,7 +23,13 @@ static const uint kRtItemHot = 1u << 31u;    // a hot body by its name (lava, a 
 // Item word 1 bits 17-24 (rt_glue.cpp kRtItemDarkShift): how much of the part the game holds switched off (the Comet
 // Observatory's, until its light is back), of 255. rt_item_lit: the share of itself it shows.
 static const uint kItemDarkShift = 17u;
-static const float kItemOffShade = 0.06f;
+// What a switched-off part keeps: this much of its art's brightness, in a cool slate for every colour (its luminance 1), and this share
+// of its mirror and its coat. A metal stays metal: its pipes are dim steel. It is lit as everything is, so shadows lie on it and its pipes take the sky's blue. At 0.06
+// and no mirror its floors were one black, on which Mario threw no shadow.
+static const float kItemOffShade = 0.18f, kItemOffShine = 0.6f;
+static const float3 kItemOffHue = float3(0.87f, 1.0f, 1.37f);
+// Over this share a lamp that comes on shows its own light again; under it, it is a surface as every other part that is off.
+static const float kItemOffGlow = 0.06f;
 float rt_item_lit(uint item_flags) {
     return 1.0f - float(item_flags >> kItemDarkShift & 255u) / 255.0f;
 }
@@ -286,17 +292,17 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
         s.sheen = float3(0.0f, 0.0f, 0.0f);
         s.film_nm = 0.0f;
     }
-    // A part that is switched off is dark and matte, as the game draws it: kItemOffShade of its brightness, no colour, no
-    // mirror, no coat, and nothing through it.
+    // A part that is switched off is a dark slate (kItemOffShade), with none of its colours, nothing through it and no light of its own,
+    // but still metal or stone: its mirror is grey and dimmer.
     if (m.lit < 1.0f) {
-        const float shade = dot(s.albedo, float3(0.2126f, 0.7152f, 0.0722f)) * kItemOffShade;
-        s.albedo = lerp(float3(shade, shade, shade), s.albedo, m.lit);
-        s.metalness *= m.lit;
-        s.f0 *= m.lit;
+        const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+        const float shine = lerp(kItemOffShine, 1.0f, m.lit);
+        s.albedo = lerp(dot(s.albedo, luma) * kItemOffShade * kItemOffHue, s.albedo, m.lit);
+        s.f0 = lerp(dot(s.f0, luma) * kItemOffShine, s.f0, m.lit);
+        s.coat *= shine;
+        s.ior = 1.0f + (s.ior - 1.0f) * sqrt(shine);  // what it mirrors straight on goes by the square of this
         s.through *= m.lit;
         s.sheen *= m.lit;
-        s.coat *= m.lit;
-        s.ior = 1.0f + (s.ior - 1.0f) * m.lit;  // at 1 it mirrors nothing (surface_closure.hlsli)
         s.film_nm = m.lit > 0.0f ? s.film_nm : 0.0f;
         s.transport = m.lit > 0.0f ? s.transport : kPbrOpaque;
     }

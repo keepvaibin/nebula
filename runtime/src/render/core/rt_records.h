@@ -120,8 +120,8 @@ constexpr void rt_pale_cool_flame(double (&hue)[3]) noexcept {
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
 // is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none
-// yet, the record's mean of it), and where that alone is dimmer than the stage's least (in the open kRtOpenShare, or
-// celestial.tsv lighting where that is more; a room: celestial.tsv lighting, with none kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
+// yet, the record's mean of it), and where that alone is dimmer than the stage's least (celestial.tsv lighting, at its word;
+// with none kRtOpenShare in the open and what the game lays about the player, in a room kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
 // colours no shade); by the row's sky and ambient gains. No `record` (a mod's stage): an even white sun, the least
 // kRtSkyShare.
 // `place`: the light the game itself lays on things where the player is, over white (RenderCore::rt_room), or null.
@@ -129,8 +129,8 @@ constexpr void rt_pale_cool_flame(double (&hue)[3]) noexcept {
 inline constexpr float kRtSkyShare = 0.127f;
 // A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).
 inline constexpr float kRtRoomShare = 0.214f;
-// The least mean the lighting sky of an open stage has, in the white's units, the same for every stage: under a black
-// or night sky the shaded side of things stays readable (space play: a mine's walls, a planet's far side).
+// The least mean the lighting sky of an open stage has, in the white's units, where its row gives none (celestial.tsv lighting): under a
+// black sky the shaded side of things stays readable (space play: a mine's walls, a planet's far side).
 inline constexpr float kRtOpenShare = 0.22f;
 // Where the drawn sky itself gives little (space), the least is what the game lays on things at that place in the mean, up to
 // this much: the far side of a planet the game lights is no night. Good Egg's reference has its shade at 0.32 of the sunlit grass,

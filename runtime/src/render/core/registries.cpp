@@ -521,7 +521,7 @@ void rt_looks_of(const void* file, const NebulaModelView& view, const std::vecto
         const bool programmed = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark;
         std::uint8_t mended[kRtmtBytes];
         look.record_only = programmed && (head & kRtProgramRecordOnly) != 0u;
-        look.pipe = programmed && !look.record_only && m < names.size() && rt_pipe_of_old(names[m], record);
+        look.pipe = programmed && !look.record_only && m < names.size() && rt_is_pipe(names[m], record);
         if (look.pipe) {
             std::memcpy(mended, record, sizeof(mended));
             rt_pipe_mend(mended, at<std::uint32_t>(file, program_at + kRtProgramValuesAt));
@@ -678,12 +678,14 @@ std::size_t rt_states_end(const void* file, const NebulaModelView& view) {
 }
 
 // A mesh the game gives no normals has its attribute stream a second time for the tracer, with normals made from its faces
-// (made_normals.h): after the states, on 16 bytes, mesh by mesh. How many bytes mesh `mesh`'s takes; 0 for one that has
-// its own, for one that bends (its vertices stand in their matrices' spaces, not in one), and in a build without a tracer.
+// (made_normals.h): after the states, on 16 bytes, mesh by mesh; so has level ground whose own normals lean at its rims
+// (NEBULA_MESH_LEVEL). How many bytes mesh `mesh`'s takes; 0 for every other that has its own, for one that bends (its vertices
+// stand in their matrices' spaces, not in one), and in a build without a tracer.
 constexpr std::size_t kAttributeBytes = 24u;
 std::size_t rt_made_bytes(const NebulaModelMesh& mesh) noexcept {
     if constexpr (rt::kRtCompiledIn) {
-        const bool made = (mesh.attributes & NEBULA_MESH_NORMAL) == 0u && mesh.attributes_at != 0u && mesh.positions_at != 0u &&
+        const bool wants = (mesh.attributes & NEBULA_MESH_NORMAL) == 0u || (mesh.attributes & NEBULA_MESH_LEVEL) != 0u;
+        const bool made = wants && mesh.attributes_at != 0u && mesh.positions_at != 0u &&
                           mesh.indices_at != 0u && mesh.single_matrix != NEBULA_MODEL_NONE;
         return made ? std::size_t{std::max(mesh.vertex_count, mesh.refined_vertex_count)} * kAttributeBytes : 0u;
     } else {
@@ -725,14 +727,19 @@ void fill_made_normals(std::byte* cpu, const void* file, const NebulaModelView& 
         std::memcpy(to, at<std::byte>(file, mesh.attributes_at), bytes);
         const auto put = [&](std::uint32_t from, std::uint32_t vertices, std::uint32_t indices_at, std::uint32_t count) {
             const auto* words = at<std::byte>(file, indices_at);
-            const auto normals = made_normals(
-                at<std::byte>(file, mesh.positions_at), vertices,
-                [&](std::uint32_t n) {
-                    std::uint32_t v = 0u;  // 16 or 32 bits, little-endian
-                    std::memcpy(&v, words + std::size_t{n} * mesh.index_bytes, mesh.index_bytes == 2u ? 2u : 4u);
-                    return v;
-                },
-                count);
+            const auto* places = at<std::byte>(file, mesh.positions_at);
+            const auto* own = at<std::byte>(file, mesh.attributes_at);
+            const auto index = [&](std::uint32_t n) {
+                std::uint32_t v = 0u;  // 16 or 32 bits, little-endian
+                std::memcpy(&v, words + std::size_t{n} * mesh.index_bytes, mesh.index_bytes == 2u ? 2u : 4u);
+                return v;
+            };
+            const auto normals = (mesh.attributes & NEBULA_MESH_LEVEL) == 0u ? made_normals(places, vertices, index, count)
+                                                                            : level_normals(places, vertices, index, count, [&](std::uint32_t v) {
+                                                                                  std::array<float, 3> n;
+                                                                                  std::memcpy(n.data(), own + std::size_t{v} * kAttributeBytes, sizeof(n));
+                                                                                  return n;
+                                                                              });
             for (std::uint32_t v = from; v < vertices; ++v) {
                 std::memcpy(to + std::size_t{v} * kAttributeBytes, normals[v].data(), sizeof(normals[v]));
             }

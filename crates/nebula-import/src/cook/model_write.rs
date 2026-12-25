@@ -6,6 +6,7 @@ use super::model_ir::*;
 use super::pn_aen;
 use super::pipeline_list;
 use super::programs::{self, Written};
+use super::rt_marks;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 
@@ -38,6 +39,8 @@ pub const MESH_NORMAL: u32 = 1 << 0;
 pub const MESH_COLOR0: u32 = 1 << 1;
 pub const MESH_COLOR1: u32 = 1 << 2;
 pub const MESH_TANGENTS: u32 = 1 << 3;
+/// Level ground the tracer lights by its planes: rt_marks.tsv `level` on the model and on the material.
+pub const MESH_LEVEL: u32 = 1 << 4;
 /// NebulaModelMeshCoord.stream for a coordinate the mesh has none of.
 pub const MESH_NO_COORD: u8 = 0xFF;
 /// NebulaModelSlot.uses
@@ -469,6 +472,12 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
         }
     }
     let ModelMeshes { meshes: mut flat, draw_matrices, envelopes, inverse_binds, refine } = model_meshes(ir)?;
+    if rt_marks::model(stem).has(rt_marks::LEVEL) {
+        for (mesh, shape) in flat.iter_mut().zip(&ir.shapes) {
+            let level = ir.materials.get(shape.material as usize).is_some_and(|m| rt_marks::material(&m.name).has(rt_marks::LEVEL));
+            mesh.attributes |= if level && mesh.attributes & MESH_NORMAL != 0 { MESH_LEVEL } else { 0 };
+        }
+    }
     // What each material's alpha is (opacity_symbolic), the cutouts' coverage kept through their maps' generated levels,
     // then each card trimmed to the texels that can pass (card_trim): all before a mesh's record is written.
     let opacity = super::opacity_symbolic::classify_model(ir, &flat);

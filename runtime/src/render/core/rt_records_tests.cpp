@@ -162,6 +162,16 @@ void the_stage_light() {
     expect(near(sky_at(black, lit), luma(lit)) && sky_at(black, lit) > 1.3f * kRtOpenShare, "a place the game lights is lit under a black sky");
     expect(near(sky_at(black, dim_place), kRtOpenShare) && std::fabs(sky_at(black, glaring) - kRtPlaceMost) < 0.003f, "between the least and the most");
     expect(sky_at(bright_sky, glaring) == sky_at(bright_sky, nullptr), "a sky that lights by itself stays as drawn");
+    // A dark stage's own cell is its word: under a black sky no share for every stage, no light of the game's place and no low sun
+    // lifts its shade (the Observatory's was 0.42 of white). The sun, and a stage with no cell, stay as they are.
+    RtStageRecord dark = record_of(Kind::Sun, {314.0f, 305.0f, 290.0f}, {0.02f, 0.03f, 0.05f}, 50.0f, 120.0f, 13.0f), as_was = dark;
+    dark.key.toward = {0.0f, 0.4898f, -0.8718f};
+    as_was.key.toward = dark.key.toward;
+    as_was.lighting = 0.0f;
+    const RtStageLight deep = rt_stage_light(&dark, plain, black, lit), flat = rt_stage_light(&as_was, plain, black, lit);
+    expect(near(luma(deep.sky), 13.0f / deep.white) && luma(deep.sky) < 0.6f * kRtOpenShare, "a dark stage's shade is what its row says");
+    expect(luma(flat.sky) >= luma(lit) - 0.003f && std::equal(deep.sun, deep.sun + 3, flat.sun), "with no cell it is lit as the game lights the place, and its sun is the same");
+    expect(luma(rt_stage_light(&dark, plain, bright_sky, lit).sky) >= luma(deep.sky), "a sky that gives more than its cell is not dimmed to it");
     RtStageRecord indoors = space;
     indoors.room = true;
     indoors.lighting = 10.0f;
@@ -1459,8 +1469,8 @@ void the_list() {
 
 }  // namespace
 
-// The Observatory's pipes (rt_mends.h): the old row of a pak cooked before their mend becomes a tube with its own light,
-// which follows the game's colours; the row cooked now, and any other material, is left as it is.
+// The Observatory's pipes (rt_mends.h), of a pak of any age: metal, with a light of its own that follows the game's colours; any other
+// material is left as it is.
 void the_observatory_pipes() {
     const auto halves = [](int low, int high) {
         return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
@@ -1479,20 +1489,23 @@ void the_observatory_pipes() {
     put(old, 4u, 0.14f);
     put(old, 8u, 1.0f);
     put(old, kRtmtShineAt, -1.0f);
-    expect(rt_pipe_of_old("silver_v(3)", old), "the old row is known");
-    expect(!rt_pipe_of_old("silver_v(2)", old) && !rt_pipe_of_old("silver_v", old), "the plate's brackets and rim are not pipes");
+    expect(rt_is_pipe("silver_v(3)", old), "the old row is known");
+    expect(!rt_is_pipe("silver_v(2)", old) && !rt_is_pipe("silver_v", old), "the plate's brackets and rim are not pipes");
     std::uint8_t mended[kRtmtBytes];
     std::memcpy(mended, old, sizeof(old));
     rt_pipe_mend(mended, program.data() + kRtProgramValuesWord);
-    expect(!rt_pipe_of_old("silver_v(3)", mended), "a mended row, and the one cooked now, is not mended again");
+    std::uint8_t again[kRtmtBytes];
+    std::memcpy(again, mended, sizeof(mended));
+    rt_pipe_mend(again, program.data() + kRtProgramValuesWord);
+    expect(rt_is_pipe("silver_v(3)", mended) && std::memcmp(again, mended, sizeof(again)) == 0, "the row cooked now, with its light, is a pipe as it stands");
     std::uint8_t lit[kRtmtBytes];
     std::memcpy(lit, old, sizeof(old));
     put(lit, kRtmtGlowAt + 12u, 5.0f);
-    expect(!rt_pipe_of_old("silver_v(3)", lit), "a pack's own light is left alone");
+    expect(!rt_is_pipe("silver_v(3)", lit), "a pack's own light is left alone");
 
     RtLook look;
     rt_look_of_record(mended, look);
-    expect((look.index & kRtLookShowsItself) != 0u && !look.painted_lit, "it shows the game's own colours");
+    expect((look.index & kRtLookShowsItself) == 0u, "it is lit as a surface: metal, not a picture of its colour");
     expect(look.glow[3] == kRtPipeCandela && look.glow[0] == 1.0f && std::fabs(look.glow[1] - 87.0f / 254.0f) < 0.001f, "its lamp has its bright colour");
     look.glow_cooked_known = rt_row_colour(program.data() + kRtProgramValuesWord, look.glow_source & 31u, look.glow_cooked);
     float colour[3];
@@ -1516,10 +1529,12 @@ void the_observatory_pipes() {
     };
     const pbr::SurfaceRecord neon = rt_pipe_record(cooked, program.data(), program.size(), nullptr);
     const pbr::SurfaceNumbers n = pbr::unpack_surface(neon);
-    expect(near_to(shown(neon, 0.0f), 194.0f / 255.0f, 22.0f / 255.0f, 4.0f / 255.0f), "its dark end is twice C0");
+    const float bare_steel = (1.0f - 194.0f / 255.0f) * kRtPipeSteel;
+    expect(near_to(shown(neon, 0.0f), 194.0f / 255.0f + bare_steel, 22.0f / 255.0f + bare_steel, 4.0f / 255.0f + bare_steel), "its dark end is twice C0 over steel");
     expect(near_to(shown(neon, 1.0f), 1.0f, 174.0f / 255.0f, 174.0f / 255.0f), "its bright end twice C1, white at most");
-    expect(n.metalness == 0.0f && n.vertex_on_map && std::fabs(n.emission.x - kRtPipeLight) < 1.0f && n.texture[3] == n.texture[0],
-           "a tube of glass whose light takes its colour");
+    expect(n.metalness == 1.0f && n.f0_from_art && n.vertex_on_map && std::fabs(n.emission.x - kRtPipeLight) < 1.0f && n.texture[3] == n.texture[0],
+           "a tube of metal in its colour, whose light takes it too");
+    expect(n.emission.x < 0.99f * 100.0f, "its light lies over its lit face and never stands for it");
     std::array<std::uint32_t, 15> live{};
     live[0] = 3u;  // C0 and C1 are the draw's
     live[1] = halves(5, 5);
@@ -1527,7 +1542,10 @@ void the_observatory_pipes() {
     live[3] = halves(30, 12);
     live[4] = halves(12, 0);
     const pbr::SurfaceRecord dark = rt_pipe_record(cooked, program.data(), program.size(), live.data());
-    expect(near_to(shown(dark, 1.0f), 60.0f / 255.0f, 24.0f / 255.0f, 24.0f / 255.0f), "a shut dome's pipe is dark in a mirror too");
+    const float shut_steel = (1.0f - 60.0f / 255.0f) * kRtPipeSteel;
+    expect(near_to(shown(dark, 1.0f), 60.0f / 255.0f + shut_steel, 24.0f / 255.0f + shut_steel, 24.0f / 255.0f + shut_steel) &&
+               pbr::unpack_surface(dark).emission.x < 2.0f && pbr::unpack_surface(dark).metalness == 1.0f,
+           "a shut dome's pipe is bare steel and gives no light");
     const pbr::SurfaceRecord bare = rt_pipe_record(cooked, nullptr, 0u, nullptr);
     expect(std::equal(std::begin(bare.words), std::end(bare.words), std::begin(cooked.words)), "with no program its cooked surface");
 }

@@ -3728,7 +3728,7 @@ f97fffc1b1abe8a5		sky		verified		cloudsky/Cloud01Mat_v +3
 f9ab15b35761ab79		water		verified		oceanpuddingplanet/lambert34_v
 f9cab39318f1269a		rock		verified		heavensdoorblackholeplanet/rock00_v +2
 f9f5bc6556ec55eb		rock		verified		tsukidashikunbig/lambert3
-f9f6335cf9cbe1fc		panel	rough=0.1 coat=0 emission=100	verified	the Observatory's neon pipes: their own light, in the colour the game gives them	astrostarplatebedroom/silver_v(3) +5
+f9f6335cf9cbe1fc		silver	rough=0.14	verified	the Observatory's pipes: metal, in the colour and with the light the game gives them at each draw (rt_mends.h)	astrostarplatebedroom/silver_v(3) +5
 fa12c4dcb7ee1c45		skin		verified		peachmiddle/eyeLid_v
 fa46af34ac08365b		leaf	through=0,0,0	verified		minireversekingdomgalaxy/Tree01_v +4
 fa85820651ee101a		fur		verified		beeluigi/Body1_v

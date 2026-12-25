@@ -309,7 +309,8 @@ enum {
     NEBULA_MESH_COLOR0 = 1u << 1,
     NEBULA_MESH_COLOR1 = 1u << 2,
     NEBULA_MESH_TANGENTS = 1u << 3,
-    /* 1u << 4: unused from store 36 */
+    /* Level ground whose own normals lean at its rims: the tracer lights it by its planes (made_normals.h level_normals). */
+    NEBULA_MESH_LEVEL = 1u << 4,
 };
 
 /* Where a mesh keeps coordinate n: stream 1 at 16 for coordinate 0, stream 3 at `offset` for the others;
