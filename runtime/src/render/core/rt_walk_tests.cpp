@@ -5492,6 +5492,20 @@ bool the_fur_shells_name_their_skin() {
     return ok;
 }
 
+// A warp pod's beam: added before the tracer's point, the traced picture covered it wherever a surface stood behind (the
+// Observatory's domes and floors). Held as the shells are, it is laid over it.
+bool a_warp_pods_beam_lies_over_the_picture() {
+    bool ok = true;
+    constexpr std::uint32_t kBeam = NEBULA_SHADER_WARP_TUBE;
+    ok &= expect(rt_held_over(kBeam, true, true, true, false), "a warp pod's beam is laid over the traced picture");
+    ok &= expect(!rt_held_over(kBeam, false, true, true, false) && !rt_held_over(kBeam, true, false, true, false) && !rt_held_over(kBeam, true, true, false, false),
+                 "a warp pod's beam: not drawn whole, not through a wall, not into the stencil alone");
+    ok &= expect(!rt_held_over(NEBULA_SHADER_SPIN_DRIVER_PATH, true, true, true, false), "a launch star's path stays where the game draws it");
+    ok &= expect(!rt_held_over(NEBULA_SHADER_VERTEX_COLOR, true, true, true, false) && !rt_held_over(NEBULA_SHADER_SHADOW_OVAL, true, true, true, false),
+                 "no other code-drawn draw is held as a light");
+    return ok;
+}
+
 bool a_normal_mapped_object_keeps_its_colour_and_relief() {
     bool ok = true;
     constexpr std::uint32_t kTarget = 0x80000000u;
@@ -6071,6 +6085,7 @@ int main(int argc, char** argv) {
     ok &= a_code_drawn_props_painted_corners_stay_painted();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
+    ok &= a_warp_pods_beam_lies_over_the_picture();
     ok &= a_mesh_without_normals_is_round_where_its_faces_are();
     ok &= expect(the_eye_dives_where_the_surface_is(false), "a picture between two steps is under water where its own eye is");
     ok &= expect(!the_eye_dives_where_the_surface_is(true), "planted: every picture of the step by the step's word");

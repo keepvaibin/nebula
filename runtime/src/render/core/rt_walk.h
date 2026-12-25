@@ -1068,9 +1068,15 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
 enum class RtSiteProp : unsigned { None, Shadow, Lit };
 // Whether a blended draw made before the tracer's point is held and drawn over the traced picture: an overlay the review leaves to
 // the raster (RtLook::raster), and fur's shells. The shells were not held: the traced picture covered them wherever it shaded
-// a pixel, and of the Queen Bee's fur only the fringe past her outline was seen, over the sky.
+// a pixel, and of the Queen Bee's fur only the fringe past her outline was seen, over the sky. A warp pod's beam
+// too (rt_site_light): the traced scene has the lamp it is, not the stream of light itself, and in the Observatory only the piece
+// against the sky was seen. Not a launch star's path: the game draws it after the point, or, in the scene of a star's return, before
+// the planets, that they cover it.
+[[nodiscard]] constexpr bool rt_site_light(std::uint32_t site_shader) noexcept {
+    return site_shader == NEBULA_SHADER_WARP_TUBE;
+}
 [[nodiscard]] constexpr bool rt_held_over(std::uint32_t site_shader, bool blended, bool depth_tested, bool coloured, bool left_to_raster) noexcept {
-    return blended && depth_tested && coloured && (left_to_raster || site_shader == NEBULA_SHADER_FUR);
+    return blended && depth_tested && coloured && (left_to_raster || site_shader == NEBULA_SHADER_FUR || rt_site_light(site_shader));
 }
 [[nodiscard]] constexpr RtSiteProp rt_site_prop(std::uint32_t shader, bool depth_written, bool before_point) noexcept {
     const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SNOW_SURFACE;
