@@ -5380,7 +5380,7 @@ bool the_game_passes_the_trace_stands_for_are_left_out() {
 bool the_code_drawn_props_are_lit_and_traced() {
     bool ok = true;
     for (const std::uint32_t shader : {std::uint32_t{NEBULA_SHADER_TEX_MODULATE}, std::uint32_t{NEBULA_SHADER_WATER_PLANT},
-                                       std::uint32_t{NEBULA_SHADER_SPIDER_THREAD}}) {
+                                       std::uint32_t{NEBULA_SHADER_SPIDER_THREAD}, std::uint32_t{NEBULA_SHADER_WHIRLPOOL_ACCELERATOR}}) {
         ok &= expect(rt_site_prop(shader, true, true) == RtSiteProp::Lit,
                      "a prop written into the depth before the tracer's point is a lit traced surface, the eye's rays' too");
         ok &= expect(rt_site_prop(shader, true, false) == RtSiteProp::Shadow,
@@ -5441,6 +5441,13 @@ bool a_band_stands_where_the_raster_draws_it() {
     colour = 0u;
     rt_band_colour(0xFFD7C8C8u, colour);
     ok &= expect(colour == 0xFFD7C8C8u, "a cocoon's one colour stays");
+    // A whirlpool stream's corner: its record's last number counts its points, 25 degrees apart on a circle about the column, whatever
+    // the view; the fourth point of a spiral turned by 15 degrees stands at 90 (whirlpool_accelerator.hlsl material_band_offset).
+    const float spiral[4] = {0.25f, 0.5f, 15.0f, 30.0f};
+    const float stream[12] = {10.0f, 20.0f, 30.0f, 0.0f, 0.0f, 100.0f, 200.0f, 0.0f, 0.0f, 0.5f, -1.0f, 3.0f};
+    rt_spiral_corner(stream, spiral, at);
+    ok &= expect(stands_at(at, 10.0f + 30.0f - 200.0f, 20.0f, 30.0f + 50.0f), "a stream's corner: its point's place on the spiral, then its sides");
+    ok &= expect(rt_site_band(NEBULA_SHADER_WHIRLPOOL_ACCELERATOR) && !rt_site_band(NEBULA_SHADER_WHIRLPOOL), "a stream is a band the tracer takes");
     ok &= expect(rt_site_band(NEBULA_SHADER_TEX_MODULATE) && rt_site_band(NEBULA_SHADER_WATER_PLANT) && rt_site_band(NEBULA_SHADER_SPIDER_THREAD) &&
                      !rt_site_band(NEBULA_SHADER_NONE) && !rt_site_band(NEBULA_SHADER_SNOW_SURFACE),
                  "the bands the tracer takes");
@@ -5489,6 +5496,20 @@ bool the_fur_shells_name_their_skin() {
                      !rt_held_over(NEBULA_SHADER_WATER_PLANT, true, true, true, false) && !rt_held_over(0u, true, true, true, false) &&
                      rt_held_over(0u, true, true, true, true),
                  "fur: nothing else is held for it, and an overlay left to the raster still is");
+    return ok;
+}
+
+// A warp pod's beam: added before the tracer's point, the traced picture covered it wherever a surface stood behind (the
+// Observatory's domes and floors). Held as the shells are, it is laid over it.
+bool a_warp_pods_beam_lies_over_the_picture() {
+    bool ok = true;
+    constexpr std::uint32_t kBeam = NEBULA_SHADER_WARP_TUBE;
+    ok &= expect(rt_held_over(kBeam, true, true, true, false), "a warp pod's beam is laid over the traced picture");
+    ok &= expect(!rt_held_over(kBeam, false, true, true, false) && !rt_held_over(kBeam, true, false, true, false) && !rt_held_over(kBeam, true, true, false, false),
+                 "a warp pod's beam: not drawn whole, not through a wall, not into the stencil alone");
+    ok &= expect(!rt_held_over(NEBULA_SHADER_SPIN_DRIVER_PATH, true, true, true, false), "a launch star's path stays where the game draws it");
+    ok &= expect(!rt_held_over(NEBULA_SHADER_VERTEX_COLOR, true, true, true, false) && !rt_held_over(NEBULA_SHADER_SHADOW_OVAL, true, true, true, false),
+                 "no other code-drawn draw is held as a light");
     return ok;
 }
 
@@ -5618,6 +5639,13 @@ bool level_ground_is_lit_as_its_plane(bool planted) {
     // Wound the other way round, the same: a face looks where its vertices do.
     std::swap(corners[1], corners[2]), std::swap(corners[4], corners[5]), std::swap(corners[7], corners[8]), std::swap(corners[10], corners[11]);
     ok &= level() == lawn;
+    // The trench's floor meets the wall's foot, with vertices of its own: the wall between the two is lit with the lawn.
+    places.insert(places.end(), {0, 352, 0, 0, 352, 600, -60, 352, 0, -60, 352, 600});
+    own.insert(own.end(), {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}});
+    corners.insert(corners.end(), {6, 8, 7, 7, 8, 9});
+    for (const std::array<float, 3>& n : level()) {
+        ok &= n[1] > 0.9999f;
+    }
     // A hill's top, four slopes of one size: no plane holds most of it, and its own normal stays.
     places = {0, 100, 0, 300, 0, 300, 300, 0, -300, -300, 0, -300, -300, 0, 300};
     own.assign(5u, {0, 1, 0});
@@ -6064,6 +6092,7 @@ int main(int argc, char** argv) {
     ok &= a_code_drawn_props_painted_corners_stay_painted();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
+    ok &= a_warp_pods_beam_lies_over_the_picture();
     ok &= a_mesh_without_normals_is_round_where_its_faces_are();
     ok &= expect(the_eye_dives_where_the_surface_is(false), "a picture between two steps is under water where its own eye is");
     ok &= expect(!the_eye_dives_where_the_surface_is(true), "planted: every picture of the step by the step's word");

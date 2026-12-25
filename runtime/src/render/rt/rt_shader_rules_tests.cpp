@@ -642,6 +642,25 @@ bool a_gold_collectible_shows_its_own_colour() {
     return ok;
 }
 
+// A part the game holds switched off (the Observatory's, before a Grand Star lights it) is dark slate: no colour and no light of its own,
+// but never one black, on which Mario threw no shadow; its metal and its glass keep a dim mirror.
+bool a_part_switched_off_is_slate() {
+    const std::string material = shader("rt_material.hlsli"), shade = shader("rt_shade.hlsli"), clear = shader("rt_clear.hlsl"), apply = shader("rt_apply.hlsl");
+    const auto number = [&material](const std::string& name) {
+        const std::size_t at = material.find(name + " = ");
+        return at == std::string::npos ? -1.0f : std::strtof(material.c_str() + at + name.size() + 3u, nullptr);
+    };
+    bool ok = expect(number("kItemOffShade") >= 0.14f && number("kItemOffShade") <= 0.20f, "it keeps 14 to 20 hundredths of its art's brightness");
+    ok &= expect(number("kItemOffShine") >= 0.4f && number("kItemOffShine") < 1.0f, "its mirror is dimmer, and there");
+    ok &= expect(holds(material, "s.albedo = lerp(dot(s.albedo, luma) * kItemOffShade * kItemOffHue, s.albedo, m.lit);"), "its colour is its brightness alone");
+    ok &= expect(holds(shade, "h.emission *= m.lit;"), "it gives no light");
+    ok &= expect(number("kItemOffPane") > 0.0f && holds(clear, "kItemOffPane * kItemOffHue * (sun * v + sky) + (mirror_rgb * r + glint) * kItemOffShine"),
+                 "a glass deck is the same slate under the sun and the sky");
+    ok &= expect(!holds(clear, "colour *= view == 0u ? rt_item_lit"), "no pane is multiplied to black");
+    ok &= expect(!holds(apply, "off_grey"), "nothing is painted over the lit slate");
+    return ok;
+}
+
 // How strongly a thing glows is one number (glow_face.rs): the record's emission, a share of the stage's white. A ray that meets a
 // lamp and the eye's pixel of it both take it through rt_glow_shown; the eye's, whose picture is the game's and stops at white, gets
 // what is over white on top. By the stage's cd/m2 the mirror of a window was twenty times white and the window itself white.
@@ -1652,7 +1671,15 @@ bool the_lines_shine_in_closed_form() {
 // The glowing lines at one pixel of four, and on the lamps' checkerboard at one of eight (rt_line_fit.hlsli line_grid, run in rt_emitters_tests.cpp): the pixels
 // that are worked out and those that take from them ask the one function, and the checkerboard keeps no pixel for them but the ones it says.
 bool the_lines_pixels_take_turns() {
-    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl");
+    const std::string list = shader("rt_lines.hlsli"), light = shader("rt_line_light.hlsl"), tiles = shader("rt_lines.hlsl"), lamps = shader("rt_lights.hlsl");
+    const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
+    // Whose segment a pixel's ray asks for (rt_emitters_tests.cpp test_a_patch_asks_many_segments). Planted: its own patch's; one on any face.
+    const auto asks_about = [](const std::string& text) {
+        return holds(text, "[branch] if ((four.rates & 3u) == 2u && pick != kLineNone) {\n        pick = line_about(pixel, guide, pick);\n    }") &&
+               holds(text, "const int2 from = line_stander(pixel, rt_sample(uint2(pixel), s_lamps_frame, kSampleLightTry | kSampleSecond));") &&
+               holds(text, "theirs.g != guide.g || theirs.b != guide.b || dot(rt_unpack_normal(theirs.a), n) < kLineAlike || abs(off) >") &&
+               holds(text, "(head.y >> (line_quarter_of(from) * 4u) & 3u) == 2u ? g_line_pick.Load(int3(from, 0)).x : kLineNone");
+    };
     // Low has the lines' light on bodies and none of their highlights, neither listed nor worked out (its lights part is 1). Planted: highlights at every level.
     const auto low_is_plain = [&](const std::string& text) {
         return holds(text, "return rt_part(kPartLights) >= 3u && mirror_lit(") && holds(text, "return line_mirrors(material) && !mirror_wide(material.r, item);") &&
@@ -1664,7 +1691,9 @@ bool the_lines_pixels_take_turns() {
            expect(holds(list, "four.grid = line_grid(pixel, g_pass.y != 0u);") && holds(list, "return rate == 0u || all(four.grid.part == 0.0f) || all_ < kLineEnough;") && holds(list, "from[k] = line_from(four.grid, k);") &&
                       holds(light, "const LineGrid grid = line_grid(pixel, g_pass.y != 0u);") && holds(light, "if (even && line_beside(grid, pixel) >= kLineEnough) {") &&
                       holds(light, "if (guide.a != 0.0f && !lamps_left_out(pixel, g_guide, size, guide)) {"),
-                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at");
+                  "rt_lines.hlsli, rt_line_light.hlsl: one grid says which pixels the lines are worked out at") &
+           expect(asks_about(lamps) && !asks_about(changed(lamps, "        pick = line_about(pixel, guide, pick);\n", "")) && !asks_about(changed(lamps, "dot(rt_unpack_normal(theirs.a), n) < kLineAlike", "false")),
+                  "rt_lights.hlsl: where four pixels stand for a patch each asks for a segment of one about it, on its own face");
 }
 
 // A moving body's image in a mirror goes by that body's own move (rt_reflect.hlsl ReflectHitInfo).
@@ -3258,6 +3287,7 @@ int main(int argc, char** argv) {
     ok &= a_black_hole_leaves_near_solids_in_place();
     ok &= a_painted_light_shows_itself();
     ok &= a_glow_is_one_number_seen_and_mirrored();
+    ok &= a_part_switched_off_is_slate();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
     ok &= transmit_tells_its_pixels_apart_first();

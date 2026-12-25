@@ -1,0 +1,135 @@
+{
+  "harness": 1,
+  "name": "landing-turns-upright",
+  "about": "Mario's arrival flight ends in a landing at Gusty Garden (the 807th frame from the moment the stage is up): he comes down leaning 47 degrees and turns upright over the next forty steps, at most 2.4 degrees in one, as on the console. Four steps after the landing he still leans; set upright by force he stood straight in the landing's own step. Then his front holds still on the seam of two triangles: turned every step to a flight direction that is not laid on the ground, it swung 4.4 degrees to and fro.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "CosmosGardenGalaxy",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 811,
+      "read": "MarioActor.mUpVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step811.up"
+    },
+    {
+      "at": 835,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step835.front"
+    },
+    {
+      "at": 836,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step836.front"
+    },
+    {
+      "at": 837,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step837.front"
+    },
+    {
+      "at": 838,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step838.front"
+    },
+    {
+      "at": 846,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step846.front"
+    },
+    {
+      "at": 847,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "step847.front"
+    },
+    {
+      "at": 860,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "step811.up",
+      "near": [
+        -0.002,
+        0.774,
+        0.633
+      ],
+      "within": 0.2
+    },
+    {
+      "fact": "step835.front",
+      "near": [
+        0.017,
+        0.138,
+        -0.99
+      ],
+      "within": 0.025
+    },
+    {
+      "fact": "step836.front",
+      "near": [
+        0.017,
+        0.138,
+        -0.99
+      ],
+      "within": 0.025
+    },
+    {
+      "fact": "step837.front",
+      "near": [
+        0.017,
+        0.138,
+        -0.99
+      ],
+      "within": 0.025
+    },
+    {
+      "fact": "step838.front",
+      "near": [
+        0.017,
+        0.138,
+        -0.99
+      ],
+      "within": 0.025
+    },
+    {
+      "fact": "step846.front",
+      "near": [
+        0.017,
+        0.138,
+        -0.99
+      ],
+      "within": 0.025
+    },
+    {
+      "fact": "step847.front",
+      "near": [
+        0.017,
+        0.138,
+        -0.99
+      ],
+      "within": 0.025
+    }
+  ]
+}

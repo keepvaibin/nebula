@@ -71,9 +71,18 @@ test('player pages exclude draft instructions and developer-only navigation', ()
     assert.match(html, /<meta\s+name="description"\s+content="[^"]+"/);
   }
 });
-test('all twenty-one error codes and current download links remain present', () => {
+test('the error codes page lists every code of the documentation', () => {
   const errors = documents.get(resolve(root, 'help/error-codes/index.html'));
-  assert.equal((errors.match(/class="error-entry"/g) || []).length, 21);
+  const reference = readFileSync(resolve(root, '../docs/using-nebula/error-codes.md'), 'utf8');
+  const documented = [...reference.matchAll(/^\| (NEB-[A-Z]\d\d) \|/gm)].map((m) => m[1]);
+  const listed = [
+    ...errors.matchAll(/<h3><a href="#neb-[a-z]\d\d">(NEB-[A-Z]\d\d)<\/a><\/h3>/g),
+  ].map((m) => m[1]);
+  assert.ok(documented.length > 0, 'No codes read from docs/using-nebula/error-codes.md');
+  assert.equal(errors.match(/class="error-entry"/g).length, listed.length);
+  assert.deepEqual(listed, documented);
+});
+test('current download links remain present', () => {
   assert.match(
     documents.get(resolve(root, 'download/index.html')),
     /releases\/tag\/v2\.0\.0-beta\.1"/,

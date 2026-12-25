@@ -1068,12 +1068,19 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
 enum class RtSiteProp : unsigned { None, Shadow, Lit };
 // Whether a blended draw made before the tracer's point is held and drawn over the traced picture: an overlay the review leaves to
 // the raster (RtLook::raster), and fur's shells. The shells were not held: the traced picture covered them wherever it shaded
-// a pixel, and of the Queen Bee's fur only the fringe past her outline was seen, over the sky.
+// a pixel, and of the Queen Bee's fur only the fringe past her outline was seen, over the sky. A warp pod's beam
+// too (rt_site_light): the traced scene has the lamp it is, not the stream of light itself, and in the Observatory only the piece
+// against the sky was seen. Not a launch star's path: the game draws it after the point, or, in the scene of a star's return, before
+// the planets, that they cover it.
+[[nodiscard]] constexpr bool rt_site_light(std::uint32_t site_shader) noexcept {
+    return site_shader == NEBULA_SHADER_WARP_TUBE;
+}
 [[nodiscard]] constexpr bool rt_held_over(std::uint32_t site_shader, bool blended, bool depth_tested, bool coloured, bool left_to_raster) noexcept {
-    return blended && depth_tested && coloured && (left_to_raster || site_shader == NEBULA_SHADER_FUR);
+    return blended && depth_tested && coloured && (left_to_raster || site_shader == NEBULA_SHADER_FUR || rt_site_light(site_shader));
 }
 [[nodiscard]] constexpr RtSiteProp rt_site_prop(std::uint32_t shader, bool depth_written, bool before_point) noexcept {
-    const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SNOW_SURFACE;
+    const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SNOW_SURFACE ||
+                           shader == NEBULA_SHADER_WHIRLPOOL_ACCELERATOR;
     if (!modulated && shader != NEBULA_SHADER_SPIDER_THREAD) {
         return RtSiteProp::None;
     }
@@ -1087,7 +1094,21 @@ enum class RtSiteProp : unsigned { None, Shadow, Lit };
 // takes, blended or not. Their corners stand in no mesh, so before this every one of them was left out and its raster
 // pixels, lit by nothing, lay on the traced picture (Beach Bowl's kelp shone orange in the dark by the eel, row 334).
 [[nodiscard]] constexpr bool rt_site_band(std::uint32_t shader) noexcept {
-    return shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SPIDER_THREAD;
+    return shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SPIDER_THREAD ||
+           shader == NEBULA_SHADER_WHIRLPOOL_ACCELERATOR;
+}
+
+// A whirlpool stream's corner (WhirlPoolAccelerator, a column of turning water in Sea Slide and under Bonefin's tunnel) as its program
+// places it (whirlpool_accelerator.hlsl material_band_offset): the record's last number is its point's, whose place on the spiral it is
+// moved by; `spiral` the draw's third row (the map's scroll, the turn in degrees, the radius). Its draw wrote the depth and the tracer
+// held nothing there: rays left a surface nobody described, and the columns stood black and torn (Sea Slide, 12-25).
+inline void rt_spiral_corner(const float (&record)[12], const float (&spiral)[4], float (&out)[3]) noexcept {
+    constexpr float kRadians = 3.14159265358979f / 180.0f;
+    const float turn = (spiral[2] + 25.0f * record[11]) * kRadians;
+    const float moved[3] = {std::sin(turn) * spiral[3], 0.0f, std::cos(turn) * spiral[3]};
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = record[c] + moved[c] + record[3u + c] * record[9] + record[6u + c] * record[10] + 0.0f;  // + 0: as rt_band_corner
+    }
 }
 
 // A band's corner as the raster's vertex stage places it (native_material.hlsli, draw flag 4): `record` the point, its side,
@@ -1746,6 +1767,7 @@ public:
     // The models the game holds switched off, this list's record (RtSignals.h NebulaRtDarkPart): slot and how much of it is
     // off, 1 to 255, by slot.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_dark_parts;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_off_draws;  // the game's draws over the picture on them: constants, how much is off
     std::vector<std::uint32_t> frame_hidden_volumes;
     // The second layer's water and glass draws this walk (their items' places in the frame's list, their structures'
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for

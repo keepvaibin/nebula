@@ -976,7 +976,8 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
         // A material form's record (FRAME-MODEL 2.11): the registered block as it is, an instance's block written once while
         // its values hold, or rows made for this walk.
         const NebulaFrameConstants* before = walk_material_before(index);
-        if (before == nullptr && !material_moves(constants)) {
+        const bool off = rt_draw_off(index) > 0.0f;  // its colours are this frame's own (core::slate_rows)
+        if (before == nullptr && !material_moves(constants) && !off) {
             slot = registries_.slot(constants.slot);
             walk_constants_static_[index] = 1u;
             return slot;
@@ -984,7 +985,7 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
         const bool held = constants.instance != NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u &&
                           constants.camera == NEBULA_NONE32;
         const core::InstanceValues* values = held ? material_instances_.at(constants.instance, walk_.now->serial) : nullptr;
-        const bool still = held && (before == nullptr ||
+        const bool still = held && !off && (before == nullptr ||
                                     (before->instance == constants.instance && before->slot == constants.slot &&
                                      before->ambient == NEBULA_NONE32 && before->source_count == 0u &&
                                      material_instances_.at(before->instance, walk_.before->serial) == values));
@@ -1013,6 +1014,7 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
     const float* rows = walk_material_rows(index);
     std::vector<float> lit;
     rt_white_rows(index, rows, std::size_t{constants.vertex_rows} + constants.pixel_rows, lit);
+    rt_off_rows(index, rows, lit);
     std::memcpy(vertex.cpu, rows, vertex_bytes);
     std::memcpy(pixel.cpu, rows + std::size_t{constants.vertex_rows} * 4u, pixel_bytes);
     return slot;

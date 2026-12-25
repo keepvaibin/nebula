@@ -99,6 +99,25 @@ struct BlockValues {
     return nullptr;
 }
 
+// The colours of a draw on a part the game holds switched off (the Observatory's, before its light is back), over the traced picture: grey
+// steel for the game's dim hue, as the part's traced faces are (rt_material.hlsli kItemOffHue, here in the display's encoding), by `off` of 1.
+inline void slate_rows(const NebulaModelRowSource* sources, std::uint32_t count, float off, float (*rows)[4]) noexcept {
+    if (sources == nullptr || !(off > 0.0f)) {
+        return;
+    }
+    constexpr float kHue[3] = {0.94f, 1.0f, 1.15f};
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const std::uint32_t source = sources[k].source;
+        if (source != NEBULA_SOURCE_REGISTER && source != NEBULA_SOURCE_CONSTANT && source != NEBULA_SOURCE_MATERIAL_COLOR) {
+            continue;
+        }
+        const float grey = 0.2126f * rows[k][0] + 0.7152f * rows[k][1] + 0.0722f * rows[k][2];
+        for (unsigned c = 0; c < 3u; ++c) {
+            rows[k][c] += (grey * kHue[c] - rows[k][c]) * std::min(off, 1.0f);
+        }
+    }
+}
+
 // `count` rows: the registered `base` (vertex rows, then pixel rows) with `v`'s values where `sources` names them.
 // A billboard's rows (R3.7): each row CROW marks NEBULA_SOURCE_EYE_ON_BILLBOARD turned by `view` (eye from world, three
 // rows of four) as the game turned it by the step's view before R3.7: a row of the coordinate's matrix times the view's

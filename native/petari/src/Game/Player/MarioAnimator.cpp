@@ -751,8 +751,10 @@ void MarioAnimator::setHoming() {
         // The look turns the head on from where its animation holds it, and the waiting animations turn the head on their
         // own: together they would pass the neck's reach (a look-around toward the target and the look added to it). The
         // two stay within the look's limit from the head's rest, and the look never turns the head away from its target.
+        // Only the head is held back: the shoulders below follow the target's angle, whatever the animation does.
         XanimeCore* core = mXanimePlayer->getCore();
         u32 headIdx = MR::getJointIndex(mActor, "Head");
+        f32 headTurn;
         {
             const TransformInfo& rRest = mActor->getModelData()->getJointAt(headIdx)->getTransformInfo();
             Quaternion rest;
@@ -768,11 +770,11 @@ void MarioAnimator::setHoming() {
             const f32 animTurn = 2.0f * Angle::atan2Radian(twistY, twistW);
             const f32 reach = table->mLookMaxAngleH;
             const f32 turn = MR::clamp(animTurn + angleH, -reach, reach) - animTurn;
-            angleH = angleH >= 0.0f ? MR::clamp(turn, 0.0f, angleH) : MR::clamp(turn, angleH, 0.0f);
+            headTurn = angleH >= 0.0f ? MR::clamp(turn, 0.0f, angleH) : MR::clamp(turn, angleH, 0.0f);
         }
 
         Mtx rotMtx;
-        MR::orderRotateMtx(5, Vec3f(0.0f, angleH, -vAngle), rotMtx);
+        MR::orderRotateMtx(5, Vec3f(0.0f, headTurn, -vAngle), rotMtx);
 
         MR::blendMtx(mHomingMtx.toMtxPtr(), rotMtx, 0.1f, mHomingMtx.toMtxPtr());
 

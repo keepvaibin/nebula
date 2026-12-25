@@ -28,6 +28,7 @@ static const uint kItemDarkShift = 17u;
 // and no mirror its floors were one black, on which Mario threw no shadow.
 static const float kItemOffShade = 0.18f, kItemOffShine = 0.6f;
 static const float3 kItemOffHue = float3(0.87f, 1.0f, 1.37f);
+static const float kItemOffPane = 0.05f;  // a pane's own body then, of a white face's light (its art says nothing: it is what lies behind it)
 // Over this share a lamp that comes on shows its own light again; under it, it is a surface as every other part that is off.
 static const float kItemOffGlow = 0.06f;
 float rt_item_lit(uint item_flags) {

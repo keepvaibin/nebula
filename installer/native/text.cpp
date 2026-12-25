@@ -109,4 +109,9 @@ wstring Of(const wchar_t* english, std::initializer_list<wstring> values) {
     return text;
 }
 
+wstring Size(long long bytes) {
+    static const wstring column = Column();
+    return FormatBytesIn(column, bytes);
+}
+
 }  // namespace nebula::text

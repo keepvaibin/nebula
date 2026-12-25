@@ -24,6 +24,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <set>
 #include <vector>
 
 // The lamps' falloff, the shaders' own text (runtime/shaders/rt/rt_falloff.hlsli), run here.
@@ -2311,6 +2312,48 @@ void test_the_lines_grid() {
     expect(!right(false, 1) && !right(true, 1), "planted: the grid one pixel on");
 }
 
+// Whose segment a pixel's one ray asks for where four pixels stand for a patch (rt_line_fit.hlsli line_stander): one of those about it, never one that is not
+// worked out, and over a patch's 64 pixels many. A light a quarter of whose segments are hidden then arrives over each patch as it does over all of them; by the
+// four of its own patch alone it stood in blotches a patch wide, and Ray Reconstruction drew them on the Observatory's walls. Planted: the patch's own four.
+void test_a_patch_asks_many_segments() {
+    using namespace galaxy::pbr;
+    const auto patches = [](bool own_four) {
+        AnyNumber any{61u};
+        std::vector<bool> hidden(64 * 64);
+        for (std::size_t n = 0; n < hidden.size(); ++n) {
+            hidden[n] = any(0.0f, 1.0f) < 0.25f;
+        }
+        double square = 0.0, first = 0.0, turned = 0.0;
+        std::size_t fewest = 64u;
+        bool ok = true;
+        int many = 0;
+        for (int patch = 0; patch < 36; ++patch) {
+            std::set<int> asked;
+            double open_ = 0.0;
+            for (int n = 0; n < 64; ++n) {
+                const int2 pixel = {128 + patch % 6 * 8 + n % 8, 128 + patch / 6 * 8 + n / 8};
+                const float2 u = {any(0.0f, 1.0f), any(0.0f, 1.0f)};
+                const int2 from = own_four ? int2{pixel.x - (pixel.x & 7) + (u.x < 0.5f ? 1 : 6), pixel.y - (pixel.y & 7) + (u.y < 0.5f ? 1 : 6)} : line_stander(pixel, u);
+                ok = ok && line_stands(from) && std::abs(from.x - pixel.x) <= 19 && std::abs(from.y - pixel.y) <= 19;
+                turned += from.x - pixel.x + from.y - pixel.y;
+                const int at = (from.y >> 2) * 64 + (from.x >> 2);
+                asked.insert(at);
+                open_ += hidden[static_cast<std::size_t>(at) % hidden.size()] ? 0.0 : 1.0 / 64.0;
+            }
+            fewest = std::min(fewest, asked.size());
+            first += open_;
+            square += open_ * open_;
+            ++many;
+        }
+        first /= many;
+        const double strays = std::sqrt(std::max(square / many - first * first, 0.0)) / first;
+        std::printf("a patch's rays ask for %zu segments at least, their light strays by %.3f from patch to patch%s\n", fewest, strays, own_four ? " (planted: the patch's own four)" : "");
+        return ok && fewest >= 24u && strays < 0.12 && std::fabs(turned / (64.0 * many)) < 1.0;
+    };
+    expect(patches(false), "a patch's rays go to many segments, each of a pixel that is worked out");
+    expect(!patches(true), "planted: a patch's rays go to its own four");
+}
+
 void test_strand_in_the_air() {
     using namespace galaxy::pbr;
     AnyNumber any{23u};
@@ -3162,6 +3205,7 @@ int main() {
     test_highlight_joints_of_a_patch();
     test_one_walk_for_a_line();
     test_the_lines_grid();
+    test_a_patch_asks_many_segments();
     test_few_pixels_of_a_patch();
     test_strand_in_the_air();
     test_strand_point();

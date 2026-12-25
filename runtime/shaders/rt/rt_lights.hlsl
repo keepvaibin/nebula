@@ -206,6 +206,26 @@ void lines_taken(int2 pixel, uint lobe, LineFour four, uint seed, out float4 lig
     light = float4(max(light.rgb, 0.0f), light.a > 0.0f ? about / light.a : kNoOccluder);
     shine = float4(max(shine.rgb, 0.0f), shine.a > 0.0f ? about / shine.a : kNoOccluder);
 }
+// The segment a pixel's one ray asks for where four pixels of an 8 x 8 are worked out for all: another such pixel's about it, on its own face, drawn anew for each.
+// By the four of its own patch alone 64 pixels asked for the same four segments, and where some lie in shadow the light stood in blotches a patch wide, which a
+// denoiser takes for things of the scene.
+uint line_about(int2 pixel, float4 guide, uint pick) {
+    const int2 from = line_stander(pixel, rt_sample(uint2(pixel), s_lamps_frame, kSampleLightTry | kSampleSecond));
+    uint across, high;
+    g_guide.GetDimensions(across, high);
+    if (any(from < 0) || any(from >= int2(across, high))) {
+        return pick;
+    }
+    const float4 theirs = g_guide.Load(int3(from, 0));
+    const float3 n = rt_unpack_normal(guide.a);
+    const float off = dot(n, rt_eye_ray(g_ray, float2(from) + 0.5f) * theirs.r - rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r);
+    if (theirs.a == 0.0f || theirs.g != guide.g || theirs.b != guide.b || dot(rt_unpack_normal(theirs.a), n) < kLineAlike || abs(off) > 0.02f * guide.r + 1.0f) {
+        return pick;
+    }
+    const uint2 head = line_head(g_line_tiles, from);
+    const uint there = head.x != 0u && (head.y >> (line_quarter_of(from) * 4u) & 3u) == 2u ? g_line_pick.Load(int3(from, 0)).x : kLineNone;
+    return there != kLineNone ? there : pick;
+}
 // `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
 void lines_at(int2 pixel, float4 guide, float4 material, uint item, inout float3 added, inout float4 shown, inout float wide) {
     const uint2 head = line_head(g_line_tiles, pixel);
@@ -219,6 +239,9 @@ void lines_at(int2 pixel, float4 guide, float4 material, uint item, inout float3
     uint pick, shown_, named = kLineNone;  // (`named`: the line whose highlight the ray asks for, its segment not yet drawn)
     float4 light, shine;
     lines_taken(pixel, 0u, four, rt_hash(seed + 36887u), light, shine, pick);
+    [branch] if ((four.rates & 3u) == 2u && pick != kLineNone) {
+        pick = line_about(pixel, guide, pick);
+    }
     // The sharp highlight, and whose shadow the one ray asks for: by what each shows the eye.
     [branch] if (line_marked(head.y, kLineFine, line_quarter_of(pixel)) && line_sharp(material, item)) {
         float4 fine, none;

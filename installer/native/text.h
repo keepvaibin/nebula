@@ -14,5 +14,8 @@ namespace nebula::text {
 wstring Of(const wchar_t* english);
 // The same with {0}, {1}, ... replaced by `values` in order.
 wstring Of(const wchar_t* english, std::initializer_list<wstring> values);
+// A size as the language writes it: 5.2 GB, 5,2 GB in the languages with a decimal comma, 5,2 Go in French. The log and the
+// errors keep FormatBytes' English.
+wstring Size(long long bytes);
 
 }  // namespace nebula::text
