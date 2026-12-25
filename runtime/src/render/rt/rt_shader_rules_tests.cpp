@@ -2333,52 +2333,68 @@ bool a_look_off_the_waters_underside_meets_no_other_wave() {
     const std::string transmit = shader("rt_transmit.hlsl"), shade = shader("rt_shade.hlsli");
     bool ok = expect(holds(body(transmit, "float3 level_kept(float3 dir, float3 level)"), "return down < 0.0f ? dir - (2.0f * down) * level : dir;") &&
                          holds(transmit, "const float3 mirror_dir = level_kept(reflect(eye_dir, mirror_face), level);") && holds(transmit, "un) : -un, -level);") &&
-                         holds(transmit, "g_water_left_level = level;"),
+                         holds(transmit, "g_water_left_level = level;\n            g_water_left_gap = kClearSheetGap + ring_swing(rt_item_ring(at));"),
                      "rt_transmit.hlsl: both looks off the underside keep to their side of the still surface");
     ok &= expect(holds(body(transmit, "float3 water_down("), "return ring != 0u ? -rt_ring_normal(ring, place) :"),
                  "rt_transmit.hlsl: down into the water is by the body, not by the look");
     ok &= expect(holds(body(shade, "bool rt_water_candidate("),
-                       "(!left || abs(dot(origin + dir * at_t - g_water_left_at, g_water_left_level)) >= kClearSheetGap)"),
+                       "(!left || abs(dot(origin + dir * at_t - g_water_left_at, g_water_left_level)) >= g_water_left_gap)"),
                  "rt_shade.hlsli: a face of the surface left is known by its height, not by its distance");
     const double gap = constant(shader("rt_shade.hlsli") + shader("rt_common.hlsli"), "kClearSheetGap");
     ok &= expect(gap > 48.0 && gap < 200.0, "kClearSheetGap stands over a sea's swell from hollow to crest");
-    // The sea lies at y = 0 with a swell 12 high and 900 long, the wind's waves 3 high on it; the eye is 6 to 60 under it and looks a little up.
-    const auto sea = [](double x) { return 12.0 * std::sin(x * 6.2831853 / 900.0) + 3.0 * std::sin(x * 6.2831853 / 140.0 + 1.0); };
+    ok &= expect(holds(body(shader("rt_sea.hlsli"), "float ring_swing(uint ring)"),
+                       "return b.kind == kSeaRing ? 2.0f * abs(b.rate) * (abs(b.swell.z) + abs(b.swell.w)) : 0.0f;"),
+                 "rt_sea.hlsli: a ring's water swings by both its waves, hollow to crest");
+    // The looks of an eye `deep` under a sea that lies at y = 0, a little up: how many meet it, and how many of those another wave turns back,
+    // by its height over the level (`wide` the gap) and, planted, by its distance and the look's own way.
     int seen = 0, dark_now = 0, dark_planted = 0;
-    for (double deep = 20.0; deep <= 60.0; deep += 8.0) {
-        for (double rise = 0.01; rise < 0.35; rise += 0.007) {
-            double x = 0.0, y = -deep;
-            const double cx = std::cos(rise), cy = std::sin(rise);
-            while (y < sea(x) && x < 60000.0) {
-                x += 0.5 * cx, y += 0.5 * cy;
-            }
-            if (x >= 60000.0) {
-                continue;
-            }
-            ++seen;
-            const double slope = (sea(x + 0.5) - sea(x - 0.5)), len = std::sqrt(1.0 + slope * slope);
-            const double nx = slope / len, ny = -1.0 / len, along = cx * nx + cy * ny;  // the face, down into the water
-            const double rx = cx - 2.0 * along * nx, ry = cy - 2.0 * along * ny;
-            const auto turned_back = [&](bool planted) {
-                const double dy = planted ? ry : ry > 0.0 ? -ry : ry;
-                const double x0 = x, y0 = y;
-                bool under = true;
-                for (double t = 1.0; t < 20000.0; t += 1.0) {
-                    const double px = x0 + rx * t, py = y0 - 0.5 + dy * t;
-                    const bool still_under = py < sea(px);
-                    if (under && !still_under && (planted ? std::hypot(px - x0, py - y0) : std::abs(py - y0)) >= gap) {
-                        return true;
-                    }
-                    under = still_under;
+    const auto look_up = [&](const auto& sea, double first, double last, double wide) {
+        seen = dark_now = dark_planted = 0;
+        for (double deep = first; deep <= last; deep += (last - first) / 5.0) {
+            for (double rise = 0.01; rise < 0.35; rise += 0.007) {
+                double x = 0.0, y = -deep;
+                const double cx = std::cos(rise), cy = std::sin(rise);
+                while (y < sea(x) && x < 60000.0) {
+                    x += 0.5 * cx, y += 0.5 * cy;
                 }
-                return false;
-            };
-            dark_now += turned_back(false) ? 1 : 0;
-            dark_planted += turned_back(true) ? 1 : 0;
+                if (x >= 60000.0) {
+                    continue;
+                }
+                ++seen;
+                const double slope = (sea(x + 0.5) - sea(x - 0.5)), len = std::sqrt(1.0 + slope * slope);
+                const double nx = slope / len, ny = -1.0 / len, along = cx * nx + cy * ny;  // the face, down into the water
+                const double rx = cx - 2.0 * along * nx, ry = cy - 2.0 * along * ny;
+                const auto turned_back = [&](bool planted) {
+                    const double dy = planted ? ry : ry > 0.0 ? -ry : ry;
+                    const double x0 = x, y0 = y;
+                    bool under = true;
+                    for (double t = 1.0; t < 20000.0; t += 1.0) {
+                        const double px = x0 + rx * t, py = y0 - 0.5 + dy * t;
+                        const bool still_under = py < sea(px);
+                        if (under && !still_under && (planted ? std::hypot(px - x0, py - y0) : std::abs(py - y0)) >= wide) {
+                            return true;
+                        }
+                        under = still_under;
+                    }
+                    return false;
+                };
+                dark_now += turned_back(false) ? 1 : 0;
+                dark_planted += turned_back(true) ? 1 : 0;
+            }
         }
-    }
+    };
+    // A swell 12 high and 900 long, the wind's waves 3 high on it.
+    look_up([](double x) { return 12.0 * std::sin(x * 6.2831853 / 900.0) + 3.0 * std::sin(x * 6.2831853 / 140.0 + 1.0); }, 20.0, 60.0, gap);
     ok &= expect(seen > 100 && dark_now == 0, "no look off the underside is turned back by another wave of the same sea");
     ok &= expect(dark_planted * 40 > seen, "planted: by the distance and its own way some of them are (16 of 294), the dark patches");
+    // A ring's water: Sea Slide's two waves, 80 and 100 high (OceanRing::calcWaveHeight), the wind's on them; the eye 10 to 110 under its face.
+    const auto ring = [](double x) { return 80.0 * std::sin(0.0003 * x + 0.7) + 100.0 * std::sin(0.0025 * x) + 3.0 * std::sin(x * 6.2831853 / 140.0 + 1.0); };
+    look_up(ring, -44.0, 56.0, gap + 2.0 * (80.0 + 100.0));
+    const int ring_seen = seen, ring_now = dark_now;
+    look_up(ring, -44.0, 56.0, gap);
+    std::printf("off the underside of a ring's water: %d looks, %d turned back by the next wave, %d by the gap of a sea's swell alone\n", ring_seen, ring_now, dark_now);
+    ok &= expect(ring_seen > 100 && ring_now == 0, "nor by another wave of the same ring");
+    ok &= expect(dark_now * 40 > ring_seen, "planted: by the gap of a sea's swell alone some of them are, Sea Slide's dark patches");
     // A ball of water 1500 across: straight through it, the far side is 3000 under the level it left.
     ok &= expect(2.0 * 1500.0 >= gap, "the far side of a ball of water is another surface");
     return ok;

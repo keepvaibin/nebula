@@ -115,6 +115,16 @@ SeaWater sea_water(uint triangle_, uint word15, float depth) {
     }
     return w;
 }
+// How far apart in height two places of one ring's water may lie by the waves Mario swims on (water_common.hlsli ring_height), hollow to crest;
+// 0 for all other water. Sea Slide's 360: by the gap of a sea's swell alone the next wave there was another water, a dark patch.
+float ring_swing(uint ring) {
+    const uint body = sea_water(ring, 0u, 0.0f).body;
+    if (body == 0u) {
+        return 0.0f;
+    }
+    const SeaBody b = g_items.Load<SeaBody>(body);
+    return b.kind == kSeaRing ? 2.0f * abs(b.rate) * (abs(b.swell.z) + abs(b.swell.w)) : 0.0f;
+}
 // A still pool: water of the game's own sheets, or a body that lies level (an area's box or cylinder, a pool), never a sea or a ball of water
 // with a swell. The game gives it its depth by paint: Freezeflame's cold pool and the Star Festival's paved moat are a few metres of clear
 // water over a floor in the shade of night, and by the water's own way and a dark sky's mirror alone they were a dry floor. A still pool

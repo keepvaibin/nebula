@@ -1263,6 +1263,7 @@ void transmit_pixel(uint3 id, bool lone) {
             g_water_left = out_ ? item - 1u : 0xFFFFFFFFu;
             g_water_left_at = u.at;
             g_water_left_level = level;
+            g_water_left_gap = kClearSheetGap + ring_swing(rt_item_ring(at));
             g_look_under = !out_;
             const TransmitLook k = transmit_look(u.at + (out_ ? -un : un) * u.skin, under_dir, kSeenReach, under_cone, false);
             g_water_left = 0xFFFFFFFFu;
