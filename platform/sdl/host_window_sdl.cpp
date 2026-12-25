@@ -727,7 +727,7 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
         imu.gyro[axis_index] = gyro[axis_index];
         imu.accel[axis_index] = accel[static_cast<std::size_t>(axis_index)];
     }
-    const galaxy::input::SchemeTuning& tuning =
+    const galaxy::input::SchemeTuning tuning =
         galaxy::input::get_controls_config().tune(scheme_of(g_gamepads[index]));
     sw::MotionSettings settings{};
     settings.shake = tuning.motion_shake != galaxy::input::MotionShake::Off;
