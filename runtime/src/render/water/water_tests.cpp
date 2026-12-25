@@ -3964,20 +3964,31 @@ void test_water_light() {
           "white water: threads of two octaves, their cover evenly where a pixel spans them");
     // The strip before the sand is a shore: the texels under the dry sand hold what lies far under it.
     const std::string sea = strip_comments(shader_source("rt/rt_sea.hlsli")), flat = squash(sea);
-    const float wall = shader_constant(sea, "kShoreWall")[0];
-    const auto shore = [](std::array<float, 4> beds, std::array<float, 4> shares, float step) {
+    const float wall = shader_constant(sea, "kShoreWall")[0], steep = shader_constant(sea, "kShoreSteep")[0];
+    const auto shore = [](std::array<float, 4> beds, std::array<float, 4> shares, float step, float none) {
         const float least = *std::min_element(beds.begin(), beds.end());
-        float sum = 0.0f, held = 0.0f;
+        float sum = 0.0f, held = 0.0f, wet = 1e6f;
         for (std::size_t k = 0; k < 4u; ++k) {
             const float w = beds[k] <= least + step ? shares[k] : 0.0f;
             sum += w * beds[k], held += w;
+            wet = beds[k] > 0.0f ? std::min(wet, beds[k]) : wet;
         }
-        return sum / std::max(held, 1e-4f);
+        return wet > none && *std::max_element(beds.begin(), beds.end()) > 0.0f ? wet : sum / std::max(held, 1e-4f);
     };
     const std::array<float, 4> beach{4298.25f, 0.75f, 5.0f, 7.5f}, shares{0.4f, 0.1f, 0.3f, 0.2f};  // Beach Bowl's own, texel (60, 343)
-    check(wall >= 50.0f && wall <= 200.0f && shore(beach, shares, wall) < reach && shore(beach, shares, 1e9f) > 1000.0f,
+    check(wall >= 50.0f && wall <= 200.0f && shore(beach, shares, wall, steep) < reach && shore(beach, shares, 1e9f, steep) > 1000.0f,
           "shore foam: the last strip before the sand is a shore (planted: by every texel it is the deep)");
-    check(flat.find("constfloat4beach=shares*step(beds,min(min(beds.x,beds.y),min(beds.z,beds.w))+kShoreWall);shore=dot(beach,beds)/max(dot(beach,float4(1.0f,1.0f,1.0f,1.0f)),1e-4f);") !=
+    // A texel without water is a shore's edge beside a shallow one alone. Gusty Garden's fountain, 25 units a texel: its rim, no floor
+    // within reach beside it, and the foot of its pillar; then a beach's edge, which stays one.
+    const std::array<float, 4> even{0.25f, 0.25f, 0.25f, 0.25f};
+    for (const std::array<float, 4>& basin : {std::array<float, 4>{0.0f, 0.0f, 1e6f, 1e6f}, std::array<float, 4>{0.0f, 45.0f, 1e6f, 1e6f}, std::array<float, 4>{0.0f, 231.0f, 232.0f, 1e6f}}) {
+        check(shore(basin, even, wall, steep) >= reach && shore(basin, even, wall, 1e9f) < reach,
+              "shore foam: none along a basin's rim or its pillar's foot (planted: a texel without water alone makes its cell a shore)");
+    }
+    check(steep >= reach && steep <= 45.0f && shore({0.0f, 0.0f, 7.0f, 10.0f}, even, wall, steep) == 4.25f && shore({0.0f, 0.0f, 0.0f, 0.0f}, even, wall, steep) == 0.0f,
+          "shore foam: a beach's edge keeps its own, and so does water over what stands above it");
+    check(flat.find("constfloat4wet=beds+step(beds,0.0f)*kDeepDepth;constfloatleast=min(min(wet.x,wet.y),min(wet.z,wet.w));constfloat4beach=shares*step(beds,min(min(beds.x,beds.y),"
+                    "min(beds.z,beds.w))+kShoreWall);shore=least>kShoreSteep&&any(beds>0.0f)?least:dot(beach,beds)/max(dot(beach,float4(1.0f,1.0f,1.0f,1.0f)),1e-4f);") !=
                   std::string::npos && count_of(flat, ",stretch,shore,variance,meta);") == 1u && count_of(flat, ",long_,shore,unseen,seen);") == 1u,
           "shore foam: that depth is what the foam is given");
 }

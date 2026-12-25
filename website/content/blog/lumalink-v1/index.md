@@ -18,7 +18,7 @@ Because there's a ton of engineering under the hood, I split this deep dive into
 
 - [Chapter 1: LumaCore, LumaLink, LumaKit, and Why It's v1.0](#chapter-1-lumacore-lumalink-lumakit-and-why-its-v10)
 - [Chapter 2: LumaScript (Native Machine-Code Speed With Zero VM or GC)](#chapter-2-lumascript-native-machine-code-speed-with-zero-vm-or-gc)
-- [Chapter 3: 27,687 Game Functions Checked at Compile Time](#chapter-3-27687-game-functions-checked-at-compile-time)
+- [Chapter 3: 27,984 Game Functions Checked at Compile Time](#chapter-3-27984-game-functions-checked-at-compile-time)
 - [Chapter 4: Universal `.luma` Mods, `.lumas` Modpacks, and Converting Wii Mods](#chapter-4-universal-luma-mods-lumas-modpacks-and-converting-wii-mods)
 - [Chapter 5: One Validator, Honest Permissions, and In-Process Crash Isolation](#chapter-5-one-validator-honest-permissions-and-in-process-crash-isolation)
 - [Chapter 6: The Authoring Workflow, ABI War Stories, and Dogfooding With First-Person Camera](#chapter-6-the-authoring-workflow-abi-war-stories-and-dogfooding-with-first-person-camera)
@@ -34,9 +34,9 @@ Before jumping in, it'll help to clear up the four names you'll see across the m
 
 **LumaLink (v1.0.0)** is the standalone desktop workbench (native Rust GUI, CLI, LSP server, and self-updater) for Windows, Linux, and macOS. It creates, checks, builds, tests, converts, verifies, and packs `.luma` mods and `.lumas` modpacks. Because LumaLink uses **Game Targets** (`target.json` + `capabilities.json`), Setup installs everything you need—including the bundled **LLVM 22.1.6 (`clang` + `lld`)** cross-compiler, the **LumaScript** compiler, and the **Nebula 2.0 Mod SDK**—so `new`, `build`, `check`, `convert`, and `pack` all work even if you don't have Nebula installed on that machine! Starting LumaLink at v1.0.0 also means one LumaLink installation can cleanly target future Nebula releases (`lumalink target add`) without tying its version number to Nebula's.
 
-**LumaKit (v1.2.2)** is the official built-in library mod (`id: "lumakit"`, `"library": true`) written in LumaScript, packaged for all 9 platforms, and shipped inside both Nebula and LumaLink's SDK. Instead of forcing every modder to reinvent basic Mario Galaxy plumbing from scratch, LumaKit gives you **22 high-level modules**: custom actors, areas, cameras, cutscenes, custom gravity fields, HUD widgets, items, pause menus, `net.kit` multiplayer helpers, playable characters, power-up forms, movement states, pointer tools, custom stars and progress, projectiles, ghost replays, rides, full-screen UI, shops, custom galaxies and stages, dialogue trees, and interactive UI widgets. Best of all, it stays completely unloaded unless an enabled mod actually lists `"lumakit"` in `needs`.
+**LumaKit (v1.2.2)** is the official built-in library mod (`id: "lumakit"`, `"library": true`) written in LumaScript, packaged for all 9 platforms, and shipped inside both Nebula and LumaLink's SDK. Instead of forcing every modder to reinvent basic Mario Galaxy plumbing from scratch, LumaKit gives you **26 high-level modules**: custom actors, areas, cameras, cutscenes, custom gravity fields, HUD widgets, items, pause menus, `net.kit` multiplayer helpers, playable characters, power-up forms, movement states, pointer tools, custom stars and progress, projectiles, ghost replays, rides, full-screen UI, shops, custom galaxies and stages, dialogue trees, and interactive UI widgets. Best of all, it stays completely unloaded unless an enabled mod actually lists `"lumakit"` in `needs`.
 
-Finally, there's a companion **Dev Toolkit** mod (`v1.0.2`) bundled inside LumaLink's Nebula 2.0 SDK that automatically loads and pins at the top during `lumalink run` dev sessions (unless you pass `--no-toolkit`) so jumping around stages and inspecting state while building a mod is way faster.
+Finally, there's a companion **Dev Toolkit** mod (`v1.0.3`) bundled inside LumaLink's Nebula 2.0 SDK that automatically loads and pins at the top during `lumalink run` dev sessions (unless you pass `--no-toolkit`) so jumping around stages and inspecting state while building a mod is way faster.
 
 ---
 
@@ -44,7 +44,7 @@ Finally, there's a companion **Dev Toolkit** mod (`v1.0.2`) bundled inside LumaL
 
 Most game modding tools force a pretty annoying trade-off: either you write a slow scripting language like Lua or JavaScript where per-frame hooks crawl and garbage collection causes random frame-time spikes, or you fight raw C++ header hacks, manual memory management, and giant OS-specific compiler SDKs. I wanted the simplicity of a modern scripting language with the runtime speed of C, so I built **LumaScript** (`.lum` files).
 
-LumaScript has **no virtual machine, no bytecode interpreter, and no garbage collector**. When you run `lumalink build`, the compiler lexes, parses, and type-checks your `.lum` modules straight against Nebula's real game metadata (`luma_functions.json`, `luma_types.json`, `luma_numbers.json`, `luma_services.json`, plus your `luma.json` options/permissions and any library `.lumi` interface files). It then emits clean, deterministic **C17**—one `lum/<module>.c` file per module annotated with `#line` directives pointing back to your exact `.lum` file and line number (so debuggers, crash reports, and profiles point to your actual script instead of generated C), an auto-generated sorted `LumaImport` table (`imports.c`), the mod descriptor (`mod.c`), and a tiny freestanding static runtime (`lumart.c`, identical across every OS with zero libc dependency). Finally, LumaLink cross-compiles all of it with the bundled **LLVM 22.1.6** toolchain into real native shared libraries (`mod.dll`, `mod.so`, `mod.dylib`) for **7 active platforms by default** (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `android-arm64`, and `android-x64`, plus `windows-arm64` and `ios-arm64` simulator on demand)—all from one computer, without needing Visual Studio, Xcode, or the Android NDK installed.
+LumaScript has **no virtual machine, no bytecode interpreter, and no garbage collector**. When you run `lumalink build`, the compiler lexes, parses, and type-checks your `.lum` modules straight against Nebula's real game metadata (`luma_functions.json`, `luma_types.json`, `luma_numbers.json`, `luma_services.json`, plus your `luma.json` options/permissions and any library `.lumi` interface files). It then emits clean, deterministic **C17**—one `lum/<module>.c` file per module annotated with `#line` directives pointing back to your exact `.lum` file and line number (so debuggers, crash reports, and profiles point to your actual script instead of generated C), an auto-generated sorted `LumaImport` table (`imports.c`), the mod descriptor (`mod.c`), and a tiny freestanding static runtime (`lumart.c`, identical across every OS with zero libc dependency). Finally, LumaLink cross-compiles all of it with the bundled **LLVM 22.1.6** toolchain into real native shared libraries (`mod.dll`, `mod.so`, `mod.dylib`) for **7 active platforms by default** (`windows-x64`, `linux-x64`, `linux-arm64`, `macos-arm64`, `macos-x64`, `android-arm64`, and `android-x64`, plus `windows-arm64` and `ios-arm64` on demand)—all from one computer, without needing Visual Studio, Xcode, or the Android NDK installed.
 
 ### Memory Safety Without a Garbage Collector
 
@@ -66,14 +66,14 @@ Game modding constructs live right inside the language:
 
 ---
 
-## Chapter 3: 27,687 Game Functions Checked at Compile Time
+## Chapter 3: 27,984 Game Functions Checked at Compile Time
 
 One of the worst parts of traditional native game modding is guessing memory addresses, reverse-engineering struct offsets by hand, and finding out you made a typo when the game segfaults ten minutes into a galaxy.
 
 Every Nebula build generates a complete machine-readable self-description directly from the game's C++ source code and ships it inside the Mod SDK:
-- **27,687 game functions** (`luma_functions.json`) with exact C++ signatures, overload sets, hookability rules, and lifecycle guarantees (`system`, `stage`, `player`).
-- **6,999 game types** (classes, structs, enums) and **3,512 global variables** (`luma_types.json`), plus **8,278 explicitly catalogued `left_out` symbols** with structured reasons (`LeftOut.InternalLinkage`, `LeftOut.ThreadLocal`, `LeftOut.VirtualBase`, etc.) so the compiler can tell you *why* something isn't hookable instead of giving a cryptic error.
-- **21,686 named runtime numeric constants** and **682 game data tables** (`luma_numbers.json`).
+- **27,984 game functions** (`luma_functions.json`) with exact C++ signatures, overload sets, hookability rules, and lifecycle guarantees (`system`, `stage`, `player`).
+- **7,127 game types** (classes, structs, enums) and **3,573 global variables** (`luma_types.json`), plus **8,532 explicitly catalogued `left_out` symbols** with structured reasons (`LeftOut.InternalLinkage`, `LeftOut.ThreadLocal`, `LeftOut.VirtualBase`, etc.) so the compiler can tell you *why* something isn't hookable instead of giving a cryptic error.
+- **21,951 named runtime numeric constants** and **686 game data tables** (`luma_numbers.json`).
 - **36 host services** (`luma_services.json`).
 
 In LumaScript, you just call `MR::getPlayerPos()` or hook `Kuribo::exeWander` directly by name. If you misspell a function, pass the wrong overload, try to hook something unhookable, forget to declare a required permission (`S0164`), or reference a nonexistent mod option key, LumaLink catches it immediately at compile time with file and line numbers (and underlines it live in VS Code through `lumalink lsp`).
@@ -159,7 +159,7 @@ Getting freestanding native mods to compile on one computer and load safely acro
 
 It's way too easy to convince yourself your modding API and docs are intuitive when you wrote the engine. So before locking LumaLink v1.0.0, I built a full **First-Person Camera** mod for Super Mario Galaxy using *only* our public docs and LumaScript.
 
-It compiled for all 9 platforms, localized into all 14 languages, and passed **13 automated headless tests** covering normal movement, all 7 power-up forms, underwater swimming, walking completely upside-down around spherical planets (gravity vector `+1.0` to `-0.999`), death and Game Over recovery, galaxy arrival cutscenes, and the Comet Observatory. Building a real mod from the outside immediately exposed subtle friction we fixed in Nebula and LumaKit right away—including 1-frame camera lag, `MR::hidePlayer` accidentally locking player input, missing relative mouse-look plumbing, and `MarioAccess::getPlayerActor` crashing if called before a stage finished loading.
+It compiled for all 9 platforms, localized into all 14 languages, and comes with **13 automated headless tests** covering normal movement, all 7 power-up forms, underwater swimming, walking completely upside-down around spherical planets (gravity vector `+1.0` to `-0.999`), losing a life and coming back, galaxy arrival cutscenes, and the Comet Observatory. Building a real mod from the outside immediately exposed subtle friction we fixed in Nebula and LumaKit right away—including 1-frame camera lag, `MR::hidePlayer` accidentally locking player input, missing relative mouse-look plumbing, and `MarioAccess::getPlayerActor` crashing if called before a stage finished loading.
 
 ---
 
