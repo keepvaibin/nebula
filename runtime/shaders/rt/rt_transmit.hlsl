@@ -880,8 +880,13 @@ static const float kGemHeld = 1.0f;
 static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.05f, kGemLeast = 0.4f;
 static const float kSilverPasses = 0.3f;  // what a silver stone lets through of the light behind it
 static const float kGemDeep = 0.35f;
-// A deep stone's small faces, by the light each turns back inside: from its dark ones to its bright ones.
-static const float kDeepDark = 0.12f, kDeepBright = 1.4f;
+// A deep stone's light inside, by the plane it leaves by (`n`): the sun's light comes in on the one side and gathers at the other, so the
+// stone is dark (kDeepDark) under its highlight and glows (kDeepBright) where it turns from the sun.
+static const float kDeepDark = 0.06f, kDeepBright = 0.9f;
+float deep_glow(float3 n) {
+    const float across = 0.5f - 0.5f * dot(n, rt_sun_about(n));
+    return lerp(kDeepDark, kDeepBright, across * across);
+}
 static const float kGemClearMost = 0.3f;  // the most body of a clear stone (rt_records.h kRtGemClear); a dyed one has more
 // Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
 // every facet of one side was as bright as the next, and a crystal in a dark place stood as one even block (Star Festival's).
@@ -1374,9 +1379,7 @@ void transmit_pixel(uint3 id, bool lone) {
     const bool film = kMeetsGlass && klass == kClassGlass && !rt_eye_under() && !rt_clear_fall(at) &&
                       (ior < kRtAirMost ? (g_items.Load(at + 60u) & 255u) == 0u : abs(ior - kRtWaterIor) < 0.015f && thickness < kThinGlass);
     const bool deep_stone = dyed && rt_deep_stone(at);
-    const float3 face = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
-    const float4 cut = deep_stone ? rt_deep_cut(item - 1u, g_item_map.Load(here).y, s.at, face) : float4(face, 1.0f);
-    const float3 facet = cut.xyz;
+    const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
     // A fall's sheet by its smooth shape (the vertices' normal, the guide's, toward the eye), never its facet: a curved
     // lip is a few coarse facets, and by each facet's own normal the strands, the ribs' bend and the way back out turned
     // at every edge, dark glassy slats under Beach Bowl's lip that showed the cliff and sky in shards (owner 12-17).
@@ -1384,7 +1387,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // a staircase in the cliff edge seen through Beach Bowl's lip (12-17).
     const float3 shape = rt_unoct(g_shape.Load(here));
     const float3 shape_eye = dot(shape, look) < 0.0f ? shape : -shape;
-    const float3 n_eye = crystal ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ : foam ? shape_eye : s.normal;
+    const float3 n_eye = crystal && !deep_stone ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ : foam ? shape_eye : deep_stone ? facet : s.normal;
     float3 n = n_eye;
     // The filter's colour in linear light at its own thickness: its class's through-colour
     // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour (transmit_filter: the configured tint where the
@@ -2201,7 +2204,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
             // what lights it inside.
             // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
-            const float3 own_art = crystal ? 0.9f * (silver ? 1.0f.xxx : own_cast) * (deep_stone ? lerp(kDeepDark, kDeepBright, cut.w * cut.w) / kGemDeep : 1.0f) : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
+            const float3 own_art = crystal ? 0.9f * (silver ? 1.0f.xxx : own_cast) * (deep_stone ? deep_glow(facet) / kGemDeep : 1.0f) : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
             const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (crystal ? gem_shine(n_eye, dir) : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round

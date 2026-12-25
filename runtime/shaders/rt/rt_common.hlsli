@@ -992,7 +992,7 @@ bool rt_star(uint at) {
 // A clear thing's optics (item word 23, rt_record.h rt_look_of_record, from RTMT body and shine): the share of its face
 // that its painted body covers, lit as a plain surface (body: 0
 // the class's own, all clear: a jewel, a pane; the Ice Basa Basa 0.5, half clear); the gain on its sun's glint (shine,
-// 0 to 16: 1 the class's own; a cage's panes 2, whose painted sheen showed against dark space).
+// 0 to 16: 1 the class's own; under 1 a ball of glass has less of its white rim too, rt_clear.hlsl; a cage's panes 2, whose painted sheen showed against dark space).
 struct RtOptics {
     float body;
     float shine;
@@ -1029,26 +1029,12 @@ float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
-// A deep stone (core::kRtGemDeep: glass of a crystal's index, dyed whole, of little body: the rolling rock's ruby) is cut finer than its
-// mesh: each triangle in kDeepCuts^2 small faces, each leaned its own way by kDeepLean. Laid by the triangle's own edges, they turn with
-// the stone. `n` toward the eye, `p` the pixel's place in the eye's space; w the small face's own number, 0 to 1.
-static const float kDeepCuts = 3.0f, kDeepLean = 0.45f, kDeepBodyMost = 0.3f;
+// A deep stone (core::kRtGemDeep: glass of a crystal's index, dyed whole, of little body: the rolling rock's ruby) is polished round: its mirror
+// and its highlight lie on its smooth shape, and its mesh's own faces are the planes inside it. Cut in small faces instead, each a mirror of its
+// own, hundreds of them flashed white as the rock rolled.
+static const float kDeepBodyMost = 0.3f;
 bool rt_deep_stone(uint at) {
     return (g_items.Load(at + 60u) & 255u) >= 240u && rt_optics(at).body < kDeepBodyMost;
-}
-float4 rt_deep_cut(uint item, uint triangle_, float3 p, float3 n) {
-    const uint at = g_at.x + item * kItemBytes;
-    float3 place[3];
-    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
-        return float4(n, 0.5f);
-    }
-    const uint3 cell = uint3(saturate(triangle_weights(place, p)) * (kDeepCuts - 1e-3f));
-    const uint pick = rt_hash(triangle_ * 64u + cell.x * 16u + cell.y * 4u + cell.z);
-    const float2 lean = float2(float(pick & 0xFFFFu), float(pick >> 16u)) / 32767.5f - 1.0f;
-    const float3 along = normalize(place[1] - place[0] + 1e-6f);
-    const float3 cut = normalize(n + kDeepLean * (lean.x * along + lean.y * cross(n, along))), look = normalize(p);
-    // None turns its back to the eye.
-    return float4(normalize(cut - look * max(dot(cut, look) + 0.15f, 0.0f)), float(rt_hash(pick) & 0xFFFFu) / 65535.0f);
 }
 // How much of its hue a clear cut stone shows: its tint keep over the clear law's whole one (rt_records.h kRtGemClear, kRtGemShown). A dyed
 // stone's is over it (the ruby, a Star Bit): it stands as it is.

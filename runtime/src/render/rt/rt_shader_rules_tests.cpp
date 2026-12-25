@@ -887,6 +887,33 @@ bool transmit_tells_its_pixels_apart_first() {
     return ok;
 }
 
+// The rolling rock's ruby (a deep stone) is polished round: its mirror, its highlight and its view through lie on its smooth shape, so one soft
+// highlight goes over it as it rolls. By the triangles' own normals, or by smaller faces still, each flashed white by itself.
+bool a_deep_stone_is_polished_round() {
+    const std::string clear = shader("rt_clear.hlsl"), transmit = shader("rt_transmit.hlsl"), common = shader("rt_common.hlsli");
+    const std::string mirror = body(clear, "void clear_pixel(uint3 id"), through = body(transmit, "void transmit_pixel(uint3 id, bool lone)");
+    bool ok = expect(holds(mirror, "const float3 n = crystal && !deep ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ :") &&
+                         holds(through, "const float3 n_eye = crystal && !deep_stone ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ :"),
+                     "a deep stone's mirror and its view through are by its smooth shape, every other cut stone's by its facets");
+    ok &= expect(!holds(common, "rt_deep_cut") && !holds(mirror, "rt_deep_cut") && !holds(through, "rt_deep_cut"), "it is not cut finer than its mesh");
+    ok &= expect(holds(mirror, "r = max(r, rt_studio(dir, n, 0.0f) * sqrt(whole));"), "it mirrors the studio's soft box alone: the strip was a bent bright line across it");
+    // One highlight: at 10 degrees from the sun's mirror less than half of it is left, at 25 none.
+    const double sharp = constant(clear, "kDeepSparkSharp");
+    ok &= expect(std::pow(std::cos(10.0 * 3.14159265 / 180.0), sharp) < 0.5 && std::pow(std::cos(25.0 * 3.14159265 / 180.0), sharp) < 0.01, "its highlight is a small one");
+    ok &= expect(constant(transmit, "kDeepDark") < 0.1 && constant(transmit, "kDeepBright") <= 1.0, "it is dark under its highlight and never brighter inside than what lights it");
+    return ok;
+}
+
+// A ball of glass has a white rim by its row's shine, squared (in through the skin and out again): the class's own, 1, keeps it whole, so the
+// approved glass balls are as they were, and the globe as big as a planet (rt_census.rs PLANET_GLOBES, 0.25) has a sixteenth. A crystal's is its own.
+bool a_glass_rim_goes_by_its_shine() {
+    const std::string clear = shader("rt_clear.hlsl"), mirror = body(clear, "void clear_pixel(uint3 id");
+    bool ok = expect(constant(clear, "kRimWhite") == 1.0 && holds(mirror, "const float skin = saturate(rt_optics(at).shine);\n        r = max(r, glass_rim(c, turn, sun + sky) * (skin * skin));"),
+                     "the rim is the class's own times the row's shine squared, never more than whole");
+    ok &= expect(holds(shader("rt_common.hlsli"), "o.shine = shine != 0u ? float(shine - 1u) / 254.0f * 16.0f : 1.0f;"), "a row that names no shine has the class's own, 1");
+    return ok;
+}
+
 // The clear layer's passes run on the tiles rt_primary_vis.hlsl lists (rt_clear_tiles.hlsli): however many there are and whatever a group
 // covers, the rows of groups it counts take every listed tile's every pixel. A twin of the two, a row of tiles 32 long; planted: a row
 // counted only once it is full.
@@ -3490,6 +3517,8 @@ int main(int argc, char** argv) {
     ok &= the_clear_layer_averages_light();
     ok &= a_dull_mirror_takes_the_skys_light();
     ok &= a_pale_stone_is_tinted_palely();
+    ok &= a_deep_stone_is_polished_round();
+    ok &= a_glass_rim_goes_by_its_shine();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
