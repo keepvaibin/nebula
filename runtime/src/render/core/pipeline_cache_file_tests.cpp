@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pipeline cache files' headers (pipeline_cache_file.h): a good file is taken; a wrong revision, vendor, device, driver, UUID,
-// size, hash or magic, a truncated file and a longer one are refused.
+// size, hash or magic, a truncated file and a longer one are refused. And the targets file beside them: a start whose settings an
+// earlier run prepared waits for nothing, whichever settings the runs since had.
 #include "render/core/pipeline_cache_file.h"
 #include "render/core/pipeline_workers.h"
 
@@ -208,6 +209,97 @@ void save_tests() {
     check(!pipeline_save_due(true, 5s, 600ms) && pipeline_save_due(true, 6s, 600ms), "a slow disk: a tenth of the time at most");
 }
 
+// A run of the renderer as the targets file sees it (Pipelines::decide_warm, note_whole, save_targets): whether nothing is
+// prepared before play, and the file it leaves. The cache grew (`grown`) where something was prepared.
+struct Start {
+    bool warm = false;
+    TargetsFile left;
+};
+
+Start run(const TargetsFile& file, std::uint64_t accepted, std::uint64_t programs, std::uint64_t settings, std::uint64_t grown, bool drained = true) {
+    TargetsFile read;
+    (void)read_targets_file(write_targets_file(file), read);
+    Start start;
+    start.warm = targets_hold_start(read, accepted, programs, settings);
+    start.left.settings = targets_name(read, accepted, programs) ? read.settings : std::vector<std::uint64_t>{};
+    if (drained) {
+        remember_settings(start.left.settings, settings);
+    }
+    start.left.programs = programs;
+    start.left.cache_hash = start.warm ? accepted : grown;
+    return start;
+}
+
+void targets_tests() {
+    constexpr std::uint64_t programs = 0x1234u, high = 11u, ultra = 22u, off = 33u;
+    Start start = run({}, 0u, programs, high, 100u);
+    check(!start.warm, "targets: the first start prepares");
+    start = run(start.left, 100u, programs, high, 101u);
+    check(start.warm, "targets: the same settings again wait for nothing");
+    start = run(start.left, 100u, programs, ultra, 102u);
+    check(!start.warm, "targets: settings never prepared are prepared");
+    start = run(start.left, 102u, programs, high, 103u);
+    check(start.warm, "targets: the first settings again wait for nothing");
+    start = run(start.left, 102u, programs, ultra, 104u);
+    check(start.warm, "targets: nor do the second, turn about");
+    const Start stopped = run(start.left, 102u, programs, off, 105u, false);
+    check(!stopped.warm && !run(stopped.left, 105u, programs, off, 106u).warm, "targets: a start ended before its set was whole prepares again");
+    check(run(stopped.left, 105u, programs, high, 106u).warm && run(stopped.left, 105u, programs, ultra, 106u).warm,
+          "targets: and what was whole before it still is");
+    check(!run(start.left, 999u, programs, high, 107u).warm && !run(start.left, 0u, programs, high, 107u).warm,
+          "targets: another cache's data, or none taken by the driver, prepares");
+    const Start updated = run(start.left, 102u, programs + 1u, high, 108u);
+    check(!updated.warm && !run(updated.left, 108u, programs + 1u, ultra, 109u).warm, "targets: an update prepares every settings again");
+    check(!run(start.left, 102u, 0u, high, 110u).warm && !run(start.left, 102u, programs, 0u, 110u).warm, "targets: nothing known, nothing warm");
+
+    TargetsFile file;
+    file.cache_hash = 0xA1B2C3D4E5F60718ull;
+    file.programs = programs;
+    file.settings = {high, ultra};
+    file.stored = {1u, 2u, 3u};
+    file.drawn = {4u, 5u};
+    const std::vector<char> bytes = write_targets_file(file);
+    TargetsFile read;
+    check(read_targets_file(bytes, read) == 3 && read.cache_hash == file.cache_hash && read.programs == file.programs &&
+              read.settings == file.settings && read.stored == file.stored && read.drawn == file.drawn,
+          "targets: the file reads back as written");
+    for (std::size_t size = 0u; size < bytes.size(); ++size) {
+        check(read_targets_file(std::vector<char>(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size)), read) == 0 && read.settings.empty(),
+              "targets: a file cut short is refused");
+    }
+    std::vector<char> other = bytes;
+    other.push_back('\0');
+    check(read_targets_file(other, read) == 0, "targets: a longer file is refused");
+    other = bytes;
+    flip(other, 3u);
+    check(read_targets_file(other, read) == 0, "targets: another magic is refused");
+
+    // Form 02, as the beta wrote it: one settings and the flag that its set was whole. Form 01: neither, nor the programs.
+    TargetsFile lists = file;
+    lists.settings.clear();
+    std::vector<char> second = write_targets_file(lists);
+    std::memcpy(second.data(), kTargetsMagicSecond, sizeof(kTargetsMagicSecond));
+    std::memcpy(second.data() + 32u, &high, 8u);
+    check(read_targets_file(second, read) == 2 && read.settings.empty() && read.stored == file.stored, "targets: form 02, its set not whole");
+    second[40] = 1;
+    check(read_targets_file(second, read) == 2 && read.settings == std::vector<std::uint64_t>{high} && read.drawn == file.drawn &&
+              targets_hold_start(read, file.cache_hash, programs, high) && !targets_hold_start(read, file.cache_hash, programs, ultra),
+          "targets: form 02 keeps its settings after an update of the renderer alone");
+    std::vector<char> first(second.begin(), second.begin() + static_cast<std::ptrdiff_t>(kTargetsHeaderFirst));
+    std::memcpy(first.data(), kTargetsMagicFirst, sizeof(kTargetsMagicFirst));
+    first.insert(first.end(), second.begin() + static_cast<std::ptrdiff_t>(kTargetsHeader), second.end());
+    check(read_targets_file(first, read) == 1 && read.settings.empty() && read.programs == 0u && read.stored == file.stored && read.drawn == file.drawn,
+          "targets: form 01 keeps its forms alone");
+
+    std::vector<std::uint64_t> many;
+    for (std::uint64_t i = 1u; i <= kTargetsSettingsMost + 5u; ++i) {
+        remember_settings(many, i);
+    }
+    remember_settings(many, 20u);
+    remember_settings(many, 0u);
+    check(many.size() == kTargetsSettingsMost && many.front() == 6u && many.back() == 20u, "targets: the settings used longest ago go first");
+}
+
 // The workers' rule (pipeline_workers.h): the game's and render thread's cores left, a quarter of the free memory at
 // 64 MB a compile, at least one.
 void worker_tests() {
@@ -228,6 +320,7 @@ int main() {
     hash_tests();
     vulkan_tests();
     d3d12_tests();
+    targets_tests();
     worker_tests();
     save_tests();
     if (g_failures != 0) {

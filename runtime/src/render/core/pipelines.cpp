@@ -155,6 +155,10 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     memory_failed_.clear();
     memory_wait_until_.store(0, std::memory_order_relaxed);
     memory_failures_.store(0u, std::memory_order_relaxed);
+    {
+        std::lock_guard guard(lock_);
+        prepared_settings_.clear();  // their jobs went with the stop: prepared again for this device
+    }
     const unsigned cores = logical_cores();
     const std::uint64_t available = available_physical_bytes();
     const unsigned count = pipeline_worker_count(cores, available);
@@ -261,13 +265,13 @@ void Pipelines::shutdown() noexcept {
         last_stop_.jobs_ms = std::chrono::duration_cast<std::chrono::milliseconds>(at - stop_began).count();
     }
     // The forms stored before the cache's last write are the ones it holds.
-    std::vector<std::uint64_t> stored;
+    TargetsFile stored;
     try {
-        stored = stored_forms();
+        stored = targets_now();
     } catch (...) {
     }
     destroy_all();
-    save_targets(stored);
+    save_targets(std::move(stored));
     // What the driver refused belongs to this device: the next one is asked again (N-4024).
     refused_.clear();
     refused_pairs_.clear();
@@ -284,15 +288,15 @@ void Pipelines::shutdown() noexcept {
 
 std::size_t Pipelines::save() noexcept {
     // The forms stored before the write are the ones the cache holds.
-    std::vector<std::uint64_t> stored;
+    TargetsFile stored;
     try {
-        stored = stored_forms();
+        stored = targets_now();
     } catch (...) {
     }
     saved_.store(created_.load(std::memory_order_acquire) + passes_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     saved_at_.store(steady_ticks(), std::memory_order_relaxed);
     const std::size_t written = save_cache();
-    save_targets(stored);
+    save_targets(std::move(stored));
     save_took_.store(steady_ticks() - saved_at_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     return written;
 }
@@ -559,13 +563,13 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 }
 
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
-                        bool one_pass) {
+                        bool one_pass, bool all) {
     const bool vis = vis_forms();
     const bool drawn_first = vis && warm() && scene_shown_.load(std::memory_order_relaxed);  // (vis_needed)
-    // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its
-    // jobs are queued, so the worker that takes one sees it.
-    if (start_settings_.load(std::memory_order_relaxed) == 0u) {
-        std::uint64_t settings = 14695981039346656037ull;
+    // The list's settings: its targets and passes. The first list's are the start's (decide_warm), set before its jobs are
+    // queued, so the worker that takes one sees them; the targets file keeps every one whose whole list was made (note_whole).
+    std::uint64_t settings = 14695981039346656037ull;
+    {
         const auto add_word = [&settings](std::uint64_t word) {
             for (unsigned b = 0; b < 8u; ++b) {
                 settings = (settings ^ ((word >> (8u * b)) & 0xFFu)) * 1099511628211ull;
@@ -575,8 +579,9 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
             add_word(variant);
         }
         add_word((motion ? 1u : 0u) | (layer ? 2u : 0u) | (one_pass ? 4u : 0u) | (vis ? 8u : 0u));
+        settings = settings != 0u ? settings : 1u;
         std::uint64_t none = 0u;
-        (void)start_settings_.compare_exchange_strong(none, settings != 0u ? settings : 1u, std::memory_order_release);
+        (void)start_settings_.compare_exchange_strong(none, settings, std::memory_order_release);
     }
     std::vector<Job> now;
     std::vector<Job> later;
@@ -637,15 +642,15 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
             }
         }
     }
-    if (now.empty() && later.empty()) {
-        return;
-    }
     const auto traced = std::stable_partition(now.begin(), now.end(), [](const Job& job) { return !job.vis; });
     const auto rest = std::stable_partition(traced, now.end(), [](const Job& job) { return job.needed; });
     {
         std::lock_guard guard(lock_);
         if (quit_) {
             return;
+        }
+        if (all && std::find(prepared_settings_.begin(), prepared_settings_.end(), settings) == prepared_settings_.end()) {
+            prepared_settings_.push_back(settings);
         }
         pending_.fetch_add(static_cast<std::uint32_t>(now.size()), std::memory_order_relaxed);
         vis_left_.fetch_add(static_cast<std::uint32_t>(now.end() - traced), std::memory_order_relaxed);
@@ -658,6 +663,9 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
             left_jobs_.push_back(std::move(job));
         }
         later_.fetch_add(static_cast<std::uint32_t>(later.size()), std::memory_order_relaxed);
+    }
+    if (now.empty()) {
+        note_whole();  // every form was made already: no worker's last job says so
     }
     wake_.notify_all();
 }
@@ -823,6 +831,7 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
         if (job.deferred) {
             emptied = later_.fetch_sub(1u, std::memory_order_acq_rel) == 1u;
         } else if (pending_.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
+            note_whole();
             drained();
             emptied = true;
         }
@@ -903,11 +912,6 @@ void Pipelines::drained() noexcept {
     if (reported_.exchange(true, std::memory_order_relaxed)) {
         return;
     }
-    {
-        // Every cache written from here holds the start's set: the targets file says so (decide_warm, a later run).
-        std::lock_guard guard(targets_lock_);
-        start_drained_ = true;
-    }
     const std::size_t written = save();
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started_).count();
@@ -926,18 +930,6 @@ void Pipelines::drained() noexcept {
 // ---- The texture targets' forms (pipelines.h, targets_open).
 
 namespace {
-
-// The targets file: the magic, the hash of the cache data it goes with, the counts of the two sets, the writing run's programs
-// (program_set_identity) and start's settings (prepare), its flags (kTargetsComplete), four bytes kept zero, then the stored
-// forms' keys and the drawn forms' keys, eight bytes each. A file of the first form (01) has neither identity nor flags.
-constexpr char kTargetsMagic[8] = {'N', 'B', 'T', 'G', 'T', 'S', '0', '2'};
-constexpr char kTargetsMagicFirst[8] = {'N', 'B', 'T', 'G', 'T', 'S', '0', '1'};
-constexpr std::size_t kTargetsHeader = 8u + 8u + 4u + 4u + 8u + 8u + 4u + 4u;
-constexpr std::size_t kTargetsHeaderFirst = 8u + 8u + 4u + 4u;
-// The writing run's start's set had drained: the cache data named holds all of it.
-constexpr std::uint32_t kTargetsComplete = 1u;
-// More keys than the game has pipelines is a file from something else.
-constexpr std::uint32_t kTargetsMost = 1u << 20u;
 
 std::uint64_t mix(std::uint64_t hash, const void* data, std::size_t size) noexcept {
     const auto* bytes = static_cast<const unsigned char*>(data);
@@ -975,53 +967,61 @@ bool Pipelines::targets_open() {
     if (!in) {
         return true;
     }
-    const auto length = static_cast<std::size_t>(in.tellg());
-    if (length < kTargetsHeaderFirst) {
-        return true;
-    }
-    std::vector<char> bytes(length);
+    std::vector<char> bytes(static_cast<std::size_t>(in.tellg()));
     in.seekg(0);
-    in.read(bytes.data(), static_cast<std::streamsize>(length));
-    const bool first = in && std::memcmp(bytes.data(), kTargetsMagicFirst, sizeof(kTargetsMagicFirst)) == 0;
-    if (!in || (!first && (length < kTargetsHeader || std::memcmp(bytes.data(), kTargetsMagic, sizeof(kTargetsMagic)) != 0))) {
+    in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    TargetsFile targets;
+    const int form = in ? read_targets_file(bytes, targets) : 0;
+    if (form == 0) {
         return true;
     }
-    const std::size_t header = first ? kTargetsHeaderFirst : kTargetsHeader;
-    std::uint64_t hash = 0u;
-    std::uint32_t stored = 0u, drawn = 0u;
-    std::memcpy(&hash, bytes.data() + 8u, 8u);
-    std::memcpy(&stored, bytes.data() + 16u, 4u);
-    std::memcpy(&drawn, bytes.data() + 20u, 4u);
-    if (stored > kTargetsMost || drawn > kTargetsMost ||
-        length != header + (std::size_t{stored} + std::size_t{drawn}) * 8u) {
-        return true;
-    }
-    // The first form is written again in the second (save_targets: a hash it does not name).
-    targets_hash_ = first ? 0u : hash;
-    if (!first) {
-        std::uint32_t flags = 0u;
-        std::memcpy(&file_programs_, bytes.data() + 24u, 8u);
-        std::memcpy(&file_settings_, bytes.data() + 32u, 8u);
-        std::memcpy(&flags, bytes.data() + 40u, 4u);
-        file_complete_ = (flags & kTargetsComplete) != 0u;
-    }
-    file_names_cache_ = accepted != 0u && hash == accepted;
-    const auto key_at = [&](std::size_t i) {
-        std::uint64_t key;
-        std::memcpy(&key, bytes.data() + header + i * 8u, 8u);
-        return key;
-    };
+    // An older form is written again in the newest (save_targets: a hash it does not name).
+    targets_hash_ = form == 3 ? targets.cache_hash : 0u;
+    file_names_cache_ = accepted != 0u && targets.cache_hash == accepted;
     // What a target pass drew stands whatever the cache; what the cache holds only if it is the data the driver took.
-    for (std::size_t i = 0; i < drawn; ++i) {
-        target_drawn_.insert(key_at(std::size_t{stored} + i));
+    target_drawn_.insert(targets.drawn.begin(), targets.drawn.end());
+    if (file_names_cache_) {
+        target_cached_.insert(targets.stored.begin(), targets.stored.end());
+        target_stored_.insert(targets.stored.begin(), targets.stored.end());
     }
-    if (accepted != 0u && hash == accepted) {
-        for (std::size_t i = 0; i < stored; ++i) {
-            target_cached_.insert(key_at(i));
-            target_stored_.insert(key_at(i));
-        }
-    }
+    targets.stored.clear();
+    targets.drawn.clear();
+    accepted_ = accepted;
+    file_ = std::move(targets);
     return true;
+}
+
+// Under targets_lock_: the settings the file names join this run's once the programs are known, when it speaks for this cache.
+void Pipelines::take_file_settings(std::uint64_t programs) {
+    if (programs == 0u || std::exchange(file_taken_, true) || !targets_name(file_, accepted_, programs)) {
+        return;
+    }
+    std::vector<std::uint64_t> all = file_.settings;
+    for (const std::uint64_t settings : whole_settings_) {
+        remember_settings(all, settings);
+    }
+    whole_settings_ = std::move(all);
+}
+
+// pending_ at zero under lock_, where prepare raises it: every settings prepared so far is whole in the cache's next write.
+void Pipelines::note_whole() noexcept {
+    try {
+        std::vector<std::uint64_t> whole;
+        {
+            std::lock_guard guard(lock_);
+            if (pending_.load(std::memory_order_acquire) != 0u) {
+                return;
+            }
+            whole.swap(prepared_settings_);
+        }
+        std::lock_guard guard(targets_lock_);
+        for (const std::uint64_t settings : whole) {
+            targets_unsaved_ = targets_unsaved_ || std::find(whole_settings_.begin(), whole_settings_.end(), settings) == whole_settings_.end();
+            remember_settings(whole_settings_, settings);
+        }
+    } catch (...) {
+        // Memory ran out: these settings are prepared before play once more.
+    }
 }
 
 // Every field of the description and inputs, the target and aux, and the programs' bytes, so a program cooked again under the
@@ -1079,8 +1079,8 @@ void Pipelines::decide_warm() noexcept {
             return;
         }
         const std::uint64_t programs = program_set_identity();
-        const bool warm = kept && file_names_cache_ && file_complete_ && programs != 0u && file_programs_ == programs &&
-                          file_settings_ == settings;
+        take_file_settings(programs);
+        const bool warm = kept && targets_hold_start(file_, accepted_, programs, settings);
         if (!warm && kept) {
             targets_unsaved_ = true;  // written again for this run's programs and settings once its start's set drains
         }
@@ -1090,8 +1090,8 @@ void Pipelines::decide_warm() noexcept {
                      warm ? "the driver's cache holds the start's set: loaded behind the game, nothing waits for it"
                           : !kept ? "no cache file of the renderer's own: the start's set is prepared before play"
                           : !file_names_cache_ ? "the driver's cache is new or was refused: the start's set is prepared before play"
-                          : file_programs_ != programs ? "the cache is another build's programs': the start's set is prepared before play"
-                          : file_settings_ != settings ? "the cache is other settings': the start's set is prepared before play"
+                          : file_.programs != programs ? "the cache is another build's programs': the start's set is prepared before play"
+                          : !file_.settings.empty() ? "the cache is other settings': the start's set is prepared before play"
                                                        : "the cache was written before the start's set was whole: prepared before play");
     } catch (...) {
         warm_decided_.store(true, std::memory_order_release);
@@ -1142,54 +1142,37 @@ void Pipelines::note_target_stored(std::uint64_t form) noexcept {
     }
 }
 
-std::vector<std::uint64_t> Pipelines::stored_forms() {
+// What the cache's next write holds: the stored forms and the settings whose start's set is whole.
+TargetsFile Pipelines::targets_now() {
     std::lock_guard guard(targets_lock_);
-    if (!targets_on_) {
-        return {};
+    TargetsFile now;
+    if (targets_on_) {
+        now.programs = program_set_identity();
+        take_file_settings(now.programs);
+        now.settings = whole_settings_;
+        now.stored.assign(target_stored_.begin(), target_stored_.end());
     }
-    return {target_stored_.begin(), target_stored_.end()};
+    return now;
 }
 
-// `stored` was taken before the cache's last write, so the data now on disk holds every one of them.
-void Pipelines::save_targets(const std::vector<std::uint64_t>& stored) noexcept {
+// `targets` was taken (targets_now) before the cache's last write, so the data now on disk holds all it names.
+void Pipelines::save_targets(TargetsFile targets) noexcept {
     try {
-        std::vector<char> bytes;
         std::filesystem::path file;
         {
             std::lock_guard guard(targets_lock_);
             // Written when a set grew or the cache file was written since: the file always names the data on disk.
-            const std::uint64_t hash = targets_on_ ? cache_file_hash() : 0u;
-            if (hash == 0u || (!targets_unsaved_ && hash == targets_hash_)) {
+            targets.cache_hash = targets_on_ ? cache_file_hash() : 0u;
+            if (targets.cache_hash == 0u || (!targets_unsaved_ && targets.cache_hash == targets_hash_)) {
                 return;
             }
-            const auto stored_count = static_cast<std::uint32_t>(stored.size());
-            const auto drawn_count = static_cast<std::uint32_t>(target_drawn_.size());
-            const std::uint64_t programs = program_set_identity();
-            const std::uint64_t settings = start_settings_.load(std::memory_order_acquire);
-            const std::uint32_t flags = start_drained_ ? kTargetsComplete : 0u;
-            bytes.assign(kTargetsHeader + (std::size_t{stored_count} + std::size_t{drawn_count}) * 8u, '\0');
-            char* at = bytes.data();
-            std::memcpy(at, kTargetsMagic, sizeof(kTargetsMagic));
-            std::memcpy(at + 8u, &hash, 8u);
-            std::memcpy(at + 16u, &stored_count, 4u);
-            std::memcpy(at + 20u, &drawn_count, 4u);
-            std::memcpy(at + 24u, &programs, 8u);
-            std::memcpy(at + 32u, &settings, 8u);
-            std::memcpy(at + 40u, &flags, 4u);
-            at += kTargetsHeader;
-            for (const std::uint64_t key : stored) {
-                std::memcpy(at, &key, 8u);
-                at += 8u;
-            }
-            for (const std::uint64_t key : target_drawn_) {
-                std::memcpy(at, &key, 8u);
-                at += 8u;
-            }
-            // Forms stored since `stored` was taken wait for the next write (the set only grows).
-            targets_unsaved_ = target_stored_.size() != stored.size();
-            targets_hash_ = hash;
+            targets.drawn.assign(target_drawn_.begin(), target_drawn_.end());
+            // What was stored or made whole since `targets` was taken waits for the next write.
+            targets_unsaved_ = target_stored_.size() != targets.stored.size() || whole_settings_ != targets.settings;
+            targets_hash_ = targets.cache_hash;
             file = targets_file_;
         }
+        const std::vector<char> bytes = write_targets_file(targets);
         if (!replace_file(file, bytes.data(), bytes.size())) {
             std::lock_guard guard(targets_lock_);
             targets_unsaved_ = true;

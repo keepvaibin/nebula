@@ -2697,7 +2697,7 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
                 }
                 entries.push_back({id, std::make_shared<const core::PipelineEntry>(pipeline)});
             }
-            pipelines_.prepare(entries, variants, motion, layer, one_pass);
+            pipelines_.prepare(entries, variants, motion, layer, one_pass, pipelines_queued_.load(std::memory_order_relaxed) == 0u);
             pipelines_queued_.store(count, std::memory_order_relaxed);
             pipelines_noted_ = std::max(pipelines_noted_, count);
         }

@@ -44,6 +44,13 @@ struct PipelinesTests {
     // The start's set lies in the driver's cache (decide_warm), and the id a job names at a place in the queue.
     static void warm(Pipelines& of) { of.warm_.store(true, std::memory_order_release); }
     static std::uint32_t queued_id(const Pipelines& of, std::size_t at) { return of.jobs_.at(at).id; }
+    // The queue's `count` first jobs done, as the workers leave it: the last one says what is whole.
+    static void done(Pipelines& of, std::uint32_t count) {
+        if (of.pending_.fetch_sub(count) == count) {
+            of.note_whole();
+        }
+    }
+    static std::size_t whole(const Pipelines& of) { return of.whole_settings_.size(); }
 };
 struct RegistriesTests {
     // The byte the GPU reads at `address`, in the page that holds it.
@@ -760,7 +767,7 @@ int main() {
             core::Pipelines pipelines;
             pipelines.set_vis_forms(traced);
             for (const auto& [variant, aux] : made) core::PipelinesTests::made(pipelines, 7u, variant, aux);
-            pipelines.prepare({{7u, entry}, {8u, entry}}, variants, motion, false, false);  // 8: none of its forms made
+            pipelines.prepare({{7u, entry}, {8u, entry}}, variants, motion, false, false, true);  // 8: none of its forms made
             const std::pair<std::uint32_t, std::uint32_t> counted{pipelines.pending(), pipelines.later()};
             pipelines.shutdown();
             return counted;
@@ -781,10 +788,32 @@ int main() {
         {
             core::Pipelines pipelines;
             pipelines.set_vis_forms(true);
-            pipelines.prepare({{7u, entry}}, {0u}, true, false, false);
-            pipelines.prepare({{8u, entry}}, {0u}, true, false, false);
+            pipelines.prepare({{7u, entry}}, {0u}, true, false, false, true);
+            pipelines.prepare({{8u, entry}}, {0u}, true, false, false, false);
             passed &= expect(pipelines.vis_left() == 2u && core::PipelinesTests::ends_with_vis(pipelines, 2u),
                              "a later list's raster forms go before the traced ones still queued");
+            pipelines.shutdown();
+        }
+        {
+            // Every settings whose whole list was made is told to the targets file, the start's and those changed to in play;
+            // none whose list is not whole.
+            core::Pipelines pipelines;
+            const std::vector<core::Pipelines::Prepared> list{{7u, entry}, {8u, entry}};
+            pipelines.prepare(list, {0u}, false, false, false, true);
+            core::PipelinesTests::done(pipelines, 1u);
+            const bool not_yet = core::PipelinesTests::whole(pipelines) == 0u;
+            core::PipelinesTests::done(pipelines, 1u);
+            passed &= expect(not_yet && core::PipelinesTests::whole(pipelines) == 1u, "a settings is whole with its list's last pipeline");
+            pipelines.prepare({{9u, entry}}, {wide}, false, false, false, false);
+            core::PipelinesTests::done(pipelines, pipelines.pending());
+            passed &= expect(core::PipelinesTests::whole(pipelines) == 1u, "a few pipelines registered since make no settings whole");
+            pipelines.prepare(list, {wide}, false, false, false, true);
+            pipelines.prepare(list, {0u}, false, false, false, true);
+            core::PipelinesTests::done(pipelines, pipelines.pending());
+            passed &= expect(core::PipelinesTests::whole(pipelines) == 2u, "settings changed in play are whole too, and named once");
+            for (const std::uint32_t id : {7u, 8u}) core::PipelinesTests::made(pipelines, id, kSceneVariantTarget, 0u);
+            pipelines.prepare(list, {kSceneVariantTarget}, false, false, false, true);
+            passed &= expect(pipelines.pending() == 0u && core::PipelinesTests::whole(pipelines) == 3u, "and settings whose every form is made already");
             pipelines.shutdown();
         }
         for (const bool warm : {false, true}) {
@@ -796,7 +825,7 @@ int main() {
             (void)pipelines.get(9u, *entry, 0u, 0u);
             if (warm) core::PipelinesTests::warm(pipelines);
             pipelines.set_vis_forms(true);
-            pipelines.prepare({{7u, entry}, {8u, entry}, {9u, entry}}, {0u}, false, false, false);
+            pipelines.prepare({{7u, entry}, {8u, entry}, {9u, entry}}, {0u}, false, false, false, true);
             const std::uint32_t each = pipelines.vis_left() / 3u;
             passed &= expect(each != 0u && pipelines.vis_left() == 3u * each && pipelines.vis_needed() == (warm ? each : 3u * each) &&
                                  core::PipelinesTests::queued_id(pipelines, 0u) == (warm ? 9u : 7u),
@@ -807,7 +836,7 @@ int main() {
         full.scene_drawn();
         full.picture_shown();
         core::PipelinesTests::made(full, 7u, 0u, 0u);
-        full.prepare({{7u, entry}}, {0u}, false, false, false);
+        full.prepare({{7u, entry}}, {0u}, false, false, false, true);
         const bool none = full.pending() == 0u && full.later() == 0u;
         const bool stood_in = full.get(7u, *entry, 0u, 2u, true) == nullptr && full.misses() == 0u && full.pending() == 1u;
         const bool missed = full.get(7u, *entry, 0u, 1u) == nullptr && full.misses() == 1u && full.pending() == 2u;

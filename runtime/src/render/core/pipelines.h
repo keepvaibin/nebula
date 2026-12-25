@@ -7,6 +7,7 @@
 
 #include "galaxy/render/program_table.h"
 #include "render/core/frame_core.h"
+#include "render/core/pipeline_cache_file.h"
 #include "render/core/pipeline_crew.h"
 #include "render/core/pipeline_workers.h"
 
@@ -106,8 +107,9 @@ public:
     // Of vis_left(), those the tracer's start waits for. Turned on in play with every form in the driver's cache (warm), the forms of what
     // this run has drawn: they are loaded first, and the rest of the game's, thousands loaded two at a time, behind the tracer. Else all.
     [[nodiscard]] std::uint32_t vis_needed() const noexcept { return vis_needed_.load(std::memory_order_acquire); }
+    // `all`: `entries` is every pipeline registered so far, not only those since the last list.
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
-                 bool one_pass);
+                 bool one_pass, bool all);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
     // The forms the start's set left out (left_jobs_): queued, and taken by a worker that has not finished them yet.
     [[nodiscard]] std::uint32_t later() const noexcept { return later_.load(std::memory_order_acquire); }
@@ -264,24 +266,28 @@ private:
     // (left_jobs_), or at the front of the queue when a draw needs it first, a load from the cache, not a compile. The file beside the cache keeps both sets and the hash of the cache data they go with: a cache
     // the driver refused, written by another run, or holding other programs names nothing, and every form is prepared.
     bool targets_open();
-    // warm(): the targets file names the cache data the driver took, was written after the start's set of a run drained,
-    // and by a run of these programs (program_set_identity) at the start's settings (start_settings_). Decided once, by
-    // the first worker to take a job after the first list (prepare) set the settings.
+    // warm(): the targets file names the cache data the driver took and these programs (program_set_identity), and the
+    // start's settings (start_settings_) are among those whose whole set that cache holds, whichever run made it. Decided
+    // once, by the first worker to take a job after the first list (prepare) set the settings.
     void decide_warm() noexcept;
+    void take_file_settings(std::uint64_t programs);
+    void note_whole() noexcept;
     [[nodiscard]] std::uint64_t form_key(const PipelineEntry& entry, unsigned variant, unsigned aux);
     [[nodiscard]] bool left_to_cache(std::uint64_t form);
     void note_target_drawn(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux);
     void note_target_stored(std::uint64_t form) noexcept;
-    [[nodiscard]] std::vector<std::uint64_t> stored_forms();
-    void save_targets(const std::vector<std::uint64_t>& stored) noexcept;
+    [[nodiscard]] TargetsFile targets_now();
+    void save_targets(TargetsFile targets) noexcept;
     std::mutex targets_lock_;
     bool targets_tried_ = false, targets_on_ = false, targets_unsaved_ = false;
     std::uint64_t targets_hash_ = 0u;  // the cache data the targets file names: written again when the cache file moves
-    // The targets file's run (targets_open): its programs, its start's settings, whether its start's set had drained when
-    // it was written, and whether the cache data it names is the data the driver took.
-    std::uint64_t file_programs_ = 0u, file_settings_ = 0u;
-    bool file_complete_ = false, file_names_cache_ = false;
-    bool start_drained_ = false;  // this run's start's set drained (drained): the cache written from then holds it
+    // The targets file as it was at the start (targets_open; its programs and settings), the hash of the data the driver took
+    // then, whether the file names that data, and whether its settings joined whole_settings_ (take_file_settings).
+    TargetsFile file_;
+    std::uint64_t accepted_ = 0u;
+    bool file_names_cache_ = false, file_taken_ = false;
+    std::vector<std::uint64_t> whole_settings_;     // every settings whose start's set the cache holds whole, an earlier run's too
+    std::vector<std::uint64_t> prepared_settings_;  // under lock_: whole lists queued since pending_ was last zero (note_whole)
     std::atomic<std::uint64_t> start_settings_{0u};
     std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
     std::atomic<std::uint32_t> vis_left_{0u}, vis_needed_{0u};
