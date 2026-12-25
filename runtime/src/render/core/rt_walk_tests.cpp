@@ -5380,7 +5380,7 @@ bool the_game_passes_the_trace_stands_for_are_left_out() {
 bool the_code_drawn_props_are_lit_and_traced() {
     bool ok = true;
     for (const std::uint32_t shader : {std::uint32_t{NEBULA_SHADER_TEX_MODULATE}, std::uint32_t{NEBULA_SHADER_WATER_PLANT},
-                                       std::uint32_t{NEBULA_SHADER_SPIDER_THREAD}}) {
+                                       std::uint32_t{NEBULA_SHADER_SPIDER_THREAD}, std::uint32_t{NEBULA_SHADER_WHIRLPOOL_ACCELERATOR}}) {
         ok &= expect(rt_site_prop(shader, true, true) == RtSiteProp::Lit,
                      "a prop written into the depth before the tracer's point is a lit traced surface, the eye's rays' too");
         ok &= expect(rt_site_prop(shader, true, false) == RtSiteProp::Shadow,
@@ -5441,6 +5441,13 @@ bool a_band_stands_where_the_raster_draws_it() {
     colour = 0u;
     rt_band_colour(0xFFD7C8C8u, colour);
     ok &= expect(colour == 0xFFD7C8C8u, "a cocoon's one colour stays");
+    // A whirlpool stream's corner: its record's last number counts its points, 25 degrees apart on a circle about the column, whatever
+    // the view; the fourth point of a spiral turned by 15 degrees stands at 90 (whirlpool_accelerator.hlsl material_band_offset).
+    const float spiral[4] = {0.25f, 0.5f, 15.0f, 30.0f};
+    const float stream[12] = {10.0f, 20.0f, 30.0f, 0.0f, 0.0f, 100.0f, 200.0f, 0.0f, 0.0f, 0.5f, -1.0f, 3.0f};
+    rt_spiral_corner(stream, spiral, at);
+    ok &= expect(stands_at(at, 10.0f + 30.0f - 200.0f, 20.0f, 30.0f + 50.0f), "a stream's corner: its point's place on the spiral, then its sides");
+    ok &= expect(rt_site_band(NEBULA_SHADER_WHIRLPOOL_ACCELERATOR) && !rt_site_band(NEBULA_SHADER_WHIRLPOOL), "a stream is a band the tracer takes");
     ok &= expect(rt_site_band(NEBULA_SHADER_TEX_MODULATE) && rt_site_band(NEBULA_SHADER_WATER_PLANT) && rt_site_band(NEBULA_SHADER_SPIDER_THREAD) &&
                      !rt_site_band(NEBULA_SHADER_NONE) && !rt_site_band(NEBULA_SHADER_SNOW_SURFACE),
                  "the bands the tracer takes");

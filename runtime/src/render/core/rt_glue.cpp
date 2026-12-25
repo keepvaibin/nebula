@@ -401,10 +401,10 @@ constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u;
 // sheets write no depth and stay out.
 constexpr float kRtSitePropCutoff = 0.5f;  // tex_modulate.hlsl's visibility form cuts there too
 // A code-drawn glow with no material record (no rt_glow.tsv row to light it): its chain's colour and its candela a
-// metre of its length (as a long thin model's row gives it), from its draw's constant rows. A whirlpool accelerator's
-// stream (its high colour, the second row: a soft cyan-white), a launch star's flight path (its normal orange: the
-// texture names its colour and the draw names no texture's colour), a warp pod's tube (its glow colour, the first row).
-constexpr float kRtAcceleratorCandela = 150.0f, kRtSpinPathCandela = 120.0f, kRtWarpTubeCandela = 250.0f;
+// metre of its length (as a long thin model's row gives it), from its draw's constant rows. A launch star's flight path
+// (its normal orange: the texture names its colour and the draw names no texture's colour), a warp pod's tube (its glow
+// colour, the first row).
+constexpr float kRtSpinPathCandela = 120.0f, kRtWarpTubeCandela = 250.0f;
 bool rt_site_glow_of(std::uint32_t shader, const NebulaFrameConstants* constants, float colour[3], float& candela) noexcept {
     const auto row = [&](std::uint32_t r) -> const float* {
         return constants != nullptr && constants->rows != nullptr && constants->vertex_rows + constants->pixel_rows > r ? constants->rows[r]
@@ -412,10 +412,7 @@ bool rt_site_glow_of(std::uint32_t shader, const NebulaFrameConstants* constants
     };
     const float* from = nullptr;
     static constexpr float kSpinPathOrange[3] = {1.0f, 0.55f, 0.2f};
-    if (shader == NEBULA_SHADER_WHIRLPOOL_ACCELERATOR) {
-        from = row(1u);
-        candela = kRtAcceleratorCandela;
-    } else if (shader == NEBULA_SHADER_WARP_TUBE) {
+    if (shader == NEBULA_SHADER_WARP_TUBE) {
         from = row(0u);
         candela = kRtWarpTubeCandela;
     } else if (shader == NEBULA_SHADER_SPIN_DRIVER_PATH) {
@@ -442,6 +439,19 @@ bool rt_site_glow_of(std::uint32_t shader, const NebulaFrameConstants* constants
 }
 // rt_frame.hlsli / rt_common.hlsli: an item of the scene's surfaces; no mesh bound.
 constexpr std::uint32_t kRtItemSurface = 4u, kRtMeshNone = 9u;
+// What a whirlpool stream shows (whirlpool_accelerator.hlsl): one colour toward another by its map, in the picture's encoded values as the
+// game mixes them, which is a record's art (its map times the gain, and the base). Water, turned to foam: rough, and nothing seen through it.
+pbr::SurfaceRecord rt_stream_record(std::uint32_t map, const float (&low)[4], const float (&high)[4]) noexcept {
+    pbr::SurfaceNumbers stream;
+    stream.base = {low[0], low[1], low[2]};
+    stream.gain = {high[0] - low[0], high[1] - low[1], high[2] - low[2]};
+    stream.roughness = 0.5f;
+    stream.ior = 1.33f;
+    stream.f0_from_art = true;
+    constexpr std::uint32_t kRepeated = 1u << 23u | 1u << 25u;
+    stream.texture[0] = stream.texture[3] = (map & pbr::kNoTexture) | kRepeated;
+    return pbr::pack_surface(stream);
+}
 // The values a draw gives its colour program (rt_program_live), a block of words.
 constexpr std::uint32_t kRtLiveWords = 16u;
 // Item word 18: its surface record's number, its first byte over 64 (rt_shade.hlsli kRtRecordFlag).
@@ -4777,6 +4787,20 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 // Its corners as the tracer's mesh (the frame's site arena, sent after the loop), posed by the skin pass.
                 const core::PipelineEntry& site = registries_.pipeline(item.pipeline);
                 const bool site_snow = site_prop && site_shader == NEBULA_SHADER_SNOW_SURFACE;
+                // A whirlpool stream's three rows at this picture's time, as its draw has them: its two colours and its spiral.
+                const bool site_stream = site_prop && site_shader == NEBULA_SHADER_WHIRLPOOL_ACCELERATOR;
+                float stream_rows[3][4]{};
+                if (site_stream) {
+                    const NebulaFrameConstants* const stream =
+                        item.constants < list.constants_count && list.constants != nullptr ? &list.constants[item.constants] : nullptr;
+                    if (!band || stream == nullptr || stream->rows == nullptr || stream->vertex_rows < 3u) {
+                        ++rt_->frame_left[3];
+                        tell_left(item, "a whirlpool stream without its rows");
+                        continue;
+                    }
+                    walk_material_settle(item.constants);
+                    std::memcpy(stream_rows, walk_material_rows(item.constants), sizeof(stream_rows));
+                }
                 const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
                 if (id >= rt::kItemsMost) {
                     break;
@@ -4850,7 +4874,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         if (from != nullptr && band) {
                             float record[12], corner[3];
                             std::memcpy(record, from, sizeof(record));
-                            core::rt_band_corner(record, eye_from_draw, corner);
+                            if (site_stream) {
+                                core::rt_spiral_corner(record, stream_rows[2], corner);
+                            } else {
+                                core::rt_band_corner(record, eye_from_draw, corner);
+                            }
                             std::memcpy(place, corner, sizeof(place));
                             std::uint32_t colour = 0u;
                             if (colour_at != NEBULA_NONE32) {
@@ -4892,6 +4920,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             }
                             if (coordinate_at != NEBULA_NONE32) {
                                 std::memcpy(attributes + 4, from + coordinate_at, 8u);
+                                if (site_stream) {  // its map runs down it
+                                    float scrolled[2];
+                                    std::memcpy(scrolled, attributes + 4, 8u);
+                                    scrolled[0] += stream_rows[2][0];
+                                    scrolled[1] += stream_rows[2][1];
+                                    std::memcpy(attributes + 4, scrolled, 8u);
+                                }
                             }
                         }
                         std::memcpy(water_out, attributes, sizeof(attributes));
@@ -4994,6 +5029,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     std::memcpy(&words[9], &snow.cutoff, sizeof(float));
                     words[11] = core::kRtSnowLook;
                     words[12] = snow.colour;
+                } else if (site_stream) {
+                    const pbr::SurfaceRecord stream = rt_stream_record(words[8], stream_rows[0], stream_rows[1]);
+                    words[1] |= prop_lit ? kRtItemLit : 0u;
+                    words[11] = core::rt_look_of_record(words[11], stream);
+                    words[18] = kRtRecordFlag | rt_->frame_records.add(stream);
                 } else if (site_prop) {
                     words[11] |= colour_at != NEBULA_NONE32 ? core::kRtLookVertexColour : 0u;
                     // A lit prop takes the traced lights as a lit program's surface does (its raster program, unlit, laid
@@ -5048,7 +5088,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 if (census) {
                     // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
                     // its painted environment; lit where its program sums the lights.
-                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : site_snow ? "a snow floor's layer" : prop_lit ? "code-drawn prop, lit"
+                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : site_snow ? "a snow floor's layer" : site_stream ? "a whirlpool's stream" : prop_lit ? "code-drawn prop, lit"
                                        : site_prop ? "code-drawn prop" : core::traced_shape(item) ? "a mod's shape" : "code-drawn solid";
                     if (words[17] != 0u) {
                         const std::uint32_t* const sea = seas.data() + std::size_t{words[17] - 1u} * kRtSeaWords;
@@ -5109,7 +5149,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             }
             if (mesh.site_stride != 0u || mesh.positions == 0u || mesh.indices == 0u || mesh.vertex_count == 0u) {
                 // A code-drawn glow the raster draws blended (an electric rail, yellow or red by its colour animation's
-                // frame, a moving one; a whirlpool accelerator's stream, a launch star's path, a warp pod's tube) is a
+                // frame, a moving one; a launch star's path, a warp pod's tube) is a
                 // chain of lamps along it all the same: by its row's glow at its program's live colour, or by its own
                 // constants where no row names it (rt_site_glow_of). Left at this skip with no structure, its chain
                 // never ran and no fence lit the grates and walls beside it.
