@@ -131,12 +131,13 @@ def read_archives(folder):
 
 def check(archives, table):
     for system, data in archives.items():
-        read_archive(system, data)
+        rows = read_archive(system, data)
         row = re.search(r'/%s",\s*"([0-9a-f]{64})", (\d+)u' % re.escape(archive_name(system)), table)
         if row is None:
             raise Wrong("the table names no %s" % archive_name(system))
         if (hashlib.sha256(data).hexdigest(), len(data)) != (row[1], int(row[2])):
-            raise Wrong("%s is not the archive the table names" % archive_name(system))
+            same = all(digest in table for _, digest, _, _ in rows)
+            raise Wrong("%s is not the archive the table names%s" % (archive_name(system), ", though its files are (another zlib packed them)" if same else ""))
 
 
 def listed(system, table):
