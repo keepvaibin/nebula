@@ -376,7 +376,7 @@ public:
     }
 
     // rt::Denoiser: every signal raw, the roughness apart.
-    [[nodiscard]] std::uint32_t raw_signals() const noexcept override { return rt::kSignalAll; }
+    [[nodiscard]] std::uint32_t raw_signals() const noexcept override { return given_up_ ? 0u : rt::kSignalAll; }
     [[nodiscard]] rt::GuideForm guide_form() const noexcept override {
         rt::GuideForm form;
         form.roughness_apart = true;
@@ -406,6 +406,7 @@ public:
         // A frame without guides or without its light (the title, a menu: no traced picture) goes through the plain scaler. Each
         // of the two starts over after the other's frames: its history is of the pictures before them.
         if (!guides.valid || guides.light == nullptr || guides.light_out == nullptr) {
+            given_up_ = given_up_ || (guides.valid && refusals_.last(false));
             TemporalUpscaleInputs plain = in;
             plain.reset = in.reset || last_ != Last::Plain;
             last_ = Last::Plain;
@@ -424,6 +425,7 @@ public:
         }
         const auto* const out = static_cast<const Texture*>(guides.light_out);
         if (!whole || out->width != output_width_ || out->height != output_height_) {
+            given_up_ = given_up_ || refusals_.last(false);
             last_ = Last::None;
             if (refused_++ == 0u) {
                 std::fprintf(stderr, "[metalfx] a frame the denoised scaler does not take (%ux%u of %ux%u, its light %ux%u): not upscaled\n",
@@ -431,6 +433,7 @@ public:
             }
             return false;
         }
+        (void)refusals_.last(true);
         @autoreleasepool {
             scaler_.colorTexture = metal(*taken[0]);
             scaler_.diffuseAlbedoTexture = metal(*taken[1]);
@@ -501,6 +504,8 @@ private:
     id<MTLFXTemporalDenoisedScaler> scaler_ = nil;
     std::unique_ptr<TemporalUpscaler> plain_;
     rt::DenoiseGuides guides_{};
+    rt::DenoiserRefusals refusals_;
+    bool given_up_ = false;  // it refused frame after frame: the built-in denoiser, or no tracing, until the next one is made
     Last last_ = Last::None;
     unsigned render_width_ = 0u, render_height_ = 0u, output_width_ = 0u, output_height_ = 0u;
     std::uint64_t denoised_ = 0u, plain_frames_ = 0u, refused_ = 0u;
