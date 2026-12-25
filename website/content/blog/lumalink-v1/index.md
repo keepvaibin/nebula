@@ -18,7 +18,7 @@ Because there's a ton of engineering under the hood, I split this deep dive into
 
 - [Chapter 1: LumaCore, LumaLink, LumaKit, and Why It's v1.0](#chapter-1-lumacore-lumalink-lumakit-and-why-its-v10)
 - [Chapter 2: LumaScript (Native Machine-Code Speed With Zero VM or GC)](#chapter-2-lumascript-native-machine-code-speed-with-zero-vm-or-gc)
-- [Chapter 3: 27,984 Game Functions Checked at Compile Time](#chapter-3-27984-game-functions-checked-at-compile-time)
+- [Chapter 3: 27,985 Game Functions Checked at Compile Time](#chapter-3-27985-game-functions-checked-at-compile-time)
 - [Chapter 4: Universal `.luma` Mods, `.lumas` Modpacks, and Converting Wii Mods](#chapter-4-universal-luma-mods-lumas-modpacks-and-converting-wii-mods)
 - [Chapter 5: One Validator, Honest Permissions, and In-Process Crash Isolation](#chapter-5-one-validator-honest-permissions-and-in-process-crash-isolation)
 - [Chapter 6: The Authoring Workflow, ABI War Stories, and Dogfooding With First-Person Camera](#chapter-6-the-authoring-workflow-abi-war-stories-and-dogfooding-with-first-person-camera)
@@ -66,14 +66,14 @@ Game modding constructs live right inside the language:
 
 ---
 
-## Chapter 3: 27,984 Game Functions Checked at Compile Time
+## Chapter 3: 27,985 Game Functions Checked at Compile Time
 
 One of the worst parts of traditional native game modding is guessing memory addresses, reverse-engineering struct offsets by hand, and finding out you made a typo when the game segfaults ten minutes into a galaxy.
 
 Every Nebula build generates a complete machine-readable self-description directly from the game's C++ source code and ships it inside the Mod SDK:
-- **27,984 game functions** (`luma_functions.json`) with exact C++ signatures, overload sets, hookability rules, and lifecycle guarantees (`system`, `stage`, `player`).
-- **7,127 game types** (classes, structs, enums) and **3,573 global variables** (`luma_types.json`), plus **8,532 explicitly catalogued `left_out` symbols** with structured reasons (`LeftOut.InternalLinkage`, `LeftOut.ThreadLocal`, `LeftOut.VirtualBase`, etc.) so the compiler can tell you *why* something isn't hookable instead of giving a cryptic error.
-- **21,951 named runtime numeric constants** and **686 game data tables** (`luma_numbers.json`).
+- **27,985 game functions** (`luma_functions.json`) with exact C++ signatures, overload sets, hookability rules, and lifecycle guarantees (`system`, `stage`, `player`).
+- **7,127 game types** (classes, structs, enums) and **3,575 global variables** (`luma_types.json`), plus **8,532 explicitly catalogued `left_out` symbols** with structured reasons (`LeftOut.InternalLinkage`, `LeftOut.ThreadLocal`, `LeftOut.VirtualBase`, etc.) so the compiler can tell you *why* something isn't hookable instead of giving a cryptic error.
+- **21,954 named runtime numeric constants** and **686 game data tables** (`luma_numbers.json`).
 - **36 host services** (`luma_services.json`).
 
 In LumaScript, you just call `MR::getPlayerPos()` or hook `Kuribo::exeWander` directly by name. If you misspell a function, pass the wrong overload, try to hook something unhookable, forget to declare a required permission (`S0164`), or reference a nonexistent mod option key, LumaLink catches it immediately at compile time with file and line numbers (and underlines it live in VS Code through `lumalink lsp`).
