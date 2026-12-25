@@ -119,6 +119,7 @@ unit/windows	galaxy_native_audio_tests
 unit/windows	galaxy_native_calendar_tests
 unit/windows	galaxy_native_call_pass_tests
 unit/windows	galaxy_native_input_tests
+unit/windows	galaxy_native_settings_denoiser_tests
 unit/windows	galaxy_native_settings_mods_tests
 unit/windows	galaxy_native_settings_view_tests
 unit/windows	galaxy_os_hdr_tests
