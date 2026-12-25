@@ -1272,19 +1272,25 @@ void transmit_pixel(uint3 id, bool lone) {
             g_water_left_level = level;
             g_water_left_gap = kClearSheetGap + ring_swing(rt_item_ring(at));
             g_look_under = !out_;
-            const TransmitLook k = transmit_look(u.at + (out_ ? -un : un) * u.skin, under_dir, kSeenReach, under_cone, false);
+            // A look back into a ball of water ends at its far side however near that is. A low one's far side lies within the gap of the level it
+            // left and is no water it can meet: just under the face of Bonefin's ball it went on past the ball and took the light of endless
+            // water, bright areas with a hard edge beside the dark ones of the looks a little steeper. To twice the gap, for the waves there.
+            const float ball_way = out_ ? 0.0f : water_ball_way(rt_item_ring(at), u.at, under_dir);
+            const bool low = ball_way > 0.0f && ball_way * dot(under_dir, level) < 2.0f * g_water_left_gap;
+            const TransmitLook k = transmit_look(u.at + (out_ ? -un : un) * u.skin, under_dir, low ? max(ball_way, 1.0f) : kSeenReach, under_cone, low, low);
+            const float far_ = k.met ? k.far_ : ball_way > 0.0f ? ball_way : 1e30f;
             g_water_left = 0xFFFFFFFFu;
             g_water_left_level = float3(0.0f, 0.0f, 0.0f);
             g_look_under = false;
             const float share = out_ ? 1.0f - mirror_share : mirror_share;
-            float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
+            float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(far_, under_sun.xxx), false, under_seed);
 #if !RT_TRANSMIT_REFERENCE
             if (out_ && !k.l.hit && dot(sky_bent, sky_bent) > 0.0f) {
                 met = k.l.added + k.l.tint * rt_sky_picture(sky_bent);
             }
 #endif
             // What the underside mirrors is seen through its own way of water (rt_eye_medium), the deep past a swimmer's sight.
-            const float sight = rt_under_sight(k.met ? k.far_ : 1e30f);
+            const float sight = rt_under_sight(far_);
             under += share * (out_ ? met : met * sight + rt_under_far(under_sun.xxx, mirror_dir) * rt_under_sent(sight, mirror_dir));
         }
         // About the sun the water and the sky glow (kUnderGlowWide: how far a wave's slope still finds it): by it every wave is seen from below.

@@ -2453,6 +2453,56 @@ bool a_look_off_the_waters_underside_meets_no_other_wave() {
     return ok;
 }
 
+// A look its underside turns back into a ball of water ends at the ball's far side, however low it goes along under the face. The far side of a low
+// one lies within the gap of the level it left and is no water it can meet: without an end of its own, the planted fault, it went on past the ball
+// and took the light of endless water. Just under the face of Bonefin's ball bright areas with a hard edge stood beside the dark ones.
+bool a_look_back_into_a_ball_of_water_ends_at_its_far_side() {
+    const std::string transmit = shader("rt_transmit.hlsl"), sea = shader("rt_sea.hlsli");
+    const auto ends = [](const std::string& text) {
+        return holds(text, "const float ball_way = out_ ? 0.0f : water_ball_way(rt_item_ring(at), u.at, under_dir);") &&
+               holds(text, "const bool low = ball_way > 0.0f && ball_way * dot(under_dir, level) < 2.0f * g_water_left_gap;") &&
+               holds(text, "under_dir, low ? max(ball_way, 1.0f) : kSeenReach, under_cone, low, low);") &&
+               holds(text, "const float far_ = k.met ? k.far_ : ball_way > 0.0f ? ball_way : 1e30f;") && holds(text, "under_fill(far_, under_sun.xxx)") &&
+               holds(text, "const float sight = rt_under_sight(far_);");
+    };
+    bool ok = expect(ends(transmit), "rt_transmit.hlsl: a look back into a ball of water ends at its far side");
+    ok &= expect(holds(body(sea, "bool water_ball("), "return kind == 2u || kind == 5u || kind == 10u;") &&
+                     holds(body(sea, "float water_ball_way("), "max(-2.0f * dot(dir, at - asfloat(g_items.Load3(row))), 0.0f) : 0.0f;"),
+                 "rt_sea.hlsli: its far side by the still ball, for the bodies that are balls");
+    std::string planted = transmit;
+    constexpr const char* rule = "ball_way > 0.0f ? ball_way : 1e30f;";
+    if (const std::size_t at = planted.find(rule); at != std::string::npos) {
+        planted.replace(at, std::strlen(rule), "1e30f;");
+    }
+    ok &= expect(!ends(planted), "planted: a look with no end is refused");
+    // Bonefin's ball, 4600 to its face and seen into 2200 units: looks up at the face from 5 to 60 units under it, a twentieth of a degree apart. The
+    // light the water sends on the way back under the face is 1 - its sight (rt_common.hlsli rt_under_sight): from look to look it changes little,
+    // whatever wave stands at the far side (`wave`, off the still face), where an island past the ball takes a look that goes on.
+    const std::string shade = shader("rt_common.hlsli") + shader("rt_shade.hlsli");
+    const double radius = 4600.0, gap = constant(shade, "kClearSheetGap"), sight = constant(shade, "kUnderSight") * 2200.0;
+    const auto light = [&](double way) { return 1.0 - std::exp(-std::pow(way / sight, 1.6)); };
+    const auto jump = [&](double low) {  // a look ends at the still ball's far side where that lies within `low` gaps of the level it left
+        double most = 0.0;
+        for (const double wave : {-20.0, 0.0, 20.0}) {
+            for (double deep = 5.0; deep <= 60.0; deep += 5.0) {
+                double before = -1.0;
+                for (double rise = 0.0; rise < 0.35; rise += 0.0009) {
+                    const double sine = std::sqrt(1.0 - std::pow((radius - deep) / radius * std::cos(rise), 2.0));  // how steep it meets the face from under it
+                    const double way = 2.0 * radius * sine, under = way * sine;
+                    const double now = under + wave >= gap || under < low * gap ? light(way) : 1.0;
+                    most = before < 0.0 ? most : std::max(most, std::abs(now - before));
+                    before = now;
+                }
+            }
+        }
+        return most;
+    };
+    const double now = jump(2.0), by_the_gap = jump(1.0), endless = jump(0.0);
+    std::printf("back into a ball of water: from look to look its light changes %.3f at most; to the gap alone %.3f, without its far side %.3f\n", now, by_the_gap, endless);
+    ok &= expect(now < 0.02, "the light changes evenly");
+    return ok & expect(by_the_gap > 0.05 && endless > 0.1, "planted: by the gap alone a wave leaves a bright sliver; without a far side it jumps");
+}
+
 // In the sea's face each pixel is of the side its look begins on (rt_frame.hlsli rt_eye_halves): every pass that asks whether the eye is under
 // water asks rt_eye_under, told the pixel's side first. Planted: a pass that reads the frame's bit has the whole picture go over at once.
 bool each_pixel_is_of_its_own_side_of_the_sea() {
@@ -3392,6 +3442,7 @@ int main(int argc, char** argv) {
     ok &= the_waves_light_is_laid_on_after_the_filters();
     ok &= a_miss_in_water_is_deep_water();
     ok &= a_look_off_the_waters_underside_meets_no_other_wave();
+    ok &= a_look_back_into_a_ball_of_water_ends_at_its_far_side();
     ok &= each_pixel_is_of_its_own_side_of_the_sea();
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();
