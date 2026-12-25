@@ -162,6 +162,12 @@ private:
 // The pak's (rt/rt_stage.h set_rt_surfaces): written once before the renderer starts, read only after.
 [[nodiscard]] const RtSurfaces& rt_surfaces() noexcept;
 
+// The values a draw's record follows: the game's, `live`, but for a part it holds switched off (`held_off`: the Observatory's before a
+// Grand Star lights them), whose record keeps the file's paint; the material makes slate of that (rt_material.hlsli kItemOffShade).
+[[nodiscard]] constexpr const std::uint32_t* rt_record_values(bool held_off, const std::uint32_t* live) noexcept {
+    return held_off ? nullptr : live;
+}
+
 // The record in the colours the game has at this draw: `cooked` and `live` are what its program gives for the file's own
 // values and for the draw's, in the art's encoding. A channel is times what it became, and where the file's is too dark
 // to say how many times, it is what was added. The same colours: the same record, bit for bit.

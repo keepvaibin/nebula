@@ -449,6 +449,9 @@ private:
     void rt_white_reset() noexcept;
     void rt_white_lamps(const float* at, float* rows) const;
     void rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const;
+    // The game's draws over the traced picture on a part it holds switched off: how much is off (0: none), and their colours as steel.
+    [[nodiscard]] float rt_draw_off(std::uint32_t index) const noexcept;
+    void rt_off_rows(std::uint32_t index, const float*& rows, std::vector<float>& own) const;
     void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_room(const NebulaFrameList& list, core::RtFrameInput& in);
@@ -553,6 +556,8 @@ private:
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
     void rt_white_reset() noexcept {}
     void rt_white_rows(std::uint32_t, const float*&, std::size_t, std::vector<float>&) const {}
+    [[nodiscard]] float rt_draw_off(std::uint32_t) const noexcept { return 0.0f; }
+    void rt_off_rows(std::uint32_t, const float*&, std::vector<float>&) const {}
     [[nodiscard]] bool rt_hides_site(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_solid_site(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_early_item(std::uint32_t) const noexcept { return false; }

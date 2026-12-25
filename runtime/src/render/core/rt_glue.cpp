@@ -2355,6 +2355,7 @@ bool RenderCore::rt_takes_lamps() {
     rt_->frame_core_found = false;
     rt_->frame_hidden_volumes.clear();
     rt_->frame_dark_parts.clear();
+    rt_->frame_off_draws.clear();
     rt_->frame_beam_lamps.clear();
     rt_->frame_hidden_lights.clear();
     rt_->frame_hidden_clear.clear();
@@ -3448,6 +3449,30 @@ void RenderCore::rt_white_rows(std::uint32_t index, const float*& rows, std::siz
     core::rt_white_water_rows(light, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky, found->mist);
     rt_white_lamps(found->middle.data(), light);
     rows = lit.data();
+}
+
+float RenderCore::rt_draw_off(std::uint32_t index) const noexcept {
+    if (rt_ == nullptr) {
+        return 0.0f;
+    }
+    for (const auto& [constants, level] : rt_->frame_off_draws) {
+        if (constants == index) {
+            return static_cast<float>(level) / 255.0f;
+        }
+    }
+    return 0.0f;
+}
+
+void RenderCore::rt_off_rows(std::uint32_t index, const float*& rows, std::vector<float>& own) const {
+    const float off = rt_draw_off(index);
+    const NebulaFrameConstants& constants = walk_.now->list->constants[index];
+    if (!(off > 0.0f) || constants.slot == NEBULA_NONE32) {
+        return;
+    }
+    const std::uint32_t count = constants.vertex_rows + constants.pixel_rows;
+    own.assign(rows, rows + std::size_t{count} * 4u);
+    core::slate_rows(registries_.slot(constants.slot).sources, count, off, reinterpret_cast<float (*)[4]>(own.data()));
+    rows = own.data();
 }
 
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
@@ -4684,6 +4709,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             const bool later_clear = later_kind == core::RtLaterGlass::Clear;
             const bool later_glass = later_kind == core::RtLaterGlass::LeftOut;
             const bool second = (blended || water_body || framed_glass || later_clear) && !dome;
+            // What the game draws over the traced picture on a part it holds switched off (the scrollwork of the Observatory's gates)
+            // kept the game's dim gold there.
+            if ((second || later) && !rt_->frame_dark_parts.empty() && item.constants < list.constants_count) {
+                if (const std::uint32_t level = rt_dark_level(rt_->frame_dark_parts, item.slot); level != 0u) {
+                    rt_->frame_off_draws.emplace_back(item.constants, level);
+                }
+            }
             if (later && (dome || (second && !blended && !later_clear) || later_glass)) {
                 if (later_glass) {
                     tell_left(item, "glass drawn opaque after the tracer's point");
@@ -5415,9 +5447,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // A face of the sky keeps the game's picture, lava or not: Melty Molten's two suns are its whole sky, and by their record
             // one flat red brown stood there.
             if (slot != kRtMeshNone && !dome) {
-                const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
-                                                   : !record_live.empty() ? record_live.data()
-                                                                          : nullptr;
+                // A part held switched off (the Observatory's) keeps the file's paint in its record: the material darkens it to slate
+                // (rt_material.hlsli kItemOffShade). The game does it by a half taken off the paint, and by that every paint under mid
+                // grey, its lawns and floors, was nothing before the slate was made of it: one black, with no shadow on it.
+                const bool held_off = rt_dark_bits(rt_->frame_dark_parts, item.slot, look_class) != 0u;
+                const std::uint32_t* const given = core::rt_record_values(
+                    held_off, live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : !record_live.empty() ? record_live.data() : nullptr);
                 // Its finished picture, unless a texture pack puts another in the place of one that went into it.
                 std::uint32_t made = pbr::kNoTexture;
                 if (material.made.picture != 0u) {

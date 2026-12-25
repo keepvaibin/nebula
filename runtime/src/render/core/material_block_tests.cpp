@@ -597,6 +597,32 @@ void the_consoles_sharpening_is_the_originals_alone() {
 #endif
 }
 
+// A draw on a part that is switched off: no hue but the steel's own, its brightness kept; its coordinates and its fog as they were; the
+// half of it that is on again as the game has it.
+void a_part_switched_off_has_no_colour() {
+    const NebulaModelRowSource sources[5] = {{.source = NEBULA_SOURCE_REGISTER}, {.source = NEBULA_SOURCE_CONSTANT},
+                                             {.source = NEBULA_SOURCE_MATERIAL_COLOR}, {.source = NEBULA_SOURCE_COORD}, {.source = NEBULA_SOURCE_FOG_COLOR}};
+    const float gold[4] = {0.4f, 0.36f, 0.08f, 0.7f};
+    float rows[5][4], half[5][4], on[5][4];
+    for (auto* all : {rows, half, on}) {
+        for (unsigned k = 0; k < 5u; ++k) {
+            std::memcpy(all[k], gold, sizeof(gold));
+        }
+    }
+    slate_rows(sources, 5u, 1.0f, rows);
+    slate_rows(sources, 5u, 0.5f, half);
+    slate_rows(sources, 5u, 0.0f, on);
+    slate_rows(nullptr, 5u, 1.0f, on);
+    const float grey = 0.2126f * gold[0] + 0.7152f * gold[1] + 0.0722f * gold[2];
+    for (unsigned k = 0; k < 3u; ++k) {
+        check(rows[k][2] > rows[k][1] && rows[k][1] > rows[k][0] && rows[k][2] < 1.3f * rows[k][0], "off: a cool grey");
+        check(std::fabs(rows[k][1] - grey) < 1e-6f && rows[k][3] == gold[3], "off: as bright as it was, its alpha its own");
+        check(std::fabs(half[k][0] - 0.5f * (gold[0] + rows[k][0])) < 1e-6f, "half on: half way back to its colour");
+    }
+    check(std::memcmp(rows[3], gold, sizeof(gold)) == 0 && std::memcmp(rows[4], gold, sizeof(gold)) == 0, "its coordinates and its fog stay");
+    check(std::memcmp(on[0], gold, sizeof(gold)) == 0, "on: the game's colours, to the bit");
+}
+
 int main() {
     made_levels_follow_the_look();
     the_consoles_sharpening_is_the_originals_alone();
@@ -605,6 +631,7 @@ int main() {
     versions_and_forgetting();
     eye_rows_turn_as_the_game();
     fog_range_as_the_game();
+    a_part_switched_off_has_no_colour();
     if (failures != 0) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

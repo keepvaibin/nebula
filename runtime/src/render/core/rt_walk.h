@@ -1746,6 +1746,7 @@ public:
     // The models the game holds switched off, this list's record (RtSignals.h NebulaRtDarkPart): slot and how much of it is
     // off, 1 to 255, by slot.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_dark_parts;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_off_draws;  // the game's draws over the picture on them: constants, how much is off
     std::vector<std::uint32_t> frame_hidden_volumes;
     // The second layer's water and glass draws this walk (their items' places in the frame's list, their structures'
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for

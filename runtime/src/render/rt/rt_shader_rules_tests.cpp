@@ -642,6 +642,25 @@ bool a_gold_collectible_shows_its_own_colour() {
     return ok;
 }
 
+// A part the game holds switched off (the Observatory's, before a Grand Star lights it) is dark slate: no colour and no light of its own,
+// but never one black, on which Mario threw no shadow; its metal and its glass keep a dim mirror.
+bool a_part_switched_off_is_slate() {
+    const std::string material = shader("rt_material.hlsli"), shade = shader("rt_shade.hlsli"), clear = shader("rt_clear.hlsl"), apply = shader("rt_apply.hlsl");
+    const auto number = [&material](const std::string& name) {
+        const std::size_t at = material.find(name + " = ");
+        return at == std::string::npos ? -1.0f : std::strtof(material.c_str() + at + name.size() + 3u, nullptr);
+    };
+    bool ok = expect(number("kItemOffShade") >= 0.14f && number("kItemOffShade") <= 0.20f, "it keeps 14 to 20 hundredths of its art's brightness");
+    ok &= expect(number("kItemOffShine") >= 0.4f && number("kItemOffShine") < 1.0f, "its mirror is dimmer, and there");
+    ok &= expect(holds(material, "s.albedo = lerp(dot(s.albedo, luma) * kItemOffShade * kItemOffHue, s.albedo, m.lit);"), "its colour is its brightness alone");
+    ok &= expect(holds(shade, "h.emission *= m.lit;"), "it gives no light");
+    ok &= expect(number("kItemOffPane") > 0.0f && holds(clear, "kItemOffPane * kItemOffHue * (sun * v + sky) + (mirror_rgb * r + glint) * kItemOffShine"),
+                 "a glass deck is the same slate under the sun and the sky");
+    ok &= expect(!holds(clear, "colour *= view == 0u ? rt_item_lit"), "no pane is multiplied to black");
+    ok &= expect(!holds(apply, "off_grey"), "nothing is painted over the lit slate");
+    return ok;
+}
+
 // How strongly a thing glows is one number (glow_face.rs): the record's emission, a share of the stage's white. A ray that meets a
 // lamp and the eye's pixel of it both take it through rt_glow_shown; the eye's, whose picture is the game's and stops at white, gets
 // what is over white on top. By the stage's cd/m2 the mirror of a window was twenty times white and the window itself white.
@@ -3182,6 +3201,7 @@ int main(int argc, char** argv) {
     ok &= a_black_hole_leaves_near_solids_in_place();
     ok &= a_painted_light_shows_itself();
     ok &= a_glow_is_one_number_seen_and_mirrored();
+    ok &= a_part_switched_off_is_slate();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
     ok &= transmit_tells_its_pixels_apart_first();

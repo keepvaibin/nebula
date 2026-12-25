@@ -707,6 +707,16 @@ void the_two_colour_blend() {
         expect(lit.ior == whole.ior, "at half its light all its shine is there, index " + std::to_string(lit.ior));
         expect(trim.metalness == 0.0f && trim.ior == 1.0f, "gold the game turns black is no gold, metal " + std::to_string(trim.metalness));
         expect(paint.ior == whole.ior, "a paint black in the file keeps its shine, index " + std::to_string(paint.ior));
+        // The Observatory's parts, held off: the game's black is no paint to make slate of (a lawn, a floor: one black, no shadow on it).
+        auto none = half;
+        none[3] = halves(0, 0);
+        none[4] = halves(0, 0);
+        const std::uint32_t* const off = rt_record_values(true, none.data());
+        const pbr::SurfaceNumbers slate = pbr::unpack_surface(off == nullptr ? cooked : rt_record_program(cooked, faded.data(), faded.size(), 7u, off));
+        const auto most = [](const pbr::SurfaceNumbers& s) { return std::max({s.gain.x + s.base.x, s.gain.y + s.base.y, s.gain.z + s.base.z}); };
+        expect(most(slate) == most(whole) && most(whole) > 0.1f, "a part held off keeps the file's paint, " + std::to_string(most(slate)));
+        expect(most(black) <= 0.0f, "by the game's values it has none, " + std::to_string(most(black)));
+        expect(rt_record_values(false, none.data()) == none.data(), "a part that is on follows the game");
     }
 
     // From one value the game gives to the next nothing steps: C0 walked out from the file's, a channel or all three, up and down, by

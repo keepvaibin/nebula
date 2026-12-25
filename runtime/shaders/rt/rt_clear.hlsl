@@ -715,11 +715,17 @@ void clear_pixel(uint3 id, bool lone) {
         colour = (froth + share * (colour - froth)) / max(cover, 1e-3f);
     }
     if (view == 0u) {
+        // A pane that is switched off (the Observatory's glass decks) is dark slate as every other part is (rt_material.hlsli kItemOffShade):
+        // nothing seen through it, no hue of its own, its mirror dimmer. It was one black, with no shadow and no sky on it.
+        const float lit = rt_item_lit(g_items.Load(at + 4u));
+        if (lit < 1.0f) {
+            const float3 slate = kItemOffPane * kItemOffHue * (sun * v + sky) + (mirror_rgb * r + glint) * kItemOffShine;
+            colour = lerp(slate, colour, lit);
+        }
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         colour = rt_eye_medium(colour, air, air_traced, s.at);
     }
-    colour *= view == 0u ? rt_item_lit(g_items.Load(at + 4u)) : 1.0f;  // a pane that is switched off is black
     // A fall over the opaque layer's picture by its alpha, 1 less the frame's share under it (what its sheets and the
     // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha.
     // A fall's sheet whole over its foot's share: the frame under it where it fades into what it falls on.
