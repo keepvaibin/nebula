@@ -229,18 +229,20 @@ float3 rt_water_way(float3 origin, float3 dir, float reach) {
 // its faces are not met again. The traced sheet and the surface the screen shows stand apart by its waves and its
 // facets, so the look out could start under its own sheet: it met it as water entered from the air, and the deep
 // water's colour took the whole window, the fortress past Bonefin's ball lost in teal.
-// Nor any other water face within kClearSheetGap of the place the look left by (g_water_left_at): a body drawn as stacked
-// sheets (Beach Bowl's OceanBowl, CxSeaMat and GxCupMat) is one surface, and by its own sheet alone the look out met
-// the next sheet a few units above and went back into the deep water's colour: a thin dark seam curving across the
-// sky seen up through Snell's window.
+// Nor any other water face within kClearSheetGap of the still surface where the look left it (g_water_left_at, its normal
+// g_water_left_level; 0: no surface left): a body drawn as stacked sheets (Beach Bowl's OceanBowl, CxSeaMat and GxCupMat) is one
+// surface, and by its own sheet alone the look out met the next sheet a few units above and went back into the deep water's colour: a
+// thin dark seam curving across the sky seen up through Snell's window. By the level and not by the distance from the place: a look the
+// underside turns back goes far along under the surface, and the next wave's hollow, a hundred metres on, turned it back again into
+// flat dark patches as wide as the wave. A ball's far side (Bonefin) lies deep under that level and is met.
 static uint g_water_left = 0xFFFFFFFFu;
 static float3 g_water_left_at = float3(0.0f, 0.0f, 0.0f);
+static float3 g_water_left_level = float3(0.0f, 0.0f, 0.0f);
 // Whether a blended candidate at `at_t` along a ray from `origin` is a water face rt_water_nearest takes.
-// Not another sheet of the surface just left (within kClearSheetGap of where the look left it).
 bool rt_water_candidate(uint candidate, float3 origin, float3 dir, float at_t) {
-    const float3 off = origin + dir * at_t - g_water_left_at;
+    const bool left = dot(g_water_left_level, g_water_left_level) > 0.0f;
     return (g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) == kClassWater && candidate != g_water_left &&
-           (g_water_left == 0xFFFFFFFFu || dot(off, off) >= kClearSheetGap * kClearSheetGap);
+           (!left || abs(dot(origin + dir * at_t - g_water_left_at, g_water_left_level)) >= kClearSheetGap);
 }
 // A ray that would start past its end is not traced (a wall nearer than kWaterLayer ends the first leg before the water
 // search starts): Direct3D 12 and Vulkan leave such a ray undefined.

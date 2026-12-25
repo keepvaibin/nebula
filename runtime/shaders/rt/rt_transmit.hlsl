@@ -1002,6 +1002,19 @@ float3 water_still(int2 px, uint at, float3 place, float3 look) {
     return dot(still, look) < 0.0f ? still : -still;
 }
 
+// Down into the water at a pixel that sees it from under, by the body's own way out of it. By the look alone (water_still) an eye just under a
+// sea's level that looks down into the hollow of a wave had it the other way round. Water with no ring has no other way to tell.
+float3 water_down(int2 px, uint at, float3 place, float3 look) {
+    const uint ring = rt_item_ring(at);
+    return ring != 0u ? -rt_ring_normal(ring, place) : water_still(px, at, place, look);
+}
+
+// `dir` on the side of the still surface that `level` points to: turned back over it where it goes to the other.
+float3 level_kept(float3 dir, float3 level) {
+    const float down = dot(dir, level);
+    return down < 0.0f ? dir - (2.0f * down) * level : dir;
+}
+
 // The face water bends the view of its bed by: the picture through the surface never folds. A look bent by a slope is thrown over the bed by
 // `thrown` x the slope, so along the surface that throw changes by `thrown` x the waves' curvature; at 1 the bed folds over itself and what lies
 // there is seen in scraps (Mario swimming at Sea Slide was red and blue rags). The waves shorter than kBendThrown x thrown x their slopes are left
@@ -1206,8 +1219,11 @@ void transmit_pixel(uint3 id, bool lone) {
         // Out at the rim where the pixel's own cosine is past it: along the surface, the window's edge.
         const float3 out_bent = refract(eye_dir, un, water_ior);
         const float3 along = eye_dir - dot(eye_dir, un) * un;
-        const float3 out_dir = dot(out_bent, out_bent) > 0.0f ? out_bent
-                               : dot(along, along) > 1e-8f ? normalize(normalize(along) - 0.05f * un) : -un;
+        // Both looks keep to their side of the still surface, as the sea's mirror does from above (rt_clear.hlsl): one that a wave's slope turns
+        // over it meets the next wave and is turned back.
+        const float3 level = water_down(int2(id.xy), at, u.at, eye_dir);
+        const float3 out_dir = level_kept(dot(out_bent, out_bent) > 0.0f ? out_bent
+                                          : dot(along, along) > 1e-8f ? normalize(normalize(along) - 0.05f * un) : -un, -level);
         uint under_seed = rt_seed(id.xy, g_more.y, 53u);
         const float under_sun = (g_more.z & 1u) != 0u ? saturate(sun_on_surface(int2(id.xy)).g) : 1.0f;
         float3 under = float3(0.0f, 0.0f, 0.0f);
@@ -1223,7 +1239,7 @@ void transmit_pixel(uint3 id, bool lone) {
         // dark sky over lit things) is traced.
         const bool window = mirror_share < 1.0f;
         const float3 window_pre = rt_sky_picture(out_dir);
-        const float3 mirror_dir = reflect(eye_dir, mirror_face);
+        const float3 mirror_dir = level_kept(reflect(eye_dir, mirror_face), level);
         const float3 mirror_pre = rt_under_far(under_sun.xxx, mirror_dir);
         InterfacePaths paths;
         paths.fresnel = mirror_share;
@@ -1246,9 +1262,11 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 under_dir = out_ ? out_dir : mirror_dir;
             g_water_left = out_ ? item - 1u : 0xFFFFFFFFu;
             g_water_left_at = u.at;
+            g_water_left_level = level;
             g_look_under = !out_;
             const TransmitLook k = transmit_look(u.at + (out_ ? -un : un) * u.skin, under_dir, kSeenReach, under_cone, false);
             g_water_left = 0xFFFFFFFFu;
+            g_water_left_level = float3(0.0f, 0.0f, 0.0f);
             g_look_under = false;
             const float share = out_ ? 1.0f - mirror_share : mirror_share;
             float3 met = transmit_shade(k, out_ ? float3(0.0f, 0.0f, 0.0f) : under_fill(k.met ? k.far_ : 1e30f, under_sun.xxx), false, under_seed);
