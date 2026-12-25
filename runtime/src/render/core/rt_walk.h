@@ -260,7 +260,7 @@ inline constexpr RtNode kRtNodes[] = {
     // The built-in denoiser: this frame's rays in the forms it takes, then its own passes (rt::NrdPass), the sun's shadow's and the light's.
     {RtShader::NrdPack, "nrd-pack",
      {RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::Guide, RtRes::ReflectHitInfo, RtRes::Normals, RtRes::Material, RtRes::Motion,
-      RtRes::LightsWhole, RtRes::LightsWholeBefore, RtRes::None, RtRes::GuideBefore},
+      RtRes::LightsWhole, RtRes::LightsWholeBefore, RtRes::None, RtRes::GuideBefore, RtRes::NormalsBefore},
      {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdDiffuse, RtRes::NrdSpecular, RtRes::NrdDiffuseTrust, RtRes::NrdSpecularTrust, RtRes::NrdMotion}, RtCache::None,
      RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, false, false, true},
     {kRtByPlugin, "denoise-sun", {RtRes::NrdViewZ, RtRes::NrdSurface, RtRes::NrdMotion, RtRes::NrdSoftEdge, RtRes::NrdShade}, {RtRes::SunOut}, RtCache::None, RtGrid::Pixels,

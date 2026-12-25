@@ -387,7 +387,7 @@ void lights_at(uint3 id, out float4 held) {
         canon.index = 0xFFFFFFFFu;
         canon.point_ = min(uint(rt_sample(id.xy, s_lamps_frame, kSampleLightDisc).x * float(kLampPoints)), kLampPoints - 1u);
         canon.weight = canon.shows = 0.0f;
-        // How many of the group's lamps are candidates: eight at High and Ultra, four below.
+        // How many of the group's lamps are candidates: sixteen at High and Ultra, four below.
         const uint words = min((lights + 31u) >> 5u, 16u);
         uint reaching = 0u;
         [loop] for (uint w = 0u; w < words; ++w) {

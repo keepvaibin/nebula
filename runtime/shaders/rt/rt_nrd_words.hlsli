@@ -68,18 +68,18 @@ float nrd_trust(float went) {
     return saturate(1.0f - max(went - kNrdStill, 0.0f) / kNrdLag);
 }
 
-// How much a change of the lamps counts in a light of which `lamps` is theirs and `others` the rest: whole from a quarter of it up (the rest is in part their light
-// come back from what they lay it on, and changes with them), under that by its part. A faint lamp that flickers in a lit room empties no history.
+// How much a change of the lamps counts in a light of which `lamps` is theirs and `others` the rest: whole wherever any of theirs arrives (the rest is in part their
+// light come back from what they lay it on, and changes with them), nothing on a surface that lies wholly in their shadow.
 float nrd_theirs(float lamps, float others) {
-    return saturate(4.0f * max(lamps, 0.0f) / max(max(lamps, 0.0f) + max(others, 0.0f), 1e-6f));
+    return saturate(100000.0f * max(lamps, 0.0f) / max(max(lamps, 0.0f) + max(others, 0.0f), 1e-6f));
 }
 
 // The trust in what a face mirrors where its thing turns so far (radians) in every frame: the last frames in which it turned by no more than kNrdTurn of its lobe's
 // half angle, or of kNrdFine for a mirror finer than that. The denoiser follows a mirror's image by where the surface stood and by the eye, not by how it faced.
-static const float kNrdTurn = 0.04f, kNrdFine = 0.01f, kNrdTurnStill = 0.00002f;
-float nrd_trust_turned(float turned, float rough) {
+static const float kNrdTurn = 0.04f, kNrdFine = 0.01f, kNrdTurnStill = 0.00002f, kNrdImageStill = 0.0015f;
+float nrd_trust_turned(float turned, float rough, float still) {
     const float r = saturate(rough);
-    return saturate(1.0f - max(turned - kNrdTurnStill, 0.0f) / (kNrdTurn * max(1.7320508f * r * r, kNrdFine)));
+    return saturate(1.0f - max(turned - still, 0.0f) / (kNrdTurn * max(1.7320508f * r * r, kNrdFine)));
 }
 
 #endif  // NEBULA_RT_NRD_WORDS_HLSLI

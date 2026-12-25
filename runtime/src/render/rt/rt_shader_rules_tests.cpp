@@ -2743,18 +2743,28 @@ bool the_hot_passes_ask_for_less() {
                          holds(lights, "if (j != 0u && level >= 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a lamp's shadow by the one walk; the neighbours' reservoirs all asked but where its own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
-    // Eight of the lamps that reach the group are candidates at High and Ultra, four below, and where there are more no pixel shows a sum that was only guessed at.
+    // Sixteen of the lamps that reach the group are candidates at High and Ultra, four below, and where there are more no pixel shows a sum that was only guessed at.
     // Planted: four at every preset; the few's sum taken for all of them; four that stand for four.
     const auto candidates = [&](const std::string& text) {
         return holds(text, "const uint words = min((lights + 31u) >> 5u, 16u);") && holds(text, "reaching += countbits(s_reach[w]);") && holds(text, "const uint most_tries = level >= 3u ? kLampTries : kLampTriesFew;") &&
                holds(text, "const bool some = reaching > most_tries;") && holds(text, "const uint tries = some ? most_tries : reaching;") && holds(text, "canon.count = min(float(some ? tries : lights), kLampsStand);") &&
                holds(text, "if (some && passed++ != lamp_tried(tried, tries, reaching, start)) {") && holds(text, "sum *= some ? float(reaching) / float(tries) : 1.0f;") &&
-               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);") && constant(shader("rt_lights_reuse.hlsli"), "kLampTries") == 8.0 && constant(shader("rt_lights_reuse.hlsli"), "kLampTriesFew") == 4.0;
+               holds(text, "all_shown = some ? 0.0f : lamp_all_shown(arrives);") && constant(shader("rt_lights_reuse.hlsli"), "kLampTries") == 16.0 && constant(shader("rt_lights_reuse.hlsli"), "kLampTriesFew") == 4.0;
     };
     const auto without = [](std::string text, const std::string& from, const std::string& to) { return text.replace(std::min(text.find(from), text.size()), from.size(), to); };
     ok &= expect(candidates(lights) && !candidates(without(lights, "level >= 3u ? kLampTries : kLampTriesFew", "kLampTriesFew")) && !candidates(without(lights, "some ? 0.0f : lamp_all_shown(arrives)", "lamp_all_shown(arrives)")) &&
                      !candidates(without(lights, "some ? float(reaching) / float(tries) : 1.0f", "1.0f")),
-                 "rt_lights.hlsl: eight of the lamps that reach the group are candidates, four below High");
+                 "rt_lights.hlsl: sixteen of the lamps that reach the group are candidates, four below High");
+    // What a face mirrors is let go of sooner than the body's light where it changes, and where the face that showed its image a frame ago mirrored another place.
+    // Planted: faces that hold as long as the body; the image's place never asked for.
+    const std::string pack = shader("rt_nrd_pack.hlsl");
+    const auto lets_go = [](const std::string& text) {
+        return holds(text, "kNrdChanging = 0.3f, kNrdChangingFaces = 0.1f;") && holds(text, "specular_trust = own ? kNrdChangingFaces : 1.0f;") &&
+               holds(text, "specular_trust = min(specular_trust, lerp(1.0f, kNrdChangingFaces, light.changing));") &&
+               holds(text, "nrd_trust_turned(image_missed(pixel, size, guide, motion, n, faced, light.way, rough), rough, kNrdImageStill)");
+    };
+    ok &= expect(lets_go(pack) && !lets_go(without(pack, "own ? kNrdChangingFaces", "own ? kNrdChanging")) && !lets_go(without(pack, "image_missed(pixel, size, guide, motion, n, faced, light.way, rough)", "0.0f")),
+                 "rt_nrd_pack.hlsl: what a face mirrors of a changing thing, or by another place of a bent one, keeps a short history");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
     // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid

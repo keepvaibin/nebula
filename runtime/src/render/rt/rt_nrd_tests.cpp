@@ -126,20 +126,20 @@ bool a_changing_light_is_not_held_for_long() {
 
 bool the_lamps_part_of_a_light() {
     bool ok = expect(words::nrd_theirs(1.0f, 0.0f) == 1.0f && words::nrd_theirs(0.0f, 1.0f) == 0.0f && words::nrd_theirs(0.0f, 0.0f) == 0.0f, "all of it, none of it, and none where there is no light");
-    ok &= expect(words::nrd_theirs(1.0f, 1.0f) == 1.0f && words::nrd_theirs(1.0f, 3.0f) == 1.0f, "a quarter of the light counts whole");
-    ok &= expect(words::nrd_theirs(0.01f, 1.0f) < 0.05f, "a faint lamp in a lit room empties no history");
+    ok &= expect(words::nrd_theirs(1.0f, 1.0f) == 1.0f && words::nrd_theirs(0.002f, 1.0f) == 1.0f, "a five-hundredth of the light counts whole");
+    ok &= expect(words::nrd_theirs(1e-7f, 1.0f) < 0.05f, "a surface in the lamps' shadow keeps its history");
     return ok;
 }
 
 // A mirror whose thing turns: what it shows then comes from elsewhere, by its lobe.
 bool a_turning_mirror_is_not_held_for_long() {
-    bool ok = expect(words::nrd_trust_turned(0.0f, 0.0f) == 1.0f && words::nrd_trust_turned(0.0f, 0.6f) == 1.0f, "a mirror that stands keeps its whole history");
-    ok &= expect(words::nrd_trust_turned(0.00001f, 0.2f) == 1.0f, "and one whose rows are off by a rounding");
+    bool ok = expect(words::nrd_trust_turned(0.0f, 0.0f, words::kNrdTurnStill) == 1.0f && words::nrd_trust_turned(0.0f, 0.6f, words::kNrdTurnStill) == 1.0f, "a mirror that stands keeps its whole history");
+    ok &= expect(words::nrd_trust_turned(0.00001f, 0.2f, words::kNrdTurnStill) == 1.0f, "and one whose rows are off by a rounding");
     for (const float rough : {0.05f, 0.15f, 0.25f, 0.4f}) {
         const float lobe = std::max(1.7320508f * rough * rough, 0.01f);
         float before = 1.0f, most = 0.0f;
         for (float turned = 0.00003f; turned < 0.05f; turned *= 1.1f) {
-            const float trust = words::nrd_trust_turned(turned, rough);
+            const float trust = words::nrd_trust_turned(turned, rough, words::kNrdTurnStill);
             ok &= trust <= before;
             before = trust;
             most = std::max(most, turned * std::min(trust / std::max(1.0f - trust, 1e-6f), 30.0f));  // (its longest history: rt_nrd_pass.cpp)
@@ -147,7 +147,9 @@ bool a_turning_mirror_is_not_held_for_long() {
         ok &= expect(before == 0.0f, "one that turns fast keeps none");
         ok &= expect(most < 0.17f * lobe, "and what is kept lies within a sixth of its lobe");
     }
-    return expect(words::nrd_trust_turned(0.002f, 0.4f) > words::nrd_trust_turned(0.002f, 0.2f), "the wider lobe the longer") && ok;
+    ok &= expect(words::nrd_trust_turned(0.001f, 0.2f, words::kNrdImageStill) == 1.0f && words::nrd_trust_turned(0.05f, 0.2f, words::kNrdImageStill) < 0.1f,
+                 "an image found where it was keeps its whole history, one a lobe beside it next to none");
+    return expect(words::nrd_trust_turned(0.002f, 0.4f, words::kNrdTurnStill) > words::nrd_trust_turned(0.002f, 0.2f, words::kNrdTurnStill), "the wider lobe the longer") && ok;
 }
 
 bool the_shade_says_how_soft_it_is() {
