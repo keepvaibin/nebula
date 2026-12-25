@@ -383,9 +383,15 @@ mod tests {
         );
         for row in &stages.rows {
             let gains = [stages.cell(row, "sun gain"), stages.cell(row, "ambient gain"), stages.cell(row, "sky gain")];
-            let night = stages.find("PeachCastleGardenGalaxy").is_some_and(|r| std::ptr::eq(r, row));
-            let want = if night { ["0.42", "1", "0.55"] } else { ["1", "1", "1"] };
-            assert_eq!(gains, want, "one sky and one sun for every stage but Star Festival, whose night is the owner's");
+            let is = |stage: &str| stages.find(stage).is_some_and(|r| std::ptr::eq(r, row));
+            let want = if is("PeachCastleGardenGalaxy") {
+                ["0.42", "1", "0.55"]
+            } else if is("LibraryRoom") {
+                ["1", "1", "0.08"]
+            } else {
+                ["1", "1", "1"]
+            };
+            assert_eq!(gains, want, "one sky and one sun for every stage but Star Festival's night and the library's fireside, the owner's own");
         }
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));

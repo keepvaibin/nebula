@@ -683,6 +683,8 @@ mod tests {
         let of = |name: &str| stages.iter().find(|s| s.name == name).unwrap();
         assert!(of("FactoryGalaxy").interior && of("DarkRoomGalaxy").interior && of("LibraryRoom").interior);
         assert!(stages.iter().filter(|s| s.interior).all(|s| !s.portals.is_empty()));
+        // What each room is measured against: the library's is the owner's fireside, the others stand as they were.
+        assert_eq!(["FactoryGalaxy", "DarkRoomGalaxy", "LibraryRoom"].map(|n| of(n).exposure), [[45.0, 120.0], [20.0, 70.0], [65.0, 100.0]]);
         assert_eq!(of("HellProminenceGalaxy").bodies.iter().filter(|b| b.kind == Kind::LavaSun).count(), 2);
         assert_eq!(of("BattleShipGalaxy").bodies[0].kind, Kind::PlanetShine);
         assert_eq!(of("CocoonExGalaxy").bodies[0].toward, Toward::Mesh);

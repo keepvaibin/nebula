@@ -273,6 +273,13 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
     const float add = std::max(least - (room ? 0.0f : gives), 0.0f);
     RtStageLight out{};
     out.white = white;
+    // All of a room's even light goes by its row's gains, what the game lays there too. The library, lit by that and by its traced lamps and
+    // fire, was three times as bright as with ray tracing off: its wood floor pale, Mario's shadow on it hard to see. Gains of 1 leave it as it
+    // is to the last bit.
+    const float laid_part = room && (row.ambient_gain != 1.0f || row.sky_gain != 1.0f) ? gain : 1.0f;
+    for (int c = 0; c < 3; ++c) {
+        out.air[c] = place != nullptr ? place[c] * laid_part : 0.0f;
+    }
     out.drawn = room ? 0.0f : gain;
     for (int c = 0; c < 3; ++c) {
         out.sun[c] = lit ? sun[c] * (1.0f - kRtSkyShare) * level * std::max(row.sun_gain, 0.0f) : 0.0f;
