@@ -214,6 +214,52 @@ template <typename LeftOut>
     return draws != 0u && p < list.pass_count && list.passes[p].kind == NEBULA_PASS_BLOOM_NORMAL;
 }
 
+// How the walker does a NEBULA_PASS_TAKE_FRAME: the frame trades places with a picture shown long before, and the next draw fills
+// that one whole.
+enum class FrameTake : std::uint8_t {
+    Trade,  // as said
+    Copy,   // the draw that fills it is left out (`left_out(item)`): the frame stays, and a later pass reads the picture taken
+    Leave,  // left out, and nothing reads it: the frame stays as it is
+};
+
+// By trade with its draw left out, the picture shown long before stayed the frame: with the camera under water, where the tracer
+// hides the game's filter, the traced scene stood 5 drawn frames late (3 with no upscaler), so each time the camera crossed the
+// water's face the picture sprang back or ahead by as many, and a cut to a shot under water showed that many black ones.
+template <typename LeftOut>
+[[nodiscard]] FrameTake frame_take(const NebulaFrameList& list, std::uint32_t take, LeftOut&& left_out) {
+    std::uint32_t p = take + 1u;
+    while (p < list.pass_count && draws_nothing(list.passes[p])) {
+        ++p;
+    }
+    if (p >= list.pass_count || list.passes[p].kind != NEBULA_PASS_DRAW || list.passes[p].layer == NEBULA_LAYER_TARGET ||
+        list.passes[p].item_count == 0u || !left_out(list.passes[p].first_item)) {
+        return FrameTake::Trade;
+    }
+    const std::uint32_t key = list.passes[take].target;
+    const std::uint32_t filled = list.passes[p].first_item;
+    // Read by more than the draw left out: by another item of its pass, or by a pass after it, until it is written again.
+    for (std::uint32_t i = filled + 1u; i < list.passes[p].first_item + list.passes[p].item_count; ++i) {
+        if (!left_out(i)) {
+            return FrameTake::Copy;
+        }
+    }
+    for (++p; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        const std::uint32_t* keys = list.pass_keys + pass.first_key;
+        for (std::uint32_t k = 0; k < pass.read_count; ++k) {
+            if (keys[k] == key) {
+                return FrameTake::Copy;
+            }
+        }
+        for (std::uint32_t k = pass.read_count; k < std::uint32_t{pass.read_count} + pass.write_count; ++k) {
+            if (keys[k] == key && writes_whole(pass, key)) {
+                return FrameTake::Leave;
+            }
+        }
+    }
+    return FrameTake::Leave;
+}
+
 // The keys a run reads of the versions before it (its own passes' reads of keys it has not written yet, and its partial
 // writes' keys) and the keys it writes (each with whether its first write of it is whole).
 struct RunKeys {

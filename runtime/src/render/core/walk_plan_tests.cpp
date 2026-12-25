@@ -843,6 +843,36 @@ void test_empty_bloom() {
         cleared.pass(NEBULA_PASS_BLOOM_NORMAL);
         check(!bloom_left_out(keyed(cleared), 0u, [](std::uint32_t) { return true; }), "a clear between: the bloom stays");
     }
+    // The frame taken for a draw that fills it whole (the camera's filter under water): with that draw left out, the frame stays. Traded
+    // all the same, a picture shown 5 drawn frames before stood there (Beach Bowl: each crossing of the water's face jumped by as many).
+    {
+        List l;
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);              // 0
+        l.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;    // 1
+        l.pass(NEBULA_PASS_DRAW);                            // 2: draws nothing
+        l.draw({{1u, 2u}});                                  // 3: the filter, reads the picture taken
+        l.draw({{3u, 0u}});                                  // 4: the next thing on the screen
+        const NebulaFrameList list = keyed(l);
+        const std::uint32_t filter = list.passes[3].first_item;
+        const auto filter_hidden = [&](std::uint32_t i) { return i == filter; };
+        check(frame_take(list, 1u, filter_hidden) == FrameTake::Leave, "the draw that fills it left out: the frame stays");
+        check(frame_take(list, 1u, [](std::uint32_t) { return false; }) == FrameTake::Trade, "drawn: the pictures trade places");
+        check(frame_take(list, 1u, [&](std::uint32_t i) { return i == filter + 1u; }) == FrameTake::Trade, "a later draw left out: they trade");
+        List read;
+        read.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;
+        read.draw({{1u, 2u}});
+        read.draw({{3u, 2u}});
+        check(frame_take(keyed(read), 0u, [](std::uint32_t i) { return i == 0u; }) == FrameTake::Copy, "read by a later pass too: a copy, and the frame stays");
+        List again;
+        again.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;
+        again.draw({{1u, 2u}});
+        again.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;
+        again.draw({{3u, 2u}});
+        check(frame_take(keyed(again), 0u, [](std::uint32_t i) { return i == 0u; }) == FrameTake::Leave, "taken again before it is read: the first is for nothing");
+        List last;
+        last.pass(NEBULA_PASS_TAKE_FRAME).target = kTargetB;
+        check(frame_take(keyed(last), 0u, [](std::uint32_t) { return true; }) == FrameTake::Trade, "nothing drawn after it: as the game said");
+    }
     // The bloom at 0 %: gone with its objects, and a simple one too; what is drawn around it and after it stays.
     {
         List l;

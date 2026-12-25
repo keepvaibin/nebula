@@ -3578,12 +3578,16 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             break;
         }
         case NEBULA_PASS_TAKE_FRAME: {
+            const core::FrameTake take = core::frame_take(list, p, [this](std::uint32_t i) { return rt_hides_site(i); });
+            if (take == core::FrameTake::Leave) {
+                break;
+            }
             std::uint64_t key = pass.target;
             if (walk_.between) {
                 key |= kGeneratedPicture;
                 note_generated_written(pass.target);
             }
-            if (renderer_.can_take_scene()) {
+            if (take == core::FrameTake::Trade && renderer_.can_take_scene()) {
                 const FrameMap& map = renderer_.frame_map();
                 const auto width = static_cast<std::uint32_t>(map.width);
                 const auto height = static_cast<std::uint32_t>(map.height);
