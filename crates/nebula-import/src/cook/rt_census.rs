@@ -87,7 +87,7 @@ pub const BOX_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.12), ..CRYSTAL };
 pub const BOX_CRYSTALS: [(&str, &str); 1] = [("crystalbox*", "IndTex*")];
 pub const WHOLE_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.145), ..CRYSTAL };
 pub const WHOLE_CRYSTALS: [(&str, &str); 1] = [("starduststartplanet", "CryA_v")];
-/// The rolling rock's ruby: a deep stone of small body, dark in its own hue, its facets seen, where a Star Bit is lit through as one
+/// The rolling rock's ruby: a deep stone of small body, polished round and dark in its own hue, its mesh's faces the planes inside it, where a Star Bit is lit through as one
 /// even colour.
 pub const DEEP_STONE: Recipe = Recipe { body: Some(0.05), ..STAR_BIT };
 pub const DEEP_STONES: [(&str, &str); 1] = [("rock", "IndTex_v")];
@@ -415,6 +415,11 @@ pub const TINTED_PANES: [(&str, &str, f32); 8] = [
     ("trialbubblesplanet", "lambert4_v", 0.15),
     ("marbleplanet", "BackInsideMat", 0.15),
 ];
+/// A glass globe as big as a planet (Deep Dark's, 3362 units across). The white rim that shows a glass ball in the hand is as wide on it as
+/// the screen's half and stood several skins deep: an opaque white band. Its two skins have PLANET_GLOBE_SHINE of a ball's shine, and the shader
+/// takes the rim by its square (rt_clear.hlsl), so the globe is clear to its edge. Every other glass keeps its class's own shine, and its rim.
+pub const PLANET_GLOBES: [(&str, &str); 2] = [("marbleplanet", "ABackFaceMat"), ("marbleplanet", "BackInsideMat")];
+pub const PLANET_GLOBE_SHINE: f32 = 0.25;
 /// Insect wings: a soft translucent membrane, the game's own blended draw (its painted veins at the art's alpha), 0.4
 /// rough, INSECT_WING_THROUGH of the sun through it; no index, no thickness, no tint: never the clear layer's glass,
 /// whose refraction and crisp Fresnel rim drew them as bubbles (w5 P0, owner item 9).

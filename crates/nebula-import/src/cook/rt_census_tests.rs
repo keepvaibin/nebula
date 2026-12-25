@@ -741,6 +741,17 @@ fn every_glass_sphere_is_clear() {
             faults.push(format!("tinted pane {model} {material}: {:?}, its own tint {tint} over its own art", row.map(|r| (r.tint_keep, r.colour))));
         }
     }
+    // The globe as big as a planet has little of the white rim; no other glass of the game gives any of its own away.
+    let planets = in_family(&families, &PLANET_GLOBES);
+    assert_eq!(planets.len(), PLANET_GLOBES.len(), "each planet globe a material of the game");
+    for (model, material) in families.keys().map(|(m, n)| (m.as_str(), n.as_str())) {
+        let own = planets.contains(&(model, material)).then_some(PLANET_GLOBE_SHINE);
+        let row = review.merged(model, material).filter(|r| own.is_some() || r.class == Some(Class::Glass));
+        let shine = row.as_ref().and_then(|r| r.shine);
+        if (own.is_some() || row.is_some()) && shine != own {
+            faults.push(format!("glass {model} {material}: shine {shine:?}, not {own:?} (its white rim)"));
+        }
+    }
     // Insect wings: a soft translucent membrane, never glass: no index, no thickness, no tint, the sun half through.
     let wings = in_family(&families, &INSECT_WINGS);
     let (more, wing_count) = held_to(review, &wings, &INSECT_WING, "insect wing");
