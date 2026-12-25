@@ -127,12 +127,13 @@ private:
     std::uint64_t packs_ = 0u;
 };
 
-// The texture a draw samples for the game's `texture`. Host: traced() (the look is Ray Traced), replaced(name) (a texture
-// pack shows its own for that name, or may once the packs are listed), loaded(picture) -> the copy's texture, 0 while it
-// has no image.
+// The texture a draw samples for the game's `texture`. A target a pass draws into is no file's picture, and its id, with the
+// top bit set, is no index: it is never one to find. Host: is_target(texture), traced() (the look is Ray Traced),
+// replaced(name) (a texture pack shows its own for that name, or may once the packs are listed), loaded(picture) -> the
+// copy's texture, 0 while it has no image.
 template <class Host>
 [[nodiscard]] std::uint32_t drawn_picture(CleanPictures& pictures, Host&& host, std::uint32_t texture) {
-    if (texture == 0u || !host.traced()) {
+    if (texture == 0u || host.is_target(texture) || !host.traced()) {
         return texture;
     }
     const CleanPictures::Found clean = pictures.find(texture);

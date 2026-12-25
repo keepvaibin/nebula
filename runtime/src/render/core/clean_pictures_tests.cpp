@@ -156,6 +156,18 @@ void test_only_what_is_there() {
     check(core.drawn(table) == kDisc, "a new device knows none until the models are told again");
 }
 
+// A list's second draw of a walk names its textures again, a target among them (the ending movie, a mirror drawn twice).
+void test_a_target_is_no_picture() {
+    Core core;
+    (void)a_room(core);
+    core.clean.add(kSky, kSkyCopy);
+    core.up[kSkyCopy] = 40u;
+    core.is_traced = true;
+    check(drawn_picture(core.clean, core, 0x80000000u) == 0x80000000u && drawn_picture(core.clean, core, 0xFFFFFFFEu) == 0xFFFFFFFEu,
+          "a target stays itself, and no list grows to its number");
+    check(drawn_picture(core.clean, core, 1u) == 40u, "and the disc's picture beside it still takes its copy");
+}
+
 void test_a_texture_pack_wins() {
     Core core;
     core.is_traced = true;
@@ -228,6 +240,7 @@ void test_a_finished_picture_is_none() {
 int main() {
     test_the_look_decides();
     test_only_what_is_there();
+    test_a_target_is_no_picture();
     test_a_texture_pack_wins();
     test_bound_tables_follow();
     test_a_finished_picture_is_none();

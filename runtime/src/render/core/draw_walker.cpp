@@ -1198,6 +1198,7 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
 std::uint32_t RenderCore::drawn_picture(std::uint32_t texture) {
     struct Host {
         RenderCore& core;
+        [[nodiscard]] static bool is_target(std::uint32_t id) noexcept { return TextureStore::is_target(id); }
         [[nodiscard]] static bool traced() noexcept { return rt::rt_wanted(); }
         [[nodiscard]] bool replaced(std::uint64_t name) const noexcept {
             const std::uint64_t packs = core.texture_store_.texture_pack_replace_key();
