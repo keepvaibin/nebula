@@ -1949,7 +1949,8 @@ pub fn written_or_unknown() -> Written {
 }
 
 /// Files read here, one after another, and worked on on every core at once (`find`), and what each holds taken here again
-/// (`take`), in the files' own order whichever was ready first. `tell` hears the share done after each file; false ends it.
+/// (`take`), in the files' own order whichever was ready first. `tell` hears the share done after each file, and the same
+/// share again while none is ready; false ends it.
 /// A file that does not read or whose work fails ends it at its turn, with every file before it taken.
 fn each_in_order<F: Send>(
     order: &[&super::PakFile],
@@ -1961,47 +1962,37 @@ fn each_in_order<F: Send>(
     // What is read and not yet taken stays within this, the file whose turn it is always let in.
     const IN_FLIGHT_BYTES: u64 = 32 << 20;
     let whole: u64 = order.iter().map(|f| f.length).sum();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 16);
-    let (job_tx, job_rx) = std::sync::mpsc::channel::<(usize, &super::PakFile, Result<Vec<u8>>)>();
-    let (done_tx, done_rx) = std::sync::mpsc::channel::<(usize, Result<F>)>();
-    let job_rx = std::sync::Mutex::new(job_rx);
-    let job_rx = &job_rx;
-    std::thread::scope(|scope| -> Result<()> {
-        for _ in 0..workers {
-            let done_tx = done_tx.clone();
-            scope.spawn(move || loop {
-                let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                let Ok((index, file, bytes)) = job else { break };
-                let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bytes.and_then(|b| find(file, b))))
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be read", file.path)));
-                if done_tx.send((index, found)).is_err() {
-                    break;
-                }
-            });
-        }
-        drop(done_tx);
-        // Ends with the job sender dropped, however it ends: the workers then stop and the scope can end.
-        let job_tx = job_tx;
+    let find_job = |(index, file, bytes): (usize, &super::PakFile, Result<Vec<u8>>)| {
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bytes.and_then(|b| find(file, b))))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be read", file.path)));
+        (index, found)
+    };
+    let mut done = 0u64;
+    let mut count = |more: u64| -> Result<()> {
+        done += more;
+        anyhow::ensure!(tell(done as f64 / whole.max(1) as f64), "the import was cancelled");
+        Ok(())
+    };
+    super::workers::run(find_job, |jobs, worked| {
         let mut ready = std::collections::BTreeMap::new();
-        let (mut next_read, mut in_flight, mut done) = (0usize, 0u64, 0u64);
+        let (mut next_read, mut in_flight) = (0usize, 0u64);
+        // The first to be dropped, however this ends: the workers stop before what is ready is given up.
+        let jobs = jobs;
         for (next_take, taken) in order.iter().enumerate() {
             while next_read < order.len() && (next_read == next_take || in_flight < IN_FLIGHT_BYTES) {
                 in_flight += order[next_read].length;
                 let bytes = read(order[next_read]);
-                job_tx.send((next_read, order[next_read], bytes)).map_err(|_| anyhow::anyhow!("the walk's workers stopped"))?;
+                jobs.give((next_read, order[next_read], bytes))?;
                 next_read += 1;
             }
             let found = loop {
                 if let Some(found) = ready.remove(&next_take) {
                     break found;
                 }
-                let (index, found) = done_rx.recv().map_err(|_| anyhow::anyhow!("the walk's workers stopped"))?;
+                let (index, found) = super::workers::next(worked, &mut || count(0))?;
                 ready.insert(index, found);
                 // Told as each is read, in whatever order: one slow file does not hold the bar.
-                done += order[index].length;
-                if !tell(done as f64 / whole.max(1) as f64) {
-                    bail!("the import was cancelled");
-                }
+                count(order[index].length)?;
             };
             take(found?);
             in_flight -= taken.length;
@@ -2642,6 +2633,7 @@ mod tests {
         let (mut got, mut shares) = (Vec::new(), Vec::new());
         each_in_order(&order, &mut read, &work, &mut |n| { got.push(n); taken_bytes.fetch_add(files[n].length, Ordering::SeqCst); }, &mut |s| { shares.push(s); true }).unwrap();
         assert_eq!(got, (0..120).collect::<Vec<_>>());
+        shares.dedup();  // the same share again while no file is ready
         assert!(shares.len() == 120 && shares.windows(2).all(|w| w[0] < w[1]) && shares[119] == 1.0);
         assert!(most.load(Ordering::SeqCst) > 1 || std::thread::available_parallelism().map_or(1, |n| n.get()) == 1, "one file at a time");
 
@@ -2658,6 +2650,29 @@ mod tests {
         assert_eq!(said(40, 30, 200, 999), (30, "not a file of the game".to_string()));
         let (taken, why) = said(200, 200, 200, 10);
         assert!(taken < 120 && why == "the import was cancelled", "{taken} {why}");
+    }
+
+    /// A cancel is heard while every file given out is still worked on, not only when one of them is done.
+    #[test]
+    fn a_cancel_is_heard_while_a_file_is_worked_on() {
+        use super::super::PakFile;
+        use std::sync::{Condvar, Mutex};
+        let files: Vec<PakFile> = (0..3).map(|n| PakFile { node: n, path: format!("f{n}.arc"), offset: 0, length: 4 }).collect();
+        let (cancelled, heard) = (Mutex::new(false), Condvar::new());
+        // Each file takes until the cancel is heard; 20 s without it and the file ends by itself.
+        let work = |_: &PakFile, _: Vec<u8>| -> Result<()> {
+            drop(heard.wait_timeout_while(cancelled.lock().unwrap(), std::time::Duration::from_secs(20), |c| !*c).unwrap());
+            Ok(())
+        };
+        let mut shares = Vec::new();
+        let error = each_in_order(&files.iter().collect::<Vec<_>>(), &mut |_| Ok(vec![0; 4]), &work, &mut |_| {}, &mut |share| {
+            shares.push(share);
+            *cancelled.lock().unwrap() = true;
+            heard.notify_all();
+            false
+        })
+        .unwrap_err();
+        assert_eq!((error.to_string().as_str(), shares), ("the import was cancelled", vec![0.0]), "asked with nothing done yet");
     }
 
     #[test]

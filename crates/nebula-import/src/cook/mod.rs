@@ -94,6 +94,7 @@ pub mod table_columns;
 pub mod texture;
 pub mod thp;
 pub mod undither;
+mod workers;
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -630,7 +631,7 @@ impl Bar {
 }
 
 /// Writes a cooked game.pak at `output` from a system area and a reader of the files' bytes. `progress(done, total)`
-/// reports the files' bytes read and returns false to stop.
+/// reports the files' bytes read and returns false to stop; it is asked while files are worked on too, with nothing more done.
 pub fn write_cooked_pak(
     system: &SystemArea,
     read: &mut dyn FnMut(&PakFile) -> Result<Vec<u8>>,
@@ -647,7 +648,8 @@ pub fn write_cooked_pak(
     if !progress(0, total) {
         bail!("the import was cancelled");
     }
-    programs::prepare_written_files(&files, read, &mut |share| progress((share * bar.first as f64) as u64, total))?;
+    // Never 0 again: that is the start.
+    programs::prepare_written_files(&files, read, &mut |share| progress(((share * bar.first as f64) as u64).max(1), total))?;
     // This cook's list, from none: each file's is merged into it as the file is written.
     stats.pipelines = pipeline_list::Pipelines::default();
     // Every named texture's row, for NebulaData/TextureNames.tsv; collecting ends with this cook, however it ends.
@@ -671,8 +673,8 @@ pub fn write_cooked_pak(
     let mut placed = Vec::with_capacity(files.len());
     // The files' work done, counted as each file is cooked, in whatever order: one slow file does not hold the bar.
     let mut done = 0u64;
-    let mut count = |file: &PakFile| {
-        done += work(file);
+    let mut count = |more: u64| {
+        done += more;
         if progress(bar.in_files(done), total) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
     };
     // AW files have no header: the audio archive's wave systems say where their waves lie.
@@ -702,64 +704,49 @@ pub fn write_cooked_pak(
         };
         Ok((items, hash))
     };
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 16);
     // What is read and not yet written stays within this, the file being written next always let in.
     const IN_FLIGHT_BYTES: u64 = 256 << 20;
-    type Cooked = (usize, Result<(Vec<StoreItem>, u64)>, Stats);
-    let (job_tx, job_rx) = std::sync::mpsc::channel::<(usize, &PakFile, Vec<u8>)>();
-    let (done_tx, done_rx) = std::sync::mpsc::channel::<Cooked>();
-    let job_rx = std::sync::Mutex::new(job_rx);
-    let job_rx = &job_rx;
-    let cook_one = &cook_one;
-    std::thread::scope(|scope| -> Result<()> {
-        for _ in 0..workers {
-            let done_tx = done_tx.clone();
-            scope.spawn(move || loop {
-                let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                let Ok((index, file, bytes)) = job else { break };
-                let mut stats = Stats::default();
-                let _budget = budget::scope(budget::MOD_FILE);
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cook_one(&file.path, bytes, &mut stats)))
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be cooked", file.path)));
-                if done_tx.send((index, result, stats)).is_err() {
-                    break;
-                }
-            });
-        }
-        drop(done_tx);
-        // Ends with the job sender dropped, however it ends: the workers then stop and the scope can end.
-        let job_tx = job_tx;
+    let cook_job = |(index, file, bytes): (usize, &PakFile, Vec<u8>)| {
+        let mut stats = Stats::default();
+        let _budget = budget::scope(budget::MOD_FILE);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cook_one(&file.path, bytes, &mut stats)))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("{} could not be cooked", file.path)));
+        (index, result, stats)
+    };
+    workers::run(cook_job, |jobs, cooked| {
         let mut ready: BTreeMap<usize, (Result<(Vec<StoreItem>, u64)>, Stats)> = BTreeMap::new();
         let (mut next_read, mut next_write, mut in_flight) = (0usize, 0usize, 0u64);
+        // The first to be dropped, however this ends: the workers stop before what is ready is given up.
+        let jobs = jobs;
         while next_write < order.len() {
             while next_read < order.len() && (next_read == next_write || in_flight < IN_FLIGHT_BYTES) {
                 let file = order[next_read];
                 if console_only(&file.path) {
                     let left_out = vec![LeftOut { path: file.path.clone(), why: CONSOLE_ONLY }];
                     ready.insert(next_read, (Ok((Vec::new(), 0)), Stats { left_out, ..Stats::default() }));
-                    count(file)?;
+                    count(work(file))?;
                 } else {
                     let bytes = read(file)?;
                     if bytes.len() as u64 != file.length {
                         bail!("{} is {} bytes, not the file table's {}", file.path, bytes.len(), file.length);
                     }
                     in_flight += file.length;
-                    job_tx.send((next_read, file, bytes)).map_err(|_| anyhow::anyhow!("the cook's workers stopped"))?;
+                    jobs.give((next_read, file, bytes))?;
                 }
                 next_read += 1;
                 // Each one cooked meanwhile is written as soon as its turn comes.
-                while let Ok((index, result, stats)) = done_rx.try_recv() {
+                while let Ok((index, result, stats)) = cooked.try_recv() {
                     ready.insert(index, (result, stats));
-                    count(order[index])?;
+                    count(work(order[index]))?;
                 }
                 if ready.contains_key(&next_write) {
                     break;
                 }
             }
             while !ready.contains_key(&next_write) {
-                let (index, result, stats) = done_rx.recv().map_err(|_| anyhow::anyhow!("the cook's workers stopped"))?;
+                let (index, result, stats) = workers::next(cooked, &mut || count(0))?;
                 ready.insert(index, (result, stats));
-                count(order[index])?;
+                count(work(order[index]))?;
             }
             while let Some((result, file_stats)) = ready.remove(&next_write) {
                 let file = order[next_write];
