@@ -261,9 +261,23 @@ void the_jitter_is_long_enough() {
     }
 }
 
+// The model without rows in a moving sky, on every mode but ultra performance, whose default is one of its kind; both renderers ask for it.
+void the_model_draws_no_rows() {
+    sl::DLSSOptions options{};
+    common::dlss_models(options);
+    for (const sl::DLSSPreset preset : {options.dlaaPreset, options.qualityPreset, options.balancedPreset, options.performancePreset, options.ultraQualityPreset}) {
+        check(preset == sl::DLSSPreset::ePresetM, "model M");
+    }
+    check(options.ultraPerformancePreset == sl::DLSSPreset::eDefault, "ultra performance keeps its default");
+    for (const char* file : {GALAXY_STREAMLINE_D3D12_CPP, GALAXY_STREAMLINE_VK_CPP}) {
+        check(count(read(file), "streamline_common::dlss_models(options_);") == 1u, "each renderer asks for the model");
+    }
+}
+
 }  // namespace
 
 int main() {
+    the_model_draws_no_rows();
     a_moving_camera();
     far_from_the_origin();
     a_cut_starts_over();

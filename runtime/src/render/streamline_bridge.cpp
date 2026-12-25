@@ -676,6 +676,7 @@ public:
             // of its own, which a flash or a lamp coming into view would pump.
             options_.colorBuffersHDR = wide_ ? sl::Boolean::eTrue : sl::Boolean::eFalse;
             options_.useAutoExposure = sl::Boolean::eFalse;
+            streamline_common::dlss_models(options_);
             if (g_api.dlss_set_options(viewport_, options_) != sl::Result::eOk) {
                 options_.outputWidth = 0u;
                 return failed("options");

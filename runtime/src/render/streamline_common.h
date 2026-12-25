@@ -80,6 +80,12 @@ inline sl::DLSSMode dlss_mode(unsigned quality) {
     }
 }
 
+// DLSS's model. The default of the finer modes (K) drew thin dark rows, eight pixels apart, into a smooth sky that moves, and held a mirror's old
+// light on metal after a turn; M does neither on the same images. Ultra performance has its own default (L), of the same kind as M.
+inline void dlss_models(sl::DLSSOptions& options) {
+    options.dlaaPreset = options.qualityPreset = options.balancedPreset = options.performancePreset = options.ultraQualityPreset = sl::DLSSPreset::ePresetM;
+}
+
 // Each DLSS context's own viewport handle (P-049): Streamline frees a feature's resources by viewport, so an old context
 // freed after its replacement is made frees only its own, and the two live side by side while the old one's last frames
 // finish on the GPU. 0 stays frame generation's (DLSS-G's tags, options and state).
