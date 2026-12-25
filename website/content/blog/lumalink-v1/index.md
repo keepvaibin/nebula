@@ -6,7 +6,7 @@ author: keepvaibin
 chapters: true
 ---
 
-Hey everyone! Right alongside Nebula v2.0.0, **LumaLink v1.0.0** is officially out so you can start building, converting, testing, and sharing mods right away!
+Hey everyone! Right alongside Nebula v2.0.0, **LumaLink v1.0.1** is officially out so you can start building, converting, testing, and sharing mods right away!
 
 I wanted to keep this separate from the Nebula v2 blog post because LumaCore and LumaLink honestly turned into a whole second project on their own. When I started designing mod support for Nebula v2, I knew I wanted more than "drop some replacement files into a folder and hope two mods don't overwrite each other". I also didn't want a slow scripting VM tacked onto the side of the game that can only poke five hardcoded variables.
 
@@ -32,7 +32,7 @@ Before jumping in, it'll help to clear up the four names you'll see across the m
 
 **LumaCore** is the modding engine built directly inside Nebula v2.0.0 (`LUMA_API = 1`, `lumacore_api = 1.5`). It handles the C ABI (`luma.h`), function hooking and C++ class subclassing, the kernel-wide weak-reference and memory pools, **36 host services** (rendering, instancing, lighting, post-processing, camera views, audio, input, UI, saves, files, networking, movies, animations, content cooking, and more), the validator (`luma-validate`), the permission consent screens, the runtime fault guard, and post-crash recovery.
 
-**LumaLink (v1.0.0)** is the standalone desktop workbench (native Rust GUI, CLI, LSP server, and self-updater) for Windows, Linux, and macOS. It creates, checks, builds, tests, converts, verifies, and packs `.luma` mods and `.lumas` modpacks. Because LumaLink uses **Game Targets** (`target.json` + `capabilities.json`), Setup installs everything you need—including the bundled **LLVM 22.1.6 (`clang` + `lld`)** cross-compiler, the **LumaScript** compiler, and the **Nebula 2.0 Mod SDK**—so `new`, `build`, `check`, `convert`, and `pack` all work even if you don't have Nebula installed on that machine! Starting LumaLink at v1.0.0 also means one LumaLink installation can cleanly target future Nebula releases (`lumalink target add`) without tying its version number to Nebula's.
+**LumaLink (v1.0.1)** is the standalone desktop workbench (native Rust GUI, CLI, LSP server, and self-updater) for Windows, Linux, and macOS. It creates, checks, builds, tests, converts, verifies, and packs `.luma` mods and `.lumas` modpacks. Because LumaLink uses **Game Targets** (`target.json` + `capabilities.json`), Setup installs everything you need—including the bundled **LLVM 22.1.6 (`clang` + `lld`)** cross-compiler, the **LumaScript** compiler, and the **Nebula 2.0 Mod SDK**—so `new`, `build`, `check`, `convert`, and `pack` all work even if you don't have Nebula installed on that machine! Starting LumaLink at v1.0.0 also means one LumaLink installation can cleanly target future Nebula releases (`lumalink target add`) without tying its version number to Nebula's.
 
 **LumaKit (v1.2.2)** is the official built-in library mod (`id: "lumakit"`, `"library": true`) written in LumaScript, packaged for all 9 platforms, and shipped inside both Nebula and LumaLink's SDK. Instead of forcing every modder to reinvent basic Mario Galaxy plumbing from scratch, LumaKit gives you **26 high-level modules**: custom actors, areas, cameras, cutscenes, custom gravity fields, HUD widgets, items, pause menus, `net.kit` multiplayer helpers, playable characters, power-up forms, movement states, pointer tools, custom stars and progress, projectiles, ghost replays, rides, full-screen UI, shops, custom galaxies and stages, dialogue trees, and interactive UI widgets. Best of all, it stays completely unloaded unless an enabled mod actually lists `"lumakit"` in `needs`.
 
@@ -165,9 +165,9 @@ It compiled for all 9 platforms, localized into all 14 languages, and comes with
 
 ## Chapter 7: Getting Started
 
-LumaLink v1.0.0 is available right now for **Windows** (x64 and ARM64, per-user install with no admin needed), **Linux** (x64 and ARM64, glibc 2.35+), and **macOS** (Apple Silicon and Intel; since it isn't notarized by Apple yet, download it with `curl` in Terminal using the install guide so Gatekeeper doesn't quarantine Setup). LumaLink runs on desktop and builds `.luma` mods for desktop and mobile targets alike; the bundled `lumalink test` kit works out of the box on Windows x64 and Linux x64 with Python 3 and Nebula 2.0.0 installed.
+LumaLink v1.0.1 is available right now for **Windows** (x64 and ARM64, per-user install with no admin needed), **Linux** (x64 and ARM64, glibc 2.35+), and **macOS** (Apple Silicon and Intel; since it isn't notarized by Apple yet, download it with `curl` in Terminal using the install guide so Gatekeeper doesn't quarantine Setup). LumaLink runs on desktop and builds `.luma` mods for desktop and mobile targets alike; the bundled `lumalink test` kit works out of the box on Windows x64 and Linux x64 with Python 3 and Nebula 2.0.0 installed.
 
-- **Download LumaLink v1.0.0:** [github.com/keepvaibin/lumalink/releases/latest](https://github.com/keepvaibin/lumalink/releases/latest)
+- **Download LumaLink v1.0.1:** [github.com/keepvaibin/lumalink/releases/latest](https://github.com/keepvaibin/lumalink/releases/latest)
 - **Modding Docs & LumaScript Reference:** [nebula.keepvaibin.com/modding/docs/](https://nebula.keepvaibin.com/modding/docs/)
 - **14 Complete Example Mods & Tutorials** (starting from a tiny first tweak and going all the way up to a full custom galaxy with a custom boss *OrbKing*, Ghost Time Trials, Balloon World, LiveSplit Link, Online Leaderboards, and pure C mods): [nebula.keepvaibin.com/modding/docs/tutorials/](https://nebula.keepvaibin.com/modding/docs/tutorials/)
 
