@@ -296,7 +296,7 @@ std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot
         if (!IEquals(fs, L"NTFS") && !IEquals(fs, L"ReFS") && !IEquals(fs, L"exFAT"))
             problems.push_back(Of(L"The install folder must be on an NTFS, ReFS or exFAT drive. This drive uses {0}.", {fs}));
         const long long free = FreeBytes(installRoot), needed = RequiredFreeBytes(packs);
-        if (free < needed) problems.push_back(Of(L"Setup needs {0} of free space. The drive has {1}.", {FormatBytes(needed), FormatBytes(free)}));
+        if (free < needed) problems.push_back(Of(L"Setup needs {0} of free space. The drive has {1}.", {text::Size(needed), text::Size(free)}));
     } catch (const std::exception& error) {
         problems.push_back(Of(L"Could not read the install folder: {0}", {ErrorText(error)}));
     }

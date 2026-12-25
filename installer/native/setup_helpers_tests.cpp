@@ -366,6 +366,13 @@ int main() {
     expect(Sha256Bytes("abc", 3) == L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 of abc");
 
     DeleteTree(root);
+    // A size in the words of the text table's columns: "4 Go" stands beside it in French, "3,9 GB" in German.
+    const long long size = 5583457485;  // 5.2 GB
+    expect(FormatBytesIn(L"", size) == L"5.2 GB" && FormatBytesIn(L"EuEnglish", size) == L"5.2 GB", "a size in English");
+    expect(FormatBytesIn(L"UsFrench", size) == L"5,2 Go" && FormatBytesIn(L"EuFrench", 3 << 20) == L"3 Mo", "a size in French");
+    expect(FormatBytesIn(L"EuGerman", size) == L"5,2 GB" && FormatBytesIn(L"UsPortuguese", size) == L"5,2 GB", "a size with a decimal comma");
+    expect(FormatBytesIn(L"JpJapanese", size) == L"5.2 GB" && FormatBytesIn(L"CnSimpChinese", size) == L"5.2 GB", "a size with a decimal point");
+
     if (failures) return 1;
     std::printf("setup_helpers_tests: pass\n");
     return 0;

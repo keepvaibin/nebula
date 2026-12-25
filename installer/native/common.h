@@ -105,6 +105,8 @@ wstring FloatR(float value);
 wstring Fixed(double value, int decimals);
 wstring HexLower(const uint8_t* data, size_t size);
 wstring FormatBytes(long long bytes);
+// The same as the text table's column writes it: a decimal comma, and Go, Mo, Ko in French.
+wstring FormatBytesIn(const wstring& column, long long bytes);
 
 // ---- time and identifiers ----------------------------------------------------------------------------------------
 

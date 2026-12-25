@@ -314,7 +314,7 @@ void SetupForm::BuildChoosePage() {
     // goes on without it.
     if (!installed_ || !denoiser::Holds(layout_.VersionDir(installed_->Version))) {
         denoiser_ = Add(choose_, Check(form, Of(L"Download the ray tracing denoiser, NVIDIA NRD ({0})",
-                                                {FormatBytes(static_cast<long long>(denoiser::Package().size))}),
+                                                {text::Size(static_cast<long long>(denoiser::Package().size))}),
                                        20, y, 700, 24));
         SetChecked(denoiser_, true);
         y += 24;
@@ -328,7 +328,7 @@ void SetupForm::BuildChoosePage() {
     }
 
     Add(choose_, Label(form, Of(L"Requires Windows 7 SP1 or later (64-bit), 4 GB of RAM and {0} of free space.",
-                                {FormatBytes(InstallEngine::RequiredFreeBytes(true))}),
+                                {text::Size(InstallEngine::RequiredFreeBytes(true))}),
                        20, y, 720, std::max(40, 470 - y)));
     start_ = Add(choose_, Button(form, Of(L"Install"), 530, 476, 100, 32, [this] { OnStart(); }));
     Add(choose_, Button(form, Of(L"Close"), 640, 476, 100, 32, [this] { Close(); }));
@@ -630,7 +630,7 @@ void SetupForm::CheckForUpdate() {
                                                     int part = int(std::min<long long>(1000, bytes * 1000 / info.SetupSize));
                                                     SetProgress(overall_, part);
                                                     SetProgress(stepBar_, part);
-                                                    SetText(elapsed_, Of(L"{0} of {1}", {FormatBytes(bytes), FormatBytes(info.SetupSize)}));
+                                                    SetText(elapsed_, Of(L"{0} of {1}", {text::Size(bytes), text::Size(info.SetupSize)}));
                                                 });
                                             },
                                             *cancel_);
