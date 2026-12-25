@@ -166,7 +166,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             const GraphicsPageState now = host.query(draft);
                             std::vector<RtDenoiser> offered{RtDenoiser::Auto};
                             if (now.can.ray_reconstruction.runs || now.rr_download) offered.push_back(RtDenoiser::RayReconstruction);
-                            if (now.can.built_in_denoiser) offered.push_back(RtDenoiser::BuiltIn);
+                            offered.push_back(RtDenoiser::BuiltIn);  // normalize takes it back where it never loads
                             unsigned index = 0u;
                             for (std::size_t i = 0; i < offered.size(); ++i) {
                                 if (offered[i] <= draft.chosen.rt_denoiser) index = static_cast<unsigned>(i);
