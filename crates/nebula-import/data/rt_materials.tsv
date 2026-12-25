@@ -658,7 +658,12 @@ astrobasecenterb	PurpleMetalMat_v	gloss									the Observatory dome's underside
 astrobasecenterb	goldchain_v	metal	0.14	1							room surface: a metal fitting by its name, was dielectric Tier A (rt_census.rs TIER_A, owner 12-09): roughness 0.28, was 0.30. Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.18).		art
 astrobasec	FloorMoyou_v	gloss	0.25	0							room surface: a floor, tiles or marble: polished, was painted
 astrochildroom	WoodPanelMat_v	gloss	0.40	0							room surface: varnished wood, was dielectric
-miniaturegalaxyunknown	RockMat_v	gloss	0.15	0							a painted reflection 1.00 of its colour, not named a metal: gloss kept, polished (roughness 0.15)
+miniaturegalaxyunknown	RockMat_v	painted									a marker of the galaxy map: the game draws it by no light, in live colours that say whether its galaxy can be opened (MiniatureGalaxy.cpp appearUnknownModel: fire for New, dark for Unknown); as a polished stone it was brown for both		art
+miniaturegalaxyunknown	EdgeMat	painted									a marker of the galaxy map: the game draws it by no light, in live colours that say whether its galaxy can be opened (MiniatureGalaxy.cpp appearUnknownModel: fire for New, dark for Unknown)		art
+miniaturegalaxyunknownkoopa	UnKnownMat_v	painted									a galaxy of Bowser's not yet reached: a dark shape in the game, its colour held back; lit, its violet paint was seen		art
+miniaturegalaxyunknownkoopa	Eye_v	painted									the same dark shape's eyes		art
+minihatenagalaxy	FireBarCore_Mat_v	painted									a marker of the galaxy map: the game draws it by no light, in live colours that say whether its galaxy can be opened (MiniatureGalaxy.cpp appearUnknownModel: fire for New, dark for Unknown); its coat mirrored the dome's light as one white face		art
+minihatenagalaxy	Question_Mat_v	painted									a marker of the galaxy map: the game draws it by no light, in live colours that say whether its galaxy can be opened (MiniatureGalaxy.cpp appearUnknownModel: fire for New, dark for Unknown)		art
 ufokinoko	lambert8_v	gloss	0.14	0							a painted metal under a crisp clearcoat (AAA 12-10): gloss, metal 0, roughness 0.14, its paint's own colour: the Starshroom's hull
 ufokinoko	lambert7_v	gloss	0.14	0							a painted metal under a crisp clearcoat (AAA 12-10): gloss, metal 0, roughness 0.14, its paint's own colour: the Starshroom's hull
 ufokinoko	wawa:lambert7_v	metal	0.14	1							the Starshroom, a window rim: chrome Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.15).		chrome
