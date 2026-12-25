@@ -89,6 +89,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"diffuse-out-before", ImageFormat::R32ui, RtSize::Full, false},
     {"Nebula RT Specular Out", ImageFormat::R32ui, RtSize::Full, true},
     {"specular-out-before", ImageFormat::R32ui, RtSize::Full, false},
+    {"Nebula RT Mirror", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Blue Noise", ImageFormat::Rgba8, RtSize::Noise, false},
     {"Nebula RT Factor", ImageFormat::R32ui, RtSize::Full, false},
     {"Nebula RT Added", ImageFormat::R32ui, RtSize::Full, false},
@@ -206,7 +207,7 @@ constexpr bool in_reference(const RtNode& node) noexcept {
 }
 
 // A node of the path-traced reference's plan: its own, the surfaces before them and the real-time composite after (the
-// means stand in for the denoiser's images); the clear layer's sun and colour,
+// specular picture, the apply: the means stand in for the denoiser's images); the clear layer's sun and colour,
 // and the radiance cache its colour's mirror ray ends in (rt_plan takes the clear layer's only with water or glass).
 constexpr bool in_paths(const RtNode& node) noexcept {
     if (node.guides) {
@@ -214,7 +215,7 @@ constexpr bool in_paths(const RtNode& node) noexcept {
     }
     return node.paths || (!node.reference && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface)) ||
            (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::SunSoft || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
-           node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve ||
+           node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve || node.shader == RtShader::ReflectOut ||
            (node.shader == RtShader::Apply && !node.reference) || node.shader == RtShader::Scatter;
 }
 
@@ -453,7 +454,7 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     }
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
-    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u) |
+    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) |
                  (!back && images.writes[1] != rt::kNoImage ? 8u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
@@ -2762,9 +2763,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The bounce light's and the reflections'. Where another denoiser takes them raw the composite fills the rest (rt_denoise_common.hlsli denoise_raw).
-    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect), indirect_quartered = rt_quarter_bounce(in.parts, plan.guides);
-    const bool reflect_halved = rt_half_rays(in.parts, kPartReflect), wide_halved = rt_half_wide_lobes(in.parts);
-    const bool lamps_halved = rt_half_lamps(in.parts);
+    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect, plan.guides), indirect_quartered = rt_quarter_bounce(in.parts, plan.guides);
+    const bool reflect_halved = rt_half_rays(in.parts, kPartReflect, plan.guides), wide_halved = rt_half_wide_lobes(in.parts, plan.guides);
+    const bool lamps_halved = rt_half_lamps(in.parts, plan.guides);
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
     // has for it) and recorded (dispatched, and what it wrote noted). A level of the schedule is staged whole, its
@@ -2847,13 +2848,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
             const bool scatter_ran = ran(RtRes::Scatter);
             const auto takes = [&](std::size_t read) { return node.reads[read] != RtRes::None && ran(node.reads[read]); };  // bound and written
-            // g_pass.w. The apply: bit 0 the lamps' raw light (t13), 1 the denoiser's two (t14, t17), 2 the raw I (t16), 3 the specular
-            // picture is made (rt_specular.hlsli), 4 the air's scatter (t18, rt_scatter.hlsl), 5 the sun's V (t11: its part is on), 6 the lamps' raw highlights
-            // (t19), 7 the raw R (t20). A raw signal of a part that is off is held empty: it is not read.
+            // g_pass.w. The apply: bit 0 the lamps' raw light (t13), 1 the denoiser's diffuse (t14), 2 the raw I (t16), 3 the specular
+            // picture (t17, rt_reflect_out.hlsl), 4 the air's scatter (t18, rt_scatter.hlsl), 5 the sun's V (t11: its part is on). A raw signal of a part
+            // that is off is held empty: it is not read.
             pc.pass[3] = node.shader == RtShader::Apply && !node.reference
-                             ? (takes(4u) && ran(RtRes::LightsRaw) ? 1u : 0u) | (takes(5u) && takes(8u) ? 2u : 0u) | (takes(7u) && ran(RtRes::IndirectRaw) ? 4u : 0u) | 8u |
-                                   (takes(9u) ? 16u : 0u) | (takes(2u) ? 32u : 0u) | (takes(10u) && ran(RtRes::LightsSpec) ? 64u : 0u) |
-                                   (takes(11u) && ran(RtRes::ReflectRaw) ? 128u : 0u)
+                             ? (takes(4u) && ran(RtRes::LightsRaw) ? 1u : 0u) | (takes(5u) ? 2u : 0u) | (takes(7u) && ran(RtRes::IndirectRaw) ? 4u : 0u) |
+                                   (takes(8u) ? 8u : 0u) | (takes(9u) ? 16u : 0u) | (takes(2u) ? 32u : 0u)
                          // The reference's has the sun's V alone, its samples' mean. Not told so, it showed every surface unshadowed.
                          : node.shader == RtShader::Apply ? 32u
                          : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
@@ -2926,8 +2926,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
                 pc.pass[2] = (lit_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u) | (wide_halved ? 32u : 0u);
                 pc.pass[3] = shade_at;
+            } else if (node.shader == RtShader::ReflectOut) {
+                // g_pass.w bit 1 the lamps' raw highlights (t14), 2 the raw I (t16), 3 the raw R (t17), 4 the sun's V (t15), 5 the denoiser's two (t9, t18).
+                pc.pass[3] = (takes(5u) && ran(RtRes::LightsSpec) ? 2u : 0u) | (takes(7u) && ran(RtRes::IndirectRaw) ? 4u : 0u) |
+                             (takes(8u) && ran(RtRes::ReflectRaw) ? 8u : 0u) | (takes(6u) ? 16u : 0u) | (takes(0u) && takes(9u) ? 32u : 0u);
             } else if (node.shader == RtShader::RawHold) {
-                pc.pass[3] = (takes(0u) && takes(1u) ? 1u : 0u) | (takes(2u) ? 2u : 0u) | (takes(3u) ? 4u : 0u);  // g_pass.w: the lamps' rays ran, the bounce's, the mirrors'
+                pc.pass[3] = (takes(0u) && takes(1u) ? 1u : 0u) | (takes(2u) ? 2u : 0u) | (takes(3u) && takes(5u) ? 4u : 0u);  // g_pass.w: the lamps' rays ran, the bounce's, the mirrors'
             } else if (node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort) {
                 // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's word (SignalsHit), and the short form's averages, are its own.
                 pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);
@@ -2941,12 +2945,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = (in.signal == node.step ? 4u : 0u) | (in.signals ? 8u : 0u) | (in.signal_stage & 7u) << 4u;
             } else if (node.shader == RtShader::RrGuides) {
                 // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
-                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18, t20), 4 the albedos in Rec.709, 5 the
+                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18, t20), 5 the
                 // clear layer left alone (filtered by its own pass), 6 what the reflections' rays met is bound (t8); the values' rows the
                 // world's turn from the eye's.
                 pc.pass[3] = (written[static_cast<std::size_t>(RtRes::ReflectRaw)] != 0u ? 1u : 0u) | 2u |
                              (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::Material2)] != 0u ? 8u : 0u) | (in.guide_form.rec709 ? 16u : 0u) |
+                             (written[static_cast<std::size_t>(RtRes::Material2)] != 0u ? 8u : 0u) |
                              (in.guide_form.clear_apart ? 32u : 0u) | (binds.textures[3].texture != nullptr ? 64u : 0u);
                 for (int row = 0; row < 3; ++row) {
                     for (int col = 0; col < 3; ++col) {

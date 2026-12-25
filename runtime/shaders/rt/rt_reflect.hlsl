@@ -12,16 +12,17 @@
 // Where the ray lands: that surface's radiance by the shared model (rt_hit_radiance: its sun traced, the grid's lights, or all the
 // light the frame before's picture had on that very surface), a glowing thing as it shines, a clear thing seen through (rt_look);
 // where it meets nothing, the sky's dome along it as the eye sees it (the miss rule). The sun's mirror image is its highlight
-// (rt_specular.hlsli), never a ray's.
+// (rt_reflect_out.hlsl), never a ray's.
 // A surface under a clear coat mirrors twice, its coat's lobe and its own: a ray takes either by the light it carries
 // (rt_mirror.hlsli mirror_choose). Below High a ray's hit takes the lamps' light without a shadow ray of its own, where neither the screen nor the
 // light cache knows it, and a metal it meets sends no further ray. A glowing body of the lamps' list shows here by the share its lamp's highlight leaves
 // (shade_core.hlsli shade_lamp_share).
-// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_specular.hlsli), a the
+// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's, rt_reflect_out.hlsl), a the
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
 // mirror image moved on the picture since the frame before, pixels (previous less current, as the surface's motion); z 1 where it
 // is a thing that moves or bends by itself, 2 more where the light it brings changes by itself (rt_history.hlsli rt_met_told: a pulsing lamp, a picture that runs
-// over its surface, water, a particle, first met or on the way), which the denoiser holds for fewer frames; w how surely the image is that one point's: 1 for a
+// over its surface, water, a particle, first met or on the way), which the denoiser holds for fewer frames, 4 more where
+// the mirror is exact and no chance is in the light (rt_mirror_steady: rt_raw_hold.hlsl leaves it as it is); w how surely the image is that one point's: 1 for a
 // mirror, falling as the lobe widens. xy, w and the 1 are 0 where nothing was met or a still thing was: what stands still a denoiser follows by the ray's length
 // (rt_rr_motion.hlsli, rt_denoise_preblur.hlsl). A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: rt_reflect_ray.hlsli's (g_pass.y the preset: at 2 and 3 the lights are shadowed at hits; g_pass.z bits 3 and 5 the checkerboards);
@@ -157,7 +158,8 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
     const PbrSurface made = ray.made;
     const float mirrors = ray.mirrors, roughness = ray.roughness;
     uint seed = ray.seed;
-    const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u;  // their highlights are there (rt_lights.hlsl)
+    // The lamps' highlights are there (rt_lights.hlsl), and the glowing lines' (rt_lines.hlsli line_mirrors).
+    const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u, lines_shine = lamps_shine && rt_part(kPartLights) >= 3u;
     float4 told = float4(0.0f, 0.0f, 0.0f, 0.0f);  // ReflectHitInfo
     const float cone = abs(g_ray.x) + 0.5f * roughness;
     const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = g_pass.y >= 2u && roughness <= kBounceRough && mirrors >= kFineLeast;
@@ -169,7 +171,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
     RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
     g_look_shells = false;
     bool changes = look_.changes;  // the light the ray brings changes by itself
-    if (look_.hit && look_.h.listed && lamps_shine) {
+    if (look_.hit && look_.h.listed && (rt_item_line(look_.h.item) ? lines_shine : lamps_shine)) {
         look_.h.emission *= 1.0f - shade_lamp_share(true, roughness);  // the rest is its lamp's highlight
     }
     const uint klass = uint(material.b * 255.0f + 0.5f) & 15u;
@@ -178,6 +180,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
     // a clear coat it lay as a grey veil over the colour of every wall in space.
     const float3 there = lerp(look_.shown, rt_sky_unglowed(look_.shown, dir), clear_ ? 0.0f : 1.0f - made.metalness);
     float3 end = rt_sky_mirrored(there, roughness, clear_ ? 1.0f : mirrors);
+    float drawn = 0.0f;  // the light of lamps drawn by chance that is in it, at most
     if (look_.hit) {
         float3 o = rt_sky_about(look_.h.ns), lamps = float3(0.0f, 0.0f, 0.0f);
         bool shown = false;  // `lamps` is known
@@ -200,6 +203,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
                 shown = true;
                 o = min(o, known);
                 lamps = known - o;
+                drawn = rt_lum(lamps);
             }
             if (look_.met && (look_.h.item_flags & kItemDynamic) != 0u) {
                 told = hit_told(int2(px), guide, n, roughness, look_.h, dir, look_.far_, size);
@@ -232,6 +236,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
             s_rt_sun_seen = metal_hit ? sun_known : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const float3 sent = rt_hit_radiance_with(bounce, rt_sun_solid() | (metal_hit ? kRtShadeSunRay | lamp_ray | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown),
                                                      metal_hit ? o : bounce_o, metal_hit && shown, lamps, seed);
+            drawn += s_rt_drawn;
             if (metal_hit) {
                 end = sent;
             } else {
@@ -248,7 +253,7 @@ void reflect_at(uint2 px, int2 size, RtRayHit hit) {
         seen = mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, seen);
         changes = changes || rt_apart(rt_perceive(seen), rt_perceive(bare)) > kSpriteTells;
     }
-    told.z = rt_met_told(told.z > 0.5f, changes);
+    told.z = rt_met_told(told.z > 0.5f, changes, rt_mirror_steady(roughness, ray.coated, drawn, rt_lum(seen)));
     g_hit_info[px] = rt_finite(told);
     // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
     // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.

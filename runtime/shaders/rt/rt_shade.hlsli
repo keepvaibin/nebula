@@ -1986,8 +1986,11 @@ bool rt_hit_direct_known(RtHit h, out float3 d) {
 }
 #endif
 
+// What a draw among the grid's lamps laid on the hit shaded last (rt_hit_radiance_with), its luminance: another in every frame.
+static float s_rt_drawn = 0.0f;
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
+    s_rt_drawn = 0.0f;
     const bool lighting = (options & kRtShadeLighting) != 0u;
     if ((h.item_flags & kItemSky) != 0u) {
         sent = rt_dome_light(h);
@@ -2006,6 +2009,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
             }
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
+        s_rt_drawn = d_known ? 0.0f : rt_lum(d);
         sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;

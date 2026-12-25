@@ -39,10 +39,10 @@ float lamp_first(float drawn, uint number) {
     return drawn + ((float(number >> 8u) + 0.5f) / 16777216.0f - 0.5f) / 256.0f;
 }
 
-// Medium's candidates: of more lamps than this, so many of them alone, one out of each even part of their list, each standing for that part. The number in the
+// The candidates, High's and Ultra's and those of the presets below: of more lamps than this, so many of them alone, one out of each even part of their list, each standing for that part. The number in the
 // list of the `k`-th of `tries` out of `reaching`, by one number `u` for all of them (lamp_first's): a lamp is among them as often as any other, none is twice,
 // and they come in the list's order.
-static const uint kLampTries = 4u;
+static const uint kLampTries = 8u, kLampTriesFew = 4u;
 uint lamp_tried(uint k, uint tries, uint reaching, float u) {
     return min(uint((float(k) + u) * (float(reaching) / float(tries))), reaching - 1u);
 }

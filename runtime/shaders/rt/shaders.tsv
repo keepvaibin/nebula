@@ -13,6 +13,7 @@ reference	rt_reference.hlsl	main	table
 reference_out	rt_reference_out.hlsl	main	table
 indirect	rt_indirect.hlsl	main	table
 reflect	rt_reflect.hlsl	main	table
+reflect_out	rt_reflect_out.hlsl	main	table
 volume	rt_volume.hlsl	main	table
 scatter	rt_scatter.hlsl	main	table
 rr_guides	rt_rr_guides.hlsl	main	table

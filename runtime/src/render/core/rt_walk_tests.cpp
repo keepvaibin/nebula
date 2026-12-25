@@ -334,9 +334,10 @@ bool the_lamps_plan_their_passes() {
             }
             rays = node.shader == RtShader::Lights || node.shader == RtShader::Indirect || node.shader == RtShader::Reflect ? n : rays;
         }
+        const auto [out, at_out] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::ReflectOut; });
         const auto [applies, at_apply] = planned(plan, [](const RtNode& node) { return node.shader == RtShader::Apply; });
-        ok &= expect(applies == 1u && at_apply + (plan.cache ? 2u : 1u) == plan.count, "one composite, last but for the cache's means");
-        ok &= expect(mix == 0u ? names.empty() : names == whole && rays < first && first + 2u < at_apply,
+        ok &= expect(out == 1u && applies == 1u && at_out < at_apply && at_apply + (plan.cache ? 2u : 1u) == plan.count, "one specular picture, one composite, last but for the cache's means");
+        ok &= expect(mix == 0u ? names.empty() : names == whole && rays < first && first + 2u < at_out,
                      mix == 0u ? "no signal, no denoiser" : "one denoiser for every mix of the signals, after their rays, before the composite");
     }
     RtPlanInput reference{true, true, true};
@@ -414,7 +415,8 @@ bool the_indirect_light_plans_its_passes() {
             const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
             const bool held = res == RtRes::LampsHeld || res == RtRes::ShineHeld || res == RtRes::BounceHeld || res == RtRes::MirrorHeld;
             const bool allowed =
-                (node.shader == RtShader::Apply && (held || picture || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+                (node.shader == RtShader::Apply && (held || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
+                (node.shader == RtShader::ReflectOut && (held || picture || res == RtRes::SunOut)) ||
                 ((node.shader == RtShader::Indirect || node.shader == RtShader::SharcUpdate) && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
                 (node.shader == RtShader::SharcUpdate && res == RtRes::LightsRaw) || ((node.shader == RtShader::DenoisePreblur || node.shader == RtShader::DenoiseShort) && signal) ||
                 (node.shader == RtShader::Lights && (res == RtRes::LineLight || res == RtRes::LineShine || res == RtRes::LinePick || res == RtRes::LineTiles)) ||
@@ -2052,20 +2054,23 @@ bool the_clear_layer_is_checkered_below_ultra() {
 bool the_presets_trace_from_fewer_pixels() {
     bool ok = true;
     ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 8u &&
-                     rt_sharc_stride(kRtPartsLow) == 12u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 12u,
-                 "the cache: High and Ultra 1 in 36, Medium 1 in 64, with no traced bounce 1 in 144");
+                     rt_sharc_stride(kRtPartsLow) == 10u && rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 10u,
+                 "the cache: High and Ultra 1 in 36, Medium 1 in 64, with no traced bounce 1 in 100");
     for (const std::uint32_t parts : {kRtPartsLow, kRtPartsMedium, kRtPartsHigh, kRtPartsUltra}) {
         const bool ultra = parts == kRtPartsUltra;
-        ok &= expect(rt_half_rays(parts, 2u) && rt_half_rays(parts, 3u) == !ultra && rt_half_wide_lobes(parts) == ultra &&
-                         !rt_half_rays(rt_parts_without(parts, 2u), 2u) && !rt_half_wide_lobes(rt_parts_without(parts, 3u)),
+        ok &= expect(rt_half_rays(parts, 2u, false) && rt_half_rays(parts, 3u, false) == !ultra && rt_half_wide_lobes(parts, false) == ultra &&
+                         !rt_half_rays(rt_parts_without(parts, 2u), 2u, false) && !rt_half_wide_lobes(rt_parts_without(parts, 3u), false),
                      "half the pixels: the bounce everywhere, the reflections below Ultra, there their wide lobes alone; none of a part that is off");
+        ok &= expect(rt_half_rays(parts, 2u, true) == !ultra && rt_half_rays(parts, 3u, true) == !ultra && !rt_half_wide_lobes(parts, true),
+                     "another denoiser is given the bounce and the mirrors at every pixel at Ultra, at half of them below it");
     }
     ok &= expect(rt_quarter_bounce(kRtPartsMedium, false) && rt_quarter_bounce(kRtPartsHigh, false) && rt_quarter_bounce(kRtPartsLow, false) &&
                      !rt_quarter_bounce(kRtPartsUltra, false) && !rt_quarter_bounce(rt_parts_without(kRtPartsHigh, 2u), false),
                  "the bounce, and Low's sky light, at a pixel in four: Low to High; Ultra's at half of any picture");
     ok &= expect(!rt_quarter_bounce(kRtPartsHigh, true), "another denoiser takes the bounce at half the pixels, never a quarter");
-    ok &= expect(rt_half_lamps(kRtPartsLow) && rt_half_lamps(kRtPartsMedium) && rt_half_lamps(kRtPartsHigh) && !rt_half_lamps(kRtPartsUltra) &&
-                     !rt_half_lamps(rt_parts_without(kRtPartsHigh, 1u)),
+    ok &= expect(!rt_half_lamps(kRtPartsLow, true) && !rt_half_lamps(kRtPartsMedium, true) && !rt_half_lamps(kRtPartsHigh, true), "and the lamps at every pixel");
+    ok &= expect(rt_half_lamps(kRtPartsLow, false) && rt_half_lamps(kRtPartsMedium, false) && rt_half_lamps(kRtPartsHigh, false) && !rt_half_lamps(kRtPartsUltra, false) &&
+                     !rt_half_lamps(rt_parts_without(kRtPartsHigh, 1u), false),
                  "the lamps and the glowing lines at every other pixel from Low to High, at every one of any picture on Ultra");
     return ok;
 }
@@ -2416,7 +2421,7 @@ bool the_paths_trace_once_a_frame() {
         }
         const std::vector<std::string_view> expected{"primary-vis",       "primary-vis-clear", "surface-clear", "surface",
                                                      "sharc-clear",       "sharc-update",
-                                                     "paths",             "paths-out",
+                                                     "paths",             "paths-out",         "reflect-out",
                                                      "volume-paths",      "scatter",        "sun-clear",   "sun-soft-1", "sun-soft-2", "transmit-paths",
                                                      "clear",             "apply",          "sharc-resolve"};
         std::string got;
@@ -2480,10 +2485,10 @@ bool the_paths_trace_once_a_frame() {
     const auto cache_ran = [&](const RtFrameReport& report) {
         return ran_in(report, RtShader::SharcClear) + ran_in(report, RtShader::SharcUpdate) + ran_in(report, RtShader::SharcResolve);
     };
-    ok &= expect(paths.recorded == 5u + cache_ran(paths) && ran(RtShader::SharcUpdate) == 1u && ran(RtShader::SharcResolve) == 1u &&
+    ok &= expect(paths.recorded == 6u + cache_ran(paths) && ran(RtShader::SharcUpdate) == 1u && ran(RtShader::SharcResolve) == 1u &&
                      paths.refused == 0u && paths.factor,
-                 "the visibility buffer, the surfaces, the cache, the path tracer, its images, the factor");
-    ok &= expect(ran(RtShader::Reference) == 1u && ran(RtShader::ReferenceOut) == 1u, "the path tracer once, its images once");
+                 "the visibility buffer, the surfaces, the cache, the path tracer, its images, the specular picture, the factor");
+    ok &= expect(ran(RtShader::Reference) == 1u && ran(RtShader::ReferenceOut) == 1u && ran(RtShader::ReflectOut) == 1u, "the path tracer once, its images once, the specular picture once");
     ok &= expect(ran(RtShader::Sun) == 0u && ran(RtShader::SunTime) == 0u && ran(RtShader::DenoisePreblur) == 0u && ran(RtShader::Indirect) == 0u &&
                      ran(RtShader::Accumulate) == 0u,
                  "no real-time estimate and none of the sun's reference");
@@ -2494,7 +2499,7 @@ bool the_paths_trace_once_a_frame() {
     in = world.input();
     in.paths = true;
     const RtFrameReport again = walk.frame(in);
-    ok &= expect(again.recorded == 5u + cache_ran(again) && again.factor && walk.image(RtRes::PathV) != first && walk.image(RtRes::PathVBefore) == first,
+    ok &= expect(again.recorded == 6u + cache_ran(again) && again.factor && walk.image(RtRes::PathV) != first && walk.image(RtRes::PathVBefore) == first,
                  "the next frame's paths go into the pair's other image, over the first's means");
     // The means start again where the world moved, though the view held; rt-paths-held traces the least until it holds.
     const auto pass_of = [&](bool held_only, float seconds) {
@@ -3162,9 +3167,9 @@ bool what_a_ray_meets_is_lit_apart() {
             const unsigned* sorted = groups(RtShader::HitOrder);
             const unsigned* cast = groups(RtShader::ReflectTrace);
             ok &= expect(lit[0] == (size[0] + 7u) / 8u && lit[1] == (size[1] + 7u) / 8u, "a thread a pixel lights them");
-            const unsigned across = rt_half_rays(parts, 3u) || rt_half_wide_lobes(parts) ? (size[0] + 1u) / 2u : size[0];
+            const unsigned across = rt_half_rays(parts, 3u, false) || rt_half_wide_lobes(parts, false) ? (size[0] + 1u) / 2u : size[0];
             ok &= expect(cast[0] == (across + 7u) / 8u && cast[1] == lit[1], "a thread a pixel, or a pair of them, casts them");
-            const unsigned every = !rt_half_rays(parts, 2u) ? 1u : rt_quarter_bounce(parts, false) ? 4u : 2u;
+            const unsigned every = !rt_half_rays(parts, 2u, false) ? 1u : rt_quarter_bounce(parts, false) ? 4u : 2u;
             const unsigned* bounced = groups(bounces != 0u ? RtShader::Indirect : RtShader::IndirectSky);
             const unsigned* sent = groups(bounces != 0u ? RtShader::IndirectTrace : RtShader::IndirectSky);
             ok &= expect(sent[0] == ((size[0] + every - 1u) / every + 7u) / 8u && sent[1] == lit[1] && bounced[0] == sent[0] && bounced[1] == sent[1],
@@ -3489,10 +3494,10 @@ bool raw_signals_skip_the_denoiser() {
             return !(node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::SunBlur || node.shader == RtShader::ClearTime ||
                      node.shader == RtShader::ReflectTrace || node.shader == RtShader::IndirectTrace || node.shader == RtShader::HitOrder);
         }).first;
-        ok &= expect(own <= 24u, "at most twenty-four passes");
-        for (const RtShader shader : {RtShader::Apply, RtShader::Transmit, RtShader::SharcUpdate}) {
+        ok &= expect(own <= 25u, "at most twenty-five passes");
+        for (const RtShader shader : {RtShader::ReflectOut, RtShader::Apply, RtShader::Transmit, RtShader::SharcUpdate}) {
             const auto is = [shader](const RtNode& node) { return node.shader == shader; };
-            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "the composite, the light through glass and the cache's paths once, raw or not");
+            ok &= expect(planned(raw, is).first == planned(filtered, is).first, "the specular picture, the composite, the light through glass and the cache's paths once, raw or not");
         }
     }
     return ok;
@@ -3520,8 +3525,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 6u && with.count + 5u == without.count && at_rays < at_guides,
-                     "asked: one guides pass, after the reflections, the raw sun, the bounce and the cache's paths that read it, the light the next frame's hits take and the composite, and none of the denoiser's three or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 7u && with.count + 5u == without.count && at_rays < at_guides,
+                     "asked: one guides pass, after the reflections, the raw sun, the bounce and the cache's paths that read it, the light the next frame's hits take, the specular picture and the composite, and none of the denoiser's three or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }

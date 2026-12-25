@@ -13,6 +13,19 @@
 #define RT_OUT(type) out type
 #endif
 
+// ---- Whose kept bounce sample a pixel takes over where another denoiser follows (raw signals: rt_walk.h kRtRawSignals): one's of its own square of four
+// by four, another each frame, all the picture's the same way (`turn`: a number of the frame's), and none taken twice (Wyman and Panteleev's
+// permutation sampling). Handed on from the pixel's own place a bright sample stood there for as long as it was kept: no noise to that denoiser
+// but the cloth's own pattern, which it drew sharp, a sleeve full of red sparks. The square's own checkerboard stays as it is.
+int2 rt_shuffled(int2 at, uint turn) {
+    const int across = int(turn & 3u), down = int(turn >> 2u & 3u);
+    return int2(((at.x + across) ^ 3) - across, ((at.y + down) ^ 3) - down);
+}
+// Only from the same piece of surface: `facing` the two normals' dot, `away` and `other` their distances.
+bool rt_same_piece(float facing, float away, float other) {
+    return facing >= 0.9f && abs(other - away) < 0.01f * away + 1.0f;
+}
+
 // ---- Perceptual colour: x = log2(1 + luma), y and z the orange and the green chroma as shares of the luma (Co within -2 to
 // 2, Cg within -1 to 1), weighed by x. A light of 0.002 is told from one of 0.004 as surely as 1 from 2, and red from blue of one
 // brightness; near black the chroma counts for as little as the light does.
@@ -81,6 +94,10 @@ float rt_ray_kept(RtRays r, float seen) {
     const float n = max(r.count - 1.0f, 1.0f), mean = max((r.first - seen) / n, 0.0f), strays = sqrt(max((r.square - seen * seen) / n - mean * mean, 0.0f));
     const float most = mean + rt_lone_room(mean, strays);
     return r.count > 2.5f && seen > most ? (exp2(most) - 1.0f) / (exp2(seen) - 1.0f) : 1.0f;
+}
+// The same of a mirror's ray: a steady light (rt_mirror_steady) is no lone ray, however far it stands over those about it. It keeps all of itself and gives none away.
+float rt_mirror_kept(RtRays r, float seen, bool steady) {
+    return steady ? 1.0f : rt_ray_kept(r, seen);
 }
 // The share of it that goes to the window's rays: what was cut, as far as kRtLoneGives of the light the others have in all. More is a patch the window's size: a
 // green ray of two whites given whole stood on dim gold as a green square, and the denoiser that follows kept it for a thing of the scene.
@@ -364,15 +381,26 @@ static const float kRtChangingFrames = 7.0f;
 float rt_frames_changing(float most, float share, float rate) {
     return lerp(most, min(most, rt_lasts(kRtChangingFrames, rate)), saturate(4.0f * share));
 }
-// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 where it changes by itself, 3 both.
-float rt_met_told(bool moves, bool changes) {
-    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f);
+// What a mirror's ray met (ReflectHitInfo z): 1 where it moves by itself, 2 more where it changes by itself, 4 more where its light is `steady`
+// (rt_mirror_steady).
+float rt_met_told(bool moves, bool changes, bool steady) {
+    return (moves ? 1.0f : 0.0f) + (changes ? 2.0f : 0.0f) + (steady ? 4.0f : 0.0f);
 }
 bool rt_met_moves(float told) {
     return (uint(told + 0.5f) & 1u) != 0u;
 }
 bool rt_met_changes(float told) {
-    return told > 1.5f;
+    return (uint(told + 0.5f) & 2u) != 0u;
+}
+bool rt_met_steady(float told) {
+    return told > 3.5f;
+}
+// Whether no chance is in the light a mirror's ray brings: the mirror is exact (its lobe under kRtSteadyRough, and no clear coat to draw between), and what a draw
+// among the lamps laid on the thing met (`drawn`) is a small part of the light seen. A lamp's bulb, a star, a window are as bright there in every frame, however
+// small; a wall that one lamp of many lights in a few frames is not.
+static const float kRtSteadyRough = 0.06f, kRtSteadyDrawn = 0.25f;
+bool rt_mirror_steady(float rough, bool coated, float drawn, float seen) {
+    return rough < kRtSteadyRough && !coated && drawn <= kRtSteadyDrawn * seen;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.

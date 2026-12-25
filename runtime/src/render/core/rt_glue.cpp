@@ -629,6 +629,7 @@ void rt_keep_glow_lamps(core::RtWalk& rt, std::vector<std::uint32_t>& items) {
         if (c.item < lamp.size()) {
             lamp[c.item] = true;
             items[std::size_t{c.item} * core::kRtItemWords + 14u] |= 3u << 24u;
+            items[std::size_t{c.item} * core::kRtItemWords + core::kRtItemChangesWord] |= c.lamp.kind == core::kRtEmitterStrand ? core::kRtItemLine : 0u;
             rt.frame_glow_lamps.push_back(c.lamp);
         }
     }
@@ -3306,7 +3307,6 @@ void RenderCore::rt_light_to_denoiser() {
     core::RtLightInput in;
     in.frame_slot = renderer_.frame_slot();
     in.frame_index = frame_index_;
-    in.rec709 = denoiser->guide_form().rec709;
     in.allocate = [this](std::size_t bytes, std::size_t alignment) {
         const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
         return core::RtUpload{at.cpu, at.gpu};

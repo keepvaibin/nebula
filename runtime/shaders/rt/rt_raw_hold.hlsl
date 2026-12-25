@@ -4,8 +4,8 @@
 // reflections), each lone bright ray held to its surroundings where it was cast, before the composite gives any pixel the checkerboards left out a ray of its
 // neighbours (rt_denoise_common.hlsli denoise_raw). Handed on whole, such a ray was copied into the pixels beside it, and that denoiser made a speck of the five.
 // A ray is judged by the 5 x 5 about it on its own surface (by item and facing), itself left out of the sums: rt_held_to. Where fewer than two of them are the
-// surface's (a wire, a leaf's edge) by those of its item. Every ray is, at any brightness and on every face: an exact mirror's way is no chance, but the light of what
-// it meets is, a lamp drawn there and a point on it (rt_shade.hlsli rt_grid_light_of). What is cut off a ray goes to the window's rays in even
+// surface's (a wire, a leaf's edge) by those of its item. Every ray is, at any brightness and on every face, but for a steady light in an exact mirror (rt_mirror_steady:
+// a bulb, a star), which is no chance: it stays whole, and nothing of it goes to the pixels about it. What is cut off a ray goes to the window's rays in even
 // shares, as far as none of them shows it (kRtLoneGives): about each of them the same window finds the same ray.
 // The window is read once for a group: 32 bytes a pixel, 4.6 KB.
 // Writes the four, a word a pixel (rt_denoise_packed.hlsli): kNoLight where the pixel had no ray this frame, kNoLobe where its faces mirror nothing a ray was cast for.
@@ -25,6 +25,7 @@ Texture2D<float4> g_shine : register(t10);     // rgb the lamps' highlights
 Texture2D<float4> g_bounce : register(t11);    // rgb I
 Texture2D<float4> g_mirror : register(t12);    // rgb R; a 0: no lobe a ray was cast for
 Texture2D<float4> g_guide : register(t13);
+Texture2D<float4> g_hit_info : register(t14);  // rt_reflect.hlsl ReflectHitInfo: z whether the mirrors' ray brought a steady light
 RT_FORMAT(r32ui) RWTexture2D<uint> g_lamps_held : register(u0);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_shine_held : register(u1);
 RT_FORMAT(r32ui) RWTexture2D<uint> g_bounce_held : register(u2);
@@ -33,8 +34,9 @@ RT_FORMAT(r32ui) RWTexture2D<uint> g_seen : register(u4);
 
 static const uint kLamps = 0u, kShine = 1u, kBounce = 2u, kMirror = 3u;
 static const int kTileGroup = 8, kTileSide = kTileGroup + 4;
+static const uint kSteady = 1u << 16u;
 groupshared uint s_slot[kTileSide * kTileSide];    // the item (the guide's g, b)
-groupshared uint s_facing[kTileSide * kTileSide];  // its packed normal's bits; 0: no surface, or past the picture's edge
+groupshared uint s_facing[kTileSide * kTileSide];  // its packed normal's bits, bit 16 its mirror's light is steady; 0: no surface, or past the picture's edge
 groupshared uint4 s_rays[kTileSide * kTileSide];   // the four signals' words
 groupshared uint2 s_lumas[kTileSide * kTileSide];  // and their perceived lumas, halves; -1 no ray
 
@@ -51,6 +53,7 @@ void tile_read(uint2 group, uint flat, int2 size) {
         const bool there = all(at.xy >= 0) && all(at.xy < size);
         const float4 guide = there ? g_guide.Load(at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
         float4 lamps = none, shine = none, bounce = none, mirror = none;
+        bool steady = false;
         [branch] if (guide.a != 0.0f) {
             if ((g_pass.w & 1u) != 0u) {
                 lamps = g_lamps.Load(at);
@@ -61,16 +64,20 @@ void tile_read(uint2 group, uint flat, int2 size) {
             }
             if ((g_pass.w & 4u) != 0u) {
                 mirror = g_mirror.Load(at);
+                steady = rt_met_steady(g_hit_info.Load(at).z);
             }
         }
         s_slot[e] = rt_halves(guide.g, guide.b);
-        s_facing[e] = guide.a != 0.0f ? f32tof16(guide.a) : 0u;
+        s_facing[e] = guide.a != 0.0f ? f32tof16(guide.a) | (steady ? kSteady : 0u) : 0u;
         s_rays[e] = uint4(ray_word(lamps, false), ray_word(shine, false), ray_word(bounce, false), ray_word(mirror, true));
         s_lumas[e] = rt_halves4(float4(ray_luma(lamps, false), ray_luma(shine, false), ray_luma(bounce, false), ray_luma(mirror, true)));
     }
 }
 float tile_luma(int at, uint signal) {
     return f16tof32(s_lumas[at][signal >> 1u] >> (16u * (signal & 1u)));
+}
+bool tile_steady(int at, uint signal) {
+    return signal == kMirror && (s_facing[at] & kSteady) != 0u;
 }
 
 // A signal at the group's pixel at `middle`: the pixel's word as it goes on. `own` the pixels of the 5 x 5 of its surface, `item` of its item, a bit each.
@@ -92,7 +99,7 @@ uint held_ray(uint signal, int middle, uint own, uint item, out float4 about) {
     const RtRays rays = rt_rays(first[kind], square[kind], count[kind]);
     about = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint held = word;
-    [branch] if (cast_ ? rt_ray_kept(rays, top[kind]) < 1.0f : signal == kLamps || signal == kBounce) {
+    [branch] if (cast_ ? !tile_steady(middle, signal) && rt_ray_kept(rays, top[kind]) < 1.0f : signal == kLamps || signal == kBounce) {
         float3 light = float3(0.0f, 0.0f, 0.0f);
         [loop] for (int n = 0; n < 25; ++n) {
             const int at = middle + (n / 5 - 2) * kTileSide + n % 5 - 2;
@@ -101,7 +108,7 @@ uint held_ray(uint signal, int middle, uint own, uint item, out float4 about) {
                 continue;
             }
             const float3 ray = denoise_light(s_rays[at][signal]);
-            const float kept = rt_ray_kept(rays, luma);
+            const float kept = rt_mirror_kept(rays, luma, tile_steady(at, signal));
             light += (n == 12 ? kept : 0.0f) * ray + ray * (rt_ray_given(rays, luma, kept) / rays.count);
             const bool beside = abs(n % 5 - 2) <= 1 && abs(n / 5 - 2) <= 1 && (own >> uint(n) & 1u) != 0u;
             about += beside ? float4(ray * kept, 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -125,13 +132,14 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         uint4 held = uint4(kNoLight, kNoLight, kNoLight, kNoLight);
         uint seen = kNoLight;
         [branch] if (s_facing[middle] != 0u) {
-            const float3 normal = rt_unpack_normal(f16tof32(s_facing[middle]));
+            const uint facing = s_facing[middle] & 0xFFFFu;
+            const float3 normal = rt_unpack_normal(f16tof32(facing));
             uint own = 0u, item = 0u;
             [loop] for (int k = 0; k < 25; ++k) {
                 const int at = middle + (k / 5 - 2) * kTileSide + k % 5 - 2;
                 const bool same = s_facing[at] != 0u && s_slot[at] == s_slot[middle];
                 item |= same ? 1u << uint(k) : 0u;
-                own |= same && rt_tile_faces(s_facing[at], s_facing[middle], normal) ? 1u << uint(k) : 0u;
+                own |= same && rt_tile_faces(s_facing[at] & 0xFFFFu, facing, normal) ? 1u << uint(k) : 0u;
             }
             float4 lamps = float4(0.0f, 0.0f, 0.0f, 1.0f), bounce = float4(max(g_sky_light.rgb, 0.0f), 1.0f), none;
             [branch] if ((g_pass.w & 1u) != 0u) {

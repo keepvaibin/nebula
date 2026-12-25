@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The light every surface of a frame takes, one rule for the screen (rt_apply.hlsl), the hits (rt_shade.hlsli), the
-// reflections' rough lobe (rt_specular.hlsli) and the radiance cache (rt_sharc.hlsl): the stage's one sun by its
+// reflections' rough lobe (rt_reflect_out.hlsl) and the radiance cache (rt_sharc.hlsl): the stage's one sun by its
 // visibility and n.l, the lamps, and the sky's and the bounce's light as they were traced. There is nothing else. No
 // draw has a light set of its own, no colour is laid under the shade, and a face that no light reaches shows black: a
 // dark stage is lit by the bodies, the sky and the lamps its record gives it (data/celestial.tsv), where every other

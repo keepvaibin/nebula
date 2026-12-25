@@ -18,8 +18,7 @@
 // his boots' traced shadow is his only one. Where the traced sun does not reach the ground under him (below it, or no
 // sun at all) he keeps a soft shadow straight under him, standing or in the air, whatever the menu's cue. Every other
 // shadow is the traced sun's and the lamps' alone.
-// The surface's specular picture (rt_specular.hlsli: the reflections, the lamps' highlights, the sun's highlight) adds over the diffuse, in the same pass: both ask
-// the same surface, and a picture of it handed over between two passes was eight bytes a pixel written and read.
+// The surface's specular picture (rt_reflect_out.hlsl: the reflections, the lamps' highlights, the sun's highlight) adds over the diffuse.
 // Where water, glass or ice of the clear layer stands in front of the opaque surface, its colour (rt_clear.hlsl, in the
 // display's range already) goes in place of the scene's; the raster leaves those draws out.
 // About a black hole's core (g_lens) the rays bend (rt_lens): the sky, the stars and what stands behind it are seen
@@ -30,10 +29,9 @@
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
 // Factor and Added are one word a pixel each (rt_denoise_packed.hlsli denoise_packed), which the renderer's draws unpack (utility shader TracedPs).
-// Pass constants: g_pass.w bit 0 the lamps' raw light (t13), bit 1 the denoiser's two (t14, t17: the raw four are not read), bit 2 the raw I (t16), bit 3 the
-// specular picture is made (not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none), bit 6 the lamps' raw
-// highlights (t19), bit 7 the raw R (t20): the four as traced this frame, their lone rays held (rt_raw_hold.hlsl). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli
-// rt_sharc_find_smooth). It draws no blue noise, whose place t20 is.
+// Pass constants: g_pass.w bit 0 the lamps' raw light (t13), bit 1 the denoiser's diffuse (t14: the raw two are not read), bit 2 the raw I (t16), both as traced this
+// frame, their lone rays held (rt_raw_hold.hlsl); bit 3 the specular picture (t17; not in the reference's sun alone), bit 4 the air's scatter (t18), bit 5 the sun's V (t11;
+// its part off: none). The radiance cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
 // Two builds: NEBULA_RT_LENS 1 (rt_apply_lens.hlsl) on a frame with a black hole in view, 0 on every other, with no bent ray in it.
 #ifndef NEBULA_RT_LENS
 #define NEBULA_RT_LENS 0
@@ -45,7 +43,6 @@
 #include "rt_air.hlsli"
 #include "rt_fur.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
-#include "rt_specular.hlsli"
 #include "../pbr/exact_hit.hlsli"
 #include "rt_denoise_common.hlsli"  // denoise_raw
 
@@ -57,10 +54,8 @@ Texture2D<uint> g_lamps : register(t13);       // D raw (rt_lights.hlsl), a word
 Texture2D<uint> g_diffuse : register(t14);     // DiffuseOut: D + I, the light on the body from all but the sun; bit 1
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
 Texture2D<uint> g_indirect : register(t16);    // I raw, the sky and bounce light (rt_indirect.hlsl); bit 2
-Texture2D<uint> g_specular : register(t17);    // SpecularOut: R (I where no lobe is traced) and the lamps' highlights over what the surface mirrors; bit 1
+Texture2D<float4> g_mirror : register(t17);    // rgb the specular picture in light units, a the diffuse share (rt_reflect_out.hlsl); bit 3
 Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (rt_scatter.hlsl, rt_air_seen); bit 4
-Texture2D<uint> g_lights_spec : register(t19);  // the lamps' highlights raw (rt_lights.hlsl), over what the surface mirrors; bit 6
-Texture2D<uint> g_reflect : register(t20);     // R raw (rt_reflect.hlsl); bit 7
 // Matter Splatter's blurred edge picture (FallOutFieldDraw's mEdgeBlurred, a quarter of the frame), where g_clip.z has
 // kClipEdge.
 Texture2D<float4> g_edge_picture : register(t8);
@@ -428,39 +423,25 @@ float3 sun_lines(float3 at, float3 normal) {
     return caustic_there(item, triangle_, where_, at + normal + toward * way, way, drawn).xxx;
 }
 
-// The light on a pixel of a surface, all but the sun's: `body` what its body takes, the lamps', the sky's and the bounce's in one; `about` the sky's and the bounce's
-// (where the denoiser has them in one, with the lamps'); `faces` what its faces see, over what they mirror. The denoiser's, or where another denoiser follows this
+// The light on the body of a pixel's surface, all but the sun's: the lamps', the sky's and the bounce's in one. The denoiser's, or where another denoiser follows this
 // frame's rays; the open sky where none ran.
-struct Lit {
-    float3 body, about, faces;
-};
-Lit lit_at(int2 pixel, float4 guide) {
-    Lit l;
-    l.body = l.about = l.faces = max(g_sky_light.rgb, 0.0f);
+float3 lit_at(int2 pixel, float4 guide) {
+    float3 body = max(g_sky_light.rgb, 0.0f);
     [branch] if ((g_pass.w & 2u) != 0u) {
-        l.body = l.about = denoise_light(g_diffuse.Load(int3(pixel, 0)));
-        l.faces = denoise_light(g_specular.Load(int3(pixel, 0)));
+        body = denoise_light(g_diffuse.Load(int3(pixel, 0)));
     } else {
         uint across, high;
         g_guide.GetDimensions(across, high);
         const int2 size = int2(across, high);
         [branch] if ((g_pass.w & 4u) != 0u) {
             const uint bounce = denoise_raw(g_indirect, g_guide, pixel, guide, size);
-            l.body = bounce < kNoLobe ? denoise_light(bounce) : l.body;
-            l.about = l.faces = l.body;
+            body = bounce < kNoLobe ? denoise_light(bounce) : body;
         }
         [branch] if ((g_pass.w & 1u) != 0u) {
-            l.body += denoise_light(denoise_raw(g_lamps, g_guide, pixel, guide, size));
-        }
-        [branch] if ((g_pass.w & 128u) != 0u) {
-            const uint mirror = denoise_raw(g_reflect, g_guide, pixel, guide, size);
-            l.faces = mirror < kNoLobe ? denoise_light(mirror) : l.faces;
-        }
-        [branch] if ((g_pass.w & 64u) != 0u) {
-            l.faces += denoise_light(denoise_raw(g_lights_spec, g_guide, pixel, guide, size));
+            body += denoise_light(denoise_raw(g_lamps, g_guide, pixel, guide, size));
         }
     }
-    return l;
+    return body;
 }
 
 [numthreads(8, 8, 1)]
@@ -524,29 +505,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint flags = uint(material.b * 255.0f + 0.5f);
     const uint2 named = g_item_map.Load(pixel);  // its item and its triangle
     const uint own_item = named.x;
-    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed.
-    const bool sun_traced = (g_more.z & 1u) != 0u, sun_known = (g_pass.w & 32u) != 0u;
-    const float3 sun_v = sun_traced && sun_known ? saturate(g_sun_v.Load(pixel).rgb) : 1.0f.xxx;
-    // What it is made of (rt_mirror.hlsli), as a ray finds it, the light on it and its specular picture. A thing that shows itself takes none of them but a clear
-    // coat's mirror over its picture.
-    const bool shows_itself = (flags & kSurfaceEmissive) != 0u, coated = shows_itself && (flags & 15u) == kClassGloss;
-    const float3 look = normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f));
-    const bool toward = dot(smooth_, look) < 0.0f;  // its smooth normal faces the eye; else its flat face stands in
-    PbrSurface made = (PbrSurface)0;
-    PbrLook faces = (PbrLook)0;
-    Lit falls = (Lit)0;
-    float4 mirror = float4(0.0f, 0.0f, 0.0f, 1.0f);
-    [branch] if (!shows_itself || coated) {
-        const float3 n = toward ? smooth_ : rt_unoct(normals.ba);
-        made = mirror_surface(own_item, material, base.rgb);
-        faces = mirror_look(own_item, made, -dot(n, look), 0.0f, kRtFlat);
-        falls = lit_at(pixel.xy, guide);
-        [branch] if ((g_pass.w & 8u) != 0u && mirror_lit(flags) && (g_more.z & 128u) == 0u) {  // bit 7: the emitters alone
-            mirror = rt_specular_picture(g_guide, g_normals, pixel.xy, guide, n, look, made, faces, falls.faces, falls.about,
-                                         (sun_traced && sun_known ? sun_v : rt_untraced_v(falls.about)) * (1.0f - material.a));
-        }
-    }
-    if (shows_itself) {
+    const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if ((flags & kSurfaceEmissive) != 0u) {
         // It shows itself; a hot body by its moving crust (lava_crust).
         const uint hot_item = own_item;
         float hot = 1.0f;
@@ -596,7 +556,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 air_through = rt_enc(saturate(air.a).xxx);
                 haze = max(rt_enc(saturate(air.a) + max(air.rgb, 0.0f)) - air_through, 0.0f);
             }
-            if (coated && (g_pass.w & 8u) != 0u) {
+            if ((flags & 15u) == kClassGloss && (g_pass.w & 8u) != 0u) {
                 // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
                 // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
                 const bool star = hot_item != 0u && rt_star(g_at.x + (hot_item - 1u) * kItemBytes);
@@ -619,22 +579,21 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool furred = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 60u) & kLookFur) != 0u;
     const float3 eye_place = place_at(pixel.xy);
     const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
-    const float3 reached = sun_traced ? sun_v : float3(0.0f, 0.0f, 0.0f);
-    // A face turned from the sun takes none of it, but for a thin
+    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed.
+    const bool sun_traced = (g_more.z & 1u) != 0u;
+    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : float3(1.0f, 1.0f, 1.0f);
+    // What it is made of (rt_mirror.hlsli), as a ray finds it. A face turned from the sun takes none of it, but for a thin
     // sheet (a leaf, a petal, a crown of leaves: PbrLook::behind), whose far side the sun lights (rt_sun.hlsl traces V from
     // that side), and for one where light wanders inside (skin, fruit, snow), whose shade's edge is soft and warm (PbrLook::wrap,
     // pbr_scattered_shadow), by the bend of the triangle shown. Its relief's own shadow (rt_surface.hlsl) is in no ray's way.
     const uint own_at = g_at.x + (max(own_item, 1u) - 1u) * kItemBytes;
+    PbrSurface made = mirror_surface(own_item, material, base.rgb);
     made.scatter = furred ? float3(0.0f, 0.0f, 0.0f) : made.scatter;  // the strands are over the skin
     const bool scatters = any(made.scatter > 0.0f);
-    // Its look as its faces have it (`faces`), but for a sheet's thickness and what wanders inside it.
-    const float thickness = own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f;
-    PbrLook shares = faces;
-    [branch] if (scatters || furred || thickness != 0.0f || !toward) {
-        shares = mirror_look(own_item, made, dot(smooth_, eye_way), thickness, scatters ? rt_item_bend(own_at, named.y) : kRtFlat);
-    }
+    const PbrLook shares = mirror_look(own_item, made, dot(smooth_, eye_way), own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f,
+                                       scatters ? rt_item_bend(own_at, named.y) : kRtFlat);
     const float3 v = pbr_scattered_shadow(reached * (1.0f - material.a), made.scatter);
-    float3 light = falls.body;  // the lamps', the sky's and the bounce's light on it, in one
+    float3 light = lit_at(pixel.xy, guide);  // the lamps', the sky's and the bounce's light on it, in one
     float cue = 1.0f;
     if ((g_more.z & 8192u) != 0u) {
         cue = landing_cue(pixel.xy, smooth_, dot(v, kLuminance));
