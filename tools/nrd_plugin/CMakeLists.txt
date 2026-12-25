@@ -41,9 +41,17 @@ FetchContent_Declare(nrd GIT_REPOSITORY https://github.com/NVIDIA-RTX/NRD.git GI
 FetchContent_Declare(mathlib GIT_REPOSITORY https://github.com/NVIDIA-RTX/MathLib.git GIT_TAG ${MATHLIB_PIN} SOURCE_SUBDIR none)
 FetchContent_Declare(shadermake GIT_REPOSITORY https://github.com/NVIDIA-RTX/ShaderMake.git GIT_TAG ${SHADERMAKE_PIN}
                      SOURCE_SUBDIR none)
+set(SOURCES nrd:${NRD_PIN} mathlib:${MATHLIB_PIN} shadermake:${SHADERMAKE_PIN})
+if(APPLE)  # MathLib's own build takes the newest state of this header, for Apple silicon; here it has a pin like the rest
+    set(SSE2NEON_PIN 92f6de174717aef09033ad21568d5bb9e5470404)  # v1.9.1
+    FetchContent_Declare(sse2neon GIT_REPOSITORY https://github.com/DLTcollab/sse2neon.git GIT_TAG ${SSE2NEON_PIN}
+                         SOURCE_SUBDIR none)
+    list(APPEND SOURCES sse2neon:${SSE2NEON_PIN})
+    FetchContent_MakeAvailable(sse2neon)
+endif()
 FetchContent_MakeAvailable(nrd mathlib shadermake)
 find_package(Git REQUIRED)
-foreach(one nrd:${NRD_PIN} mathlib:${MATHLIB_PIN} shadermake:${SHADERMAKE_PIN})
+foreach(one ${SOURCES})
     string(REPLACE ":" ";" one "${one}")
     list(GET one 0 name)
     list(GET one 1 pin)
@@ -117,10 +125,12 @@ else()
         "-ffile-prefix-map=${NEBULA_REPOSITORY}=nebula")
     if(APPLE)
         target_compile_options(nebula_nrd PRIVATE "SHELL:-Xarch_x86_64 -mssse3")
+        target_include_directories(nebula_nrd PRIVATE "${sse2neon_SOURCE_DIR}")
         target_link_options(nebula_nrd PRIVATE "LINKER:-dead_strip" "LINKER:-x")
         set_target_properties(nebula_nrd PROPERTIES INSTALL_NAME_DIR "@rpath")
     else()
-        target_compile_options(nebula_nrd PRIVATE -mssse3)
+        # sqrtf in place, not the C library's: its newest one would ask for a glibc past the game's own minimum.
+        target_compile_options(nebula_nrd PRIVATE -mssse3 -fno-math-errno)
         target_link_options(nebula_nrd PRIVATE -static-libstdc++ -static-libgcc "LINKER:--exclude-libs,ALL" "LINKER:--gc-sections"
             "LINKER:--no-undefined" "LINKER:--build-id=none" -s)
     endif()
@@ -131,10 +141,21 @@ target_compile_features(nebula_nrd_test PRIVATE cxx_std_17)
 target_include_directories(nebula_nrd_test PRIVATE "${NEBULA_REPOSITORY}/runtime/include")
 target_link_libraries(nebula_nrd_test PRIVATE ${CMAKE_DL_LIBS})
 add_test(NAME nebula_nrd COMMAND nebula_nrd_test "$<TARGET_FILE:nebula_nrd>")
+if(APPLE)
+    enable_language(OBJCXX)
+    add_executable(nebula_nrd_metal_test nebula_nrd_metal_test.mm)
+    target_compile_features(nebula_nrd_metal_test PRIVATE cxx_std_17)
+    target_compile_options(nebula_nrd_metal_test PRIVATE -fobjc-arc)
+    target_include_directories(nebula_nrd_metal_test PRIVATE "${NEBULA_REPOSITORY}/runtime/include")
+    target_link_libraries(nebula_nrd_metal_test PRIVATE "-framework Foundation" "-framework Metal")
+    add_test(NAME nebula_nrd_metal COMMAND nebula_nrd_metal_test "$<TARGET_FILE:nebula_nrd>")
+    set_tests_properties(nebula_nrd_metal PROPERTIES ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
+endif()
 add_test(NAME nebula_nrd_programs COMMAND Python3::Interpreter -X utf8 "${TOOL}" selftest)
 
 # The archive's three files: NVIDIA's license as it stands, and a notice with the sentence the license asks for, which
 # ends in the licenses of the two libraries the denoiser uses.
 execute_process(COMMAND "${Python3_EXECUTABLE}" -X utf8 "${TOOL}" texts "${nrd_SOURCE_DIR}" "${mathlib_SOURCE_DIR}"
-    "${shadermake_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/NOTICE-NVIDIA.txt" "${CMAKE_BINARY_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    "${shadermake_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/NOTICE-NVIDIA.txt" "${CMAKE_BINARY_DIR}" ${sse2neon_SOURCE_DIR}
+    COMMAND_ERROR_IS_FATAL ANY)
 install(FILES "$<TARGET_FILE:nebula_nrd>" "${CMAKE_BINARY_DIR}/NRD-LICENSE.txt" "${CMAKE_BINARY_DIR}/NOTICE-NVIDIA.txt" DESTINATION .)

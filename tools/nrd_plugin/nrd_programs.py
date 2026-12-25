@@ -9,9 +9,9 @@ nrd_programs.py metal PROGRAMS SPIRV_CROSS OUT.metallib [--minimum 14.0]
 nrd_programs.py embed PROGRAMS OUT.cpp [--dxil] [--spirv] [--metal OUT.metallib]
                                                 the table and the bytes as a C++ file for nebula_nrd_shim.cpp
 nrd_programs.py config OUT                      the denoiser's build switches for its C++, which no mode changes
-nrd_programs.py texts NRD MATHLIB SHADERMAKE NOTICE OUT
+nrd_programs.py texts NRD MATHLIB SHADERMAKE NOTICE OUT [SSE2NEON]
                                                 OUT/NRD-LICENSE.txt, NVIDIA's license as it stands, and OUT/NOTICE-NVIDIA.txt,
-                                                our notice with the two libraries' licenses after it
+                                                our notice with the libraries' licenses after it
 nrd_programs.py selftest                        the rules below against files made here, each with its planted fault
 
 A machine with no dxc (a Mac) takes the folder a `compile` run left on another one. The light's programs exist twice, for
@@ -301,14 +301,16 @@ def embed(programs, out, dxil, spirv, metal):
         f.write("".join(text))
 
 
-def write_texts(nrd, mathlib, shadermake, notice, out):
+def write_texts(nrd, mathlib, shadermake, notice, out, sse2neon):
     def text(path):
         with open(path, encoding="utf-8", newline="") as f:
             return f.read().replace("\r\n", "\n")
 
     parts = [text(notice)]
-    for name, folder in (("MathLib", mathlib), ("ShaderMake", shadermake)):
-        parts.append("\n%s\n%s\n%s\n" % (name, "-" * len(name), text(os.path.join(folder, "LICENSE.txt")).strip()))
+    for name, folder in (("MathLib", mathlib), ("ShaderMake", shadermake), ("sse2neon", sse2neon)):
+        if folder:
+            path = os.path.join(folder, "LICENSE.txt" if folder != sse2neon else "LICENSE")
+            parts.append("\n%s\n%s\n%s\n" % (name, "-" * len(name), text(path).strip()))
     for name, content in (("NRD-LICENSE.txt", text(os.path.join(nrd, "LICENSE.txt"))), ("NOTICE-NVIDIA.txt", "".join(parts))):
         with open(os.path.join(out, name), "w", encoding="utf-8", newline="\n") as f:
             f.write(content)
@@ -413,6 +415,7 @@ def main():
     p = sub.add_parser("texts")
     for name in ("nrd", "mathlib", "shadermake", "notice", "out"):
         p.add_argument(name)
+    p.add_argument("sse2neon", nargs="?")
     p = sub.add_parser("config")
     p.add_argument("out")
     sub.add_parser("selftest")
@@ -423,7 +426,7 @@ def main():
         elif a.what == "metal":
             metal_library(a.programs, a.spirv_cross, a.out, a.minimum)
         elif a.what == "texts":
-            write_texts(a.nrd, a.mathlib, a.shadermake, a.notice, a.out)
+            write_texts(a.nrd, a.mathlib, a.shadermake, a.notice, a.out, a.sse2neon)
         elif a.what == "config":
             write_config(a.out, fast=False, quads=False)
         elif a.what == "embed":
