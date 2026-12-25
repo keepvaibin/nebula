@@ -262,6 +262,7 @@ function makeMarked(context) {
   const state = {
     post: null,
     ids: new Map(),
+    level: 1,
     media: new Set(),
     problems: context.problems,
     figures: 0,
@@ -369,12 +370,16 @@ function makeMarked(context) {
   marked.use({
     renderer: {
       heading({ tokens, depth, text }) {
-        const level = Math.min(Math.max(depth, 2), 4);
+        // A heading never skips a level (a screen reader's outline would miss one); written smaller, it keeps that look.
+        const written = Math.min(Math.max(depth, 2), 4);
+        const level = Math.min(written, state.level + 1);
+        state.level = level;
         let id = slugify(text);
         const seen = state.ids.get(id) ?? 0;
         state.ids.set(id, seen + 1);
         if (seen) id = `${id}-${seen}`;
-        return `<h${level} id="${id}">${this.parser.parseInline(tokens)}</h${level}>\n`;
+        const look = level < written ? ` class="looks-h${written}"` : '';
+        return `<h${level} id="${id}"${look}>${this.parser.parseInline(tokens)}</h${level}>\n`;
       },
       paragraph(token) {
         // A paragraph that only holds images or videos becomes figures between paragraphs.

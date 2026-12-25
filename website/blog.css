@@ -84,12 +84,14 @@
   font-size: clamp(26px, 2.6vw, 34px);
   scroll-margin-top: 24px;
 }
-.post-prose h3 {
+.post-prose h3,
+.post-prose .looks-h3 {
   margin: 34px 0 12px;
   font-size: clamp(21px, 2vw, 25px);
   scroll-margin-top: 24px;
 }
-.post-prose h4 {
+.post-prose h4,
+.post-prose .looks-h4 {
   margin: 28px 0 10px;
   font-size: 19px;
   scroll-margin-top: 24px;

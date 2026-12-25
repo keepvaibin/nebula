@@ -35,6 +35,8 @@ const ofType = (html, type) => ldOf(html).filter((item) => item['@type'] === typ
 const RT = /ray[- ]?trac|path[- ]?trac|\bDXR\b/i;
 // The only pages that describe ray tracing (beta): what it is, its settings, and what it needs.
 const RT_PAGES = new Set(['v2/', 'play/graphics/', 'guide/']);
+// The release's own post tells what v2 brought, ray tracing too.
+const RT_POSTS = new Set(['blog/nebula-v2-0-0/index.html']);
 
 test('the home and download pages describe the site and Nebula, crediting keepvaibin and laihco', () => {
   for (const path of ['', 'download/']) {
@@ -256,7 +258,7 @@ test('sitemap.xml lists every page with its date, and robots.txt lets every craw
 // layer merges, as crates/luma-validate/src/tables.rs reads them.
 test('ray tracing is described on v2, graphics and setup among the player pages, and the modding how-to names its tables', () => {
   const howToPath = 'how-tos/customizing-ray-tracing/index.html';
-  for (const [path, html] of blog) assert.doesNotMatch(html, RT, path);
+  for (const [path, html] of blog) if (!RT_POSTS.has(path)) assert.doesNotMatch(html, RT, path);
   const howTo = [...docs].find(([path]) => path.endsWith(howToPath));
   assert.ok(howTo, 'the ray tracing how-to is rendered');
   for (const table of [

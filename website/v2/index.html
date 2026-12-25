@@ -181,7 +181,7 @@
             <li>Discord status with your current galaxy and mission.</li>
             <li>Save import and export in the game, from a Wii, Dolphin or the Switch release.</li>
             <li>Menus in the game’s language, and error codes with a saved report.</li>
-            <li>Ray tracing (beta) on Direct3D 12 and Vulkan, off by default.</li>
+            <li>Ray tracing (beta) on Direct3D 12, Vulkan and Metal, off by default.</li>
           </ul>
         </div>
       </section>
@@ -192,8 +192,8 @@
           <p>
             Nebula v2 can trace light through the whole scene in real time: sun shadows, local and
             emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and
-            volumetrics. It is off by default and runs on GPUs with hardware ray tracing, on Windows
-            with Direct3D 12 and on Windows and Linux with Vulkan.
+            volumetrics. It is off by default and runs on GPUs that support ray tracing: on Windows
+            with Direct3D 12, on Windows and Linux with Vulkan, and on macOS 14 or newer with Metal.
           </p>
           <p>
             Turn it on with LOOK on the GRAPHICS page: choose Ray Traced, then a RAY TRACING PRESET.
@@ -211,7 +211,7 @@
             </li>
             <li>
               Denoiser: Auto, Ray Reconstruction or Built-in. Auto uses DLSS Ray Reconstruction with
-              DLSS upscaling, and the game’s built-in filters otherwise. Ray Reconstruction is
+              DLSS upscaling, and the game’s built-in denoiser otherwise. Ray Reconstruction is
               offered on NVIDIA RTX GPUs on Windows once DLSS is installed.
             </li>
             <li>
@@ -222,10 +222,10 @@
           <h3>Performance and hardware</h3>
           <p>
             Measured over the eight stages of Nebula's own benchmark with no frame rate limit
-            (--benchmark 1), on an RTX 5090 with a Ryzen 9 9950X3D, Direct3D 12 and
-            NVIDIA driver 621.47. Every run outputs 3840 x 2160: DLSS upscales to it, and with
-            Upscaling off the render resolution is scaled up with a plain filter. Frame generation,
-            dynamic resolution and HDR were off.
+            (--benchmark 1), on an RTX 5090 with a Ryzen 9 9950X3D, Direct3D 12 and NVIDIA driver
+            621.47. Every run outputs 3840 x 2160: DLSS upscales to it, and with Upscaling off the
+            render resolution is scaled up with a plain filter. Frame generation, dynamic resolution
+            and HDR were off.
           </p>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Ray tracing performance">
             <table>

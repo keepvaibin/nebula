@@ -66,7 +66,8 @@ test('a post without an image keeps the site icon, and no preview file is emitte
   const none = published.posts.filter((post) => !post.image);
   for (const post of none) {
     const html = published.files.get(`${post.path}index.html`);
-    assert.match(html, new RegExp(`og:image" content="${site.url}${site.image}"`), post.slug);
+    const card = new URL(site.card.file, site.url).href;
+    assert.ok(html.includes(`og:image" content="${card}"`), post.slug);
   }
   const emitted = emittedByBuild();
   assert.equal(emitted.size, withImage.length);
