@@ -17,13 +17,13 @@ use kit.ui.panel
 
 ### How the module works
 
-Nebula's own corner panels (ui 1.4): a rounded dark frame in a corner of the window, inside its safe area and over the HUD, drawn by the game at the window's full resolution and hidden while Settings or the HOME menu is open. A panel's rows are a title (with an accent value at its right), values, bars, thin lines, key hints (drawn as keycaps on a keyboard, as the pad's buttons on a pad) and plain lines; it sizes itself to them. Each corner shows one panel at a time: the newest one shown there. When it is hidden, closed or its mod stops, the one before it shows again. A mod that wants its own frame beside the others' opens it with svc.ui itself (ui.panel_open): the game stacks the panels of several mods in one corner.
+Nebula's own corner panels (ui 1.4): a rounded dark frame in a corner of the window, inside its safe area and over the HUD, drawn by the game at the window's full resolution and hidden while Settings or the HOME menu is open. A panel's rows are a title (with an accent value at its right), values, bars, thin lines, key hints (drawn as keycaps on a keyboard, as the pad's buttons on a pad) and plain lines. Its height follows them; its width never changes. Each corner shows one panel at a time: the newest one shown there. When it is hidden, closed or its mod stops, the one before it shows again. A mod that wants its own frame beside the others' opens it with svc.ui itself (ui.panel_open): the game stacks the panels of several mods in one corner.
 
 The module's source is `lumakit/source/ui/panel.lum`.
 
 ### How wide a panel is
 
-A panel grows to its widest row, up to 32% of the screen's width. A row that is still wider is fitted inside the frame: a text is narrowed to 60% of its width at most, then cut short with an ellipsis; a value keeps up to half the panel; keycaps narrow in the same way, and a keycap that still doesn't fit isn't drawn. Nothing is drawn outside the frame. To show a whole text, keep it short or split it over two `line` rows.
+Every corner panel has the same steady width, 285 units or 32% of the screen's width, whichever is less, so it never shifts as its rows change. A row that is wider is fitted inside the frame: a text is narrowed to 60% of its width at most, then cut short with an ellipsis; a value keeps up to half the panel; keycaps narrow in the same way, and a keycap that still doesn't fit isn't drawn. Nothing is drawn outside the frame. To show a whole text, keep it short or split it over two `line` rows.
 
 ## Declarations
 

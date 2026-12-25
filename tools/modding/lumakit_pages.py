@@ -29,8 +29,8 @@ INTROS = {
 # ui.panel: the game draws the panels, and fits their rows (MODQA-026; NebulaPanelFit.hpp in Nebula).
 GAME_SIDE = {
     "ui.panel": ("How wide a panel is",
-                 "A panel grows to its widest row, up to 32% of the screen's width. A row that is still wider is fitted "
-                 "inside the frame: a text is narrowed to 60% of its width at most, then cut short with an ellipsis; a "
+                 "Every corner panel has the same steady width, 285 units or 32% of the screen's width, whichever is less, "
+                 "so it never shifts as its rows change. A row that is wider is fitted inside the frame: a text is narrowed to 60% of its width at most, then cut short with an ellipsis; a "
                  "value keeps up to half the panel; keycaps narrow in the same way, and a keycap that still doesn't fit "
                  "isn't drawn. Nothing is drawn outside the frame. To show a whole text, keep it short or split it over "
                  "two `line` rows."),

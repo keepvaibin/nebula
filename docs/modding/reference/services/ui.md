@@ -351,7 +351,7 @@ int32_t panel_rows(const LumaMod* mod, LumaUiPanel panel, const LumaUiPanelRow* 
 
 Needs `ui` 1.4 or later.
 
-Call it on the game thread. The panel's rows, top first (count of them, at most `LUMA_UI_PANEL_ROWS_MOST`; 0 empties it), copied: shown from the next drawn frame until the next call. The panel sizes itself to its rows. `LUMA_OK`; an ended panel: `LUMA_E_HANDLE` (reported); null rows with a count, a count past the most, a row's size below 1.4's, a kind outside the enum, a fill not finite, a label or value not UTF-8, a keys string not of the form above: `LUMA_E_ARGUMENT` (reported) (nothing changed).
+Call it on the game thread. The panel's rows, top first (count of them, at most `LUMA_UI_PANEL_ROWS_MOST`; 0 empties it), copied: shown from the next drawn frame until the next call. The panel's height follows its rows; its width is one for all. `LUMA_OK`; an ended panel: `LUMA_E_HANDLE` (reported); null rows with a count, a count past the most, a row's size below 1.4's, a kind outside the enum, a fill not finite, a label or value not UTF-8, a keys string not of the form above: `LUMA_E_ARGUMENT` (reported) (nothing changed).
 
 ### `panel_visible`
 

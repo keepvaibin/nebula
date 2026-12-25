@@ -210,7 +210,7 @@ typedef struct LumaUiService {
        LUMA_E_LIMIT, reported. Off the game thread: LUMA_E_THREAD, reported. */
     int32_t (*panel_open)(const LumaMod* mod, LumaUiCorner corner, LumaUiPanel* out);
     /* 1.4. Game thread. The panel's rows, top first (count of them, at most LUMA_UI_PANEL_ROWS_MOST; 0 empties it),
-       copied: shown from the next drawn frame until the next call. The panel sizes itself to its rows. LUMA_OK; an
+       copied: shown from the next drawn frame until the next call. The panel's height follows its rows; its width is one for all. LUMA_OK; an
        ended panel: LUMA_E_HANDLE, reported; null rows with a count, a count past the most, a row's size below 1.4's,
        a kind outside the enum, a fill not finite, a label or value not UTF-8, a keys string not of the form above:
        LUMA_E_ARGUMENT, reported (nothing changed). */

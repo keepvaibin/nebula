@@ -27,7 +27,8 @@ using namespace NebulaUi;
 namespace {
     // Screen units (NebulaUi::readScreen): text sizes, the frame's padding, the space a row takes, the margins from the
     // screen's edges (the bottom ones above the game's bottom row of HUD, as the mod log's notice), the gap between
-    // stacked panels, and the narrowest and widest a panel is (the widest as a share of the screen's width).
+    // stacked panels, and the one width every panel has, whatever its rows say (cWidestShare of a narrow screen's width at
+    // the most): fitted to its rows a card grew and shrank as a text changed.
     const f32 cTitleSize = 17.0f;
     const f32 cRowSize = 15.0f;
     const f32 cPadX = 14.0f;
@@ -38,7 +39,7 @@ namespace {
     const f32 cEdge = 18.0f;
     const f32 cBottom = 88.0f;
     const f32 cStackGap = 10.0f;
-    const f32 cNarrowest = 150.0f;
+    const f32 cWidth = 285.0f;
     const f32 cWidestShare = 0.32f;
     const f32 cColumnGap = 14.0f;     // between a row's left and right texts
     const f32 cBarLeast = 70.0f;      // a bar's shortest track
@@ -420,40 +421,6 @@ private:
         }
     }
 
-    // The panel's width for its rows (texts measured as filled).
-    f32 widthFor(PanelPanes& rPanes, const luma::ui::panels::Panel& rPanel, f32 widest) {
-        f32 width = cNarrowest;
-        for (u32 r = 0; r < rPanel.rowCount; r++) {
-            const luma::ui::panels::Row& rData = rPanel.rows[r];
-            RowPanes& rRow = rPanes.rows[r];
-            f32 need = 0.0f;
-            switch (rData.kind) {
-            case LUMA_UI_ROW_TITLE:
-            case LUMA_UI_ROW_VALUE:
-                need = rRow.labelFit.full + (rData.value[0] != 0 ? cColumnGap + rRow.valueFit.full : 0.0f);
-                break;
-            case LUMA_UI_ROW_BAR:
-                need = rRow.labelFit.full + cColumnGap + cBarLeast + (rData.value[0] != 0 ? cColumnGap + rRow.valueFit.full : 0.0f);
-                break;
-            case LUMA_UI_ROW_KEYS:
-                for (s32 c = 0; c < cCaps; c++) {
-                    if (rRow.cap[c]->IsVisible()) {
-                        need += widthOf(rRow.capText[c]) + cCapPad * 2.0f + cCapGap;
-                    }
-                }
-                need += cColumnGap * 0.5f + rRow.labelFit.full;
-                break;
-            case LUMA_UI_ROW_TEXT:
-                need = rRow.labelFit.full;
-                break;
-            default:
-                break;
-            }
-            width = need + cPadX * 2.0f > width ? need + cPadX * 2.0f : width;
-        }
-        return width > widest ? widest : width;
-    }
-
     // Every panel's place and look this frame. False: none to draw.
     bool place() {
         const luma::ui::panels::Panel* shown[cShown];
@@ -461,7 +428,7 @@ private:
         f32 screenWidth;
         f32 screenHeight;
         readScreen(&screenWidth, &screenHeight);
-        const f32 widest = screenWidth * cWidestShare;
+        const f32 width = screenWidth * cWidestShare < cWidth ? screenWidth * cWidestShare : cWidth;
         f32 stacked[4] = {0.0f, 0.0f, 0.0f, 0.0f};  // each corner's height taken so far
         for (s32 p = 0; p < cShown; p++) {
             PanelPanes& rPanes = mPanels[p];
@@ -492,7 +459,6 @@ private:
                     }
                 }
             }
-            const f32 width = widthFor(rPanes, rPanel, widest);
             f32 height = cPadY * 2.0f;
             for (u32 r = 0; r < rPanel.rowCount; r++) {
                 height += rowHeight(rPanel.rows[r].kind);
