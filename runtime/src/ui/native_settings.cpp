@@ -497,12 +497,15 @@ std::map<std::string, std::string> s_mod_action_facts;
 // the player sees the row asking for an input.
 std::uint64_t s_capture_left_ms = 0u;
 std::uint64_t s_capture_seen_ms = 0u;
+std::atomic<bool> s_capture_focus_lost{false};  // the window lost the keyboard since the wait began
 constexpr std::uint64_t kCaptureTimeoutMs = 6000u;
 constexpr std::uint64_t kCaptureStepMs = 100u;
 std::string s_controls_message;
 std::uint64_t s_controls_message_until_ms = 0u;
 // The window thread's left/right-resolved code for the key being handled.
 std::uint32_t s_handled_key_normalized = 0u;
+// A key bound to a row, or one that ended its wait, is still held: its repeats do nothing until a key is pressed again.
+bool s_capture_key_held = false;
 // The controller key being handled is a held direction's repeat (native_settings_pad_key): the rows stop at the ends.
 bool s_pad_key_repeat = false;
 
@@ -887,6 +890,7 @@ void start_controls_capture_at(std::size_t target) {
     s_capture_target = target;
     s_capture_left_ms = kCaptureTimeoutMs;
     s_capture_seen_ms = galaxy::steady_ms();
+    s_capture_focus_lost.store(false, std::memory_order_relaxed);
     if (galaxy::input::scheme_is_gamepad(s_controls_scheme)) {
         galaxy::host::arm_controller_binding_capture(s_controls_scheme, s_controls_device.slot);
     }
@@ -940,7 +944,7 @@ void expire_controls_capture() {
     const std::uint64_t now = galaxy::steady_ms();
     s_capture_left_ms -= std::min({now - s_capture_seen_ms, kCaptureStepMs, s_capture_left_ms});
     s_capture_seen_ms = now;
-    if (s_capture_left_ms == 0u) {
+    if (s_capture_left_ms == 0u || s_capture_focus_lost.load(std::memory_order_relaxed)) {
         end_controls_capture();
     }
 }
@@ -1670,10 +1674,16 @@ bool handle_controls_key(std::uintptr_t key, bool was_down, bool from_pad) {
         return true;
     }
     expire_controls_capture();
+    if (!from_pad && was_down && s_capture_key_held) {
+        return true;
+    }
     if (controls_capturing()) {
-        if (key == VK_ESCAPE && !from_pad) {
+        // A controller's B ends a keyboard row's wait; in a controller row's wait every button is the row's.
+        if (key == VK_ESCAPE && (!from_pad || s_controls_scheme == galaxy::input::ControlScheme::Keyboard)) {
+            s_capture_key_held = !from_pad;
             end_controls_capture();
         } else if (s_controls_scheme == galaxy::input::ControlScheme::Keyboard && !from_pad && !was_down) {
+            s_capture_key_held = true;
             const std::uint32_t vk = s_handled_key_normalized != 0u ? s_handled_key_normalized
                                                                     : static_cast<std::uint32_t>(key);
             finish_controls_capture({galaxy::input::SourceKind::Key, static_cast<std::uint8_t>(vk & 0xffu)});
@@ -1942,8 +1952,13 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     }
     // A screenful of rows at once (the right stick), and the list's two ends (Home and End): the arrows again and again,
     // as a held one, so every screen takes them as it takes those and the list stops at its ends.
+    if (!from_pad && !was_down) {
+        s_capture_key_held = false;
+    }
+    // Home and End are a waiting row's input, not the list's ends.
     if (const ui::MenuMove move = ui::menu_move(key, from_pad);
-        move.steps != 0u && s_native_settings_visible.load(std::memory_order_relaxed) && !s_text_editing.load(std::memory_order_acquire)) {
+        move.steps != 0u && !controls_capturing() && s_native_settings_visible.load(std::memory_order_relaxed) &&
+        !s_text_editing.load(std::memory_order_acquire)) {
         for (unsigned step = 0u; step < move.steps; ++step) {
             const unsigned row = s_native_settings_row.load(std::memory_order_relaxed);
             (void)handle_native_settings_key(move.back ? VK_UP : VK_DOWN, true, from_pad);
@@ -2102,6 +2117,10 @@ bool handle_native_settings_key(std::uintptr_t key, bool was_down, bool from_pad
     }
     switch (key) {
     case VK_ESCAPE:
+        // A press steps back once; held, it goes no further.
+        if (was_down) {
+            return true;
+        }
         if (settings_display_confirming()) {
             revert_display_settings();
             return true;
@@ -8123,6 +8142,10 @@ bool native_window_input_captured() noexcept {
 
 namespace {
 std::atomic<std::uint64_t> s_window_keys_done{0u};  // native_settings_window_keys_done
+}
+
+void native_settings_focus_lost() noexcept {
+    s_capture_focus_lost.store(true, std::memory_order_relaxed);
 }
 
 bool native_settings_handle_window_key(

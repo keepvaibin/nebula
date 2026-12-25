@@ -16,6 +16,7 @@
 #include "galaxy/input/event_slices.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/key_positions.h"
+#include "galaxy/input/window_keys.h"
 #include "galaxy/input/mouse_look_hold.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/one_game.h"
@@ -125,6 +126,7 @@ constexpr std::uint32_t kLastKeyboard = 1u;
 constexpr std::uint32_t kLastTouch = 2u;
 constexpr std::uint32_t kLastPad = 3u;
 std::atomic<std::uint32_t> g_last_input{kLastNone};
+std::atomic<std::uint32_t> g_last_pad_slot{0u};  // the place of g_last_input's controller in the list
 // The icon model (input::ButtonIconModel) of the pad that gave input last.
 std::atomic<std::uint8_t> g_last_pad_icons{0};
 std::atomic<SDL_JoystickID> g_last_pad{0};
@@ -606,6 +608,7 @@ int virtual_key(SDL_Scancode code) noexcept {
     case SDL_SCANCODE_SEMICOLON: return VK_OEM_1;
     case SDL_SCANCODE_APOSTROPHE: return VK_OEM_7;
     case SDL_SCANCODE_GRAVE: return VK_OEM_3;
+    case SDL_SCANCODE_NONUSBACKSLASH: return VK_OEM_102;  // the ISO key beside the left Shift
     case SDL_SCANCODE_COMMA: return VK_OEM_COMMA;
     case SDL_SCANCODE_PERIOD: return VK_OEM_PERIOD;
     case SDL_SCANCODE_SLASH: return VK_OEM_2;
@@ -1194,6 +1197,7 @@ void sample_gamepads() {
         sample.axes[5] = std::max(0.0f, axis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
         if (bits != 0u || std::any_of(std::begin(sample.axes), std::end(sample.axes), [](float a) { return std::abs(a) > 0.5f; })) {
             g_last_input.store(kLastPad + static_cast<std::uint32_t>(sample.scheme), std::memory_order_relaxed);
+            g_last_pad_slot.store(static_cast<std::uint32_t>(i), std::memory_order_relaxed);
             g_last_pad_icons.store(static_cast<std::uint8_t>(g_input.pad_icons[i]), std::memory_order_relaxed);
             g_last_pad.store(g_input.pad_ids[i], std::memory_order_relaxed);
         }
@@ -2091,6 +2095,7 @@ void pump_events(int timeout_ms) noexcept {
             g_input.keys = {};
             g_keys_pressed = {};
             galaxy::luma_input::text_focus_lost();
+            galaxy::render::native_settings_focus_lost();
             break;
         case SDL_EVENT_FINGER_DOWN:
         case SDL_EVENT_FINGER_MOTION:
@@ -2307,6 +2312,7 @@ void pump_events(int timeout_ms) noexcept {
         }
         // The unified buttons are the menu's, by their labels (Nintendo's A is the right face button).
         const galaxy::input::MenuPadWord pads = g_menu_pads.word(waiting, menu_pads_of(input_state()));
+        galaxy::input::MenuPadHold hold{};
         if (pads.connected) {
             const galaxy::input::NativeSettingsPadStep step = galaxy::input::native_settings_pad_step(
                 g_menu_pad, pads.buttons, pads.stick_x, pads.stick_y,
@@ -2316,6 +2322,13 @@ void pump_events(int timeout_ms) noexcept {
             for (std::size_t i = 0; i < step.key_count; ++i) {
                 galaxy::render::native_settings_post_key(step.keys[i] | (((step.repeats >> i) & 1u) != 0u ? galaxy::render::kMenuKeyRepeat : 0u));
             }
+            hold = galaxy::input::menu_pad_hold(pads, step.game_buttons, step.game_neutral);
+        }
+        // For the game's reads; a press kept for one of them (P-075) that is the menu's is dropped.
+        const std::lock_guard<std::mutex> lock(g_input_mutex);
+        g_input.pad_hold = hold;
+        for (std::size_t i = 0; i < kMaxPads; ++i) {
+            g_pad_pressed[i] &= ~galaxy::input::unified_from_settings_pad(g_input.pads[i].scheme, hold.buttons, 0u);
         }
     }
     {
@@ -2336,7 +2349,8 @@ void pump_events(int timeout_ms) noexcept {
     }
     for (const MenuKey& key : menu_keys) {
         const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key), key.shift);
-        if (!taken) {
+        static galaxy::input::MenuTakenKeys s_menu_keys;
+        if (!s_menu_keys.keeps(static_cast<std::uint32_t>(key.key), key.repeat, taken)) {
             std::lock_guard<std::mutex> lock(g_input_mutex);
             set_key(key.key, key.position, key.down);
         }
@@ -3534,7 +3548,8 @@ std::optional<input::DeviceKey> last_input_device() noexcept {
         return input::DeviceKey{input::ControlScheme::Keyboard, input::kKeyboardSlot};
     }
     if (last >= galaxy::sdl::kLastPad) {
-        return input::DeviceKey{static_cast<input::ControlScheme>(last - galaxy::sdl::kLastPad), 0u};
+        return input::DeviceKey{static_cast<input::ControlScheme>(last - galaxy::sdl::kLastPad),
+                                galaxy::sdl::g_last_pad_slot.load(std::memory_order_relaxed)};
     }
     return std::nullopt;
 }

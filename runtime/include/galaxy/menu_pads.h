@@ -33,11 +33,37 @@ struct MenuPadWait {
 struct MenuPadWord {
     bool connected = false;  // any controller
     bool withheld = false;   // a press that went to a binding is still down: the game sees nothing of the controllers
+    std::uint16_t held_back = 0u;  // the buttons still down of that press, left out of `buttons`
     std::uint16_t buttons = 0u;
     float stick_x = 0.0f;
     float stick_y = 0.0f;
     float right_y = 0.0f;
 };
+
+// What of the controllers is the menu's after its step, and not the game's: buttons of the menu's word, and whether the
+// sticks and triggers rest as well.
+struct MenuPadHold {
+    std::uint16_t buttons = 0u;
+    bool neutral = false;
+};
+
+// `game_buttons`, `game_neutral`: native_settings_pad_step's answer to `word`.
+[[nodiscard]] constexpr MenuPadHold menu_pad_hold(const MenuPadWord& word, std::uint16_t game_buttons, bool game_neutral) noexcept {
+    return {static_cast<std::uint16_t>(word.held_back | (word.buttons & ~game_buttons)), game_neutral || word.withheld};
+}
+
+// A controller's sample as the game may see it.
+inline void hold_from_game(PadSample& sample, MenuPadHold hold) noexcept {
+    if (!sample.connected) {
+        return;
+    }
+    const std::uint16_t own = settings_pad_buttons(sample.scheme, sample.buttons);
+    sample.buttons = unified_from_settings_pad(sample.scheme, static_cast<std::uint16_t>(own & ~hold.buttons),
+                                               hold.neutral ? 0u : sample.buttons);
+    if (hold.neutral) {
+        sample.axes = {};
+    }
+}
 
 class MenuPads {
 public:
@@ -70,7 +96,8 @@ public:
     }
 
     // `waiting`: a row waits, or got its press in this sample. The controllers then move no menu, and what is held stays
-    // away from it until it is let go: the X a row was bound to does not clear the row.
+    // away from it until it is let go: the X a row was bound to does not clear the row, and the stick a row was bound
+    // to does not move the selection.
     [[nodiscard]] MenuPadWord word(bool waiting, std::span<const MenuPad> pads) noexcept {
         MenuPadWord all{};
         for (const MenuPad& pad : pads) {
@@ -83,20 +110,30 @@ public:
             further(all.stick_y, pad.sample.axes[1]);
             further(all.right_y, pad.sample.axes[3]);
         }
-        if (waiting) {
-            withheld_ = all.buttons;
-            all.withheld = true;
-            all.buttons = 0u;
-            all.stick_x = all.stick_y = all.right_y = 0.0f;
-            return all;
-        }
-        withheld_ = static_cast<std::uint16_t>(withheld_ & all.buttons);
+        withheld_ = waiting ? all.buttons : static_cast<std::uint16_t>(withheld_ & all.buttons);
+        all.held_back = withheld_;
         all.buttons = static_cast<std::uint16_t>(all.buttons & ~withheld_);
-        all.withheld = withheld_ != 0u;
+        all.withheld = waiting || withheld_ != 0u;
+        withhold_stick(all.stick_x, 1u, waiting);
+        withhold_stick(all.stick_y, 2u, waiting);
+        withhold_stick(all.right_y, 4u, waiting);
         return all;
     }
 
 private:
+    // A stick pushed during the wait moves no menu until it has come back near its middle.
+    void withhold_stick(float& value, std::uint8_t axis, bool waiting) noexcept {
+        const bool pushed = std::fabs(value) >= kStickDirectionRelease;
+        if (waiting && pushed) {
+            withheld_sticks_ = static_cast<std::uint8_t>(withheld_sticks_ | axis);
+        } else if (!pushed) {
+            withheld_sticks_ = static_cast<std::uint8_t>(withheld_sticks_ & ~axis);
+        }
+        if (waiting || (withheld_sticks_ & axis) != 0u) {
+            value = 0.0f;
+        }
+    }
+
     static void further(float& kept, float value) noexcept {
         if (std::fabs(value) > std::fabs(kept)) {
             kept = value;
@@ -106,6 +143,7 @@ private:
     PadSample before_{};
     std::uint64_t before_for_ = 0u;
     std::uint16_t withheld_ = 0u;
+    std::uint8_t withheld_sticks_ = 0u;
 };
 
 // The CONTROLS page's wait for a press, of a host whose window thread reads the controllers: asked for and answered on the

@@ -82,9 +82,10 @@ inline void apply_key_event(KeyboardMouseLevels& levels, int vk, int position, b
     if (position >= 'A' && position <= 'Z') levels.set_position(static_cast<std::uint8_t>(position), down);
     if (vk <= 0 || vk > 0xFF) return;
     levels.set_key(static_cast<std::uint8_t>(vk), down);
-    if (vk == kLeftShift || vk == kRightShift) levels.set_key(kShift, down);
-    if (vk == kLeftControl || vk == kRightControl) levels.set_key(kControl, down);
-    if (vk == kLeftMenu || vk == kRightMenu) levels.set_key(kMenu, down);
+    // Held while either side is: letting one Shift go keeps the other's.
+    if (vk == kLeftShift || vk == kRightShift) levels.set_key(kShift, levels.key(kLeftShift) || levels.key(kRightShift));
+    if (vk == kLeftControl || vk == kRightControl) levels.set_key(kControl, levels.key(kLeftControl) || levels.key(kRightControl));
+    if (vk == kLeftMenu || vk == kRightMenu) levels.set_key(kMenu, levels.key(kLeftMenu) || levels.key(kRightMenu));
 }
 
 

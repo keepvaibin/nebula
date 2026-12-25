@@ -3073,6 +3073,7 @@ void RendererD3D12::shutdown() {
     });
     // Streamline shuts down before the swap chain and device it wraps go; a retired DLSS context (in the retire ring,
     // the GPU drained above) frees its viewport's resources first.
+    const std::int64_t vendors_began = galaxy::qpc_now();
     retain_shutdown_failure("Streamline", [&] {
         upscaler_report_.cleared();
         temporal_.reset();
@@ -3084,6 +3085,7 @@ void RendererD3D12::shutdown() {
         }
         vendor_latency::detach_d3d12();  // before the device goes
     });
+    const std::int64_t vendors_ended = galaxy::qpc_now();
     if (fence_event_) { CloseHandle(fence_event_); fence_event_ = nullptr; }
     memory_.release();
     host_window::pending_resize_extent.store(0u, std::memory_order_relaxed);
@@ -3194,7 +3196,15 @@ void RendererD3D12::shutdown() {
     }
     BarrierPath::device = nullptr;
     barrier_device_.Reset();
-    fence_.Reset(); queue_.Reset(); device_.Reset();
+    fence_.Reset(); queue_.Reset();
+    const std::int64_t device_began = galaxy::qpc_now();
+    device_.Reset();
+    if (keep_window_) {
+        // A lost device's end is most of a restore: the driver's own work, named apart from Nebula's.
+        const auto ms = [](std::int64_t ticks) { return ticks * 1000 / galaxy::qpc_frequency(); };
+        std::cerr << "[Renderer] the lost device's end: Streamline " << ms(vendors_ended - vendors_began) << " ms, its objects "
+                  << ms(device_began - vendors_ended) << ", the device itself " << ms(galaxy::qpc_now() - device_began) << '\n';
+    }
     if (!keep_window_) {
         host_window::close_game_window(*window_owner_);
         window_ = nullptr;

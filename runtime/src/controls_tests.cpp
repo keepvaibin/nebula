@@ -217,6 +217,9 @@ void test_evaluation() {
         rebound[0] = InputSource{SourceKind::Key, static_cast<std::uint8_t>('J')};
         expect(bindings_take_key(rebound, 'J') && !bindings_take_key(rebound, 'H') && !bindings_take_key(rebound, 0u),
                "a rebound HOME: its own key, no other");
+        rebound[0] = InputSource{SourceKind::Key, std::uint8_t{0xA4}};
+        expect(bindings_take_key(rebound, std::uint8_t{0x12}) && !bindings_take_key(rebound, std::uint8_t{0xA5}),
+               "a bound left Alt: Alt without a side is it, the right Alt is not");
     }
     levels = {};
     levels.mouse = 1u << static_cast<unsigned>(MouseButton::Right);
@@ -1755,6 +1758,27 @@ void test_menu_pads() {
         stick[0].sample.axes[1] = -1.0f;
         play.sample(stick);
         expect(play.bound == InputSource{SourceKind::AxisNegative, static_cast<std::uint8_t>(PadAxis::LeftY)}, "a stick's direction is bound");
+        play.sample(stick);
+        play.sample(stick);
+        play.sample(idle);
+        expect(play.keys.empty(), "the stick that was bound moves nothing in the menu, held or let go");
+        play.sample(stick);
+        expect(play.keys.size() == 1u && play.keys[0] == settings_pad::kKeyDown, "its next push is the menu's again");
+    }
+    {
+        // What the menu took is not the game's: a press that went to a row, and one the menu's step still hides.
+        MenuPadWord word{};
+        word.connected = true;
+        word.held_back = settings_pad::kX;
+        word.buttons = settings_pad::kB;
+        PadSample sample = pad_of(0, pad::kWestBit).sample;
+        sample.buttons |= pad::bit(pad::kEastBit);
+        PadSample game = sample;
+        hold_from_game(game, menu_pad_hold(word, 0u, false));
+        expect(game.buttons == 0u, "the bound press and the closing press stay from the game");
+        game = sample;
+        hold_from_game(game, menu_pad_hold(word, settings_pad::kB, false));
+        expect(game.buttons == pad::bit(pad::kEastBit), "a press the step gives the game reaches it");
     }
 }
 

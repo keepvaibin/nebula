@@ -104,6 +104,8 @@ bool settings_pad_toggles_navigates_and_hides_buttons() {
     s = step(0u, true, 750u);
     s = step(pad::kStart, true, 760u);
     ok &= expect(only_key(s, pad::kKeyMenu), "Menu alone closes the overlay (as View+Menu: no question's answer)");
+    s = step(pad::kChord, false, 770u);
+    ok &= expect(s.key_count == 0u && s.game_buttons == 0u, "View a moment after that Menu does not open the overlay again");
     // Every key one poll can emit reaches the overlay (P-287: four slots dropped the last two).
     s = step(0u, true, 800u);
     s = step(pad::kShoulderLeft | pad::kShoulderRight | pad::kA | pad::kY | pad::kX | pad::kDown, true, 810u);

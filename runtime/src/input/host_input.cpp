@@ -804,24 +804,20 @@ bool route_native_settings_pads(std::span<LivePad> pads, bool capture_finished) 
         return false;
     }
     std::uint16_t game_word = all.buttons;
-    const bool neutral = route_native_settings_pad(game_word, all.stick_x, all.stick_y, all.right_y) || all.withheld;
+    const bool neutral = route_native_settings_pad(game_word, all.stick_x, all.stick_y, all.right_y);
+    const galaxy::input::MenuPadHold hold = galaxy::input::menu_pad_hold(all, game_word, neutral);
     for (LivePad& pad : pads) {
         if (!pad.sample.connected) {
             continue;
         }
-        const std::uint16_t own =
-            galaxy::input::settings_pad_buttons(pad.sample.scheme, pad.sample.buttons);
-        pad.sample.buttons = galaxy::input::unified_from_settings_pad(
-            pad.sample.scheme, static_cast<std::uint16_t>(own & game_word),
-            neutral ? 0u : pad.sample.buttons);
-        if (neutral) {
-            pad.sample.axes = {};
+        galaxy::input::hold_from_game(pad.sample, hold);
+        if (hold.neutral) {
             pad.shake_remote = pad.shake_nunchuk = false;
             pad.gyro_x = pad.gyro_y = 0.0f;
             pad.touch_dx = pad.touch_dy = 0.0f;
         }
     }
-    return neutral;
+    return hold.neutral;
 }
 
 // Returns true on the sample that completes a capture.

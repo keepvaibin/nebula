@@ -214,6 +214,8 @@ void home_menu_choose(unsigned answer) noexcept;
 // `was_down` is Win32 LPARAM bit 30. Repeated F1 messages are consumed without
 // toggling so keyboard autorepeat cannot flap the overlay. `shift`: a Shift key was held (Shift+Tab turns the
 // settings back a page).
+// The window lost the keyboard: a CONTROLS row that waits for a press waits no longer.
+void native_settings_focus_lost() noexcept;
 [[nodiscard]] bool native_settings_handle_window_key(
     std::uintptr_t virtual_key,
     bool was_down,
