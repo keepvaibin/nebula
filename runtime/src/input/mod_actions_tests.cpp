@@ -71,10 +71,37 @@ void modifier_chords() {
     expect(game_gets(minus) == minus && game_gets(0u) == 0u, "with the action bound, Minus is the game's as it is pressed");
     expect(actions::bind(ControlScheme::Keyboard, "lumakit.dev", "warper", TargetBindings{}), "unbound");
 }
+
+// A default of one control (the Dev Toolkit's "z" and "dpad_up") reaches its action and stays the game's: with it kept back,
+// Mario could not crouch while the Dev Toolkit was on. A chord of two beside it is still kept from the game.
+void one_control_stays_the_games() {
+    const std::uint32_t z = game_input_bit(GameInput::Z), up = game_input_bit(GameInput::DpadUp), minus = game_input_bit(GameInput::Minus),
+                        left = game_input_bit(GameInput::DpadLeft);
+    const auto of = [](const char* id, const char* chord) {
+        actions::Declared one{"lumakit.dev", id, id};
+        one.chord = actions::parse_chord(chord, &one.follows, &one.chord_order);
+        return one;
+    };
+    actions::declare({of("bm_modifier", "z"), of("fc_forward", "dpad_up"), of("warper", "minus+dpad_left")}, nullptr);
+    const std::int32_t modifier = actions::find("lumakit.dev", "bm_modifier"), forward = actions::find("lumakit.dev", "fc_forward"),
+                       warper = actions::find("lumakit.dev", "warper");
+    (void)game_gets(0u);
+    for (int i = 0; i < 4; ++i) {
+        expect(game_gets(z) == z && actions::read(modifier).down, "Z held for a mod's one-button default: the game has it at every sample (crouch)");
+    }
+    expect(game_gets(0u) == 0u && game_gets(0u) == 0u, "Z let go: no press comes after it");
+    expect(game_gets(z | up) == (z | up) && actions::read(modifier).down && actions::read(forward).down, "two one-button defaults held together are no chord");
+    (void)game_gets(0u);
+    expect(game_gets(z | minus) == z, "beside them Minus is still held back for its chord");
+    expect(game_gets(z | minus | left) == z && actions::read(warper).down, "and the chord made is kept from the game, Z is not");
+    (void)game_gets(0u);
+    (void)game_gets(0u);
+}
 }  // namespace
 
 int main() {
     modifier_chords();
+    one_control_stays_the_games();
     // The keyboard's names in luma.json, as the validator takes them.
     expect(is(actions::parse_key_default("key:f5"), SourceKind::Key, VK_F5), "key:f5 is F5");
     expect(is(actions::parse_key_default("key:f12"), SourceKind::Key, VK_F1 + 11), "key:f12 is F12");

@@ -305,8 +305,12 @@ GameGate sample(bool host_menu, bool keyboard, const KeyboardMouseLevels& levels
         // controls): down while every control of its chord is held.
         if (!any_bound && action.declared.chord != 0u) {
             if ((game_held & action.declared.chord) == action.declared.chord) value = 1.0f;
-            members |= action.declared.chord;
-            if (chord_count < chords.size()) chords[chord_count++] = action.declared.chord;
+            // Only a chord of two or more is kept from the game: one control alone (the Dev Toolkit's "z") stays the game's
+            // too, or Mario could not crouch while a mod that names it is on.
+            if (std::popcount(action.declared.chord) >= 2) {
+                members |= action.declared.chord;
+                if (chord_count < chords.size()) chords[chord_count++] = action.declared.chord;
+            }
         }
         if (host_menu) value = 0.0f;
         const bool down = value >= 0.5f;
