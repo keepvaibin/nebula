@@ -773,13 +773,17 @@ RtPlan RtWalk::layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept 
     if (parts != layout_parts_ || water_changes_ != layout_stage_) {
         layout_parts_ = parts;
         layout_stage_ = water_changes_;
-        layout_clear_ = layout_volume_ = false;
+        layout_clear_ = layout_volume_ = layout_lamps_ = layout_lines_ = false;
     }
     layout_clear_ = layout_clear_ || in.clear;
     layout_volume_ = layout_volume_ || in.volume;
+    layout_lamps_ = layout_lamps_ || in.lamps;
+    layout_lines_ = layout_lines_ || in.lines;
     RtPlanInput all = in;
     all.clear = layout_clear_;
     all.volume = layout_volume_;
+    all.lamps = layout_lamps_;
+    all.lines = layout_lines_;
     return rt_plan(all);
 }
 

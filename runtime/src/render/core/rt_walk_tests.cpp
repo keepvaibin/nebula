@@ -1947,12 +1947,46 @@ bool the_transient_images_share_memory_by_their_lives() {
         ok &= expect(report.refused == 0u && log.heaps == 2u && log.alias_faults == 0u && log.faults == 0u,
                      "a beam lays the images out once, not at each coming");
     }
+    // And a lamp and a glowing line: a line at the edge of the view that came and went made the heap anew every few pictures (Honeyhive, 25 ms each).
+    RtEmitterList lamp_alone, lamp_and_line;
+    {
+        const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1000};
+        RtGlowLink link{};
+        link.half = 50.0f;
+        link.way[0] = 1.0f;
+        link.radius = 4.0f;
+        RtLamp lamp, line;
+        lamp.id = 5u;
+        lamp.reach = 200.0f;
+        std::fill_n(lamp.colour, 3u, 1.0f);
+        line.candela = rt_lay_strand(line, {link});
+        line.id = 9u;
+        std::fill_n(line.colour, 3u, 1.0f);
+        for (RtEmitterList* const list : {&lamp_alone, &lamp_and_line}) {
+            list->begin();
+            ok &= expect(list->add_lamp(lamp, eye) && (list == &lamp_alone || list->add_lamp(line, eye)), "a lamp, and a line beside it");
+            list->finish(100.0f / 3.14159265f);
+        }
+        ok &= expect(lamp_alone.strands() == 0u && lamp_and_line.strands() == 1u, "one list has the line");
+    }
+    const auto lit_by = [&](int frame) { return frame % 3 == 0 ? &lamp_and_line : frame % 3 == 1 ? &lamp_alone : nullptr; };
+    std::uint32_t with_line = 0u;
+    for (int frame = 0; frame < 9; ++frame) {
+        ++world.frame_index;
+        RtFrameInput lit = world.input();
+        lit.emitters = lit_by(frame);
+        const RtFrameReport report = walk.frame(lit);
+        ok &= expect(report.refused == 0u && log.heaps == 3u && log.alias_faults == 0u && log.faults == 0u,
+                     "a lamp and a glowing line lay the images out once, not at each coming");
+        with_line = frame == 0 ? report.recorded : with_line;
+        ok &= expect(frame % 3 == 0 ? report.recorded == with_line : report.recorded < with_line, "without them none of their passes runs");
+    }
     // Other parts pack a heap of their own: the old one goes with its images.
     ++world.frame_index;
     RtFrameInput other = world.input();
     other.parts = rt_parts_without(other.parts, 4u);
     const RtFrameReport third = walk.frame(other);
-    ok &= expect(third.refused == 0u && log.heaps == 3u && log.alias_faults == 0u, "another mix of parts packs a heap of its own");
+    ok &= expect(third.refused == 0u && log.heaps == 4u && log.alias_faults == 0u, "another mix of parts packs a heap of its own");
     // Over every mix of the parts and the outside denoiser's guides, the water and the air coming and going: no pass touches memory another image took, and each mix
     // packs its heap once for all four.
     std::uint32_t shifted = 0u, empty_levels = 0u;
@@ -1969,22 +2003,24 @@ bool the_transient_images_share_memory_by_their_lives() {
             some.guides = (mix & 64u) != 0u;
             some.clear = frame == 0 || (frame & 1) != 0;
             some.beams = frame == 0 || (frame & 2) != 0;
+            some.emitters = lit_by(frame);
             (void)walk.frame(some);
             heaps = frame == 0 ? log.heaps : heaps;
-            ok &= expect(log.heaps == heaps && log.alias_faults == 0u && log.faults == 0u, "every mix of parts: water and air come and go over one heap, no memory taken early");
+            ok &= expect(log.heaps == heaps && log.alias_faults == 0u && log.faults == 0u, "every mix of parts: water, air, lamps and lines come and go over one heap, no memory taken early");
         }
     }
-    for (unsigned mix = 0u; mix < 128u; ++mix) {
+    for (unsigned mix = 0u; mix < 256u; ++mix) {
         RtPlanInput in_mix = traced();
         in_mix.sun = (mix & 1u) != 0u;
         in_mix.lamps = (mix & 2u) != 0u;
+        in_mix.lines = in_mix.lamps && (mix & 128u) != 0u;
         in_mix.indirect = (mix & 4u) != 0u;
         in_mix.reflect = (mix & 8u) != 0u;
         in_mix.clear = (mix & 16u) != 0u;
         in_mix.volume = (mix & 32u) != 0u;
         in_mix.guides = (mix & 64u) != 0u;
         RtPlanInput wide = in_mix;
-        wide.clear = wide.volume = true;
+        wide.clear = wide.volume = wide.lamps = wide.lines = true;
         const RtPlan layout = rt_plan(wide), as_run = rt_plan(in_mix);
         const RtSchedule own = rt_schedule(as_run), within = rt_schedule_in(layout, as_run);
         std::array<bool, 64> has{};
@@ -2006,7 +2042,7 @@ bool the_transient_images_share_memory_by_their_lives() {
             return found;
         };
         const auto not_in_life = [](const RtImageLife& life, std::uint32_t level) { return level < life.first || level > life.last; };
-        ok &= expect(own.count == within.count && outside(within, not_in_life) == 0u, "each pass of a frame without water or air finds its images in their lives of the layout");
+        ok &= expect(own.count == within.count && outside(within, not_in_life) == 0u, "each pass of a frame without water, air, lamps or lines finds its images in their lives of the layout");
         shifted += outside(own, not_in_life);
         empty_levels += outside(within, [&has](const RtImageLife& life, std::uint32_t) { return !has[life.first]; });
     }
@@ -4893,10 +4929,10 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
                 }
             }
         }
-        // The same nodes at the levels of a plan that has the clear layer and the air too (RtWalk::layout_plan): each once, every need
+        // The same nodes at the levels of a plan that has the clear layer, the air, the lamps and the lines too (RtWalk::layout_plan): each once, every need
         // kept, at the cost of a few levels more.
         RtPlanInput wide = in;
-        wide.clear = wide.volume = true;
+        wide.clear = wide.volume = wide.lamps = wide.lines = true;
         const RtSchedule within = rt_schedule_in(rt_plan(wide), plan);
         std::array<int, kRtNodeCount> level{};
         level.fill(-1);

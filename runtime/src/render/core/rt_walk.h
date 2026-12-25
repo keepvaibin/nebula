@@ -1989,13 +1989,13 @@ private:
     // them), those it names and lacks are made. False when one could not be made.
     bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
                                      const std::chrono::steady_clock::time_point* until = nullptr);
-    // The plan the images are laid out for: the frame's, with the clear layer and the air once a frame of this stage and these parts
-    // had them. Laid out for each frame's own plan, water leaving the view or a beam coming into it made the heap and its images anew
-    // (12 to 21 ms at 3840x2160 on Direct3D 12) and began every signal's history again.
+    // The plan the images are laid out for: the frame's, with the clear layer, the air, the lamps and the glowing lines once a frame of
+    // this stage and these parts had them. Laid out for each frame's own plan, water leaving the view or a beam or a line coming into it
+    // made the heap and its images anew (12 to 21 ms at 3840x2160 on Direct3D 12) and began every signal's history again.
     [[nodiscard]] RtPlan layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept;
     std::uint32_t layout_parts_ = 0u;
     std::uint64_t layout_stage_ = 0u;  // water_changes_
-    bool layout_clear_ = false, layout_volume_ = false;
+    bool layout_clear_ = false, layout_volume_ = false, layout_lamps_ = false, layout_lines_ = false;
     bool images_left_ = false;  // ensure_images stopped at its `until`: some are still to make
     double image_ms_per_byte_ = 0.0;  // the slowest so far: what the next one may take
     [[nodiscard]] bool follow_water_stage();
