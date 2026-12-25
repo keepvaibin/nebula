@@ -327,7 +327,7 @@ spinleverswitch	Bolt03_v(3)	metal	0.22	1							a bare metal (RTQA-023): metal, i
 starmanfort	Window_v	gloss	0.05	0							window: was painted; a window painted on a building: opaque and reflective, never see-through
 starpiece	StarPiece1_v	glass	0.015		1.78		1.0	0.12			a star bit: a clear coloured gem, its own colour kept
 starpiececluster	StarPieceClusterMat_v	glass	0.015		1.78		1.0	0.12			a star bit: a clear coloured gem, its own colour kept
-starpiececluster	StarPieceClusterMat_v(2)	glass	0.015		1.78		0.06	0.04			clear cut crystal (rt_census.rs CLEAR_CRYSTAL): the cluster's shell, the blue star it holds seen in it; as a dyed star bit it hid it, and the clusters were pale lilac
+starpiececluster	StarPieceClusterMat_v(2)										the crystal family's painted sheen, dust or screen warp: left out while tracing (the traced Fresnel mirror and the crystal's own refraction instead). It is the star's own mesh once more: traced as a gem it stood before the blue star, and the clusters were pale lilac	hidden
 starpiececluster	StarPieceClusterMat_v(3)	painted				0					a star bit cluster's glow layer, an added overlay, not a glass body (the transmit pass bent rays through it)
 starpiecedummy	StarPiece1_v	glass	0.015		1.78		1.0	0.12			a star bit: a clear coloured gem, its own colour kept
 starpiecedummy	StarPiece1_v(10)	glass	0.015		1.78		1.0	0.12			a star bit: a clear coloured gem, its own colour kept

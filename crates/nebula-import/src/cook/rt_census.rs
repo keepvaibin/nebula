@@ -92,12 +92,11 @@ pub const WHOLE_CRYSTALS: [(&str, &str); 1] = [("starduststartplanet", "CryA_v")
 pub const DEEP_STONE: Recipe = Recipe { body: Some(0.05), ..STAR_BIT };
 pub const DEEP_STONES: [(&str, &str); 1] = [("rock", "IndTex_v")];
 /// The Star Bits are coloured gems, not clear crystal: a red one is red and a yellow one
-/// yellow, their whole hue in what passes. A cluster's shell (StarPieceClusterMat_v(2)) is none: it holds the blue star, and dyed through
-/// it hid it (CLEAR_CRYSTALS).
+/// yellow, their whole hue in what passes. A cluster's second skin (StarPieceClusterMat_v(2)) is none: it is
+/// the star's own faces once more, for the painted sheen the game lays on them (CRYSTAL_SHELLS); traced, it hid the blue star.
 pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
 pub const STAR_BITS: [(&str, &str); 3] = [("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v")];
-pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
-    ("starpiececluster", "StarPieceClusterMat_v(2)"),
+pub const CLEAR_CRYSTALS: [(&str, &str); 6] = [
     ("crystalcage*", "CrackMat*"),
     ("capsulecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
@@ -129,12 +128,11 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 28] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 27] = [
     ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
     ("starpiececluster", "StarPieceClusterMat_v"),
-    ("starpiececluster", "StarPieceClusterMat_v(2)"),
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
@@ -161,7 +159,8 @@ pub const CRYSTAL_BODIES: [(&str, &str); 28] = [
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
-pub const CRYSTAL_SHELLS: [(&str, &str); 10] = [
+pub const CRYSTAL_SHELLS: [(&str, &str); 11] = [
+    ("starpiececluster", "StarPieceClusterMat_v(2)"),
     ("crystalcage*", "DustMat*"),
     ("capsulecage", "CrystalFaceMat*"),
     ("heavensdoorinsidecage", "CrystalFaceMat*"),

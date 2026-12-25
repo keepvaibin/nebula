@@ -23,6 +23,8 @@
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
 starpiece	own	50
 starpiececluster	own	50
+# The painted sheen over the cluster (rt_census.rs CRYSTAL_SHELLS) is left out while tracing, and is no lamp.
+starpiececluster/starpiececlustermat_v(2)	own	0
 starpiecemother	own	50
 kinopiogoodsstarpiece	own	50
 ticofatgoodsstarpiece	own	50
