@@ -3619,6 +3619,33 @@ bool the_signals_are_measured_only_when_asked() {
     return ok;
 }
 
+// A frame the built-in denoiser refuses, or one without its plug-in, is not composed: the raster's picture stands, never the rays' own.
+bool nothing_is_shown_as_its_rays_leave_it() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto frame = [&] {
+        ++world.frame_index;
+        return walk.frame(world.input());
+    };
+    ok &= expect(frame().factor, "a denoised frame is composed");
+    rt::fake::g_nrd.strange_picture = NEBULA_NRD_TRANSIENT + 1u;
+    const RtFrameReport refused = frame();
+    rt::fake::g_nrd.strange_picture = 0u;
+    ok &= expect(!refused.factor && refused.refused != 0u, "one whose passes are refused is not");
+    ok &= expect(frame().factor, "the next is again");
+    rt::use_nrd_library(nullptr);
+    const RtFrameReport without = frame();
+    rt::use_nrd_library(&rt::fake::nrd_stand_in());
+    ok &= expect(!without.factor && without.recorded == 0u, "without the plug-in nothing is traced");
+    walk.stop();
+    return ok;
+}
+
 // The shaders are told of an outside denoiser (g_more.z kRtRawSignals) with its guides alone.
 bool the_signals_go_raw_only_with_the_guides() {
     bool ok = true;
@@ -5853,6 +5880,7 @@ int main(int argc, char** argv) {
     ok &= the_open_sky_is_its_own_albedo();
     ok &= the_denoised_pictures_are_held_by_who_makes_them();
     ok &= bubbles_left_as_sprites_are_mirrored();
+    ok &= nothing_is_shown_as_its_rays_leave_it();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
