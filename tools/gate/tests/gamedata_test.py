@@ -114,8 +114,9 @@ class World:
         return gamedata.importer_tree_hash(GIT, self.tree)
 
 
-# The files of other folders that no data is made by: the crates' tests read them, and the rule check of the surfaces' code (census_invariants.rs).
-TESTS_OWN = r"native/tests/.*|tests/mods/.*|runtime/src/render/pbr/.*|runtime/include/galaxy/render/pbr/.*|runtime/shaders/pbr/.*"
+# The files of other folders that no data is made by: the crates' tests read them (the lava's shader too: lava_picture.rs compares one number),
+# and the rule check of the surfaces' code (census_invariants.rs).
+TESTS_OWN = r"native/tests/.*|tests/mods/.*|runtime/src/render/pbr/.*|runtime/include/galaxy/render/pbr/.*|runtime/shaders/pbr/.*|runtime/shaders/rt/rt_thick_lava\.hlsli"
 
 
 class Cases(unittest.TestCase):
