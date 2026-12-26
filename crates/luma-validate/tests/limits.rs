@@ -337,6 +337,58 @@ fn a_placed_mod_keeps_its_report_until_a_file_changes() {
     assert!(!check(Some(&now), &[installed("other.mod", Touches::default())]).full);
 }
 
+/// The user's item 5 of 2.0.1: the game converts a placed mod's Dolphin textures and keeps its notes in
+/// `layers/<layer>/textures/.dolphin/`. They were said to be illegal files of the mod (L306) at every start.
+#[test]
+fn the_games_notes_beside_a_placed_mods_textures_say_nothing() {
+    let at = Folder::new("notes");
+    at.write("luma.json", &manifest(&[LAYER]));
+    at.write("layers/base/textures/kuribo/KuriboBody.png", b"the converted one");
+    let check = |saved: Option<&Report>| match saved {
+        Some(saved) => start(Source::Folder(&at.0), saved, &[], None),
+        None => validate(&Input { source: Source::Folder(&at.0), game: None, installed: &[], platforms: &["windows-x64"], options: None, position: None }),
+    };
+    let before = check(None);
+    assert!(before.findings.is_empty(), "{:?}", before.findings);
+    let theirs = "tex1_8x8_00000000000000ff_14.png";
+    let notes = [
+        ("names", b"0123456789abcdef\n".to_vec()),
+        ("unmatched.txt", format!("# none of the game's\nRMGP01/{theirs}\n").into_bytes()),
+        ("RMGE01/tex1_8x8_000000000000000a_14.png", b"the converted one".to_vec()),
+        (&format!("RMGP01/{theirs}"), b"another region's".to_vec()),
+    ];
+    for (name, data) in &notes {
+        at.write(&format!("layers/base/textures/.dolphin/{name}"), data);
+    }
+    let with = check(None);
+    assert!(with.findings.is_empty(), "{:?}", with.findings);
+    // The notes are no change of the mod: its report stands, and still does when the game writes them anew.
+    assert_eq!(with.fingerprint, before.fingerprint);
+    assert!(!check(Some(&before)).full, "the notes made the mod another one");
+    at.write("layers/base/textures/.dolphin/names", b"fedcba9876543210, longer\n");
+    assert!(!check(Some(&before)).full, "the notes written anew made the mod another one");
+
+    // A .luma made from the folder has none of them, but the file set aside at its own place: on a game of that region
+    // it stands for a texture.
+    let out = Folder::new("notes-made");
+    let made = out.0.join("made.luma");
+    luma_validate::write::luma_from_folder(&at.0, &made).unwrap();
+    let names: Vec<String> = luma_validate::write::luma_entries(&at.0).unwrap().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["luma.json", &format!("layers/base/textures/RMGP01/{theirs}"), "layers/base/textures/kuribo/KuriboBody.png"]);
+    let packed = validate(&Input { source: Source::File(&made), game: None, installed: &[], platforms: &["windows-x64"], options: None, position: None });
+    assert!(packed.findings.is_empty(), "{:?}", packed.findings);
+
+    // In a .luma they are the maker's, and refused, each by its name; so is such a folder anywhere else in a mod.
+    let mut entries: Vec<E> = notes.iter().map(|(name, data)| file(&format!("layers/base/textures/.dolphin/{name}"), data)).collect();
+    entries.push(file("layers/base/textures/kuribo/KuriboBody.png", b"x"));
+    let packed = check_with(&luma(&[LAYER], &entries), None, &[]);
+    let said: Vec<(u16, &str)> = packed.findings.iter().map(|f| (f.code, f.file.as_str())).collect();
+    assert_eq!(said, [(306, "layers/base/textures/.dolphin/names"), (306, "layers/base/textures/.dolphin/unmatched.txt")]);
+    at.write("layers/base/.dolphin/names", b"x");
+    let elsewhere = check(None);
+    assert!(!elsewhere.findings.is_empty() && elsewhere.findings.iter().all(|f| f.code == 306 && f.file.starts_with("layers/base/.dolphin")), "{:?}", elsewhere.findings);
+}
+
 /// Four bytes that bring the CRC-32 of `data` followed by them to `want`.
 fn forge(data: &[u8], want: u32) -> [u8; 4] {
     let table: Vec<u32> = (0..256u32).map(|n| (0..8).fold(n, |c, _| if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 })).collect();

@@ -241,7 +241,8 @@ impl<W: Write> ZipWriter<W> {
 
 /// The files of an installed mod's folder that belong in its `.luma`, as (entry name, path): luma.json first, then
 /// every file under the top-level folders a `.luma` may have (luma.md 3), by name. Anything else at the top (what
-/// Nebula or the system put there) and every link is left out; a name a `.luma` may not hold is an error.
+/// Nebula or the system put there) and every link is left out, and the game's notes beside a layer's textures too, but
+/// for the files it set aside there ([`set_aside`]); a name a `.luma` may not hold is an error.
 pub fn luma_entries(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let manifest = folder.join("luma.json");
     if !fs::symlink_metadata(&manifest).map(|m| m.is_file()).unwrap_or(false) {
@@ -275,13 +276,36 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> io::Resul
             return Err(err(format!("{}: a name that is not UTF-8", entry.path().display())));
         };
         let name = format!("{prefix}/{file_name}");
-        if kind.is_dir() {
+        if kind.is_dir() && crate::is_the_games_notes(&name) {
+            out.extend(set_aside(&entry.path(), prefix));
+        } else if kind.is_dir() {
             walk(&entry.path(), &name, out)?;
         } else if kind.is_file() {
             out.push((name, entry.path()));
         }
     }
     Ok(())
+}
+
+/// The Dolphin files the game set aside in a placed layer's `textures/.dolphin` (`notes`) because the player's game has
+/// no such texture (another region's, say): as (entry name, path), each at the place under `textures` it came from. The
+/// folder holds them nowhere else, and on another player's game they may stand for a texture. The files it did match are
+/// not given: `textures` holds them under the game's names. One that `textures` holds again is not given either.
+pub fn set_aside(notes: &Path, textures: &str) -> Vec<(String, PathBuf)> {
+    let Some(folder) = notes.parent() else { return Vec::new() };
+    let list = fs::read_to_string(notes.join("unmatched.txt")).unwrap_or_default();
+    let mut names: Vec<&str> = list.lines().map(str::trim_end).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    names.sort_unstable();
+    names.dedup();
+    let is_file = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    names
+        .into_iter()
+        .map(|relative| (format!("{textures}/{relative}"), relative))
+        .filter(|(name, _)| name_problem(name).is_none())
+        .map(|(name, relative)| (name, notes.join(relative), folder.join(relative)))
+        .filter(|(_, kept, again)| is_file(kept) && !again.exists())
+        .map(|(name, kept, _)| (name, kept))
+        .collect()
 }
 
 /// A `.luma` at `out` from an installed mod's folder (luma_entries).

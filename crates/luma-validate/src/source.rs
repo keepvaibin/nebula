@@ -378,8 +378,18 @@ fn io_phrase(e: &std::io::Error, general: &'static str) -> &'static str {
     }
 }
 
-/// Lists a folder: files, folders, and links (never followed). Depth is bounded so a loop of junctions cannot hang.
-/// An error is the phrase saying why and the path it happened at.
+/// Whether an entry of a placed mod's folder is the game's own folder of notes, `layers/<layer>/textures/.dolphin`, or
+/// lies in it. The game keeps there the Dolphin files (`tex1_...`) it gave its own names, which it matched them with and
+/// which it has no texture for (galaxy::textures::convert_dolphin_pack). It is no part of the mod: a folder's check
+/// passes over it, and a `.luma` made from the folder leaves it out (write::luma_entries). In a `.luma` nobody but the
+/// mod's maker can have put it there: L306.
+pub fn is_the_games_notes(name: &str) -> bool {
+    let mut parts = name.split('/');
+    parts.next() == Some("layers") && parts.next().is_some() && parts.next() == Some("textures") && parts.next() == Some(".dolphin")
+}
+
+/// Lists a folder: files, folders, and links (never followed), without the game's own notes. Depth is bounded so a loop
+/// of junctions cannot hang. An error is the phrase saying why and the path it happened at.
 fn walk(root: &Path, prefix: &str, items: &mut Vec<Item>, depth: u32) -> Result<(), (&'static str, String)> {
     if depth > 64 {
         return Err(("Open.TooDeep", prefix.to_string()));
@@ -405,6 +415,9 @@ fn walk(root: &Path, prefix: &str, items: &mut Vec<Item>, depth: u32) -> Result<
         } else {
             EntryKind::Device
         };
+        if kind == EntryKind::Folder && is_the_games_notes(&name) {
+            continue;
+        }
         items.push(Item { name: name.clone(), utf8, kind: kind.clone(), size: meta.len(), time: written_at(&meta) });
         if kind == EntryKind::Folder {
             walk(root, &name, items, depth + 1)?;
