@@ -119,6 +119,8 @@ Switch, PlayStation, and Steam controllers aim using their built-in gyroscope:
 * Rotating left or right moves the pointer horizontally.
 * Tilting up or down moves the pointer vertically.
 
+On Android, **CONTROLS** > **Use device motion with controller** (off by default; `device_motion_with_controller` in `runtime_settings.ini`) aims, tilts and shakes with the phone's or handheld's own sensors while the controller has no gyroscope. A controller's own gyroscope always wins. In co-star mode the device's motion is player 1's.
+
 Gyro aiming works whether you hold the controller flat or upright. At `gyro_sensitivity=1`, turning 40 degrees spans one full screen width. Nebula recalibrates gyro drift whenever the controller rests. Pointing past the viewport hides the pointer (like a Wii Remote), and turning back brings it back into view.
 
 ### Touchpad

@@ -145,6 +145,19 @@ int main() {
     write_text(settings_path, "menu_text_size=5000\ncontrols_version=2\n");
     galaxy::load_runtime_settings_from_file();
     passed &= expect(galaxy::get_runtime_settings().menu_text_size == 200u, "a menu text size past the end is held at it");
+    passed &= expect(!galaxy::get_runtime_settings().device_motion, "a settings file without device motion means off");
+    write_text(settings_path, "device_motion_with_controller=1\ncontrols_version=2\n");
+    galaxy::load_runtime_settings_from_file();
+    passed &= expect(galaxy::get_runtime_settings().device_motion, "device_motion_with_controller=1 loads");
+    passed &= expect(galaxy::save_runtime_settings_to_file(), "device motion saves");
+    {
+        std::ifstream saved(settings_path, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+        passed &= expect(text.find("device_motion_with_controller=1\n") != std::string::npos, "and is kept in the file");
+    }
+    passed &= expect(!galaxy::RuntimeSettings{}.device_motion, "device motion is off by default");
+    write_text(settings_path, "menu_text_size=200\ncontrols_version=2\n");
+    galaxy::load_runtime_settings_from_file();
     passed &= expect(galaxy::get_runtime_settings().focus_loss == galaxy::FocusLoss::KeepRunning, "focus loss keeps running by default");
     write_text(settings_path, "focus_loss=pause\ncontrols_version=2\n");
     galaxy::load_runtime_settings_from_file();

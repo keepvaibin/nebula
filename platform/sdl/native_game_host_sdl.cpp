@@ -12,6 +12,7 @@
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/input/co_star.h"
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input/extension_devices.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/live_controls_engine.h"
@@ -69,11 +70,19 @@ constexpr float kTouchTargetPadDp = 24.0f;
 constexpr std::int32_t kStarPointerModeTitle = 4;
 
 const in::ControlsConfig& live_controls() {
-    static in::ControlsConfig config = in::get_controls_config();
+#if defined(__ANDROID__)
+    // With the device lending its sensors, a family with none of its own plays as one with motion (device_motion.h).
+    const bool lent = galaxy::get_runtime_settings().device_motion;
+#else
+    constexpr bool lent = false;
+#endif
+    static bool was_lent = lent;
+    static in::ControlsConfig config = in::device_motion_controls(lent, in::get_controls_config());
     static std::uint64_t generation = in::controls_config_generation();
-    if (const std::uint64_t now = in::controls_config_generation(); now != generation) {
-        config = in::get_controls_config();
+    if (const std::uint64_t now = in::controls_config_generation(); now != generation || lent != was_lent) {
+        config = in::device_motion_controls(lent, in::get_controls_config());
         generation = now;
+        was_lent = lent;
     }
     return config;
 }
@@ -596,6 +605,8 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         live.touch_dy = motion.touch_dy;
         live.gravity_valid = motion.imu_live && motion.gravity_valid;
         live.gravity = motion.gravity;
+        // The device's accelerometer alone (it has no gyroscope): tilt and shake, the stick keeps the pointer.
+        live.gyro_missing = motion.imu_live && !motion.has_gyro;
         const bool shaking = motion.shake_until_us != 0u && now_us < motion.shake_until_us;
         live.shake_remote = shaking && tuning.motion_shake == in::MotionShake::Remote;
         live.shake_nunchuk = shaking && tuning.motion_shake == in::MotionShake::Nunchuk;

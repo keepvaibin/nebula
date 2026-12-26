@@ -834,7 +834,7 @@ ControlsConfig sanitize_controls_config(ControlsConfig config) noexcept {
         if (!scheme_has_motion(static_cast<ControlScheme>(s))) {
             tuning.motion_shake = MotionShake::Off;
             tuning.gyro_pointer = false;
-            tuning.gyro_sensitivity = defaults.gyro_sensitivity;
+            // Its gyro sensitivity stays: the device's sensors may stand in for a gyroscope (input/device_motion.h).
         }
         if (!scheme_has_touch(static_cast<ControlScheme>(s))) {
             tuning.touch_pointer = false;
@@ -867,6 +867,17 @@ std::string format_controls_settings(const ControlsConfig& config) {
         }
         text += "tune." + prefix + "pointer_speed=" + format_float_c(tuning.pointer_speed) + "\n";
         text += "tune." + prefix + "invert_pointer_y=" + (tuning.invert_pointer_y ? "1" : "0") + "\n";
+        // A family with no sensors of its own: these two tune the device's while they stand in (input/device_motion.h),
+        // and are written once changed.
+        if (scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
+            const SchemeTuning defaults = default_scheme_tuning(scheme);
+            if (tuning.gyro_sensitivity != defaults.gyro_sensitivity) {
+                text += "tune." + prefix + "gyro_sensitivity=" + format_float_c(tuning.gyro_sensitivity) + "\n";
+            }
+            if (tuning.shake_sensitivity != defaults.shake_sensitivity) {
+                text += "tune." + prefix + "shake_sensitivity=" + std::to_string(tuning.shake_sensitivity) + "\n";
+            }
+        }
         if (scheme_has_motion(scheme)) {
             text += "tune." + prefix + "motion=" +
                     kMotionNames[static_cast<std::size_t>(tuning.motion_shake) % 3u] + "\n";

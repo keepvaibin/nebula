@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input/live_controls_engine.h"
 
 #if defined(_WINDOWS_) || defined(_INC_WINDOWS)
@@ -378,12 +379,33 @@ void gyro_shows_a_pointer_it_did_not_hide() {
     check(hold(menu, host, 0.02f, 30).input.pointer_on, "a menu opened then has its pointer");
 }
 
+// The device's sensors on a controller with none of its own (input/device_motion.h): its gyro turns aim the pointer as
+// a controller's own do; with the setting off, or a device with no gyroscope, the stick keeps the pointer.
+void device_motion_aims() {
+    const auto defaults = default_controls_config();
+    const auto aim = [&](bool lent, bool gyro_missing) {
+        const auto config = device_motion_controls(lent, defaults);
+        LiveControlsEngine engine; Host host;
+        LivePad pad; pad.sample.connected = true; pad.sample.scheme = ControlScheme::Xbox; pad.device_slot = 0;
+        pad.imu_live = true; pad.gyro_missing = gyro_missing;
+        LiveControlsFrame frame{config}; frame.window_focused = true; frame.use_pads = true; frame.pads = std::span(&pad, 1);
+        frame.context = PlayContext::Play;
+        LiveControlsResult result;
+        for (int i = 0; i < 30; ++i) { pad.gyro_x = 0.02f; host.advance(); result = engine.sample(frame, host); }
+        return result.pointer_owner == PointerSource::Gyro;
+    };
+    check(aim(true, false), "the device's gyroscope aims for a controller without one");
+    check(!aim(false, false), "with the setting off it does not");
+    check(!aim(true, true), "a device with no gyroscope leaves the pointer to the stick");
+}
+
 int main() {
     try {
         gyro_shows_a_pointer_it_did_not_hide();
         resting_gyro_keeps_icons();
         gesture_pictures_by_device();
         families_and_keyboard(); mouse_samples(); motion_context_and_instances(); host_controls_and_device_motion();
+        device_motion_aims();
         no_look_no_host_work(); resting_mouse_over_host_menu();
         std::cout << "live controls families, mouse, motion, context, host controls and independent state passed\n";
         return 0;

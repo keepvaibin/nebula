@@ -48,7 +48,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private static final String TAG = "Nebula";
     private SensorManager sensors;
     private boolean started;          // between onStart and onStop
-    private boolean motionListened;   // the phone's sensors registered (syncPhoneMotion)
+    private int motionListened;       // whom the phone's sensors are registered for (DeviceMotion, syncPhoneMotion)
+    private final float[] screenSample = new float[3];
     private final float[] phoneGyro = new float[3];
     // Controllers' own motion sensors, every sample, to libmain.so.
     private final PadSensors padSensors = new PadSensors(this, new PadSensors.Sink() {
@@ -108,6 +109,9 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeSurfaceWithdrawn();
     static native void nativeSurfaceReturned();
     static native void nativePhoneMotion(float ax, float ay, float az, float gx, float gy, float gz, long timeNs);
+    static native void nativeDeviceSensors(boolean gyroscope, boolean accelerometer);
+    static native boolean nativeDeviceMotionWanted();
+    static native void nativeDeviceMotion(int type, long timeNs, float x, float y, float z);
     static native void nativePanelRate(float hz, float evenHz);
     static native void nativeCutouts(int[] sides);
     static native boolean nativeEvenRefreshAsked();
@@ -543,6 +547,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             nativeSetVisible(true);
             soundFocus.start();
             started = true;
+            reportDeviceSensors();
             syncPhoneMotion();
             padSensors.start();
             gameModeHandler.removeCallbacks(gameModePoll);
@@ -551,49 +556,67 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     }
 
     // The phone's own sensors are the touch controls' remote: read while the game is in sight and the touch controls are
-    // the way it is played (Phone, or Auto with no controller in hand), never while a controller is (a hand moving the
-    // phone beside a USB-C pad would shake Mario's spin).
+    // the way it is played (Phone, or Auto with no controller in hand). While a controller is, only with "Use device
+    // motion with controller" (off by default: a hand moving the phone beside a USB-C pad would shake Mario's spin) and
+    // only for a controller with no gyroscope of its own; libmain.so says when.
     private void syncPhoneMotion() {
-        final boolean listen = started && controlsWanted;
-        if (listen != motionListened) {
-            motionListened = listen;
-            listenToPhoneMotion(listen);
+        final int listen = DeviceMotion.listen(started, controlsWanted, started && nativeDeviceMotionWanted());
+        if (listen != motionListened && sensorManager() != null) {
+            DeviceMotion.change(motionListened, listen, motionSensors);
         }
+        motionListened = listen;
     }
 
-    // The phone's own sensors: tilt for the sections the game steers by tilting, a shake for the spin.
-    private void listenToPhoneMotion(boolean listen) {
+    // Called by libmain.so (host_window_sdl.cpp, on SDL's thread): a controller began or stopped wanting the sensors.
+    public void deviceMotionChanged() {
+        runOnUiThread(this::syncPhoneMotion);
+    }
+
+    private SensorManager sensorManager() {
         if (sensors == null) {
             sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         }
-        if (sensors == null) {
-            return;
-        }
-        if (!listen) {
-            sensors.unregisterListener(this);
-            return;
-        }
-        final Sensor accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        final Sensor gyroscope = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        if (accelerometer != null) {
-            sensors.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME);
-        }
-        if (gyroscope != null) {
-            sensors.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME);
-        }
+        return sensors;
     }
+
+    private void reportDeviceSensors() {
+        final SensorManager manager = sensorManager();
+        nativeDeviceSensors(manager != null && manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null,
+            manager != null && manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null);
+    }
+
+    // The phone's own sensors: tilt for the sections the game steers by tilting, a shake for the spin, and, for a
+    // controller, the pointer.
+    private final DeviceMotion.Sensors motionSensors = new DeviceMotion.Sensors() {
+        @Override
+        public void stop() {
+            sensors.unregisterListener(GameActivity.this);
+        }
+
+        @Override
+        public void start(int period) {
+            final Sensor accelerometer = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            final Sensor gyroscope = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (accelerometer != null) {
+                sensors.registerListener(GameActivity.this, accelerometer, period);
+            }
+            if (gyroscope != null) {
+                sensors.registerListener(GameActivity.this, gyroscope, period);
+            }
+        }
+    };
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        // From the phone's axes to the screen's as it is turned: x right, y up, z out of the glass.
         final Display display = windowDisplay();
-        final int rotation = display != null ? display.getRotation() : Surface.ROTATION_0;
-        final float dx = event.values[0];
-        final float dy = event.values[1];
-        final float x = rotation == Surface.ROTATION_90 ? -dy : rotation == Surface.ROTATION_180 ? -dx : rotation == Surface.ROTATION_270 ? dy : dx;
-        final float y = rotation == Surface.ROTATION_90 ? dx : rotation == Surface.ROTATION_180 ? -dy : rotation == Surface.ROTATION_270 ? -dx : dy;
-        final float z = event.values[2];
-        if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+        DeviceMotion.screenAxes(display != null ? display.getRotation() : Surface.ROTATION_0, event.values[0],
+            event.values[1], event.values[2], screenSample);
+        final float x = screenSample[0];
+        final float y = screenSample[1];
+        final float z = screenSample[2];
+        if (motionListened == DeviceMotion.CONTROLLER) {
+            nativeDeviceMotion(event.sensor.getType(), event.timestamp, x, y, z);
+        } else if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
             phoneGyro[0] = x;
             phoneGyro[1] = y;
             phoneGyro[2] = z;

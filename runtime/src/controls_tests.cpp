@@ -5,6 +5,8 @@
 
 #include "galaxy/display_aspect.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/input/device_motion.h"
+#include "galaxy/ui/controls_rows.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/menu_pads.h"
 #include "galaxy/native_input.h"
@@ -2100,6 +2102,119 @@ void test_touch_tuning() {
     expect(std::string(pointer_source_name(PointerSource::Touch)) == "touch", "the touch source's name");
 }
 
+// "Use device motion with controller" (Android): whose motion the device's sensors are, what a controller's tuning then
+// is, the axes, the rows, and the file.
+void test_device_motion() {
+    using galaxy::RuntimeInputMode;
+    using galaxy::ui::ControlsRow;
+    using Mode = RuntimeInputMode;
+    constexpr MotionPad none{}, plain{true}, gyro{true, true}, second{true, false, true}, second_gyro{true, true, true};
+    struct Case {
+        const char* what;
+        bool enabled;
+        std::array<MotionPad, 4> pads;
+        Mode mode;
+        bool wii_remote, accelerometer;
+        int borrower;
+    };
+    const Case cases[] = {
+        {"the setting off", false, {plain}, Mode::Auto, false, true, -1},
+        {"a controller with no gyroscope", true, {plain}, Mode::Auto, false, true, 0},
+        {"controller only", true, {none, plain}, Mode::Controller, false, true, 1},
+        {"no controller: the touch controls' remote, as before", true, {}, Mode::Auto, false, true, -1},
+        {"its own gyroscope wins", true, {gyro}, Mode::Auto, false, true, -1},
+        {"either player-1 controller's gyroscope wins", true, {plain, gyro}, Mode::Auto, false, true, -1},
+        {"two without one: the first", true, {plain, plain}, Mode::Auto, false, true, 0},
+        {"co-star: player 2 never", true, {second, plain}, Mode::Auto, false, true, 1},
+        {"co-star: player 2's gyroscope is its own affair", true, {plain, second_gyro}, Mode::Auto, false, true, 0},
+        {"a real Wii Remote in hand", true, {plain}, Mode::Auto, true, true, -1},
+        {"Phone", true, {plain}, Mode::Phone, false, true, -1},
+        {"keyboard and mouse", true, {plain}, Mode::KeyboardMouse, false, true, -1},
+        {"Wii Remote mode", true, {plain}, Mode::RealWiimote, false, true, -1},
+        {"Wii Remote motion mode", true, {plain}, Mode::WiimoteMotion, false, true, -1},
+        {"a device with no accelerometer", true, {plain}, Mode::Auto, false, false, -1},
+    };
+    for (const Case& c : cases) {
+        expect(device_motion_pad(c.enabled, c.pads, c.mode, c.wii_remote, c.accelerometer) == c.borrower,
+               (std::string("device motion's pad: ") + c.what).c_str());
+    }
+
+    // Every pair of controllers in every state: never two sources for one player, never sensors nobody uses.
+    unsigned broken = 0u;
+    for (unsigned bits = 0u; bits < (1u << 9); ++bits) {
+        for (const Mode mode : {Mode::Auto, Mode::KeyboardMouse, Mode::Controller, Mode::RealWiimote, Mode::Phone, Mode::WiimoteMotion}) {
+            const std::array<MotionPad, 2> pair{MotionPad{(bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u},
+                                                MotionPad{(bits & 8u) != 0u, (bits & 16u) != 0u, (bits & 32u) != 0u}};
+            const bool enabled = (bits & 64u) != 0u, wii_remote = (bits & 128u) != 0u, accelerometer = (bits & 256u) != 0u;
+            const auto players_one = [](const MotionPad& pad) { return pad.connected && !pad.second_player; };
+            const bool may = enabled && (mode == Mode::Auto || mode == Mode::Controller) && !wii_remote && accelerometer &&
+                             (players_one(pair[0]) || players_one(pair[1])) && !(players_one(pair[0]) && pair[0].own_gyro) &&
+                             !(players_one(pair[1]) && pair[1].own_gyro);
+            const int got = device_motion_pad(enabled, pair, mode, wii_remote, accelerometer);
+            const int wanted = !may ? -1 : players_one(pair[0]) ? 0 : 1;
+            broken += got == wanted ? 0u : 1u;
+        }
+    }
+    expect(broken == 0u, ("whose motion, every pair of controllers: " + std::to_string(broken) + " wrong").c_str());
+
+    const ControlsConfig defaults = default_controls_config();
+    expect(device_motion_controls(false, defaults) == defaults, "device motion off: every controller plays as before");
+    const ControlsConfig lent = device_motion_controls(true, defaults);
+    for (std::size_t s = 0; s < kControlSchemeCount; ++s) {
+        const auto scheme = static_cast<ControlScheme>(s);
+        if (scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
+            expect(lent.tune(scheme).gyro_pointer && lent.tune(scheme).motion_shake == MotionShake::Remote,
+                   "a family with no sensors aims and shakes by the device's");
+        } else {
+            expect(lent.tune(scheme) == defaults.tune(scheme), "a family with sensors keeps its own choices");
+        }
+    }
+
+    const float screen[3] = {1.0f, 2.0f, 3.0f};
+    float pad_axes[3]{};
+    screen_to_pad_axes(screen, pad_axes);
+    expect(pad_axes[0] == 1.0f && pad_axes[1] == 3.0f && pad_axes[2] == -2.0f, "the screen's axes as a controller's");
+
+    // The page's rows.
+    const auto rows = [&](ControlScheme scheme, bool device, bool on, bool sensors) {
+        galaxy::ui::ControlsSensors have{sensors, sensors, false, device, on};
+        return galaxy::ui::controls_tail_rows(scheme, defaults.tune(scheme), have);
+    };
+    const auto at = [](const std::vector<ControlsRow>& list, ControlsRow row) {
+        return static_cast<int>(std::find(list.begin(), list.end(), row) - list.begin());
+    };
+    const auto has = [&](const std::vector<ControlsRow>& list, ControlsRow row) { return at(list, row) < static_cast<int>(list.size()); };
+    expect(!has(rows(ControlScheme::Xbox, false, true, false), ControlsRow::DeviceMotion) &&
+               rows(ControlScheme::Xbox, false, true, false) == rows(ControlScheme::Xbox, false, false, false) &&
+               !has(rows(ControlScheme::PlayStation, false, true, true), ControlsRow::DeviceMotion),
+           "no row and no change but on a device that can lend its sensors (Android)");
+    expect(!has(rows(ControlScheme::Keyboard, true, true, false), ControlsRow::DeviceMotion), "the keyboard has no such row");
+    const auto off = rows(ControlScheme::Xbox, true, false, false);
+    expect(has(off, ControlsRow::DeviceMotion) && !has(off, ControlsRow::GyroSensitivity) && !has(off, ControlsRow::ShakeSensitivity),
+           "off: the row alone");
+    const auto on = rows(ControlScheme::Xbox, true, true, false);
+    expect(at(on, ControlsRow::GyroSensitivity) == at(on, ControlsRow::DeviceMotion) + 1 && has(on, ControlsRow::ShakeSensitivity) &&
+               !has(on, ControlsRow::Pointer) && !has(on, ControlsRow::MotionShake),
+           "on: the gyro and shake sensitivities with it");
+    const auto own = rows(ControlScheme::PlayStation, true, true, true);
+    expect(at(own, ControlsRow::GyroSensitivity) == at(own, ControlsRow::DeviceMotion) + 1, "beside Gyro sensitivity");
+
+    // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
+    expect(format_controls_settings(defaults).find("tune.xbox.gyro_sensitivity") == std::string::npos &&
+               format_controls_settings(defaults).find("tune.xbox.shake_sensitivity") == std::string::npos,
+           "the defaults' file is as before");
+    ControlsConfig changed = defaults;
+    changed.tune(ControlScheme::Xbox).gyro_sensitivity = 2.0f;
+    changed.tune(ControlScheme::Xbox).shake_sensitivity = 5;
+    ControlsConfig read = default_controls_config();
+    std::istringstream text(format_controls_settings(changed));
+    for (std::string line; std::getline(text, line);) {
+        const std::size_t eq = line.find('=');
+        (void)apply_controls_setting(read, line.substr(0, eq), line.substr(eq + 1u));
+    }
+    expect(read == changed, "they survive the file");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2137,6 +2252,7 @@ int main(int argc, char** argv) {
     test_keyboard_icons();
     test_shared_bindings();
     test_touch_tuning();
+    test_device_motion();
     if (g_failures != 0) {
         std::cerr << g_failures << " controls test(s) failed\n";
         return 1;

@@ -791,6 +791,10 @@ ControlsSensors controls_sensors() {
     ControlsSensors have;
     have.sensors = have.gyro = galaxy::input::scheme_has_motion(s_controls_scheme);
     have.touch = galaxy::input::scheme_has_touch(s_controls_scheme);
+#if defined(__ANDROID__)
+    have.device = true;
+#endif
+    have.device_on = s_runtime_draft.device_motion;
     std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
     const std::size_t count = galaxy::host::connected_controllers(connected);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1498,6 +1502,11 @@ void adjust_native_setting_unlogged(int delta) {
             runtime.co_star = !runtime.co_star;
             return;
         }
+        case ControlsRow::DeviceMotion: {
+            RuntimeSettings& runtime = s_runtime_draft;
+            runtime.device_motion = !runtime.device_motion;
+            return;
+        }
         case ControlsRow::PairJoyCon:
             if (delta > 0) open_joycon_pairing();
             return;
@@ -1518,6 +1527,7 @@ void adjust_native_setting_unlogged(int delta) {
                 for (const auto& action : mod_action_list()) {
                     mod_binds_draft(s_controls_scheme)[mod_action_key(action)] = {};
                 }
+                s_runtime_draft.device_motion = false;  // one value, a row of this page as of every controller's
             }
             return;
         default: return;  // the remote's status: shown only
@@ -6585,6 +6595,8 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         std::snprintf(text, sizeof(text), "TOUCHPAD SENSITIVITY: %.1f",
                       static_cast<double>(tuning.touch_sensitivity));
         return text;
+    case ControlsRow::DeviceMotion:
+        return std::string("USE DEVICE MOTION WITH CONTROLLER: ") + on_off(s_runtime_draft.device_motion);
     case ControlsRow::GyroSensitivity:
         std::snprintf(text, sizeof(text), "GYRO SENSITIVITY: %.1f",
                       static_cast<double>(tuning.gyro_sensitivity));
@@ -8114,6 +8126,9 @@ NativeSettingsView build_native_settings_view() {
             if (row == view.selected) {
                 switch (info.kind) {
                 case ControlsRow::CoStar: view.help = "A SECOND PLAYER HELPS WITH A CONTROLLER OR A MOUSE"; break;
+                case ControlsRow::DeviceMotion:
+                    view.help = "AIM, TILT AND SHAKE WITH THIS DEVICE WHEN THE CONTROLLER HAS NO GYROSCOPE";
+                    break;
                 case ControlsRow::TouchSize:
                     view.help = "SAVED FOR EACH SCREEN SIZE AND ORIENTATION. AUTO SIZES THE BUTTONS FOR THIS SCREEN";
                     break;

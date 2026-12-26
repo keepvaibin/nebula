@@ -34,6 +34,7 @@ enum class ControlsRow {
     MotionShake,
     ShakeSensitivity,
     Pointer,
+    DeviceMotion,  // runtime_settings device_motion (Android): one value, on every controller's page (input/device_motion.h)
     GyroSensitivity,
     TouchSensitivity,
     WiimoteStatus,  // the Wii Remote modes: what the remote has and how it points (shown, not changed)
@@ -52,6 +53,8 @@ struct ControlsSensors {
     bool sensors = false;
     bool gyro = false;
     bool touch = false;
+    bool device = false;     // this device can lend its own sensors to a controller (Android)
+    bool device_on = false;  // and the player has asked it to (RuntimeSettings::device_motion)
 };
 
 // BUTTON SIZE's steps, in percent; 0 (Auto): as large as the game makes them for this screen. Kept for the screen as it
@@ -76,14 +79,17 @@ inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, 
             rows.push_back(ControlsRow::VibrationStrength);
         }
     }
+    // A family with no sensors of its own has the device's while the setting is on: their two sensitivities.
+    const bool lent = have.device && have.device_on && input::scheme_is_gamepad(scheme) && !input::scheme_has_motion(scheme);
     // The pointer's source where the controller has more than its stick, each source's sensitivity while it points.
-    if (have.gyro || have.touch) {
-        rows.push_back(ControlsRow::Pointer);
-        if (tuning.gyro_pointer && have.gyro) rows.push_back(ControlsRow::GyroSensitivity);
-        if (tuning.touch_pointer && have.touch) rows.push_back(ControlsRow::TouchSensitivity);
-    }
+    if (have.gyro || have.touch) rows.push_back(ControlsRow::Pointer);
+    if (have.device && input::scheme_is_gamepad(scheme)) rows.push_back(ControlsRow::DeviceMotion);
+    if (lent || (tuning.gyro_pointer && have.gyro)) rows.push_back(ControlsRow::GyroSensitivity);
+    if (tuning.touch_pointer && have.touch) rows.push_back(ControlsRow::TouchSensitivity);
     if (have.sensors) {
         rows.push_back(ControlsRow::MotionShake);
+        rows.push_back(ControlsRow::ShakeSensitivity);
+    } else if (lent) {
         rows.push_back(ControlsRow::ShakeSensitivity);
     }
     rows.push_back(ControlsRow::Reset);

@@ -146,6 +146,7 @@ SETTING_OLD(Config, "hud_internal_resolution", "-", "0|1", "nothing: the HUD is 
 // ---- runtime_settings.ini
 SETTING_RUNTIME(InputMode, input_mode, "input_mode", InputModes(), Controls, InputMode, Confirm, "-yy", "Input", "real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android")
 SETTING_RUNTIME(CoStar, co_star, "co_star", Bool(), Controls, CoStar, Now, "-y-", "Co-Star", "Windows' host and the SDL host (Linux, Android, macOS, iOS)")
+SETTING_RUNTIME(DeviceMotion, device_motion, "device_motion_with_controller", Bool(), Controls, DeviceMotion, Now, "-y-", "Use device motion with controller", "Android; a controller")
 SETTING_RUNTIME(AudioMaster, audio.master, "audio_master_gain", Gain(), Audio, AudioMaster, Now, "-yy", "Master", "the engine accepts up to 4 in a file")
 SETTING_RUNTIME(AudioMusic, audio.music, "audio_music_gain", Gain(), Audio, AudioMusic, Now, "-yy", "Music", "")
 SETTING_RUNTIME(AudioSfx, audio.sfx, "audio_sfx_gain", Gain(), Audio, AudioSfx, Now, "-yy", "Sound effects", "")
@@ -199,7 +200,7 @@ SETTING_TUNE(TriggerThreshold, trigger_threshold, "trigger_threshold", Number(0.
 SETTING_TUNE(PointerSpeed, pointer_speed, "pointer_speed", Number(0.2f, 6.0f, 0.2f, 0.1f, 10.0f), Controls, PointerSpeed, Now, "-yy", "Pointer speed", "")
 SETTING_TUNE(InvertPointerY, invert_pointer_y, "invert_pointer_y", Bool(), Controls, InvertPointerY, Now, "-yy", "Invert pointer Y", "")
 SETTING_TUNE(GyroPointer, gyro_pointer, "gyro_pointer", Bool(), Controls, Pointer, Now, "-yy", "Gyro pointer (right stick: camera)", "the pad has a gyroscope; one choice with touch_pointer")
-SETTING_TUNE(GyroSensitivity, gyro_sensitivity, "gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, GyroSensitivity, Now, "-yy", "Gyro sensitivity", "the pad has a gyroscope")
+SETTING_TUNE(GyroSensitivity, gyro_sensitivity, "gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, GyroSensitivity, Now, "-yy", "Gyro sensitivity", "the pad has a gyroscope, or the device lends its own")
 SETTING_TUNE(TouchPointer, touch_pointer, "touch_pointer", Bool(), Controls, Pointer, Now, "-yy", "Touchpad pointer", "the pad has a touchpad; one choice with gyro_pointer")
 SETTING_TUNE(TouchSensitivity, touch_sensitivity, "touch_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, TouchSensitivity, Now, "-yy", "Touchpad sensitivity", "the pad has a touchpad")
 SETTING_TUNE(PointerHideSeconds, pointer_hide_seconds, "pointer_hide_seconds", Number(0.0f, 30.0f, 1.0f, 0.0f, 60.0f), Controls, PointerHide, Now, "-yy", "Hide idle pointer (s)", "a controller")
