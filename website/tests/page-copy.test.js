@@ -39,14 +39,18 @@ test('wording changes render as safe plain text, and required fields cannot disa
   assert.throws(() => renderPageText(template, copy, null), /Missing page text: text.hero.intro/);
 });
 
-test('the trailer box shows only once its address is filled in', () => {
+test('the trailer plays under the title once its address is filled in', () => {
   const route = routes.find((p) => p.path === 'v2/');
   const template = readFileSync(resolve(root, route.template), 'utf8');
   const copy = JSON.parse(readFileSync(resolve(root, route.copy), 'utf8'));
   copy.trailer_url = '';
-  assert.doesNotMatch(renderPageText(template, copy, null), /The v2 trailer/);
-  copy.trailer_url = 'https://example.com/trailer';
+  assert.doesNotMatch(renderPageText(template, copy, null), /<iframe/);
+  copy.trailer_url = 'https://www.youtube.com/watch?v=abcdefghijk';
   const filled = renderPageText(template, copy, null);
-  assert.match(filled, /The v2 trailer/);
-  assert.match(filled, /href="https:\/\/example\.com\/trailer"/);
+  assert.match(filled, /<iframe\s+src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk"/);
+  assert.match(filled, /href="https:\/\/www\.youtube\.com\/watch\?v=abcdefghijk"/);
+  assert.ok(filled.indexOf('</h1>') < filled.indexOf('<iframe'));
+  assert.ok(filled.indexOf('<iframe') < filled.indexOf('class="page-toc"'));
+  copy.trailer_url = 'https://example.com/trailer';
+  assert.throws(() => renderPageText(template, copy, null), /Not the address of a video/);
 });

@@ -1,3 +1,5 @@
+import { videoEmbed } from './video-embed.mjs';
+
 const escapeHtml = (value) =>
   String(value)
     .replaceAll('&', '&amp;')
@@ -20,6 +22,11 @@ export function renderPageText(template, copy, downloads) {
       return downloads ? downloads.total.toLocaleString('en-US') : 'Unavailable';
     if (key === 'downloads.stars')
       return Number.isSafeInteger(downloads?.stars) ? downloads.stars.toLocaleString('en-US') : '—';
+    if (key === 'trailer_player') {
+      const player = videoEmbed(copy.trailer_url);
+      if (!player) throw new Error(`Not the address of a video: ${copy.trailer_url}`);
+      return escapeHtml(player.src);
+    }
     let value = copy;
     for (const part of key.split('.')) {
       if (!value || !Object.hasOwn(value, part)) throw new Error(`Missing page text: ${key}`);

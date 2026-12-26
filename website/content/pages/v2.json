@@ -1,6 +1,6 @@
 {
   "page": "/v2/",
-  "trailer_url": "",
+  "trailer_url": "https://www.youtube.com/watch?v=8BU9nsm_LFw",
   "metadata": {
     "title": "Nebula v2 — Native Super Mario Galaxy PC Port",
     "description": "Native code from the Petari decompilation, every language, Windows, Linux, macOS, Android, iPhone and iPad, more controllers, mods and 35 achievements."
@@ -30,6 +30,10 @@
       "title_1": "Nebula v2",
       "paragraph_2": "What is new in Nebula v2."
     },
+    "trailer": {
+      "title_1": "The Nebula v2 trailer",
+      "link_1": "Watch on YouTube ↗"
+    },
     "contents": {
       "aria_label_1": "On this page",
       "link_1": "OVERVIEW",
@@ -42,11 +46,7 @@
       "div_1": "OVERVIEW",
       "heading_1": "Built from the decompilation",
       "paragraph_1": "Nebula v1 began as a static recompilation of Super Mario Galaxy. Nebula v2 runs the game as native code built from SMGCommunity’s Petari decompilation, not in an emulator.",
-      "paragraph_2": "Setup reads your disc image and prepares the game files. It no longer compiles the game.",
-      "label_1": "✦",
-      "emphasis_1": "The v2 trailer",
-      "paragraph_3": "Gameplay footage from Nebula v2.",
-      "link_1": "Watch the trailer ↗"
+      "paragraph_2": "Setup reads your disc image and prepares the game files. It no longer compiles the game."
     },
     "showcase": {
       "div_1": "A CLOSER LOOK",

@@ -24,6 +24,9 @@ import { fileURLToPath } from 'node:url';
 import { Marked, Renderer } from 'marked';
 import { highlight } from './lib/highlight.mjs';
 import { renderPageText } from './lib/page-text.mjs';
+import { videoEmbed } from './lib/video-embed.mjs';
+
+export { videoEmbed };
 import { shareTags, pageUrl, jsonLdTags, breadcrumbLd, site as webSite } from './lib/site.mjs';
 import { docRoutes as listDocRoutes } from './render-docs.mjs';
 
@@ -106,38 +109,6 @@ export function imageSize(buffer) {
         return { width: buffer.readUInt16BE(offset + 7), height: buffer.readUInt16BE(offset + 5) };
       offset += 2 + length;
     }
-  }
-  return null;
-}
-
-/** A YouTube or Vimeo page URL as an embeddable player URL, or null. */
-export function videoEmbed(href) {
-  let url;
-  try {
-    url = new URL(href);
-  } catch {
-    return null;
-  }
-  const host = url.hostname.replace(/^(www\.|m\.)/, '');
-  let id;
-  if (host === 'youtu.be') id = url.pathname.slice(1);
-  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
-    if (url.pathname === '/watch') id = url.searchParams.get('v');
-    else id = /^\/(?:embed|shorts|live)\/([\w-]+)/.exec(url.pathname)?.[1];
-  }
-  if (id && /^[\w-]{6,}$/.test(id)) {
-    const start = Number.parseInt(
-      url.searchParams.get('t') || url.searchParams.get('start') || '',
-      10,
-    );
-    return {
-      provider: 'YouTube',
-      src: `https://www.youtube-nocookie.com/embed/${id}${start > 0 ? `?start=${start}` : ''}`,
-    };
-  }
-  if (host === 'vimeo.com' || host === 'player.vimeo.com') {
-    const vimeo = /(\d{6,})/.exec(url.pathname)?.[1];
-    if (vimeo) return { provider: 'Vimeo', src: `https://player.vimeo.com/video/${vimeo}?dnt=1` };
   }
   return null;
 }

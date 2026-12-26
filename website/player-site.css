@@ -217,6 +217,31 @@ body > .site-footer {
   color: #d7e7f7;
   max-width: 780px;
 }
+/* The trailer under a page's title, as wide as the page's cards. */
+.page-video {
+  width: 88%;
+  max-width: 1240px;
+  margin: 0 auto 28px;
+}
+.page-video iframe {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 20px;
+  background: #08101f;
+}
+.page-video figcaption {
+  margin-top: 10px;
+  text-align: right;
+  font:
+    14px 'Trebuchet MS',
+    sans-serif;
+}
+.page-video a {
+  color: #cce6fa;
+}
 .page-toc {
   display: flex;
   flex-wrap: wrap;
