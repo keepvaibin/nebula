@@ -39,7 +39,7 @@ test('wording changes render as safe plain text, and required fields cannot disa
   assert.throws(() => renderPageText(template, copy, null), /Missing page text: text.hero.intro/);
 });
 
-test('the trailer plays under the title once its address is filled in', () => {
+test('the trailer plays in the first card once its address is filled in', () => {
   const route = routes.find((p) => p.path === 'v2/');
   const template = readFileSync(resolve(root, route.template), 'utf8');
   const copy = JSON.parse(readFileSync(resolve(root, route.copy), 'utf8'));
@@ -49,8 +49,8 @@ test('the trailer plays under the title once its address is filled in', () => {
   const filled = renderPageText(template, copy, null);
   assert.match(filled, /<iframe\s+src="https:\/\/www\.youtube-nocookie\.com\/embed\/abcdefghijk"/);
   assert.match(filled, /href="https:\/\/www\.youtube\.com\/watch\?v=abcdefghijk"/);
-  assert.ok(filled.indexOf('</h1>') < filled.indexOf('<iframe'));
-  assert.ok(filled.indexOf('<iframe') < filled.indexOf('class="page-toc"'));
+  assert.ok(filled.indexOf('id="overview"') < filled.indexOf('<iframe'));
+  assert.ok(filled.indexOf('<iframe') < filled.indexOf('id="showcase"'));
   copy.trailer_url = 'https://example.com/trailer';
   assert.throws(() => renderPageText(template, copy, null), /Not the address of a video/);
 });

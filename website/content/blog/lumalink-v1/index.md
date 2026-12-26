@@ -39,7 +39,7 @@ Before jumping in, it'll help to clear up the four names you'll see across the m
 
 **LumaKit (v1.2.2)** is the official built-in library mod (`id: "lumakit"`, `"library": true`) written in LumaScript, packaged for all 9 platforms, and shipped inside both Nebula and LumaLink's SDK. Instead of forcing every modder to reinvent basic Mario Galaxy plumbing from scratch, LumaKit gives you **26 high-level modules**: custom actors, areas, cameras, cutscenes, custom gravity fields, HUD widgets, items, pause menus, `net.kit` multiplayer helpers, playable characters, power-up forms, movement states, pointer tools, custom stars and progress, projectiles, ghost replays, rides, full-screen UI, shops, custom galaxies and stages, dialogue trees, and interactive UI widgets. Best of all, it stays completely unloaded unless an enabled mod actually lists `"lumakit"` in `needs`.
 
-Finally, there's a companion **Dev Toolkit** mod (`v1.0.3`) bundled inside LumaLink's Nebula 2.0 SDK that automatically loads and pins at the top during `lumalink run` dev sessions (unless you pass `--no-toolkit`) so jumping around stages and inspecting state while building a mod is way faster.
+Finally, there's a companion **Dev Toolkit** mod (`v1.0.3`) bundled inside LumaLink's Nebula 2.0 SDK that automatically loads and pins at the top during `lumalink run` dev sessions (unless you pass `--no-toolkit`) so jumping around stages and inspecting state while building a mod is way faster. All of its keys are in the [Dev Toolkit shortcuts](#dev-toolkit-shortcuts) list in Chapter 6.
 
 ![The Dev Toolkit's Warper card over Good Egg Galaxy, listing galaxy, star and Grand Stars with its keys](lumakit-warper.webp "The Dev Toolkit's Warper card.")
 
@@ -153,6 +153,55 @@ In the GUI, you can drag and drop mod folders, `.luma` files, `.lumas` modpacks,
 When you hit **Play in Nebula** (or run `lumalink run --dev-save preset:120stars` for an instant 120-star test save), Nebula launches in Dev Mode with **live hot-reload** across **6 categories** (code, textures, shaders—retaining the old shader if recompile fails—messages, `luma.json` metadata/options, and virtual layer files on next stage load). Nebula polls every 30 frames, unloads and reloads dependent mods in order, loads Windows DLLs from temp copies so LumaLink never fights Windows file locks, and lets you pass up to **1 MiB** of live mod state across a reload via `keep(state)` in `on stop` and `kept<T>()` in `on start`.
 
 ![The Dev Toolkit's freecam panel beside Mario, with position, field of view, speed and the freecam keys](toolkit-freecam.webp "The Dev Toolkit's freecam.")
+
+### Dev Toolkit Shortcuts
+
+These are the default keys in Dev Toolkit `v1.0.3`. You can change every one of them in Nebula under **Settings > CONTROLS**, and each panel shows the key you picked.
+
+**Open a tool.** These work anywhere in a stage. Press the same key again to close a tool. The console closes by itself after a few seconds.
+
+| Tool | Keyboard | Controller | What it does |
+|---|---|---|---|
+| Freecam | <kbd>F5</kbd> | Minus + D-pad Up | Takes the camera off Mario so you can fly it |
+| Warper | <kbd>F7</kbd> | Minus + D-pad Left | Goes to any galaxy and star, or to the Observatory with 0 to 6 Grand Stars |
+| Inspector | <kbd>F8</kbd> | Minus + D-pad Right | Draws collision, gravity and sensors, and shows a card for the actor in the middle of the screen |
+| Sandbox | <kbd>F9</kbd> | Plus + D-pad Left | Changes world speed, Grand Stars, coins and Star Bits |
+| Profiler | <kbd>F3</kbd> | Minus + D-pad Down | Shows frame time, the number of actors and the stage name |
+| Console | <kbd>`</kbd> (backtick) | Minus + B | Lets you type a command |
+| Test recorder | <kbd>F10</kbd> | Plus + B | Records your input. Press it again to stop and write a test |
+| Hide the HUD | <kbd>F4</kbd> | Plus + D-pad Up | Hides the game's HUD and the freecam panel for clean screenshots |
+| Reload the stage | <kbd>F6</kbd> | Minus + A | Starts the stage again |
+
+**While the freecam is on.** Mario stands still until you leave it.
+
+| Action | Keyboard and mouse | Controller |
+|---|---|---|
+| Fly | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Left stick or D-pad |
+| Up, down | <kbd>Space</kbd>, <kbd>Left Shift</kbd> | Wii 1, Wii 2 |
+| Look around | Hold the right mouse button and move the mouse | Mouse only |
+| Fly speed, 0.2x to 10x | Mouse wheel | Mouse only |
+| Narrower, wider view | <kbd>Q</kbd>, <kbd>E</kbd> | Minus + Wii 1, Minus + Wii 2 |
+| Freeze the world | <kbd>P</kbd> | Plus + D-pad Down |
+| Step one frame | <kbd>.</kbd> (full stop) | Plus + D-pad Right |
+| Bring Mario to the camera | <kbd>T</kbd> | Plus + A |
+| Save bookmark 1 to 5 | <kbd>Left Ctrl</kbd> + <kbd>1</kbd> to <kbd>5</kbd> | Hold Z, then the bookmark's buttons |
+| Fly to bookmark 1 to 5 | <kbd>1</kbd> to <kbd>5</kbd> | C + D-pad Up, Right, Down, Left, then C + A |
+
+**In the Warper and the Sandbox.** <kbd>W</kbd> and <kbd>S</kbd> (D-pad Up and Down) pick a row, and <kbd>A</kbd> and <kbd>D</kbd> (D-pad Left and Right) change it. In the Warper, <kbd>T</kbd> (Plus + A) goes there. In the Sandbox, <kbd>.</kbd> steps one frame while the world is held.
+
+**In the console.** <kbd>Enter</kbd> runs the line and <kbd>Esc</kbd> cancels it.
+
+| Command | What it does |
+|---|---|
+| `warp NAME [STAR] [GRAND_STARS]` | Goes to a galaxy, for example `warp EggStarGalaxy 1` |
+| `stars N` | Goes to the Observatory with 0 to 6 Grand Stars |
+| `rate N` | Sets the world speed. 1000 is normal, 500 is half speed |
+| `reload` | Starts the stage again |
+| `help` | Lists the commands |
+
+The controller columns use the Wii names. On an Xbox controller, Minus is View, Plus is Menu, B is LB, Z is LT and C is a left stick click. On a PlayStation controller, they are Share (Create), Options, L1, L2 and L3. Normal controllers have no Wii 1 or 2 button, so pick your own buttons for those in **Settings > CONTROLS**.
+
+The recorder saves its tests in Nebula's data folder, under `mod-data/lumakit-dev-toolkit/tests/`.
 
 For automated testing, pure LumaScript `test` blocks run natively inside LumaLink with no Nebula needed, while `test game` blocks and `tests/**/test.json` suites launch Nebula headless and muted on a deterministic 60 FPS clock (out of the box on Windows x64 and Linux x64) to assert on actor fields, menu flows, live hot-reloads, fault-guard recovery, audio WAV recordings, and golden screenshots.
 

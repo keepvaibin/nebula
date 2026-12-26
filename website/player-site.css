@@ -217,31 +217,6 @@ body > .site-footer {
   color: #d7e7f7;
   max-width: 780px;
 }
-/* The trailer under a page's title, as wide as the page's cards. */
-.page-video {
-  width: 88%;
-  max-width: 1240px;
-  margin: 0 auto 28px;
-}
-.page-video iframe {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  border: 0;
-  border-radius: 20px;
-  background: #08101f;
-}
-.page-video figcaption {
-  margin-top: 10px;
-  text-align: right;
-  font:
-    14px 'Trebuchet MS',
-    sans-serif;
-}
-.page-video a {
-  color: #cce6fa;
-}
 .page-toc {
   display: flex;
   flex-wrap: wrap;
@@ -974,6 +949,34 @@ kbd {
 }
 .compare figcaption strong {
   display: block;
+}
+/* The trailer in a card: the card's own white rim and drop shadow around the player. */
+.card-video {
+  margin: 30px 0 0;
+}
+.card-video iframe {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 4px solid #fff;
+  border-radius: 20px;
+  background: #08101f;
+  box-shadow: 0 5px 0 #7f9dbd;
+}
+.card-video figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 18px;
+  font:
+    15px/1.6 'Trebuchet MS',
+    Arial,
+    sans-serif;
+  color: #344a65;
 }
 @media (scripting: enabled) {
   .compare-frame {

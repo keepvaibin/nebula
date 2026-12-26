@@ -47,21 +47,6 @@
         <h1>{{text.page.title_1}}</h1>
         <p>{{text.page.paragraph_2}}</p>
       </div>
-      <!-- The trailer shows once "trailer_url" in content/pages/v2.json holds its YouTube address. -->
-      <!--if trailer_url-->
-      <figure class="page-video">
-        <iframe
-          src="{{trailer_player}}"
-          title="{{text.trailer.title_1}}"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          referrerpolicy="strict-origin-when-cross-origin"
-          allowfullscreen
-        ></iframe>
-        <figcaption>
-          <a href="{{trailer_url}}" rel="noopener">{{text.trailer.link_1}}</a>
-        </figcaption>
-      </figure>
-      <!--end if-->
       <nav class="page-toc" aria-label="{{text.contents.aria_label_1}}">
         <a href="#overview">{{text.contents.link_1}}</a
         ><a href="#showcase">{{text.contents.link_3}}</a
@@ -75,6 +60,30 @@
           <h2>{{text.overview.heading_1}}</h2>
           <p>{{text.overview.paragraph_1}}</p>
           <p>{{text.overview.paragraph_2}}</p>
+          <!-- The trailer shows once "trailer_url" in content/pages/v2.json holds its YouTube address. -->
+          <!--if trailer_url-->
+          <figure class="card-video">
+            <iframe
+              src="{{trailer_player}}"
+              title="{{text.trailer.title_1}}"
+              allow="
+                accelerometer;
+                autoplay;
+                clipboard-write;
+                encrypted-media;
+                gyroscope;
+                picture-in-picture;
+                web-share;
+              "
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+            <figcaption>
+              <strong>{{text.trailer.title_1}}</strong>
+              <a class="text-link" href="{{trailer_url}}" rel="noopener">{{text.trailer.link_1}}</a>
+            </figcaption>
+          </figure>
+          <!--end if-->
         </div>
       </section>
       <section class="content" id="showcase">
