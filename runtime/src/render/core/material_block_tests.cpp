@@ -9,6 +9,7 @@
 
 #include "render/core/material_block.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +33,16 @@ void check(bool condition, const char* what) {
         ++failures;
     }
 }
+
+#ifdef GALAXY_DRAW_WALKER_CPP
+// draw_walker.cpp with its lines ended by \n alone (a Windows checkout may end them with \r\n).
+std::string draw_walker_text() {
+    std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    return text;
+}
+#endif
 
 NebulaModelRowSource row_source(std::uint8_t source, std::uint32_t index, std::uint8_t rows = 1u, std::uint8_t part = 0u,
                                 std::uint8_t flags = 0u) {
@@ -552,8 +563,7 @@ void made_levels_follow_the_look() {
         }
     }
 #ifdef GALAXY_DRAW_WALKER_CPP
-    std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const std::string text = draw_walker_text();
     check(!text.empty(), "draw_walker.cpp is read");
     const auto count_of = [&text](const char* what) {
         std::size_t count = 0, at = 0;
@@ -598,8 +608,7 @@ void the_consoles_sharpening_is_the_originals_alone() {
     check(game_lod_bias(-1.0f, true, levels_are_the_picture(waves, false, false)) == 0.0f && game_lod_bias(-1.0f, true, levels_are_the_picture(rock, false, false)) == 0.0f,
           "water's waves and every other map keep the look they have");
 #ifdef GALAXY_DRAW_WALKER_CPP
-    std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const std::string text = draw_walker_text();
     check(!text.empty(), "draw_walker.cpp is read");
     const auto count_of = [&](const char* needle) {
         std::size_t n = 0;

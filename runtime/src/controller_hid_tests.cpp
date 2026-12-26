@@ -388,12 +388,14 @@ void test_flood_beside_sound() {
     std::atomic<std::int64_t> longest_gap_ns{0};
     std::atomic<std::uint64_t> frames{0};
     auto device = galaxy::host::open_audio_device();
-    device->start([&](float* out, std::uint32_t count, std::uint32_t rate) {
+    // By its address: device.reset() empties `device` first and only then waits for the last sound frame, which may be running.
+    galaxy::host::AudioDevice* const output = device.get();
+    device->start([&, output](float* out, std::uint32_t count, std::uint32_t rate) {
         const auto began = Clock::now();
         const std::int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(began.time_since_epoch()).count();
         const std::int64_t last = last_ns.exchange(now);
         if (last != 0 && now - last > longest_gap_ns.load()) longest_gap_ns.store(now - last);
-        std::fill_n(out, static_cast<std::size_t>(count) * device->speakers().size(), 0.0f);
+        std::fill_n(out, static_cast<std::size_t>(count) * output->speakers().size(), 0.0f);
         frames += count;
         while (ms_since(began) < 100.0 * count / rate) {
         }

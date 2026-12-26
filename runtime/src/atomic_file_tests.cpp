@@ -20,6 +20,7 @@
 #include <chrono>
 #include <new>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -119,6 +120,9 @@ bool test_stale_temporaries(const std::filesystem::path& root) {
     const auto ordinary = folder / "achievements.ini";
     const auto lookalike = folder / "achievements.ini.tmp.12a.1";
     const auto folder_sibling = sibling_for(destination, "4294967295", 2);
+    // A file's time is of a clock that moves in steps of up to 16 ms, a process's start is exact: a file written in this
+    // process's first milliseconds can have a time before its start.
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
     bool passed = expect(write_fixture(dead, "dead") && write_fixture(own_fresh, "fresh") &&
                              write_fixture(own_before_start, "before") && write_fixture(old, "old") &&
                              write_fixture(ordinary, "keep") && write_fixture(lookalike, "keep"),
