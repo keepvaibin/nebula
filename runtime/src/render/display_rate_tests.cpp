@@ -242,6 +242,38 @@ void test_mode_changes() {
     check(t.known() && t.phase(jumped, kHz / 165.0) < 0.02, "the vblanks' phase moved: followed");
 }
 
+// A display whose vblanks are its mode's at times only, about the edge of what fits: a virtual display on another PC says
+// 60 Hz and gave 58.6 to 59.5 (timed on 26 December 2026; the pictures changed over between the two clocks every second
+// or two). Each grid lost brings the next one later; once the display keeps its rate the grid is back for good.
+void test_wandering_monitor() {
+    Thread t(60.0);
+    Wakes w{std::mt19937(5u)};
+    double v = kHz;
+    int losses = 0, late = 0;
+    const auto run = [&](double seconds, auto rate_at) {
+        const double from = v;
+        while (v - from < seconds * kHz) {
+            v += kHz / rate_at((v - from) / kHz);
+            const bool before = t.known();
+            t.wake(v + w.late(0.06));
+            losses += before && !t.known() ? 1 : 0;
+            late += before && !t.known() && v - from > 130.0 * kHz ? 1 : 0;
+        }
+    };
+    run(600.0, [](double s) { return 59.45 + 0.35 * std::sin(s * 6.283185307 / 11.0); });
+    check(losses >= 4 && losses <= 17, "60 Hz said, 59.1 to 59.8 given, ten minutes: the grid came and went " + std::to_string(losses) + " times");
+    check(late <= 7, "after two minutes of it about once a minute (" + std::to_string(late) + " times in eight)");
+    losses = 0;
+    run(70.0, [](double) { return 60.0 / 1.001; });
+    check(t.known() && std::abs(t.rate() - 60.0 / 1.001) < 0.02, "it keeps its rate again: a grid within the longest rest");
+    run(70.0, [](double) { return 60.0 / 1.001; });
+    check(losses == 0 && t.known(), "and it stays");
+    // A grid kept a minute forgives the losses before it: the next one lost is back at once.
+    const double jumped = v + 1.5 * kHz * 1.001 / 60.0;
+    for (int k = 0; k < 40; ++k) t.wake(jumped + k * kHz * 1.001 / 60.0);
+    check(t.known(), "a loss after a minute of a good grid: back at once");
+}
+
 // A system that does not say its mode: the vblanks alone, one missed first wake and all.
 void test_no_mode() {
     for (const double true_hz : {59.94, 60.0, 120.0, 165.0, 240.0}) {
@@ -261,6 +293,7 @@ int main() {
     test_same_as_before();
     test_variable_monitor();
     test_mode_changes();
+    test_wandering_monitor();
     test_no_mode();
     if (failures == 0) std::printf("display rate: every check passed\n");
     return failures == 0 ? 0 : 1;

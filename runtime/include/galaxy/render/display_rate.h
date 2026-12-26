@@ -55,7 +55,9 @@ struct DisplayRate {
 // wake moves the grid, not its period. Wakes come a scheduling delay after the vblank: the grid follows them through a
 // filter, and its period is a least-squares line through the last kFitWakes of them. There is a grid once two vblanks
 // in a row came a period apart, and none while the wakes do not fit the mode (a variable refresh display following the
-// pictures): each such doubt asks for the mode to be read again, so a mode change is followed within a few vblanks.
+// pictures): each such doubt asks for the mode to be read again, so a mode change is followed within a few vblanks. A
+// display whose vblanks are the mode's at times only (one that wanders about the edge of what fits) keeps no grid for
+// long: each one lost again brings the next later, so the pictures do not change over between two clocks for ever.
 class VblankFit {
 public:
     explicit VblankFit(std::int64_t frequency) noexcept : frequency_(frequency) {}
@@ -96,7 +98,7 @@ public:
             // Off the grid: the display's phase moved, its rate, or it follows the pictures. A grid again once two
             // vblanks fit; where that comes again and again, once a whole line of them does.
             anchor(now);
-            known_ = false;
+            lose(now);
             doubts_ = std::min(doubts_ + 1u, 2u);
             return true;
         }
@@ -107,7 +109,7 @@ public:
         if (const std::int64_t line = fit_add(periods, now); line > 0 && (fits(line) || fit_count_ >= kFitJudged)) {
             if (!fits(line)) {
                 anchor(now);
-                known_ = false;
+                lose(now);
                 doubts_ = 2u;
                 return true;
             }
@@ -118,10 +120,15 @@ public:
         if (missed_ >= kMissed) {
             // No two vblanks a period apart any more: a slower mode, or a display that follows the pictures.
             missed_ = 0u;
-            known_ = false;
+            lose(now);
             return true;
         }
-        known_ = known_ || (single_ >= 2u && doubts_ < 2u);
+        if (!known_ && single_ >= 2u && doubts_ < 2u && now >= rest_until_) {
+            known_ = true;
+            known_since_ = now;
+        } else if (known_ && now - known_since_ >= kForgiven * frequency_) {
+            losses_ = 0u;
+        }
         return false;
     }
 
@@ -142,10 +149,23 @@ private:
     static constexpr unsigned kQuick = 4u;         // wakes in a row under three quarters of a period apart: a faster mode
     static constexpr unsigned kMissed = 8u;        // wakes in a row two periods or more apart
     static constexpr std::size_t kLearn = 5u;
+    // A grid lost: the next may come at once twice, then after 1, 2, 4 ... 64 seconds. One kept a minute is a good one.
+    static constexpr unsigned kLosses = 3u;
+    static constexpr unsigned kLongestRest = 6u;  // 2^6 seconds
+    static constexpr std::int64_t kForgiven = 60;  // seconds
     struct FitWake {
         std::int64_t number = 0;  // vblanks since the fit began
         std::int64_t at = 0;
     };
+
+    void lose(std::int64_t now) noexcept {
+        if (!known_) {
+            return;
+        }
+        known_ = false;
+        losses_ = std::min(losses_ + 1u, kLosses + kLongestRest);
+        rest_until_ = losses_ < kLosses ? now : now + (std::int64_t{1} << (losses_ - kLosses)) * frequency_;
+    }
 
     void anchor(std::int64_t now) noexcept {
         vblank_ = now;
@@ -218,6 +238,9 @@ private:
     unsigned single_ = 0u;
     unsigned missed_ = 0u;
     unsigned doubts_ = 0u;  // times the wakes left the grid since a line of them fitted the mode
+    unsigned losses_ = 0u;  // grids lost again (lose)
+    std::int64_t rest_until_ = 0;
+    std::int64_t known_since_ = 0;
     std::array<FitWake, kFitWakes> fit_{};
     std::size_t fit_count_ = 0u;
     std::size_t fit_next_ = 0u;
