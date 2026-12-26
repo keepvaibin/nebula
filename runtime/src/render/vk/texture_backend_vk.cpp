@@ -7,6 +7,7 @@
 #include "galaxy/render/gpu_memory_error.h"
 
 #include "barriers_vk.h"
+#include "host_copy_image.h"
 
 #include <algorithm>
 #include <atomic>
@@ -337,10 +338,19 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
     const VkFormat vk_format = vulkan_format_of(format);
     const bool host = writable && (host_formats_ & (1u << static_cast<unsigned>(format))) != 0u;
     bool no_memory = false;
-    auto texture = vk::Context::get().create_texture(
-        width, height, levels, vk_format,
-        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (host ? VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT : 0u), false,
-        nullptr, VK_SAMPLE_COUNT_1_BIT, &no_memory);
+    auto texture = vk::image_for_copies(host, [&](bool for_host) {
+        return vk::Context::get().create_texture(
+            width, height, levels, vk_format,
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (for_host ? VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT : 0u),
+            false, nullptr, VK_SAMPLE_COUNT_1_BIT, &no_memory);
+    });
+    if (host && texture && !direct_written(texture.get())) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) {
+            std::fprintf(stderr, "[textures] the device refused a %ux%u image for direct host copies: written by staged copies\n",
+                         width, height);
+        }
+    }
     if (!texture) {
         if (no_memory) {
             throw gpu::OutOfVideoMemory("out of memory: the device refused a " + std::to_string(width) + "x" +
