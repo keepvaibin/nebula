@@ -91,6 +91,23 @@ Nebula for Linux is available as a standalone AppImage (`Nebula-Linux-x86_64.App
 
 The AppImage stores prepared game data, saves, and logs in `~/.local/share/Nebula` (or `$XDG_DATA_HOME/Nebula` if set). Because `install.sh` uses the same directory, both installation methods share these files.
 
+#### Making the AppImage portable
+
+To keep everything next to the AppImage, for example on a USB drive, do **one** of these before you start it:
+
+* Make an empty file named `portable.txt` in the folder that holds the AppImage. Nebula then keeps its files in a folder named `data` beside it.
+* Make a folder with the AppImage's full name followed by `.data`, such as `Nebula-Linux-x86_64.AppImage.data`. Nebula then keeps its files in that folder. Choose this if several programs share the folder.
+
+The portable folder holds the prepared game, saves, settings, mods, and logs. Nothing goes to `~/.local/share/Nebula`, and Nebula does not read what is there. In-app updates keep the AppImage's name, so an updated AppImage goes on using the same folder.
+
+A folder named `Nebula-Linux-x86_64.AppImage.home` also works. It is a feature of AppImages in general: the folder becomes the home folder of the program, so Nebula keeps its files in `.local/share/Nebula` inside it. If you have more than one of these, Nebula uses the `.data` folder first, then `portable.txt`, then the `.home` folder.
+
+To move an existing setup, close Nebula and copy everything in `~/.local/share/Nebula` to the portable folder. You do not need to import your disc again. To go back, delete `portable.txt`, or rename the `.data` or `.home` folder.
+
+If Nebula says that it cannot write to its portable folder, check that the drive is not read-only or full. Nebula does not switch to another folder by itself, because your saves would then be in two places.
+
+#### If the AppImage does not start
+
 Running an AppImage requires FUSE (`fusermount3`), which is preinstalled on most desktop distributions. If FUSE is unavailable, launch the AppImage with `--appimage-extract-and-run`.
 
 ### The package

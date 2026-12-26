@@ -5,6 +5,8 @@
 // private one holds everything; the shell's folder without it), ~/Library/Application Support/Nebula on Apple's
 // systems, else $XDG_DATA_HOME/Nebula, else ~/.local/share/Nebula. A portable copy (Nebula Setup's portable choice:
 // portable.txt in its folder, the program in it or in versions/<version> inside it) keeps everything in its data folder.
+// A portable AppImage is no case of its own here: what lies beside the image decides, its start script (installer/linux/
+// AppRun) is the one place that looks, and it gives the game the folder with --data.
 #pragma once
 
 #include "galaxy/launch_args.h"

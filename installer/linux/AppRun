@@ -4,10 +4,10 @@
 # Starts Nebula from its AppImage (installer/package-linux.sh --appimage builds it; the AppImage runtime runs this
 # script from the mounted image, $APPDIR). The data folder is the one install.sh installs to,
 # ${XDG_DATA_HOME:-~/.local/share}/Nebula, so the AppImage and an installed copy share the prepared game, the saves and
-# the log. On the first start, with no prepared game there, it asks for the player's disc image (a window of the desktop
-# when zenity or kdialog is there, else the terminal) and prepares the game from it with the image's nebula-import, as
-# install.sh does. Arguments go to the game (the menu entry's --import <file or link>); a start that names another pak or
-# is a start check (--pak, --start-check: the release's own check, a test's) goes to the game as given. The game starting
+# the log; or a folder beside the AppImage, when the player made it portable (below). On the first start, with no prepared
+# game there, it asks for the player's disc image (a window of the desktop when zenity or kdialog is there, else the
+# terminal) and prepares the game from it with the image's nebula-import, as install.sh does. Arguments go to the game (the
+# menu entry's --import <file or link>); a start that names another pak or is a start check (--pak, --start-check: the release's own check, a test's) goes to the game as given. The game starting
 # itself again (--started-again, after an update too) hands back the --pak and --saves this script gave it: that start is
 # checked like any other, as the image may be a newer one now.
 # What the game prints goes to <data>/logs/game.log (the run before: game.previous.log) unless a terminal takes it, as
@@ -17,7 +17,31 @@ set -eu
 self=$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 appdir=${APPDIR:-$(cd "$(dirname "$self")" && pwd)}
 program=$appdir/nebula
-data=${XDG_DATA_HOME:-${HOME:-/tmp}/.local/share}/Nebula
+
+# The data folder: the prepared game, the saves, the settings, the mods and the logs. This is the only place that chooses it;
+# the game is told it with --data when it is a portable one. $APPIMAGE is the AppImage's own path (its runtime sets it, links
+# followed), which an update keeps. The first of these beside it that is there makes it portable:
+#   <name>.AppImage.data   the data folder itself
+#   portable.txt           the data is in the folder data beside it, as in a portable copy of Setup and install.sh
+#   <name>.AppImage.home   the AppImage runtime's own: the folder is the home folder, the data is in .local/share/Nebula in it
+# An image that was unpacked has portable.txt in its own folder, where the game itself looks (platform_paths.h).
+image=${APPIMAGE:-}
+marker=
+if [ -n "$image" ] && [ -d "$image.data" ]; then
+    marker=$image.data
+    data=$marker
+elif [ -n "$image" ] && [ -f "$(dirname "$image")/portable.txt" ]; then
+    marker=$(dirname "$image")/portable.txt
+    data=$(dirname "$image")/data
+elif [ -n "$image" ] && [ -d "$image.home" ]; then
+    marker=$image.home
+    data=$marker/.local/share/Nebula
+elif [ -z "$image" ] && [ -f "$appdir/portable.txt" ]; then
+    marker=$appdir/portable.txt
+    data=$appdir/data
+else
+    data=${XDG_DATA_HOME:-${HOME:-/tmp}/.local/share}/Nebula
+fi
 
 # Says `$2` where the person will see it: `$1` is "error" or "info". NEBULA_TERMINAL=1 says there is a terminal (the tests).
 terminal() { [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -n "${NEBULA_TERMINAL:-}" ]; }
@@ -50,7 +74,7 @@ tell() {
     fi
     mkdir -p "$data" 2>/dev/null || true
     file=$data/nebula-message.txt
-    printf '%s\n' "$2" > "$file" 2>/dev/null || { file=${HOME:-/tmp}/nebula-message.txt; printf '%s\n' "$2" > "$file" 2>/dev/null || true; }
+    printf '%s\n' "$2" 2>/dev/null > "$file" || { file=${HOME:-/tmp}/nebula-message.txt; printf '%s\n' "$2" 2>/dev/null > "$file" || true; }
     return 0
 }
 stop() {
@@ -87,24 +111,33 @@ libraries=$appdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 own=$data/content/game.pak
 direct=0
+again=0
+named=0  # the start names a data folder of its own
 before=
 for argument in "$@"; do
     case $argument in
         --start-check | --start-check=*) direct=1 ;;
         --pak=*) [ "${argument#--pak=}" = "$own" ] || direct=1 ;;
+        --started-again) again=1 ;;
     esac
     [ "$before" != --pak ] || [ "$argument" = "$own" ] || direct=1
+    [ "$before" != --data ] || { [ -n "$marker" ] && [ "$argument" = "$data" ]; } || named=1
     before=$argument
 done
-[ "$direct" = 0 ] || exec env LD_LIBRARY_PATH="$libraries" "$program" "$@"
-# The --pak and --saves of an earlier start of this script go: they are given again below.
+if [ "$direct" = 1 ]; then
+    # Settings and logs still go to the portable folder; a game that started itself again hands back its own folders.
+    [ -z "$marker" ] || [ "$named" = 1 ] || [ "$again" = 1 ] || set -- --data "$data" "$@"
+    exec env LD_LIBRARY_PATH="$libraries" "$program" "$@"
+fi
+# The --pak, --saves and --data of an earlier start of this script go: they are given again below.
 again=0
 left=$#
 while [ "$left" -gt 0 ]; do
     argument=$1
     shift
     left=$((left - 1))
-    if [ "$left" -gt 0 ] && { { [ "$argument" = --pak ] && [ "$1" = "$own" ]; } || { [ "$argument" = --saves ] && [ "$1" = "$data/saves" ]; }; }; then
+    if [ "$left" -gt 0 ] && { { [ "$argument" = --pak ] && [ "$1" = "$own" ]; } || { [ "$argument" = --saves ] && [ "$1" = "$data/saves" ]; } ||
+        { [ -n "$marker" ] && [ "$argument" = --data ] && [ "$1" = "$data" ]; }; }; then
         shift
         left=$((left - 1))
         continue
@@ -120,6 +153,10 @@ done
 # player chooses.
 [ -f "$appdir/nebula-game.sh" ] || stop "This Nebula AppImage is damaged: it has no nebula-game.sh. Download it again."
 . "$appdir/nebula-game.sh"
+# A portable folder that cannot be written is said, never exchanged for the usual one: the saves would be in two places.
+if [ -n "$marker" ] && ! (mkdir -p "$data" && : > "$data/.write-test" && rm -f "$data/.write-test") 2>/dev/null; then
+    stop "Nebula cannot write to its portable folder $data. Check that the drive is not read-only or full and that you may write to the folder. To keep Nebula's files in your home folder instead, remove $marker."
+fi
 mkdir -p "$data" || stop "The folder $data cannot be made, so the game cannot be prepared there."
 game_lock "$data" || { tell info "Nebula is being installed, or its game files are being prepared. Nebula can be started when that is done."; exit 0; }
 game_put_back "$data" || stop "The prepared game in $data/content.old could not be put back in $data/content."
@@ -141,6 +178,7 @@ game_unlock
 
 # The menu entry started with no file or link: no --import.
 [ "$#" = 1 ] && [ "$1" = "--import" ] && shift
+[ -z "$marker" ] || [ "$named" = 1 ] || set -- --data "$data" "$@"
 # Started again by the game: what it writes goes where the start before it sent it, and that start's script tells an error.
 [ "$again" = 0 ] || exec env LD_LIBRARY_PATH="$libraries" "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@"
 log=
