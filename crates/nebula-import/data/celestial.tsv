@@ -126,5 +126,5 @@ FactoryGalaxy	portal	0.9865 -0.1622 -0.0228	10	105 112 120						the window in th
 FactoryGalaxy	portal	-0.9865 -0.1622 -0.0228	10	105 112 120						the window in the -x wall, as the room's picture has it
 DarkRoomGalaxy	interior				darknessroomair		20 70		1.6	a dark room: lit by its own lamps and the light's edge
 DarkRoomGalaxy	portal	0.3 0.866 0.4	6	40 40 41						the room's haze from above, near white: its main light, small and strong enough that what stands on the floor casts a shadow that reads
-LibraryRoom	interior						65 100		2.8	a closed room: fire and lamps, a cosy, warm fireside (the owner, 12-25: halfway between ray tracing off and a white of 35, which washed out the wood floor)
+LibraryRoom	interior						100 100		2.8	a closed room: fire and lamps, a cosy, warm fireside (the owner, 12-25: halfway between ray tracing off and a white of 35, which washed out the wood floor); with rt_stages.tsv's 0.25 of the game's even light
 LibraryRoom	portal	0 0.5 -0.866	12	28 32 40						its window, on the bearing of the Observatory's sun and out of it

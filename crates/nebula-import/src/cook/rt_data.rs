@@ -387,7 +387,7 @@ mod tests {
             let want = if is("PeachCastleGardenGalaxy") {
                 ["0.42", "1", "0.55"]
             } else if is("LibraryRoom") {
-                ["1", "1", "0.08"]
+                ["1", "1", "0.25"]
             } else {
                 ["1", "1", "1"]
             };
