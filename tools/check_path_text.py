@@ -35,6 +35,7 @@ ALLOWED = (
     ("runtime/src/diag_report.cpp", "folder.u8string()", "Nebula's own folders"),
     ("runtime/src/diag_report.cpp", "file.u8string()", "the key tool's own file"),
     ("runtime/src/game_module.cpp", "path.u8string()", "the game module's name"),
+    ("runtime/src/render/screenshot.cpp", "file.filename().u8string()", "Nebula's own file: the screenshot"),
     ("runtime/src/render/rt/rt_nrd_library.cpp", "folder.string().c_str()", "to be path_text: a message with Nebula's own folder"),
     ("native/host/host_main.cpp", "path.u8string()", "to be path_text: the host's own files and arguments"),
     ("native/host/host_main.cpp", "dlopen(path.string().c_str()", "not built on Windows"),
