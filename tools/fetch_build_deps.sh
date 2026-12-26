@@ -17,6 +17,10 @@
 # read through, with the digest this script prints for it:
 #
 #   tools/fetch_build_deps.sh --digest <folder>
+#
+# NEBULA_DOWNLOADS names a folder that keeps the fetched archives (GitHub's jobs keep it between runs, .github/actions/
+# downloads). An archive found there is unpacked and checked as one just fetched is; one that is not the pinned content is
+# deleted and fetched.
 set -eu
 
 # The digest of an unpacked folder: SHA-256 over the sorted lines "<sha256> ./<path>" for each file and "link ./<path>
@@ -37,6 +41,7 @@ if [ "${1:-}" = --digest ]; then
     exit 0
 fi
 [ $# -ge 1 ] || { sed -n '7,12p' "$0" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
 deps=$1
 shift
 mkdir -p "$deps"
@@ -59,11 +64,26 @@ fetch() {
     fi
     rm -rf "${deps:?}/$3"
     work=$(mktemp -d "$deps/.fetch.XXXXXX")
-    echo "fetching $1"
-    curl -fsSL --retry 3 "$1" -o "$work/archive.tar.gz"
+    kept=${NEBULA_DOWNLOADS:+$NEBULA_DOWNLOADS/$4.tar.gz}
+    got=
     # Relative paths: on Windows, Git's tar reads "D:\..." as a remote host.
-    (cd "$work" && tar -xzf archive.tar.gz)
-    got=$(tree_digest "$work/$2")
+    if [ -n "$kept" ] && [ -f "$kept" ]; then
+        cp "$kept" "$work/archive.tar.gz"
+        if (cd "$work" && tar -xzf archive.tar.gz) && [ -d "$work/$2" ]; then got=$(tree_digest "$work/$2"); fi
+        if [ "$got" = "$4" ]; then
+            echo "kept from an earlier run: $1"
+        else
+            echo "the kept archive of $1 is not the pinned one: fetched again"
+            rm -rf "${work:?}/$2" "$kept"
+        fi
+    fi
+    if [ "$got" != "$4" ]; then
+        echo "fetching $1"
+        curl -fsSL --retry 3 "$1" -o "$work/archive.tar.gz"
+        (cd "$work" && tar -xzf archive.tar.gz)
+        got=$(tree_digest "$work/$2")
+        if [ "$got" = "$4" ] && [ -n "$kept" ]; then mkdir -p "$NEBULA_DOWNLOADS" && cp "$work/archive.tar.gz" "$kept"; fi
+    fi
     if [ "$got" != "$4" ]; then
         rm -rf "$work"
         echo "fetch_build_deps.sh: $1 unpacked to a folder of digest $got, not the pinned $4: nothing kept" >&2
@@ -104,16 +124,9 @@ for extra in "$@"; do
         fetch "$github/KhronosGroup/SPIRV-Cross/archive/refs/tags/$VULKAN_SDK.tar.gz" "SPIRV-Cross-$VULKAN_SDK" \
             "SPIRV-Cross-$VULKAN_SDK" be66d26159989ab08850bfb05ca28c7dd766f08a2d1f686dde1ee765d6588fd8
         if [ ! -d "$deps/MoltenVK" ]; then
-            echo "fetching MoltenVK $MOLTENVK"
             work=$(mktemp -d "$deps/.fetch.XXXXXX")
-            curl -fsSL --retry 3 "$github/KhronosGroup/MoltenVK/releases/download/$MOLTENVK/MoltenVK-macos.tar" -o "$work/MoltenVK-macos.tar"
-            if command -v sha256sum > /dev/null 2>&1; then got=$(sha256sum "$work/MoltenVK-macos.tar"); else got=$(shasum -a 256 "$work/MoltenVK-macos.tar"); fi
-            got=$(echo "$got" | cut -c1-64)
-            if [ "$got" != "$MOLTENVK_SHA256" ]; then
-                rm -rf "$work"
-                echo "fetch_build_deps.sh: MoltenVK-macos.tar has SHA-256 $got, not the pinned $MOLTENVK_SHA256: nothing kept" >&2
-                exit 1
-            fi
+            sh "$here/pinned_download.sh" "$github/KhronosGroup/MoltenVK/releases/download/$MOLTENVK/MoltenVK-macos.tar" \
+                "$MOLTENVK_SHA256" "$work/MoltenVK-macos.tar" || { rm -rf "$work"; exit 1; }
             mkdir -p "$work/MoltenVK"
             tar -xf "$work/MoltenVK-macos.tar" -C "$work/MoltenVK"
             mv "$work/MoltenVK" "$deps/MoltenVK"

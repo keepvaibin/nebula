@@ -10,6 +10,10 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/downloads
+      with:
+        name: deps
+        pins: ${{ hashFiles('tools/fetch_build_deps.sh') }}
     - name: Vulkan headers
       shell: bash
       run: sh tools/fetch_build_deps.sh "$RUNNER_TEMP/deps"

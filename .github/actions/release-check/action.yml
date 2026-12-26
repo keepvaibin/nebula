@@ -1,0 +1,58 @@
+name: Release check, then the release
+description: >-
+  One package's artifact through tools/release_check.ps1, and only then onto the draft release (tools/release_upload.sh). Nothing else
+  of the release workflow adds to a release. What was checked is also written down by its SHA-256, in the artifact checked-<package>,
+  which the release PC holds the release's files against before it signs (tools/release_finish.py). Windows only.
+inputs:
+  package:
+    description: What the artifact's name starts with.
+    required: true
+  publish:
+    description: The release job's output `publish`; anything but true checks only.
+    required: true
+  tag:
+    description: The release's tag.
+    required: true
+  token:
+    description: The job's token.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+      with:
+        pattern: ${{ inputs.package }}*
+        merge-multiple: true
+        path: ${{ runner.temp }}/dist
+    - name: Release check
+      shell: powershell
+      run: |
+        .\tools\release_check.ps1 -Path (Join-Path $env:RUNNER_TEMP 'dist') -SkipDefender -NoPrivateTerms
+        exit $LASTEXITCODE
+    - name: What was checked
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.package }}
+      run: |
+        cd "$(cygpath -u "$RUNNER_TEMP")"
+        mkdir -p checked
+        find dist -type f -print0 | sort -z | xargs -0 -r sha256sum -b | sed 's# \*.*/# *#' > "checked/$PACKAGE.sha256"
+        cat "checked/$PACKAGE.sha256"
+        [ -s "checked/$PACKAGE.sha256" ]
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+      with:
+        name: checked-${{ inputs.package }}
+        path: ${{ runner.temp }}/checked/*.sha256
+        retention-days: 90
+        if-no-files-found: error
+        # A job run again after its upload to the release broke off has one from the first time.
+        overwrite: true
+    - name: Add it to the release
+      if: inputs.publish == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        mapfile -d '' files < <(find "$(cygpath -u "$RUNNER_TEMP")/dist" -type f -print0 | sort -z)
+        bash tools/release_upload.sh "$TAG" "${files[@]}"

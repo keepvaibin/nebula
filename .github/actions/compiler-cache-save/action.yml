@@ -1,0 +1,36 @@
+name: Compiler cache, saved
+description: >-
+  The end of a job that used the compiler-cache action: its hits and misses, and on main the cache as this build used it, when it is
+  something else than the entry that is kept already (tools/ci_cache.py closing). The caller says `if: always() &&
+  steps.cache.outputs.key != ''`, so that a failed build's objects are kept too.
+inputs:
+  key:
+    description: The compiler-cache step's output `key`.
+    required: true
+  stages-key:
+    description: Its output `stages-key`, in a job that compiles the programs.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: close
+      if: always()
+      shell: bash
+      run: |
+        sccache --show-stats
+        # Nothing is written to the folder from here on; a later compile in this job starts the server again.
+        sccache --stop-server > /dev/null || true
+        python=python3
+        [ "$RUNNER_OS" != Windows ] || python=python
+        "$python" -X utf8 -I tools/ci_cache.py closing "$RUNNER_TEMP"
+    - if: always() && github.ref == 'refs/heads/main' && steps.close.outputs.worth == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/sccache
+        key: ${{ inputs.key }}
+    - if: always() && github.ref == 'refs/heads/main' && inputs.stages-key != '' && steps.close.outputs.stages-worth == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/program-stages
+        key: ${{ inputs.stages-key }}

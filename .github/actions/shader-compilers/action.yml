@@ -1,0 +1,27 @@
+name: The Windows shader compilers (pinned)
+description: >-
+  dxc and fxc as the releases are built with (tools/windows_shader_compilers.py): from one Microsoft package, by SHA-256, not from
+  the Windows SDK the runner happens to have, whose dxc gave other DXIL for 2.0.0. Sets GALAXY_DXC and GALAXY_FXC, which the caller
+  hands to CMake; `windows_shader_compilers.py use` then refuses a build that took others. Needs the repository checked out.
+runs:
+  using: composite
+  steps:
+    - id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/shader-compilers
+        key: shader-compilers-${{ hashFiles('tools/windows_shader_compilers.py') }}
+    # Kept from an earlier run or fetched now, every file is held against its SHA-256.
+    - shell: bash
+      run: |
+        dir="$(cygpath -m "$RUNNER_TEMP")/shader-compilers"
+        python -X utf8 -I tools/windows_shader_compilers.py get "$dir"
+        {
+          echo "GALAXY_DXC=$dir/dxc.exe"
+          echo "GALAXY_FXC=$dir/fxc.exe"
+        } >> "$GITHUB_ENV"
+    - if: steps.kept.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+      with:
+        path: ${{ runner.temp }}/shader-compilers
+        key: ${{ steps.kept.outputs.cache-primary-key }}
