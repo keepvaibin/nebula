@@ -294,6 +294,35 @@ void generate_levels(DecodedTexturePixels& image) {
 // as generate_levels'. False, and `out` as it was, for a file that has to be decoded.
 bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t width, std::uint32_t height,
                       std::vector<std::uint8_t>& out);
+// A BC7 block's RGBA8 texels, rows `pitch` bytes apart. Nearly all of a picture's blocks are mode 6 (one line of colours, 16
+// steps), which are made here, a channel in each 16 bits of a word; the others by bcdec.
+void decode_bc7(const std::uint8_t* in, std::uint8_t* out, std::size_t pitch) {
+    std::uint64_t word[2];
+    std::memcpy(word, in, sizeof(word));
+    if ((word[0] & 0x7Fu) != 0x40u) {
+        bcdec_bc7(in, out, static_cast<int>(pitch));
+        return;
+    }
+    static constexpr std::uint8_t kWeights[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
+    // Each end's channels are seven bits and one low bit for all four; the first texel's step is written without its top bit.
+    const std::uint64_t low[2] = {word[0] >> 63u, word[1] & 1u};
+    std::uint64_t ends[2] = {};
+    for (unsigned c = 0; c < 4u; ++c) {
+        for (unsigned e = 0; e < 2u; ++e) {
+            ends[e] |= (((word[0] >> (7u + c * 14u + e * 7u)) & 0x7Fu) << 1u | low[e]) << (c * 16u);
+        }
+    }
+    std::uint64_t steps = (word[1] & ~std::uint64_t{15u}) | ((word[1] >> 1u) & 7u);
+    for (std::size_t y = 0; y < 4u; ++y) {
+        for (std::size_t x = 0; x < 4u; ++x, steps >>= 4u) {
+            const std::uint64_t weight = kWeights[steps & 15u];
+            std::uint64_t v = ((ends[0] * (64u - weight) + ends[1] * weight + 0x0020002000200020ull) >> 6u) & 0x00FF00FF00FF00FFull;
+            v |= v >> 8u;
+            const auto texel = static_cast<std::uint32_t>((v & 0xFFFFu) | ((v >> 16u) & 0xFFFF0000u));
+            std::memcpy(out + y * pitch + x * 4u, &texel, sizeof(texel));
+        }
+    }
+}
 bool keep_dds_blocks(const DdsLayout& layout, const std::uint8_t* file, BlockForms keep, DecodedTexturePixels& out) {
     const auto count = static_cast<std::uint32_t>(std::bit_width(std::max(layout.width, layout.height)));
     const bool bc7 = layout.format == DdsFormat::BC7 && keep.bc7;
@@ -340,6 +369,13 @@ bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t w
         (format == DdsFormat::BC1 || format == DdsFormat::BC4) ? 8u : 16u;
     const std::uint32_t blocks_x = (width + 3u) / 4u;
     const std::uint32_t blocks_y = (height + 3u) / 4u;
+    if (format == DdsFormat::BC7 && width % 4u == 0u && height % 4u == 0u) {
+        const std::size_t pitch = static_cast<std::size_t>(width) * 4u;
+        for (std::uint32_t by = 0; by < blocks_y; ++by) {
+            for (std::uint32_t bx = 0; bx < blocks_x; ++bx, src += block_bytes) decode_bc7(src, out.data() + by * pitch * 4u + bx * 16u, pitch);
+        }
+        return true;
+    }
     std::uint8_t block[4 * 4 * 4];
     std::uint8_t narrow[4 * 4 * 2];
     for (std::uint32_t by = 0; by < blocks_y; ++by) {
@@ -349,7 +385,7 @@ bool decode_dds_level(DdsFormat format, const std::uint8_t* src, std::uint32_t w
             case DdsFormat::BC1: bcdec_bc1(in, block, 16); break;
             case DdsFormat::BC2: bcdec_bc2(in, block, 16); break;
             case DdsFormat::BC3: bcdec_bc3(in, block, 16); break;
-            case DdsFormat::BC7: bcdec_bc7(in, block, 16); break;
+            case DdsFormat::BC7: decode_bc7(in, block, 16u); break;
             case DdsFormat::BC4:
                 // One channel: grey, opaque.
                 bcdec_bc4(in, narrow, 4);

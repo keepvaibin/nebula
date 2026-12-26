@@ -816,6 +816,24 @@ void test_dds_blocks(const std::filesystem::path& root) {
         expect(error_of(a, b) < (level == 0u ? 0.001 : 6.0), "a made BC7 level is near the decoded one");
     }
 
+    // Blocks of every mode and any bits, mode 6 (which has a decoder of its own) most: each texel what the format says.
+    {
+        std::mt19937 random(6u);
+        std::vector<std::uint8_t> any(64u * 64u * 16u);
+        for (std::size_t i = 0; i < any.size(); ++i) any[i] = static_cast<std::uint8_t>(random() >> 11u);
+        for (std::size_t i = 0; i < any.size(); i += 16u) {
+            const std::uint32_t mode = i / 16u % 2u == 0u ? 6u : static_cast<std::uint32_t>(random() >> 7u) % 8u;
+            any[i] = static_cast<std::uint8_t>((any[i] & ~((2u << mode) - 1u)) | 1u << mode);
+        }
+        const auto file = dds("any.dds", 256u, 256u, 1u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM, any);
+        DecodedTexturePixels as_blocks;
+        as_blocks.width = as_blocks.height = 256u;
+        as_blocks.format = TexelFormat::Bc7;
+        as_blocks.levels = {any};
+        expect(load_texture_pack_image(file, true, texels, &error) && texels.levels[0] == texels_of(as_blocks, 0u),
+               "BC7 blocks of every mode are decoded to the texel");
+    }
+
     // Its own levels, all of them or some: each byte for byte, only the missing ones made.
     std::vector<std::uint8_t> body = top;
     const std::vector<std::uint8_t> second(16u * 8u * 16u, 0x5Au);  // 64x32: 16 x 8 blocks
