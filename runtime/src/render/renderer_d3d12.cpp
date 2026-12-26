@@ -18,6 +18,7 @@
 #include "galaxy/render/host_window_win32.h"
 #include "galaxy/crash_notes.h"
 #include "galaxy/render/display_modes.h"
+#include "galaxy/render/display_rate.h"
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/platform_time.h"
@@ -3955,7 +3956,7 @@ bool RendererD3D12::vblank_grid(std::int64_t& vblank, std::int64_t& period) cons
 
 void RendererD3D12::refresh_display_rate(bool read_mode, bool ask) {
     // The mode's rate (whole hertz: 239 or 240 for 239.76), read when the display changes (the output's query reaches the
-    // driver), and the vblanks' own when they are timed.
+    // driver), made exact by the vblanks where they fit it (display_rate.h).
     if (read_mode && swap_chain_ != nullptr) {
         display_mode_hz_ = 0.0;
         Microsoft::WRL::ComPtr<IDXGIOutput> output;
@@ -3971,19 +3972,18 @@ void RendererD3D12::refresh_display_rate(bool read_mode, bool ask) {
     std::int64_t vblank = 0;
     std::int64_t period = 0;
     const bool timed = vblank_grid(vblank, period);
-    const double measured_hz =
-        timed ? std::round(static_cast<double>(qpc_frequency_.QuadPart) / static_cast<double>(period) * 100.0) / 100.0 : 0.0;
+    const DisplayRate rate = display_rate(mode_hz, timed ? timed_hz(period, qpc_frequency_.QuadPart) : 0.0);
     // A flip-model chain that may tear is what a variable refresh display needs to engage (DXGI_FEATURE_PRESENT_ALLOW_TEARING):
     // without it every present waits for a refresh, and the answer is fixed. DXGI says nothing of the display itself: the
     // presents prove it (G2.3.5 point 5, fed by report_dxgi_present).
     const bool variable = refresh_answer_.update(mode_hz, tearing_allowed_, ask, RefreshKind::kUnknown, 0.0);
     variable_refresh_ = variable;
-    const double hz = variable ? refresh_answer_.cap_hz(mode_hz) : (timed ? measured_hz : mode_hz);
+    const double hz = variable ? refresh_answer_.cap_hz(mode_hz) : rate.hz;
     if (hz <= 1.0) {
         return;
     }
     if (!variable && std::abs(hz - display_refresh_hz_) >= 0.1) {
-        std::cerr << "[display] refresh-hz=" << hz << (timed ? " (vblanks)\n" : "\n");
+        std::cerr << "[display] refresh-hz=" << hz << (rate.grid ? " (vblanks)\n" : "\n");
     }
     display_refresh_hz_ = hz;
 }
