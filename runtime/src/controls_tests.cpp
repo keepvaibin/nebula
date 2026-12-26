@@ -2295,6 +2295,21 @@ void test_device_motion() {
         expect(galaxy::ui::lift_motion_rows(desktop).empty() && desktop == same, "no device sensors: the page as before");
     }
 
+    // Whether the device's sensors serve a controller is that controller's answer, never its family's: in every family one
+    // without a gyroscope borrows, one with its own is left as it was.
+    for (std::size_t s = 0; s < galaxy::input::kControlSchemeCount; ++s) {
+        const auto scheme = static_cast<ControlScheme>(s);
+        if (!galaxy::input::scheme_is_gamepad(scheme)) continue;
+        for (const bool own : {false, true}) {
+            galaxy::ui::ControlsSensors have;
+            have.own_gyro = own;
+            have.device = have.device_on = true;
+            const auto got = galaxy::ui::with_device_motion(scheme, have);
+            expect(got.gyro == !own && got.sensors == !own,
+                   ("borrowing goes by the controller's own gyroscope, family " + std::to_string(s)).c_str());
+        }
+    }
+
     // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
     expect(format_controls_settings(defaults).find("tune.xbox.gyro_sensitivity") == std::string::npos &&
                format_controls_settings(defaults).find("tune.xbox.shake_sensitivity") == std::string::npos,
