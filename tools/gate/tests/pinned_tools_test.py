@@ -243,7 +243,7 @@ with tempfile.TemporaryDirectory(prefix="pinned-tools-") as root:
     source = root / "source"
 
     def git(*command):
-        return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "core.autocrlf=false", *command],
+        return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@localhost", "-c", "core.autocrlf=false", *command],
                               cwd=source, env=clean, capture_output=True, text=True, check=True).stdout.strip()
 
     source.mkdir()
