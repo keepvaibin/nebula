@@ -494,6 +494,60 @@ struct Gpu {
                                         IID_PPV_ARGS(&out));
         return out;
     }
+
+    // A texture's levels as the card holds them, each packed tightly.
+    std::vector<std::vector<std::uint8_t>> read(ID3D12Resource* texture) {
+        const D3D12_RESOURCE_DESC td = texture->GetDesc();
+        std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> places(td.MipLevels);
+        std::vector<UINT> rows(td.MipLevels);
+        std::vector<UINT64> row_bytes(td.MipLevels);
+        UINT64 size = 0;
+        device->GetCopyableFootprints(&td, 0, td.MipLevels, 0, places.data(), rows.data(), row_bytes.data(), &size);
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC bd{};
+        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        bd.Width = size;
+        bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
+        bd.SampleDesc.Count = 1;
+        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> buffer;
+        std::vector<std::vector<std::uint8_t>> out;
+        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&buffer)))) {
+            return out;
+        }
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Transition.pResource = texture;
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        list->ResourceBarrier(1, &barrier);
+        for (UINT level = 0; level < td.MipLevels; ++level) {
+            D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+            from.pResource = texture;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            from.SubresourceIndex = level;
+            to.pResource = buffer.Get();
+            to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            to.PlacedFootprint = places[level];
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        }
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        list->ResourceBarrier(1, &barrier);
+        run();
+        const std::uint8_t* bytes = nullptr;
+        if (FAILED(buffer->Map(0, nullptr, reinterpret_cast<void**>(const_cast<std::uint8_t**>(&bytes))))) return out;
+        for (UINT level = 0; level < td.MipLevels; ++level) {
+            std::vector<std::uint8_t>& packed = out.emplace_back();
+            for (UINT row = 0; row < rows[level]; ++row) {
+                const std::uint8_t* const at = bytes + places[level].Offset + std::size_t{row} * places[level].Footprint.RowPitch;
+                packed.insert(packed.end(), at, at + row_bytes[level]);
+            }
+        }
+        buffer->Unmap(0, nullptr);
+        return out;
+    }
 };
 
 // Pumps until `done`: the index and the loads come from threads below the normal priority, which a busy machine runs
@@ -1186,7 +1240,8 @@ void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
     std::filesystem::create_directories(first);
     std::filesystem::create_directories(second);
     // BC7 files of one 256x256 level (87 KB with the levels below it), two sorts of pack: in the second, only the last four.
-    std::vector<std::uint8_t> texels(256u * 256u * 4u, 0x90u);
+    std::vector<std::uint8_t> texels(256u * 256u * 4u);
+    for (std::size_t i = 0; i < texels.size(); ++i) texels[i] = static_cast<std::uint8_t>(i % 4u == 3u ? 255u : i / 5u + i / 1024u * 3u);
     std::vector<std::uint8_t> file = dds_header(256u, 256u, 1u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM);
     file.resize(148u + 256u * 256u);
     bc7::encode_level(texels.data(), 256u, 256u, file.data() + 148u);
@@ -1253,6 +1308,13 @@ void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
     for (int i = 0; i < 7; ++i) sharp += hd(i) ? 1 : 0;
     expect(sharp == 7 && each >= 87u * 1024u && each <= 160u * 1024u, "BC7 replacements stand on the GPU as BC7, all their levels");
     expect(cache.replacements_coming() == 0u, "none is on its way");
+    // The card holds the file's blocks, and below them the levels the loader made.
+    DecodedTexturePixels loaded;
+    std::string unread;
+    expect(load_texture_pack_image(first / (std::string(kLoadNames[0]) + ".dds"), true, loaded, &unread, BlockForms{true, true}) &&
+               loaded.levels.size() == 9u && std::equal(file.begin() + 148, file.end(), loaded.levels[0].begin(), loaded.levels[0].end()),
+           "the loader keeps the file's blocks");
+    expect(gpu.read(cache.handle(ids[0]).resource) == loaded.levels, "the card holds every level byte for byte");
 
     // Room for four: the ones nothing draws go back to the game's own picture; drawn ones stay.
     drawn = {3, 4, 5, 6};
