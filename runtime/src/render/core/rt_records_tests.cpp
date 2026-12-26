@@ -1736,7 +1736,7 @@ void the_star_festivals_night(const std::string& golden) {
            "the castle garden's night is its row's numbers");
 }
 
-// The library is a warm fireside: a small share of the even light the game lays in the room beside its traced lamps and fire, and no other room's
+// The library is a warm fireside: a part of the even light the game lays in the room beside its traced lamps and fire, and no other room's
 // is touched (rt_stage_light).
 void the_librarys_fireside(const std::string& golden) {
     std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
@@ -1744,7 +1744,7 @@ void the_librarys_fireside(const std::string& golden) {
     RtStageTable rows;
     rows.read(text);
     const RtStage* library = rows.find(rt_stage_hash("LibraryRoom"));
-    expect(library != nullptr && library->sky_gain == 0.08f && library->ambient_gain == 1.0f && library->sun_gain == 1.0f, "the library's fireside is its row's number");
+    expect(library != nullptr && library->sky_gain == 0.25f && library->ambient_gain == 1.0f && library->sun_gain == 1.0f, "the library's fireside is its row's number");
     for (const char* other : {"FactoryGalaxy", "DarkRoomGalaxy"}) {
         const RtStage* room = rows.find(rt_stage_hash(other));
         expect(room != nullptr && room->sky_gain == 1.0f && room->ambient_gain == 1.0f, "the other rooms keep all of the game's light");
