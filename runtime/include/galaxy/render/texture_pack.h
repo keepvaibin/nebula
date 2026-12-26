@@ -14,7 +14,7 @@
 // TexturePacks owns the index of every pack folder (the player's pack and the mods' textures/ folders, a later folder
 // winning a name; built on a loader thread), the loaders (PNG through stb_image, DDS BC1-BC7 through bcdec or 32-bit
 // RGBA/BGRA, to RGBA8 levels, missing levels generated), the resident replacements (shared by the texture cache's
-// entries, unused ones evicted under a VRAM budget) and the dump writer. The texture cache uploads finished loads
+// entries, held to a VRAM budget: Worth) and the dump writer. The texture cache uploads finished loads
 // through its own staging and backend (any GPU API). Render thread only, except where noted.
 
 #include "galaxy/render/gpu_types.h"
@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <iosfwd>
 #include <span>
 #include <string>
 #include <string_view>
@@ -57,8 +58,53 @@ struct TexturePackPixels : DecodedTexturePixels {
 };
 // The upload layout of RGBA8 levels: each level at a placement-aligned offset, rows at pitch-aligned strides.
 // Returns the total size.
-std::uint64_t texture_pack_staging_layout(std::uint32_t width, std::uint32_t height, std::uint32_t levels,
+std::uint64_t texture_pack_staging_layout(TexelFormat format, std::uint32_t width, std::uint32_t height, std::uint32_t levels,
                                           std::vector<std::uint64_t>& offsets, std::vector<std::uint32_t>& pitches);
+
+// What replacements may take of the GPU's memory when the player chose no number, followed once a second as the game's own
+// use of it moves (its picture's size, ray tracing): what the device's budget leaves beside the rest of the game and an
+// eighth kept free; at most half the budget, a quarter where the GPU shares the computer's memory; and never less than
+// 2.0.0 gave every device, 2,048 MB or half its budget.
+class TexturePackRoom {
+public:
+    static constexpr std::uint64_t kStep = 256ull << 20u;
+    // Looks that have to agree before it moves: textures on their way in or out are counted wrongly for a moment.
+    static constexpr unsigned kLooks = 3u;
+
+    [[nodiscard]] static constexpr std::uint64_t least(std::uint64_t budget) noexcept {
+        return std::min<std::uint64_t>(2048ull << 20u, budget / 2u);
+    }
+    // `usage` of `budget` is in use, `held` of it by replacements.
+    [[nodiscard]] static constexpr std::uint64_t room(std::uint64_t budget, std::uint64_t usage, std::uint64_t held,
+                                                      bool shared) noexcept {
+        const std::uint64_t low = least(budget), high = std::max(low, shared ? budget / 4u : budget / 2u);
+        const std::uint64_t rest = (usage > held ? usage - held : 0u) + budget / 8u;
+        return std::clamp(budget > rest ? budget - rest : 0u, low, high);
+    }
+    // A look at the device's memory: whether `now` is another number since. Down as soon as kLooks looks agree, up by a step
+    // or more only, so that it does not swing.
+    bool look(std::uint64_t budget, std::uint64_t usage, std::uint64_t held, bool shared) noexcept {
+        const std::uint64_t seen = room(budget, usage, held, shared);
+        if (now_ == 0u || seen == now_ || (seen > now_ && seen - now_ < kStep) || (looks_ != 0u && (seen > now_) != (nearest_ > now_))) {
+            looks_ = 0u;
+            if (now_ != 0u) return false;
+            now_ = seen;
+            return true;
+        }
+        nearest_ = looks_ == 0u ? seen : seen > now_ ? std::min(nearest_, seen) : std::max(nearest_, seen);
+        if (++looks_ < kLooks) return false;
+        now_ = nearest_;
+        looks_ = 0u;
+        return true;
+    }
+    [[nodiscard]] std::uint64_t now() const noexcept { return now_; }
+    void restart() noexcept { *this = {}; }
+
+private:
+    std::uint64_t now_ = 0u;      // 0: not looked yet, or the device tells no budget
+    std::uint64_t nearest_ = 0u;  // of the looks that would move it, the one that moves it least
+    unsigned looks_ = 0u;
+};
 
 struct TexturePackSettings {
     bool enabled = true;
@@ -106,6 +152,8 @@ public:
     // CPU copy. Set with the stager, before any load.
     using Maker = std::function<TextureBackend::MadeTexture(const TexturePackPixels& staged)>;
     void set_maker(Maker maker) { maker_ = std::move(maker); }
+    // The block formats the renderer's GPU samples: such DDS files are uploaded as they are. Set with the stager.
+    void set_block_forms(BlockForms forms) { block_forms_ = forms; }
     void shutdown() noexcept;
 
     [[nodiscard]] bool enabled() const noexcept { return settings_.enabled && index_ != nullptr; }
@@ -125,9 +173,23 @@ public:
     [[nodiscard]] const TextureReplacement* resident(std::uint32_t slot) const noexcept;
     // The file a slot loads from (traces).
     [[nodiscard]] std::filesystem::path file(std::uint32_t slot) const;
-    // A cache entry binds (or waits for) the slot: loads it if needed and keeps it resident.
+    // A cache entry binds (or waits for) the slot: it is loaded as soon as the budget has room for it (pump).
     void add_user(std::uint32_t slot);
     void remove_user(std::uint32_t slot) noexcept;
+    // A draw of this frame names a texture the slot stands for.
+    void note_drawn(std::uint32_t slot) noexcept {
+        if (slot < slots_.size()) slots_[slot].drawn = frame_;
+    }
+
+    // Which replacements the budget is for when not all of them fit, the least first: those no loaded texture has; those of
+    // a loaded texture nothing drew for kDrawnFrames; those the scene draws. One comes in for lesser ones only, the longest
+    // out of use first, never for its equal, so what is drawn stays and two never take each other's place in turn. One that
+    // finds no room waits and is asked for again when there is.
+    enum class Worth : std::uint8_t { Unused, Held, Drawn };
+    static constexpr std::uint64_t kDrawnFrames = 600u;
+    // The slots in use that gave their place to one worth more since the last call: their entries show the game's own
+    // textures again and wait (they stay the slot's users).
+    [[nodiscard]] std::vector<std::uint32_t> take_given_back() { return std::exchange(given_back_, {}); }
 
     void begin_frame() noexcept { ++frame_; }
     // Called only after the upload fence: large driver allocations retire on a loader, never in a present.
@@ -142,10 +204,16 @@ public:
               std::uint64_t bytes_most = kUploadBytesPerFrame);
     // A slot pump handed out and not yet made resident (false for one of an index replaced since).
     [[nodiscard]] bool uploading(std::uint32_t slot) const noexcept;
-    // A slot loading, loaded or uploading: its replacement is on its way.
+    // A slot asked for, loading, loaded or uploading: its replacement is on its way. Not one there is no room for.
     [[nodiscard]] bool coming(std::uint32_t slot) const noexcept;
-    // The uploaded replacement of a slot pump handed out.
+    // The uploaded replacement of a slot pump handed out (one without a texture failed for good).
     void make_resident(std::uint32_t slot, TextureReplacement&& replacement);
+    // The bytes of the replacements on the GPU and of those on their way there.
+    [[nodiscard]] std::uint64_t held_bytes() const noexcept { return taken_bytes(); }
+    // The device had no memory for a slot pump handed out: it waits as if over the budget, which is held to what is
+    // resident for kRefusedFrames.
+    void refuse(std::uint32_t slot) noexcept;
+    static constexpr std::uint64_t kRefusedFrames = 600u;
 
     // Dump mode: writes a texture's base level once, by its name hash, as <dumps>/<GameID>/<category folder>/<name>.png
     // (on a loader thread; a hash the names table lacks is counted, not written).
@@ -165,13 +233,20 @@ public:
         std::uint64_t resident_bytes = 0;
         std::uint64_t resident = 0;
         std::uint64_t evictions = 0;
-        std::uint64_t deferred = 0;
+        std::uint64_t deferred = 0;   // loads that found no room, since the start
+        std::uint64_t loading = 0;    // loads on their way, those nothing uses too
+        std::uint64_t in_use = 0;     // slots a loaded texture has
+        std::uint64_t coming = 0;     // of them, those on their way
+        std::uint64_t no_room = 0;    // of them, those waiting for room
+        std::uint64_t budget_bytes = 0;
         std::uint64_t dumped = 0;
         std::uint64_t unnamed_dumps = 0;
         double index_ms = 0.0;
         double load_ms = 0.0;  // loader thread time of finished loads
     };
     [[nodiscard]] Stats stats() const noexcept;
+    // A line a slot in use: its file, state, worth and bytes (--diagnostics memory, every ten seconds).
+    void write_slots(std::ostream& out) const;
 
     // The last index's census for the settings menu (any thread): textures, custom levels, files left out.
     struct Summary {
@@ -217,18 +292,52 @@ private:
         double ms = 0.0;
         bool failed = false;
     };
-    enum class SlotState : std::uint8_t { Idle, Loading, Ready, Uploading, Resident, Failed };
+    // Wanted: a texture has it and its load is not asked for yet (or not again: no_room).
+    enum class SlotState : std::uint8_t { Idle, Wanted, Loading, Ready, Uploading, Resident, Failed };
+    static constexpr std::uint64_t kNever = ~std::uint64_t{0};
     struct Slot {
         SlotState state = SlotState::Idle;
+        bool no_room = false;  // Wanted: the budget had no room for it when it was last weighed
+        std::uint8_t refusals = 0;  // refuse(): the third is final
         std::uint32_t users = 0;
         std::uint64_t last_use = 0;
+        std::uint64_t drawn = kNever;   // the frame a draw last named it
+        std::uint64_t asked = 0;        // its place among the wanted ones
+        std::uint64_t bytes = 0;        // what its levels take, known from its first load on
+        std::uint64_t reserved = 0;     // of the budget, for a load or an upload on its way
         TextureReplacement replacement;
         std::unique_ptr<Load> ready;
     };
 
     std::unique_ptr<Load> load(const Record& record, std::uint32_t slot, std::uint64_t generation);
     void request(std::uint32_t slot);
-    void evict_to_budget(std::uint64_t incoming);
+    [[nodiscard]] Worth worth(const Slot& slot) const noexcept {
+        if (slot.users == 0u) return Worth::Unused;
+        return slot.drawn != kNever && frame_ - slot.drawn <= kDrawnFrames ? Worth::Drawn : Worth::Held;
+    }
+    [[nodiscard]] std::uint64_t budget() const noexcept;
+    // Resident, or promised to a load or an upload on its way.
+    [[nodiscard]] std::uint64_t taken_bytes() const noexcept { return resident_bytes_ + reserved_bytes_; }
+    // What the resident replacements worth less than each worth hold.
+    struct Less {
+        std::uint64_t than_held = 0, than_drawn = 0;
+        [[nodiscard]] std::uint64_t than(Worth worth) const noexcept {
+            return worth == Worth::Drawn ? than_drawn : worth == Worth::Held ? than_held : 0u;
+        }
+    };
+    [[nodiscard]] Less less() const noexcept;
+    // Lesser replacements than `worth` go until `incoming` bytes fit; false, and none goes, when they are not enough.
+    bool make_room(std::uint64_t incoming, Worth worth);
+    // Those of `from` go, those worth the least first and of these the longest out of use, until `incoming` bytes fit.
+    void evict_until(std::uint64_t incoming, std::vector<std::uint32_t> from);
+    void evict(std::uint32_t slot);
+    void trim();
+    void ask_wanted();
+    void drop_load(Slot& slot);
+    void release(Slot& slot) noexcept {
+        reserved_bytes_ -= slot.reserved;
+        slot.reserved = 0u;
+    }
     void clear_slots() noexcept;
     void publish_summary() const;
     void start_workers();
@@ -242,11 +351,20 @@ private:
     TexturePackSettings settings_;
     std::function<TextureBackend::UploadChunk(std::uint64_t)> stager_;
     Maker maker_;
+    BlockForms block_forms_;
     std::shared_ptr<const Index> index_;
     std::vector<Slot> slots_;
     std::deque<std::uint32_t> ready_queue_;
     std::uint32_t outstanding_ = 0;  // slots loading or waiting for their upload
+    std::uint32_t wanted_ = 0;       // slots Wanted
+    std::uint64_t asks_ = 0;
+    std::uint64_t weigh_at_ = 0;     // the frame the wanted slots without room are weighed again; earlier when room was made
+    std::uint64_t reserved_bytes_ = 0;
+    std::uint64_t refused_until_ = 0;  // refuse(): the budget is refused_bytes_ until this frame
+    std::uint64_t refused_bytes_ = 0;
+    std::vector<std::uint32_t> given_back_;
     std::uint32_t preload_cursor_ = 0;
+    bool preload_full_ = false;  // the next slot to preload has no room
     std::uint64_t preload_start_ns_ = 0;  // steady clock at the index swap; 0 once the preload is reported
     bool configured_ = false;
     bool changed_ = false;  // the cache must look its textures up again

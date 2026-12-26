@@ -55,10 +55,18 @@ private:
     }
 };
 
-// A PNG (stb_image) or a DDS (its levels decoded) as RGBA8 levels, the ones it lacks made from the one above. False when
-// the file is unreadable or not a supported image.
+// The block formats a GPU samples itself.
+struct BlockForms {
+    bool bc1 = false;
+    bool bc7 = false;
+};
+
+// A PNG (stb_image) or a DDS (its levels decoded) as RGBA8 levels, the ones it lacks made from the one above. A BC7 or BC1
+// DDS whose format `keep` has stays as its blocks are, byte for byte; the levels a BC7 one lacks are made from its last and
+// written as BC7. RGBA8 all the same: a side that is no multiple of 4 (Direct3D makes no block texture of it), and a BC1 one
+// without all its levels. False when the file is unreadable or not a supported image.
 [[nodiscard]] bool load_texture_pack_image(const std::filesystem::path& file, bool dds, DecodedTexturePixels& out,
-                                           std::string* error);
+                                           std::string* error, BlockForms keep = {});
 // A mod's picture (its icon, banner or screenshots, as luma.json names them): a PNG, a JPEG or a WebP, as RGBA8 levels.
 // Refused, before it is decoded, when its header gives a side over `side_most`.
 [[nodiscard]] bool load_mod_picture(const std::filesystem::path& file, std::uint32_t side_most, DecodedTexturePixels& out,

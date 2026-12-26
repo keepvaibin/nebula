@@ -14,11 +14,16 @@
 #include "galaxy/render/texture_pack.h"
 #include "nebula_cooked_texture.h"
 
+#include "bc7_encode.h"
+
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -26,6 +31,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -681,6 +687,378 @@ void test_packs(Gpu& gpu, const std::filesystem::path& root) {
     packs.shutdown();
 }
 
+// A DDS file's blocks go to the GPU as they are where it samples them (load_texture_pack_image's `keep`).
+void test_dds_blocks(const std::filesystem::path& root) {
+    constexpr BlockForms kBoth{true, true};
+    const auto error_of = [](const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) sum += (a[i] - b[i]) * (a[i] - b[i]);
+        return a.size() == b.size() ? std::sqrt(sum / static_cast<double>(std::max<std::size_t>(a.size(), 1u))) : 1000.0;
+    };
+    const auto texels_of = [](const DecodedTexturePixels& blocks, std::size_t level) {
+        const std::uint32_t width = blocks.level_width(level), height = blocks.level_height(level);
+        std::vector<std::uint8_t> out(static_cast<std::size_t>(width) * height * 4u);
+        for (std::uint32_t y = 0; y < height; ++y) {
+            for (std::uint32_t x = 0; x < width; ++x) {
+                texture_blocks::Texel block[16];
+                const std::size_t at = static_cast<std::size_t>(y / 4u) * blocks.row_bytes(level) + x / 4u * 16u;
+                texture_blocks::bc7_texels(blocks.levels[level].data() + at, block);
+                std::memcpy(out.data() + (static_cast<std::size_t>(y) * width + x) * 4u, &block[(y % 4u) * 4u + x % 4u], 4u);
+            }
+        }
+        return out;
+    };
+    // A picture with an edge, a slope and a see-through corner, as BC7 blocks of its largest level.
+    const auto picture = [](std::uint32_t width, std::uint32_t height) {
+        std::vector<std::uint8_t> out(static_cast<std::size_t>(width) * height * 4u);
+        for (std::uint32_t y = 0; y < height; ++y) {
+            for (std::uint32_t x = 0; x < width; ++x) {
+                std::uint8_t* const p = out.data() + (static_cast<std::size_t>(y) * width + x) * 4u;
+                const bool gold = x * 2u < width + y / 3u;
+                p[0] = static_cast<std::uint8_t>(gold ? 220u + x % 16u : 20u);
+                p[1] = static_cast<std::uint8_t>(gold ? 160u + y / 2u % 64u : 40u + x % 128u);
+                p[2] = static_cast<std::uint8_t>(gold ? 30u : 200u);
+                p[3] = static_cast<std::uint8_t>(x + y < height / 4u ? 0u : 255u);
+            }
+        }
+        return out;
+    };
+    const auto blocks_of = [](const std::vector<std::uint8_t>& texels, std::uint32_t width, std::uint32_t height) {
+        std::vector<std::uint8_t> out(static_cast<std::size_t>((width + 3u) / 4u) * ((height + 3u) / 4u) * 16u);
+        bc7::encode_level(texels.data(), width, height, out.data());
+        return out;
+    };
+    const auto dds = [&](const char* name, std::uint32_t width, std::uint32_t height, std::uint32_t levels, std::uint32_t code,
+                         std::uint32_t dxgi, const std::vector<std::uint8_t>& body) {
+        std::vector<std::uint8_t> file = dds_header(width, height, levels, code, dxgi);
+        file.insert(file.end(), body.begin(), body.end());
+        write_file(root / name, file);
+        return root / name;
+    };
+    DecodedTexturePixels kept, texels;
+    std::string error;
+
+    // One level, 128x64: its blocks byte for byte; the seven it lacks as BC7, near what the decoded file's levels are.
+    const std::vector<std::uint8_t> top = blocks_of(picture(128u, 64u), 128u, 64u);
+    const auto one = dds("one.dds", 128u, 64u, 1u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM_SRGB, top);
+    expect(load_texture_pack_image(one, true, kept, &error, kBoth) && kept.format == TexelFormat::Bc7 && kept.width == 128u &&
+               kept.height == 64u && kept.levels.size() == 8u && kept.levels[0] == top,
+           "a BC7 file's blocks stay as they are");
+    expect(load_texture_pack_image(one, true, texels, &error) && texels.format == TexelFormat::Rgba8 && texels.levels.size() == 8u,
+           "decoded where the GPU does not sample BC7, as before");
+    for (std::size_t level = 0; level < 8u && kept.levels.size() == 8u && texels.levels.size() == 8u; ++level) {
+        const bool sized = kept.levels[level].size() == static_cast<std::size_t>(kept.row_bytes(level)) * kept.rows(level) &&
+                           kept.rows(level) == (kept.level_height(level) + 3u) / 4u;
+        expect(sized, "a BC7 level is whole rows of blocks");
+        if (!sized) return;
+        // A see-through texel's colour is not held (bc7_encode.h): both without it.
+        std::vector<std::uint8_t> a = texels_of(kept, level), b = texels.levels[level];
+        for (std::size_t i = 0; i < b.size(); i += 4u) {
+            if (b[i + 3u] <= 8u) a[i] = a[i + 1u] = a[i + 2u] = b[i] = b[i + 1u] = b[i + 2u] = 0u;
+        }
+        expect(error_of(a, b) < (level == 0u ? 0.001 : 6.0), "a made BC7 level is near the decoded one");
+    }
+
+    // Its own levels, all of them or some: each byte for byte, only the missing ones made.
+    std::vector<std::uint8_t> body = top;
+    const std::vector<std::uint8_t> second(16u * 8u * 16u, 0x5Au);  // 64x32: 16 x 8 blocks
+    const std::vector<std::uint8_t> third(8u * 4u * 16u, 0x33u);
+    body.insert(body.end(), second.begin(), second.end());
+    body.insert(body.end(), third.begin(), third.end());
+    const auto some = dds("some.dds", 128u, 64u, 3u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM, body);
+    expect(load_texture_pack_image(some, true, kept, &error, kBoth) && kept.levels.size() == 8u &&
+               kept.levels[0] == top && kept.levels[1] == second && kept.levels[2] == third,
+           "a BC7 file's own lower levels stay as they are");
+
+    // BC1 with every level: as it is. With fewer, as texels.
+    std::vector<std::uint8_t> dxt1(4u * 2u * 8u + 2u * 8u + 8u + 8u + 8u);  // 16x8, 8x4, 4x2, 2x1, 1x1
+    for (std::size_t i = 0; i < dxt1.size(); ++i) dxt1[i] = static_cast<std::uint8_t>(i * 37u);
+    const auto all = dds("all.dds", 16u, 8u, 5u, fourcc("DXT1"), 0u, dxt1);
+    expect(load_texture_pack_image(all, true, kept, &error, kBoth) && kept.format == TexelFormat::Bc1 && kept.levels.size() == 5u &&
+               std::equal(kept.levels[0].begin(), kept.levels[0].end(), dxt1.begin()) && kept.levels[0].size() == 64u &&
+               std::equal(kept.levels[1].begin(), kept.levels[1].end(), dxt1.begin() + 64) && kept.levels[4].size() == 8u,
+           "a BC1 file with all its levels stays as it is");
+    const auto few = dds("few.dds", 16u, 8u, 2u, fourcc("DXT1"), 0u, dxt1);
+    expect(load_texture_pack_image(few, true, kept, &error, kBoth) && kept.format == TexelFormat::Rgba8 && kept.levels.size() == 5u,
+           "a BC1 file without all its levels is decoded");
+    expect(load_texture_pack_image(all, true, kept, &error, BlockForms{false, true}) && kept.format == TexelFormat::Rgba8,
+           "BC1 is decoded where the GPU does not sample it");
+
+    // A side that is no multiple of 4, other formats: decoded, as before.
+    const auto odd = dds("odd.dds", 30u, 64u, 1u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM, std::vector<std::uint8_t>(8u * 16u * 16u, 0x40u));
+    expect(load_texture_pack_image(odd, true, kept, &error, kBoth) && kept.format == TexelFormat::Rgba8 && kept.width == 30u &&
+               kept.levels[0].size() == 30u * 64u * 4u,
+           "a side that is no multiple of 4 is decoded");
+    const auto bc3 = dds("bc3.dds", 16u, 16u, 1u, fourcc("DXT5"), 0u, std::vector<std::uint8_t>(256u, 0x7Fu));
+    expect(load_texture_pack_image(bc3, true, kept, &error, kBoth) && kept.format == TexelFormat::Rgba8, "BC3 is decoded");
+    // Cut short: in its largest level refused, below it the level is made.
+    const auto cut = dds("cut.dds", 128u, 64u, 1u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM, {top.begin(), top.end() - 1});
+    expect(!load_texture_pack_image(cut, true, kept, &error, kBoth) && !error.empty() && kept.levels.empty(),
+           "a file cut short in its largest level is refused");
+    body.resize(top.size() + second.size() - 1u);
+    const auto half = dds("half.dds", 128u, 64u, 3u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM, body);
+    expect(load_texture_pack_image(half, true, kept, &error, kBoth) && kept.levels.size() == 8u && kept.levels[0] == top &&
+               kept.levels[1].size() == second.size() && kept.levels[1] != second,
+           "a level the file holds a part of is made");
+}
+
+// Names whose files the budget tests write: one size, so that a budget is so many of them.
+constexpr const char* kLoadNames[] = {"LoadTex0", "LoadTex1", "LoadTex2", "LoadTex3", "LoadTex4", "LoadTex5", "LoadTex6"};
+constexpr std::uint64_t kLoadBytes = (64u * 64u + 32u * 32u + 16u * 16u + 8u * 8u + 4u * 4u + 2u * 2u + 1u) * 4u;
+
+// The budget when not everything fits (TexturePacks::Worth), with uploads that take a frame.
+void test_worth(Gpu& gpu, const std::filesystem::path& root) {
+    const std::filesystem::path folder = root / "worth" / TexturePacks::kGameId;
+    std::filesystem::create_directories(folder);
+    const std::vector<std::uint8_t> pixels(64u * 64u * 4u, 0x55u);
+    for (const char* name : kLoadNames) write_png(folder / (std::string(name) + ".png"), 64u, 64u, pixels.data());
+    const gpu::TextureRef texture = gpu.texture(64u, 64u);
+
+    struct Player {
+        TexturePacks packs;
+        std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
+        gpu::TextureRef texture;
+        std::vector<std::uint32_t> drawn;
+        std::vector<std::uint32_t> given_back;
+        std::uint32_t slot(int i) const { return packs.find(name_hash(kLoadNames[i])); }
+        bool there(int i) const { return packs.resident(slot(i)) != nullptr; }
+        void frame() {
+            packs.begin_frame();
+            for (const std::uint32_t s : drawn) packs.note_drawn(s);
+            (void)packs.pump(uploads);
+            for (const std::uint32_t s : packs.take_given_back()) given_back.push_back(s);
+            for (auto& [s, image] : uploads) {
+                TextureReplacement replacement{};
+                replacement.texture = texture;
+                replacement.width = image.width;
+                replacement.height = image.height;
+                replacement.levels = static_cast<std::uint32_t>(image.levels.size());
+                for (const auto& level : image.levels) replacement.bytes += level.size();
+                packs.make_resident(s, std::move(replacement));
+            }
+            uploads.clear();
+        }
+        // Until nothing is on its way for as many frames as the waiting ones may go unweighed (the loaders run beside the
+        // frames).
+        void settle() {
+            expect(galaxy::test_wait([&] {
+                       for (int i = 0; i < 40; ++i) {
+                           frame();
+                           if (packs.stats().coming != 0u || packs.stats().loading != 0u) return false;
+                       }
+                       return true;
+                   }),
+                   "the replacements settle");
+        }
+    };
+    const auto start = [&](std::uint64_t budget, bool preload) {
+        auto player = std::make_unique<Player>();
+        player->texture = texture;
+        TexturePackSettings settings{};
+        settings.packs = {root / "worth"};
+        settings.budget_bytes = budget;
+        settings.preload = preload;
+        player->packs.configure(settings);
+        (void)galaxy::test_wait([&] {
+            player->frame();
+            return player->packs.stats().names == 7u;
+        });
+        return player;
+    };
+
+    {
+        // Five in use, all drawn, room for three: three stay, two wait, and nothing changes place.
+        const auto p = start(kLoadBytes * 3u, false);
+        for (int i = 0; i < 5; ++i) {
+            p->packs.add_user(p->slot(i));
+            p->drawn.push_back(p->slot(i));
+        }
+        p->settle();
+        const TexturePacks::Stats was = p->packs.stats();
+        expect(was.resident == 3u && was.resident_bytes == kLoadBytes * 3u && was.in_use == 5u && was.no_room == 2u &&
+                   was.coming == 0u && was.evictions == 0u,
+               "three of five drawn replacements fit, the others wait");
+        for (int i = 0; i < 3000; ++i) p->frame();
+        const TexturePacks::Stats now = p->packs.stats();
+        expect(now.loads == was.loads && now.loads <= 5u && now.evictions == 0u && now.uploads == 3u && p->given_back.empty(),
+               "what is drawn keeps its place: no load and no upload more");
+        // One of the three goes with its last texture: a waiting one is asked for again and takes its place.
+        int gone = 0;
+        while (gone < 4 && !p->there(gone)) ++gone;
+        p->packs.remove_user(p->slot(gone));
+        std::erase(p->drawn, p->slot(gone));
+        p->settle();
+        expect(p->packs.stats().no_room == 1u && p->packs.stats().uploads == 4u && !p->there(gone),
+               "a waiting replacement comes when room is given back");
+        // Room for all of them later (a larger budget): all come.
+        TexturePackSettings settings{};
+        settings.packs = {root / "worth"};
+        settings.budget_bytes = kLoadBytes * 5u;
+        p->packs.configure(settings);
+        p->settle();
+        int there = 0;
+        for (int i = 0; i < 5; ++i) there += i != gone && p->there(i) ? 1 : 0;
+        expect(p->packs.stats().no_room == 0u && p->packs.stats().in_use == 4u && there == 4,
+               "every waiting replacement comes with a larger budget");
+        // A smaller one again: only as many stay, and the others wait as before.
+        settings.budget_bytes = kLoadBytes * 2u;
+        p->packs.configure(settings);
+        p->settle();
+        expect(p->packs.stats().resident == 2u && p->packs.stats().no_room == 2u, "a smaller budget is kept to");
+        const std::uint64_t loads = p->packs.stats().loads;
+        for (int i = 0; i < 2000; ++i) p->frame();
+        expect(p->packs.stats().loads == loads, "and nothing changes place after it");
+        p->packs.shutdown();
+    }
+    {
+        // Three loaded textures have the room and nothing draws them; one that is drawn comes after them.
+        const auto p = start(kLoadBytes * 3u, false);
+        for (int i = 0; i < 3; ++i) p->packs.add_user(p->slot(i));
+        p->settle();
+        expect(p->packs.stats().resident == 3u, "undrawn textures of the scene have their replacements while there is room");
+        p->packs.add_user(p->slot(3));
+        p->drawn = {p->slot(3)};
+        p->settle();
+        expect(p->there(3) && p->packs.stats().resident == 3u && p->given_back.size() == 1u && p->packs.stats().no_room == 1u,
+               "a drawn one takes the place of one nothing draws, which is told and waits");
+        // The one that gave way is drawn now: it comes back in another's place, not in the drawn one's.
+        const std::uint32_t back = p->given_back.empty() ? 0u : p->given_back.front();
+        p->drawn.push_back(back);
+        p->settle();
+        expect(p->packs.resident(back) != nullptr && p->there(3) && p->packs.stats().no_room == 1u,
+               "it comes back once it is drawn");
+        p->packs.shutdown();
+    }
+    {
+        // Preloaded ones fill what is free, throw nothing out, and give way to any texture in use.
+        const auto p = start(kLoadBytes * 3u, true);
+        p->settle();
+        expect(p->packs.stats().resident == 3u && p->packs.stats().evictions == 0u && p->packs.stats().loads <= 3u + 8u,
+               "a preload stops where the budget is full");
+        const std::uint64_t loads = p->packs.stats().loads;
+        for (int i = 0; i < 500; ++i) p->frame();
+        expect(p->packs.stats().loads == loads, "and loads nothing it cannot keep");
+        int asked = 0;
+        while (asked < 7 && p->there(asked)) ++asked;
+        p->packs.add_user(p->slot(asked));
+        p->settle();
+        expect(p->there(asked) && p->packs.stats().no_room == 0u && p->packs.stats().resident == 3u,
+               "a texture in use takes an unused one's place");
+        p->packs.shutdown();
+    }
+    {
+        // The device has no memory for one: it waits, and comes once there is.
+        const auto p = start(0u, false);
+        p->packs.add_user(p->slot(0));
+        bool refused = false;
+        (void)galaxy::test_wait([&] {
+            p->packs.begin_frame();
+            (void)p->packs.pump(p->uploads);
+            for (auto& [s, image] : p->uploads) {
+                p->packs.refuse(s);
+                refused = true;
+            }
+            p->uploads.clear();
+            return refused;
+        });
+        expect(refused && p->packs.stats().no_room == 1u && !p->packs.coming(p->slot(0)), "a refused one waits for room");
+        for (std::uint64_t i = 0; i <= TexturePacks::kRefusedFrames; ++i) p->frame();
+        p->settle();
+        expect(p->there(0), "and is tried again");
+        p->packs.shutdown();
+    }
+    // Whatever is used, drawn and allowed, in whatever order it changes: nothing in use waits while there is room, or while
+    // something worth less has it, and nothing is on its way for good.
+    for (const bool preload : {false, true}) {
+        std::mt19937 random(preload ? 2u : 1u);
+        const auto p = start(kLoadBytes * 3u, preload);
+        std::array<unsigned, 7> users{};
+        for (int round = 0; round < 40; ++round) {
+            p->drawn.clear();
+            for (int i = 0; i < 7; ++i) {
+                const unsigned want = random() % 3u;  // 0: no user, 1 and 2: so many
+                for (; users[i] < want; ++users[i]) p->packs.add_user(p->slot(i));
+                for (; users[i] > want; --users[i]) p->packs.remove_user(p->slot(i));
+                if (want != 0u && random() % 2u != 0u) p->drawn.push_back(p->slot(i));
+            }
+            const std::uint64_t fit = random() % 9u;  // 0: no limit
+            TexturePackSettings settings{};
+            settings.packs = {root / "worth"};
+            settings.preload = preload;
+            settings.budget_bytes = kLoadBytes * fit;
+            p->packs.configure(settings);
+            // Some while loads run, some after them.
+            for (unsigned i = random() % 4u; i != 0u; --i) p->frame();
+            if (round % 4 == 3) continue;
+            for (std::uint64_t i = 0; i <= TexturePacks::kDrawnFrames; ++i) p->frame();
+            p->settle();
+            unsigned used = 0, there = 0, drawn_out = 0, undrawn_in = 0, unused_in = 0;
+            for (int i = 0; i < 7; ++i) {
+                const bool in = p->there(i), drawn = std::find(p->drawn.begin(), p->drawn.end(), p->slot(i)) != p->drawn.end();
+                used += users[i] != 0u ? 1u : 0u;
+                there += users[i] != 0u && in ? 1u : 0u;
+                drawn_out += drawn && !in ? 1u : 0u;
+                undrawn_in += users[i] != 0u && !drawn && in ? 1u : 0u;
+                unused_in += users[i] == 0u && in ? 1u : 0u;
+            }
+            const TexturePacks::Stats s = p->packs.stats();
+            const std::uint64_t most = fit == 0u ? 7u : fit;
+            const bool right = s.in_use == used && s.no_room == used - there && there == std::min<std::uint64_t>(used, most) &&
+                               there + unused_in <= most && (drawn_out == 0u || undrawn_in == 0u) && (there == used || unused_in == 0u);
+            if (!right) {
+                std::cerr << "FAILED: nothing waits while there is room: round " << round << (preload ? " with a preload" : "") << ", room for "
+                          << most << ": " << used << " in use, " << there << " there, " << s.no_room << " wait, " << drawn_out << " drawn out, "
+                          << undrawn_in << " undrawn in, " << unused_in << " unused in\n";
+                ++failures;
+                break;
+            }
+        }
+        p->packs.shutdown();
+    }
+}
+
+// The memory replacements may take on a device where the player chose no number (TexturePackRoom).
+void test_room() {
+    constexpr std::uint64_t kMB = 1ull << 20u;
+    struct Case {
+        const char* what;
+        std::uint64_t budget, rest;
+        bool shared;
+        std::uint64_t least, most;
+    };
+    // Budgets as Windows tells them (a little under the card's size), the game at 4K with and without ray tracing.
+    constexpr Case kCases[] = {
+        {"32 GB", 31419u, 3000u, false, 15709u, 15709u},      {"32 GB, ray tracing", 31419u, 9000u, false, 15709u, 15709u},
+        {"16 GB", 15300u, 3000u, false, 7650u, 7650u},        {"16 GB, ray tracing", 15300u, 7000u, false, 6300u, 6400u},
+        {"12 GB", 11300u, 3000u, false, 5650u, 5650u},        {"12 GB, ray tracing", 11300u, 6500u, false, 3300u, 3400u},
+        {"8 GB", 7300u, 2500u, false, 3650u, 3650u},          {"8 GB, ray tracing", 7300u, 5000u, false, 2048u, 2048u},
+        {"4 GB", 3300u, 1800u, false, 1650u, 1650u},          {"4 GB, full", 3300u, 3300u, false, 1650u, 1650u},
+        {"16 GB of shared memory", 8000u, 1500u, true, 2048u, 2048u}, {"64 GB of shared memory", 48000u, 3000u, true, 12000u, 12000u},
+        {"a tablet", 3000u, 1500u, true, 1500u, 1500u},
+    };
+    for (const Case& c : kCases) {
+        const std::uint64_t held = 1000u * kMB;
+        const std::uint64_t room = TexturePackRoom::room(c.budget * kMB, c.rest * kMB + held, held, c.shared) / kMB;
+        const std::uint64_t before = std::min<std::uint64_t>(2048u, c.budget / 2u);  // 2.0.0's
+        if (room < c.least || room > c.most || room < before) {
+            std::cerr << "FAILED: room on " << c.what << ": " << room << " MB\n";
+            ++failures;
+        }
+        // Beside the rest of the game it never fills the budget, but for what 2.0.0 gave on it too.
+        expect(room == before || c.rest + room <= c.budget - c.budget / 8u, "an eighth of the budget stays free");
+    }
+    // Ray tracing comes on: down after three looks, not after one; up again only by a step; no swinging about it.
+    TexturePackRoom room;
+    const auto look = [&room](std::uint64_t rest) { return room.look(11300u * kMB, (rest + 4000u) * kMB, 4000u * kMB, false); };
+    expect(look(3000u) && room.now() == 5650u * kMB, "the first look counts");
+    expect(!look(9000u) && !look(3000u) && !look(9000u) && !look(9000u) && room.now() == 5650u * kMB, "one look alone moves nothing");
+    expect(look(9000u) && room.now() == 2048u * kMB, "three that agree do");
+    unsigned moves = 0u;
+    for (unsigned i = 0; i < 100u; ++i) moves += look(7800u + i % 2u * 100u) ? 1u : 0u;
+    expect(moves == 0u && room.now() == 2048u * kMB, "less than a step more moves nothing");
+    expect(!look(6000u) && !look(6100u) && look(6200u) && room.now() / kMB == 11300u - 6200u - 1413u, "up to the least of the three");
+}
+
 // Priority: packs side by side in the TexturePacks folder by name (a later one wins a texture), then each mod's
 // textures/ folder in load order (later wins); textures only one pack names come from it whatever its place.
 void test_priority(const std::filesystem::path& root) {
@@ -802,6 +1180,111 @@ void test_cache(Gpu& gpu, const std::filesystem::path& root) {
     cache.shutdown();
 }
 
+// The texture cache with less room than its textures' replacements need, and with a pack exchanged for another.
+void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
+    const std::filesystem::path first = root / "budget-a" / TexturePacks::kGameId, second = root / "budget-b" / TexturePacks::kGameId;
+    std::filesystem::create_directories(first);
+    std::filesystem::create_directories(second);
+    // BC7 files of one 256x256 level (87 KB with the levels below it), two sorts of pack: in the second, only the last four.
+    std::vector<std::uint8_t> texels(256u * 256u * 4u, 0x90u);
+    std::vector<std::uint8_t> file = dds_header(256u, 256u, 1u, fourcc("DX10"), DXGI_FORMAT_BC7_UNORM);
+    file.resize(148u + 256u * 256u);
+    bc7::encode_level(texels.data(), 256u, 256u, file.data() + 148u);
+    for (int i = 0; i < 7; ++i) {
+        write_file(first / (std::string(kLoadNames[i]) + ".dds"), file);
+        if (i >= 3) write_file(second / (std::string(kLoadNames[i]) + ".dds"), file);
+    }
+    const auto owner = std::make_unique<TextureStore>();
+    TextureStore& cache = *owner;
+    DeviceGate gate;
+    gate.set_device(gpu.device.Get());
+    expect(cache.initialize(gpu.device.Get(), gate), "cache initializes");
+    std::vector<std::vector<std::byte>> records;
+    std::uint32_t ids[7] = {};
+    for (int i = 0; i < 7; ++i) {
+        std::vector<std::byte>& record =
+            records.emplace_back(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(32u, 32u, 1u, NEBULA_TEXTURE_RGBA8));
+        nebula_texture_init(record.data(), 32u, 32u, 1u, NEBULA_TEXTURE_RGBA8, 0u);
+        for (std::size_t b = NEBULA_TEXTURE_HEADER; b < record.size(); ++b) record[b] = static_cast<std::byte>(b * 7u + static_cast<unsigned>(i));
+        auto* const head = reinterpret_cast<NebulaTexture*>(record.data());
+        head->source_format = 6u;
+        head->name_hash = name_hash(kLoadNames[i]);
+        NebulaTextureImage image{};
+        image.bytes = record.data();
+        image.size = static_cast<std::uint32_t>(record.size());
+        image.width = image.height = 32u;
+        image.format = NEBULA_TEXTURE_IMAGE;
+        image.levels = 1u;
+        ids[i] = cache.register_image(image);
+    }
+    unsigned frame = 0;
+    std::vector<std::uint32_t> freed;
+    std::vector<int> drawn;
+    TextureHandle seen[7];
+    const auto next_frame = [&] {
+        gpu.run();
+        cache.begin_frame(frame++ % 2u, 2u);
+        cache.backend().set_upload_list(gpu.list.Get());
+        if (const auto ops = cache.take_ops()) cache.apply_ops(*ops, freed);
+        cache.apply_texture_packs();
+        for (const int i : drawn) seen[i] = cache.handle(ids[i]);
+    };
+    const auto settle = [&](std::uint64_t names) {
+        (void)galaxy::test_wait([&] {
+            next_frame();
+            const TexturePacks::Stats stats = cache.texture_pack_stats();
+            return stats.names == names && stats.in_use != 0u && stats.coming == 0u;
+        });
+        for (int i = 0; i < 8; ++i) next_frame();
+    };
+    const auto hd = [&](int i) {
+        const TextureHandle now = cache.handle(ids[i]);
+        return now.resource != nullptr && now.resource->GetDesc().Width == 256u &&
+               now.resource->GetDesc().Format == DXGI_FORMAT_BC7_UNORM && now.resource->GetDesc().MipLevels == 9u;
+    };
+    TexturePackSettings settings{};
+    settings.packs = {root / "budget-a"};
+    settings.budget_bytes = 1ull << 30u;
+    cache.configure_texture_packs(settings);
+    drawn = {0, 1, 2, 3, 4, 5, 6};
+    settle(7u);
+    const std::uint64_t each = cache.texture_pack_stats().resident_bytes / 7u;
+    int sharp = 0;
+    for (int i = 0; i < 7; ++i) sharp += hd(i) ? 1 : 0;
+    expect(sharp == 7 && each >= 87u * 1024u && each <= 160u * 1024u, "BC7 replacements stand on the GPU as BC7, all their levels");
+    expect(cache.replacements_coming() == 0u, "none is on its way");
+
+    // Room for four: the ones nothing draws go back to the game's own picture; drawn ones stay.
+    drawn = {3, 4, 5, 6};
+    for (std::uint64_t i = 0; i < TexturePacks::kDrawnFrames + 8u; ++i) next_frame();
+    settings.budget_bytes = each * 4u + each / 2u;
+    cache.configure_texture_packs(settings);
+    settle(7u);
+    expect(cache.texture_pack_stats().resident == 4u && hd(3) && hd(4) && hd(5) && hd(6), "the four drawn ones keep their replacements");
+    const TextureHandle own = cache.handle(ids[0]);
+    expect(own.resource != nullptr && own.resource->GetDesc().Width == 32u && own.lod_shift == 0.0f && cache.replacements_coming() == 0u,
+           "one that gave way shows the game's picture, and no scene waits for it");
+    // Now it is drawn and another is not: they change places.
+    drawn = {0, 4, 5, 6};
+    for (std::uint64_t i = 0; i < TexturePacks::kDrawnFrames + 64u; ++i) next_frame();
+    settle(7u);
+    expect(hd(0) && hd(4) && hd(5) && hd(6) && cache.texture_pack_stats().resident == 4u, "it has its replacement again once it is drawn");
+
+    // Another pack: its index numbers the same textures anew, and each is counted as the user of its own.
+    drawn = {0, 1, 2, 3, 4, 5, 6};
+    settings.packs = {root / "budget-b"};
+    settings.budget_bytes = 1ull << 30u;
+    cache.configure_texture_packs(settings);
+    settle(4u);
+    const TexturePacks::Stats stats = cache.texture_pack_stats();
+    expect(stats.in_use == 4u && stats.no_room == 0u && hd(3) && hd(4) && hd(5) && hd(6) && !hd(0),
+           "with another pack every texture it has is replaced");
+    gpu.run();
+    expect(gpu.device->GetDeviceRemovedReason() == S_OK, "device alive");
+    cache.backend().set_upload_list(nullptr);
+    cache.shutdown();
+}
+
 // P-059: a cooked record's levels drawn by hand are its cook's bit, read; a record the game made is judged once when it is
 // registered; a restage for the video-memory budget judges nothing and keeps the answer.
 void test_judged_once(Gpu& gpu) {
@@ -871,6 +1354,59 @@ void test_judged_once(Gpu& gpu) {
                made_reduced.mip_levels < 3u && made_reduced.authored_levels == made_whole.authored_levels &&
                cooked_reduced.lava && !made_reduced.lava,
            "a reduced texture keeps the answer it was registered with");
+    gpu.run();
+    store.backend().set_upload_list(nullptr);
+    store.shutdown();
+}
+
+// The game's own textures, reduced for the budget and drawn again: whatever memory is in use, each comes back whole while there
+// is room for it, one larger than a frame's share (kRestoreBytesPerFrame) too.
+void test_reduced_come_back(Gpu& gpu) {
+    const auto owner = std::make_unique<TextureStore>();
+    TextureStore& store = *owner;
+    DeviceGate gate;
+    gate.set_device(gpu.device.Get());
+    expect(store.initialize(gpu.device.Get(), gate), "store initializes");
+    std::vector<std::vector<std::byte>> records;
+    std::vector<std::uint32_t> ids;
+    for (const std::uint32_t side : {64u, 4096u}) {
+        std::vector<std::byte>& bytes = records.emplace_back(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(side, side, 3u, NEBULA_TEXTURE_RGBA8));
+        nebula_texture_init(bytes.data(), side, side, 3u, NEBULA_TEXTURE_RGBA8, NEBULA_TEXTURE_AUTHORED_LEVELS);
+        NebulaTextureImage image{};
+        image.bytes = bytes.data();
+        image.size = static_cast<std::uint32_t>(bytes.size());
+        image.width = image.height = side;
+        image.format = NEBULA_TEXTURE_IMAGE;
+        image.levels = 3u;
+        ids.push_back(store.register_image(image));
+    }
+    unsigned frame = 0;
+    std::vector<std::uint32_t> freed;
+    const auto next_frame = [&](std::uint64_t usage, std::uint64_t budget) {
+        if (frame != 0u) gpu.run();
+        store.begin_frame(frame++ % 2u, 2u);
+        store.backend().set_upload_list(gpu.list.Get());
+        if (const auto ops = store.take_ops()) store.apply_ops(*ops, freed);
+        store.enforce_budget(usage, budget);
+    };
+    constexpr std::uint64_t kBudget = 4096ull << 20u;
+    const auto levels = [&](std::size_t i) { return store.handle(ids[i]).mip_levels; };
+    next_frame(0u, kBudget);
+    next_frame(0u, kBudget);
+    expect(levels(0) == 3u && levels(1) == 3u, "both are whole at first");
+    for (const std::uint64_t share : {0u, 60u, 79u, 80u, 81u, 85u, 87u, 95u}) {
+        for (unsigned i = 0; i < 200u && store.budget_stats().reduced < 2u; ++i) next_frame(kBudget * 2u, kBudget);
+        expect(store.budget_stats().reduced == 2u, "over the budget both are reduced while nothing draws them");
+        unsigned whole = 0;
+        for (unsigned i = 0; i < 100u && whole != 2u; ++i) {
+            next_frame(kBudget / 100u * share, kBudget);
+            whole = (levels(0) == 3u ? 1u : 0u) + (levels(1) == 3u ? 1u : 0u);
+        }
+        if (whole != (share < 90u ? 2u : 0u)) {
+            std::cerr << "FAILED: with " << share << " % of the budget in use " << whole << " of 2 drawn textures come back whole\n";
+            ++failures;
+        }
+    }
     gpu.run();
     store.backend().set_upload_list(nullptr);
     store.shutdown();
@@ -1315,6 +1851,8 @@ int main() {
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root);
     test_dds(root);
+    test_dds_blocks(root);
+    test_room();
     test_png(root);
     test_pack_pictures();
     test_sampler_shift();
@@ -1329,8 +1867,11 @@ int main() {
     } else {
         try {
             test_packs(gpu, root);
+            test_worth(gpu, root);
             test_cache(gpu, root);
+            test_cache_budget(gpu, root);
             test_judged_once(gpu);
+            test_reduced_come_back(gpu);
             test_restart(gpu);
             test_load_workers(gpu, root);
             test_mean_colour(gpu);

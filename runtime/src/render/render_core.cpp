@@ -2276,9 +2276,9 @@ void RenderCore::release_lists_before(const ListEntry& entry) noexcept {
 // enforce_budget). A host extension's vram_budget_mb replaces the budget with that many megabytes of the same reading.
 // One line when the budget or what is left out changes (looked at once a second), and one an hour (at 60 frames a second) whatever
 // changed.
-// Half the device's memory budget: the replacements stand beside the game's own textures (kept for when one is evicted), the
-// scene targets, meshes, rings and staging, and on a shared-memory device beside the game's and the host's RAM too (board
-// rc.md, item 4). A dedicated card's budget (4 GB and up) leaves the 2 GB default as it is.
+// At most half the device's memory budget: the replacements stand beside the game's own textures (kept for when one is evicted),
+// the scene targets, meshes, rings and staging, and on a shared-memory device beside the game's and the host's RAM too (board
+// rc.md, item 4).
 void RenderCore::cap_texture_packs() {
     std::uint64_t usage = 0u;
     std::uint64_t budget = 0u;
@@ -2289,6 +2289,8 @@ void RenderCore::cap_texture_packs() {
         budget = asked;
     }
     texture_pack_cap_bytes_ = budget / 2u;
+    texture_pack_room_.restart();
+    texture_pack_room_at_ = 0u;
     // The settings are compared again at the next frame.
     texture_pack_settings_applied_ = false;
     if (budget != 0u) {
@@ -2307,6 +2309,15 @@ void RenderCore::enforce_video_memory() {
         budget = asked;
     }
     texture_store_.enforce_budget(usage, budget);
+    if (budget != 0u && list_serial_ >= texture_pack_room_at_) {
+        texture_pack_room_at_ = list_serial_ + 60u;
+        const std::uint64_t held = texture_store_.texture_pack_bytes();
+        if (texture_pack_room_.look(budget, usage, held, device_unified_memory()) && get_render_config().texture_packs) {
+            std::fprintf(stderr, "[texture-pack] room for %llu MB of replacements (budget %llu MB, the rest of the game %llu MB)\n",
+                         static_cast<unsigned long long>(texture_pack_room_.now() >> 20u), static_cast<unsigned long long>(budget >> 20u),
+                         static_cast<unsigned long long>((usage > held ? usage - held : 0u) >> 20u));
+        }
+    }
     // Looked at once a second and reported once an hour (game frames), or when the budget or what it left out changes.
     const std::uint64_t game_frame = list_serial_;
     if (game_frame >= vram_log_at_) {
@@ -2570,6 +2581,9 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             mods_moved = true;
         }
         std::uint64_t budget_bytes = static_cast<std::uint64_t>(render.texture_pack_budget_mb) << 20u;
+        if (render.texture_pack_budget_mb == RenderConfig::kTexturePackBudgetAutomatic && texture_pack_room_.now() != 0u) {
+            budget_bytes = texture_pack_room_.now();
+        }
         if (texture_pack_cap_bytes_ != 0u && budget_bytes > texture_pack_cap_bytes_) {
             budget_bytes = texture_pack_cap_bytes_;
         }

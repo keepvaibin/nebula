@@ -397,6 +397,7 @@ void TextureStore::shutdown() {
     retired_.clear();
     evicting_bytes_ = 0u;
     restore_room_ = 0u;
+    restore_free_ = 0u;
     restore_demand_ = 0u;
     reduce_after_frame_ = 0u;
     kept_.clear();
@@ -1327,6 +1328,26 @@ void TextureStore::show(Entry& entry, const TextureReplacement& replacement, std
     }
 }
 
+void TextureStore::wait_for(std::uint32_t slot, std::uint32_t id) {
+    std::vector<std::uint32_t>& waiting = pack_waiters_[slot];
+    if (std::find(waiting.begin(), waiting.end(), id) == waiting.end()) waiting.push_back(id);
+}
+
+// A slot whose replacement made room for one worth more: its entries draw the game's own textures again, and wait for it as
+// at first.
+void TextureStore::give_back(std::uint32_t slot) {
+    for (std::uint32_t id = 0; id < entries_.size(); ++id) {
+        Entry* const entry = entries_[id].get();
+        if (entry == nullptr || entry->pack_slot != slot || entry->pack_waiting) continue;
+        entry->pack_slot = TexturePacks::kNone;  // stop_showing: it stays the slot's user
+        stop_showing(*entry);
+        entry->pack_slot = slot;
+        entry->pack_waiting = true;
+        wait_for(slot, id);
+        ++revision_;
+    }
+}
+
 // Decides what stands for an entry: a pack's replacement, else the original.
 void TextureStore::look_up(std::uint32_t id, Entry& entry) {
     const bool was_own = entry.current.srv_index == entry.own.srv_index;
@@ -1343,7 +1364,7 @@ void TextureStore::look_up(std::uint32_t id, Entry& entry) {
             entry.pack_slot = slot;
             entry.pack_waiting = true;
             packs_.add_user(slot);
-            pack_waiters_[slot].push_back(id);
+            wait_for(slot, id);
             if (!was_own) {
                 ++revision_;
             }
@@ -1370,13 +1391,15 @@ TextureHandle TextureStore::handle(std::uint32_t id) {
     if (id < entries_.size() && entries_[id] != nullptr) {
         Entry& entry = *entries_[id];
         entry.named = frame_;
+        if (entry.pack_slot != TexturePacks::kNone) packs_.note_drawn(entry.pack_slot);
         if (entry.dropped != 0u) [[unlikely]] {
             // Reduced for the budget and named again: it draws as it is and is made whole when there is room for it. With no room,
             // what it lacks is asked of the next enforce_budget, which makes room from the textures nothing names.
             if (entry.asked_at == ~std::uint64_t{0} || frame_ - entry.asked_at > 30u) {
                 const std::uint64_t extra = entry.full_bytes > entry.bytes ? entry.full_bytes - entry.bytes : 0u;
-                if (extra <= restore_room_) {
-                    restore_room_ -= extra;
+                if (extra <= restore_room_ || (restore_room_ == kRestoreBytesPerFrame && extra <= restore_free_)) {
+                    restore_room_ -= std::min(extra, restore_room_);
+                    restore_free_ -= extra;
                     request_resize(id, entry, 0u);
                 } else if (entry.demanded_at != frame_) {
                     entry.demanded_at = frame_;
@@ -1436,6 +1459,7 @@ void TextureStore::enforce_budget(std::uint64_t usage, std::uint64_t budget) {
     // Not before the frame slots exist.
     if (retired_.empty()) {
         restore_room_ = 0u;
+        restore_free_ = 0u;
         return;
     }
     // A dump wants every image whole, and an unknown budget limits nothing.
@@ -1443,24 +1467,28 @@ void TextureStore::enforce_budget(std::uint64_t usage, std::uint64_t budget) {
     const bool refused = frame_ < refused_until_frame_;
     if (budget == 0u || packs_.dumping()) {
         near_budget_ = false;
-        restore_room_ = refused ? 0u : kRestoreBytesPerFrame;
+        restore_free_ = refused ? 0u : ~std::uint64_t{0};
+        restore_room_ = std::min(kRestoreBytesPerFrame, restore_free_);
         return;
     }
     // What the textures replaced earlier still hold will be gone once their frames finish: it counts as freed already.
     const std::uint64_t pending = std::min(evicting_bytes_, usage);
     const std::uint64_t held = usage - pending;
-    near_budget_ = held > budget - budget / 10u;
-    // Reduced textures come back while the memory in use is under 80% of the budget.
+    // Reduced textures come back up to 90% of the budget. Where they are asked for and would pass it, those nothing names make
+    // room, down to 80% with the demand: between the two lines there is no usage at which one asked for neither comes nor has
+    // room made for it.
+    const std::uint64_t full = budget - budget / 10u;
+    near_budget_ = held > full;
     const std::uint64_t calm = budget - budget / 5u;
-    restore_room_ = held < calm && !refused ? std::min(kRestoreBytesPerFrame, calm - held) : 0u;
-    // Down to 95% of the budget when over it, so the next frame is not over again; down to 80% with the demand when walks want
-    // reduced textures whole and the memory in use would pass 90% of the budget.
+    restore_free_ = held < full && !refused ? full - held : 0u;
+    restore_room_ = std::min(kRestoreBytesPerFrame, restore_free_);
+    // Down to 95% of the budget when over it, so the next frame is not over again.
     std::uint64_t need = 0u;
     if (held > budget) {
         need = held - (budget - budget / 20u);
     }
-    const std::uint64_t wanted = held + std::min(demand, kReduceBytesPerBatch);
-    if (demand != 0u && wanted > budget - budget / 10u) {
+    const std::uint64_t wanted = held + demand;
+    if (demand != 0u && wanted > full) {
         need = std::max(need, wanted - calm);
     }
     // The device refused memory the budget thought it had: a batch of reductions whatever the usage says.
@@ -1557,10 +1585,11 @@ void TextureStore::configure_texture_packs(const TexturePackSettings& settings) 
     if (!stager_set_) {
         // Before any load exists: the loader threads read it.
         packs_.set_stager([this](std::uint64_t size) { return backend_.create_upload_chunk(size); });
+        packs_.set_block_forms({backend_.supports_bc1(), backend_.supports_bc7()});
         if constexpr (TextureBackend::kMakesAnywhere) {
             packs_.set_maker([this](const TexturePackPixels& staged) {
                 const TextureBackend::Levels fill{&*staged.staging, 0u, staged.offsets.data(), staged.pitches.data()};
-                return backend_.make_texture(staged.width, staged.height, staged.level_count, TexelFormat::Rgba8, true, &fill);
+                return backend_.make_texture(staged.width, staged.height, staged.level_count, staged.format, true, &fill);
             });
         }
         stager_set_ = true;
@@ -1582,14 +1611,20 @@ void TextureStore::apply_texture_packs() {
     std::uint32_t largest = 0u;
     const bool hurried = replacements_hurried_.load(std::memory_order_relaxed);
     if (packs_.pump(pack_uploads_, hurried ? TexturePacks::kUploadBytesHurried : TexturePacks::kUploadBytesPerFrame)) {
-        // New index, packs turned off, or dumping toggled: every texture is looked up again.
+        // New index, packs turned off, or dumping toggled: every texture is looked up again. All let go of their slot first:
+        // a number of the old index is another picture's in the new one, whose user must not be counted off by it.
         pack_waiters_.clear();
+        ++revision_;
+        for (const std::unique_ptr<Entry>& entry : entries_) {
+            if (entry != nullptr) stop_showing(*entry);
+        }
         for (std::uint32_t id = 0; id < entries_.size(); ++id) {
             if (entries_[id] != nullptr) {
                 look_up(id, *entries_[id]);
             }
         }
     }
+    for (const std::uint32_t slot : packs_.take_given_back()) give_back(slot);
     // At most ~3 ms of uploads a frame (at least one); the rest wait, so a pack's first textures never stall a
     // frame (a 2048x2048 level chain is 22 MB to stage). While a loaded scene waits for them behind its loading
     // screen, most of a frame.
@@ -1622,7 +1657,7 @@ void TextureStore::apply_texture_packs() {
                     pixels.made.reset();
                 } else {
                     texture = backend_.create_texture(pixels.width, pixels.height, pixels.level_count, allocation_bytes,
-                                                      TexelFormat::Rgba8, true);
+                                                      pixels.format, true);
                 }
                 create_ns += ns_since(step);
                 if (texture) {
@@ -1642,31 +1677,23 @@ void TextureStore::apply_texture_packs() {
                 }
             } else if (!pixels.levels.empty()) {
                 const auto levels = static_cast<unsigned>(pixels.levels.size());
-                std::vector<std::uint64_t> offsets(levels);
-                std::vector<std::uint32_t> pitches(levels);
-                std::uint64_t staging_size = 0;
-                for (unsigned l = 0; l < levels; ++l) {
-                    const std::uint32_t lw = std::max<std::uint32_t>(1u, pixels.width >> l);
-                    const std::uint32_t lh = std::max<std::uint32_t>(1u, pixels.height >> l);
-                    staging_size = align_up(staging_size, TextureBackend::kPlacementAlignment);
-                    offsets[l] = staging_size;
-                    pitches[l] = static_cast<std::uint32_t>(align_up(lw * 4u, TextureBackend::kPitchAlignment));
-                    staging_size += static_cast<std::uint64_t>(pitches[l]) * lh;
-                }
+                std::vector<std::uint64_t> offsets;
+                std::vector<std::uint32_t> pitches;
+                const std::uint64_t staging_size =
+                    texture_pack_staging_layout(pixels.format, pixels.width, pixels.height, levels, offsets, pitches);
                 std::uint64_t offset = 0u;
                 ChunkRef chunk = allocate_staging(staging_size, offset);
                 std::uint8_t* const base = chunk->cpu_base + offset;
                 for (unsigned l = 0; l < levels; ++l) {
-                    const std::uint32_t lw = std::max<std::uint32_t>(1u, pixels.width >> l);
-                    const std::uint32_t lh = std::max<std::uint32_t>(1u, pixels.height >> l);
-                    for (std::uint32_t row = 0; row < lh; ++row) {
+                    const std::uint32_t bytes = pixels.row_bytes(l);
+                    for (std::uint32_t row = 0; row < pixels.rows(l); ++row) {
                         std::memcpy(base + offsets[l] + static_cast<std::uint64_t>(row) * pitches[l],
-                                    pixels.levels[l].data() + static_cast<std::size_t>(row) * lw * 4u, lw * 4u);
+                                    pixels.levels[l].data() + static_cast<std::size_t>(row) * bytes, bytes);
                     }
                 }
                 std::uint64_t allocation_bytes = 0;
                 gpu::TextureRef texture = backend_.create_texture(pixels.width, pixels.height, levels, allocation_bytes,
-                                                                  TexelFormat::Rgba8, true);
+                                                                  pixels.format, true);
                 if (texture) {
                     backend_.record_upload(gpu::raw(texture), false, *chunk, offset, pixels.width, pixels.height, levels,
                                            offsets.data(), pitches.data());
@@ -1679,12 +1706,15 @@ void TextureStore::apply_texture_packs() {
                 }
             }
         } catch (const std::exception& error) {
-            // Out of video memory or staging: the original stays (the slot is marked failed).
             std::cerr << "[texture-pack] upload failed: " << error.what() << '\n';
             replacement = {};
         }
         const auto swap_start = Clock::now();
         pixels = {};
+        if (!replacement.texture) {
+            packs_.refuse(slot);  // out of video memory or staging: the original stays, and the slot waits for room
+            continue;
+        }
         packs_.make_resident(slot, std::move(replacement));
         const auto waiting = pack_waiters_.find(slot);
         const TextureReplacement* const resident = packs_.resident(slot);
@@ -1721,6 +1751,12 @@ void TextureStore::apply_texture_packs() {
     ++pack_stats_frame_;
     if ((packs_.enabled() || packs_.dumping()) && pack_stats_report_.due()) {
         const TexturePacks::Stats stats = packs_.stats();
+        if (stats.no_room != pack_no_room_) {
+            pack_no_room_ = stats.no_room;
+            std::cerr << "[texture-pack] " << stats.no_room << " of the " << stats.in_use
+                      << " replacements in use have no room in " << (stats.budget_bytes >> 20u)
+                      << " MB; those of what is drawn come first\n";
+        }
         std::cerr << "[texture-pack] names=" << stats.names << " named=" << pack_named_
                   << " apply-ms=" << static_cast<double>(pack_apply_ns_) / 1.0e6
                   << " apply-max-ms=" << static_cast<double>(pack_apply_max_ns_) / 1.0e6
@@ -1729,7 +1765,9 @@ void TextureStore::apply_texture_packs() {
                   << " upload-mb=" << (stats.upload_bytes >> 20u) << " resident=" << stats.resident
                   << " resident-mb=" << (stats.resident_bytes >> 20u) << " evictions=" << stats.evictions
                   << " deferred=" << stats.deferred << " load-ms=" << stats.load_ms << " dumped=" << stats.dumped
-                  << '\n';
+                  << " in-use=" << stats.in_use << " coming=" << stats.coming << " no-room=" << stats.no_room
+                  << " budget-mb=" << (stats.budget_bytes >> 20u) << '\n';
+        if (galaxy::diagnosing(galaxy::kDiagnoseMemory)) packs_.write_slots(std::cerr);
     }
 }
 

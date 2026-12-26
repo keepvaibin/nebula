@@ -135,6 +135,7 @@ public:
     void touch(std::uint32_t id) noexcept {
         if (id < entries_.size() && entries_[id] != nullptr) {
             entries_[id]->named = frame_;
+            if (entries_[id]->pack_slot != TexturePacks::kNone) packs_.note_drawn(entries_[id]->pack_slot);
             backend_.note_named(entries_[id]->current.resource);
         }
     }
@@ -142,7 +143,8 @@ public:
     // that no frame in flight names give back their top levels, the least recently named first, the largest first among equals,
     // at most kReduceBytesPerBatch freed a batch and one batch every kReduceBatchFrames. A texture is never blank: the old one
     // draws until the smaller one (made from the game's image with its top levels left out, by the next take_ops) takes its place,
-    // and a texture a walk names again while there is room is made whole again the same way. Memory comes back as the frames that
+    // and a texture a walk names again is made whole again the same way while there is room (up to 90 % of the budget; past
+    // that the textures nothing names make it). Memory comes back as the frames that
     // may read the old texture finish (and, on Direct3D 12, when a whole heap empties). Render thread.
     void enforce_budget(std::uint64_t usage, std::uint64_t budget);
     static constexpr std::uint64_t kReduceBytesPerBatch = 64ull << 20u;
@@ -192,6 +194,7 @@ public:
     // While a scene waits for them behind its loading screen: more of each frame goes to their uploads.
     void set_replacements_hurried(bool hurried) noexcept { replacements_hurried_.store(hurried, std::memory_order_relaxed); }
     [[nodiscard]] TexturePacks::Stats texture_pack_stats() const noexcept { return packs_.stats(); }
+    [[nodiscard]] std::uint64_t texture_pack_bytes() const noexcept { return packs_.held_bytes(); }
     [[nodiscard]] std::uint64_t texture_pack_live_reload() const noexcept { return packs_.live_reload(); }
     // What the packs replace, for the tracer's cooked micromaps (core/rt_glue.cpp): 0 with no pack on, kPackPending while
     // the index for the newest settings is built (every map may be replaced), else the live index's generation (then
@@ -362,6 +365,7 @@ private:
     std::uint64_t frame_ = 0u;
     std::uint64_t evicting_bytes_ = 0u;
     std::uint64_t restore_room_ = 0u;
+    std::uint64_t restore_free_ = 0u;    // all there is room for: what one texture larger than a frame's share may have
     std::uint64_t restore_demand_ = 0u;  // bytes walks wanted whole this frame with no room: the next enforce_budget makes room
     std::uint64_t reduce_after_frame_ = 0u;
     // follow_made_levels: what it was last told, the next id it looks at (past the last: none left), and whether the
@@ -401,6 +405,9 @@ private:
     std::atomic<std::uint32_t> replacements_coming_{0u};
     std::atomic<bool> replacements_hurried_{false};
     void publish_replacements_coming();
+    void wait_for(std::uint32_t slot, std::uint32_t id);
+    void give_back(std::uint32_t slot);
+    std::uint64_t pack_no_room_ = 0u;        // replacements in use without room, as the log last said
     std::uint32_t pack_slow_reported_ = 0u;  // frames over the replacements budget written to the log
 
     struct MoviePlane {
