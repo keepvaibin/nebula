@@ -23,6 +23,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -154,8 +155,11 @@ public:
     using Maker = std::function<TextureBackend::MadeTexture(const TexturePackPixels& staged)>;
     void set_maker(Maker maker) { maker_ = std::move(maker); }
     // A loaded scene waits for its replacements: the loaders run at the normal priority meanwhile, else at the lowest (beside
-    // a full processor that is seconds a picture, and the scene would start without them). Render thread, as pump.
-    void set_hurried(bool hurried) noexcept;
+    // a full processor that is seconds a picture, and the scene would start without them). Render thread, as pump. pump does
+    // the same by itself once a replacement of what is drawn has been on its way for longer than kLate: a counter's icons are
+    // made after the scene's wait. With processor to spare a load has ended by then, and play goes on beside the lowest.
+    void set_hurried(bool scene_waits) noexcept;
+    static constexpr std::chrono::milliseconds kLate{250};
     // The block formats the renderer's GPU samples: such DDS files are uploaded as they are. Set with the stager.
     void set_block_forms(BlockForms forms) { block_forms_ = forms; }
     void shutdown() noexcept;
@@ -232,7 +236,7 @@ public:
         std::uint64_t unknown = 0;
         std::uint64_t loads = 0;
         std::uint64_t load_failures = 0;
-        bool hurried = false;  // set_hurried
+        bool hurried = false;  // the loaders run at the normal priority (set_hurried)
         std::uint64_t uploads = 0;
         std::uint64_t upload_bytes = 0;
         std::uint64_t resident_bytes = 0;
@@ -347,7 +351,9 @@ private:
     void publish_summary() const;
     void start_workers();
     void submit(std::function<void()> job);
+    void hurry(bool on) noexcept;
     void settle_priority(std::uint32_t& seen) noexcept;  // the calling loader's, for hurry_
+    [[nodiscard]] bool drawn_is_late() noexcept;
     void worker_main();
     TextureBackend::UploadChunk take_staging(std::uint64_t size);
     std::vector<TextureBackend::UploadChunk> free_staging_;
@@ -356,7 +362,9 @@ private:
 
     TexturePackSettings settings_;
     std::function<TextureBackend::UploadChunk(std::uint64_t)> stager_;
-    std::atomic<std::uint32_t> hurry_{0u};  // counts set_hurried's changes: odd while someone waits for the loaders
+    std::atomic<std::uint32_t> hurry_{0u};  // counts hurry's changes: odd while someone waits for the loaders
+    bool scene_waits_ = false;
+    std::optional<std::chrono::steady_clock::time_point> drawn_waits_;  // since when a drawn texture's load is on its way
     Maker maker_;
     BlockForms block_forms_;
     std::shared_ptr<const Index> index_;

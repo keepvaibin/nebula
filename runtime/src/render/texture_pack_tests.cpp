@@ -1105,6 +1105,40 @@ void test_worth(Gpu& gpu, const std::filesystem::path& root) {
         expect(!p->packs.stats().hurried, "nobody waits after a stop");
     }
     {
+        // Without a scene that waits: a replacement of what is drawn that is late raises its loader, and nothing else does.
+        const auto p = start(0u, false);
+        const auto loader = std::make_shared<std::atomic<DWORD>>(0u);
+        const auto go = std::make_shared<std::atomic<bool>>(false);
+        p->packs.set_stager([loader, go](std::uint64_t) -> TextureBackend::UploadChunk {
+            loader->store(GetCurrentThreadId());
+            (void)galaxy::test_wait([&] { return go->load(); });
+            return {};
+        });
+        p->packs.add_user(p->slot(0));
+        (void)galaxy::test_wait([&] {
+            p->frame();
+            return loader->load() != 0u;
+        });
+        const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, loader->load());
+        const auto frames_for = [&](std::chrono::milliseconds time) {
+            for (const auto from = std::chrono::steady_clock::now(); std::chrono::steady_clock::now() - from < time;) p->frame();
+        };
+        frames_for(TexturePacks::kLate * 2);
+        expect(!p->packs.stats().hurried && GetThreadPriority(thread) == THREAD_PRIORITY_LOWEST,
+               "a load of something nothing draws stays at the lowest priority");
+        p->drawn.push_back(p->slot(0));
+        p->frame();
+        expect(!p->packs.stats().hurried, "nor is one hurried that is drawn since this frame");
+        frames_for(TexturePacks::kLate * 2);
+        expect(p->packs.stats().hurried && GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL,
+               "a drawn texture's load that is late is raised");
+        go->store(true);
+        p->settle();
+        expect(p->there(0) && !p->packs.stats().hurried, "and the loaders are at the lowest again when it is there");
+        if (thread != nullptr) (void)CloseHandle(thread);
+        p->packs.shutdown();
+    }
+    {
         // The device has no memory for one: it waits, and comes once there is.
         const auto p = start(0u, false);
         p->packs.add_user(p->slot(0));

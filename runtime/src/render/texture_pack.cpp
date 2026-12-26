@@ -81,7 +81,7 @@ void TexturePacks::shutdown() noexcept {
 void TexturePacks::stop_workers() noexcept {
     // A worker in a job finishes it at the normal priority: the caller waits for it (N-1072). Raised before the lock is
     // taken, as the pipeline workers are (P-333): a worker preempted inside it would hold the caller too.
-    set_hurried(true);
+    hurry(true);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
@@ -92,7 +92,9 @@ void TexturePacks::stop_workers() noexcept {
         if (worker.joinable()) worker.join();
     }
     workers_.clear();
-    set_hurried(false);
+    hurry(false);
+    scene_waits_ = false;
+    drawn_waits_.reset();
     for (auto& chunk : free_staging_) TextureBackend::release_upload_chunk(chunk);
     free_staging_.clear();
     free_staging_bytes_ = 0u;
@@ -111,11 +113,31 @@ void TexturePacks::submit(std::function<void()> job) {
     wake_.notify_one();
 }
 
-void TexturePacks::set_hurried(bool hurried) noexcept {
+void TexturePacks::set_hurried(bool scene_waits) noexcept {
+    if (scene_waits == scene_waits_) return;
+    scene_waits_ = scene_waits;
+    hurry(scene_waits_ || drawn_is_late());
+}
+
+// True once a replacement of what is drawn has been on its way for kLate.
+bool TexturePacks::drawn_is_late() noexcept {
+    const bool coming = (outstanding_ != 0u || wanted_ != 0u) && std::any_of(slots_.begin(), slots_.end(), [this](const Slot& s) {
+        return (s.state == SlotState::Loading || (s.state == SlotState::Wanted && !s.no_room)) && worth(s) == Worth::Drawn;
+    });
+    if (!coming) {
+        drawn_waits_.reset();
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (!drawn_waits_) drawn_waits_ = now;
+    return now - *drawn_waits_ > kLate;
+}
+
+void TexturePacks::hurry(bool on) noexcept {
     const std::uint32_t changes = hurry_.load(std::memory_order_relaxed);
-    if (((changes & 1u) != 0u) == hurried) return;
+    if (((changes & 1u) != 0u) == on) return;
     hurry_.store(changes + 1u, std::memory_order_seq_cst);
-    if (!hurried) return;  // each lowers itself before its next job
+    if (!on) return;  // each lowers itself before its next job
     // From outside: one at the lowest beside busy threads would not run to raise itself.
     for (std::thread& worker : workers_) {
         if (worker.joinable()) galaxy::host::raise_waited_thread(worker);
@@ -761,6 +783,7 @@ bool TexturePacks::pump(std::vector<std::pair<std::uint32_t, TexturePackPixels>>
         s.ready = std::move(load);
     }
     ask_wanted();
+    hurry(scene_waits_ || drawn_is_late());
     // The rest of the packs, once what is in use is asked for, as far as there is room beside it.
     if (index_ && settings_.preload) {
         const std::uint64_t most = budget();
