@@ -15,6 +15,7 @@ use std::path::PathBuf;
 #[no_mangle]
 pub unsafe extern "C" fn nebula_cook_overlay(plan: *const std::ffi::c_char, output: *const std::ffi::c_char) -> i32 {
     let (Some(plan), Some(output)) = (path_of(plan), path_of(output)) else { return 1 };
+    eprintln!("{}", crate::cook::workers::said());
     guard(
         || 1,
         || match crate::cook::overlay::cook_plan(&plan, &output) {
@@ -174,6 +175,7 @@ unsafe fn build(env: *mut JNIEnv, files: impl FnOnce() -> Result<Vec<(jint, Stri
         }
         keep != JNI_FALSE
     };
+    eprintln!("{}", crate::cook::workers::said());
     files()
         .and_then(|files| disc_from_fds(&files))
         .and_then(Partition::from_disc)
