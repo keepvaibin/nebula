@@ -27,7 +27,7 @@ inline uint thick_kind(uint height_word) {
     return (height_word & 0xFFFFu) == 0xFFFFu ? (height_word >> 16u) & 15u : kThickNone;
 }
 
-// What a kind is. From the physics (D:/NebulaWork/g7/notes/THICK-RESEARCH.md): in a thick liquid a hump shorter than
+// What a kind is. From the physics: in a thick liquid a hump shorter than
 // 2 pi (0.58 nu^2 / g)^(1/3) does not run as a wave but sinks where it stands, so the swell here has no short waves and rises
 // and sinks in place. How long its waves are, how slow and how high is chosen for the eye: slower the thicker, and slight.
 // The swamp's ridges stand 42 units over a picture laid 2,011 a repeat; the others' as steep, by how their own pictures are laid.
