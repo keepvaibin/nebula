@@ -38,3 +38,15 @@ test('wording changes render as safe plain text, and required fields cannot disa
   delete copy.text.hero.intro;
   assert.throws(() => renderPageText(template, copy, null), /Missing page text: text.hero.intro/);
 });
+
+test('the trailer box shows only once its address is filled in', () => {
+  const route = routes.find((p) => p.path === 'v2/');
+  const template = readFileSync(resolve(root, route.template), 'utf8');
+  const copy = JSON.parse(readFileSync(resolve(root, route.copy), 'utf8'));
+  copy.trailer_url = '';
+  assert.doesNotMatch(renderPageText(template, copy, null), /The v2 trailer/);
+  copy.trailer_url = 'https://example.com/trailer';
+  const filled = renderPageText(template, copy, null);
+  assert.match(filled, /The v2 trailer/);
+  assert.match(filled, /href="https:\/\/example\.com\/trailer"/);
+});

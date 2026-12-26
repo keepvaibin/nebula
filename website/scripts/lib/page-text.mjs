@@ -7,7 +7,11 @@ const escapeHtml = (value) =>
 
 /** Copy is plain text: layout and HTML stay in the template. */
 export function renderPageText(template, copy, downloads) {
-  return template.replace(/\{\{([\w.-]+)\}\}/g, (_, key) => {
+  // A block between <!--if name--> and <!--end if--> is left out while the page's JSON has no value for that name.
+  const shown = template.replace(/<!--if (\w+)-->([\s\S]*?)<!--end if-->/g, (_, name, block) =>
+    copy[name] ? block : '',
+  );
+  return shown.replace(/\{\{([\w.-]+)\}\}/g, (_, key) => {
     if (key === 'runtimeMessages') {
       const json = JSON.stringify(copy.messages || {}).replaceAll('<', '\\u003c');
       return `<script id="page-messages" type="application/json">${json}</script>`;

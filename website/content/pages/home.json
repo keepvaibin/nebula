@@ -41,9 +41,9 @@
     },
     "available": {
       "div_1": "AVAILABLE NOW",
-      "heading_1": "Nebula v2.0.0-beta.1",
-      "paragraph_1": "The first beta of Nebula v2, for Windows, Linux, macOS and Android.",
-      "link_1": "Get Nebula v2.0.0-beta.1 ↗",
+      "heading_1": "Nebula v2.0.0",
+      "paragraph_1": "For Windows, Linux, macOS and Android.",
+      "link_1": "Get Nebula v2.0.0 ↗",
       "link_2": "Need help setting up?"
     },
     "v2": {
@@ -113,7 +113,7 @@
       "question_1": "Is Nebula free?",
       "paragraph_1": "Yes. Nebula is free software under the GNU GPL v3. You need your own copy of Super Mario Galaxy.",
       "question_2": "Is v2 available?",
-      "paragraph_2": "Yes, as a beta. Nebula v2.0.0-beta.1 is available now from the Download page. Expect faults, and keep a copy of your saves.",
+      "paragraph_2": "Yes. Nebula v2.0.0 is available now from the Download page.",
       "question_3": "Is this an emulator?",
       "paragraph_3": "No. Nebula v2 is native code built from SMGCommunity’s Petari decompilation. Nebula v1.0.2 translates the game’s PowerPC code to C++ during setup.",
       "question_4": "Which copy of the game do I need?",

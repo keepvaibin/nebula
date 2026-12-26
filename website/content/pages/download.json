@@ -37,10 +37,10 @@
     },
     "current": {
       "div_1": "LATEST RELEASE",
-      "heading_1": "Nebula v2.0.0-beta.1",
-      "paragraph_1": "The first beta of Nebula v2, for Windows, Linux, macOS and Android, released 23 November 2026. Expect faults, and keep a copy of your saves.",
+      "heading_1": "Nebula v2.0.0",
+      "paragraph_1": "For Windows, Linux, macOS and Android. Keep a copy of your saves before you update.",
       "paragraph_2": "Download the file for your system under Assets on the release page.",
-      "link_1": "Download v2.0.0-beta.1 ↗",
+      "link_1": "Download v2.0.0 ↗",
       "link_2": "All releases ↗"
     },
     "platforms": {

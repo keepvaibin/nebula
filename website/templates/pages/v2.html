@@ -60,13 +60,17 @@
           <h2>{{text.overview.heading_1}}</h2>
           <p>{{text.overview.paragraph_1}}</p>
           <p>{{text.overview.paragraph_2}}</p>
+          <!-- The trailer box shows once "trailer_url" in content/pages/v2.json holds the address. -->
+          <!--if trailer_url-->
           <figure class="media-placeholder">
             <span aria-hidden="true">{{text.overview.label_1}}</span>
             <figcaption>
               <strong>{{text.overview.emphasis_1}}</strong>
               <p>{{text.overview.paragraph_3}}</p>
+              <a class="text-link" href="{{trailer_url}}">{{text.overview.link_1}}</a>
             </figcaption>
           </figure>
+          <!--end if-->
         </div>
       </section>
       <!-- Shown once each card has a real screenshot or video. -->

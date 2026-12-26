@@ -92,7 +92,7 @@
       "div_1": "REPORT A BUG",
       "heading_1": "Report a bug",
       "paragraph_1": "Search the existing issues first. For a new problem, include the steps that cause it and what you expected.",
-      "item_1": "Nebula version, for example 2.0.0-beta.1.",
+      "item_1": "Nebula version, for example 2.0.0.",
       "item_2": "Operating system, CPU, GPU and graphics driver version.",
       "item_3": "Galaxy and mission, plus the exact steps to reproduce the problem.",
       "item_4": "Graphics settings you changed and all enabled mods.",

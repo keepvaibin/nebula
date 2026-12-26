@@ -83,9 +83,6 @@ test('the error codes page lists every code of the documentation', () => {
   assert.deepEqual(listed, documented);
 });
 test('current download links remain present', () => {
-  assert.match(
-    documents.get(resolve(root, 'download/index.html')),
-    /releases\/tag\/v2\.0\.0-beta\.1"/,
-  );
+  assert.match(documents.get(resolve(root, 'download/index.html')), /releases\/tag\/v2\.0\.0"/);
   assert.match(documents.get(resolve(root, 'index.html')), /https:\/\/discord.gg\/2fJEdhAw2f/);
 });
