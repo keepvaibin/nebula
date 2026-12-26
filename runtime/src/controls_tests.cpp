@@ -2276,6 +2276,20 @@ void test_device_motion() {
         expect(std::fabs(phone.phone_gyro_sensitivity - 0.2f) < 1e-3f, "and at 0.2");
     }
 
+    // On a device with sensors to lend the motion rows come first; elsewhere the page is as it was.
+    {
+        auto lifted = rows(ControlScheme::Xbox, true, true, false);
+        const auto before = lifted;
+        const auto top = galaxy::ui::lift_motion_rows(lifted);
+        expect(top.size() + lifted.size() == before.size() && has(top, ControlsRow::DeviceMotion) && has(top, ControlsRow::Pointer) &&
+                   has(top, ControlsRow::InvertPointerY) && has(top, ControlsRow::MotionShake) && !has(lifted, ControlsRow::Pointer) &&
+                   lifted.back() == ControlsRow::Reset && !has(top, ControlsRow::PointerSpeed),
+               "the motion rows go to the top");
+        auto desktop = rows(ControlScheme::PlayStation, false, true, true);
+        const auto same = desktop;
+        expect(galaxy::ui::lift_motion_rows(desktop).empty() && desktop == same, "no device sensors: the page as before");
+    }
+
     // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
     expect(format_controls_settings(defaults).find("tune.xbox.gyro_sensitivity") == std::string::npos &&
                format_controls_settings(defaults).find("tune.xbox.shake_sensitivity") == std::string::npos,

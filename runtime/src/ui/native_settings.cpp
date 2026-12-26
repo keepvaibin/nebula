@@ -855,6 +855,10 @@ std::vector<ControlsRowInfo> controls_rows() {
         }
         return rows;
     }
+    std::vector<ControlsRow> tail =
+        ui::controls_tail_rows(s_controls_scheme, s_controls_draft.tune(s_controls_scheme), controls_sensors());
+    // On a device that lends its sensors the motion rows come first, above the bindings.
+    for (const ControlsRow kind : ui::lift_motion_rows(tail)) rows.push_back({kind});
     for (unsigned index = 0; index < galaxy::input::kGameInputCount; ++index) {
         const GameInput target = index == 2u ? GameInput::JumpBack
                                  : index > 2u ? static_cast<GameInput>(index - 1u)
@@ -865,8 +869,7 @@ std::vector<ControlsRowInfo> controls_rows() {
     for (std::uint32_t action = 0; action < actions; ++action) {
         rows.push_back({ControlsRow::ModAction, GameInput::A, action});
     }
-    for (const ControlsRow kind :
-         ui::controls_tail_rows(s_controls_scheme, s_controls_draft.tune(s_controls_scheme), controls_sensors())) {
+    for (const ControlsRow kind : tail) {
         rows.push_back({kind});
     }
     return rows;

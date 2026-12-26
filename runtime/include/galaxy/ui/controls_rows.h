@@ -158,6 +158,23 @@ inline bool change_phone_motion(ControlsRow row, RuntimeSettings& settings, int 
     }
 }
 
+// The motion rows taken out of a controller's tail, for the top of the page: only where the page has DEVICE MOTION
+// (a device with sensors to lend), else none and the tail as it is.
+inline std::vector<ControlsRow> lift_motion_rows(std::vector<ControlsRow>& tail) {
+    std::vector<ControlsRow> top;
+    if (std::find(tail.begin(), tail.end(), ControlsRow::DeviceMotion) == tail.end()) return top;
+    const auto motion = [](ControlsRow row) {
+        return row == ControlsRow::DeviceMotion || row == ControlsRow::Pointer || row == ControlsRow::GyroSensitivity ||
+               row == ControlsRow::InvertPointerY || row == ControlsRow::TouchSensitivity || row == ControlsRow::MotionShake ||
+               row == ControlsRow::ShakeSensitivity;
+    };
+    for (const ControlsRow row : tail) {
+        if (motion(row)) top.push_back(row);
+    }
+    std::erase_if(tail, motion);
+    return top;
+}
+
 // `delta` steps of a row that sets a controller's tuning. False: another kind of row.
 inline bool change_tuning(ControlsRow row, input::SchemeTuning& tuning, const ControlsSensors& have, int delta) {
     const auto step = [delta](unsigned value, unsigned count) {
