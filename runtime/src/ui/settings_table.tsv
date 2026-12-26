@@ -84,7 +84,7 @@ hud_output_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always 
 hud_internal_resolution	config	-	old	0|1	-	-	-	-	-	-	-	nothing: the HUD is always drawn at the output's size	-
 input_mode	runtime	input_mode	enum	auto|keyboard_mouse|controller|real_wiimote|phone|wiimote_motion	auto	Controls	InputMode	confirm	-	y	y	real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android	Input
 co_star	runtime	co_star	bool	0|1	0	Controls	CoStar	now	-	y	-	Windows' host and the SDL host (Linux, Android, macOS, iOS)	Co-Star
-device_motion_with_controller	runtime	device_motion	bool	0|1	0	Controls	DeviceMotion	now	-	y	-	Android; a controller	Use device motion with controller
+device_motion_with_controller	runtime	device_motion	enum	auto|1|0	auto	Controls	DeviceMotion	now	-	y	-	Android; a controller	Use device motion with controller
 phone_gyro_pointer	runtime	phone_gyro_pointer	bool	0|1	0	Controls	PhonePointer	now	-	y	-	Android playing by touch; a gyroscope	Gyro pointer
 phone_gyro_sensitivity	runtime	phone_gyro_sensitivity	float	0.200000003..5/0.100000001	1	Controls	PhoneGyroSensitivity	now	-	y	-	Android playing by touch; the gyro pointer on	Gyro sensitivity
 phone_invert_pointer_y	runtime	phone_invert_pointer_y	bool	0|1	0	Controls	PhoneInvertY	now	-	y	-	Android playing by touch; the gyro pointer on	Invert pointer up/down

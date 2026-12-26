@@ -1188,7 +1188,7 @@ void the_menu(const fs::path& folder) {
     const auto view = [] { return render::native_settings_view(); };
     {
         galaxy::RuntimeSettings lent = galaxy::get_runtime_settings();
-        lent.device_motion = true;
+        lent.device_motion = galaxy::DeviceMotionUse::On;
         galaxy::set_runtime_settings(lent);
     }
     send(NativeSettingsInput::Open, 0);
@@ -1235,7 +1235,7 @@ void the_menu(const fs::path& folder) {
         if (reset != rows.end()) {
             send(NativeSettingsInput::SelectRow, static_cast<int>(reset - rows.begin()));
             send(NativeSettingsInput::Change, 1);
-            expect(!menu_settings().draft().runtime.device_motion, "the reset turns device motion off");
+            expect(menu_settings().draft().runtime.device_motion == galaxy::DeviceMotionUse::Auto, "the reset puts device motion back to Auto");
             send(NativeSettingsInput::Revert, 0);
         }
     }

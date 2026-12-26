@@ -17,14 +17,15 @@ struct MotionPad {
     bool connected = false;
     bool own_gyro = false;       // it reports a gyroscope of its own
     bool second_player = false;  // co-star mode's player 2
+    bool built_in = false;       // part of the device itself (DeviceMotion.builtIn)
 };
 
-// The slot the device's sensors move while the setting (`enabled`) is on, or -1. A real Wii Remote, the Phone and the keyboard modes never borrow; a
+// The slot the device's sensors move under the setting (`use`), or -1. Auto lends to a built-in pad alone. A real Wii Remote, the Phone and the keyboard modes never borrow; a
 // player-1 controller with a gyroscope of its own keeps the device's sensors off (never both). Gravity is what tilts
 // and shakes, so a device with no accelerometer lends nothing.
-[[nodiscard]] constexpr int device_motion_pad(bool enabled, std::span<const MotionPad> pads, RuntimeInputMode mode, bool wii_remote,
+[[nodiscard]] constexpr int device_motion_pad(DeviceMotionUse use, std::span<const MotionPad> pads, RuntimeInputMode mode, bool wii_remote,
                                               bool device_accelerometer) noexcept {
-    if (!enabled || (mode != RuntimeInputMode::Auto && mode != RuntimeInputMode::Controller) || wii_remote || !device_accelerometer) {
+    if (use == DeviceMotionUse::Off || (mode != RuntimeInputMode::Auto && mode != RuntimeInputMode::Controller) || wii_remote || !device_accelerometer) {
         return -1;
     }
     int borrower = -1;
@@ -32,7 +33,7 @@ struct MotionPad {
         const MotionPad& pad = pads[i];
         if (!pad.connected || pad.second_player) continue;
         if (pad.own_gyro) return -1;
-        if (borrower < 0) borrower = static_cast<int>(i);
+        if (borrower < 0 && (use == DeviceMotionUse::On || pad.built_in)) borrower = static_cast<int>(i);
     }
     return borrower;
 }
@@ -59,6 +60,7 @@ struct MotionPad {
 inline std::atomic<int> g_lent_scheme{-1};
 inline std::atomic<bool> g_device_has_gyroscope{false};
 inline std::atomic<bool> g_device_has_accelerometer{false};
+inline std::atomic<bool> g_built_in_pad{false};  // a built-in controller is connected: what Auto goes by
 
 // The device's sensors, on the screen's axes as it is turned (x right, y up, z out of the glass), in a controller's
 // frame (switch_controller.h ImuSample: x right, y out of the face, z toward the player).

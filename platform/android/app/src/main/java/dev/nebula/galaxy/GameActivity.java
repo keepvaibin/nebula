@@ -114,6 +114,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeDeviceSensors(boolean gyroscope, boolean accelerometer);
     static native int nativeDeviceMotionWanted();
     static native void nativeRecentre();
+    static native void nativeBuiltInPads(int[] ids);
     static native void nativeDeviceMotion(int type, long timeNs, float x, float y, float z);
     static native void nativePanelRate(float hz, float evenHz);
     static native void nativeCutouts(int[] sides);
@@ -485,6 +486,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         Harness.probe(this, controls, mSurface);  // a test run's overlay probe (--diagnostics overlay-probe); nothing in a shipped build
 
         reportInputDevices();
+        reportBuiltInPads();
         applyInputMode();
         getSystemService(InputManager.class).registerInputDeviceListener(inputDeviceListener, null);
     }
@@ -494,6 +496,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         @Override
         public void onInputDeviceAdded(int deviceId) {
             reportInputDevices();
+            reportBuiltInPads();
             if (nativeInputMode() == INPUT_AUTO && isController(InputDevice.getDevice(deviceId))) {
                 hideControlsForController();
             }
@@ -502,6 +505,7 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         @Override
         public void onInputDeviceRemoved(int deviceId) {
             reportInputDevices();
+            reportBuiltInPads();
             if (nativeInputMode() == INPUT_AUTO && !controllerConnected()) {
                 revealControls();
             }
@@ -610,6 +614,23 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         }
         return sensors;
+    }
+
+    private void reportBuiltInPads() {
+        final int[] all = InputDevice.getDeviceIds();
+        final int[] ids = new int[all.length];
+        final boolean[] builtIn = new boolean[all.length];
+        int count = 0;
+        for (int id : all) {
+            final InputDevice device = InputDevice.getDevice(id);
+            if (!isController(device)) {
+                continue;
+            }
+            ids[count] = device.getVendorId() << 16 | device.getProductId();
+            builtIn[count++] = DeviceMotion.builtIn(android.os.Build.VERSION.SDK_INT, device.isVirtual(),
+                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && device.isExternal(), device.getSources());
+        }
+        nativeBuiltInPads(DeviceMotion.builtInIds(Arrays.copyOf(ids, count), Arrays.copyOf(builtIn, count)));
     }
 
     private void reportDeviceSensors() {

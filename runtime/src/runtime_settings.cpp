@@ -56,6 +56,7 @@ constexpr const char* kSoundSpaceNames[] = {"auto", "observatory", "underwater",
 constexpr const char* kButtonIconNames[] = {"auto", "game", "xbox", "nintendo", "playstation", "keyboard"};
 constexpr const char* kFocusLossNames[] = {"keep", "pause", "mute"};
 constexpr const char* kShowFpsNames[] = {"off", "fps", "fps_frame_time"};
+constexpr const char* kDeviceMotionNames[] = {"auto", "1", "0"};
 constexpr const char* kHudShapeNames[] = {"match", "16:9", "21:9"};
 constexpr const char* kBatterySignNames[] = {"off", "low", "always"};
 constexpr const char* kColourFilterNames[] = {"off", "protanopia", "deuteranopia", "tritanopia"};

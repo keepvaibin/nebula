@@ -229,6 +229,7 @@ std::array<PadMotionSource, kMaxPads> g_motion_source{};
 std::size_t g_borrower = kMaxPads;  // the pad they move, kMaxPads: none
 SDL_JoystickID g_borrower_id = 0;
 bool g_device_motion_on = false;                   // the setting, as this pump read it
+std::vector<std::uint32_t> g_built_in_pads;          // under g_android_pad_mutex
 std::atomic<bool> g_device_gyroscope{false};       // what this device has (GameActivity)
 std::atomic<bool> g_device_accelerometer{false};
 // What the activity is to read the sensors for (GameActivity.syncPhoneMotion): 1 a controller, 2 the phone's own gyro
@@ -1028,6 +1029,13 @@ bool pad_own_gyro(std::size_t index, SDL_Gamepad* gamepad) {
     });
 }
 
+// A controller that is part of the device (the activity's list, by vendor and product).
+bool built_in_pad(SDL_Gamepad* gamepad) {
+    std::lock_guard<std::mutex> lock(g_android_pad_mutex);
+    const std::uint32_t id = static_cast<std::uint32_t>(SDL_GetGamepadVendor(gamepad)) << 16u | SDL_GetGamepadProduct(gamepad);
+    return std::find(g_built_in_pads.begin(), g_built_in_pads.end(), id) != g_built_in_pads.end();
+}
+
 // Pad `index`'s motion from rest again: as its sensors change hands, the pointer makes no jump.
 void reset_pad_motion(std::size_t index) {
     g_motion[index] = {};
@@ -1045,17 +1053,20 @@ bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_re
     g_phone_shake.store(settings.phone_shake, std::memory_order_relaxed);
     g_phone_gyro_sensitivity.store(settings.phone_gyro_sensitivity, std::memory_order_relaxed);
     g_phone_shake_sensitivity.store(settings.phone_shake_sensitivity, std::memory_order_relaxed);
-    g_device_motion_on = settings.device_motion && !settings_open;
+    g_device_motion_on = settings.device_motion != galaxy::DeviceMotionUse::Off && !settings_open;
     std::array<galaxy::input::MotionPad, kMaxPads> pads{};
     std::size_t newest = kMaxPads;
     unsigned connected = 0u;
-    for (std::size_t i = 0; i < kMaxPads && g_device_motion_on; ++i) {
+    bool any_built_in = false;
+    for (std::size_t i = 0; i < kMaxPads; ++i) {
         SDL_Gamepad* const gamepad = g_gamepads[i];
         if (gamepad == nullptr || !SDL_GamepadConnected(gamepad)) {
             continue;
         }
         pads[i].connected = true;
-        pads[i].own_gyro = pad_own_gyro(i, gamepad);
+        pads[i].built_in = built_in_pad(gamepad);
+        any_built_in = any_built_in || pads[i].built_in;
+        pads[i].own_gyro = g_device_motion_on && pad_own_gyro(i, gamepad);
         ++connected;
         if (newest == kMaxPads || SDL_GetGamepadID(gamepad) > SDL_GetGamepadID(g_gamepads[newest])) {
             newest = i;
@@ -1066,7 +1077,7 @@ bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_re
         pads[newest].second_player = true;
     }
     const int chosen = galaxy::input::device_motion_pad(
-        g_device_motion_on, pads, settings.input_mode, wii_remote,
+        g_device_motion_on ? settings.device_motion : galaxy::DeviceMotionUse::Off, pads, settings.input_mode, wii_remote,
         g_device_accelerometer.load(std::memory_order_relaxed));
     const std::size_t borrower = chosen < 0 ? kMaxPads : static_cast<std::size_t>(chosen);
     const SDL_JoystickID id = borrower < kMaxPads ? SDL_GetGamepadID(g_gamepads[borrower]) : 0;
@@ -1088,6 +1099,7 @@ bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_re
                          g_device_gyroscope.load(std::memory_order_relaxed) ? 1 : 0);
         }
     }
+    galaxy::input::g_built_in_pad.store(any_built_in, std::memory_order_relaxed);
     galaxy::input::g_lent_scheme.store(borrower < kMaxPads ? static_cast<int>(scheme_of(g_gamepads[borrower])) : -1,
                                        std::memory_order_relaxed);
     const bool touch_play = settings.input_mode == galaxy::RuntimeInputMode::Phone || settings.input_mode == galaxy::RuntimeInputMode::Auto;
@@ -2466,7 +2478,7 @@ void pump_events(int timeout_ms) noexcept {
 #if defined(__ANDROID__)
     // Both take their own locks: read before the input's.
     const galaxy::RuntimeSettings device_settings = galaxy::get_runtime_settings();
-    const bool wii_remote = device_settings.device_motion && galaxy::host::wii_remote_state().connected;
+    const bool wii_remote = device_settings.device_motion != galaxy::DeviceMotionUse::Off && galaxy::host::wii_remote_state().connected;
     const bool settings_open = galaxy::render::native_settings_overlay_visible();
 #endif
     {
@@ -2742,6 +2754,14 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDevi
 
 extern "C" JNIEXPORT jint JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceMotionWanted(JNIEnv*, jclass) {
     return galaxy::sdl::g_device_motion_wanted.load(std::memory_order_acquire);
+}
+
+// The controllers built into the device (DeviceMotion.builtIn), each as vendor << 16 | product.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeBuiltInPads(JNIEnv* env, jclass, jintArray ids) {
+    std::vector<std::uint32_t> list(static_cast<std::size_t>(env->GetArrayLength(ids)));
+    env->GetIntArrayRegion(ids, 0, static_cast<jsize>(list.size()), reinterpret_cast<jint*>(list.data()));
+    std::lock_guard<std::mutex> lock(galaxy::sdl::g_android_pad_mutex);
+    galaxy::sdl::g_built_in_pads = std::move(list);
 }
 
 // The on-screen Recentre button: the pointer goes to the picture's middle and holds there a moment.

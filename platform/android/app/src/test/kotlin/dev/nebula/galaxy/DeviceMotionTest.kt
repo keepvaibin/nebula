@@ -3,6 +3,7 @@
 package dev.nebula.galaxy
 
 import android.hardware.SensorManager
+import android.view.InputDevice
 import android.view.Surface
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -78,6 +79,31 @@ class DeviceMotionTest {
         // The gyro pointer on: faster; the settings open: nothing; closed again: back.
         val aimed = listOf(Triple(true, true, 0), Triple(true, true, 2), Triple(true, true, 4), Triple(true, true, 2), Triple(true, true, 0))
         assertEquals(listOf("start $game", "stop", "start 5000", "stop", "start 5000", "stop", "start $game"), calls(aimed))
+    }
+
+    @Test
+    fun whichControllersArePartOfTheDevice() {
+        val pad = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK
+        // Android version, virtual, external, sources -> built in; in doubt no.
+        val table = listOf(
+            listOf(36, 0, 0, pad) to true,
+            listOf(29, 0, 0, InputDevice.SOURCE_GAMEPAD) to true,
+            listOf(36, 0, 1, pad) to false,   // a USB or Bluetooth controller
+            listOf(36, 1, 0, pad) to false,   // a virtual device never counts
+            listOf(28, 0, 0, pad) to false,   // Android 9 and before cannot say
+            listOf(36, 0, 0, InputDevice.SOURCE_JOYSTICK) to false,
+            listOf(36, 0, 0, InputDevice.SOURCE_KEYBOARD) to false,
+        )
+        for ((given, builtIn) in table) {
+            assertEquals("$given", builtIn, DeviceMotion.builtIn(given[0], given[1] == 1, given[2] == 1, given[3]))
+        }
+    }
+
+    @Test
+    fun anIdAnOuterControllerSharesIsNotBuiltIn() {
+        assertArrayEquals(intArrayOf(7), DeviceMotion.builtInIds(intArrayOf(7, 9), booleanArrayOf(true, false)))
+        assertArrayEquals(intArrayOf(), DeviceMotion.builtInIds(intArrayOf(7, 7), booleanArrayOf(true, false)))
+        assertArrayEquals(intArrayOf(), DeviceMotion.builtInIds(intArrayOf(), booleanArrayOf()))
     }
 
     private fun axes(rotation: Int) = FloatArray(3).also { DeviceMotion.screenAxes(rotation, 1.0f, 2.0f, 3.0f, it) }

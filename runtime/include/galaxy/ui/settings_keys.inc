@@ -146,7 +146,7 @@ SETTING_OLD(Config, "hud_internal_resolution", "-", "0|1", "nothing: the HUD is 
 // ---- runtime_settings.ini
 SETTING_RUNTIME(InputMode, input_mode, "input_mode", InputModes(), Controls, InputMode, Confirm, "-yy", "Input", "real_wiimote, wiimote_motion where a Wii Remote can connect; phone on Android")
 SETTING_RUNTIME(CoStar, co_star, "co_star", Bool(), Controls, CoStar, Now, "-y-", "Co-Star", "Windows' host and the SDL host (Linux, Android, macOS, iOS)")
-SETTING_RUNTIME(DeviceMotion, device_motion, "device_motion_with_controller", Bool(), Controls, DeviceMotion, Now, "-y-", "Use device motion with controller", "Android; a controller")
+SETTING_RUNTIME(DeviceMotion, device_motion, "device_motion_with_controller", Named(kDeviceMotionNames), Controls, DeviceMotion, Now, "-y-", "Use device motion with controller", "Android; a controller")
 SETTING_RUNTIME(PhoneGyroPointer, phone_gyro_pointer, "phone_gyro_pointer", Bool(), Controls, PhonePointer, Now, "-y-", "Gyro pointer", "Android playing by touch; a gyroscope")
 SETTING_RUNTIME(PhoneGyroSensitivity, phone_gyro_sensitivity, "phone_gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, PhoneGyroSensitivity, Now, "-y-", "Gyro sensitivity", "Android playing by touch; the gyro pointer on")
 SETTING_RUNTIME(PhoneInvertPointerY, phone_invert_pointer_y, "phone_invert_pointer_y", Bool(), Controls, PhoneInvertY, Now, "-y-", "Invert pointer up/down", "Android playing by touch; the gyro pointer on")

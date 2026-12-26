@@ -2135,24 +2135,29 @@ void test_device_motion() {
         {"a device with no accelerometer", true, {plain}, Mode::Auto, false, false, -1},
     };
     for (const Case& c : cases) {
-        expect(device_motion_pad(c.enabled, c.pads, c.mode, c.wii_remote, c.accelerometer) == c.borrower,
+        expect(device_motion_pad(c.enabled ? galaxy::DeviceMotionUse::On : galaxy::DeviceMotionUse::Off, c.pads, c.mode, c.wii_remote, c.accelerometer) == c.borrower,
                (std::string("device motion's pad: ") + c.what).c_str());
     }
 
     // Every pair of controllers in every state: never two sources for one player, never sensors nobody uses.
     unsigned broken = 0u;
-    for (unsigned bits = 0u; bits < (1u << 9); ++bits) {
+    for (unsigned bits = 0u; bits < (1u << 10); ++bits) {
         for (const Mode mode : {Mode::Auto, Mode::KeyboardMouse, Mode::Controller, Mode::RealWiimote, Mode::Phone, Mode::WiimoteMotion}) {
-            const std::array<MotionPad, 2> pair{MotionPad{(bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u},
-                                                MotionPad{(bits & 8u) != 0u, (bits & 16u) != 0u, (bits & 32u) != 0u}};
-            const bool enabled = (bits & 64u) != 0u, wii_remote = (bits & 128u) != 0u, accelerometer = (bits & 256u) != 0u;
-            const auto players_one = [](const MotionPad& pad) { return pad.connected && !pad.second_player; };
-            const bool may = enabled && (mode == Mode::Auto || mode == Mode::Controller) && !wii_remote && accelerometer &&
-                             (players_one(pair[0]) || players_one(pair[1])) && !(players_one(pair[0]) && pair[0].own_gyro) &&
-                             !(players_one(pair[1]) && pair[1].own_gyro);
-            const int got = device_motion_pad(enabled, pair, mode, wii_remote, accelerometer);
-            const int wanted = !may ? -1 : players_one(pair[0]) ? 0 : 1;
-            broken += got == wanted ? 0u : 1u;
+            for (const auto use : {galaxy::DeviceMotionUse::Auto, galaxy::DeviceMotionUse::On, galaxy::DeviceMotionUse::Off}) {
+                const std::array<MotionPad, 2> pair{
+                    MotionPad{(bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 256u) != 0u},
+                    MotionPad{(bits & 8u) != 0u, (bits & 16u) != 0u, (bits & 32u) != 0u, (bits & 512u) != 0u}};
+                const bool wii_remote = (bits & 64u) != 0u, accelerometer = (bits & 128u) != 0u;
+                const auto players_one = [](const MotionPad& pad) { return pad.connected && !pad.second_player; };
+                const auto eligible = [&](const MotionPad& pad) {
+                    return players_one(pad) && (use == galaxy::DeviceMotionUse::On || pad.built_in);
+                };
+                const bool may = use != galaxy::DeviceMotionUse::Off && (mode == Mode::Auto || mode == Mode::Controller) &&
+                                 !wii_remote && accelerometer && !(players_one(pair[0]) && pair[0].own_gyro) &&
+                                 !(players_one(pair[1]) && pair[1].own_gyro);
+                const int wanted = !may ? -1 : eligible(pair[0]) ? 0 : eligible(pair[1]) ? 1 : -1;
+                broken += device_motion_pad(use, pair, mode, wii_remote, accelerometer) == wanted ? 0u : 1u;
+            }
         }
     }
     expect(broken == 0u, ("whose motion, every pair of controllers: " + std::to_string(broken) + " wrong").c_str());

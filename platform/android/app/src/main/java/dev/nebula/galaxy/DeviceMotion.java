@@ -3,6 +3,7 @@
 package dev.nebula.galaxy;
 
 import android.hardware.SensorManager;
+import android.view.InputDevice;
 import android.view.Surface;
 
 /** When the device's own sensors are read (GameActivity), for whom, and which way round. */
@@ -64,6 +65,27 @@ final class DeviceMotion {
         out[0] = rotation == Surface.ROTATION_90 ? -y : rotation == Surface.ROTATION_180 ? -x : rotation == Surface.ROTATION_270 ? y : x;
         out[1] = rotation == Surface.ROTATION_90 ? x : rotation == Surface.ROTATION_180 ? -y : rotation == Surface.ROTATION_270 ? -x : y;
         out[2] = z;
+    }
+
+    /**
+     * Whether a controller is part of the device, for "Use device motion with controller" on Auto: Android says it is not
+     * external (so no USB or Bluetooth device), it is a gamepad and it is not a virtual device. Android says this from
+     * version 10; before, and in doubt, no: the player turns the setting on.
+     */
+    static boolean builtIn(int sdk, boolean virtual, boolean external, int sources) {
+        return sdk >= 29 && !virtual && !external && (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+    }
+
+    /**
+     * The built-in controllers among those connected, by id (vendor &lt;&lt; 16 | product, what libmain.so can tell them
+     * apart by). An id that a controller which is not built in shares is left out: in doubt, no.
+     */
+    static int[] builtInIds(int[] ids, boolean[] builtIn) {
+        return java.util.stream.IntStream.range(0, ids.length)
+                .filter(i -> builtIn[i])
+                .map(i -> ids[i])
+                .filter(id -> java.util.stream.IntStream.range(0, ids.length).noneMatch(j -> !builtIn[j] && ids[j] == id))
+                .toArray();
     }
 
     private DeviceMotion() {

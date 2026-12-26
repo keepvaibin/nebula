@@ -788,6 +788,11 @@ void close_joycon_pairing() {
 }
 
 using ui::ControlsSensors;
+// What the DEVICE MOTION setting does with the controllers connected now.
+bool device_motion_lends(galaxy::DeviceMotionUse use) {
+    return use == galaxy::DeviceMotionUse::On ||
+           (use == galaxy::DeviceMotionUse::Auto && galaxy::input::g_built_in_pad.load(std::memory_order_relaxed));
+}
 ControlsSensors controls_sensors() {
     ControlsSensors have;
     have.sensors = have.gyro = galaxy::input::scheme_has_motion(s_controls_scheme);
@@ -795,7 +800,7 @@ ControlsSensors controls_sensors() {
 #if defined(__ANDROID__)
     have.device = true;
 #endif
-    have.device_on = s_runtime_draft.device_motion;
+    have.device_on = device_motion_lends(s_runtime_draft.device_motion);
     std::array<galaxy::input::ControllerInfo, galaxy::input::kMaxControllers> connected{};
     const std::size_t count = galaxy::host::connected_controllers(connected);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1525,7 +1530,8 @@ void adjust_native_setting_unlogged(int delta) {
         }
         case ControlsRow::DeviceMotion: {
             RuntimeSettings& runtime = s_runtime_draft;
-            runtime.device_motion = !runtime.device_motion;
+            runtime.device_motion = static_cast<galaxy::DeviceMotionUse>(
+                (static_cast<int>(runtime.device_motion) + (delta > 0 ? 1 : 2)) % 3);
             return;
         }
         case ControlsRow::PairJoyCon:
@@ -1548,7 +1554,7 @@ void adjust_native_setting_unlogged(int delta) {
                 for (const auto& action : mod_action_list()) {
                     mod_binds_draft(s_controls_scheme)[mod_action_key(action)] = {};
                 }
-                s_runtime_draft.device_motion = false;  // one value, a row of this page as of every controller's
+                s_runtime_draft.device_motion = galaxy::DeviceMotionUse::Auto;  // one value, a row of this page as of every controller's
             }
             return;
         default: return;  // the remote's status: shown only
@@ -6629,7 +6635,11 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         std::snprintf(text, sizeof(text), "SHAKE SENSITIVITY: %u", s_runtime_draft.phone_shake_sensitivity);
         return text;
     case ControlsRow::DeviceMotion:
-        return std::string("USE DEVICE MOTION WITH CONTROLLER: ") + on_off(s_runtime_draft.device_motion);
+        return std::string("USE DEVICE MOTION WITH CONTROLLER: ") +
+               (s_runtime_draft.device_motion != galaxy::DeviceMotionUse::Auto
+                    ? on_off(s_runtime_draft.device_motion == galaxy::DeviceMotionUse::On)
+                : device_motion_lends(s_runtime_draft.device_motion) ? "AUTO (ON)"
+                                                                     : "AUTO (OFF)");
     case ControlsRow::GyroSensitivity:
         std::snprintf(text, sizeof(text), "GYRO SENSITIVITY: %.1f",
                       static_cast<double>(tuning.gyro_sensitivity));
@@ -8164,7 +8174,7 @@ NativeSettingsView build_native_settings_view() {
                     break;
                 case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
                 case ControlsRow::DeviceMotion:
-                    view.help = "AIM, TILT AND SHAKE WITH THIS DEVICE WHEN THE CONTROLLER HAS NO GYROSCOPE";
+                    view.help = "AIM, TILT AND SHAKE BY THIS DEVICE FOR A CONTROLLER WITH NO GYROSCOPE. AUTO: BUILT-IN CONTROLS ONLY";
                     break;
                 case ControlsRow::TouchSize:
                     view.help = "SAVED FOR EACH SCREEN SIZE AND ORIENTATION. AUTO SIZES THE BUTTONS FOR THIS SCREEN";
