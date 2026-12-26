@@ -987,7 +987,9 @@ if(NEBULA_VULKAN)
     file(MAKE_DIRECTORY "${galaxy_utility_spirv_dir}")
     add_custom_command(OUTPUT "${galaxy_utility_spirv_dir}/utility_spirv_data.h"
         COMMAND galaxy_utility_spirv "${galaxy_utility_spirv_dir}/utility_spirv_data.h"
-        DEPENDS galaxy_utility_spirv VERBATIM)
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/spirv_index_check.py" --remove
+            "${galaxy_utility_spirv_dir}/utility_spirv_data.h"
+        DEPENDS galaxy_utility_spirv "${CMAKE_CURRENT_SOURCE_DIR}/tools/dev/spirv_index_check.py" VERBATIM)
 
 
     # The barriers round a mod's own GPU commands (native_call_pass.h) on a software Direct3D 12 device and as Vulkan's

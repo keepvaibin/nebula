@@ -103,7 +103,9 @@ set(galaxy_utility_spirv_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/utility_spir
 file(MAKE_DIRECTORY "${galaxy_utility_spirv_dir}")
 add_custom_command(OUTPUT "${galaxy_utility_spirv_dir}/utility_spirv_data.h"
     COMMAND galaxy_utility_spirv "${galaxy_utility_spirv_dir}/utility_spirv_data.h"
-    DEPENDS galaxy_utility_spirv VERBATIM)
+    COMMAND "${Python3_EXECUTABLE}" "${nebula_root}/tools/dev/spirv_index_check.py" --remove
+        "${galaxy_utility_spirv_dir}/utility_spirv_data.h"
+    DEPENDS galaxy_utility_spirv "${nebula_root}/tools/dev/spirv_index_check.py" VERBATIM)
 # The header as a target of its own: the Apple build's MSL tool (platform/apple/metal.cmake), in another folder, waits
 # for it.
 add_custom_target(galaxy_utility_spirv_header DEPENDS "${galaxy_utility_spirv_dir}/utility_spirv_data.h")

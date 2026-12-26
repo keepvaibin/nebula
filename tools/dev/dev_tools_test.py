@@ -1,7 +1,7 @@
 """The program tools' own checks (P-308), run by ctest (galaxy_dev_tools_tests): site_pipelines.py keeps a record only
 when the pack holds both its programs, written shaders by their own ids; build_programs.py compiles a text again when a
 header it includes changes; shader_cache.py compiles a shader again when anything that decides its bytes changed and only
-then."""
+then; spirv_index_check.py refuses an index that can be past the end of what it indexes."""
 import contextlib
 import io
 import os
@@ -20,6 +20,7 @@ import build_programs  # noqa: E402
 import compile_programs  # noqa: E402
 import shader_cache  # noqa: E402
 import site_pipelines  # noqa: E402
+import spirv_index_check  # noqa: E402
 
 SITE = site_pipelines.SITE
 
@@ -331,6 +332,79 @@ if "warn" in text:
         for n, data in enumerate(table):
             at, size = struct.unpack_from("<II", packed, 12 + 8 * n)
             self.assertEqual((at % 16, packed[at:at + size]), (0, data))
+
+
+class SpirvIndices(unittest.TestCase):
+    """A module that reads component [index] of a float3, the index worked out from a thread's place x, 0 to 7."""
+    MIN, MAX, SUB, AND, LESS = 38, 41, 130, 199, 176
+    NUMBERS = {n: 40 + n for n in range(10)}
+    X, INDEX, READ, COLOUR = 60, 61, 62, 32
+
+    def module(self, *steps, only_below=None):
+        """`steps`: (operation, number) on x in turn; `only_below`: the read is behind a branch, taken when the index is less."""
+        words = []
+
+        def add(op, *operands):
+            words.extend([(len(operands) + 1) << 16 | op, *operands])
+        n = self.NUMBERS
+        add(16, 30, 17, 8, 8, 1)  # OpExecutionMode LocalSize
+        add(71, 10, 11, 27)  # OpDecorate BuiltIn LocalInvocationId
+        for t in ((19, 1), (33, 2, 1), (21, 3, 32, 0), (22, 4, 32), (23, 5, 4, 3), (32, 6, 7, 5), (32, 7, 7, 4), (23, 8, 3, 3), (32, 9, 1, 8),
+                  (20, 11), (32, 12, 1, 3)):
+            add(*t)
+        for value, i in n.items():
+            add(43, 3, i, value)
+        add(59, 9, 10, 1)
+        add(54, 1, 30, 0, 2)
+        add(248, 31)
+        add(59, 6, self.COLOUR, 7)
+        add(65, 12, 13, 10, n[0])
+        add(61, 3, self.X, 13)
+        value, next_id = self.X, 70
+        for op, number in steps:
+            if op in (self.MIN, self.MAX):
+                add(12, 3, next_id, 14, op, value, n[number])
+            else:
+                add(op, 3, next_id, value, n[number])
+            value, next_id = next_id, next_id + 1
+        if only_below is not None:
+            add(self.LESS, 11, 15, value, n[only_below])
+            add(247, 34, 0)
+            add(250, 15, 33, 34)
+            add(248, 33)
+        add(65, 7, self.READ, self.COLOUR, value)
+        add(61, 4, 63, self.READ)
+        if only_below is not None:
+            add(249, 34)
+            add(248, 34)
+        add(253)
+        add(56)
+        return struct.pack("<%dI" % (5 + len(words)), 0x07230203, 0x10300, 0, 100, 0, *words)
+
+    def test_an_index_that_can_be_past_the_end_is_refused(self):
+        refused = spirv_index_check.refused
+        # The game's bloom of 2.0.0: c[min(channel, 3) - 1] (reports 82 and 83).
+        self.assertEqual(refused(self.module((self.MIN, 3), (self.SUB, 1))), ["an index into the 3 values of %32: it can be -1 to 2"])
+        self.assertEqual(refused(self.module()), ["an index into the 3 values of %32: it can be 0 to 7"])
+        self.assertEqual(refused(self.module((self.MIN, 3))), ["an index into the 3 values of %32: it can be 0 to 3"])
+        self.assertEqual(refused(self.module(only_below=4)), ["an index into the 3 values of %32: it can be 0 to 3"])
+
+    def test_an_index_that_stays_inside_is_not(self):
+        for steps in ([(self.MIN, 2)], [(self.AND, 1)], [(self.MAX, 1), (self.MIN, 3), (self.SUB, 1)]):
+            self.assertEqual(spirv_index_check.refused(self.module(*steps)), [], steps)
+        self.assertEqual(spirv_index_check.refused(self.module(only_below=3)), [])
+
+    def test_a_refused_file_is_made_again(self):
+        """The utility shaders' file as the tool writes it; a file without a shader is no pass."""
+        def header(data):
+            return "constexpr std::uint32_t g_spirv_Test[] = {%s};\n" % ",".join(map(str, struct.unpack("<%dI" % (len(data) // 4), data)))
+        with tempfile.TemporaryDirectory() as t:
+            path = pathlib.Path(t) / "utility_spirv_data.h"
+            for text, kept in ((header(self.module((self.MIN, 2))), True), (header(self.module((self.MIN, 3))), False), ("", False)):
+                path.write_text(text, encoding="ascii")
+                with mock.patch.object(sys, "argv", ["spirv_index_check.py", "--remove", str(path)]), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(spirv_index_check.main(), 0 if kept else 1)
+                self.assertEqual(path.exists(), kept)
 
 
 if __name__ == "__main__":
