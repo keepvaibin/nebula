@@ -1,6 +1,6 @@
 ---
 title: 'Nebula v2.0.0: Everything That Changed'
-date: 2026-12-26
+date: 2026-12-25
 summary: The unabridged detailing of everything that was built, rewritten, and solved between Nebula v1.0.2 and v2.0.0.
 author: keepvaibin
 chapters: true

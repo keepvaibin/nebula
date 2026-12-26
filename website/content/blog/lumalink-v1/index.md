@@ -1,6 +1,6 @@
 ---
 title: 'LumaLink v1.0.1 & LumaCore: Building a Native Modding Engine for Super Mario Galaxy'
-date: 2026-12-26
+date: 2026-12-25
 summary: The full deep dive into how LumaCore, LumaLink v1.0.1, LumaScript, and LumaKit work under the hood, and how native cross-platform modding works in Nebula.
 author: keepvaibin
 chapters: true
