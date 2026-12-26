@@ -34,6 +34,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -860,6 +861,24 @@ void test_dds_blocks(const std::filesystem::path& root) {
 constexpr const char* kLoadNames[] = {"LoadTex0", "LoadTex1", "LoadTex2", "LoadTex3", "LoadTex4", "LoadTex5", "LoadTex6"};
 constexpr std::uint64_t kLoadBytes = (64u * 64u + 32u * 32u + 16u * 16u + 8u * 8u + 4u * 4u + 2u * 2u + 1u) * 4u;
 
+// Where each level lies in an upload buffer: rows of blocks, not of texels.
+void test_staging_layout() {
+    // 256x128, levels 0, 1 and 2: pitches in steps of kPitchAlignment, places in steps of kPlacementAlignment.
+    const auto up = [](std::uint64_t value, std::uint64_t step) { return (value + step - 1u) / step * step; };
+    constexpr std::uint64_t kPitch = TextureBackend::kPitchAlignment, kPlace = TextureBackend::kPlacementAlignment;
+    for (const auto& [format, row, rows] : {std::tuple{TexelFormat::Rgba8, 1024u, 128u}, std::tuple{TexelFormat::Bc7, 1024u, 32u},
+                                            std::tuple{TexelFormat::Bc1, 512u, 32u}}) {
+        std::vector<std::uint64_t> offsets;
+        std::vector<std::uint32_t> pitches;
+        const std::uint64_t size = texture_pack_staging_layout(format, 256u, 128u, 3u, offsets, pitches);
+        const std::uint64_t p0 = up(row, kPitch), p1 = up(row / 2u, kPitch), p2 = up(row / 4u, kPitch);
+        const std::uint64_t at1 = up(p0 * rows, kPlace), at2 = up(at1 + p1 * (rows / 2u), kPlace);
+        expect(offsets == std::vector<std::uint64_t>{0u, at1, at2} && size == at2 + p2 * (rows / 4u) &&
+                   pitches == std::vector<std::uint32_t>{static_cast<std::uint32_t>(p0), static_cast<std::uint32_t>(p1), static_cast<std::uint32_t>(p2)},
+               "each level's place, pitch and rows in the upload buffer");
+    }
+}
+
 // The budget when not everything fits (TexturePacks::Worth), with uploads that take a frame.
 void test_worth(Gpu& gpu, const std::filesystem::path& root) {
     const std::filesystem::path folder = root / "worth" / TexturePacks::kGameId;
@@ -874,6 +893,7 @@ void test_worth(Gpu& gpu, const std::filesystem::path& root) {
         gpu::TextureRef texture;
         std::vector<std::uint32_t> drawn;
         std::vector<std::uint32_t> given_back;
+        bool swings = false;  // it did not settle once: what follows waits no more
         std::uint32_t slot(int i) const { return packs.find(name_hash(kLoadNames[i])); }
         bool there(int i) const { return packs.resident(slot(i)) != nullptr; }
         void frame() {
@@ -895,14 +915,15 @@ void test_worth(Gpu& gpu, const std::filesystem::path& root) {
         // Until nothing is on its way for as many frames as the waiting ones may go unweighed (the loaders run beside the
         // frames).
         void settle() {
-            expect(galaxy::test_wait([&] {
-                       for (int i = 0; i < 40; ++i) {
-                           frame();
-                           if (packs.stats().coming != 0u || packs.stats().loading != 0u) return false;
-                       }
-                       return true;
-                   }),
-                   "the replacements settle");
+            if (swings) return;
+            swings = !galaxy::test_wait([&] {
+                for (int i = 0; i < 40; ++i) {
+                    frame();
+                    if (packs.stats().coming != 0u || packs.stats().loading != 0u) return false;
+                }
+                return true;
+            });
+            expect(!swings, "the replacements settle");
         }
     };
     const auto start = [&](std::uint64_t budget, bool preload) {
@@ -1341,6 +1362,13 @@ void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
     const TexturePacks::Stats stats = cache.texture_pack_stats();
     expect(stats.in_use == 4u && stats.no_room == 0u && hd(3) && hd(4) && hd(5) && hd(6) && !hd(0),
            "with another pack every texture it has is replaced");
+    // And back: now a later texture's old number is an earlier one's new number.
+    settings.packs = {root / "budget-a"};
+    cache.configure_texture_packs(settings);
+    settle(7u);
+    sharp = 0;
+    for (int i = 0; i < 7; ++i) sharp += hd(i) ? 1 : 0;
+    expect(cache.texture_pack_stats().in_use == 7u && sharp == 7, "and with the first pack again all of them");
     gpu.run();
     expect(gpu.device->GetDeviceRemovedReason() == S_OK, "device alive");
     cache.backend().set_upload_list(nullptr);
@@ -1915,6 +1943,7 @@ int main() {
     test_dds(root);
     test_dds_blocks(root);
     test_room();
+    test_staging_layout();
     test_png(root);
     test_pack_pictures();
     test_sampler_shift();
