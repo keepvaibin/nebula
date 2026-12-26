@@ -43,6 +43,8 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
 
    > [!IMPORTANT]
    > Windows 11 **Smart App Control** is a different thing. Where it is on, Windows refuses to start Setup, and there is no **Run anyway** button. You can turn it off in **Windows Security** > **App & browser control** > **Smart App Control settings**. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. It is fine to leave it on and not install Nebula on that PC.
+   >
+   > If Windows says that the **side-by-side configuration is incorrect**, `Nebula-Setup.exe.manifest` lies next to Setup. Delete it: only updates read that file, on GitHub.
 
 1. Select your disc image and click **Install**.
 1. Launch **Nebula** from the Start menu.

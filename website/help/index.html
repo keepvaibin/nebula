@@ -141,7 +141,7 @@
             "name": "Security warning on download",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it. Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now."
+              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it. Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now. If Windows says instead that the “side-by-side configuration is incorrect”, Nebula-Setup.exe.manifest lies next to Setup: delete that file, you don’t need it."
             }
           }
         ]
@@ -323,7 +323,9 @@
               anyway button. You can turn it off in Windows Security, under App &amp; browser
               control. On an up-to-date Windows 11 you can turn it on again in the same place (an
               older version needs a reset of Windows for that), but it then blocks Nebula too. If
-              you want to keep it on, leave Nebula off that PC for now.
+              you want to keep it on, leave Nebula off that PC for now. If Windows says instead that
+              the “side-by-side configuration is incorrect”, Nebula-Setup.exe.manifest lies next to
+              Setup: delete that file, you don’t need it.
             </p>
           </details>
         </div>
