@@ -47,6 +47,7 @@ pub use names::Names;
 pub use rules::{cooked_source, mergeable, save_problem, IGNORED_TABLES, SOURCE_ENDINGS, WHERE};
 pub mod tables;
 pub use saved::{About, Saved, FORM as KEPT_FORM};
+pub use source::is_the_games_notes;
 
 /// The validator's version: `<format major>.<rules minor>` (validator.md section 6).
 pub const VERSION: (u32, u32) = (1, 1);
