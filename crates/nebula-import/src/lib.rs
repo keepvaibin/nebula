@@ -927,7 +927,7 @@ impl Partition {
     ) -> Result<(u64, cook::Stats)> {
         destination::Destination::claim(output, cooked_size(self.file_bytes()))?.write(|temporary| {
             let mut stats = cook::Stats::default();
-            let size = self.read_files(|system, read| cook::write_cooked_pak(system, read, temporary, progress, &mut stats))?;
+            let size = self.open_files(|system, open| cook::write_cooked_pak(system, open, temporary, progress, &mut stats))?;
             if size > COOKED_GAME {
                 println!("NOTE the game's data is {size} bytes, more than the {COOKED_GAME} the room for it is asked by (COOKED_GAME)");
             }
@@ -936,11 +936,16 @@ impl Partition {
     }
 
     /// The partition's system area, as a cooked pak starts with it, and a reader of its files' bytes by their file
-    /// table entry: what the cook and the importer's walks over the disc's files (cook/programs.rs walk_files) read.
+    /// table entry: what the importer's walks over the disc's files (cook/programs.rs walk_files) read.
     pub fn read_files<T>(
         &mut self,
         walk: impl FnOnce(&cook::SystemArea, &mut dyn FnMut(&cook::PakFile) -> Result<Vec<u8>>) -> Result<T>,
     ) -> Result<T> {
+        self.open_files(|system, open| walk(system, &mut |file| cook::whole(open, file)))
+    }
+
+    /// `read_files` with each file's bytes given in turn, for one too large to hold.
+    fn open_files<T>(&mut self, walk: impl FnOnce(&cook::SystemArea, &mut cook::Open) -> Result<T>) -> Result<T> {
         let mut area = Vec::new();
         let (mut fst_offset, mut fst_size) = (0usize, 0usize);
         for (label, offset, bytes) in &self.system {
@@ -960,14 +965,12 @@ impl Partition {
         let Partition { files, source, .. } = self;
         let by_offset: std::collections::HashMap<u64, &GameFile> = files.iter().map(|f| (f.offset, f)).collect();
         let origin = source.origin();
-        let mut read = |file: &cook::PakFile| -> Result<Vec<u8>> {
+        let mut open = |file: &cook::PakFile, visit: &mut dyn FnMut(&mut cook::thp::Take) -> Result<()>| -> Result<()> {
             let game_file = by_offset.get(&file.offset).context("a file the file table lists twice")?;
             let mut reader = source.open(game_file)?;
-            let mut bytes = vec![0u8; file.length as usize];
-            reader.read_exact(&mut bytes).map_err(|error| read_failed(error, &file.path, origin))?;
-            Ok(bytes)
+            visit(&mut |bytes| reader.read_exact(bytes).map_err(|error| read_failed(error, &file.path, origin)))
         };
-        walk(&system, &mut read)
+        walk(&system, &mut open)
     }
 }
 

@@ -253,55 +253,98 @@ fn cmpr_block(block: &[u8], ox: usize, oy: usize, w: usize, h: usize, out: &mut 
 
 /// xxh64 with seed 0 (texture packs' hash of a texture's level 0).
 pub fn xxh64(data: &[u8]) -> u64 {
+    let mut hash = Xxh64::default();
+    hash.add(data);
+    hash.finish()
+}
+
+/// xxh64 with seed 0 of bytes that come in parts.
+pub struct Xxh64 {
+    lanes: [u64; 4],
+    length: u64,
+    /// The bytes past the last whole 32, `length % 32` of them.
+    rest: [u8; 32],
+}
+
+impl Default for Xxh64 {
+    fn default() -> Self {
+        Self { lanes: [Self::K1.wrapping_add(Self::K2), Self::K2, 0, 0u64.wrapping_sub(Self::K1)], length: 0, rest: [0; 32] }
+    }
+}
+
+impl Xxh64 {
     const K1: u64 = 0x9E37_79B1_85EB_CA87;
     const K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
     const K3: u64 = 0x1656_67B1_9E37_79F9;
     const K4: u64 = 0x85EB_CA77_C2B2_AE63;
     const K5: u64 = 0x27D4_EB2F_1656_67C5;
-    let read64 = |p: &[u8]| u64::from_le_bytes(p[..8].try_into().unwrap());
-    let round = |acc: u64, lane: u64| acc.wrapping_add(lane.wrapping_mul(K2)).rotate_left(31).wrapping_mul(K1);
-    let n = data.len();
-    let mut p = 0usize;
-    let mut acc;
-    if n >= 32 {
-        let mut v = [K1.wrapping_add(K2), K2, 0u64, 0u64.wrapping_sub(K1)];
-        while p + 32 <= n {
-            for (lane, value) in v.iter_mut().enumerate() {
-                *value = round(*value, read64(&data[p + lane * 8..]));
+
+    fn round(acc: u64, lane: u64) -> u64 {
+        acc.wrapping_add(lane.wrapping_mul(Self::K2)).rotate_left(31).wrapping_mul(Self::K1)
+    }
+
+    fn whole(&mut self, data: &[u8]) {
+        let mut lanes = self.lanes;
+        for part in data.chunks_exact(32) {
+            for (lane, value) in lanes.iter_mut().zip(part.chunks_exact(8)) {
+                *lane = Self::round(*lane, u64::from_le_bytes(value.try_into().unwrap()));
             }
-            p += 32;
         }
-        acc = v[0]
-            .rotate_left(1)
-            .wrapping_add(v[1].rotate_left(7))
-            .wrapping_add(v[2].rotate_left(12))
-            .wrapping_add(v[3].rotate_left(18));
-        for value in v {
-            acc = (acc ^ round(0, value)).wrapping_mul(K1).wrapping_add(K4);
+        self.lanes = lanes;
+    }
+
+    /// The bytes added so far.
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+
+    pub fn add(&mut self, data: &[u8]) {
+        let held = (self.length % 32) as usize;
+        self.length += data.len() as u64;
+        let mut data = data;
+        if held != 0 {
+            let now = data.len().min(32 - held);
+            self.rest[held..held + now].copy_from_slice(&data[..now]);
+            data = &data[now..];
+            if held + now < 32 {
+                return;
+            }
+            let rest = self.rest;
+            self.whole(&rest);
         }
-    } else {
-        acc = K5;
+        let whole = data.len() / 32 * 32;
+        self.whole(&data[..whole]);
+        self.rest[..data.len() - whole].copy_from_slice(&data[whole..]);
     }
-    acc = acc.wrapping_add(n as u64);
-    while p + 8 <= n {
-        acc = (acc ^ round(0, read64(&data[p..]))).rotate_left(27).wrapping_mul(K1).wrapping_add(K4);
-        p += 8;
+
+    pub fn finish(&self) -> u64 {
+        let mut acc = if self.length >= 32 {
+            let v = self.lanes;
+            let acc = v[0].rotate_left(1).wrapping_add(v[1].rotate_left(7)).wrapping_add(v[2].rotate_left(12)).wrapping_add(v[3].rotate_left(18));
+            v.iter().fold(acc, |acc, value| (acc ^ Self::round(0, *value)).wrapping_mul(Self::K1).wrapping_add(Self::K4))
+        } else {
+            Self::K5
+        };
+        acc = acc.wrapping_add(self.length);
+        let rest = &self.rest[..(self.length % 32) as usize];
+        let (eights, rest) = rest.split_at(rest.len() / 8 * 8);
+        for eight in eights.chunks_exact(8) {
+            acc = (acc ^ Self::round(0, u64::from_le_bytes(eight.try_into().unwrap()))).rotate_left(27).wrapping_mul(Self::K1).wrapping_add(Self::K4);
+        }
+        let (four, ones) = rest.split_at(rest.len() / 4 * 4);
+        if let Ok(four) = four.try_into() {
+            acc = (acc ^ u64::from(u32::from_le_bytes(four)).wrapping_mul(Self::K1)).rotate_left(23).wrapping_mul(Self::K2).wrapping_add(Self::K3);
+        }
+        for one in ones {
+            acc = (acc ^ u64::from(*one).wrapping_mul(Self::K5)).rotate_left(11).wrapping_mul(Self::K1);
+        }
+        acc ^= acc >> 33;
+        acc = acc.wrapping_mul(Self::K2);
+        acc ^= acc >> 29;
+        acc = acc.wrapping_mul(Self::K3);
+        acc ^= acc >> 32;
+        acc
     }
-    if p + 4 <= n {
-        let v = u32::from_le_bytes(data[p..p + 4].try_into().unwrap()) as u64;
-        acc = (acc ^ v.wrapping_mul(K1)).rotate_left(23).wrapping_mul(K2).wrapping_add(K3);
-        p += 4;
-    }
-    while p < n {
-        acc = (acc ^ (data[p] as u64).wrapping_mul(K5)).rotate_left(11).wrapping_mul(K1);
-        p += 1;
-    }
-    acc ^= acc >> 33;
-    acc = acc.wrapping_mul(K2);
-    acc ^= acc >> 29;
-    acc = acc.wrapping_mul(K3);
-    acc ^= acc >> 32;
-    acc
 }
 
 /// The hash texture packs name an indexed texture's palette by: xxh64 of the entries from the lowest to the highest

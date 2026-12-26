@@ -12,6 +12,8 @@
 use anyhow::{bail, Context, Result};
 
 pub const MAGIC: &[u8; 4] = b"NMOV";
+/// How a THP file starts.
+pub const MAGIC_THP: &[u8; 4] = b"THP\0";
 const HEADER: usize = 0x40;
 /// Where the header names the sound's rate (MovieStream.hpp MovieFileHeader::mAudioRate).
 pub const AUDIO_RATE_AT: usize = 0x30;
@@ -57,48 +59,59 @@ pub struct Header {
     pub audio_rate: u32,
 }
 
-/// An NMOV made frame by frame: the header and the table first (their size follows from the frame count), each frame
-/// appended where its table entry names it.
-pub struct Writer {
-    out: Vec<u8>,
+/// Takes some of the bytes made and their place in the whole.
+pub type Put<'a> = dyn FnMut(usize, &[u8]) -> Result<()> + 'a;
+/// Fills the whole slice with a file's next bytes, from its first on.
+pub type Take<'a> = dyn FnMut(&mut [u8]) -> Result<()> + 'a;
+
+/// An NMOV made frame by frame, each put after the one before; the header and the table, which stand in front of them, are
+/// known when the last one is made and are put then.
+pub struct Writer<'a> {
+    head: Vec<u8>,
+    frame: Vec<u8>,
     frames: usize,
     written: usize,
     largest: usize,
+    end: usize,
+    put: &'a mut Put<'a>,
 }
 
-impl Writer {
-    pub fn new(frames: usize, capacity: usize) -> Self {
-        let mut out = vec![0u8; align32(TABLE_AT + frames * TABLE_ENTRY)];
-        out.reserve(capacity);
-        Writer { out, frames, written: 0, largest: 0 }
+impl<'a> Writer<'a> {
+    pub fn new(frames: usize, put: &'a mut Put<'a>) -> Self {
+        let head = vec![0u8; align32(TABLE_AT + frames * TABLE_ENTRY)];
+        Writer { end: head.len(), head, frame: Vec::new(), frames, written: 0, largest: 0, put }
     }
 
-    /// The next frame: its video, and room for `tracks` audio records of `audio` bytes each, which the caller fills.
-    pub fn frame(&mut self, video: &[u8], audio: usize, tracks: usize) -> Result<&mut [u8]> {
+    /// The next frame: its video, and `tracks` audio records of `audio` bytes each, which `fill` writes.
+    pub fn frame(&mut self, video: &[u8], audio: usize, tracks: usize, fill: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<()> {
         if self.written == self.frames {
             bail!("more frames than the header counts");
         }
-        let start = self.out.len();
         let records = audio.checked_mul(tracks).context("a frame's audio size")?;
         let size = align32(video.len() + records);
         let entry = TABLE_AT + self.written * TABLE_ENTRY;
-        for (i, w) in [start, size, video.len(), audio].into_iter().enumerate() {
+        for (i, w) in [self.end, size, video.len(), audio].into_iter().enumerate() {
             let w = u32::try_from(w).context("a movie past 4 GiB")?;
-            self.out[entry + i * 4..entry + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            self.head[entry + i * 4..entry + i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
-        self.out.resize(start + size, 0);
-        self.out[start..start + video.len()].copy_from_slice(video);
+        self.frame.clear();
+        self.frame.extend_from_slice(video);
+        self.frame.resize(size, 0);
+        fill(&mut self.frame[video.len()..video.len() + records])?;
+        (self.put)(self.end, &self.frame)?;
         self.written += 1;
         self.largest = self.largest.max(size);
-        Ok(&mut self.out[start + video.len()..start + video.len() + records])
+        self.end += size;
+        Ok(())
     }
 
-    /// The bytes written so far.
+    /// The movie's bytes so far, the header and the table counted.
     pub fn bytes_written(&self) -> usize {
-        self.out.len()
+        self.end
     }
 
-    pub fn finish(mut self, header: &Header) -> Result<Vec<u8>> {
+    /// The movie's size.
+    pub fn finish(mut self, header: &Header) -> Result<usize> {
         if self.written != self.frames {
             bail!("{} frames written of {}", self.written, self.frames);
         }
@@ -118,9 +131,55 @@ impl Writer {
             header.audio_rate,
         ];
         for (i, w) in words.iter().enumerate() {
-            self.out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            self.head[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
         }
-        Ok(self.out)
+        (self.put)(0, &self.head)?;
+        Ok(self.end)
+    }
+}
+
+/// What `make` puts, held whole.
+pub fn whole(capacity: usize, make: impl FnOnce(&mut Put) -> Result<usize>) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(capacity);
+    make(&mut |at, bytes| {
+        if out.len() < at {
+            out.resize(at, 0);
+        }
+        let over = bytes.len().min(out.len() - at);
+        out[at..at + over].copy_from_slice(&bytes[..over]);
+        out.extend_from_slice(&bytes[over..]);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// A file read forwards, a piece of it held.
+struct Forward<'a, 'b> {
+    take: &'a mut Take<'b>,
+    length: usize,
+    /// The file's bytes from `from` on that were read and are still asked for.
+    held: Vec<u8>,
+    from: usize,
+}
+
+impl Forward<'_, '_> {
+    /// `size` bytes at `at`, which is not before what was let go; None past the file's end.
+    fn bytes(&mut self, at: usize, size: usize) -> Result<Option<&[u8]>> {
+        let Some(end) = at.checked_add(size).filter(|end| *end <= self.length) else { return Ok(None) };
+        let held = self.from + self.held.len();
+        if end > held {
+            self.held.resize(end - self.from, 0);
+            (self.take)(&mut self.held[held - self.from..])?;
+        }
+        Ok(Some(&self.held[at - self.from..end - self.from]))
+    }
+
+    /// What lies before `at` is asked for no more.
+    fn let_go(&mut self, at: usize) {
+        let gone = (at - self.from).min(self.held.len());
+        self.held.copy_within(gone.., 0);
+        self.held.truncate(self.held.len() - gone);
+        self.from += gone;
     }
 }
 
@@ -189,16 +248,29 @@ fn audio_record(record: &[u8], samples: usize, out: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
-/// A THP file as the native movie.
-pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
-    if !bytes.starts_with(b"THP\0") {
+/// What a THP's header says of the whole movie.
+struct Film {
+    frame_rate: u32,
+    frames: usize,
+    components: usize,
+    width: u32,
+    height: u32,
+    tracks: usize,
+    audio_rate: u32,
+    /// The first frame's place and size.
+    first: (usize, usize),
+}
+
+/// The header of a THP of `length` bytes, from its first bytes: its own header's and its info's (FILM_HEADER, FILM_INFO).
+fn film(bytes: &[u8], length: usize) -> Result<Film> {
+    if !bytes.starts_with(MAGIC_THP) {
         bail!("not a THP file");
     }
     let frame_rate = be32(bytes, 0x10)?;
     let frames = be32(bytes, 0x14)? as usize;
-    let mut size = be32(bytes, 0x18)? as usize;
+    let size = be32(bytes, 0x18)? as usize;
     let info = be32(bytes, 0x20)? as usize;
-    let mut at = be32(bytes, 0x28)? as usize;
+    let at = be32(bytes, 0x28)? as usize;
     let components = be32(bytes, info)? as usize;
     if components == 0 || components > 16 {
         bail!("{components} components in a frame");
@@ -224,13 +296,41 @@ pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
         bail!("sound at {audio_rate} Hz (a movie's sound is {LOWEST_AUDIO_RATE} to {HIGHEST_AUDIO_RATE} Hz)");
     }
     // Each is at least a frame's header in the file; a file's tracks are few.
-    if tracks > 16 || frames > bytes.len() / (8 + components * 4) {
-        bail!("{frames} frames of {tracks} tracks in a movie of {} bytes", bytes.len());
+    if tracks > 16 || frames > length / (8 + components * 4) {
+        bail!("{frames} frames of {tracks} tracks in a movie of {length} bytes");
     }
+    Ok(Film { frame_rate, frames, components, width, height, tracks, audio_rate, first: (at, size) })
+}
 
-    let mut out = Writer::new(frames, bytes.len());
+/// A THP's own header, and what its picture and sound info takes: the component table (20 bytes), the picture's three
+/// words and the sound's four.
+const FILM_HEADER: usize = 0x30;
+const FILM_INFO: usize = 48;
+
+/// A THP file as the native movie, held whole.
+pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut left = bytes;
+    let mut take = |out: &mut [u8]| -> Result<()> {
+        let (now, then) = left.split_at(out.len());
+        out.copy_from_slice(now);
+        left = then;
+        Ok(())
+    };
+    whole(bytes.len(), |put| stream(bytes.len(), &mut take, put))
+}
+
+/// A THP file of `length` bytes as the native movie, a frame at a time: a film of the disc is up to 412 MB. `take` gives
+/// the file, `put` gets the movie. The movie's size.
+pub fn stream(length: usize, take: &mut Take, put: &mut Put) -> Result<usize> {
+    let mut file = Forward { take, length, held: Vec::new(), from: 0 };
+    let info = file.bytes(0, FILM_HEADER.min(length))?.map_or(Ok(0), |header| if header.len() < FILM_HEADER { Ok(0) } else { be32(header, 0x20) })?;
+    let known = (info as usize).saturating_add(FILM_INFO).max(FILM_HEADER).min(length);
+    let Film { frame_rate, frames, components, width, height, tracks, audio_rate, first } = film(file.bytes(0, known)?.unwrap_or(&[]), length)?;
+    let mut out = Writer::new(frames, put);
+    let (mut at, mut size) = first;
     for frame in 0..frames {
-        let body = bytes.get(at..at + size).with_context(|| format!("frame {frame} past the movie's end"))?;
+        file.let_go(at);
+        let body = file.bytes(at, size)?.with_context(|| format!("frame {frame} past the movie's end"))?;
         let header = 8 + components * 4;
         let video = be32(body, 8)? as usize;
         let audio = if components > 1 { be32(body, 12)? as usize } else { 0 };
@@ -242,14 +342,16 @@ pub fn movie(bytes: &[u8]) -> Result<Vec<u8>> {
         }
         let cooked_audio = if tracks != 0 { 4 + samples * 4 } else { 0 };
         // A mono record's 8 bytes give 56; past that its header's sample counts are wrong.
-        if out.bytes_written() + align32(video + cooked_audio * tracks) > bytes.len().saturating_mul(16) + (1 << 20) {
+        if out.bytes_written() + align32(video + cooked_audio * tracks) > length.saturating_mul(16) + (1 << 20) {
             bail!("frame {frame}: audio sample counts past what the movie holds");
         }
-        let room = out.frame(&payload[..video], cooked_audio, tracks)?;
-        for (track, record) in records.iter().enumerate() {
-            let at = cooked_audio * track;
-            audio_record(record, samples, &mut room[at..at + cooked_audio]).with_context(|| format!("frame {frame}"))?;
-        }
+        out.frame(&payload[..video], cooked_audio, tracks, |room| {
+            for (track, record) in records.iter().enumerate() {
+                let at = cooked_audio * track;
+                audio_record(record, samples, &mut room[at..at + cooked_audio]).with_context(|| format!("frame {frame}"))?;
+            }
+            Ok(())
+        })?;
         at += size;
         size = be32(body, 0)? as usize;
     }
@@ -333,11 +435,79 @@ mod tests {
     #[test]
     fn the_writer_holds_the_frames_the_header_counts() {
         let header = Header { frame_rate: 30.0, width: 16, height: 16, tracks: 0, aspect: 1.0, codec: 0, colour: 0, flags: 0, audio_rate: 0 };
-        assert!(Writer::new(2, 0).finish(&header).is_err(), "too few frames");
-        let mut w = Writer::new(1, 0);
-        w.frame(&[1], 0, 0).unwrap();
-        assert!(w.frame(&[1], 0, 0).is_err(), "too many frames");
+        assert!(Writer::new(2, &mut |_, _| Ok(())).finish(&header).is_err(), "too few frames");
+        let mut put = |_: usize, _: &[u8]| Ok(());
+        let mut w = Writer::new(1, &mut put);
+        w.frame(&[1], 0, 0, |_| Ok(())).unwrap();
+        assert!(w.frame(&[1], 0, 0, |_| Ok(())).is_err(), "too many frames");
         assert!(w.finish(&header).is_ok());
+    }
+
+    /// A film of `frames` frames, each of its own size, with two sound tracks, and `rest` bytes after the last.
+    pub(in super::super) fn made_film(frames: usize, rest: usize) -> Vec<u8> {
+        const RECORD: usize = AUDIO_HEADER + 16;
+        let size = |frame: usize| 8 + 2 * 4 + (200 + frame * 37 % 900) + 2 * RECORD;
+        let mut thp = vec![0u8; 0x60];
+        thp[..4].copy_from_slice(MAGIC_THP);
+        for (at, value) in [(0x10, 29.97f32.to_bits()), (0x14, frames as u32), (0x18, size(0) as u32), (0x20, 0x30), (0x28, 0x60), (0x30, 2), (0x44, 640), (0x48, 368), (0x54, 32_000), (0x5C, 2)] {
+            put(&mut thp, at, value);
+        }
+        thp[0x35] = 1;
+        for frame in 0..frames {
+            let at = thp.len();
+            thp.extend((0..size(frame)).map(|i| (i * 31 + frame * 7) as u8));
+            for (field, value) in [(0, size((frame + 1) % frames)), (4, size(frame)), (8, size(frame) - 16 - 2 * RECORD), (12, RECORD)] {
+                put(&mut thp, at + field, value as u32);
+            }
+            for track in 1..=2 {
+                let record = at + size(frame) - track * RECORD;
+                put(&mut thp, record, 0);
+                put(&mut thp, record + 4, 3 + (frame % 9) as u32);
+            }
+        }
+        thp.extend((0..rest).map(|i| i as u8));
+        thp
+    }
+
+    /// A film is read no further than the frame that is made, and nothing of the frames before is kept.
+    #[test]
+    fn a_film_is_held_a_frame_at_a_time() {
+        let thp = made_film(300, 777);
+        let whole = movie(&thp).unwrap();
+        let mut ends = Vec::new();
+        let (mut at, mut size) = (0x60, be32(&thp, 0x18).unwrap() as usize);
+        for _ in 0..300 {
+            let next = be32(&thp, at).unwrap() as usize;
+            at += size;
+            size = next;
+            ends.push(at);
+        }
+        assert_eq!(at + 777, thp.len());
+        let (read, mut frames, mut made) = (std::cell::Cell::new(0), 0, vec![0u8; whole.len()]);
+        let mut take = |out: &mut [u8]| -> Result<()> {
+            out.copy_from_slice(&thp[read.get()..read.get() + out.len()]);
+            read.set(read.get() + out.len());
+            Ok(())
+        };
+        let size = stream(thp.len(), &mut take, &mut |place, bytes| {
+            made[place..place + bytes.len()].copy_from_slice(bytes);
+            if place != 0 {
+                assert!(read.get() <= ends[frames], "frame {frames} is put with {} bytes read; it ends at {}", read.get(), ends[frames]);
+                frames += 1;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(size == whole.len() && made == whole && frames == 300);
+
+        read.set(0);
+        let mut file = Forward { take: &mut take, length: thp.len(), held: Vec::new(), from: 0 };
+        for end in ends {
+            file.bytes(end - 400, 400).unwrap().unwrap();
+            assert!(file.held.len() <= 2_000, "{} bytes held", file.held.len());
+            file.let_go(end - 400);
+        }
+        assert!(file.bytes(thp.len() - 4, 5).unwrap().is_none(), "past its end");
     }
 
     fn header_only(frames: u32, tracks: u32) -> Vec<u8> {
