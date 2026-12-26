@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "version": "1.0.0",
+  "id": "live-red",
+  "name": "live-red",
+  "summary": "The title in one colour, for a pack changed while the game runs.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}
