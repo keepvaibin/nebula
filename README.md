@@ -267,9 +267,11 @@ or `-m`): copy `installer/lumakit/lumakit.luma` there. `tools/build_lumakit.py` 
 1. Write the release notes in `.github/release-notes/<version>.md`.
 2. Push the tag `v<version>`. The [release workflow](.github/workflows/release.yml) builds every package into a draft
    release. To build the packages without a release, run the workflow with **dry run**.
-3. On the PC with the release keys, run `installer\sign-release.ps1 -Tag v<version> -AndroidSigning <file>`. It signs
+3. On the PC with the release keys, run `tools\release_finish.py`. It compares the draft with what the workflow checked, signs
    the Android app and adds the signatures that the updates check.
 4. Publish the draft release.
+
+[Making a release](docs/releasing.md) has each step.
 
 ## Known issues
 
