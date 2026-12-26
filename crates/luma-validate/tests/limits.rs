@@ -377,6 +377,9 @@ fn the_games_notes_beside_a_placed_mods_textures_say_nothing() {
     assert_eq!(names, ["luma.json", &format!("layers/base/textures/RMGP01/{theirs}"), "layers/base/textures/kuribo/KuriboBody.png"]);
     let packed = validate(&Input { source: Source::File(&made), game: None, installed: &[], platforms: &["windows-x64"], options: None, position: None });
     assert!(packed.findings.is_empty(), "{:?}", packed.findings);
+    // A pack that is no .luma has its notes at its top.
+    let aside = luma_validate::write::set_aside(&at.0.join("layers/base/textures/.dolphin"), "");
+    assert_eq!(aside.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), [format!("RMGP01/{theirs}")]);
 
     // In a .luma they are the maker's, and refused, each by its name; so is such a folder anywhere else in a mod.
     let mut entries: Vec<E> = notes.iter().map(|(name, data)| file(&format!("layers/base/textures/.dolphin/{name}"), data)).collect();
