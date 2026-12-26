@@ -141,6 +141,7 @@ unit/windows	galaxy_power_policy_tests
 unit/windows	galaxy_precise_wait_tests
 unit/windows	galaxy_present_choice_tests
 unit/windows	galaxy_present_in_flight_tests
+unit/windows	galaxy_present_pacing_tests
 unit/windows	galaxy_present_reports_tests
 unit/windows	galaxy_present_slots_tests
 unit/windows	galaxy_raw_mouse_tests

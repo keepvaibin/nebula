@@ -525,7 +525,10 @@ public:
     [[nodiscard]] bool present_held_to_moment() const;
     // The present `back` presents back from the newest queued (1: the newest), 0 when none; three back at most.
     [[nodiscard]] std::uint64_t present_id_back(unsigned back) const noexcept;
-    void judge_presents_in_flight(std::int64_t wait_start, std::int64_t wait_end, std::int64_t held);
+    void judge_presents_in_flight(std::int64_t wait_start, std::int64_t wait_end, std::int64_t held, unsigned back);
+    // The rate the presents are paced to, the pictures in flight and why, in the log: once for a swap chain and again when
+    // one of them changes.
+    void log_present_pace(bool waits);
     // True once when the presentation times lower the depth by one picture fewer: the next slot is skipped
     // (PresentSlots::take_skip).
     [[nodiscard]] bool take_present_skip() noexcept { return present_timing_.slots.take_skip(); }
@@ -1376,6 +1379,14 @@ private:
     std::uint64_t present_id_two_before_ = 0;
     std::int64_t last_present_call_qpc_ = 0;
     galaxy::render::PresentsInFlight presents_in_flight_;
+    struct PresentPace {
+        double rate = 0.0;
+        unsigned depth = 0u;
+        bool probe = false;
+        bool waits = false;
+        bool operator==(const PresentPace&) const = default;
+    };
+    PresentPace logged_pace_;  // log_present_pace's last line
     unsigned present_wait_timeouts_ = 0u;
     // A present wait on a present of this swap chain, 100 ms at most (`timeout_ns` less): present wait 2's form or 1's.
     VkResult wait_for_present(std::uint64_t id, std::uint64_t timeout_ns);

@@ -163,13 +163,16 @@ class RefreshQuestion {
 public:
     // The presents a probe runs for at most (about 5 s at the probe rate): a window whose presents the display never
     // reports (hidden, or a remote session's) stops holding them, with no answer (fixed) until it is asked again.
+    // Presents whose rate is not the probe's are not held back by it and prove nothing: a start (its own pictures, loads)
+    // spent the 600 on them, so a G-Sync monitor was known for one on some launches and not on others. Sixteen of them
+    // count as two.
     static constexpr int kProbePresents = 600;
 
     // A new question: the mode's period in the clock's ticks (0: not known), and a range's longest (RefreshProof).
     void ask(std::int64_t mode_period, std::int64_t longest = 0) noexcept {
         proof_.restart(mode_period, longest);
         intervals_.clear();
-        presents_ = 0;
+        presents_ = window_ = 0;
     }
     // The system's answer (kUnknown: it gives none) and the display's shortest interval as it gives it (seconds; 0: it
     // gives none, the mode's period stands).
@@ -202,7 +205,18 @@ public:
     // A present (`id`, its call, the period it was held to: 0 when none), and when the display showed one.
     void presented(std::uint64_t id, std::int64_t call, std::int64_t held) noexcept {
         intervals_.presented(id, call, held);
-        presents_ += presents_ < kProbePresents ? 1 : 0;
+        if (presents_ >= kProbePresents) return;
+        ++presents_;
+        if (++window_ == 1) {
+            window_call_ = call;
+        } else if (window_ > kWindow) {
+            const std::int64_t took = call - window_call_;
+            if (held > 0 && (10 * took < 9 * kWindow * held || 10 * took > 12 * kWindow * held)) {
+                presents_ -= kWindow - 2;
+            }
+            window_ = 1;
+            window_call_ = call;
+        }
     }
     // Statistics that no longer fit the answer held (point 5 (e)) start a probe of its own length.
     void shown(std::uint64_t id, std::int64_t at) noexcept {
@@ -219,6 +233,10 @@ private:
     RefreshKind system_ = RefreshKind::kUnknown;
     double shortest_s_ = 0.0;
     int presents_ = 0;  // presents since the question was asked, to kProbePresents
+    // The run of presents whose rate is looked at, and its first one's call.
+    static constexpr int kWindow = 16;
+    int window_ = 0;
+    std::int64_t window_call_ = 0;
 };
 
 }  // namespace galaxy::render

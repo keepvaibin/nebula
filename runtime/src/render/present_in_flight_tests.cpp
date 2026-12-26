@@ -89,6 +89,35 @@ int main() {
     feed(unlimited, 64, 33 * kMs, true, 0);
     check(unlimited.depth() == 1u, "no period, no judgement");
 
+    // How far back the next picture waits. A picture with no slot (a menu, a benchmark's own frames: moment == 0), or one
+    // the display's reports pace (present_queue() != 0): the one before it, as many as are in flight. On the slot clock
+    // alone: two.
+    PresentsInFlight fresh;
+    check(fresh.back(false, 1u) == 1u && fresh.back(false, 0u) == 1u && fresh.back(true, 1u) == 1u, "165 Hz, present_queue() != 0 or moment == 0: one back");
+    check(fresh.back(true, 0u) == 2u, "on the slot clock with no reports: two back");
+
+    // 165 Hz in a window the system composes, one back: each wait holds the next present to every second refresh. Two in
+    // flight after eight of them, whatever called for the wait: it never stays at half the rate.
+    constexpr std::int64_t k165 = 1'000'000'000 / 165;
+    PresentsInFlight half;
+    for (int i = 0; i < 8; ++i) half.waited(2 * k165, k165, true, half.back(false, 1u), kMs);
+    check(half.depth() == 2u && half.back(false, 1u) == 2u, "165 Hz held at 82 by its waits, present_queue() != 0 and moment == 0: two in flight");
+
+    // Two back on the slot clock, and still two refreshes too late for it: three, though the depth held was one.
+    PresentsInFlight deep;
+    for (int i = 0; i < 8; ++i) deep.waited(3 * k165 / 2, k165, true, deep.back(true, 0u), kMs);
+    check(deep.depth() == 3u, "waits two back that hold the pictures at 110 of 165: three in flight");
+    // Its late waits and the ones one back are counted apart.
+    PresentsInFlight mixed;
+    for (int i = 0; i < 7; ++i) mixed.waited(2 * k165, k165, true, 2u, kMs);
+    for (int i = 0; i < 7; ++i) mixed.waited(2 * k165, k165, true, 1u, kMs);
+    check(mixed.depth() == 1u, "seven late two back and seven one back: neither is eight");
+
+    // The GPU needs longer than a refresh for a picture: more in flight would only make them older.
+    PresentsInFlight heavy;
+    for (int i = 0; i < 64; ++i) heavy.waited(3 * k165 / 2, k165, true, 2u, 3 * k165 / 2);
+    check(heavy.depth() == 1u, "pictures as slow as the GPU makes them, two back: no more in flight");
+
     if (failures == 0) {
         std::printf("presents in flight tests: all pass\n");
     }
