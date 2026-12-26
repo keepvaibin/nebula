@@ -1,18 +1,18 @@
 ---
 title: 'Nebula v2.0.0: Everything That Changed'
-date: 2026-12-24
+date: 2026-12-26
 summary: The unabridged detailing of everything that was built, rewritten, and solved between Nebula v1.0.2 and v2.0.0.
 author: keepvaibin
 chapters: true
 ---
 
-Hey everyone! Nebula v2.0.0 is almost here (and by the time you're reading this after launch, it's finally out!).
+Hey everyone! Nebula v2.0.0 is finally out!
 
 Before I get into the massive wall of text below, a quick thank you to everyone who stuck around through me repetitively delaying the project's release date, tested the beta, reported bugs, starred the repo, or left a tip on [keepvaibin.com/donate](https://keepvaibin.com/donate). As always, Nebula is completely open to the public and free, and no features or extras will ever be blocked behind a paywall. Any tips you can afford to give are always optional, though they definitely help subsidize my Taco Bell addiction and the hardware/certs needed to test all of this. If you have questions, run into an issue, or just want to hang out with our community, come join the [official Nebula Discord](https://discord.gg/2fJEdhAw2f)!
 
-If you read my earlier posts about v2 and the v2 beta, you already know parts of this story. What I wanted to write here though is a catch-all blog post that covers pretty much everything that changed between **v1.0.2** and **v2.0.0** and why each system was built the way it was and the genuinely awful bugs I had to hunt down to make it all hold together. Idk why, but documenting the whole mess feels like a nice piece of history to keep after spending six straight months on this project.
+If you read my earlier posts about [v2](../nebula-v2/) and the [v2 beta](../nebula-v2-beta/), you already know parts of this story. What I wanted to write here though is a catch-all blog post that covers pretty much everything that changed between **v1.0.2** and **v2.0.0** and why each system was built the way it was and the genuinely awful bugs I had to hunt down to make it all hold together. Idk why, but documenting the whole mess feels like a nice piece of history to keep after spending six straight months on this project.
 
-*(Note: I'm keeping **LumaCore and LumaLink v1.0** in its own dedicated deep-dive post right next to this one, because the modding engine alone turned into a second project big enough to fill a small book. If you're here specifically for LumaScript, `.luma` mods, and LumaLink, head over to the LumaLink post!)*
+*(Note: I'm keeping **LumaCore and LumaLink v1.0.1** in its own dedicated deep-dive post right next to this one, because the modding engine alone turned into a second project big enough to fill a small book. If you're here specifically for LumaScript, `.luma` mods, and LumaLink, head over to the [LumaLink post](../lumalink-v1/)!)*
 
 Because this post is legitimately long, I split it into six chapters. Feel free to read straight through or jump to whatever part you care about most.
 
@@ -158,7 +158,7 @@ On the Wii, audio ran on a separate DSP chip executing Nintendo's JAudio program
 
 After the November beta, the audio engine got another huge overhaul. The mixer supports up to **4,096 simultaneous growable voices** so chaotic boss fights never clip or drop sound effects, backed by **7 separate volume sliders** from `0–200%` (Master, Music, Sound Effects, Voices, Ambience, Cutscenes, and Wii Remote Speaker). Surround sound works across WASAPI and SDL (`Auto`, `Mono`, `Stereo`, `Encoded`, `3.1`, `5.1`, and `7.1`) using a formal speaker-placement law (`speaker_law.h`), dedicated LFE subwoofer routing, and expanded **6 reverb/effect lines** (including 2 rear echo lines in placed surround) with proper ITU-R BS.775 fold-down.
 
-In Settings you can pick between two Sound Profiles. `Authored` reproduces the original console mix faithfully, while `Native` (the default) adds band-limited oscillators, matched-z biquads, air and wall low-pass occlusion (`path_lowpass`), an **8-line Feedback Delay Network reverb** with four space presets (`Auto`, `Observatory`, `Underwater`, `Cave`, `Open Space`), and a **KEMAR binaural Headphones mode** that renders 3D spatial voices and a virtual 5-speaker stage over normal stereo headphones.
+In Settings you can pick between two Sound Profiles. `Authored` reproduces the original console mix faithfully, while `Native` (the default) adds band-limited oscillators, matched-z biquads, air and wall low-pass occlusion (`path_lowpass`), an **8-line Feedback Delay Network reverb** with `Auto` plus four space presets (`Observatory`, `Underwater`, `Cave`, `Open Space`), and a **KEMAR binaural Headphones mode** that renders 3D spatial voices and a virtual 5-speaker stage over normal stereo headphones.
 
 ### Controllers, Real Wii Remotes, and Co-Star Mode
 
@@ -203,7 +203,7 @@ Outside of the big engine rewrites, I packed in every quality-of-life feature I 
 
 There's also a dedicated **Accessibility** tab with **14 settings**: Protanopia, Deuteranopia, and Tritanopia colorblindness filters with adjustable strength, Comet shape badges, a high-contrast pointer, Screen Shake (`0–100%`), Reduce Motion, High Contrast UI, Dialogue Size (`80–180%`), Dialogue Background opacity (`0–100%`), Speaker Names, Toggle Crouch, Hold to Spin, Early Spin Help, and Mono Sound.
 
-Saves are stored as a plain `Nebula.sav` file written atomically—writing to a temp file first and swapping it in while keeping **2 prior backup copies**, so a power loss or crash mid-save can't corrupt your file. Right inside Settings you can import saves from a Wii SD card (`data.bin`), Dolphin (`GameData.bin`), or the Switch release (`GameData.bin`)—automatically backing up your current save to a dated folder first—export dated ZIP backups, and import Miis from a Wii, DS, 3DS, Wii U, Switch, Mii Studio, or Mii Creator for your save file icons. Discord Rich Presence displays your current galaxy and mission on Windows, Linux, and macOS, every setting lives inside the game's own UI (no external launcher app on desktop), and if anything ever does go wrong, structured error codes (`NEB-C01` through `NEB-S08`, plus a 10-second hang watchdog) save a scrubbed crash report with personal file paths stripped out.
+Saves are stored as a plain `Nebula.sav` file written atomically—writing to a temp file first and swapping it in while keeping **2 prior backup copies**, so a power loss or crash mid-save can't corrupt your file. Right inside Settings you can import saves from a Wii SD card (`data.bin`), Dolphin (`GameData.bin`), or the Switch release (`GameData.bin`)—automatically backing up your current save to a dated folder first—export dated ZIP backups, and import Miis from a Wii, DS, 3DS, Wii U, Switch, Mii Studio, or Mii Creator for your save file icons. Discord Rich Presence displays your current galaxy and mission on Windows, Linux, and macOS, every setting lives inside the game's own UI (no external launcher app on desktop), and if anything ever does go wrong, 24 structured error codes (`NEB-C01` through `NEB-V01`, plus a 10-second hang watchdog) save a scrubbed crash report with personal file paths stripped out.
 
 ---
 
@@ -211,7 +211,7 @@ Saves are stored as a plain `Nebula.sav` file written atomically—writing to a 
 
 Getting v2.0.0 to this point took way longer than I originally expected—mostly because every time it felt like I was two days from launch, testing on another GPU or another OS caught something I did not want to ship broken.
 
-Going forward, v2.0.1 and later updates will focus on whatever real-world edge cases players run into after launch, including smoothing out Arm Mali mobile support and slow scene-load pipeline rebuilds on older low-end Android phones. **LumaLink v1.0.1** is also dropping right alongside v2.0.0, so if you want the full deep dive on how the native modding engine, LumaScript, `.luma` mods, and the fault guard work under the hood, check out the LumaLink blog post next!
+Going forward, v2.0.1 and later updates will focus on whatever real-world edge cases players run into after launch, including smoothing out Arm Mali mobile support and slow scene-load pipeline rebuilds on older low-end Android phones. **LumaLink v1.0.1** is also dropping right alongside v2.0.0, so if you want the full deep dive on how the native modding engine, LumaScript, `.luma` mods, and the fault guard work under the hood, check out the [LumaLink blog post](../lumalink-v1/) next!
 
 And yeah... keep an eye out for whatever project I decide to work on next. 😉
 

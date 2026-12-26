@@ -9,30 +9,59 @@ contentType: how-tos
 
 Nebula for iPhone and iPad runs the same core components as the macOS build: the Metal renderer, the game module, and the importer that prepares game assets from your Super Mario Galaxy disc image. Because Nebula is not distributed on the App Store, you build the app on a Mac and install it on your device.
 
+> [!IMPORTANT]
+> The iPhone and iPad builds have only ever been started in the iOS Simulator, never on a real iPhone or iPad. Treat them as untested on devices.
+
 Nebula requires iOS or iPadOS 16 or later. It renders at full native resolution across all four orientations on iPad (portrait and landscape) and in portrait and both landscape orientations on iPhone.
 
 ## Building Nebula
 
-To build for iOS, you need an Apple silicon Mac, Xcode, and the macOS build toolchain directory (LLVM, `libc++` for iOS, and dependency checkouts). Build the macOS app on the same Mac first, as the iOS build depends on its host shader tools.
+To build for iOS, you need an Apple silicon Mac, Xcode, the [build tools for the macOS app](../../README.md#build-from-source) (CMake, Ninja, Python, and Rust), and a tools folder, here `~/nebula-tools`, with LLVM in `toolchain/llvm`. Run the commands from the root of the Nebula source.
 
-1. Build `libc++` for iOS (you only need to do this once):
+1. Add the Rust target for iPhone and iPad, and tell the build where LLVM is:
 
    ```sh
-   platform/apple/build_libcxx.sh <llvm-source> ~/nebula-tools/toolchain/llvm ~/nebula-tools/toolchain/libcxx ios arm64
+   rustup target add aarch64-apple-ios
+   export LLVM_ROOT=~/nebula-tools/toolchain/llvm
+   ```
+
+   For the iOS Simulator, also run `rustup target add aarch64-apple-ios-sim`.
+
+1. Fetch the dependencies and build `libc++` for macOS and iOS (you only need to do this once):
+
+   ```sh
+   sh tools/fetch_build_deps.sh ~/nebula-tools/deps apple
+   sh platform/apple/build_libcxx.sh <llvm-source> ~/nebula-tools/toolchain/llvm ~/nebula-tools/toolchain/libcxx macos arm64
+   sh platform/apple/build_libcxx.sh <llvm-source> ~/nebula-tools/toolchain/llvm ~/nebula-tools/toolchain/libcxx ios arm64
    ```
 
    Replace `ios` with `ios-simulator` to build `libc++` for the iOS Simulator.
 
-1. Build and bundle the app:
+1. Build the macOS app first. The iOS build uses its shader tools.
 
    ```sh
-   platform/ios/build_ios.sh -t ~/nebula-tools -w ~/nebula-work/ios-device \
-       -H ~/nebula-work/build/macos-arm64/host/host-tools -p iphoneos
+   sh platform/apple/build_macos.sh -t ~/nebula-tools -w ~/nebula-work/mac
+   ```
+
+1. Build and bundle the iOS app. The `-H` folder is inside the `-w` folder of the macOS build:
+
+   ```sh
+   sh platform/ios/build_ios.sh -t ~/nebula-tools -w ~/nebula-work/ios-device \
+       -H ~/nebula-work/mac/macos-arm64/host/host-tools -p iphoneos
    ```
 
    This produces `~/nebula-work/ios-device/Nebula.app`. Pass `-p iphonesimulator` to target the iOS Simulator, and use `-j` to limit parallel compilation jobs.
 
 By default, `build_ios.sh` signs the app ad hoc (`-c -`), which is sufficient for the Simulator or for re-signing with a sideloading tool. To sign directly for a physical device, pass a signing identity with `-c` and a provisioning profile with `-e`.
+
+## Extended Virtual Addressing
+
+Nebula maps its game data file, `game.pak` (about 4.2 GB), into memory as a whole. On iPhone and iPad this needs the **Extended Virtual Addressing** capability (`com.apple.developer.kernel.extended-virtual-addressing`) on the app's App ID. A device build signed by `build_ios.sh` takes its entitlements from the provisioning profile you pass with `-e`.
+
+* **Paid Apple Developer Program account:** turn on Extended Virtual Addressing for the App ID, then make the provisioning profile.
+* **Free Apple ID:** Apple does not offer this capability to free accounts. You can install the app, but expect that it cannot open the game data. This has not been tried on a real device.
+
+The bundle ID is `dev.nebula.galaxy`, set in `platform/ios/Info.ios.plist.in`. If your account cannot register that ID, change it there to one of your own before you build.
 
 ## Making an .ipa
 
@@ -50,7 +79,7 @@ cp -R Nebula.app ipa/Payload/
 
 ## Installing Nebula
 
-Each tool below signs Nebula with your Apple ID and installs it on your device.
+Each tool below signs Nebula with your Apple ID and installs it on your device. See [Extended Virtual Addressing](#extended-virtual-addressing) first: a free Apple ID can install Nebula, but cannot give it that capability. We have not tested whether these tools turn it on for a paid account.
 
 > [!IMPORTANT]
 > With a free Apple ID, sideloaded apps expire after 7 days and you can have at most 3 sideloaded apps installed at once. After 7 days, Nebula will not launch until you re-sign it, but your game data and saves remain intact on the device.
@@ -71,11 +100,11 @@ AltStore and SideStore automatically refresh Nebula before the 7-day signature e
 
 Repeat these steps within 7 days to renew the signature.
 
-### Xcode with a free Apple ID
+### With Xcode and a paid Developer account
 
-1. In Xcode, open **Settings** > **Accounts** and add your Apple ID. Xcode creates a **Personal Team** automatically.
+1. In Xcode, open **Settings** > **Accounts** and add your Apple ID.
 1. Connect your device, enable **Developer Mode** under **Settings** > **Privacy & Security** > **Developer Mode**, and restart the device.
-1. Build with your Personal Team's development identity and a provisioning profile for bundle ID `dev.nebula.galaxy`, then install the app:
+1. Build with your development identity and a provisioning profile for bundle ID `dev.nebula.galaxy` that includes Extended Virtual Addressing, then install the app:
 
    ```sh
    platform/ios/build_ios.sh ... -p iphoneos -c "Apple Development: you@example.com (TEAMID)" -e path/to/profile.mobileprovision
@@ -84,7 +113,7 @@ Repeat these steps within 7 days to renew the signature.
 
 1. On your device, go to **Settings** > **General** > **VPN & Device Management** and trust your developer certificate.
 
-Free Personal Team provisioning profiles expire after 7 days, just like sideloading tools.
+A free Apple ID gives you only a **Personal Team**, which cannot add Extended Virtual Addressing. Its profiles also expire after 7 days.
 
 ## Setting up the game
 
@@ -102,10 +131,12 @@ You can also reuse a `game.pak` prepared by Nebula on a Mac: copy it into Nebula
 
 ## Mods
 
-Import mods the same way as on macOS: go to **Settings** > **Mods** and select an archive or folder in the Files picker, or copy `.luma` files and archives into Nebula's folder in the Files app and open Nebula. Nebula moves imported files into the `Imported` subfolder.
+Import mods the same way as on macOS: go to **Settings** > **Mods** and select an archive or folder in the Files picker. You can also copy them into Nebula's folder in the Files app and open Nebula: it takes `.luma`, `.lumas`, `.zip`, `.7z`, and `.rar` files, and folders that hold a `luma.json`.
+
+Nebula moves each of these into the `Imported` subfolder and imports it from there. When the import succeeds, Nebula deletes that copy from `Imported`. A mod that was not imported stays in `Imported`.
 
 Because of iOS platform restrictions, not all macOS mods work on iPhone and iPad:
 
 * **Content-only `.luma` mods:** Supported.
 * **Code mods:** Unsupported on physical devices. iOS permits executing only code signed with the app bundle, and Nebula does not generate executable code at runtime. Because `ios-arm64` binaries inside a `.luma` file are unsigned on import, Nebula never runs mod code on devices and does not prompt you to enable it. The mod's content files and layers still load, and the **Mods** page explains why its code is disabled. Mods that depend on LumaKit are also disabled because LumaKit does not yet have an iOS build.
-* **Unconverted loose mod folders:** Unsupported directly on iOS. Convert loose folders into a `.luma` archive on a computer using LumaLink before transferring them to your device.
+* **Mod folders:** A folder with a `luma.json` is accepted. Convert other loose mod folders into a `.luma` file with LumaLink on a computer first.

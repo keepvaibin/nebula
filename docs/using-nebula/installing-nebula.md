@@ -7,7 +7,7 @@ contentType: how-tos
 
 ## About installing Nebula
 
-Nebula runs Super Mario Galaxy using assets prepared from your Super Mario Galaxy disc image. During setup, Nebula reads your disc image—as an `.iso`, `.rvz`, or `.wbfs` file, or an extracted disc folder—and builds the game data locally.
+Nebula runs Super Mario Galaxy using assets prepared from your Super Mario Galaxy disc image. During setup, Nebula reads your disc image—as an `.iso`, `.rvz`, `.wia`, `.wbfs`, `.ciso`, or `.gcz` file, or an extracted disc folder—and builds the game data locally.
 
 ### Disc regions and languages
 
@@ -40,6 +40,9 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
 
    > [!NOTE]
    > Because the installer is not code-signed, Windows SmartScreen displays an **Unknown publisher** warning. Select **More info**, then select **Run anyway**.
+
+   > [!IMPORTANT]
+   > Windows 11 **Smart App Control** is a different thing. Where it is on, Windows refuses to start Setup, and there is no **Run anyway** button. You can turn it off in **Windows Security** > **App & browser control** > **Smart App Control settings**. On most versions of Windows 11, you cannot turn it on again without resetting Windows, so think about it first. It is fine to leave it on and not install Nebula on that PC.
 
 1. Select your disc image and click **Install**.
 1. Launch **Nebula** from the Start menu.
@@ -97,7 +100,7 @@ Running an AppImage requires FUSE (`fusermount3`), which is preinstalled on most
    ./install.sh
    ```
 
-1. Select your Super Mario Galaxy disc image (`.iso`, `.rvz`, or `.wbfs`) when prompted. The installer opens a graphical file picker if available, or prompts you in the terminal. To import from an extracted disc folder instead, pass it with `--disc`.
+1. Select your Super Mario Galaxy disc image (`.iso`, `.rvz`, `.wia`, `.wbfs`, `.ciso`, or `.gcz`) when prompted. The installer opens a graphical file picker if available, or prompts you in the terminal. To import from an extracted disc folder instead, pass it with `--disc`.
 
 By default, `install.sh` installs Nebula for your user in `~/.local/share/Nebula`, creates an application menu entry, and associates `.luma` files with Nebula.
 
@@ -134,7 +137,7 @@ The **Ray Traced** look cleans its picture with a denoiser, NVIDIA NRD, which Ne
 
 * Nebula Setup on Windows and `install.sh` on Linux offer to download it while they install Nebula. An installation without an internet connection finishes without it.
 * If it is not installed when you apply the **Ray Traced** look, Nebula asks to download it, and then to restart so that it can prepare its shaders. Without an internet connection, or if you decline, your settings stay as they were.
-* On iPhone and iPad, Nebula cannot download it. The **Ray Traced** look is available there only on devices where MetalFX can denoise the picture; on others, the **Visual style** setting says why it is not available.
+* On iPhone and iPad, Nebula cannot download it. The **Ray Traced** look is available there only on devices where MetalFX can denoise the picture; on others, the **Look** setting says why it is not available.
 
 By downloading the denoiser, you accept the [NVIDIA RTX SDKs License](https://github.com/NVIDIA-RTX/NRD/blob/v4.18.0/LICENSE.txt). The license is also included in the download. Nebula checks the SHA-256 of every file and does not load a denoiser that differs from the one its version names.
 
