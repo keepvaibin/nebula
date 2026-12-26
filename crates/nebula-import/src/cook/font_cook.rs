@@ -724,7 +724,7 @@ impl Packer {
 /// the file is the same whatever their number.
 pub fn outline_font(face: &Face, codes: &[(u32, GlyphId)]) -> Result<Vec<u8>> {
     let scale = f64::from(font_mtsdf::EM) / f64::from(face.units_per_em().max(1));
-    let shapes: Vec<Option<(Field, [f64; 4])>> = side_by_side(codes, |&(_, glyph)| {
+    let shapes: Vec<Option<(Field, [f64; 4])>> = super::workers::map(codes, |&(_, glyph)| {
         let shape = Shape::of(face, glyph)?;
         let ink = shape.bounds();
         Some((Field::of(shape), ink))
@@ -775,29 +775,6 @@ fn fields_record(texels: Vec<[u8; 4]>) -> Result<Vec<u8>> {
     // The next record starts on a 32-byte boundary.
     record.resize(record.len().next_multiple_of(32), 0);
     Ok(record)
-}
-
-/// `work` of every item, in their order, on every processor.
-fn side_by_side<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(items.len().max(1));
-    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut mine = Vec::new();
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(item) = items.get(i) else { return mine };
-                        mine.push((i, work(item)));
-                    }
-                })
-            })
-            .collect();
-        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
-    });
-    done.sort_unstable_by_key(|d| d.0);
-    done.into_iter().map(|d| d.1).collect()
 }
 
 fn outline_write(face: &Face, codes: &[(u32, GlyphId)], glyphs: &[GlyphRecord], sheets: Vec<u8>, sheet_count: usize, scale: f64) -> Result<Vec<u8>> {

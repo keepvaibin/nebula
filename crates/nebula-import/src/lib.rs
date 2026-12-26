@@ -319,7 +319,10 @@ fn refuse_images() -> Result<()> {
 fn open_disc_checked(disc: &DiscSource, validate_hashes: bool) -> Result<Disc> {
     refuse_images()?;
     disc.whole()?;
-    Disc::new_stream_with_options(Box::new(disc.again()), &OpenOptions { rebuild_encryption: false, validate_hashes })
+    let image = Box::new(disc.again());
+    let open = move || Disc::new_stream_with_options(image, &OpenOptions { rebuild_encryption: false, validate_hashes });
+    // nod works a compressed image's hash tables out on rayon's threads, one a processor: they are the import's workers.
+    if validate_hashes { cook::workers::pool(open) } else { open() }
         .map_err(|error| anyhow::Error::new(error).context(format!("{} is not a readable GameCube or Wii disc image", disc.name())))
 }
 

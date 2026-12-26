@@ -134,24 +134,10 @@ fn bounds(face: usize, side: usize, p: [V3; 3]) -> Option<[usize; 4]> {
     (lo[0] < hi[0]).then(|| [held(lo[0].floor()), held(hi[0].ceil()), held(lo[1].floor()), held(hi[1].ceil())]).filter(|b| b[0] < b[1] && b[2] < b[3])
 }
 
-/// Does each job once, on every core.
-fn on_every_core<T: Send>(jobs: Vec<T>, work: &(dyn Fn(T) + Sync)) {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(jobs.len());
-    let jobs = std::sync::Mutex::new(jobs.into_iter());
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| loop {
-                let Some(job) = jobs.lock().unwrap().next() else { return };
-                work(job);
-            });
-        }
-    });
-}
-
 /// How many rows of a face are drawn or halved at once.
 const BAND: usize = 64;
 
-/// A cube's texels in bands of rows, each with its face and its first row: every core writes its own.
+/// A cube's texels in bands of rows, each with its face and its first row: every worker writes its own.
 fn bands<'a>(side: usize, light: &'a mut [Texel], own: &'a mut [bool]) -> Vec<(usize, usize, &'a mut [Texel], &'a mut [bool])> {
     let rows = BAND.min(side);
     let one = light.chunks_mut(rows * side).zip(own.chunks_mut(rows * side));
@@ -285,7 +271,7 @@ impl<'a> Drawn<'a> {
     /// The whole sky at a side, drawn at twice it and halved, its stars still in the picture.
     pub fn draw(&self, stage: &Stage, side: usize) -> Sky {
         let mut sky = Sky { side, light: vec![[0.0; 3]; 6 * side * side], own: vec![false; 6 * side * side], stars: Vec::new() };
-        on_every_core(bands(side, &mut sky.light, &mut sky.own), &|(face, row, light, own)| {
+        super::workers::map(bands(side, &mut sky.light, &mut sky.own), |(face, row, light, own)| {
             let (drawn, marked) = self.band(stage, face, side * 2, 2 * row..2 * (row + light.len() / side));
             halve(side * 2, row, (&drawn, &marked), light, own);
         });
@@ -418,7 +404,7 @@ impl Sky {
     pub fn halved(&self) -> Sky {
         let (from, side) = (self.side, self.side / 2);
         let mut sky = Sky { side, light: vec![[0.0; 3]; 6 * side * side], own: vec![false; 6 * side * side], stars: self.stars.clone() };
-        on_every_core(bands(side, &mut sky.light, &mut sky.own), &|(face, row, light, own)| {
+        super::workers::map(bands(side, &mut sky.light, &mut sky.own), |(face, row, light, own)| {
             let at = (face * from + 2 * row) * from;
             halve(from, row, (&self.light[at..at + 4 * light.len()], &self.own[at..at + 4 * light.len()]), light, own);
         });
@@ -468,7 +454,7 @@ impl Sky {
         let side = self.side;
         let mut found: Vec<Vec<Star>> = vec![Vec::new(); 6];
         let faces = self.light.chunks_mut(side * side).zip(self.own.chunks(side * side)).zip(&mut found).enumerate();
-        on_every_core(faces.collect(), &|(face, ((light, own), found))| *found = stars_of(face, side, light, own));
+        super::workers::map(faces, |(face, ((light, own), found))| *found = stars_of(face, side, light, own));
         self.stars = found.concat();
         self.stars.sort_by(|a, b| luma(b.light).total_cmp(&luma(a.light)));
         for s in self.stars.split_off(self.stars.len().min(STARS_MOST)) {

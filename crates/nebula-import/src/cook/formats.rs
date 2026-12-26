@@ -327,16 +327,8 @@ pub fn font_sheets(images: &[Image], cells: distance::Cells, name: &str, stats: 
         for image in images {
             stats.note(image);
         }
-        // Sheets are independent: one thread each, at most as many as the machine runs at once.
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).max(1);
-        let mut fields: Vec<Vec<[u8; 4]>> = vec![Vec::new(); decoded.len()];
-        for (chunk_in, chunk_out) in decoded.chunks(threads).zip(fields.chunks_mut(threads)) {
-            std::thread::scope(|scope| {
-                for (texels, out) in chunk_in.iter().zip(chunk_out.iter_mut()) {
-                    scope.spawn(move || *out = distance::sheet(texels, width, height, cells, two));
-                }
-            });
-        }
+        // Sheets are independent. In a cook of many files this runs on the file's own worker.
+        let fields = super::workers::map(&decoded, |texels| distance::sheet(texels, width, height, cells, two));
         for field in fields {
             let mut record = texture::field_record(width * distance::SCALE, height * distance::SCALE, two, field)?;
             record.resize((record.len() + 31) & !31, 0);

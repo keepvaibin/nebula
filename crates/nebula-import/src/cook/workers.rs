@@ -12,7 +12,7 @@ use anyhow::{anyhow, bail, Result};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// How long a wait for a worker goes on before the import's progress is asked again.
@@ -71,7 +71,9 @@ fn resolve(option: Option<usize>, environment: Option<&str>, default: usize) -> 
 fn resolved() -> (usize, String) {
     let option = Some(OPTION.load(Ordering::SeqCst)).filter(|&n| n != 0);
     let environment = std::env::var_os(VARIABLE).map(|text| text.to_string_lossy().into_owned());
-    let default = default_count(processors(), machine_memory(), cfg!(any(target_os = "android", target_os = "ios")));
+    // Asked once, so every part of one import has the same number.
+    static DEFAULT: OnceLock<usize> = OnceLock::new();
+    let default = *DEFAULT.get_or_init(|| default_count(processors(), machine_memory(), cfg!(any(target_os = "android", target_os = "ios"))));
     resolve(option, environment.as_deref(), default)
 }
 
@@ -213,6 +215,27 @@ pub(super) fn crew<W: FnOnce() + Send, R>(threads: usize, mut hand: impl FnMut()
 /// As many threads as `crew` needs where each takes its own work: the number for this thread, `most` at most.
 pub(super) fn threads(most: usize) -> usize {
     here().min(most)
+}
+
+/// `work` with rayon's threads, which a library uses, as workers: as many, stepped back.
+pub(crate) fn pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    match rayon::ThreadPoolBuilder::new().num_threads(here()).start_handler(|_| step_back()).build() {
+        Ok(pool) => pool.install(work),
+        // No thread can be started at all: the work still gets its try.
+        Err(_) => work(),
+    }
+}
+
+/// A program the import starts (a shader compiler): below normal on Windows; elsewhere it takes its starter's priority.
+pub(super) fn command(program: &std::path::Path) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS);
+    }
+    command
 }
 
 /// `work` of every item, in their order, side by side. On a worker it is done on that thread.
@@ -474,5 +497,142 @@ mod tests {
         .unwrap();
         got.sort_unstable();
         assert_eq!(got, (0..500).map(|n| n * 2).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_librarys_threads_are_workers_too() {
+        let lead = priority();
+        let (count_there, seen) = pool(|| (rayon::current_num_threads(), rayon::broadcast(|_| (priority(), threads(64)))));
+        assert_eq!(count_there, count());
+        assert!(seen.iter().all(|&(p, more)| stepped_back(p, lead) && more == 1), "{seen:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_compiler_it_starts_runs_below_normal() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
+        // A test run that is itself below normal hands that on by itself: at the normal class only the flag does it.
+        // SAFETY: the process's own handle.
+        let own = unsafe { GetPriorityClass(GetCurrentProcess()) };
+        // SAFETY: as above.
+        unsafe { SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS) };
+        let mut child = command(std::path::Path::new("cmd")).args(["/d", "/c", "exit"]).spawn().unwrap();
+        // SAFETY: as above.
+        unsafe { SetPriorityClass(GetCurrentProcess(), own) };
+        // SAFETY: the child's handle, open while `child` is.
+        let class = unsafe { GetPriorityClass(child.as_raw_handle()) };
+        child.wait().unwrap();
+        assert_eq!(class, BELOW_NORMAL_PRIORITY_CLASS);
+    }
+
+    /// What starts threads or programs, or says how many there could be. Only this file does.
+    const STARTERS: [&str; 13] = [
+        // How many there could be, and pools.
+        "available_parallelism", "num_cpus", "rayon::", "par_iter", "Disc::new",
+        // Threads and child programs, by the standard library or the system.
+        ".spawn(", "Command::new", "process::Command", "process::{", "CreateThread", "CreateProcess", "pthread_create", "posix_spawn",
+    ];
+    /// What of `thread::` starts nothing.
+    const HARMLESS: [&str; 6] = ["sleep", "current", "yield_now", "Result", "panicking", "ThreadId"];
+    /// The places outside this file that may have one, each with how many and why.
+    const NAMED: [(&str, &str, usize, &str); 1] = [("nebula-import/src/lib.rs", "Disc::new", 1, "a compressed image's hashes run on `pool`")];
+
+    /// A source's lines as they are built into a program: no comments and no test modules.
+    fn built(source: &str) -> Vec<(usize, &str)> {
+        let mut lines = source.lines().enumerate().map(|(n, line)| (n + 1, line.trim_end()));
+        let mut out = Vec::new();
+        while let Some((n, line)) = lines.next() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            out.push((n, line));
+            if line != "#[cfg(test)]" {
+                continue;
+            }
+            let Some((n, next)) = lines.next() else { break };
+            let item = next.trim_start_matches("pub(crate) ").trim_start_matches("pub(super) ");
+            if !item.starts_with("mod ") {
+                out.push((n, next));
+            } else if next.ends_with('{') {
+                lines.by_ref().find(|(_, line)| *line == "}");
+            }
+        }
+        out
+    }
+
+    /// Where `source` (the file `name`) would start threads or programs of its own.
+    fn faults(name: &str, source: &str) -> Vec<String> {
+        let (mut found, mut named) = (Vec::new(), [0usize; NAMED.len()]);
+        for (n, line) in built(source) {
+            let mut hits: Vec<&str> = STARTERS.iter().copied().filter(|starter| line.contains(starter)).collect();
+            let starts = line.split("thread::").skip(1).any(|after| !HARMLESS.iter().any(|word| after.starts_with(word)));
+            if starts || line.contains("thread as ") {
+                hits.push("thread::");
+            }
+            for hit in hits {
+                match NAMED.iter().position(|one| name.ends_with(one.0) && one.1 == hit) {
+                    Some(at) if named[at] < NAMED[at].2 => named[at] += 1,
+                    _ => found.push(format!("{name}:{n}: {}", line.trim())),
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn nothing_else_starts_threads_of_its_own() {
+        fn walk(folder: &std::path::Path, out: &mut Vec<String>, files: &mut usize) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.to_string_lossy().replace('\\', "/");
+                if path.is_dir() {
+                    walk(&path, out, files);
+                } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && !name.ends_with("/tests.rs") && !name.ends_with("/cook/workers.rs") {
+                    *files += 1;
+                    out.extend(faults(&name, &std::fs::read_to_string(&path).unwrap()));
+                }
+            }
+        }
+        let (mut found, mut files) = (Vec::new(), 0);
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        // The importer and the checker linked into it.
+        walk(&here.join("src"), &mut found, &mut files);
+        walk(&here.join("../luma-validate/src"), &mut found, &mut files);
+        assert!(files > 100, "{files} sources read");
+        assert!(found.is_empty(), "start threads and programs through cook/workers.rs (map, run, crew, pool, command):\n{}", found.join("\n"));
+    }
+
+    #[test]
+    fn the_guard_catches_a_new_pool_and_leaves_tests_alone() {
+        let count = |source: &str| faults("crates/nebula-import/src/cook/new.rs", source).len();
+        for planted in [
+            "fn f() { std::thread::spawn(g); }",
+            "use std::thread::{self, scope};",
+            "    thread::scope(|s| s.spawn(g));",
+            "use std::thread as t;",
+            "    let n = std::thread::available_parallelism();",
+            "    std::thread::Builder::new()",
+            "    items.par_iter().for_each(g);",
+            "    std::process::Command::new(dxc)",
+            "    Disc::new_stream_with_options(a, b)",
+            "use std::process::Command as Run;",
+            "use std::process::{Command, Stdio};",
+            "    unsafe { CreateProcessW(a, b) };",
+            "    unsafe { pthread_create(a, b, c, d) };",
+            "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\nfn f() { std::thread::spawn(g); }",
+            "#[cfg(test)]\nfn only_in_tests() {}\nfn f() { rayon::join(a, b); }",
+        ] {
+            assert!(count(planted) > 0, "{planted}");
+        }
+        for fine in [
+            "    std::thread::sleep(a); // as std::thread::current() is",
+            "// std::thread::spawn(g)",
+            "#[cfg(test)]\nmod tests {\n    fn t() { std::thread::spawn(g); }\n}\n",
+            "#[cfg(test)]\nmod disc_tests;\nfn f() {}",
+        ] {
+            assert_eq!(count(fine), 0, "{fine}");
+        }
+        assert_eq!(faults("crates/nebula-import/src/lib.rs", "Disc::new(a)\nDisc::new(b)").len(), 1, "a named place is one place");
     }
 }

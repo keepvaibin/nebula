@@ -4,6 +4,7 @@
 # Installs Nebula, or updates an installed copy.
 #
 #   ./install.sh [--disc <image or folder>] [--portable <folder>] [--yes] [--allow-older] [--no-denoiser]
+#                [--import-workers <number>]
 #
 # --disc      Your Super Mario Galaxy disc image (.iso, .rvz, .wbfs and others) or extracted game folder. Not
 #             needed when updating an install that already has the game.
@@ -14,6 +15,8 @@
 # --no-denoiser  Do not download the ray tracing denoiser, NVIDIA NRD. A first install downloads it otherwise, and by
 #             downloading it you accept the NVIDIA RTX SDKs License. Without it, or without an internet connection,
 #             Nebula is complete and offers the download when ray tracing is turned on.
+# --import-workers  How many files of the disc are prepared at once, 1 to 64. Without it, NEBULA_IMPORT_WORKERS, else
+#             every processor but one.
 #
 # Started in a terminal, it asks there. Started without one (a file manager, a launcher), it asks and answers in windows
 # of the desktop (zenity or kdialog, and notify-send or xmessage for answers): whether to install for the account or as a
@@ -99,7 +102,14 @@ while [ $# -gt 0 ]; do
         --yes) ask=0; shift ;;
         --allow-older) older=1; shift ;;
         --no-denoiser) denoiser=0; shift ;;
-        -h | --help) sed -n '4,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --import-workers)
+            [ $# -ge 2 ] || fail "--import-workers needs a number after it"
+            case $2 in
+                [1-9] | [1-5][0-9] | 6[0-4]) export NEBULA_IMPORT_WORKERS="$2" ;;
+                *) fail "--import-workers takes a whole number from 1 to 64, not $2" ;;
+            esac
+            shift 2 ;;
+        -h | --help) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) fail "unknown option $1 (see ./install.sh --help)" ;;
     esac
 done

@@ -2660,6 +2660,7 @@ mod tests {
         each_in_order(&order, ROOM, &mut read, &work, &held, &mut |n| { got.push(n); taken_bytes.fetch_add(files[n].length, Ordering::SeqCst); }, &mut |s| { shares.push(s); true }).unwrap();
         assert_eq!(got, (0..120).collect::<Vec<_>>());
         shares.dedup();  // the same share again while no file is ready
+        shares.retain(|&s| s > 0.0); // and nothing yet, where the first file took a while
         assert!(shares.len() == 120 && shares.windows(2).all(|w| w[0] < w[1]) && shares[119] == 1.0);
         assert!(most.load(Ordering::SeqCst) > 1 || std::thread::available_parallelism().map_or(1, |n| n.get()) == 1, "one file at a time");
 
