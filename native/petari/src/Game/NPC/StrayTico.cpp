@@ -280,7 +280,7 @@ void StrayTico::updateWarp() {
         mWarpPos.set(*MR::getPlayerCenterPos());
     }
 
-    if (MR::isJudgedUnseen(mPosition, 200.0f) && MR::isJudgedUnseen(mWarpPos, 200.0f)) {
+    if (MR::isOutOfPicture(mPosition, 200.0f) && MR::isOutOfPicture(mWarpPos, 200.0f)) {
         MR::resetPosition(this, mWarpPos);
     }
 }
