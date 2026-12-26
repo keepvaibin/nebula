@@ -35,9 +35,11 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
   Vulkan), macOS 12+ (Apple Silicon and Intel, Metal) and Android 8+ (Vulkan, including custom Turnip drivers).
 - **Regions and languages:** North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01) discs, each in its own
   languages, with Nebula's menus in the game's language. Korea (RMGK01) is experimental: not yet tested on a real disc.
+- **iPhone and iPad:** iOS and iPadOS 16+, built on a Mac and sideloaded ([how to](docs/using-nebula/ios.md)). These
+  builds have only been started in the iOS Simulator, never on a real device.
 - **Graphics:** Three looks: Original, Enhanced, and Ray Traced (traced lighting, shadows, reflections and water on
   Direct3D 12 or Vulkan with a GPU that has inline ray queries, or Metal on macOS 14+ with a GPU that supports ray
-  tracing; LOW to ULTRA presets; DLSS Ray Reconstruction, MetalFX or the built-in denoiser, NVIDIA NRD, downloaded once). 3D water with rolling
+  tracing; LOW to ULTRA presets; DLSS Ray Reconstruction, MetalFX (macOS 26) or the built-in denoiser, NVIDIA NRD, downloaded once). 3D water with rolling
   swells, shore foam and whitecaps. Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader
   pipelines, arbitrary aspect ratios, HDR, MSAA/SMAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface
   smoothing, Dolphin-format texture packs and, on Windows, replacement movies (MP4, MKV, WebM).

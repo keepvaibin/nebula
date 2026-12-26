@@ -1,14 +1,14 @@
 ---
-title: 'LumaLink v1.0 & LumaCore: Building a Native Modding Engine for Super Mario Galaxy'
-date: 2026-12-24
-summary: The full deep dive into how LumaCore, LumaLink v1.0, LumaScript, and LumaKit work under the hood, and how native cross-platform modding works in Nebula.
+title: 'LumaLink v1.0.1 & LumaCore: Building a Native Modding Engine for Super Mario Galaxy'
+date: 2026-12-26
+summary: The full deep dive into how LumaCore, LumaLink v1.0.1, LumaScript, and LumaKit work under the hood, and how native cross-platform modding works in Nebula.
 author: keepvaibin
 chapters: true
 ---
 
 Hey everyone! Right alongside Nebula v2.0.0, **LumaLink v1.0.1** is officially out so you can start building, converting, testing, and sharing mods right away!
 
-I wanted to keep this separate from the Nebula v2 blog post because LumaCore and LumaLink honestly turned into a whole second project on their own. When I started designing mod support for Nebula v2, I knew I wanted more than "drop some replacement files into a folder and hope two mods don't overwrite each other". I also didn't want a slow scripting VM tacked onto the side of the game that can only poke five hardcoded variables.
+I wanted to keep this separate from the [Nebula v2 blog post](../nebula-v2-0-0/) because LumaCore and LumaLink honestly turned into a whole second project on their own. When I started designing mod support for Nebula v2, I knew I wanted more than "drop some replacement files into a folder and hope two mods don't overwrite each other". I also didn't want a slow scripting VM tacked onto the side of the game that can only poke five hardcoded variables.
 
 What I wanted instead was a real modding system where people can build pretty much anything—custom galaxies, new power-ups, custom bosses, multiplayer modes, new UI screens, ghost time trials, first-person cameras—running at full native machine-code speed. And I thought it would be perfect for it to be packed into **one `.luma` file** that works across Windows, Linux, macOS, and Android on every disc region, backed by compile-time checking, a single shared validator, and in-process crash recovery so one broken mod doesn't wreck your game. I wanted to show SMG some love y'know.
 
@@ -16,7 +16,7 @@ Because there's a ton of engineering under the hood, I split this deep dive into
 
 ### Chapters
 
-- [Chapter 1: LumaCore, LumaLink, LumaKit, and Why It's v1.0](#chapter-1-lumacore-lumalink-lumakit-and-why-its-v10)
+- [Chapter 1: LumaCore, LumaLink, LumaKit, and Why It's v1.0.1](#chapter-1-lumacore-lumalink-lumakit-and-why-its-v101)
 - [Chapter 2: LumaScript (Native Machine-Code Speed With Zero VM or GC)](#chapter-2-lumascript-native-machine-code-speed-with-zero-vm-or-gc)
 - [Chapter 3: 27,985 Game Functions Checked at Compile Time](#chapter-3-27985-game-functions-checked-at-compile-time)
 - [Chapter 4: Universal `.luma` Mods, `.lumas` Modpacks, and Converting Wii Mods](#chapter-4-universal-luma-mods-lumas-modpacks-and-converting-wii-mods)
@@ -26,13 +26,13 @@ Because there's a ton of engineering under the hood, I split this deep dive into
 
 ---
 
-## Chapter 1: LumaCore, LumaLink, LumaKit, and Why It's v1.0
+## Chapter 1: LumaCore, LumaLink, LumaKit, and Why It's v1.0.1
 
 Before jumping in, it'll help to clear up the four names you'll see across the modding docs and why everything is split the way it is.
 
 **LumaCore** is the modding engine built directly inside Nebula v2.0.0 (`LUMA_API = 1`, `lumacore_api = 1.5`). It handles the C ABI (`luma.h`), function hooking and C++ class subclassing, the kernel-wide weak-reference and memory pools, **36 host services** (rendering, instancing, lighting, post-processing, camera views, audio, input, UI, saves, files, networking, movies, animations, content cooking, and more), the validator (`luma-validate`), the permission consent screens, the runtime fault guard, and post-crash recovery.
 
-**LumaLink (v1.0.1)** is the standalone desktop workbench (native Rust GUI, CLI, LSP server, and self-updater) for Windows, Linux, and macOS. It creates, checks, builds, tests, converts, verifies, and packs `.luma` mods and `.lumas` modpacks. Because LumaLink uses **Game Targets** (`target.json` + `capabilities.json`), Setup installs everything you need—including the bundled **LLVM 22.1.6 (`clang` + `lld`)** cross-compiler, the **LumaScript** compiler, and the **Nebula 2.0 Mod SDK**—so `new`, `build`, `check`, `convert`, and `pack` all work even if you don't have Nebula installed on that machine! Starting LumaLink at v1.0.0 also means one LumaLink installation can cleanly target future Nebula releases (`lumalink target add`) without tying its version number to Nebula's.
+**LumaLink (v1.0.1)** is the standalone desktop workbench (native Rust GUI, CLI, LSP server, and self-updater) for Windows, Linux, and macOS. It creates, checks, builds, tests, converts, verifies, and packs `.luma` mods and `.lumas` modpacks. Because LumaLink uses **Game Targets** (`target.json` + `capabilities.json`), Setup installs everything you need—including the bundled **LLVM 22.1.6 (`clang` + `lld`)** cross-compiler, the **LumaScript** compiler, and the **Nebula 2.0 Mod SDK**—so `new`, `build`, `check`, `convert`, and `pack` all work even if you don't have Nebula installed on that machine! Starting LumaLink at v1.0.0 also means one LumaLink installation can cleanly target future Nebula releases (`lumalink target add`) without tying its version number to Nebula's. LumaLink 1.0.0 was the build from the beta time (published 15 November, game file form 34), and 1.0.1 is the one that works with Nebula 2.0.0's game files (form 67).
 
 **LumaKit (v1.2.2)** is the official built-in library mod (`id: "lumakit"`, `"library": true`) written in LumaScript, packaged for all 9 platforms, and shipped inside both Nebula and LumaLink's SDK. Instead of forcing every modder to reinvent basic Mario Galaxy plumbing from scratch, LumaKit gives you **26 high-level modules**: custom actors, areas, cameras, cutscenes, custom gravity fields, HUD widgets, items, pause menus, `net.kit` multiplayer helpers, playable characters, power-up forms, movement states, pointer tools, custom stars and progress, projectiles, ghost replays, rides, full-screen UI, shops, custom galaxies and stages, dialogue trees, and interactive UI widgets. Best of all, it stays completely unloaded unless an enabled mod actually lists `"lumakit"` in `needs`.
 
@@ -157,7 +157,7 @@ Getting freestanding native mods to compile on one computer and load safely acro
 
 ### Dogfooding My Own Docs With a First-Person Camera Mod
 
-It's way too easy to convince yourself your modding API and docs are intuitive when you wrote the engine. So before locking LumaLink v1.0.0, I built a full **First-Person Camera** mod for Super Mario Galaxy using *only* our public docs and LumaScript.
+It's way too easy to convince yourself your modding API and docs are intuitive when you wrote the engine. So before locking LumaLink v1.0.1, I built a full **First-Person Camera** mod for Super Mario Galaxy using *only* our public docs and LumaScript.
 
 It compiled for all 9 platforms, localized into all 14 languages, and comes with **13 automated headless tests** covering normal movement, all 7 power-up forms, underwater swimming, walking completely upside-down around spherical planets (gravity vector `+1.0` to `-0.999`), losing a life and coming back, galaxy arrival cutscenes, and the Comet Observatory. Building a real mod from the outside immediately exposed subtle friction we fixed in Nebula and LumaKit right away—including 1-frame camera lag, `MR::hidePlayer` accidentally locking player input, missing relative mouse-look plumbing, and `MarioAccess::getPlayerActor` crashing if called before a stage finished loading.
 
