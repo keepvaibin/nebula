@@ -1,0 +1,73 @@
+{
+  "harness": 1,
+  "name": "6109-regional-textures-again",
+  "about": "The start after that: the game's own notes beside the mod's textures (layers/base/textures/.dolphin) are no files of the mod, so Mods > Log still has nothing to say of it",
+  "continue_from": "6108-regional-textures",
+  "mods": [
+    "../mods/regional-textures"
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "steps": [
+    {
+      "at": 400,
+      "picture": "title"
+    },
+    {
+      "at": 420,
+      "settings": "mods"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "S.LOG"
+    },
+    {
+      "wait": {
+        "screen": "mod_log"
+      }
+    },
+    {
+      "at": 700,
+      "picture": "log"
+    },
+    {
+      "at": 720,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modlog.page",
+      "exists": true
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "regional-textures"
+      },
+      "absent": true
+    },
+    {
+      "picture": "title",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        255
+      ],
+      "within": 30
+    }
+  ]
+}

@@ -1436,6 +1436,31 @@ bool texture_names() {
                          "a .dds that names nothing never keeps the loose file beside it out" + when);
         }
         for (const char* id : {"Full DDS", "Named DDS", "Loose", "Loose Preview"}) fs::remove_all(mods / "mods" / id, ec);
+
+        // A pack sorted into folders of the disc's names, at its top or one folder down, is a pack at every start; the same
+        // folders with a file for the disc in them are disc files.
+        write(mods / "mods" / "Sorted" / "LayoutData" / "Icons" / "tex1_16x16_0000000000002222_$_9.png", "icon");
+        write(mods / "mods" / "Sorted" / "ObjectData" / "tex1_64x64_0000000000009999_6.png", "other game");
+        write(mods / "mods" / "Sorted" / "ObjectData" / "read me.txt", "notes");
+        write(mods / "mods" / "Sorted Below" / "Neo" / "LayoutData" / "tex1_16x16_0000000000002222_$_9.png", "icon");
+        write(mods / "mods" / "Disc" / "ObjectData" / "Kuribo.arc", "x");
+        write(mods / "mods" / "Disc" / "ObjectData" / "preview.png", "shot");
+        write(mods / "mods" / "Disc Below" / "Top" / "ObjectData" / "Kuribo.arc", "x");
+        for (int start = 1; start <= 2; ++start) {
+            const std::vector<galaxy::mods::ModInfo> scan = galaxy::mods::scan_mods();
+            const std::string when = " (start " + std::to_string(start) + ")";
+            for (const char* id : {"Sorted", "Sorted Below"}) {
+                const galaxy::mods::ModInfo sorted = find(scan, id);
+                ok &= expect(sorted.textures && !sorted.files && !sorted.loose && sorted.changed_files == 0u && sorted.game_textures == 2u &&
+                                 sorted.problem.empty() && used(scan, mods / "mods" / id),
+                             std::string(id) + ": a pack in folders of the disc's names is textures" + when);
+            }
+            for (const char* id : {"Disc", "Disc Below"}) {
+                const galaxy::mods::ModInfo disc = find(scan, id);
+                ok &= expect(disc.files && !disc.textures && disc.changed_files >= 1u, std::string(id) + ": disc files stay disc files" + when);
+            }
+        }
+        for (const char* id : {"Sorted", "Sorted Below", "Disc", "Disc Below"}) fs::remove_all(mods / "mods" / id, ec);
     }
 
     // A .luma whose picture names no texture of the game (MODQA-036): that picture is said once in the log, naming the

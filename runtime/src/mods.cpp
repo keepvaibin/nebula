@@ -497,6 +497,27 @@ bool has_disc_folder(const fs::path& dir) {
     return false;
 }
 
+// Whether `dir` holds files for the disc in the disc's folders. Pictures and notes alone are none: a texture pack is often
+// sorted into folders of the disc's names (LayoutData/Buttons/tex1_...png).
+bool holds_disc_files(const fs::path& dir) {
+    if (!has_disc_folder(dir)) return false;
+    bool pictures = false;
+    std::error_code error;
+    for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, error);
+         !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
+        std::error_code kind;
+        if (it->is_directory(kind)) {
+            if (utf8_name(it->path()) == ".dolphin") it.disable_recursion_pending();  // a converted pack's own files
+            continue;
+        }
+        if (!it->is_regular_file(kind)) continue;
+        if (!mod_note(it->path())) return true;
+        const std::string extension = lower(utf8_name(it->path().extension()));
+        pictures = pictures || extension == ".png" || extension == ".dds";
+    }
+    return !pictures;
+}
+
 // Every file below `dir`, as paths relative to it ("/StageData/A.arc", lower case).
 void list_files(const fs::path& dir, const std::string& prefix, std::set<std::string>& out) {
     std::error_code error;
@@ -775,7 +796,7 @@ ModLayout layout_of(const fs::path& mod) {
     // riivolution/ in the mod, or one folder down (an archive's own top folder).
     std::vector<fs::path> roots{mod};
     for (const auto& entry : entries_of(mod, &layout.unreadable)) {
-        if (entry.is_directory(error)) roots.push_back(entry.path());
+        if (entry.is_directory(error) && utf8_name(entry.path()) != ".dolphin") roots.push_back(entry.path());
     }
     for (const fs::path& root : roots) {
         if (std::optional<fs::path> riiv = child_any_case(root, "riivolution", true)) {
@@ -792,13 +813,14 @@ ModLayout layout_of(const fs::path& mod) {
     }
     if (std::optional<fs::path> files = child_any_case(mod, "files", true)) {
         layout.files_root = *files;
-    } else if (has_disc_folder(mod)) {
+    } else if (holds_disc_files(mod)) {
         layout.files_root = mod;
     } else if (layout.xmls.empty()) {
-        // The disc's folders one folder down (an archive's own top folder): that folder, when only one has them.
+        // The disc's folders one folder down (an archive's own top folder): that folder, when only one has them. Never a
+        // converted Dolphin pack's own files (.dolphin/), whatever its folders are called.
         std::vector<fs::path> with;
         for (const auto& entry : entries_of(mod, &layout.unreadable)) {
-            if (entry.is_directory(error) && has_disc_folder(entry.path())) with.push_back(entry.path());
+            if (entry.is_directory(error) && utf8_name(entry.path()) != ".dolphin" && holds_disc_files(entry.path())) with.push_back(entry.path());
         }
         if (with.size() == 1u) layout.files_root = with.front();
     }
