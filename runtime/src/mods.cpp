@@ -603,7 +603,7 @@ bool has_pack_textures(const fs::path& dir) {
     std::error_code error;
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, error);
          !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
-        if (it.depth() > 4) {
+        if (it.depth() > 8) {
             it.disable_recursion_pending();
             continue;
         }
@@ -648,6 +648,7 @@ void read_pack(ModInfo& mod, const fs::path& textures) {
         list->push_back(texture);
     });
     mod.pack_textures = std::move(list);
+    mod.pack_unmatched = fs::exists(textures / ".dolphin" / "unmatched.txt", error);
     // A resource pack's manifest, in the mod or one folder down.
     std::vector<fs::path> places{mod.path, textures};
     for (const auto& entry : entries_of(mod.path)) {
@@ -2962,9 +2963,10 @@ bool update_pack_categories(ModInfo& mod) {
     mod.game_textures = game_textures;
     mod.categories_final = sorted;
     // A texture pack (not a .luma) with none of this game's textures is for another game (or another release's other
-    // art). A .luma's own pictures are each said in the log instead, and never keep its other changes out; nor do pictures
-    // beside loose files.
-    if (sorted && !mod.package && !mod.loose && game_textures == 0u && !mod.pack_textures->empty() && mod.own_problem.empty()) {
+    // art); a Dolphin pack's are in its .dolphin/ then, not among its pictures. A .luma's own pictures are each said in the
+    // log instead, and never keep its other changes out; nor do pictures beside loose files.
+    if (sorted && !mod.package && !mod.loose && game_textures == 0u && (!mod.pack_textures->empty() || mod.pack_unmatched) &&
+        mod.own_problem.empty()) {
         mod.own_problem = "THESE TEXTURES ARE FOR ANOTHER GAME";
         if (mod.problem.empty()) mod.problem = mod.own_problem;
     }

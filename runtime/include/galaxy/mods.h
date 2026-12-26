@@ -171,6 +171,7 @@ struct ModInfo {
     // Texture pack details: its textures, counts per category and of this game's textures, and the categories turned
     // off (category_bit). A pack's manifest.json gives its title, author and description.
     std::shared_ptr<const std::vector<PackTexture>> pack_textures;
+    bool pack_unmatched = false;  // a Dolphin pack with a picture for none of the game's textures (kept in .dolphin/)
     galaxy::textures::CategoryCounts category_textures{};
     unsigned game_textures = 0;
     bool categories_final = false;  // the game's textures were known when these were counted

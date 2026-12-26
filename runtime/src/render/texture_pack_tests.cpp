@@ -13,6 +13,7 @@
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/texture_pack.h"
 #include "nebula_cooked_texture.h"
+#include "../pack_layouts_test.h"
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -753,6 +754,33 @@ void test_beside_game_folder(const std::filesystem::path& root) {
     expect(file_of(index_of(), "Shared") == "RMGP01/Shared.png", "beside: no folder for this release, every file by its name");
 }
 
+// The packs players have (pack-layouts.tsv), converted as an import converts them: every texture the pack has a picture of is in
+// the index, from the pack's folder as it is and without its own top folder.
+void test_pack_layouts(const std::filesystem::path& root) {
+    const std::vector<galaxy::tests::PackLayout> layouts = galaxy::tests::read_pack_layouts(std::filesystem::path(MODS_FIXTURES_DIR) / "pack-layouts.tsv");
+    const std::vector<galaxy::textures::TextureName> before(galaxy::textures::names().begin(), galaxy::textures::names().end());
+    galaxy::textures::set_index_for_tests(galaxy::tests::pack_layout_names(layouts));
+    unsigned packs = 0u;
+    for (const galaxy::tests::PackLayout& layout : layouts) {
+        if (layout.textures.empty()) continue;
+        ++packs;
+        for (const std::size_t strip : {std::size_t{0}, layout.top().size()}) {
+            const std::filesystem::path pack = root / "layouts" / std::to_string(strip != 0u) / layout.mod;
+            layout.put(pack, strip);
+            (void)galaxy::textures::convert_dolphin_pack(pack, galaxy::textures::names());
+            const auto index = TexturePacks::build_index(std::vector<std::filesystem::path>{pack}, {}, 1u);
+            const bool all = std::all_of(layout.textures.begin(), layout.textures.end(), [&index](const std::string& name) {
+                return index->names.contains(name_hash(name));
+            });
+            const std::string what = "layouts: " + layout.mod + (strip != 0u ? ", without its top folder" : "") + ": " + std::to_string(index->names.size()) +
+                                     " of " + std::to_string(layout.textures.size()) + " textures in the index, " + std::to_string(index->dolphin.size()) + " Dolphin names left";
+            expect(all && index->names.size() == layout.textures.size() && index->dolphin.empty(), what.c_str());
+        }
+    }
+    expect(packs >= 7u, "layouts: the list is read whole");
+    galaxy::textures::set_index_for_tests(before);
+}
+
 // Some of the game's own names end like a level's (foresthomeplanet/gras02_mip3): the texture, not a level of another.
 void test_names_like_levels(const std::filesystem::path& root) {
     const std::vector<std::uint8_t> pixels(16u * 16u * 4u, 9u);
@@ -1381,6 +1409,7 @@ int main() {
     test_texture_blocks();
     test_priority(root);
     test_beside_game_folder(root);
+    test_pack_layouts(root);
     test_names_like_levels(root);
     test_reload(root);
     Gpu gpu;

@@ -23,6 +23,7 @@
 #include "galaxy/mod_reload_rules.h"
 #include "galaxy/mod_load_sentence.h"
 #include "galaxy/ui/settings_journal.h"
+#include "pack_layouts_test.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -1201,6 +1202,78 @@ bool pack_file_names() {
     ok &= expect(cases >= 30u, "the list of names is read whole");
     ok &= expect(!parse_pack_file("Kuribo", "_mip2") && !parse_pack_file("Kuribo", "tex1_8x8_0000000000000001_1"), "no name at all");
     set_index_for_tests({});
+    return ok;
+}
+
+// How players' mods and packs are laid out (pack-layouts.tsv): each, as its archive unpacks, without its own top folder, beside a
+// game folder left over, further down and through the import, is what it is at the first start and at the second. A pack's pictures are all
+// handed to the renderer, or the player is told why none is: never disc files, never nothing.
+bool pack_layouts() {
+    using namespace galaxy::tests;
+    const std::vector<PackLayout> layouts = read_pack_layouts(fs::path(MODS_FIXTURES_DIR) / "pack-layouts.tsv");
+    const auto packs = std::count_if(layouts.begin(), layouts.end(), [](const PackLayout& layout) { return !layout.textures.empty(); });
+    bool ok = expect(layouts.size() >= 28u && packs >= 7, "the layouts are read whole");
+    const fs::path root = galaxy::test_temp_path("nebula_pack_layouts");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    enum class How { Whole, Lifted, BesideGameFolder, Below, Imported, OtherGame };
+    const auto place = [&root](const PackLayout& layout, How how, const fs::path& mods) {
+        const std::string top = layout.top();
+        const fs::path to = how == How::Imported ? root / "source" / layout.mod : mods / layout.mod;
+        layout.put(how == How::Below ? to / "Load" / "Textures" : to, how == How::Lifted || how == How::BesideGameFolder ? top.size() : 0u);
+        if (how == How::BesideGameFolder) write(to / "RMG" / "read me.txt", "notes");
+        return how != How::Imported || galaxy::mods::import_mod(to, mods).ok;
+    };
+    for (const auto& [how, what] : std::initializer_list<std::pair<How, const char*>>{
+             {How::Whole, "as its archive has it"}, {How::Lifted, "without its top folder"}, {How::BesideGameFolder, "beside a game folder"},
+             {How::Below, "two folders further down"}, {How::Imported, "imported"}, {How::OtherGame, "of another game"}}) {
+        std::vector<galaxy::textures::TextureName> game;
+        if (how == How::OtherGame) {
+            game.emplace_back().name = "Kuribo/KuriboBody";
+            game.back().hash = galaxy::textures::name_hash(game.back().name);
+        } else {
+            game = pack_layout_names(layouts);
+        }
+        galaxy::textures::set_index_for_tests(std::move(game));
+        const fs::path mods = root / what / "mods";
+        fs::create_directories(mods);
+        galaxy::mods::set_mods_folder(mods, root / what / "mods.ini", "RMGE01");
+        for (const PackLayout& layout : layouts) {
+            if (layout.textures.empty() && how != How::Whole && how != How::Lifted && how != How::Imported) continue;
+            ok &= expect(place(layout, how, mods), layout.mod + " " + what + " is placed");
+        }
+        for (int start = 1; start <= 2; ++start) {
+            const std::vector<galaxy::mods::ModInfo> scan = galaxy::mods::scan_mods();
+            const std::vector<fs::path> folders = galaxy::mods::texture_folders(scan);
+            for (const PackLayout& layout : layouts) {
+                if (layout.textures.empty() && how != How::Whole && how != How::Lifted && how != How::Imported) continue;
+                const auto mod = std::find_if(scan.begin(), scan.end(), [&layout](const galaxy::mods::ModInfo& m) { return m.id == layout.mod; });
+                const std::string where = layout.mod + ", " + what + ", start " + std::to_string(start) + ": ";
+                if (!expect(mod != scan.end(), where + "listed")) {
+                    ok = false;
+                    continue;
+                }
+                const bool handed = std::any_of(folders.begin(), folders.end(), [&mod](const fs::path& folder) {
+                    return folder == mod->path || folder.lexically_relative(mod->path).generic_string().rfind("..", 0) != 0u;
+                });
+                bool good = false;
+                if (how == How::OtherGame) {
+                    good = !mod->files && !mod->loose && mod->changed_files == 0u && mod->problem == "THESE TEXTURES ARE FOR ANOTHER GAME";
+                } else if (!layout.textures.empty()) {
+                    good = mod->textures && !mod->files && !mod->loose && mod->changed_files == 0u && mod->problem.empty() && handed &&
+                           mod->game_textures == layout.textures.size();
+                } else {
+                    good = !mod->textures && !handed && (mod->changed_files != 0u) == mod->problem.empty();
+                }
+                ok &= expect(good, where + "textures " + std::to_string(mod->textures) + ", handed over " + std::to_string(handed) + ", the game's " +
+                                       std::to_string(mod->game_textures) + " of " + std::to_string(layout.textures.size()) + ", files " +
+                                       std::to_string(mod->files) + ", loose " + std::to_string(mod->loose) + ", changed files " +
+                                       std::to_string(mod->changed_files) + ", problem '" + mod->problem + "'");
+            }
+        }
+    }
+    galaxy::textures::set_index_for_tests({});
+    fs::remove_all(root, ec);
     return ok;
 }
 
@@ -2991,7 +3064,7 @@ int main(int argc, char** argv) {
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
-    const bool results[] = {pack_file_names(), texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
+    const bool results[] = {pack_file_names(), pack_layouts(), texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
                             luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),

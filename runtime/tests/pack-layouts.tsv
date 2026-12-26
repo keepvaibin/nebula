@@ -1,0 +1,296 @@
+# How the mods and texture packs players have are laid out: a few files of each, by the file lists of the archives alone.
+# mod: the archive's name. file: a file in it, with the archive's own top folder. what: the game's textures a picture is for
+# (| between them), "disc" for a file for the disc or the description of such files, "-" for a note or a picture that names none
+# of the game's textures. Read by mods_tests.cpp and texture_pack_tests.cpp (pack_layouts_test.h). Another mod: a few lines more.
+mod	file	what
+awe_yeah_the_bowser_jr_mod	Awe Yeah! The Bowser Jr. Mod/FileSelectDataMario.arc	disc
+awe_yeah_the_bowser_jr_mod	readme.txt	-
+Dolphin_HD_Textures	How to use & where to put.txt	-
+Dolphin_HD_Textures	SB4/Neo/LayoutData/Buttons/tex1_196x50_33454698e577899f_2.png	-
+Dolphin_HD_Textures	SB4/Neo/LayoutData/Buttons/tex1_202x70_b2e52dc9941f23af_2.png	-
+Dolphin_HD_Textures	SB4/Neo/ObjectData/tex1_128x128_66e8347dddc16b26_14.png	birthdaycakeplanet/Cream01|choconveyorplanetc/Cream01|electricbazookaplanet/Cream01|choconveyorplanetd/Cream01|choconveyorplaneta/Cream01
+Dolphin_HD_Textures	SB4/Neo/ObjectData/tex1_256x256_02205caa3a7eff4f_14.png	icecreamplanet/Cream00
+Dolphin_HD_Textures	SB4/Neo/ObjectData/tex1_256x256_2fc2235c6efc29ad_14.png	holebeltconveyerplanet/Cream01
+GLXY.Hardware.Edition	AudioRes/Stream/SMG_astrodome02_strm.ast	disc
+GLXY.Hardware.Edition	LayoutData/BrosButton.arc	disc
+GLXY.Hardware.Edition	MovieData/EndingA.thp	disc
+GLXY.Hardware.Edition	ObjectData/ArrowBoard.arc	disc
+GLXY.Hardware.Edition	UsEnglish/MessageData/Message.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/Credits.txt	-
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/EuDutch/MessageData/Message.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/EuEnglish/MessageData/Message.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/EuGerman/MessageData/Message.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/LayoutData/StaffRollTitle.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/ObjectData/BathtubPlanet.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/SaveData/GameSave/banner.bin	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/StageData/AsteroidBlockZone.arc	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/KMGR/SystemData/ExclamationGalaxy.bin	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/riivolution/KMGR.xml	disc
+KaizoMarioGalaxyRebalanced V2.1	KaizoMarioGalaxyRebalancedV2.1/riivolution/config/RMGE.xml	disc
+LostLevelsDC_v1_0	LostLevels/AudioRes/Stream/SMG2_galaxy03_multi.ast	disc
+LostLevelsDC_v1_0	LostLevels/CustomCode/LoaderJ.bin	disc
+LostLevelsDC_v1_0	LostLevels/LayoutData/TitleLogo.arc	disc
+LostLevelsDC_v1_0	LostLevels/LocalizeData/EuEnglish/MessageData/SystemMessage.arc	disc
+LostLevelsDC_v1_0	LostLevels/ObjectData/FishD.arc	disc
+LostLevelsDC_v1_0	LostLevels/ParticleData/Effect.arc	disc
+LostLevelsDC_v1_0	LostLevels/StageData/IceLavaFlowerZone/IceLavaFlowerZoneMap.arc	disc
+LostLevelsDC_v1_0	LostLevels/SystemData/ObjNameTable.arc	disc
+LostLevelsDC_v1_0	riivolution/LostLevels.xml	disc
+newiceflowercostume	NewIceFlowerCostume/IceLuigi.arc	disc
+nmg_v1.6.0	nmg/build-info.txt	-
+nmg_v1.6.0	nmg/changelog.md	-
+nmg_v1.6.0	nmg/game/AudioRes/SMR.szs	disc
+nmg_v1.6.0	nmg/game/CustomCode/CustomCode_SB4E.bin	disc
+nmg_v1.6.0	nmg/game/HomeButton2/home.csv	disc
+nmg_v1.6.0	nmg/game/LayoutData/AirMeter.arc	disc
+nmg_v1.6.0	nmg/game/LocalizeData/AsTradChinese/LayoutData/Font.arc	disc
+nmg_v1.6.0	nmg/game/ObjectData/Anagon.arc	disc
+nmg_v1.6.0	nmg/game/ParticleData/Effect.arc	disc
+nmg_v1.6.0	nmg/game/StageData/AbekobeGalaxy/AbekobeGalaxyDesign.arc	disc
+nmg_v1.6.0	nmg/game/SystemData/ErrorMessageArchiveAs.arc	disc
+nmg_v1.6.0	riivolution/nmg-SB4E.xml	disc
+peachmodv1	peachmodV.1/pech/AudioRes/Info/JaiChord.arc	disc
+peachmodv1	peachmodV.1/pech/ObjectData/AirBubble.arc	disc
+peachmodv1	peachmodV.1/pech/UsEnglish/LayoutData/HomeButton.arc	disc
+peachmodv1	peachmodV.1/pech/UsEnglish/MessageData/Message.arc	disc
+peachmodv1	peachmodV.1/riivolution/Peach&Daisy.xml	disc
+rosalinamodv1	rosalinamodV.1/riivolution/Rosalina.xml	disc
+rosalinamodv1	rosalinamodV.1/rosa/AudioRes/Info/JaiChord.arc	disc
+rosalinamodv1	rosalinamodV.1/rosa/ObjectData/AirBubble.arc	disc
+rosalinamodv1	rosalinamodV.1/rosa/UsEnglish/LayoutData/HomeButton.arc	disc
+rosalinamodv1	rosalinamodV.1/rosa/UsEnglish/MessageData/Message.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	HDTextures.7z	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/AudioRes/Info/ActionSound.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/CustomCode/CustomCode_JPN.bin	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/CustomCode/LoaderE.rel	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/LayoutData/AllStarList.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/LocalizeData/LayoutData/FontJap.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/ObjectData/ArrowSignboardAir.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/ParticleData/Effect.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/ScenarioData/AstroGalaxy.reg	disc
+SMG0v1-3_GLE-V3TemplateHack	SMG0/StageData/AstroDomeZone/AstroDomeZoneMap.arc	disc
+SMG0v1-3_GLE-V3TemplateHack	readme.txt	-
+SMG0v1-3_GLE-V3TemplateHack	riivolution/SMG0-JAP.xml	disc
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Bighead/Arbitrary Water Fix/Fix Info.txt	-
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Bighead/Arbitrary Water Fix/tex1_128x128_m_02b5073505a48fb4_0_arb.dds	twinfalllakeplanet/TransparencyMM|heavenlybeachplanetwater/TransparencyMM|floaterlandplanetwater/WaterColer
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Bighead/Environment/tex1_128x128_0ea4c986860cc69c_14.dds	holediskdeathsandplanet/SandTile3
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Bighead/HUD and UI/tex1_16x16_82810437dffcad48_0.dds	myerrormessagewindow
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Bighead/Particles Effects Clouds/tex1_128x128_74a6a38fcc02f2b4_14.dds	scenarioselectsky/AstroDomeGalaxyS
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Characters/Mario/tex1_256x128_ab7c6426be28a009_14.dds	fileselectdatamario/FileSelectDataMario
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Enemies/tex1_128x128_0e6c5f3cf1990526_14.dds	dinopackun2/DinoPackunHead|dinopackuntailball/DinoPackunHead.1
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Environment/tex1_128x128_011e83be05160219_14.dds	oceanringruinsmove/Net
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Environment/tex1_128x128_cf175626cca47369_142.dds	-
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/HUD and UI/tex1_128x128_02870c3b015d8b40_5.dds	picturefont/0
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Particles Effects Clouds/tex1_128x128_3a524831af97ceed_1.dds	fileselectdataluigi/Noise2|fileselectdatamario/Noise2
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Particles Effects Clouds/tex1_16x32_3310d8af27d0b009_2.dds	-
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Unconverted/RMGE01_0250882d_2 y.png	-
+SMG1 HD Textures 4x-1080p DDS	SMG1 HD Textures 4x-1080p DDS/RMG/Wiimote Animations/tex1_128x128_2bc2bcb2db441b70_4.dds	mytiltguidance2new
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Bighead/Arbitrary Water Fix/Fix Info.txt	-
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Bighead/Arbitrary Water Fix/tex1_128x128_m_02b5073505a48fb4_0_arb.dds	twinfalllakeplanet/TransparencyMM|heavenlybeachplanetwater/TransparencyMM|floaterlandplanetwater/WaterColer
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Bighead/Environment/tex1_128x128_0ea4c986860cc69c_14.dds	holediskdeathsandplanet/SandTile3
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Bighead/HUD and UI/tex1_16x16_82810437dffcad48_0.dds	myerrormessagewindow
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Bighead/Particles Effects Clouds/tex1_128x128_74a6a38fcc02f2b4_14.dds	scenarioselectsky/AstroDomeGalaxyS
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Characters/Mario/tex1_256x128_ab7c6426be28a009_14.dds	fileselectdatamario/FileSelectDataMario
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Enemies/tex1_128x128_0e6c5f3cf1990526_14.dds	dinopackun2/DinoPackunHead|dinopackuntailball/DinoPackunHead.1
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Environment/tex1_128x128_011e83be05160219_14.dds	oceanringruinsmove/Net
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Environment/tex1_128x128_cf175626cca47369_142.dds	-
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/HUD and UI/tex1_128x128_02870c3b015d8b40_5.dds	picturefont/0
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Particles Effects Clouds/tex1_128x128_3a524831af97ceed_1.dds	fileselectdataluigi/Noise2|fileselectdatamario/Noise2
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Particles Effects Clouds/tex1_16x32_3310d8af27d0b009_2.dds	-
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Unconverted/RMGE01_0250882d_2 y.png	-
+SMG1 HD Textures Full Size DDS	SMG1 HD Textures Full Size DDS/RMG/Wiimote Animations/tex1_128x128_2bc2bcb2db441b70_4.dds	mytiltguidance2new
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/Arbitrary Water Fix/Fix Info.txt	-
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/Arbitrary Water Fix/tex1_128x128_m_02b5073505a48fb4_0_arb.png	twinfalllakeplanet/TransparencyMM|heavenlybeachplanetwater/TransparencyMM|floaterlandplanetwater/WaterColer
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/Arbitrary Water Fix/tex1_128x128_m_02b5073505a48fb4_0_arb_mip1.png	twinfalllakeplanet/TransparencyMM|heavenlybeachplanetwater/TransparencyMM|floaterlandplanetwater/WaterColer
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/Arbitrary Water Fix/tex1_128x128_m_02b5073505a48fb4_0_arb_mip2.png	twinfalllakeplanet/TransparencyMM|heavenlybeachplanetwater/TransparencyMM|floaterlandplanetwater/WaterColer
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/Environment/tex1_128x128_0ea4c986860cc69c_14.png	holediskdeathsandplanet/SandTile3
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/HUD and UI/tex1_16x16_82810437dffcad48_0.png	myerrormessagewindow
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Bighead/Particles Effects Clouds/tex1_128x128_74a6a38fcc02f2b4_14.png	scenarioselectsky/AstroDomeGalaxyS
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Characters/Mario/tex1_256x128_ab7c6426be28a009_14.png	fileselectdatamario/FileSelectDataMario
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Enemies/tex1_128x128_0e6c5f3cf1990526_14.png	dinopackun2/DinoPackunHead|dinopackuntailball/DinoPackunHead.1
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Environment/tex1_128x128_011e83be05160219_14.png	oceanringruinsmove/Net
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Environment/tex1_128x128_cf175626cca47369_142.png	-
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Environment/tex1_128x128_m_02234489f8d5a872_14.png	smallmazeplanet/SMPWall
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Environment/tex1_128x128_m_02234489f8d5a872_14_mip1.png	smallmazeplanet/SMPWall
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Environment/tex1_128x128_m_02234489f8d5a872_14_mip10.png	smallmazeplanet/SMPWall
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/HUD and UI/Thumbs.db	-
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/HUD and UI/tex1_128x128_02870c3b015d8b40_5.png	picturefont/0
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Particles Effects Clouds/tex1_128x128_3a524831af97ceed_1.png	fileselectdataluigi/Noise2|fileselectdatamario/Noise2
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Particles Effects Clouds/tex1_16x32_3310d8af27d0b009_2.png	-
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Unconverted/RMGE01_0250882d_2 y.png	-
+SMG1 HD Textures Full Size PNG (1)	SMG1 HD Textures Full Size PNG/RMG/Wiimote Animations/tex1_128x128_2bc2bcb2db441b70_4.png	mytiltguidance2new
+SMG1-DaredevilMode	riivolution/smg1daredevil_E.xml	disc
+SMG1-DaredevilMode	smg1daredevil/ASM/CheckNewCometLimitTimers_E.bin	disc
+SMG1-DaredevilMode	smg1daredevil/EuEnglish/MessageData/Message.arc	disc
+SMG1-DaredevilMode	smg1daredevil/EuFrench/MessageData/Message.arc	disc
+SMG1-DaredevilMode	smg1daredevil/EuGerman/MessageData/Message.arc	disc
+SMG1-DaredevilMode	smg1daredevil/LayoutData/TitleLogo.arc	disc
+SMG1-DaredevilMode	smg1daredevil/StageData/BattleShipGalaxy/BattleShipGalaxyScenario.arc	disc
+SMG1-DaredevilMode	smg1daredevil/version.info	disc
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/Characters/Icons/tex1_128x128_08189f5c364aaa77_5.dds	-
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/Environments/tex1_128x128_m_a47adeb38e4b4841_14.dds	jumbodeathsandplanet/JumbDeathSandRidge
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/Environments/tex1_256x256_m_06f20207ea29638c_14_arb.dds	greenplanetorbitsky/GreenPlanetSee
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/HUD and UI/tex1_112x96_ffe203801773feea_2.dds	-
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/HUD and UI/tex1_16x16_82810437dffcad48_0.dds	myerrormessagewindow
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/Sky-Clouds/notice.jpg	-
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Bighead/Sky-Stars/tex1_128x128_74a6a38fcc02f2b4_14.dds	scenarioselectsky/AstroDomeGalaxyS
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Characters/Mario/tex1_256x128_ab7c6426be28a009_14.dds	fileselectdatamario/FileSelectDataMario
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Enemies/tex1_128x128_0e6c5f3cf1990526_14.dds	dinopackun2/DinoPackunHead|dinopackuntailball/DinoPackunHead.1
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Environment/tex1_128x128_011e83be05160219_14.dds	oceanringruinsmove/Net
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/HUD and UI/tex1_128x128_02870c3b015d8b40_5.dds	picturefont/0
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Particles Effect Clouds/tex1_128x128_3a524831af97ceed_1.dds	fileselectdataluigi/Noise2|fileselectdatamario/Noise2
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/SB4/Wiimote Animations/tex1_128x128_2bc2bcb2db441b70_4.dds	mytiltguidance2new
+SMG2 HD Textures 4x-1080p DDS	SMG2 HD Textures 4x-1080p DDS/info.txt	-
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/Characters/Icons/tex1_128x128_08189f5c364aaa77_5.dds	-
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/Environments/tex1_128x128_m_a47adeb38e4b4841_14.dds	jumbodeathsandplanet/JumbDeathSandRidge
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/Environments/tex1_256x256_m_06f20207ea29638c_14_arb.dds	greenplanetorbitsky/GreenPlanetSee
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/HUD and UI/tex1_112x96_ffe203801773feea_2.dds	-
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/HUD and UI/tex1_16x16_82810437dffcad48_0.dds	myerrormessagewindow
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/Sky-Clouds/notice.jpg	-
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Bighead/Sky-Stars/tex1_128x128_74a6a38fcc02f2b4_14.dds	scenarioselectsky/AstroDomeGalaxyS
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Characters/Mario/tex1_256x128_ab7c6426be28a009_14.dds	fileselectdatamario/FileSelectDataMario
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Enemies/tex1_128x128_0e6c5f3cf1990526_14.dds	dinopackun2/DinoPackunHead|dinopackuntailball/DinoPackunHead.1
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Environment/tex1_128x128_011e83be05160219_14.dds	oceanringruinsmove/Net
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/HUD and UI/tex1_128x128_02870c3b015d8b40_5.dds	picturefont/0
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Particles Effect Clouds/tex1_128x128_3a524831af97ceed_1.dds	fileselectdataluigi/Noise2|fileselectdatamario/Noise2
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/SB4/Wiimote Animations/tex1_128x128_2bc2bcb2db441b70_4.dds	mytiltguidance2new
+SMG2 HD Textures Full Size DDS	SMG2 HD Textures Full Size DDS/info.txt	-
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Characters/Icons/tex1_128x128_08189f5c364aaa77_5.png	-
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Environments/tex1_128x128_m_a47adeb38e4b4841_14.png	jumbodeathsandplanet/JumbDeathSandRidge
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Environments/tex1_256x256_m_06f20207ea29638c_14_arb.png	greenplanetorbitsky/GreenPlanetSee
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Environments/tex1_256x256_m_06f20207ea29638c_14_arb_mip1.png	greenplanetorbitsky/GreenPlanetSee
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Environments/tex1_256x256_m_06f20207ea29638c_14_arb_mip10.png	greenplanetorbitsky/GreenPlanetSee
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/HUD and UI/tex1_112x96_ffe203801773feea_2.png	-
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/HUD and UI/tex1_16x16_82810437dffcad48_0.png	myerrormessagewindow
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Particles Effects/tex1_32x32_fd70b6cae0bff7ce_3.png	particles/mr_star02_ia
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Sky-Clouds/notice.jpg	-
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Title/Ending/Thumbs.db	-
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Bighead/Upscales/tex1_16x32_6989a1c0d8eb9f4b_1.png	particles/mr_CocoBlur00_i
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Characters/Mario/tex1_256x128_ab7c6426be28a009_14.png	fileselectdatamario/FileSelectDataMario
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Enemies/tex1_128x128_0e6c5f3cf1990526_14.png	dinopackun2/DinoPackunHead|dinopackuntailball/DinoPackunHead.1
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Environment/tex1_128x128_011e83be05160219_14.png	oceanringruinsmove/Net
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Environment/tex1_128x128_m_02234489f8d5a872_14.png	smallmazeplanet/SMPWall
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Environment/tex1_128x128_m_02234489f8d5a872_14_mip1.png	smallmazeplanet/SMPWall
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Environment/tex1_128x128_m_02234489f8d5a872_14_mip10.png	smallmazeplanet/SMPWall
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/HUD and UI/tex1_128x128_02870c3b015d8b40_5.png	picturefont/0
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/SB4/Particles Effect Clouds/tex1_128x128_3a524831af97ceed_1.png	fileselectdataluigi/Noise2|fileselectdatamario/Noise2
+SMG2 HD Textures Full Size PNG	SMG2 HD Textures Full Size PNG/info.txt	-
+SMG64 Holiday Special v1.1	SMG64HS/ASM/MorphItemNeoIce.bin	disc
+SMG64 Holiday Special v1.1	SMG64HS/AudioRes/Info/BgmParam.arc	disc
+SMG64 Holiday Special v1.1	SMG64HS/LayoutData/HitPointMeter.arc	disc
+SMG64 Holiday Special v1.1	SMG64HS/LocalizeData/EuEnglish/MessageData/AbekobeGalaxy.arc	disc
+SMG64 Holiday Special v1.1	SMG64HS/ObjectData/ArrowBoardMetal.arc	disc
+SMG64 Holiday Special v1.1	SMG64HS/StageData/AbekobeGalaxy/AbekobeGalaxyMap.arc	disc
+SMG64 Holiday Special v1.1	SMG64HS/SystemData/ObjNameTable.arc	disc
+SMG64 Holiday Special v1.1	riivolution/smg64hs.xml	disc
+Super Mario Gravity - Demo v1.2	Patcher/GAME-PATCHER.bat	disc
+Super Mario Gravity - Demo v1.2	Patcher/cyggcc_s-1.dll	disc
+Super Mario Gravity - Demo v1.2	ReadMe.txt	-
+Super Mario Gravity - Demo v1.2	Riivolution/SuperMarioGravity_Demo.xml	disc
+Super Mario Gravity - Demo v1.2	SuperMarioGravity_Demo/AudioRes/Info/StageBgmInfo.arc	disc
+Super Mario Gravity - Demo v1.2	SuperMarioGravity_Demo/LayoutData/TitleLogo.arc	disc
+Super Mario Gravity - Demo v1.2	SuperMarioGravity_Demo/LocalizeData/EuEnglish/MessageData/BAND_SchlagzeugZone.arc	disc
+Super Mario Gravity - Demo v1.2	SuperMarioGravity_Demo/ObjectData/BAND_BeckenStaender.arc	disc
+Super Mario Gravity - Demo v1.2	SuperMarioGravity_Demo/StageData/BAND_SchlagzeugZone/BAND_SchlagzeugZoneMap.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Credits.txt	-
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/AudioRes/Info/ActionSound.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/CustomCode/CustomCode_JAP.bin	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/LayoutData/AllStarList.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/LocalizeData/EuDutch/LayoutData/Font.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/ObjectData/Airport.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/ParticleData/Effect.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/SaveGame	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/ScenarioData/AirstripGalaxy.reg	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/StageData/AirstripGalaxy/AirstripGalaxyDemo.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/SystemData/ObjNameTable.arc	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super Mario Starshine/opening.bnr	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/Super_Mario_Starshine_Logo.png	-
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/riivolution/Starshine GLE (JP).xml	disc
+Super Mario Starshine Demo v1.4	Super Mario Starshine Demo v1.4/riivolution/config/SB4E.xml	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/100% Save File/SaveGame/banner.bin	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/Bonus/Wii U Covers/SMG63Jingle.mp3	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/Bonus/Wii U Covers/bootTvTex.png	-
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/Bonus/read me.txt	-
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/Credits.txt	-
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/AudioRes/Info/ActionSound.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/CustomCode/CustomCode_SB4E.bin	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/CustomCode/CustomCode_SB4E.map	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/LayoutData/AllStarList.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/LocalizeData/English/LayoutData/Font.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/ModuleData/product.sel	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/ObjectData/10AmSky.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/ParticleData/Effect.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/ScenarioData/1upGalaxy.reg	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/StageData/1upGalaxy/1upGalaxyLight.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/SystemData/BlueCoinIDRangeTable.arc	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63FULL/galaxies.json	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/SMG63Logo.png	-
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/riivolution/SMG63FULL_JPN.xml	disc
+Super-Mario-Galaxy-63-v1.4.0	Super-Mario-Galaxy-63-v1.4.0/Super Mario Galaxy 63 V1.4/riivolution/config/SB4P.xml	disc
+super-mario-spectral_v11a_dd08f	Changelog.txt	-
+super-mario-spectral_v11a_dd08f	Spectral Logo.png	-
+super-mario-spectral_v11a_dd08f	Spectral/AudioRes/Info/ActionSound.arc	disc
+super-mario-spectral_v11a_dd08f	Spectral/CustomCode/CustomCode_SB4E.bin	disc
+super-mario-spectral_v11a_dd08f	Spectral/CustomCode/CustomCode_SB4E.map	disc
+super-mario-spectral_v11a_dd08f	Spectral/LayoutData/AllStarList.arc	disc
+super-mario-spectral_v11a_dd08f	Spectral/LocalizeData/English/LayoutData/Font.arc	disc
+super-mario-spectral_v11a_dd08f	Spectral/ObjectData/3DLandMetalPlatforms.arc	disc
+super-mario-spectral_v11a_dd08f	Spectral/ParticleData/Effect.arc	disc
+super-mario-spectral_v11a_dd08f	Spectral/ScenarioData/AutumnFallsGalaxy.reg	disc
+super-mario-spectral_v11a_dd08f	Spectral/StageData/AutumnBossZone/AutumnBossZoneMap.arc	disc
+super-mario-spectral_v11a_dd08f	Spectral/SystemData/ObjNameTable.arc	disc
+super-mario-spectral_v11a_dd08f	riivolution/.gitkeep	disc
+super-mario-spectral_v11a_dd08f	riivolution/Readme.md	-
+super-mario-spectral_v11a_dd08f	riivolution/Spectral JAP.xml	disc
+super-mario-spectral_v11a_dd08f	riivolution/config/SB4E.xml	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/AudioRes/SMR.szs	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/JpJapanese/MessageData/Message.arc	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/KrKorean/AudioRes/SMR.szs	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/KrKorean/LayoutData/Font.arc	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/LayoutData/BrosButton.arc	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/MovieData/EndingA.thp	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/ObjectData/AllCompleteImage.arc	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/ParticleData/Effect.arc	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/StageData/AsteroidBlockZone.arc	disc
+super_lillie_galaxy_v440_5c8ec	Lillie1/opening.bnr	disc
+super_lillie_galaxy_v440_5c8ec	README.txt	-
+super_lillie_galaxy_v440_5c8ec	riivolution/Super Lillie Galaxy.xml	disc
+super_mario_galaxy_no_gravity_chall	Super Mario Galaxy No Gravity Challenge v1.0/SMG1 No Gravity Challenge.xml	disc
+super_mario_galaxy_no_gravity_chall	Super Mario Galaxy No Gravity Challenge v1.0/SMG1 No Gravity Challenge/LayoutData	disc
+super_mario_galaxy_no_gravity_chall	Super Mario Galaxy No Gravity Challenge v1.0/SMG1 No Gravity Challenge/StageData/AsteroidBlockZone.arc	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/Bug List and Change Log.txt	-
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/SMGTGS/EuEnglish/MessageData/Message.arc	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/SMGTGS/LayoutData/Font.arc	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/SMGTGS/ObjectData/powerstar.arc	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/SMGTGS/StageData/AsteroidBlockZone.arc	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/SMGTGS/UsEnglish/MessageData/MESSAGE.ARC	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/riivolution/TGS.XML	disc
+super_mario_galaxy_the_green_stars_	Super Mario Galaxy The Green Stars v1.1/riivolution/config/RMGE.xml	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/Camera_storage/AUDIO/1102_MISSING_DATA.mp3	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/Camera_storage/PHOTO/IMG_1493.jpeg	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/Camera_storage/VIDEO/IMG_1478.mp4	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/AudioRes/Info/BgmParam.arc	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/CustomCode/CustomCode_SB4E.bin	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/CustomCode/CustomCode_SB4E.map	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/LayoutData/AllStarList.arc	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/LocalizeData/UsEnglish/LayoutData/Font.arc	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/ObjectData/ArrowGuideTile.arc	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/ScenarioData/BeyondWaterGalaxy.reg	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/DeepBlue/StageData/BeyondUpperZone/BeyondUpperZoneLight.arc	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/Setup.txt	-
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/riivolution/BlueBootup-[JAP].XML	disc
+SuperMarioGalaxyDeepBlue	SuperMarioGalaxyDeepBlue/riivolution/config/SB4E.xml	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/Credits.txt	-
+Superstar Mario Galaxy	Superstar Mario Galaxy/SSMG/AudioRes/Stream/SMG_boss01a_strm.ast	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/SSMG/LayoutData/GameOver.arc	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/SSMG/ObjectData/AstroDomeTower.arc	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/SSMG/StageData/AsteroidBlockZone.arc	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/SSMG/UsEnglish/MessageData/Message.arc	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/riivolution/SSMG.XML	disc
+Superstar Mario Galaxy	Superstar Mario Galaxy/riivolution/config/RMGE.xml	disc
+What If Good Egg Galaxy Used Beta Planets	What If Good Egg Galaxy Used Beta Planets/Beta Egg Galaxy/StageData/BlueStarZone.arc	disc
+What If Good Egg Galaxy Used Beta Planets	What If Good Egg Galaxy Used Beta Planets/Beta Egg Galaxy/UsEnglish/LayoutData/HomeButton.arc	disc
+What If Good Egg Galaxy Used Beta Planets	What If Good Egg Galaxy Used Beta Planets/Beta Egg Galaxy/UsEnglish/MessageData/Message.arc	disc
+What If Good Egg Galaxy Used Beta Planets	What If Good Egg Galaxy Used Beta Planets/Beta Egg Galaxy/UsFrench/LayoutData/HomeButton.arc	disc
+What If Good Egg Galaxy Used Beta Planets	What If Good Egg Galaxy Used Beta Planets/Beta Egg Galaxy/opening.bnr	disc
+What If Good Egg Galaxy Used Beta Planets	What If Good Egg Galaxy Used Beta Planets/riivolution/BetaGoodEggGalaxy.xml	disc
