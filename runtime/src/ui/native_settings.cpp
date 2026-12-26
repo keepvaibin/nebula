@@ -839,6 +839,13 @@ std::vector<ControlsRowInfo> controls_rows() {
     }
     // The phone's own controls are arranged and sized, not bound.
     if (galaxy::input::is_phone(s_controls_device)) {
+#if defined(__ANDROID__)
+        for (const ControlsRow kind : ui::phone_motion_rows(
+                 s_runtime_draft, galaxy::input::g_device_has_gyroscope.load(std::memory_order_relaxed),
+                 galaxy::input::g_device_has_accelerometer.load(std::memory_order_relaxed))) {
+            rows.push_back({kind});
+        }
+#endif
         rows.push_back({ControlsRow::ArrangeTouch});
         if (galaxy::host::touch_controls_present()) {
             for (const ControlsRow kind : {ControlsRow::TouchSize, ControlsRow::TouchOpacity, ControlsRow::TouchVibration,
@@ -1503,6 +1510,14 @@ void adjust_native_setting_unlogged(int delta) {
             // A runtime setting: drafted with the others and applied with them (runtime_draft_changes).
             RuntimeSettings& runtime = s_runtime_draft;
             runtime.co_star = !runtime.co_star;
+            return;
+        }
+        case ControlsRow::PhonePointer:
+        case ControlsRow::PhoneGyroSensitivity:
+        case ControlsRow::PhoneInvertY:
+        case ControlsRow::PhoneShake:
+        case ControlsRow::PhoneShakeSensitivity: {
+            (void)ui::change_phone_motion(info.kind, s_runtime_draft, delta);
             return;
         }
         case ControlsRow::DeviceMotion: {
@@ -6598,6 +6613,18 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         std::snprintf(text, sizeof(text), "TOUCHPAD SENSITIVITY: %.1f",
                       static_cast<double>(tuning.touch_sensitivity));
         return text;
+    case ControlsRow::PhonePointer:
+        return std::string("GYRO POINTER: ") + on_off(s_runtime_draft.phone_gyro_pointer);
+    case ControlsRow::PhoneGyroSensitivity:
+        std::snprintf(text, sizeof(text), "GYRO SENSITIVITY: %.1f", static_cast<double>(s_runtime_draft.phone_gyro_sensitivity));
+        return text;
+    case ControlsRow::PhoneInvertY:
+        return std::string("INVERT POINTER Y: ") + on_off(s_runtime_draft.phone_invert_pointer_y);
+    case ControlsRow::PhoneShake:
+        return std::string("MOTION SHAKE: ") + (s_runtime_draft.phone_shake ? "SHAKE TO SPIN" : "OFF");
+    case ControlsRow::PhoneShakeSensitivity:
+        std::snprintf(text, sizeof(text), "SHAKE SENSITIVITY: %u", s_runtime_draft.phone_shake_sensitivity);
+        return text;
     case ControlsRow::DeviceMotion:
         return std::string("USE DEVICE MOTION WITH CONTROLLER: ") + on_off(s_runtime_draft.device_motion);
     case ControlsRow::GyroSensitivity:
@@ -8129,6 +8156,10 @@ NativeSettingsView build_native_settings_view() {
             if (row == view.selected) {
                 switch (info.kind) {
                 case ControlsRow::CoStar: view.help = "A SECOND PLAYER HELPS WITH A CONTROLLER OR A MOUSE"; break;
+                case ControlsRow::PhonePointer:
+                    view.help = "AIM THE STAR POINTER BY MOVING THE DEVICE. TOUCH STILL WORKS";
+                    break;
+                case ControlsRow::PhoneShake: view.help = "SHAKE THE DEVICE TO SPIN"; break;
                 case ControlsRow::DeviceMotion:
                     view.help = "AIM, TILT AND SHAKE WITH THIS DEVICE WHEN THE CONTROLLER HAS NO GYROSCOPE";
                     break;

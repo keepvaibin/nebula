@@ -231,7 +231,13 @@ SDL_JoystickID g_borrower_id = 0;
 bool g_device_motion_on = false;                   // the setting, as this pump read it
 std::atomic<bool> g_device_gyroscope{false};       // what this device has (GameActivity)
 std::atomic<bool> g_device_accelerometer{false};
-std::atomic<bool> g_device_motion_wanted{false};   // the activity keeps the sensors on for a controller
+// What the activity is to read the sensors for (GameActivity.syncPhoneMotion): 1 a controller, 2 the phone's own gyro
+// pointer, 4 none: the settings are open.
+std::atomic<int> g_device_motion_wanted{0};
+// The phone's choices as the last pump read them (Java's thread feeds the samples).
+std::atomic<bool> g_phone_pointer{false}, g_phone_invert{false}, g_phone_shake{true};
+std::atomic<float> g_phone_gyro_sensitivity{1.0f};
+std::atomic<unsigned> g_phone_shake_sensitivity{3u};
 std::uint64_t g_device_samples = 0u;               // fed to the borrower since it took them
 #endif
 std::array<bool, kMaxPads> g_touch_down{};
@@ -1033,8 +1039,13 @@ void reset_pad_motion(std::size_t index) {
 
 // Which pad this device's sensors move now. Every pump, before the samples: the setting, the controllers and their
 // sensors all change during play. True: the activity has to be told (deviceMotionChanged). g_input_mutex held.
-bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_remote) {
-    g_device_motion_on = settings.device_motion;
+bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_remote, bool settings_open) {
+    g_phone_pointer.store(settings.phone_gyro_pointer, std::memory_order_relaxed);
+    g_phone_invert.store(settings.phone_invert_pointer_y, std::memory_order_relaxed);
+    g_phone_shake.store(settings.phone_shake, std::memory_order_relaxed);
+    g_phone_gyro_sensitivity.store(settings.phone_gyro_sensitivity, std::memory_order_relaxed);
+    g_phone_shake_sensitivity.store(settings.phone_shake_sensitivity, std::memory_order_relaxed);
+    g_device_motion_on = settings.device_motion && !settings_open;
     std::array<galaxy::input::MotionPad, kMaxPads> pads{};
     std::size_t newest = kMaxPads;
     unsigned connected = 0u;
@@ -1079,7 +1090,14 @@ bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_re
     }
     galaxy::input::g_lent_scheme.store(borrower < kMaxPads ? static_cast<int>(scheme_of(g_gamepads[borrower])) : -1,
                                        std::memory_order_relaxed);
-    return g_device_motion_wanted.exchange(borrower < kMaxPads, std::memory_order_acq_rel) != (borrower < kMaxPads);
+    const bool touch_play = settings.input_mode == galaxy::RuntimeInputMode::Phone || settings.input_mode == galaxy::RuntimeInputMode::Auto;
+    const int wanted = settings_open ? 4
+                                     : (borrower < kMaxPads ? 1 : 0) |
+                                           (settings.phone_gyro_pointer && touch_play &&
+                                                    g_device_gyroscope.load(std::memory_order_relaxed)
+                                                ? 2
+                                                : 0);
+    return g_device_motion_wanted.exchange(wanted, std::memory_order_acq_rel) != wanted;
 }
 
 // A sample of this device's sensors into the borrower, as that pad's own. A device with no gyroscope tilts and shakes
@@ -2449,11 +2467,12 @@ void pump_events(int timeout_ms) noexcept {
     // Both take their own locks: read before the input's.
     const galaxy::RuntimeSettings device_settings = galaxy::get_runtime_settings();
     const bool wii_remote = device_settings.device_motion && galaxy::host::wii_remote_state().connected;
+    const bool settings_open = galaxy::render::native_settings_overlay_visible();
 #endif
     {
     const std::lock_guard<std::mutex> lock(g_input_mutex);
 #if defined(__ANDROID__)
-    device_motion_changed = choose_motion_borrower(device_settings, wii_remote);
+    device_motion_changed = choose_motion_borrower(device_settings, wii_remote, settings_open);
     drain_android_pad_sensors();
 #endif
     sample_gamepads();
@@ -2599,6 +2618,7 @@ InputState take_input_state() noexcept {
         if (state.pads[i].connected) state.pads[i].buttons |= g_pad_pressed[i];
         g_pad_pressed[i] = 0u;
     }
+    g_input.device_motion.gyro_x = g_input.device_motion.gyro_y = 0.0f;
     for (PadMotion& motion : g_input.motion) {
         motion.gyro_x = motion.gyro_y = 0.0f;
         motion.touch_dx = motion.touch_dy = 0.0f;
@@ -2644,12 +2664,19 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePhon
     imu.accel[1] = az / SDL_STANDARD_GRAVITY;
     imu.accel[2] = -ay / SDL_STANDARD_GRAVITY;
     sw::MotionSettings settings{};
-    settings.gyro_pointer = false;
+    settings.shake = galaxy::sdl::g_phone_shake.load(std::memory_order_relaxed);
+    settings.shake_sensitivity = static_cast<std::uint8_t>(galaxy::sdl::g_phone_shake_sensitivity.load(std::memory_order_relaxed));
+    settings.gyro_pointer = galaxy::sdl::g_phone_pointer.load(std::memory_order_relaxed);
+    settings.gyro_sensitivity = galaxy::sdl::g_phone_gyro_sensitivity.load(std::memory_order_relaxed);
     const std::uint64_t now_us = galaxy::steady_us();
     const sw::SwitchMotion::Output out = s_motion.feed(imu, dt, now_us, settings);
     std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
     galaxy::sdl::PadMotion& motion = galaxy::sdl::g_input.device_motion;
     motion.imu_live = true;
+    motion.has_gyro = galaxy::sdl::g_device_gyroscope.load(std::memory_order_relaxed);
+    const float up = galaxy::sdl::g_phone_invert.load(std::memory_order_relaxed) ? -out.pointer_y : out.pointer_y;
+    motion.gyro_x = std::clamp(motion.gyro_x + out.pointer_x, -4.0f, 4.0f);
+    motion.gyro_y = std::clamp(motion.gyro_y + up, -4.0f, 4.0f);
     motion.gravity = s_motion.gravity();
     motion.gravity_valid = s_motion.gravity_ready();
     if (out.shake_started) {
@@ -2710,10 +2737,17 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDevi
     galaxy::sdl::g_device_gyroscope.store(gyro != JNI_FALSE, std::memory_order_relaxed);
     galaxy::input::g_device_has_gyroscope.store(gyro != JNI_FALSE, std::memory_order_relaxed);
     galaxy::sdl::g_device_accelerometer.store(accel != JNI_FALSE, std::memory_order_relaxed);
+    galaxy::input::g_device_has_accelerometer.store(accel != JNI_FALSE, std::memory_order_relaxed);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceMotionWanted(JNIEnv*, jclass) {
-    return galaxy::sdl::g_device_motion_wanted.load(std::memory_order_acquire) ? JNI_TRUE : JNI_FALSE;
+extern "C" JNIEXPORT jint JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceMotionWanted(JNIEnv*, jclass) {
+    return galaxy::sdl::g_device_motion_wanted.load(std::memory_order_acquire);
+}
+
+// The on-screen Recentre button: the pointer goes to the picture's middle and holds there a moment.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeRecentre(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
+    galaxy::sdl::g_input.recentre_until_us = galaxy::steady_us() + 100'000u;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceMotion(JNIEnv*, jclass, jint type, jlong time_ns,

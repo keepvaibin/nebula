@@ -5,6 +5,7 @@
 // The CONTROLS page's rows that change a setting: which of them a controller has, and what a step of each does to the draft.
 // Every row here is one of galaxy/ui/settings_keys.inc by its name; settings_transaction_tests.cpp holds the two together.
 
+#include "galaxy/runtime_settings.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/ui/settings_transaction.h"
 
@@ -46,6 +47,11 @@ enum class ControlsRow {
     TouchPlaces,
     ModAction,  // a mod's input action (services/input.md): its place in mod_actions::list
     Reset,
+    PhonePointer,  // the phone's own motion while it is played by touch (Android; runtime_settings phone_*)
+    PhoneGyroSensitivity,
+    PhoneInvertY,
+    PhoneShake,
+    PhoneShakeSensitivity,
 };
 
 // What the controller being set up has: its family's sensors, less what this one lacks.
@@ -113,6 +119,43 @@ inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, 
     }
     rows.push_back(ControlsRow::Reset);
     return rows;
+}
+
+// The phone page's motion rows, by what the device has.
+inline std::vector<ControlsRow> phone_motion_rows(const RuntimeSettings& settings, bool gyroscope, bool accelerometer) {
+    std::vector<ControlsRow> rows;
+    if (gyroscope && accelerometer) {
+        rows.push_back(ControlsRow::PhonePointer);
+        if (settings.phone_gyro_pointer) {
+            rows.push_back(ControlsRow::PhoneGyroSensitivity);
+            rows.push_back(ControlsRow::PhoneInvertY);
+        }
+    }
+    if (accelerometer) {
+        rows.push_back(ControlsRow::PhoneShake);
+        if (settings.phone_shake) rows.push_back(ControlsRow::PhoneShakeSensitivity);
+    }
+    return rows;
+}
+
+// `delta` steps of one of them. False: another kind of row.
+inline bool change_phone_motion(ControlsRow row, RuntimeSettings& settings, int delta) {
+    switch (row) {
+    case ControlsRow::PhonePointer: settings.phone_gyro_pointer = !settings.phone_gyro_pointer; return true;
+    case ControlsRow::PhoneGyroSensitivity: {
+        const float steps = settings.phone_gyro_sensitivity / 0.1f;
+        const float from = delta > 0 ? std::floor(steps + 1e-3f) : std::ceil(steps - 1e-3f);
+        settings.phone_gyro_sensitivity = std::clamp((from + static_cast<float>(delta)) * 0.1f, 0.2f, 5.0f);
+        return true;
+    }
+    case ControlsRow::PhoneInvertY: settings.phone_invert_pointer_y = !settings.phone_invert_pointer_y; return true;
+    case ControlsRow::PhoneShake: settings.phone_shake = !settings.phone_shake; return true;
+    case ControlsRow::PhoneShakeSensitivity:
+        settings.phone_shake_sensitivity = static_cast<unsigned>(std::clamp(
+            static_cast<int>(settings.phone_shake_sensitivity) + delta, 1, static_cast<int>(input::kShakeSensitivitySteps)));
+        return true;
+    default: return false;
+    }
 }
 
 // `delta` steps of a row that sets a controller's tuning. False: another kind of row.

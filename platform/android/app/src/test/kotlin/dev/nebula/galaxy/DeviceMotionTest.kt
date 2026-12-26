@@ -12,23 +12,25 @@ import org.junit.Test
 class DeviceMotionTest {
     @Test
     fun whoTheSensorsAreReadFor() {
-        // in sight, touch controls wanted, a controller wants them -> what is read
-        val table = listOf(
-            listOf(false, false, false) to DeviceMotion.OFF,
-            listOf(false, true, true) to DeviceMotion.OFF,
-            listOf(false, false, true) to DeviceMotion.OFF,
-            listOf(true, true, false) to DeviceMotion.TOUCH,
-            listOf(true, true, true) to DeviceMotion.TOUCH,
-            listOf(true, false, false) to DeviceMotion.OFF,  // the setting off: as before it
-            listOf(true, false, true) to DeviceMotion.CONTROLLER,
-        )
-        for ((given, read) in table) {
-            assertEquals("$given", read, DeviceMotion.listen(given[0], given[1], given[2]))
+        // Every state: out of sight or the settings open, nothing; the touch controls before a controller.
+        for (inSight in listOf(false, true)) {
+            for (touch in listOf(false, true)) {
+                for (wanted in 0..7) {
+                    val read = when {
+                        !inSight || wanted >= DeviceMotion.WANTS_NOTHING -> DeviceMotion.OFF
+                        touch && wanted and DeviceMotion.WANTS_AIM != 0 -> DeviceMotion.TOUCH_AIM
+                        touch -> DeviceMotion.TOUCH
+                        wanted and DeviceMotion.WANTS_CONTROLLER != 0 -> DeviceMotion.CONTROLLER
+                        else -> DeviceMotion.OFF
+                    }
+                    assertEquals("$inSight $touch $wanted", read, DeviceMotion.listen(inSight, touch, wanted))
+                }
+            }
         }
     }
 
-    /** The calls on the sensor service as the activity moves through (in sight, touch controls wanted, controller wants). */
-    private fun calls(steps: List<Triple<Boolean, Boolean, Boolean>>): List<String> {
+    /** The calls on the sensor service as the activity moves through (in sight, touch controls wanted, libmain.so's word). */
+    private fun calls(steps: List<Triple<Boolean, Boolean, Int>>): List<String> {
         val calls = mutableListOf<String>()
         var read = DeviceMotion.OFF
         val sensors = object : DeviceMotion.Sensors {
@@ -40,8 +42,8 @@ class DeviceMotionTest {
                 calls += "start $period"
             }
         }
-        for ((inSight, touch, controller) in steps) {
-            val next = DeviceMotion.listen(inSight, touch, controller)
+        for ((inSight, touch, wanted) in steps) {
+            val next = DeviceMotion.listen(inSight, touch, wanted)
             DeviceMotion.change(read, next, sensors)
             read = next
         }
@@ -53,7 +55,7 @@ class DeviceMotionTest {
         // 2.0.0: registered at SENSOR_DELAY_GAME while in sight with the touch controls wanted, else not, a call a change.
         // Every walk of five states, libmain.so never wanting the sensors.
         for (walk in 0 until (1 shl 10)) {
-            val steps = (0 until 5).map { Triple(walk shr (2 * it) and 1 == 1, walk shr (2 * it + 1) and 1 == 1, false) }
+            val steps = (0 until 5).map { Triple(walk shr (2 * it) and 1 == 1, walk shr (2 * it + 1) and 1 == 1, 0) }
             val before = mutableListOf<String>()
             var listened = false
             for ((inSight, touch, _) in steps) {
@@ -67,12 +69,15 @@ class DeviceMotionTest {
     }
 
     @Test
-    fun aControllerWantsThemFasterAndLetsThemGo() {
-        val play = listOf(Triple(true, false, true), Triple(true, false, true), Triple(true, false, false))
+    fun aControllerOrTheAimWantsThemFasterAndLetsThemGo() {
+        val play = listOf(Triple(true, false, 1), Triple(true, false, 1), Triple(true, false, 0))
         assertEquals(listOf("start 5000", "stop"), calls(play))
-        val touched = listOf(Triple(true, true, false), Triple(true, false, true), Triple(true, true, true), Triple(false, true, true))
         val game = SensorManager.SENSOR_DELAY_GAME
+        val touched = listOf(Triple(true, true, 0), Triple(true, false, 1), Triple(true, true, 1), Triple(false, true, 1))
         assertEquals(listOf("start $game", "stop", "start 5000", "stop", "start $game", "stop"), calls(touched))
+        // The gyro pointer on: faster; the settings open: nothing; closed again: back.
+        val aimed = listOf(Triple(true, true, 0), Triple(true, true, 2), Triple(true, true, 4), Triple(true, true, 2), Triple(true, true, 0))
+        assertEquals(listOf("start $game", "stop", "start 5000", "stop", "start 5000", "stop", "start $game"), calls(aimed))
     }
 
     private fun axes(rotation: Int) = FloatArray(3).also { DeviceMotion.screenAxes(rotation, 1.0f, 2.0f, 3.0f, it) }

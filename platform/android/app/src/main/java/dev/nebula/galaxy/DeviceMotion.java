@@ -12,15 +12,26 @@ final class DeviceMotion {
     static final int TOUCH = 1;
     /** A controller's motion: "Use device motion with controller", its controller having no gyroscope. */
     static final int CONTROLLER = 2;
+    /** The touch controls' remote with the phone's gyroscope aiming too (runtime_settings phone_gyro_pointer). */
+    static final int TOUCH_AIM = 3;
+
+    // libmain.so's word (nativeDeviceMotionWanted), as bits.
+    static final int WANTS_CONTROLLER = 1;
+    static final int WANTS_AIM = 2;
+    /** The settings are open: nothing moves by the sensors there. */
+    static final int WANTS_NOTHING = 4;
 
     /** Aiming by hand: 200 a second, the fastest Android gives without asking for a permission. */
     static final int AIM_PERIOD_US = 5000;
 
-    static int listen(boolean inSight, boolean touchControlsWanted, boolean controllerWants) {
-        if (!inSight) {
+    static int listen(boolean inSight, boolean touchControlsWanted, int wanted) {
+        if (!inSight || (wanted & WANTS_NOTHING) != 0) {
             return OFF;
         }
-        return touchControlsWanted ? TOUCH : controllerWants ? CONTROLLER : OFF;
+        if (touchControlsWanted) {
+            return (wanted & WANTS_AIM) != 0 ? TOUCH_AIM : TOUCH;
+        }
+        return (wanted & WANTS_CONTROLLER) != 0 ? CONTROLLER : OFF;
     }
 
     /** The sensor service, as a change of who is read for uses it. */
@@ -41,7 +52,7 @@ final class DeviceMotion {
             sensors.stop();
         }
         if (to != OFF) {
-            sensors.start(to == CONTROLLER ? AIM_PERIOD_US : SensorManager.SENSOR_DELAY_GAME);
+            sensors.start(to == TOUCH ? SensorManager.SENSOR_DELAY_GAME : AIM_PERIOD_US);
         }
     }
 

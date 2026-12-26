@@ -289,6 +289,12 @@ bool present_gyro(float& x, float& y) noexcept {
     bool any = false;
     x = 0.0f;
     y = 0.0f;
+    // The phone's own gyroscope pointing (it moves only while that setting is on).
+    if (state.device_motion.imu_live) {
+        x += state.device_motion.gyro_x;
+        y += state.device_motion.gyro_y;
+        any = state.device_motion.gyro_x != 0.0f || state.device_motion.gyro_y != 0.0f;
+    }
     for (const sdl::PadMotion& motion : state.motion) {
         if (motion.imu_live) {
             x += motion.gyro_x;
@@ -650,6 +656,17 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     controls_frame.extra = touch_logic(state);
     // No controller in hand: the device's own sensors are the remote's.
     if (pad_count == 0u) {
+#if defined(__ANDROID__)
+        if (galaxy::get_runtime_settings().phone_gyro_pointer && state.device_motion.imu_live && state.device_motion.has_gyro) {
+            controls_frame.device_pointing = true;
+            controls_frame.device_gyro_x = state.device_motion.gyro_x;
+            controls_frame.device_gyro_y = state.device_motion.gyro_y;
+            controls_frame.device_finger_down = state.finger_down;
+        }
+        if (now_us < state.recentre_until_us) {
+            controls_frame.extra.pressed |= in::game_input_bit(in::GameInput::PointerRecenter);
+        }
+#endif
         if (state.device_motion.gravity_valid) {
             controls_frame.device_up = &state.device_motion.gravity;
         }

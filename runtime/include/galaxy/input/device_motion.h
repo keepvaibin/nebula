@@ -58,6 +58,7 @@ struct MotionPad {
 // The host's word on what is lent now (SDL's thread writes; the game's thread and the menu read).
 inline std::atomic<int> g_lent_scheme{-1};
 inline std::atomic<bool> g_device_has_gyroscope{false};
+inline std::atomic<bool> g_device_has_accelerometer{false};
 
 // The device's sensors, on the screen's axes as it is turned (x right, y up, z out of the glass), in a controller's
 // frame (switch_controller.h ImuSample: x right, y out of the face, z toward the player).

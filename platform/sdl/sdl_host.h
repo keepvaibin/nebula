@@ -134,6 +134,7 @@ struct PadMotion {
 };
 
 struct InputState {
+    std::uint64_t recentre_until_us = 0u;  // the on-screen Recentre button was pressed
     // On-screen controls.
     std::uint32_t touch_buttons = 0;
     float touch_stick_x = 0.0f;  // -1..1

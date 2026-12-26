@@ -170,6 +170,12 @@ struct RuntimeSettings {
     bool co_star = false;
     // Android: while the controller has no gyroscope of its own, the device's sensors move it (input/device_motion.h).
     bool device_motion = false;
+    // Android, playing by touch: the device's sensors point, and shaking it spins.
+    bool phone_gyro_pointer = false;
+    float phone_gyro_sensitivity = 1.0f;  // as SchemeTuning::gyro_sensitivity
+    bool phone_invert_pointer_y = false;
+    bool phone_shake = true;
+    unsigned phone_shake_sensitivity = 3u;  // 1 (strong shake) .. 5 (light)
     // The menus' text and everything around it, in percent; 0: as large as the screen's size calls for.
     unsigned menu_text_size = 0u;
     // What the game does when its window loses focus (runtime_settings.ini: focus_loss=keep|pause|mute).

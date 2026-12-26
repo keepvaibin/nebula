@@ -111,6 +111,12 @@ struct LiveControlsFrame {
     // shake spins.
     const galaxy::input::tilt::Vec3* device_up = nullptr;
     bool device_shake = false;
+    // And its gyroscope pointing while the phone is played by touch (runtime_settings phone_gyro_pointer): the turn
+    // since the last sample (pointer units, up positive), and whether a finger is on the picture.
+    bool device_pointing = false;
+    float device_gyro_x = 0.0f;
+    float device_gyro_y = 0.0f;
+    bool device_finger_down = false;
 };
 struct RumbleSelection {
     std::optional<galaxy::input::DeviceKey> device;

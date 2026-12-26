@@ -49,8 +49,10 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private SensorManager sensors;
     private boolean started;          // between onStart and onStop
     private int motionListened;       // whom the phone's sensors are registered for (DeviceMotion, syncPhoneMotion)
+    private android.widget.TextView recentre;
     private final float[] screenSample = new float[3];
     private final float[] phoneGyro = new float[3];
+    private final float[] phoneAccel = new float[3];
     // Controllers' own motion sensors, every sample, to libmain.so.
     private final PadSensors padSensors = new PadSensors(this, new PadSensors.Sink() {
         @Override
@@ -110,7 +112,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeSurfaceReturned();
     static native void nativePhoneMotion(float ax, float ay, float az, float gx, float gy, float gz, long timeNs);
     static native void nativeDeviceSensors(boolean gyroscope, boolean accelerometer);
-    static native boolean nativeDeviceMotionWanted();
+    static native int nativeDeviceMotionWanted();
+    static native void nativeRecentre();
     static native void nativeDeviceMotion(int type, long timeNs, float x, float y, float z);
     static native void nativePanelRate(float hz, float evenHz);
     static native void nativeCutouts(int[] sides);
@@ -560,11 +563,41 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     // motion with controller" (off by default: a hand moving the phone beside a USB-C pad would shake Mario's spin) and
     // only for a controller with no gyroscope of its own; libmain.so says when.
     private void syncPhoneMotion() {
-        final int listen = DeviceMotion.listen(started, controlsWanted, started && nativeDeviceMotionWanted());
+        final int wanted = started ? nativeDeviceMotionWanted() : 0;
+        final int listen = DeviceMotion.listen(started, controlsWanted, wanted);
         if (listen != motionListened && sensorManager() != null) {
             DeviceMotion.change(motionListened, listen, motionSensors);
         }
         motionListened = listen;
+        showRecentre(listen == DeviceMotion.TOUCH_AIM);
+    }
+
+    // The button that puts the gyro pointer back in the middle, shown while the phone's own gyroscope aims: a tap on the
+    // picture presses A, so no tap can do it.
+    private void showRecentre(boolean aiming) {
+        if (recentre == null) {
+            if (!aiming || mLayout == null) {
+                return;
+            }
+            final float density = getResources().getDisplayMetrics().density;
+            recentre = new android.widget.TextView(this);
+            recentre.setText("\u25ce");
+            recentre.setTextSize(30);
+            recentre.setTextColor(0xCCFFFFFF);
+            recentre.setGravity(android.view.Gravity.CENTER);
+            recentre.setContentDescription(getString(R.string.TouchRecenter));
+            final android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            circle.setColor(0x66000000);
+            recentre.setBackground(circle);
+            recentre.setOnClickListener(view -> nativeRecentre());
+            final android.widget.RelativeLayout.LayoutParams place =
+                new android.widget.RelativeLayout.LayoutParams(Math.round(56 * density), Math.round(56 * density));
+            place.leftMargin = Math.round(56 * density);
+            place.topMargin = Math.round(12 * density);
+            mLayout.addView(recentre, place);
+        }
+        recentre.setVisibility(aiming ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 
     // Called by libmain.so (host_window_sdl.cpp, on SDL's thread): a controller began or stopped wanting the sensors.
@@ -620,8 +653,17 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             phoneGyro[0] = x;
             phoneGyro[1] = y;
             phoneGyro[2] = z;
+            // Aiming: each turn as it comes, by the gyroscope's own times.
+            if (motionListened == DeviceMotion.TOUCH_AIM) {
+                nativePhoneMotion(phoneAccel[0], phoneAccel[1], phoneAccel[2], x, y, z, event.timestamp);
+            }
         } else {
-            nativePhoneMotion(x, y, z, phoneGyro[0], phoneGyro[1], phoneGyro[2], event.timestamp);
+            phoneAccel[0] = x;
+            phoneAccel[1] = y;
+            phoneAccel[2] = z;
+            if (motionListened == DeviceMotion.TOUCH) {
+                nativePhoneMotion(x, y, z, phoneGyro[0], phoneGyro[1], phoneGyro[2], event.timestamp);
+            }
         }
     }
 

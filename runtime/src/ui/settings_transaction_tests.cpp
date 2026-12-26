@@ -1160,6 +1160,23 @@ void pages() {
             expect(change_touch(row, draft.touch, 1), "a row of the phone's controls");
             for (const std::string& one : changed_rows(draft, start)) reached.insert(one);
         }
+        // The phone's motion rows, with every one of them on the page.
+        for (const ControlsRow row : phone_motion_rows(
+                 [] { galaxy::RuntimeSettings on; on.phone_gyro_pointer = true; return on; }(), true, true)) {
+            unsigned moved = 0u;
+            for (const int delta : {1, -1}) {
+                SettingsValues start;
+                start.runtime.phone_gyro_pointer = true;
+                start.runtime.phone_gyro_sensitivity = 1.0f;
+                SettingsValues draft = start;
+                expect(change_phone_motion(row, draft.runtime, delta), "a row of the phone's motion");
+                const std::vector<std::string> changed = changed_rows(draft, start);
+                expect(changed.size() <= 1u, "one row of CONTROLS is one change: " + listed(changed));
+                for (const std::string& one : changed) reached.insert(one);
+                moved += changed.empty() ? 0u : 1u;
+            }
+            expect(moved != 0u, "a phone's motion row that changes nothing");
+        }
         all_reached(Page::Controls, reached, {"InputMode", "CoStar", "DeviceMotion"});  // the menu's own rows, below
     }
 }

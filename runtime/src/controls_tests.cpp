@@ -2252,6 +2252,30 @@ void test_device_motion() {
                galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, stick, borrowing) == stick_rows,
            "with its own gyroscope nothing is lent");
 
+    // The phone's motion rows, by what it has and what is on.
+    {
+        galaxy::RuntimeSettings phone;
+        expect(!phone.phone_gyro_pointer && phone.phone_shake && phone.phone_shake_sensitivity == 3u,
+               "by default the phone's pointer does not move by itself, and shaking spins as before");
+        const auto rows_of = [&phone](bool gyroscope, bool accelerometer) {
+            return galaxy::ui::phone_motion_rows(phone, gyroscope, accelerometer);
+        };
+        expect(rows_of(true, true) == std::vector<ControlsRow>{ControlsRow::PhonePointer, ControlsRow::PhoneShake,
+                                                              ControlsRow::PhoneShakeSensitivity},
+               "pointer off: its switch and the shake's rows");
+        expect(rows_of(false, true).size() == 2u && rows_of(false, false).empty(), "rows only for sensors the device has");
+        expect(galaxy::ui::change_phone_motion(ControlsRow::PhonePointer, phone, 1) && phone.phone_gyro_pointer &&
+                   has(rows_of(true, true), ControlsRow::PhoneGyroSensitivity) && has(rows_of(true, true), ControlsRow::PhoneInvertY),
+               "pointer on: its sensitivity and invert");
+        (void)galaxy::ui::change_phone_motion(ControlsRow::PhoneShake, phone, 1);
+        expect(!phone.phone_shake && phone.phone_gyro_pointer && !has(rows_of(true, true), ControlsRow::PhoneShakeSensitivity),
+               "shake off leaves the aim");
+        for (int i = 0; i < 80; ++i) (void)galaxy::ui::change_phone_motion(ControlsRow::PhoneGyroSensitivity, phone, 1);
+        expect(std::fabs(phone.phone_gyro_sensitivity - 5.0f) < 1e-3f, "sensitivity stops at 5");
+        for (int i = 0; i < 80; ++i) (void)galaxy::ui::change_phone_motion(ControlsRow::PhoneGyroSensitivity, phone, -1);
+        expect(std::fabs(phone.phone_gyro_sensitivity - 0.2f) < 1e-3f, "and at 0.2");
+    }
+
     // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
     expect(format_controls_settings(defaults).find("tune.xbox.gyro_sensitivity") == std::string::npos &&
                format_controls_settings(defaults).find("tune.xbox.shake_sensitivity") == std::string::npos,
