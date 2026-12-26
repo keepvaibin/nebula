@@ -96,6 +96,15 @@ template <typename Fn>
     return loaded != nullptr ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(loaded, name))) : nullptr;
 }
 
+// Whether Windows has Media Foundation (the N and KN editions come without it): its libraries are delay-loaded, and the
+// first call into a missing one raises the loader's exception instead of failing, so everything that calls it asks here
+// first. MF.dll (the list of cameras) is asked with the other two: one feature pack brings all three.
+[[nodiscard]] inline bool media_foundation_present() noexcept {
+    static const bool present = system_module(L"mfplat.dll") != nullptr && system_module(L"mfreadwrite.dll") != nullptr &&
+                                system_module(L"mf.dll") != nullptr;
+    return present;
+}
+
 // SetThreadDescription (Windows 10 1607): E_NOTIMPL before it (the thread keeps no name).
 inline HRESULT set_thread_description(HANDLE thread, PCWSTR name) noexcept {
     using Fn = HRESULT(WINAPI*)(HANDLE, PCWSTR);

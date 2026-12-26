@@ -4,7 +4,8 @@ Whether Windows programs (PE32+ .exe and .dll) load on Windows 7 SP1 x64 as it s
 compatibility layer: every DLL a program imports at load time must be one Windows 7 SP1 x64 has in its system folder
 (WINDOWS7_DLLS) or one that ships beside the program (--beside, and the game's own modules), and no function it
 imports may be one Windows 7 lacks (LATER_FUNCTIONS: Windows 8, 8.1, 10 and 11 additions, and those Windows 7 has only
-after an optional update). A program reaches those through GetProcAddress, where it can do without them.
+after an optional update). A program reaches those through GetProcAddress, where it can do without them. Nor may it import
+at load time a DLL that only the N and KN editions of any Windows lack (FEATURE_PACK_DLLS).
 
 Delay-loaded imports are checked by the same rules: a delay-loaded function Windows 7 lacks fails at its first call.
 GUARDED names the few delay-loaded ones the programs call only after a check that Windows has them, or that stand-ins
@@ -30,6 +31,13 @@ oleaut32.dll opengl32.dll pdh.dll powrprof.dll propsys.dll psapi.dll rpcrt4.dll 
 shlwapi.dll sspicli.dll urlmon.dll user32.dll userenv.dll usp10.dll uxtheme.dll version.dll wevtapi.dll winhttp.dll
 wininet.dll winmm.dll winspool.drv wintrust.dll wldap32.dll ws2_32.dll wtsapi32.dll xinput9_1_0.dll winusb.dll
 windowscodecs.dll mfuuid.dll
+""".split())
+
+# The DLLs Windows 7 to 11 have but their N and KN editions do not (Media Foundation and the older media parts come with
+# the Media Feature Pack only): imported at load time, the program does not start there ("MF.dll was not found", 2.0.0). A
+# program delay-loads them and asks galaxy::win::media_foundation_present() (windows_later.h) before the first call.
+FEATURE_PACK_DLLS = frozenset("""
+mf.dll mfplat.dll mfreadwrite.dll mfplay.dll mfcore.dll evr.dll dxva2.dll wmvcore.dll wmasf.dll wmp.dll msmpeg2vdec.dll
 """.split())
 
 # The Visual C++ 2015-2022 runtime's DLLs (lower case; the api-ms-win-crt- API sets are matched by their prefix).
@@ -234,6 +242,9 @@ def problems(imports, beside=()):
         key = dll.lower()
         how = "delay-loaded " if delayed else ""
         if is_runtime(dll):
+            continue
+        if key in FEATURE_PACK_DLLS and not delayed:
+            out.append(f"{dll}: Windows N and KN do not have it (delay-load it, and ask before the first call)")
             continue
         if key not in allowed:
             if not guarded(dll, "*", delayed):

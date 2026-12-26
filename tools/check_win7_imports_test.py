@@ -123,6 +123,16 @@ class Win7Imports(unittest.TestCase):
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"{dll}: not a DLL", out)
 
+    def test_a_load_time_import_the_n_editions_lack_fails(self):
+        # 2.0.0's three programs: MF.dll at load time, its two companions delay-loaded.
+        for dll in ("MF.dll", "MFPlat.DLL", "MFReadWrite.dll"):
+            with self.subTest(dll=dll):
+                code, out = run(image(CLEAN + [(dll, ["MFEnumDeviceSources"])]))
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{dll}: Windows N and KN do not have it", out)
+                code, out = run(image(CLEAN, [(dll, ["MFEnumDeviceSources"])]))
+                self.assertEqual(code, 0, out)
+
     def test_an_unguarded_delay_load_still_fails(self):
         code, out = run(image(CLEAN, [("USER32.dll", ["GetDpiForSystem"])]))
         self.assertEqual(code, 1, out)

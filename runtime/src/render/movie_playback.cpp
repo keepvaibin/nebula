@@ -376,13 +376,7 @@ void copy_hdr10_to_movie_planes(const std::uint8_t* y, std::ptrdiff_t y_pitch, c
 #if defined(_WIN32)
 namespace {
 
-// Media Foundation is delay-loaded: on a Windows edition without it the first call into it would raise the loader's
-// exception instead of failing, so everything that calls it asks here first (its two libraries, loaded once).
-bool media_foundation_present() {
-    static const bool present = galaxy::win::system_module(L"mfplat.dll") != nullptr &&
-                                galaxy::win::system_module(L"mfreadwrite.dll") != nullptr;
-    return present;
-}
+using galaxy::win::media_foundation_present;
 
 // The GPU's video decoder for every movie: Media Foundation uses it only through a D3D device manager. Made once, ahead
 // of the first movie (MoviePlayback::configure), so a movie's first frames are not held up by it; null where the

@@ -154,7 +154,7 @@ function(nebula_host_delay_loads target)
         # And the FidelityFX libraries' SetThreadDescription, looked up (the file's comment; dxgi.dll is for their
         # CreateDXGIFactory2).
         target_sources(${target} PRIVATE native/host/windows7_imports_win32.cpp)
-        target_link_options(${target} PRIVATE /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll /DELAYLOAD:d3d11.dll
+        target_link_options(${target} PRIVATE /DELAYLOAD:MF.dll /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll /DELAYLOAD:d3d11.dll
             /DELAYLOAD:winhttp.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
             /DELAYLOAD:api-ms-win-core-winrt-error-l1-1-1.dll /IGNORE:4199)
         target_link_libraries(${target} PRIVATE delayimp)

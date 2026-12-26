@@ -15,6 +15,7 @@
 // (luma_capture_apple.mm), the system asking the player on the first open and a refusal ending the item as ABSENT.
 #include "galaxy/luma_capture_service.h"
 #include "galaxy/luma_mod_memory.h"
+#include "galaxy/windows_later.h"
 
 #include <luma_capture.h>
 
@@ -464,6 +465,9 @@ std::int32_t run_microphone(Item& item) {
 
 // The first video capture source until stop, converted to RGBA rows top first.
 std::int32_t run_camera(Item& item) {
+    if (!galaxy::win::media_foundation_present()) {
+        return LUMA_E_ABSENT;  // Windows N and KN: no camera to find, as on a PC without one
+    }
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool started = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
     IMFAttributes* find = nullptr;
