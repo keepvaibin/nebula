@@ -1,20 +1,53 @@
-// A path as text, UTF-8 on every host: path.string() is the system's code page on Windows and throws on a name it cannot hold.
+// A path as text, UTF-8 on every host, for any name: path.string() is the system's code page on Windows and throws on a name
+// it cannot hold, path.u8string() throws on one that is no text. Code that reads players' files converts a path here alone
+// (tools/check_path_text.py).
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace galaxy {
 
+// Where a path's name stops being text, or npos: Windows allows half a surrogate pair in a name, which UTF-8 has no form for.
+[[nodiscard]] inline std::size_t path_text_end(const std::filesystem::path::string_type& name, std::size_t from = 0) noexcept {
+    if constexpr (sizeof(std::filesystem::path::value_type) == 2u) {
+        for (std::size_t i = from; i < name.size(); ++i) {
+            const auto unit = static_cast<char16_t>(name[i]);
+            if (unit < 0xD800u || unit > 0xDFFFu) continue;
+            const auto next = i + 1u < name.size() ? static_cast<char16_t>(name[i + 1u]) : char16_t{0};
+            if (unit > 0xDBFFu || next < 0xDC00u || next > 0xDFFFu) return i;
+            ++i;
+        }
+    }
+    return std::filesystem::path::string_type::npos;
+}
+
+// Whether path_text's text is the path: text_path of it finds the file.
+[[nodiscard]] inline bool path_has_text(const std::filesystem::path& path) noexcept {
+    return path_text_end(path.native()) == std::filesystem::path::string_type::npos;
+}
+
+// The path with U+FFFD for each half of a pair: what a player or a log is shown of it. The standard's conversions throw on
+// such a name, and one file of it in a mod ended the whole list of mods, or every texture pack.
+[[nodiscard]] inline std::filesystem::path path_shown(const std::filesystem::path& path) {
+    std::filesystem::path::string_type name = path.native();
+    for (std::size_t at = 0; (at = path_text_end(name, at)) != std::filesystem::path::string_type::npos; ++at) {
+        name[at] = static_cast<std::filesystem::path::value_type>(0xFFFDu);
+    }
+    return std::filesystem::path(std::move(name));
+}
+
 [[nodiscard]] inline std::string path_text(const std::filesystem::path& path) {
-    const std::u8string text = path.u8string();
+    const std::u8string text = path_has_text(path) ? path.u8string() : path_shown(path).u8string();
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
 // The same with '/' between the parts on every host (generic_string() throws on Windows as string() does).
 [[nodiscard]] inline std::string generic_path_text(const std::filesystem::path& path) {
-    const std::u8string text = path.generic_u8string();
+    const std::u8string text = path_has_text(path) ? path.generic_u8string() : path_shown(path).generic_u8string();
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 

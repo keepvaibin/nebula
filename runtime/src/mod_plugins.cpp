@@ -1464,7 +1464,7 @@ void reload_step() {
 
 // A picture a texture pack reads (texture_pack.h): .png or .dds, in any case.
 bool pack_picture(const std::filesystem::path& file) {
-    std::string extension = file.extension().string();
+    std::string extension = galaxy::path_text(file.extension());
     for (char& c : extension) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
     return extension == ".png" || extension == ".dds";
 }

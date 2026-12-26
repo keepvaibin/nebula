@@ -4,6 +4,7 @@
 
 #include "galaxy/render/texture_pack.h"
 #include "galaxy/cpu_count.h"
+#include "galaxy/path_text.h"
 #include "galaxy/texture_categories.h"
 
 #include "galaxy/crash_report.h"
@@ -31,21 +32,16 @@ constexpr std::string_view kDolphinKept = ".dolphin";
 
 // A name in lower case if it is ASCII (pack names are), else empty.
 std::string ascii_lower(const std::filesystem::path& name) {
-    const std::u8string text = name.u8string();
     std::string out;
-    for (const char8_t c : text) {
-        if (c == 0 || c > 0x7F) return {};
+    for (const char c : galaxy::path_text(name)) {
+        if (c == 0 || static_cast<unsigned char>(c) > 0x7F) return {};
         out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
     }
     return out;
 }
 
-std::string display(const std::u8string& text) {
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
-}
-
 std::string display(const std::filesystem::path& path) {
-    return display(path.u8string());
+    return galaxy::path_text(path);
 }
 
 std::filesystem::path from_utf8(std::string_view text) {
@@ -300,17 +296,17 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
                 // Beside the game folders only the pictures of the game's textures are the pack's, not its other pictures.
                 if (!beside) ++index->files;
                 if (galaxy::textures::is_dolphin_pack_name(stem)) {
-                    if (!beside) index->dolphin.push_back(display(relative.generic_u8string()));
+                    if (!beside) index->dolphin.push_back(galaxy::generic_path_text(relative));
                     continue;
                 }
-                const std::string folder = display(relative.parent_path().generic_u8string());
+                const std::string folder = galaxy::generic_path_text(relative.parent_path());
                 const std::optional<galaxy::textures::PackFileName> name = galaxy::textures::parse_pack_file(folder, stem);
                 if (!name) continue;
                 std::array<std::uint64_t, 2> keys = name->keys;
                 if (index->named) {
                     const std::uint64_t key = galaxy::textures::pack_file_key(*name);
                     if (galaxy::textures::find_name(key) == nullptr) {
-                        if (name->level == 0u && !beside) index->unknown.push_back(display(relative.generic_u8string()));
+                        if (name->level == 0u && !beside) index->unknown.push_back(galaxy::generic_path_text(relative));
                         continue;
                     }
                     keys = {key, key};

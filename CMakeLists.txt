@@ -1441,4 +1441,9 @@ if(Python3_EXECUTABLE)
                 --targets "${CMAKE_BINARY_DIR}/gpu_shared_targets.tsv" --root "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME galaxy_gpu_shared_check_tests
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_gpu_shared_test.py")
+    # A player's file name becomes text in one place, which takes any name (runtime/include/galaxy/path_text.h).
+    add_test(NAME galaxy_path_text_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_path_text.py")
+    add_test(NAME galaxy_path_text_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_path_text_test.py")
 endif()

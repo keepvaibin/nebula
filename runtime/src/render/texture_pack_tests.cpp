@@ -796,6 +796,32 @@ void test_names_like_levels(const std::filesystem::path& root) {
            "like a level: a game's texture whose own name ends in _mip3 is replaced, with its custom level 1");
 }
 
+#if defined(_WIN32)
+// A file whose name is no text (half a surrogate pair, which Windows allows): it is named in the log and left out, and every
+// other file of every pack stays in use. A folder of such a name is read like any other.
+void test_names_no_text(const std::filesystem::path& root) {
+    const std::vector<std::uint8_t> pixels(8u * 8u * 4u, 9u);
+    const std::filesystem::path first = root / "no-text-1";
+    const std::filesystem::path second = root / "no-text-2";
+    const std::wstring half = L"half\xDC00";
+    for (const std::filesystem::path& file : {first / "Coin.png", first / half / "Model" / "Body.png", second / "IconCmpr.png"}) {
+        std::filesystem::create_directories(file.parent_path());
+        expect(write_png(file, 8u, 8u, pixels.data()), "no text: a picture is written");
+    }
+    std::filesystem::copy_file(first / "Coin.png", first / (half + L".png"));
+    std::filesystem::copy_file(first / "Coin.png", first / half / (half + L".dds"));
+    try {
+        const auto index = TexturePacks::build_index(std::vector<std::filesystem::path>{first, second}, {}, 1u);
+        expect(index->names.contains(name_hash("Coin")) && index->names.contains(name_hash("Model/Body")) &&
+                   index->names.contains(name_hash("IconCmpr")) && index->names.size() == 3u,
+               "no text: the good files of every pack are in use");
+        expect(index->files == 5u && index->unknown.size() == 2u, "no text: the bad ones are counted and named in the log");
+    } catch (const std::exception& error) {
+        expect(false, error.what());
+    }
+}
+#endif
+
 // The texture store with a pack: the original shows first, the replacement takes its place at a frame begin, and
 // turning packs off brings the original back. Dump mode writes the original under the name the pack uses.
 void test_cache(Gpu& gpu, const std::filesystem::path& root) {
@@ -1411,6 +1437,9 @@ int main() {
     test_beside_game_folder(root);
     test_pack_layouts(root);
     test_names_like_levels(root);
+#if defined(_WIN32)
+    test_names_no_text(root);
+#endif
     test_reload(root);
     Gpu gpu;
     if (!gpu.create()) {

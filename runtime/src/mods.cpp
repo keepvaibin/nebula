@@ -58,8 +58,7 @@ std::string lower(std::string_view s) {
 bool same_name(std::string_view a, std::string_view b) { return lower(a) == lower(b); }
 
 std::string utf8_name(const fs::path& path) {
-    const std::u8string u = path.filename().u8string();
-    return std::string(u.begin(), u.end());
+    return galaxy::path_text(path.filename());
 }
 
 fs::path from_utf8(std::string_view s) {
@@ -1219,8 +1218,7 @@ std::string code_hash(const fs::path& library) {
     if (files.empty()) return {};
     Sha256 hash;
     for (const fs::path& file : files) {
-        const std::u8string name = file.filename().u8string();
-        hash.part({reinterpret_cast<const char*>(name.data()), name.size()});
+        hash.part(utf8_name(file));
         const std::string content = file_hash(file);
         if (content.empty()) return {};
         hash.part(content);
@@ -1277,8 +1275,8 @@ std::string old_code_hash(const fs::path& library) {
         for (std::size_t i = 0; i < size; ++i) hash = (hash ^ static_cast<unsigned char>(bytes[i])) * 1099511628211ull;
     };
     for (const fs::path& file : files) {
-        const std::u8string name = file.filename().u8string();
-        add(reinterpret_cast<const char*>(name.c_str()), name.size() + 1u);
+        const std::string name = utf8_name(file);
+        add(name.c_str(), name.size() + 1u);
         std::ifstream in(file, std::ios::binary);
         if (!in) return {};
         char buffer[65536];
@@ -3557,12 +3555,17 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
     for (auto& [key, file] : chosen) plan.files.push_back(std::move(file));
     grant_libraries_for_users(plan.plugins, libraries.all);
     // The plan is lines of tab-separated fields: a name holding a tab or a line end would be read as other fields or
-    // another line by the cooker, so such a file is left out and named.
+    // another line by the cooker, and one that is no text (path_has_text) names no file there, so such a file is left out
+    // and named.
     const auto plain = [](const std::string& text) { return text.find_first_of("\t\r\n") == std::string::npos; };
+    const auto why = [](const fs::path& host) {
+        return galaxy::path_has_text(host) ? "its name holds a tab or a line end" : "its name is no valid text";
+    };
+    const auto plain_host = [&plain](const fs::path& host) { return galaxy::path_has_text(host) && plain(galaxy::path_text(host)); };
     const auto keep_files = [&](std::vector<ModPlan::File>& list, const char* what) {
         std::erase_if(list, [&](const ModPlan::File& file) {
-            if (plain(file.disc) && plain(galaxy::path_text(file.host))) return false;
-            plan.notes.push_back(std::string(what) + " " + galaxy::path_text(file.host) + " is not used: its name holds a tab or a line end");
+            if (plain(file.disc) && plain_host(file.host)) return false;
+            plan.notes.push_back(std::string(what) + " " + galaxy::path_text(file.host) + " is not used: " + why(file.host));
             return true;
         });
     };
@@ -3570,13 +3573,13 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
     keep_files(plan.merges, "the merge file");
     keep_files(plan.materials, "the material file");
     std::erase_if(plan.patches, [&](const ModPlan::Patch& patch) {
-        if (plain(patch.entry) && plain(patch.disc) && plain(galaxy::path_text(patch.host))) return false;
-        plan.notes.push_back(patch.mod_id + ": " + galaxy::path_text(patch.host) + " is not used: its name holds a tab or a line end");
+        if (plain(patch.entry) && plain(patch.disc) && plain_host(patch.host)) return false;
+        plan.notes.push_back(patch.mod_id + ": " + galaxy::path_text(patch.host) + " is not used: " + why(patch.host));
         return true;
     });
     std::erase_if(plan.textures, [&](const ModPlan::Patch& texture) {
-        if (plain(texture.entry) && plain(galaxy::path_text(texture.host))) return false;
-        plan.notes.push_back(texture.mod_id + ": " + galaxy::path_text(texture.host) + " is not checked: its name holds a tab or a line end");
+        if (plain(texture.entry) && plain_host(texture.host)) return false;
+        plan.notes.push_back(texture.mod_id + ": " + galaxy::path_text(texture.host) + " is not checked: " + why(texture.host));
         return true;
     });
     if (!record_session) return plan;

@@ -59,8 +59,7 @@ std::string lower(std::string text) {
 }
 
 std::string utf8(const fs::path& path) {
-    const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return galaxy::path_text(path);
 }
 
 fs::path from_utf8(const std::string& text) {
@@ -348,8 +347,7 @@ void lift_top_folder(const fs::path& staging) {
 
 // A file's path inside its mod folder, '/'-separated UTF-8.
 std::string relative_key(const fs::path& file, const fs::path& root) {
-    const std::u8string text = file.lexically_relative(root).generic_u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return galaxy::generic_path_text(file.lexically_relative(root));
 }
 
 // Every file of a mod folder by its path inside it, with its size; clutter left out.
