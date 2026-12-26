@@ -895,7 +895,43 @@ void check_latency_pacer() {
     if (!none.calls.empty() || pacer.bound()) failed("an incomplete table or no vendor drives nothing");
 }
 
+// Slots no present reached any more (PresentDepth::unreached), at 165 Hz with pictures ready in half a refresh: two a second
+// step the depth up once in play; it comes down after eight clean seconds, as after a spell of hitches, and raised a second
+// time it stays until the screen is covered (the ready times ask for less: it went down and up every eleven seconds). One
+// a second, a stall's, moves nothing.
+void check_unreached() {
+    constexpr std::int64_t unit = 1'000'000'000 / 165;
+    PresentDepth depth;
+    std::int64_t at = 1'000'000'000;
+    unsigned steps = 0u;
+    const auto play = [&](unsigned seconds, unsigned unreached, bool covered) {
+        for (unsigned n = 0u; n < seconds * 165u; ++n, at += unit) {
+            depth.allow(covered, false);
+            if (n % 165u < unreached) depth.unreached();
+            depth.observe(at, at, at, unit / 2, unit, unit / 2);
+            steps += depth.take_steps_in_play();
+        }
+        return (depth.depth(unit, unit, 2 * unit, unit) + unit / 2) / unit;
+    };
+    const auto check = [&](const char* what, std::int64_t refreshes, std::int64_t wanted, unsigned stepped) {
+        if (refreshes == wanted && steps == stepped) return;
+        std::printf("FAIL: slots not reached: %s: %lld refreshes, %u steps in play; %lld and %u wanted\n", what,
+                    static_cast<long long>(refreshes), steps, static_cast<long long>(wanted), stepped);
+        ++failures;
+    };
+    (void)depth.depth(unit, unit, 2 * unit, unit);
+    check("the start", play(3, 0, true), 1, 0u);
+    check("one a second", play(20, 1, false), 1, 0u);
+    check("two a second", play(6, 2, false), 2, 1u);
+    check("ten seconds with none", play(10, 0, false), 1, 2u);
+    check("two a second again", play(6, 2, false), 2, 3u);
+    check("a minute with none", play(60, 0, false), 2, 3u);
+    check("the screen covered", play(3, 0, true), 1, 3u);
+    check("play after it", play(20, 0, false), 1, 3u);
+}
+
 int main() {
+    check_unreached();
     check_latency_pacer();
     check_slot_phase();
     check_initial_depth();

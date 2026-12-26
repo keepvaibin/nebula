@@ -12,6 +12,7 @@
 // monitor would have shown the fault.
 #include "galaxy/render/display_rate.h"
 #include "galaxy/render/frame_schedule.h"
+#include "galaxy/render/present_clock.h"
 #include "galaxy/render/present_in_flight.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/variable_refresh.h"
@@ -152,6 +153,8 @@ struct Launch {
     double moved_at_s = 0.0;  // when the window moves to `second`, or its mode changes (0: never)
     MonitorKind second{};
     double remade_at_s = 0.0;  // when the swap chain is made again (a resize; 0: never)
+    double longer_at_s = 0.0;  // when the compositor begins to hold a picture a refresh longer (0: never), and when it stops
+    double longer_to_s = 1e9;
 };
 
 struct Outcome {
@@ -183,12 +186,15 @@ public:
         counted_from_ = end - 4 * kFrequency;
         counted_to_ = end;
         moved_ = l_.moved_at_s > 0.0 ? begin + ms(l_.moved_at_s * 1000.0) : std::numeric_limits<std::int64_t>::max();
-        // The start: whole pictures as they come, with no slot.
+        // The start: whole pictures as they come, with no slot. The game says that it loads, and that it plays from then on.
+        g_scene_loading.store(1);
+        g_screen_covered.store(0);
         while (now_ < play) {
             const std::int64_t due = now_ + ms(1000.0 / l_.start_hz * chance(0.9, 1.1));
             present(0, 0.0, ms(0.5));
             until(due);
         }
+        g_scene_loading.store(0);
         // Play: 60 steps a second, each list a few milliseconds after its step.
         const std::int64_t menu = l_.screen == Screen::Menu ? play + 3 * kFrequency : end;
         std::int64_t step = 0;
@@ -339,6 +345,8 @@ private:
             ask_ = true;
             if (l_.old_rate) old_clock_ = OldVblankClock{};
         }
+        const double at_s = static_cast<double>(now_ - begin_) / static_cast<double>(kFrequency);
+        monitor_.hold = l_.hold + (l_.longer_at_s > 0.0 && at_s >= l_.longer_at_s && at_s < l_.longer_to_s ? 1 : 0);
         if (l_.remade_at_s > 0.0 && first_id_ == 1u && now_ >= begin_ + ms(l_.remade_at_s * 1000.0)) {
             first_id_ = id_ + 1u;
             last_call_ = 0;
@@ -394,7 +402,7 @@ private:
             // The frame latency object: the present before is taken for its refresh.
             if (monitor_.queued(id - 1u)) {
                 const std::int64_t taken = monitor_.shows(id - 1u) -
-                                           (monitor_.variable ? 0 : static_cast<std::int64_t>((l_.hold + 1) * monitor_.period));
+                                           (monitor_.variable ? 0 : static_cast<std::int64_t>((monitor_.hold + 1) * monitor_.period));
                 until(taken + ms(chance(0.0, 0.05)));
             }
         } else {
@@ -874,6 +882,57 @@ void test_present_wait() {
     check(o.shown_hz >= 238.5 && o.depth == 3u, "240 Hz, two refreshes held: " + figure(o.shown_hz) + " a second, " + std::to_string(o.depth) + " in flight");
 }
 
+// The system begins to hold every picture a refresh longer in the middle of play (a window it composes again), for good or
+// for three seconds. 2.0.0 kept the display lead of the start until the screen was next covered: no present reached the
+// slot after the one before it, and 165 Hz showed 78 to 80 pictures a second, whatever the renderer.
+void test_held_longer() {
+    double least = 1e9;
+    for (const double hz : {120.0, 144.0, 165.0, 240.0}) {
+        for (const Api api : {Api::Direct3D12, Api::Direct3D11, Api::Vulkan, Api::VulkanWaits}) {
+            for (const int hold : {0, 1}) {
+                for (const double seconds : {3.0, 1e9}) {
+                    Launch l;
+                    l.monitor = {hz, hz, false};
+                    l.api = api;
+                    l.hold = hold;
+                    l.gpu_ms = 1.5;
+                    l.longer_at_s = l.start_s + 3.0;
+                    l.longer_to_s = l.longer_at_s + seconds;
+                    const Outcome o = Game(l).run();
+                    least = std::min(least, o.shown_hz / hz);
+                    check(o.shown_hz >= hz - 1.5, text(l) + ", held one longer in play: " + figure(o.shown_hz) + " a second");
+                }
+            }
+        }
+    }
+    std::printf("held a refresh longer from the third second of play on: the least %.1f %% of the monitor's rate\n", least * 100.0);
+}
+
+// Pictures that fill most of a refresh, the card's or the render thread's work: each is made in time when it starts a
+// refresh sooner, and the lead goes there in play too; and once more when the compositor then holds pictures a refresh
+// longer. 2.0.0's stayed: 134 of 165 with 5 ms on the card, 153 of 240 with 3.5 ms, on Vulkan; 78 and 101 after the hold.
+void test_full_slots() {
+    struct Work {
+        double hz, draw_ms, gpu_ms;
+    };
+    for (const Work w : {Work{144.0, 1.2, 5.0}, Work{144.0, 5.0, 1.0}, Work{165.0, 1.2, 5.0}, Work{240.0, 1.2, 2.5}, Work{240.0, 1.2, 3.5}, Work{240.0, 3.0, 1.0}}) {
+        for (const Api api : {Api::Direct3D12, Api::Vulkan}) {
+            for (const int hold : {0, 1, 2}) {  // 2: none, and one refresh from the fifteenth second of play on
+                Launch l;
+                l.monitor = {w.hz, w.hz, false};
+                l.api = api;
+                l.hold = hold % 2;
+                l.longer_at_s = hold == 2 ? l.start_s + 15.0 : 0.0;
+                l.draw_ms = w.draw_ms;
+                l.gpu_ms = w.gpu_ms;
+                l.play_s = 40.0;
+                const Outcome o = Game(l).run();
+                check(o.shown_hz >= w.hz - 1.5, text(l) + (hold == 2 ? ", one longer in play, " : ", ") + figure(w.draw_ms) + " ms drawn, " + figure(w.gpu_ms) + " on the card: " + figure(o.shown_hz) + " a second");
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -885,6 +944,8 @@ int main() {
     test_menu_table();
     test_moves();
     test_present_wait();
+    test_held_longer();
+    test_full_slots();
     if (failures == 0) std::printf("present pacing: every check passed\n");
     return failures == 0 ? 0 : 1;
 }

@@ -509,6 +509,8 @@ private:
     std::int64_t display_from_ = 0;  // the first slot drawn with the lead since it came in (observe_shown)
     std::int64_t display_least_units_ = 0;  // the lead's least at its last reading, in refreshes (display_lead_for)
     std::int64_t display_least_rose_ = 0;   // when the least last rose a refresh (it rises one a second at most)
+    static constexpr std::int64_t kLeastFollowsSeconds = 1;
+    std::int64_t display_least_above_ = 0;  // since when the display holds pictures longer than the least held in play (0: it does not)
     // The display lead each recent picture was drawn with, by its slot: a picture shown tells the depth it needed from
     // the lead it started with (observe_shown).
     struct DrawnLead {

@@ -113,6 +113,22 @@ public:
     // count late for the step up nor size the target (they still count in quiet_late, and as misses where the renderer
     // counts them).
     void quiet(std::int64_t at) noexcept { quiet_at_ = at; }
+    // A slot left empty: no present made at its start could reach it any more (a queue paces the presents, FrameSchedule::
+    // next moves on to a later slot, and no picture comes late to tell). It counts as a late present for the step up in
+    // play. The ready times do not show what it lacked (the card's work past them): a depth such slots raised comes down
+    // after eight clean seconds as any (a spell of hitches), and where they raise it a second time it stays until the
+    // screen is next covered, not down and up again every eleven seconds.
+    void unreached() noexcept {
+        ++window_late_;
+        unreached_ = true;
+    }
+    // The least rose in play (FrameSchedule::display_lead_for): the slots lost before were for want of it, and no step up
+    // answers them a second time.
+    void least_rose() noexcept {
+        late_windows_ = 0u;
+        window_late_ = 0u;
+        unreached_ = false;
+    }
     // The depth lower by `by`, and every need it holds (the next depth() keeps it at its least at the least): a least
     // that fell takes the depth above it down with it.
     void lower(std::int64_t by) noexcept;
@@ -182,6 +198,8 @@ private:
     bool window_loaded_ = false;    // a load was in progress in this window (its figure is not play's)
     unsigned late_windows_ = 0u;   // the last kSpellWindows windows in play, a bit each: two or more late (newest lowest)
     unsigned play_windows_ = 0u;    // windows in play since play began or the depth last stepped there
+    bool unreached_ = false;        // a slot was left empty (unreached) since play began or the depth last stepped there
+    unsigned unreached_steps_ = 0u;  // the steps up in play for such slots: after a second none down until the depth may move
     std::int64_t play_figure_max_ = 0;
     unsigned late_ = 0u;
     std::int64_t quiet_at_ = 0;
