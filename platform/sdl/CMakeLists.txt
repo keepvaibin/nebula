@@ -392,6 +392,12 @@ if(COMMAND galaxy_test)
     galaxy_test(galaxy_crash_log_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/crash_log_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/crash_log.cpp")
     # 1P gamepad + 2P mouse (co_star_mouse_sdl.h): a mouse's pointer and buttons are player 2's, a finger stays player 1's.
     galaxy_test(galaxy_co_star_mouse_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/co_star_mouse_sdl_tests.cpp")
+    # A sound stream the system takes back again and again (lost_streams.h, Android's), in SDL's own audio with its dummy
+    # driver: the device's thread, SDL's log, the main thread and the clock.
+    galaxy_test(galaxy_audio_device_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/audio_device_sdl_tests.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/audio_device_sdl.cpp" "${rt}/speaker_law.cpp" "${rt}/audio_dsp.cpp" LIBS SDL3::SDL3)
+    target_include_directories(galaxy_audio_device_sdl_tests PRIVATE "${nebula_root}/runtime/src")
+    target_compile_definitions(galaxy_audio_device_sdl_tests PRIVATE NEBULA_LOST_STREAMS_TEST=1)
     # The motor value: a percent of strength, so full strength runs the motors at full (rumble_level_sdl.h).
     galaxy_test(galaxy_rumble_level_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/rumble_level_sdl_tests.cpp")
     # The Linux display clock's refresh grid from the presents, which the frame phase's step slots come from.
@@ -407,6 +413,14 @@ if(COMMAND galaxy_test)
             galaxy_vk_stage_interface_tests)
         target_compile_options(${test} PRIVATE -Wall -Wextra -Werror)
     endforeach()
+endif()
+
+# audio_device_sdl.cpp counts the sound streams Android takes back by this line of SDL's log: another SDL without it would
+# open them without end again.
+file(STRINGS "${NEBULA_SDL_DIR}/src/audio/aaudio/SDL_aaudio.c" nebula_sdl_stream_lost
+    REGEX "SDL_LogError\\(SDL_LOG_CATEGORY_AUDIO, \"aaudio: Audio device triggered error")
+if(NOT nebula_sdl_stream_lost)
+    message(FATAL_ERROR "SDL (${NEBULA_SDL_DIR}) no longer says \"Audio device triggered error\": see kStreamLost in audio_device_sdl.cpp")
 endif()
 
 # SDL3: the window, Vulkan surface, audio, gamepads and touch. Android loads libSDL3.so from SDL's Java activity.

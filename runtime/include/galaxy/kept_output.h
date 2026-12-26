@@ -4,7 +4,9 @@
 #pragma once
 
 #include "galaxy/audio_device.h"
+#include "galaxy/lost_streams.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -55,7 +57,20 @@ public:
         }
     }
 
-    // Something changed in the system: a lost output is tried now.
+    // An output that plays but is no good: `close` ends it, with no try beside it, and the clock pulls until the output opens
+    // again, `after` from now at the earliest (never from its own render call, nor with a lock its calls above take).
+    void renew(const std::function<void()>& close, std::chrono::milliseconds after) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (started_ && !stopping_) {
+            close();
+            playing_ = false;
+            now_ = false;
+            next_ = after;
+            keep_time();
+        }
+    }
+
+    // Something changed in the system: a lost output is tried now, or, tried too often already, within `again` (OpenPace).
     void try_now() {
         {
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -95,7 +110,12 @@ public:
     }
 
 private:
+    [[nodiscard]] static std::int64_t now_ms() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+
     bool open() {
+        pace_.opened(now_ms());
         if (!output_.prepare()) {
             return false;
         }
@@ -129,7 +149,10 @@ private:
                 wake_.wait(lock);
                 continue;
             }
-            (void)wake_.wait_for(lock, again_, [this] { return stopping_ || now_ || playing_ || paused_; });
+            const std::chrono::milliseconds pause = std::exchange(next_, again_);
+            (void)wake_.wait_for(lock, pace_.hurried(now_ms()) ? std::max(pause, again_) : pause, [this] {
+                return stopping_ || playing_ || paused_ || (now_ && !pace_.hurried(now_ms()));
+            });
             if (!stopping_ && !playing_ && !paused_) {
                 now_ = false;
                 (void)open();
@@ -146,6 +169,8 @@ private:
     std::unique_ptr<AudioDevice> clock_;
     AudioDevice::Render render_;
     std::uint32_t rate_ = 0u;
+    std::chrono::milliseconds next_{again_};  // before the next try
+    OpenPace pace_;
     bool started_ = false;
     bool playing_ = false;
     bool paused_ = false;

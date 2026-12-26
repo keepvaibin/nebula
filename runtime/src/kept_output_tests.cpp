@@ -1,7 +1,10 @@
 // A sound output that the system refuses or takes away (kept_output.h): the clock pulls meanwhile, the output is tried again
-// until it opens, and the sound is never made by two threads at once.
+// until it opens, and the sound is never made by two threads at once. And one the system opens and takes back again and again
+// (lost_streams.h, Android): it is opened a few times a second at most, in plainer ways, and the sound comes back.
 #include "galaxy/kept_output.h"
+#include "galaxy/lost_streams.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <vector>
@@ -19,6 +22,8 @@ void expect(bool ok, const char* what) {
 using namespace std::chrono_literals;
 using galaxy::host::AudioDevice;
 using galaxy::host::KeptOutput;
+using galaxy::host::LostStreams;
+using galaxy::host::StreamWay;
 
 // A device whose thread renders each millisecond.
 class Puller final : public AudioDevice {
@@ -55,6 +60,8 @@ bool within(std::chrono::milliseconds limit, Done done) {
 }
 
 struct Rig {
+    explicit Rig(std::chrono::milliseconds between = 20ms) : again(between) {}
+    const std::chrono::milliseconds again;
     std::atomic<int> refuse{0}, refuse_begin{0}, tries{0}, rests{0}, clocks{0}, rendered{0}, inside{0};
     std::atomic<bool> overlapped{false};
     std::unique_ptr<Puller> output;
@@ -80,7 +87,7 @@ struct Rig {
                         ++clocks;
                         return std::make_unique<Puller>();
                     },
-                    20ms};
+                    again};
     bool goes_on() {
         const int before = rendered;
         return within(2s, [&] { return rendered > before + 3; });
@@ -91,9 +98,129 @@ struct Rig {
     }
 };
 
+// A phone, in its own time: every stream of the ways it dislikes is taken back `lives` ms after it opened, until `well`.
+// SDL opens the next at once (RecoverAAudioDevice) but for the losses LostStreams calls too many; then the stream is closed
+// and the next is opened after the pause, as audio_device_sdl.cpp does.
+struct Phone {
+    std::int64_t lives = 43;                          // the Motorola's median
+    StreamWay held = StreamWay::Other;                // the first way whose streams it leaves alone
+    std::int64_t well = INT64_MAX;                    // from when on it leaves every stream alone
+    std::vector<std::int64_t> losses_at;              // instead of all that: these losses alone
+    std::vector<std::int64_t> opens;                  // when a stream opened
+    StreamWay way = StreamWay::Quick;                 // the last stream's
+    bool plays = false;                               // at the end
+
+    void run(std::int64_t end) {
+        LostStreams streams;
+        std::int64_t now = 0;
+        for (std::size_t loss = 0;;) {
+            streams.opened();
+            way = streams.way();
+            for (;;) {
+                opens.push_back(now);
+                std::int64_t lost = INT64_MAX;
+                if (!losses_at.empty()) {
+                    lost = loss < losses_at.size() ? losses_at[loss++] : INT64_MAX;
+                } else if (way < held && now < well) {
+                    lost = now + lives;
+                }
+                if (lost >= end) {
+                    plays = true;
+                    return;
+                }
+                now = lost;
+                if (streams.lost(now)) {
+                    break;
+                }
+            }
+            now += streams.pause_ms();
+            if (now >= end) {
+                return;
+            }
+        }
+    }
+    // The most streams opened within any one second.
+    [[nodiscard]] std::size_t most_in_a_second() const {
+        std::size_t most = 0u;
+        for (std::size_t i = 0u, first = 0u; i < opens.size(); ++i) {
+            while (opens[i] - opens[first] >= 1'000) ++first;
+            most = std::max(most, i - first + 1u);
+        }
+        return most;
+    }
+};
+
 }  // namespace
 
 int main() {
+    {
+        // The Motorola's play: 269 s of streams lost after 43 ms each, which SDL alone opened 5698 times.
+        Phone phone;
+        phone.run(269'000);
+        expect(phone.plays && phone.way == StreamWay::Other && phone.opens.size() == 9u && phone.opens.back() < 4'000,
+               "a phone that takes every AAudio stream back plays through the other interface within four seconds");
+        expect(phone.most_in_a_second() <= 4u, "and four streams a second are the most it was asked for");
+    }
+    {
+        Phone phone;
+        phone.held = StreamWay::Plain;
+        phone.run(269'000);
+        expect(phone.plays && phone.way == StreamWay::Plain && phone.opens.size() == 5u, "one that dislikes the low latency path plays without it");
+    }
+    {
+        Phone phone;
+        phone.held = static_cast<StreamWay>(9);
+        phone.run(3'600'000);
+        expect(phone.most_in_a_second() <= 4u && phone.opens.size() < 2'000u, "one that takes back everything, for an hour, is never asked in a hurry");
+        phone = Phone{};
+        phone.held = static_cast<StreamWay>(9);
+        phone.well = 600'000;
+        phone.run(700'000);
+        expect(phone.plays && phone.opens.back() < 610'000, "and when it leaves the streams alone the sound is back by itself");
+    }
+    {
+        Phone phone;
+        phone.losses_at = {30'000};
+        phone.run(600'000);
+        expect(phone.plays && phone.way == StreamWay::Quick && phone.opens == std::vector<std::int64_t>({0, 30'000}),
+               "headphones pulled out: one new stream, at once, in the same way");
+        phone = Phone{};
+        phone.losses_at = {30'000, 30'050, 30'900, 90'000, 90'400, 90'500, 200'000};
+        phone.run(600'000);
+        expect(phone.plays && phone.way == StreamWay::Quick && phone.opens.size() == 8u, "a car's and a call's changes as well");
+        phone = Phone{};
+        phone.lives = 4'000;
+        phone.run(269'000);
+        expect(phone.plays && phone.way == StreamWay::Other && phone.opens.back() < 100'000, "a stream lost every few seconds for a minute is no route change");
+    }
+    {
+        // Any platform's output, lost and told of a change without end (each open that itself brings the next change).
+        Rig rig(500ms);
+        (void)rig.kept.start(48000u, rig.render);
+        const auto from = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - from < 1'500ms) {
+            rig.kept.renew([&] { rig.output.reset(); }, 0ms);
+            rig.kept.try_now();
+            std::this_thread::sleep_for(1ms);
+        }
+        expect(rig.tries >= 8 && rig.tries <= 13, "an output lost for ever is opened eight times in two seconds and after a pause, never at once");
+        expect(within(5s, [&] { return rig.kept.playing(); }) && rig.goes_on() && !rig.overlapped, "and plays when it is left alone");
+    }
+    {
+        Rig rig;
+        (void)rig.kept.start(48000u, rig.render);
+        const auto from = std::chrono::steady_clock::now();
+        rig.kept.renew([&] { rig.output.reset(); }, 200ms);
+        expect(!rig.kept.playing() && rig.clocks == 1 && rig.goes_on(), "an output that is no good is closed, and the clock takes over");
+        expect(within(5s, [&] { return rig.kept.playing(); }) && std::chrono::steady_clock::now() - from >= 195ms,
+               "the next is opened after the pause, not before");
+        expect(rig.goes_on() && !rig.overlapped, "and plays, with the sound made by one at a time");
+        rig.output.reset();
+        rig.refuse = 1;
+        rig.kept.lost();
+        const auto again = std::chrono::steady_clock::now();
+        expect(within(5s, [&] { return rig.kept.playing(); }) && std::chrono::steady_clock::now() - again < 190ms, "one lost later is tried as ever");
+    }
     {
         Rig rig;
         expect(rig.kept.start(48000u, rig.render) && rig.clocks == 0, "an output that opens plays, and no clock runs");
