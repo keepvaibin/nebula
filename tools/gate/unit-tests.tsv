@@ -124,6 +124,9 @@ unit/windows	galaxy_native_settings_mods_tests
 unit/windows	galaxy_native_settings_view_tests
 unit/windows	galaxy_os_hdr_tests
 unit/windows	galaxy_pacing_tests
+unit/windows	galaxy_pack_pictures_d3d11_tests
+unit/windows	galaxy_pack_pictures_d3d12_tests
+unit/windows	galaxy_pack_pictures_vk_tests
 unit/windows	galaxy_pad_battery_tests
 unit/windows	galaxy_pad_controller_tests
 unit/windows	galaxy_pass_cull_tests

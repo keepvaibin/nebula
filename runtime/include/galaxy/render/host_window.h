@@ -6,6 +6,7 @@
 // it, its display's refresh rate, the settings menu's per-present step, and (Vulkan) its surface. Implemented by
 // host_window_win32.cpp (Windows) and the SDL host's window (platform/sdl).
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/picked_files.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/variable_refresh.h"

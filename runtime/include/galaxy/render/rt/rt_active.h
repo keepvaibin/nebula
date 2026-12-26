@@ -12,6 +12,7 @@
 // no tracer source is built into those renderers (rt_sources.cmake). Any thread may ask; the setters and a back end's
 // start and stop belong to the render thread.
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/render/rt/rt_caps.h"
 
 namespace galaxy::render::rt {

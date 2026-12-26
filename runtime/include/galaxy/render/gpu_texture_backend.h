@@ -6,6 +6,7 @@
 // texture's levels. The cache's logic (keys, maps, aliases, eviction, retirement) is shared; each API implements
 // this class (gpu_texture_backend_d3d12.cpp, vk/texture_backend_vk.cpp, mtl/, d3d11/texture_backend_d3d11.cpp).
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/texel_format.h"
 

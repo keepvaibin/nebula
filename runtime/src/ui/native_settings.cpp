@@ -2887,7 +2887,7 @@ std::shared_ptr<const NativeSettingsPicture> read_menu_picture(const std::filesy
     std::error_code error;
     const std::uintmax_t bytes = std::filesystem::file_size(file, error);
     if (error || bytes < 24u || bytes > 64u * 1024u * 1024u) return nullptr;
-    TexturePackPixels pixels;
+    DecodedTexturePixels pixels;
     if (!load_mod_picture(file, 4096u, pixels, nullptr) || pixels.levels.empty()) return nullptr;
     std::size_t level = 0u;
     unsigned width = pixels.width;
