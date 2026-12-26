@@ -28,7 +28,14 @@ for file in "$@"; do
   case $name in *-Android-unsigned.apk) signed=${name%-unsigned.apk}.apk; stale="$stale $signed $signed.sig" ;; esac
   for asset in $stale; do
     if printf '%s\n' "$assets" | grep -qxF "$asset"; then
-      gh release delete-asset "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+      if ! gh release delete-asset "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --yes; then
+        # Another package's job may have taken it away in the same moment (SHA256SUMS is all packages'): gone is what counts.
+        left=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+        if printf '%s\n' "$left" | grep -qxF "$asset"; then
+          echo "release_upload.sh: $asset, made for the $name before this one, stays on $tag" >&2
+          exit 1
+        fi
+      fi
       assets=$(printf '%s\n' "$assets" | grep -vxF "$asset" || true)
       echo "release_upload.sh: $asset was made for the $name before this one: taken away"
     fi

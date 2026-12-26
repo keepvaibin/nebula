@@ -5,12 +5,16 @@ python -X utf8 -I tools/gate/tests/pinned_downloads_test.py
 - Every action a workflow or composite action uses (.github/workflows, .github/actions) is named by a 40-hex commit,
   not a tag or branch that can be moved.
 - Every curl download is followed in its step by a SHA-256 check of the file it wrote (shasum -a 256 -c, sha256sum -c,
-  or Get-FileHash), and every digest it is checked against is 64 hex digits; a git clone by tag checks the commit.
+  or Get-FileHash), and every digest it is checked against is 64 hex digits; a git clone by tag checks the commit. Every
+  tools/pinned_download.sh is given a *_SHA256 of the workflow's env, and every tools/fetch_commit.sh a commit the tree names.
 - The workflows agree on LLVM_VERSION, its four LLVM_SHA256_* digests and RUST_TOOLCHAIN (an exact version), and every
   dtolnay/rust-toolchain step installs RUST_TOOLCHAIN. Those that name the DirectX Shader Compiler agree on it and its digest.
+  tools/llvm_toolchain.py has a digest of what it keeps of that LLVM for each of the three systems.
+- What a job finds in GitHub's cache is held against its pin as a download is (pinned_tools_test.py runs the scripts).
 - tools/fetch_build_deps.sh pins a tree digest for each fetch and MoltenVK's archive SHA-256; its tree_digest agrees with
   the one computed here; run with a stand-in curl on a folder that lacks one dependency, it keeps an archive that unpacks
-  to the pinned digest and refuses one that does not (nothing kept, no work folder left).
+  to the pinned digest and refuses one that does not (nothing kept, no work folder left). With NEBULA_DOWNLOADS it keeps the
+  archive, takes it from there without a download, and throws away one there that is not the pinned content.
 Each rule is also run on a planted text or archive that breaks it, which it must refuse.
 """
 import hashlib
@@ -79,6 +83,15 @@ def clones_unchecked(text):
             and not re.search(r"rev-parse HEAD\) -ne \$env:\w+_COMMIT", "\n".join(lines[i + 1:i + 4]))]
 
 
+def unpinned_scripts(text):
+    """A pinned_download.sh or fetch_commit.sh whose digest or commit is not one the tree names."""
+    joined = re.sub(r"\\\n\s*", " ", text)
+    bad = [m.group(0)[:90] for m in re.finditer(r"sh tools/pinned_download\.sh [^\n]*", joined)
+           if not re.search(r'pinned_download\.sh\s+"https://[^"]+"\s+"\$([A-Z_]+_SHA256)" ', m.group(0))]
+    return bad + [m.group(0)[:90] for m in re.finditer(r"sh tools/fetch_commit\.sh [^\n]*", joined)
+                  if not re.search(r'fetch_commit\.sh https://\S+\s+"\$\(tr -d \'\\r\\n\' < [^)]*(?:lumalink|nebula)\.commit"?\)" ', m.group(0))]
+
+
 def env_value(text, name):
     m = re.search(r"^  %s: '?([^'\s]+)'?" % name, text, re.M)
     return m.group(1) if m else None
@@ -90,6 +103,7 @@ for name, text in texts.items():
     check(not unchecked_downloads(text), "%s: downloads with no SHA-256 check: %s" % (name, unchecked_downloads(text)))
     check(not bad_digests(text), "%s: digests that are not SHA-256: %s" % (name, bad_digests(text)))
     check(not clones_unchecked(text), "%s: clones by tag with no commit check at lines %s" % (name, clones_unchecked(text)))
+    check(not unpinned_scripts(text), "%s: fetches with no pin: %s" % (name, unpinned_scripts(text)))
     for m in re.finditer(r"uses: dtolnay/rust-toolchain@\S+[^\n]*\n((?:\s+[^\n]*\n){1,3})", text):
         check("toolchain: ${{ env.RUST_TOOLCHAIN }}" in m.group(1), "%s: a rust-toolchain step without RUST_TOOLCHAIN" % name)
     if "rustup target add" in text:
@@ -103,12 +117,23 @@ for var in ("DXC_RELEASE", "DXC_ARCHIVE", "DXC_SHA256"):
     check(len(values) > 1 and len(set(values.values())) == 1 and None not in values.values(), "the workflows agree on %s: %s" % (var, values))
 check(re.fullmatch(r"\d+\.\d+\.\d+", env_value(workflows[".github/workflows/release.yml"], "RUST_TOOLCHAIN") or "") is not None,
       "RUST_TOOLCHAIN is an exact version")
+sys.path.insert(0, str(TREE / "tools"))
+import llvm_toolchain  # noqa: E402
+LLVM = env_value(workflows[".github/workflows/release.yml"], "LLVM_VERSION")
+check(all(SHA.match(llvm_toolchain.PINS.get((LLVM, system), "")) for system in ("windows", "linux", "macos")),
+      "tools/llvm_toolchain.py has LLVM %s's three digests" % LLVM)
+for name, text in workflows.items():
+    if "uses: ./.github/actions/llvm" in text:
+        check(all(env_value(text, "LLVM_SHA256_" + system) for system in ("WINDOWS", "LINUX", "MACOS")), "%s names the archives' SHA-256" % name)
 
 # The rules refuse planted texts.
 release = workflows[".github/workflows/release.yml"]
 check(unpinned_actions(release.replace("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7", 1)),
       "planted: an action by tag is refused")
-dropped = re.sub(r"\n\s*echo \"\$LLVM_SHA256_LINUX  llvm\.tar\.xz\" \| shasum -a 256 -c -", "", release, count=1)
+dropped = re.sub(r"\n\s*echo \"\$LLVM_SHA256_SOURCE  \$RUNNER_TEMP/llvm-project\.tar\.xz\" \| shasum -a 256 -c -", "", release, count=1)
+check(unpinned_scripts(release.replace('"$APPIMAGETOOL_SHA256" "$RUNNER_TEMP/appimagetool"', '"$(curl -s https://x.test/sum)" "$RUNNER_TEMP/appimagetool"', 1)),
+      "planted: a fetch with a digest from the network is refused")
+check(unpinned_scripts(release.replace('"$(tr -d \'\\r\\n\' < tools/lumacore/lumalink.commit)"', "main", 1)), "planted: a repository fetched by its branch is refused")
 check(dropped != release and unchecked_downloads(dropped), "planted: an LLVM download with its check taken away is refused")
 check(bad_digests(release.replace("LLVM_SHA256_LINUX: c5ac", "LLVM_SHA256_LINUX: zz", 1)), "planted: a digest that is not SHA-256 is refused")
 action = texts[".github/actions/start-check-windows/action.yml"]
@@ -176,7 +201,16 @@ with tempfile.TemporaryDirectory() as root:
     (bin_dir / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && { cp "$ARCHIVE" "$2"; exit 0; }; shift; done; exit 1\n',
                                   encoding="utf-8", newline="\n")
     (bin_dir / "curl").chmod(0o755)
-    for case, body, keep in (("matching", good, True), ("planted", planted, False)):
+    # (the archive the network gives, whether the run goes well, the archive NEBULA_DOWNLOADS holds before)
+    keeps = root / "downloads"
+    pinned = keeps / (tree_digest(sample) + ".tar.gz")
+    for case, body, keep, held in (("matching", good, True, None), ("planted", planted, False, None), ("kept", b"no network", True, good),
+                                   ("kept and planted", good, True, planted), ("kept and broken", good, True, b"half an archive"),
+                                   ("both planted", planted, False, planted)):
+        shutil.rmtree(keeps, ignore_errors=True)
+        keeps.mkdir()
+        if held is not None:
+            pinned.write_bytes(held)
         deps = root / ("deps-" + case)
         for folder in ("SDL3-3.4.18", "Vulkan-Headers-vulkan-sdk-1.4.350.1", "VulkanMemoryAllocator-v3.4.0", "glslang-src",
                        "glslang-src/External/spirv-tools", "glslang-src/External/spirv-tools/external/spirv-headers"):
@@ -185,19 +219,22 @@ with tempfile.TemporaryDirectory() as root:
         archive = root / (case + ".tar.gz")
         archive.write_bytes(body)
         # Git Bash puts its own folders (with a curl) first at its start: the stand-in is put first in the script itself.
-        env = dict(os.environ, ARCHIVE=archive.as_posix(), STAND_IN=str(bin_dir))
+        env = dict(os.environ, ARCHIVE=archive.as_posix(), STAND_IN=str(bin_dir), NEBULA_DOWNLOADS=keeps.as_posix())
         guard = ('PATH="$(cygpath -u "$STAND_IN" 2>/dev/null || echo "$STAND_IN"):$PATH"; '
                  'case "$(command -v curl)" in */%s/curl) ;; *) echo "the stand-in curl is not the one found"; exit 99 ;; esac; ' % bin_dir.name)
         done = subprocess.run([bash(), "-c", guard + 'sh "$0" "$1"', copy.as_posix(), deps.as_posix()], env=env, capture_output=True, text=True)
         left = [p.name for p in deps.iterdir() if p.name.startswith(".fetch")]
         if keep:
             check(done.returncode == 0 and (deps / VOLK / "src" / "deep" / "volk.h").is_file() and not left,
-                  "an archive of the pinned digest is kept: %d %s" % (done.returncode, (done.stdout + done.stderr)[-300:]))
+                  "%s: an archive of the pinned digest is kept: %d %s" % (case, done.returncode, (done.stdout + done.stderr)[-300:]))
+            check(pinned.is_file() and pinned.read_bytes() == good, "%s: NEBULA_DOWNLOADS holds the pinned archive after it" % case)
+            check(("fetching" in done.stdout) == (held != good), "%s: fetched only when the kept one is not right: %s" % (case, done.stdout[-200:]))
         else:
             check(done.returncode == 1 and not (deps / VOLK).exists() and not left and "not the pinned" in done.stderr,
-                  "planted: an archive of another digest is refused, nothing kept: %d %s %s" % (done.returncode, left, done.stderr[-300:]))
+                  "%s: an archive of another digest is refused, nothing kept: %d %s %s" % (case, done.returncode, left, done.stderr[-300:]))
+            check(not pinned.exists(), "%s: NEBULA_DOWNLOADS holds no archive of another digest" % case)
 
 if failures:
     print("pinned_downloads_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
-print("pinned_downloads_test.py: pass (5 planted faults refused)")
+print("pinned_downloads_test.py: pass (11 planted faults refused)")
