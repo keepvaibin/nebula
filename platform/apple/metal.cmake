@@ -128,7 +128,7 @@ target_sources(galaxy_render_mtl PRIVATE
     "${nebula_root}/runtime/src/render/core/rt_emitters.cpp"
     "${nebula_root}/runtime/src/render/core/rt_records.cpp"
     "${nebula_root}/runtime/src/rt_game_bridge.cpp")
-target_compile_definitions(galaxy_render_mtl PRIVATE NEBULA_RT_HOST=1)
+target_compile_definitions(galaxy_render_mtl PUBLIC NEBULA_RT_HOST=1)  # its headers ask for it: one answer in the whole program
 target_link_libraries(galaxy_render_mtl PRIVATE galaxy_pbr galaxy_water ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
 # What the tracer's MSL is made with (below): a dxc with SPIR-V code generation or SPIR-V
 # bound where there is one, SPIRV-Cross as a host tool, and Apple's compiler where the build machine has it.

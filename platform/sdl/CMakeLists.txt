@@ -371,7 +371,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "${rt}/render/core/rt_walk.cpp"
         "${rt}/render/core/rt_glue.cpp"
         "${rt}/render/core/rt_emitters.cpp")
-    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_RT_HOST=1)
+    target_compile_definitions(galaxy_render_vk PUBLIC NEBULA_RT_HOST=1)  # its headers ask for it: one answer in the whole program
     target_link_libraries(galaxy_render_vk PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record
     if(GALAXY_RT_SHADER_DIR_SPIRV)
         if(NOT EXISTS "${GALAXY_RT_SHADER_DIR_SPIRV}/rt_shaders_spirv.h")
@@ -540,6 +540,23 @@ if(ANDROID)
     target_link_options(nebula_mods PRIVATE "-Wl,--gc-sections")
 endif()
 
+# One header, one meaning in the whole program (tools/check_gpu_shared.py), over this build's own targets and at each build
+# of the program: the Windows tree's test of that name (galaxy_gpu_shared_check) never sees this list. Linux only: Android's
+# game is a library and the check asks for programs (its targets are these), Apple's build adds targets after this file.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Python3 COMPONENTS Interpreter)
+    include("${nebula_root}/cmake/gpu_shared_check.cmake" OPTIONAL RESULT_VARIABLE nebula_gpu_shared)
+    if(Python3_Interpreter_FOUND AND nebula_gpu_shared)
+        nebula_gpu_shared_targets("${CMAKE_BINARY_DIR}/gpu_shared_targets.tsv")
+        add_custom_target(nebula_gpu_shared_check
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${nebula_root}/tools/check_gpu_shared.py"
+                    --targets "${CMAKE_BINARY_DIR}/gpu_shared_targets.tsv" --root "${nebula_root}"
+            VERBATIM)
+        add_dependencies(main nebula_gpu_shared_check)
+    else()
+        message(STATUS "The headers' compile switches are not checked: no Python, or no cmake/gpu_shared_check.cmake")
+    endif()
+endif()
 
 # Release builds optimise the host's own code across source files, as the Windows host does (CMakeLists.txt
 # NEBULA_HOST_IPO): ThinLTO, so the render thread's small calls from file to file are inlined. Clang only: it fuses a
