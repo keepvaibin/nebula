@@ -180,6 +180,8 @@ fn held(gain: V3) -> ArtColour {
 /// (map, coordinate) of the art or None for no map. A map is chosen over none only where it brings more of the art in than
 /// `worth`. None where the material has no triangle.
 pub fn fit(art: &Art, material: usize, level: f64, over: f64, choices: &[Option<(u8, u8)>], worth: f64) -> Option<Tint> {
+    let triangles = art.laid.shapes_of(material).map(|shape| art.laid.posed[shape].indices.len() / 3).sum::<usize>();
+    let _work = super::super::memory::borrow((triangles * (FOUND_AT.len() + JUDGED_AT.len()) * 2 * std::mem::size_of::<Point>()) as u64);
     let (found, judged, places, count) = points(art, material, level, over);
     if found.is_empty() {
         return None;

@@ -162,6 +162,8 @@ pub fn of(laid: &Laid, material: usize, split: &Split, base: Option<u8>) -> Lava
     let Some((own, wrap)) = base.and_then(|b| laid.picture(m, b)).filter(|(p, _)| p.varies() && p.width >= LEAST && p.height >= LEAST) else { return plain(FAR) };
     let drawn = melt(drawn_mean(&Art::new(laid, m, split), material));
     let size = [own.width, own.height].map(|n| (n * FINER).min(MOST).next_multiple_of(4));
+    // Some twelve numbers a texel (of_colours).
+    let _work = super::memory::borrow((size[0] * size[1] * 100) as u64);
     let mut light = Vec::with_capacity(size[0] * size[1]);
     for y in 0..size[1] {
         for x in 0..size[0] {

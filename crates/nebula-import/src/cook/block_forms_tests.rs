@@ -274,3 +274,21 @@ fn the_device_names_the_form() {
     assert_eq!(device_form(), if phone { BlockForm::Astc } else { BlockForm::Bc7 });
 }
 
+/// However many fits are asked for, as many are held, and each is the key's own.
+#[test]
+fn the_fits_held_are_bounded_and_right() {
+    let mut fits = Fits::<(u32, u32), u64>::new();
+    let of = |k: (u32, u32)| u64::from(k.0) << 32 | u64::from(k.1 ^ 0x5A5A);
+    let mut made = 0;
+    let keys = Fits::<(u32, u32), u64>::PLACES as u32 * 6;
+    for n in (0..keys).chain(0..keys).chain((0..keys).flat_map(|n| [n, n])) {
+        let key = (n / 7, n);
+        let value = fits.of(key, || {
+            made += 1;
+            of(key)
+        });
+        assert_eq!(value, of(key));
+    }
+    assert_eq!(fits.places.len(), Fits::<(u32, u32), u64>::PLACES);
+    assert!(made < keys * 3, "{made} of {} made: none was held", keys * 4);
+}

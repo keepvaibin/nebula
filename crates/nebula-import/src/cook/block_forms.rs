@@ -26,7 +26,7 @@ mod bc7_fit;
 pub use bc7_fit::to_bc7;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// A record's block form (nebula_cooked_texture.h layouts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,9 +212,40 @@ fn bc1_channel(codes: [u32; 2], bits: u32, four: bool, mask: u32, map: [u32; 4])
     best
 }
 
+/// Fits found before, of a fixed number of places: each has its own by its key, and the later one takes it. A fit is the
+/// same whenever it is worked out, so one that was let go costs its time again and changes nothing. (A map with no end
+/// grew by every block of the disc, on every thread.)
+struct Fits<K, V> {
+    places: Vec<Option<(K, V)>>,
+}
+
+impl<K: Copy + Eq + Hash, V: Copy> Fits<K, V> {
+    const PLACES: usize = 1 << 14;
+
+    const fn new() -> Self {
+        Fits { places: Vec::new() }
+    }
+
+    fn of(&mut self, key: K, fit: impl FnOnce() -> V) -> V {
+        if self.places.is_empty() {
+            self.places = vec![None; Self::PLACES];
+        }
+        let mut hash = std::hash::DefaultHasher::new();
+        key.hash(&mut hash);
+        let place = &mut self.places[hash.finish() as usize % Self::PLACES];
+        match place {
+            Some((held, value)) if *held == key => *value,
+            _ => place.insert((key, fit())).1,
+        }
+    }
+}
+
+type Bc1Key = (u32, u32, u32, bool, u32, [u32; 4]);
+type AstcKey = (Source, u32, u32, u32, bool, u32, Config);
+
 thread_local! {
-    static BC1_FITS: RefCell<HashMap<(u32, u32, u32, bool, u32, [u32; 4]), ([u32; 2], Error)>> = RefCell::new(HashMap::new());
-    static ASTC_FITS: RefCell<HashMap<(Source, u32, u32, u32, bool, u32, Config), ([u32; 2], Error)>> = RefCell::new(HashMap::new());
+    static BC1_FITS: RefCell<Fits<Bc1Key, ([u32; 2], Error)>> = const { RefCell::new(Fits::new()) };
+    static ASTC_FITS: RefCell<Fits<AstcKey, ([u32; 2], Error)>> = const { RefCell::new(Fits::new()) };
 }
 
 /// A CMPR block as a BC1 block (8 bytes).
@@ -228,7 +259,7 @@ pub fn to_bc1(block: &[u8]) -> [u8; BC1_BLOCK] {
         for ch in 0..3 {
             let key = (c.codes[ch][0], c.codes[ch][1], CHANNEL_BITS[ch], c.four, mask, map);
             let (pair, channel_error) =
-                BC1_FITS.with(|fits| *fits.borrow_mut().entry(key).or_insert_with(|| bc1_channel(c.codes[ch], CHANNEL_BITS[ch], c.four, mask, map)));
+                BC1_FITS.with(|fits| fits.borrow_mut().of(key, || bc1_channel(c.codes[ch], CHANNEL_BITS[ch], c.four, mask, map)));
             e[ch] = pair;
             error = error.join(channel_error);
         }
@@ -502,7 +533,7 @@ pub fn to_astc(block: &[u8], source: Source) -> [u8; ASTC_BLOCK] {
         for ch in 0..3 {
             let key = (source, c.codes[ch][0], c.codes[ch][1], CHANNEL_BITS[ch], c.four, mask, *config);
             let (pair, channel_error) = ASTC_FITS.with(|fits| {
-                *fits.borrow_mut().entry(key).or_insert_with(|| astc_channel(source, c.codes[ch], CHANNEL_BITS[ch], c.four, mask, config))
+                fits.borrow_mut().of(key, || astc_channel(source, c.codes[ch], CHANNEL_BITS[ch], c.four, mask, config))
             });
             e[ch] = pair;
             error = error.join(channel_error);

@@ -71,10 +71,15 @@ pub(super) fn run<F: Files>(count: usize, room: u64, files: &mut F, work: impl F
                         line.done(index, files.held(&done), done);
                         files.tell(Some(index))?;
                     }
-                    let ready = matches!(line.files.get(&next_take), Some(Held::Done(..)));
                     // As many as the workers have, and as many again for them to go on with: read sooner than that, a file
-                    // is only held for longer. What is ready is taken first, unless a worker would wait.
-                    let wanted = line.in_work < if ready { workers } else { workers * 2 };
+                    // is only held for longer. What is ready is taken first, unless a worker would wait. Before one that
+                    // is made only now, which takes this thread for seconds, all that there is room for.
+                    let (ready, most) = match line.files.get(&next_take) {
+                        Some(Held::Done(..)) => (true, workers),
+                        Some(Held::Later) => (true, usize::MAX),
+                        _ => (false, workers * 2),
+                    };
+                    let wanted = line.in_work < most;
                     if next_read < count && wanted && (line.bytes == 0 || line.bytes + files.share(next_read) <= room) {
                         let read = match files.read(next_read)? {
                             Read::Work(job, bytes) => {
@@ -89,7 +94,7 @@ pub(super) fn run<F: Files>(count: usize, room: u64, files: &mut F, work: impl F
                         next_read += 1;
                         continue;
                     }
-                    if ready || matches!(line.files.get(&next_take), Some(Held::Later)) {
+                    if ready {
                         break;
                     }
                     let (index, done) = workers::next(worked, &mut || files.tell(None))?;
@@ -107,11 +112,6 @@ pub(super) fn run<F: Files>(count: usize, room: u64, files: &mut F, work: impl F
             Ok(())
         },
     )
-}
-
-/// The bytes that may be held at once for the files in work and in line.
-pub(super) fn room() -> u64 {
-    768 << 20
 }
 
 /// What an archive whose members are looked through holds: its bytes, those expanded and a copy of its members. `bytes`:

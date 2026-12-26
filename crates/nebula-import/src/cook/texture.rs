@@ -897,31 +897,39 @@ fn from_mix(p: &MixTexel, mix: LevelMix, curve: &SrgbCurve) -> [u8; 4] {
 }
 
 /// One level smaller in the mix's space: the Kaiser-windowed sinc across, then down. Ringing past the values a texel can
-/// hold is cut (premultiplied colour within its alpha).
-fn kaiser_level(source: &[MixTexel], (sw, sh): (usize, usize), (w, h): (usize, usize)) -> Vec<MixTexel> {
+/// hold is cut (premultiplied colour within its alpha). `row` gives a row of the larger level, each once and in turn: of
+/// a large picture no more is held than the rows a texel is made of.
+fn kaiser_level(row: &mut dyn FnMut(usize, &mut [MixTexel]), (sw, sh): (usize, usize), (w, h): (usize, usize)) -> Vec<MixTexel> {
     let across = kaiser_taps(sw, w);
     let down = kaiser_taps(sh, h);
-    let mut wide = vec![[0f32; 8]; w * sh];
-    for y in 0..sh {
-        for (x, (first, weights)) in across.iter().enumerate() {
-            let mut sum = [0f32; 8];
-            for (k, &wt) in weights.iter().enumerate() {
-                let s = (first + k as isize).clamp(0, sw as isize - 1) as usize;
-                let t = &source[y * sw + s];
-                for c in 0..8 {
-                    sum[c] += wt * t[c];
-                }
-            }
-            wide[y * w + x] = sum;
-        }
-    }
+    let mut source = vec![[0f32; 8]; sw];
+    // The rows of the larger level, already across: row s at s % rows.
+    let rows = down.iter().map(|(_, weights)| weights.len()).max().unwrap_or(1);
+    let mut wide = vec![[0f32; 8]; w * rows];
+    let mut read = 0;
     let mut out = vec![[0f32; 8]; w * h];
     for (y, (first, weights)) in down.iter().enumerate() {
+        let last = (first + weights.len() as isize - 1).clamp(0, sh as isize - 1) as usize;
+        while read <= last {
+            row(read, &mut source);
+            for (x, (first, weights)) in across.iter().enumerate() {
+                let mut sum = [0f32; 8];
+                for (k, &wt) in weights.iter().enumerate() {
+                    let s = (first + k as isize).clamp(0, sw as isize - 1) as usize;
+                    let t = &source[s];
+                    for c in 0..8 {
+                        sum[c] += wt * t[c];
+                    }
+                }
+                wide[read % rows * w + x] = sum;
+            }
+            read += 1;
+        }
         for x in 0..w {
             let mut sum = [0f32; 8];
             for (k, &wt) in weights.iter().enumerate() {
                 let s = (first + k as isize).clamp(0, sh as isize - 1) as usize;
-                let t = &wide[s * w + x];
+                let t = &wide[s % rows * w + x];
                 for c in 0..8 {
                     sum[c] += wt * t[c];
                 }
@@ -945,11 +953,17 @@ fn kaiser_level(source: &[MixTexel], (sw, sh): (usize, usize), (w, h): (usize, u
 fn add_generated_levels(texels: &mut Vec<Vec<[u8; 4]>>, width: u32, height: u32, mix: LevelMix) {
     let curve = srgb_curve();
     let chain = 32 - width.max(height).leading_zeros();
-    let mut level: Vec<MixTexel> = texels[0].iter().map(|&t| to_mix(t, mix, curve)).collect();
+    let mut level: Vec<MixTexel> = Vec::new();
     let mut size = (width as usize, height as usize);
     for l in 1..chain.min(MAX_LEVELS) {
         let next = (((width >> l).max(1)) as usize, ((height >> l).max(1)) as usize);
-        level = kaiser_level(&level, size, next);
+        let from = |y: usize| y * size.0..(y + 1) * size.0;
+        level = if l == 1 {
+            let first = &texels[0];
+            kaiser_level(&mut |y, row| row.iter_mut().zip(&first[from(y)]).for_each(|(to, &t)| *to = to_mix(t, mix, curve)), size, next)
+        } else {
+            kaiser_level(&mut |y, row| row.copy_from_slice(&level[from(y)]), size, next)
+        };
         texels.push(level.iter().map(|p| from_mix(p, mix, curve)).collect());
         size = next;
     }
@@ -968,7 +982,10 @@ fn fitting_layout(texels: &[Vec<[u8; 4]>]) -> u8 {
 
 #[allow(clippy::too_many_arguments)]
 fn record_of(width: u32, height: u32, format: u8, flags: u8, layout: u8, hashes: [u64; 2], blocks: &[u8], texels: &[Vec<[u8; 4]>]) -> Result<Vec<u8>> {
-    let mut record = Vec::with_capacity(HEADER + texels.iter().map(|t| t.len() * 4).sum::<usize>());
+    // Its own size and no more: a finished picture's record is held to the import's end.
+    let each = if layout == LAYOUT_L8 { 1 } else if layout == LAYOUT_LA8 { 2 } else { 4 };
+    let own = if is_block_layout(layout) { 0 } else { each * texels.iter().map(Vec::len).sum::<usize>() };
+    let mut record = Vec::with_capacity(HEADER + blocks.len() + own);
     record.extend_from_slice(MAGIC);
     record.extend_from_slice(&VERSION.to_le_bytes());
     record.extend_from_slice(&0u32.to_le_bytes()); // size, below
@@ -1824,6 +1841,15 @@ mod tests {
         assert_eq!(xxh64(b""), 0xef46db3751d8e999);
         assert_eq!(xxh64(b"abc"), 0x44bc2cf5ad770999);
         assert_eq!(xxh64(b"Nobody inspects the spammish repetition"), 0xfbcea83c8a378bf1);
+        // In parts of any size it is the same.
+        let bytes: Vec<u8> = (0..1000u32).map(|n| (n * n >> 3) as u8).collect();
+        for length in [0, 1, 31, 32, 33, 64, 100, 1000] {
+            for part in [1, 3, 7, 8, 31, 32, 33, 65, 999] {
+                let mut hash = Xxh64::default();
+                bytes[..length].chunks(part).for_each(|part| hash.add(part));
+                assert_eq!((hash.finish(), hash.length()), (xxh64(&bytes[..length]), length as u64), "{length} bytes in parts of {part}");
+            }
+        }
     }
 
     /// Made levels mix in linear light: a fine checker of black and white is a mid grey of half the light (sRGB 188), not

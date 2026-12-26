@@ -114,6 +114,8 @@ pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2
     if count == 0 || texels.len() < count {
         return out;
     }
+    // For the fit some twenty numbers a texel that is drawn (debake.rs light_in).
+    let _work = super::memory::borrow(count as u64 * 160);
     // Each texel's normals, openness, height and area, gathered from every triangle that draws it.
     #[derive(Clone, Copy, Default)]
     struct Cell {
@@ -220,6 +222,7 @@ pub fn unpaint_map(width: usize, height: usize, texels: &[[u8; 4]], wrap: [u8; 2
     let (open, rise) = (of(&|c| c.open), of(&|c| c.height));
     let area: f64 = at.iter().map(|&i| cells[i].area).sum();
     let weight: Vec<f64> = at.iter().map(|&i| cells[i].area / area).collect();
+    drop(cells);
     let paint: Vec<[f64; 3]> =
         at.iter().map(|&i| [0, 1, 2].map(|c: usize| srgb_to_linear(f64::from(texels[i][c]) / 255.0))).collect();
     let (mut found, painted) =

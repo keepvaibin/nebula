@@ -695,6 +695,8 @@ pub fn refine_model(ir: &ModelIr) -> Result<ModelRefine> {
 
 pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> {
     let a = &ir.arrays;
+    let count = ir.shapes.iter().flat_map(|s| &s.groups).map(|g| g.indices.len() / 3).sum::<usize>();
+    let _work = super::memory::borrow((count * (std::mem::size_of::<Face>() + 2 * std::mem::size_of::<Edge>() + 1600)) as u64);
     let binds = bind_space(ir);
     let mut out = ModelRefine {
         shapes: vec![None; ir.shapes.len()],
@@ -718,7 +720,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
     let mut place_pos: Vec<D3> = Vec::new();
     // For CS-08: each place's bind positions as first welded.
     let mut place_bind: Vec<D3> = Vec::new();
-    let mut faces: Vec<Face> = Vec::new();
+    let mut faces: Vec<Face> = Vec::with_capacity(count);
     let mut shape_faces: Vec<Vec<u32>> = vec![Vec::new(); ir.shapes.len()];
     out.triangle_places = vec![Vec::new(); ir.shapes.len()];
     let normals_present = !a.normals.is_empty() || !a.nbt.is_empty();
@@ -860,7 +862,8 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
     }
     // Edges, in the order faces first name them.
     let mut edge_of: HashMap<(u32, u32), u32> = HashMap::new();
-    let mut edges: Vec<Edge> = Vec::new();
+    // A closed surface has three sides for every two triangles.
+    let mut edges: Vec<Edge> = Vec::with_capacity(count + count / 2 + 16);
     for (fi, f) in faces.iter().enumerate() {
         for k in 0..3 {
             let (p, q) = (f.place[k], f.place[(k + 1) % 3]);

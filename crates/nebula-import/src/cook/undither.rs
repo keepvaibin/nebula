@@ -131,6 +131,9 @@ fn clean(record: &[u8], wrap: [u8; 2]) -> Option<Clean> {
     let format = Format::from_code(u32::from(*record.get(texture::FORMAT_AT)?))?;
     let (step, bound) = step_of(format)?;
     let again = wrap.map(|w| w == 1);
+    // Some twenty numbers a texel, and its levels a few times.
+    let texels = [16, 20].map(|at| record.get(at..at + 4).map_or(0, |b| u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))));
+    let _work = super::memory::borrow(texels[0].saturating_mul(texels[1]).saturating_mul(120));
     let mut levels = texture::record_levels(record)?;
     // A picture of brightness alone is its own alpha. The cook's filter (texture.rs remove_texel_checker) cleans the colour alone: the
     // checker left in the alpha came back into the colour, which a BC7 block holds on one line with it.

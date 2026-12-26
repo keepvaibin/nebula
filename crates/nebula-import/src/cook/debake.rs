@@ -457,27 +457,52 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     b.iter().all(|v| v.is_finite()).then_some(b)
 }
 
-/// Least squares of `y` over rows of `x`, weighted; the columns from `free` on carry a ridge, so a term the part's
-/// shape cannot tell from another (a ball's height and its normal) shares the work and neither runs away.
-pub fn least_squares(x: &[Vec<f64>], y: &[f64], w: &[f64], free: usize) -> Option<Vec<f64>> {
-    let n = x.first()?.len();
+/// The most terms of a fit beside the tints: a direction's harmonics, the height and the openness.
+const TERMS: usize = HARMONICS + 2;
+
+/// Least squares of `y` over the points, weighted. A point's row is a 1 in the column of its tint (of `tints`) and the
+/// first `terms` of `of` after them: made as it is needed, for a map has a million points. These terms carry a ridge, so
+/// one the part's shape cannot tell from another (a ball's height and its normal) shares the work and neither runs away.
+fn least_squares(tints: usize, terms: usize, tint: &dyn Fn(usize) -> usize, of: impl Fn(usize) -> [f64; TERMS], y: &[f64], w: &[f64]) -> Option<Vec<f64>> {
+    let n = tints + terms;
+    if n == 0 || y.is_empty() {
+        return None;
+    }
     let (mut a, mut b) = (vec![vec![0.0; n]; n], vec![0.0; n]);
-    for ((row, &y), &w) in x.iter().zip(y).zip(w) {
-        for i in 0..n {
+    let (mut own, mut own_b) = ([[0.0; TERMS]; TERMS], [0.0; TERMS]);
+    for (v, (&y, &w)) in y.iter().zip(w).enumerate() {
+        let (tint, row) = (tint(v), of(v));
+        let row = &row[..terms];
+        // The other tints' columns are 0 here, and add nothing.
+        b[tint] += w * y;
+        a[tint][tint] += w;
+        for (sum, r) in a[tint][tints..].iter_mut().zip(row) {
+            *sum += w * r;
+        }
+        for i in 0..terms {
             let wi = w * row[i];
-            b[i] += wi * y;
-            for j in i..n {
-                a[i][j] += wi * row[j];
+            own_b[i] += wi * y;
+            for j in i..terms {
+                own[i][j] += wi * row[j];
             }
         }
+    }
+    for i in 0..terms {
+        b[tints + i] = own_b[i];
+        a[tints + i][tints + i..].copy_from_slice(&own[i][i..terms]);
     }
     for i in 0..n {
         for j in 0..i {
             a[i][j] = a[j][i];
         }
-        a[i][i] += if i >= free { 1e-4 } else { 1e-9 };
+        a[i][i] += if i >= tints { 1e-4 } else { 1e-9 };
     }
     solve(a, b)
+}
+
+/// The sum of the first terms by their factors.
+fn sum_of(row: &[f64], factors: &[f64]) -> f64 {
+    row.iter().zip(factors).map(|(a, b)| a * b).sum()
 }
 
 /// The multiple correlation of a value and the normal's three components: how much of the value the facing explains,
@@ -494,9 +519,8 @@ pub fn facing_correlation(normals: &[V3], value: &[f64], weight: &[f64]) -> f64 
         return 0.0;
     }
     let w: Vec<f64> = weight.iter().map(|w| w / total).collect();
-    let rows: Vec<Vec<f64>> = normals.iter().map(|n| vec![1.0, n[0], n[1], n[2]]).collect();
-    let Some(c) = least_squares(&rows, value, &w, 1) else { return 0.0 };
-    let explained: f64 = rows.iter().zip(&w).map(|(r, w)| w * (c[0] + c[1] * r[1] + c[2] * r[2] + c[3] * r[3] - mean).powi(2)).sum();
+    let Some(c) = least_squares(1, 3, &|_| 0, |v| harmonic_terms(normals[v]), value, &w) else { return 0.0 };
+    let explained: f64 = normals.iter().zip(&w).map(|(r, w)| w * (c[0] + c[1] * r[0] + c[2] * r[1] + c[3] * r[2] - mean).powi(2)).sum();
     (explained / spread).clamp(0.0, 1.0).sqrt()
 }
 
@@ -601,6 +625,12 @@ pub fn vertex_areas(posed: &Posed) -> Vec<f64> {
 pub fn harmonics(d: V3) -> [f64; HARMONICS] {
     let [x, y, z] = d;
     [x, y, z, x * y, y * z, z * x, x * x - y * y, 3.0 * z * z - 1.0]
+}
+
+/// The same as a fit's terms, room for two more after them.
+fn harmonic_terms(d: V3) -> [f64; TERMS] {
+    let [a, b, c, d, e, f, g, h] = harmonics(d);
+    [a, b, c, d, e, f, g, h, 0.0, 0.0]
 }
 
 /// A part's painted light and occlusion taken out.
@@ -713,34 +743,31 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
         _ => HARMONICS,
     };
     let with_height = places >= 12;
-    let rows: Vec<Vec<f64>> = (0..n)
-        .map(|v| {
-            let mut row = vec![0.0; count];
-            row[tint[v]] = 1.0;
-            row.extend_from_slice(&harmonics(normals[v])[..directions]);
-            if with_height {
-                row.push(height[v]);
-                row.push(open[v].max(0.05).log2());
-            }
-            row
-        })
-        .collect();
+    let open: Vec<f64> = if with_height { open.iter().map(|o| o.max(0.05).log2()).collect() } else { Vec::new() };
+    let terms_all = directions + if with_height { 2 } else { 0 };
+    let row = |v: usize| {
+        let mut row = harmonic_terms(normals[v]);
+        if with_height {
+            (row[directions], row[directions + 1]) = (height[v], open[v]);
+        }
+        row
+    };
+    let tint_of = |v: usize| tint[v];
     // Robust (Huber): a painted mark or a black seam is the artist's, and does not bend the light's fit.
     let mut w = weight.to_vec();
     let mut terms: Option<Vec<f64>> = None;
     for _ in 0..12 {
-        let Some(mut c) = least_squares(&rows, &log, &w, count) else { break };
+        let Some(mut c) = least_squares(count, terms_all, &tint_of, row, &log, &w) else { break };
         if with_height && c[c.len() - 1] < 0.0 {
             // Paint that brightens where the model closes in is not occlusion: fit without it.
             let last = c.len() - 1;
-            let without: Vec<Vec<f64>> = rows.iter().map(|r| r[..last].to_vec()).collect();
-            if let Some(d) = least_squares(&without, &log, &w, count) {
+            if let Some(d) = least_squares(count, terms_all - 1, &tint_of, row, &log, &w) {
                 c = d;
             }
             c.resize(last + 1, 0.0);
             c[last] = 0.0;
         }
-        let off: Vec<f64> = rows.iter().zip(&log).map(|(r, y)| (y - r.iter().zip(&c).map(|(a, b)| a * b).sum::<f64>()).abs()).collect();
+        let off: Vec<f64> = (0..n).map(|v| (log[v] - row(v)[..terms_all].iter().zip(&c[count..]).fold(c[tint_of(v)], |sum, (a, b)| sum + a * b)).abs()).collect();
         let scale = (1.4826 * quantile_of(&off, weight, 0.5)).max(0.02);
         for ((w, &own), off) in w.iter_mut().zip(weight).zip(&off) {
             *w = own * (1.345 * scale / off.max(1e-12)).min(1.0);
@@ -755,7 +782,7 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
         out.occlusion = terms[terms.len() - 1];
     }
     // The painted light in stops, against its own area mean: what comes out.
-    let mut painted: Vec<f64> = rows.iter().map(|r| r[count..].iter().zip(&terms[count..]).map(|(a, b)| a * b).sum()).collect();
+    let mut painted: Vec<f64> = (0..n).map(|v| sum_of(&row(v)[..terms_all], &terms[count..])).collect();
     let left = |painted: &[f64]| -> Vec<f64> { light.iter().zip(painted).map(|(l, p)| l * 2f64.powf(-p.clamp(-STOPS, STOPS))).collect() };
     // Each vertex against its tint's mean.
     let against_tint = |left: &[f64]| -> Vec<f64> {
@@ -779,10 +806,9 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
             break;
         }
         // On the luminance itself, as the test is, and not on its logarithm.
-        let plain: Vec<Vec<f64>> = rows.iter().map(|r| r[..count + directions].to_vec()).collect();
-        let Some(c) = least_squares(&plain, &now, weight, count) else { break };
-        for (p, row) in painted.iter_mut().zip(&plain) {
-            let lift: f64 = 1.0 + row[count..].iter().zip(&c[count..]).map(|(a, b)| a * b).sum::<f64>();
+        let Some(c) = least_squares(count, directions, &tint_of, row, &now, weight) else { break };
+        for (v, p) in painted.iter_mut().enumerate() {
+            let lift = 1.0 + sum_of(&row(v)[..directions], &c[count..]);
             *p += lift.clamp(0.25, 4.0).log2();
         }
         centre(&mut painted);
@@ -795,8 +821,6 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
     if out.after >= CORRELATION && out.within >= CORRELATION {
         // The tints were not what told the sides apart (a shade painted in another hue reads as a tint of its own): the
         // whole part as one paint, its luminance alone; the hues stay.
-        let plain: Vec<Vec<f64>> =
-            normals.iter().map(|&d| std::iter::once(1.0).chain(harmonics(d)[..directions].iter().copied()).collect()).collect();
         let mut one = painted.clone();
         for _ in 0..24 {
             let now = left(&one);
@@ -805,9 +829,9 @@ pub fn light_in(samples: &Samples) -> (Unpainted, Vec<f64>) {
             if facing_correlation(normals, &now, weight) < 0.25 * CORRELATION {
                 break;
             }
-            let Some(c) = least_squares(&plain, &now, weight, 1) else { break };
-            for (p, row) in one.iter_mut().zip(&plain) {
-                let lift: f64 = row.iter().zip(&c).map(|(a, b)| a * b).sum::<f64>();
+            let Some(c) = least_squares(1, directions, &|_| 0, row, &now, weight) else { break };
+            for (v, p) in one.iter_mut().enumerate() {
+                let lift = row(v)[..directions].iter().zip(&c[1..]).fold(c[0], |sum, (a, b)| sum + a * b);
                 *p = (*p + lift.clamp(0.25, 4.0).log2()).clamp(-STOPS, STOPS);
             }
             centre(&mut one);
@@ -942,6 +966,47 @@ mod tests {
         let w = vertex_areas(&b);
         assert!(quantile_of(&left, &w, 0.95) / quantile_of(&left, &w, 0.05) < 2.2, "a six-fold shade comes to about two");
         assert!(out.stops.iter().any(|&s| s < 0.0) && out.stops.iter().any(|&s| s > 1.0));
+    }
+
+    /// The sums over the points as they were made of whole rows, the tints' zeros and all.
+    fn of_whole_rows(x: &[Vec<f64>], y: &[f64], w: &[f64], free: usize) -> Option<Vec<f64>> {
+        let n = x.first()?.len();
+        let (mut a, mut b) = (vec![vec![0.0; n]; n], vec![0.0; n]);
+        for ((row, &y), &w) in x.iter().zip(y).zip(w) {
+            for i in 0..n {
+                let wi = w * row[i];
+                b[i] += wi * y;
+                for j in i..n {
+                    a[i][j] += wi * row[j];
+                }
+            }
+        }
+        for i in 0..n {
+            for j in 0..i {
+                a[i][j] = a[j][i];
+            }
+            a[i][i] += if i >= free { 1e-4 } else { 1e-9 };
+        }
+        solve(a, b)
+    }
+
+    /// Bit for bit: the game file is made of what these fits give.
+    #[test]
+    fn a_fit_gives_the_same_whether_its_rows_are_kept_or_not() {
+        let mut seed = 1u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        for (tints, terms) in [(1, 3), (1, 0), (1, 8), (3, 10), (5, 9), (2, 5), (6, 0)] {
+            let count = 500;
+            let of: Vec<usize> = (0..count).map(|v| if v < tints { v } else { (next().abs() * tints as f64) as usize % tints }).collect();
+            let rest: Vec<[f64; TERMS]> = (0..count).map(|_| std::array::from_fn(|_| next())).collect();
+            let (y, w): (Vec<f64>, Vec<f64>) = (0..count).map(|v| (next() * 5.0, if v % 17 == 0 { 0.0 } else { next().abs() })).unzip();
+            let rows: Vec<Vec<f64>> = (0..count).map(|v| (0..tints).map(|t| f64::from(u8::from(t == of[v]))).chain(rest[v][..terms].iter().copied()).collect()).collect();
+            let bits = |c: Option<Vec<f64>>| c.unwrap().iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(least_squares(tints, terms, &|v| of[v], |v| rest[v], &y, &w)), bits(of_whole_rows(&rows, &y, &w, tints)), "{tints} tints, {terms} terms");
+        }
     }
 
     #[test]

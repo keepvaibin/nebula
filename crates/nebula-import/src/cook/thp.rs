@@ -370,7 +370,7 @@ pub fn stream(length: usize, take: &mut Take, put: &mut Put) -> Result<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn put(bytes: &mut Vec<u8>, at: usize, value: u32) {

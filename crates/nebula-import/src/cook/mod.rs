@@ -96,6 +96,9 @@ pub mod texture;
 pub mod thp;
 pub mod undither;
 mod in_turn;
+pub mod memory;
+#[cfg(test)]
+mod made_disc_tests;
 pub mod workers;
 
 use anyhow::{bail, Context, Result};
@@ -445,6 +448,8 @@ fn cook_bytes(name: &str, bytes: &[u8], stats: &mut Stats) -> Result<Option<Vec<
     } else if fur::is_fur_text(name) {
         Some(fur::cook(bytes).with_context(|| format!("{name}: fur"))?)
     } else if bytes.starts_with(b"RFNT") {
+        // Its sheets are drawn anew, larger.
+        let _work = memory::borrow(bytes.len() as u64 * 48);
         let textured = formats::font(bytes, stem, stats).with_context(|| format!("{name}: font"))?;
         Some(native_data::font_native(&textured).with_context(|| format!("{name}: font (native layout)"))?)
     } else if mii_parts::is_source(name) {
@@ -668,7 +673,8 @@ impl in_turn::Files for DiscCook<'_, '_> {
     type Done = Cooked;
 
     fn share(&self, index: usize) -> u64 {
-        memory_share(self.order[index], None)
+        // A film is held a frame at a time (place_film).
+        if extension(&self.order[index].path) == "thp" { 0 } else { memory_share(self.order[index], None) }
     }
 
     fn read(&mut self, index: usize) -> Result<in_turn::Read<Self::Job>> {
@@ -721,10 +727,16 @@ impl in_turn::Files for DiscCook<'_, '_> {
     }
 }
 
-/// The bytes held for a file while it is cooked: its own, those expanded, and what its cook makes of them. `bytes`: the
-/// file, once it was read.
+/// The bytes held for a file while it is cooked: its own, those expanded, and what its cook makes of them, the large work
+/// aside (memory::borrow). `bytes`: the file, once it was read.
 fn memory_share(file: &PakFile, bytes: Option<&[u8]>) -> u64 {
-    file.length + 4 * in_turn::expanded(file.length, bytes)
+    match extension(&file.path).as_str() {
+        // A sound and what is made of it: a stream of its size, a wave archive of up to four times that.
+        "ast" => 2 * file.length,
+        "aw" => 5 * file.length,
+        // A model as its cook has it: a large planet holds twenty times its size, a small model a few megabytes.
+        _ => (4 << 20) + file.length + 14 * in_turn::expanded(file.length, bytes),
+    }
 }
 
 /// Whether a file is a film (thp.rs): it is written as it is read, for the disc's are up to 412 MB.
@@ -814,7 +826,7 @@ pub fn write_cooked_pak(
         bail!("the import was cancelled");
     }
     // Never 0 again: that is the start.
-    let room = in_turn::room();
+    let room = memory::files();
     programs::prepare_written_files(&files, room, &mut |file| whole(open, file), &mut |share| progress(((share * bar.first as f64) as u64).max(1), total))?;
     // This cook's list, from none: each file's is merged into it as the file is written.
     stats.pipelines = pipeline_list::Pipelines::default();
@@ -824,11 +836,15 @@ pub fn write_cooked_pak(
         fn drop(&mut self) {
             *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;
             hit_record::twins_clear();
+            undither::forget();
             *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
     let _collecting = Collecting;
-    *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(census_invariants::shipped()?));
+    let tables = census_invariants::shipped()?;
+    #[cfg(test)]
+    let tables = made_disc_tests::with_hills(tables);
+    *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(tables));
     stats.gathered = pbr_pack::Gathered::default();
     stats.gathered.lack(lacked.iter().map(|(stage, _)| stage.to_string()));
     stats.lacking = lacked.into_iter().map(|(_, file)| file).collect();
@@ -878,6 +894,7 @@ pub fn write_cooked_pak(
     };
     let mut cook = DiscCook { order: &order, open, pak: &mut pak, at: &mut at, stats, count: &mut count, placed: Vec::with_capacity(files.len()), rows: Vec::with_capacity(files.len() + 1) };
     in_turn::run(order.len(), room, &mut cook, cook_job)?;
+    undither::forget();
     let DiscCook { mut placed, rows: mut disc_rows, .. } = cook;
     // A folder lists its files in the file table's order, whatever order their bytes are in.
     placed.sort_by_key(|(node, _)| *node);
