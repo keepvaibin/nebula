@@ -1,4 +1,5 @@
-"""Finds code built once and linked into the programs of several GPU APIs whose meaning depends on the API.
+"""Finds headers that mean one thing in one part of a program and another in the next: by the GPU API a library was built for,
+or by any compile switch.
 
   python tools/check_gpu_shared.py --targets <build>/gpu_shared_targets.tsv --root <tree>
 
@@ -15,6 +16,10 @@ The rules:
     choice itself nor includes, at any depth, a header that does. Conditions around an #include are not read: it counts.
   - Every header that asks for the choice includes galaxy/render/gpu_api.h, which refuses to be compiled in a source built
     once for several programs (NEBULA_GPU_NONE).
+  - In every program, a header of this tree that asks for a compile switch (#if, #ifdef) gets one answer from all the targets
+    whose sources include it: a type, or the body of an inline function, that hangs on a switch is otherwise two under one
+    name, whatever the switch is called. A switch that several targets need belongs to the library that owns the header, as a
+    PUBLIC definition. A header that only gives a switch its value where it has none asks for nothing by that.
 """
 import argparse
 import pathlib
@@ -28,6 +33,9 @@ HEADERS = {".h", ".hpp", ".hh", ".inl"}
 HEADER_FOLDERS = ("runtime", "native/host", "native/include", "platform")
 ASKS = re.compile(r"^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif)\b(?:[^\n]*\\\n)*[^\n]*\b(?:%s)\b" % "|".join(CHOICES), re.M)
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*(["<])([^">\n]+)[">]', re.M)
+CONDITION = re.compile(r"^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif)\b((?:[^\n]*\\\n)*[^\n]*)", re.M)
+DEFAULT = re.compile(r"^[ \t]*#[ \t]*ifndef[ \t]+(\w+)[^\n]*\n[ \t]*#[ \t]*define[ \t]+\1\b[ \t]*([^\n/]*)[^\n]*\n", re.M)
+WORD = re.compile(r"[A-Za-z_]\w*")
 NAME = re.compile(r"[A-Za-z0-9_.+-]+(?:::[A-Za-z0-9_.+-]+)*")
 
 
@@ -64,6 +72,7 @@ class Includes:
     def __init__(self):
         self.texts = {}
         self.exists = {}
+        self.found = {}
 
     def read(self, path):
         if path not in self.texts:
@@ -75,6 +84,21 @@ class Includes:
         if path not in self.exists:
             self.exists[path] = path.is_file()
         return self.exists[path]
+
+    def at(self, path, quote, name, folders):
+        """The file an #include of `path` names, or None. `folders`: a tuple."""
+        if quote == '"':
+            beside = (path.parent, name)
+            if beside not in self.found:
+                file = pathlib.Path(path.parent, name)
+                self.found[beside] = file.resolve() if self.is_file(file) else None
+            if self.found[beside] is not None:
+                return self.found[beside]
+        key = (folders, name)
+        if key not in self.found:
+            file = next((file for file in (pathlib.Path(folder, name) for folder in folders) if self.is_file(file)), None)
+            self.found[key] = file.resolve() if file is not None else None
+        return self.found[key]
 
     def asking(self, source, folders):
         """The chain of files from a source to the first one that asks for the choice, or None."""
@@ -89,15 +113,78 @@ class Includes:
                     path = came[path]
                 return chain[::-1]
             for quote, name in includes:
-                for folder in ([path.parent] if quote == '"' else []) + folders:
-                    at = pathlib.Path(folder, name)
-                    if self.is_file(at):
-                        at = at.resolve()
-                        if at not in came:
-                            came[at] = path
-                            left.append(at)
-                        break
+                at = self.at(path, quote, name, folders)
+                if at is not None and at not in came:
+                    came[at] = path
+                    left.append(at)
         return None
+
+    def reached(self, sources, folders, tops):
+        """Every file under `tops` the sources include, at any depth."""
+        left = [source.resolve() for source in sources if self.is_file(source)]
+        seen, found = set(left), set()
+        while left:
+            path = left.pop()
+            if not path.as_posix().startswith(tops):
+                continue
+            found.add(path)
+            for quote, name in self.read(path)[1]:
+                at = self.at(path, quote, name, folders)
+                if at is not None and at not in seen:
+                    seen.add(at)
+                    left.append(at)
+        return found
+
+
+def switches(text):
+    """The names a header's conditions ask for, and the value it gives those that have none."""
+    defaults = {name: value.strip() for name, value in DEFAULT.findall(text)}
+    asked = set()
+    for condition in CONDITION.findall(DEFAULT.sub("", text)):
+        asked.update(WORD.findall(condition))
+    return asked - {"defined"}, defaults
+
+
+def answers(targets, root, includes):
+    """The headers that get two answers to one switch in one program."""
+    tops = tuple((root / folder).as_posix() + "/" for folder in HEADER_FOLDERS)
+    values = {}
+    for name, target in targets.items():
+        values[name] = {}
+        for definition in target.get("definitions", []):
+            switch, _, value = definition.removeprefix("-D").partition("=")
+            values[name][switch] = value if "=" in definition else "1"
+    known = {switch for given in values.values() for switch in given} - set(CHOICES)
+    asked, reached, found = {}, {}, {}
+    for program in (name for name in targets if targets[name].get("type") == "EXECUTABLE"):
+        asks = {}
+        for name in [program, *sorted(linked(targets, program))]:
+            target = targets[name]
+            if "sources" not in target:
+                continue
+            if name not in reached:
+                sources = [path for path in (pathlib.Path(target["folder"], source) for source in target["sources"])
+                           if path.suffix.lower() in SOURCES]
+                reached[name] = {path for path in includes.reached(sources, tuple(target.get("includes", [])), tops)
+                                 if path.suffix.lower() in HEADERS}
+            for path in reached[name]:
+                if path not in asked:
+                    names, defaults = switches(path.read_text(encoding="utf-8", errors="replace"))
+                    asked[path] = (names & known, defaults)
+                for switch in asked[path][0]:
+                    answer = values[name].get(switch, asked[path][1].get(switch))
+                    asks.setdefault((path, switch), {}).setdefault(answer, []).append(name)
+        for key, given in asks.items():
+            if len(given) > 1:
+                found.setdefault(key, (given, []))[1].append(program)
+    lines = []
+    for (path, switch), (given, programs) in sorted(found.items(), key=lambda row: (row[0][0].as_posix(), row[0][1])):
+        said = " and ".join(f"{'nothing' if answer is None else answer} in {', '.join(names[:3])}"
+                            for answer, names in sorted(given.items(), key=lambda row: str(row[0])))
+        lines.append(f"{named(path, root)} asks for {switch}, which is {said}, all linked into {programs[0]}"
+                     + (f" and {len(programs) - 1} more" if len(programs) > 1 else "")
+                     + ": its types and inline functions are two under one name")
+    return lines
 
 
 def named(path, root):
@@ -118,7 +205,7 @@ def problems(targets, root):
                 continue
             if name not in read:
                 read[name] = []
-                folders = [pathlib.Path(folder) for folder in library.get("includes", [])]
+                folders = tuple(library.get("includes", []))
                 for source in library["sources"]:
                     path = pathlib.Path(library["folder"], source)
                     if path.suffix.lower() in SOURCES and includes.is_file(path):
@@ -139,7 +226,7 @@ def problems(targets, root):
                 asks, names = includes.read(path)
                 if asks and GUARD not in [include for _, include in names]:
                     found.append(f"{named(path, root)} asks for the GPU API and does not include {GUARD}")
-    return found
+    return found + answers(targets, root, includes)
 
 
 def main(argv=None):

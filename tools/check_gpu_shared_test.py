@@ -1,7 +1,8 @@
 """check_gpu_shared.py's own checks, run by ctest (galaxy_gpu_shared_check_tests): a small tree with a program for each of
 three GPU APIs passes, and each planted fault is refused (a shared library that includes a header asking for the API, at any
 depth, behind LINK_ONLY and TARGET_OBJECTS; one that asks itself; a header without the guard), and only for a program of
-another API than the library's."""
+another API than the library's. The same for any other compile switch: a header that gets two answers in one program is refused,
+at any depth, and one that gives a switch its value itself is not."""
 import contextlib
 import io
 import pathlib
@@ -103,6 +104,43 @@ class GpuShared(unittest.TestCase):
         with Tree() as tree:
             tree.write("runtime/include/galaxy/render/backend.h", BACKEND.split("\n", 1)[1])
             self.refused(tree, "backend.h asks for the GPU API and does not include galaxy/render/gpu_api.h")
+
+    SWITCH = "struct Held {\n#if defined(NEBULA_EXTRA)\n    int more;\n#endif\n    int a;\n};\n"
+
+    def test_a_switch_that_changes_a_type_in_half_a_program_is_refused(self):
+        for definition in ("NEBULA_EXTRA=1", "-DNEBULA_EXTRA", "NEBULA_EXTRA="):
+            with self.subTest(definition), Tree() as tree:
+                tree.write("runtime/include/galaxy/render/deep.h", self.SWITCH)
+                tree.write("runtime/include/galaxy/render/plain.h", '#include "galaxy/render/deep.h"\n')
+                tree.write("native/host/main.cpp", "#include <galaxy/render/plain.h>\n")
+                tree.targets["codecs"]["definitions"] = definition
+                self.refused(tree, "runtime/include/galaxy/render/deep.h asks for NEBULA_EXTRA", "in codecs", "nothing in ",
+                             "and 2 more")
+
+    def test_a_switch_with_two_values_is_refused(self):
+        with Tree() as tree:
+            tree.write("runtime/include/galaxy/render/plain.h", "#if NEBULA_SIDE > 4\nstruct Plain { int a[8]; };\n#endif\n")
+            tree.targets["codecs"]["definitions"] = "NEBULA_SIDE=8"
+            tree.targets["objects"]["definitions"] = "NEBULA_SIDE=4"
+            self.refused(tree, "asks for NEBULA_SIDE, which is 4 in objects and 8 in codecs")
+
+    def test_a_switch_every_part_answers_alike_passes(self):
+        with Tree() as tree:
+            tree.write("runtime/include/galaxy/render/plain.h", self.SWITCH)
+            for target in tree.targets.values():
+                target["definitions"] = ";".join(filter(None, [target["definitions"], "NEBULA_EXTRA=1"]))
+            code, said = tree.check()
+            self.assertEqual(code, 0, said)
+
+    def test_a_header_that_gives_the_value_itself_asks_for_nothing(self):
+        with Tree() as tree:
+            tree.write("runtime/include/galaxy/render/plain.h", "#ifndef NOMINMAX\n#define NOMINMAX\n#endif\n#ifndef NEBULA_SIDE\n"
+                       "#define NEBULA_SIDE 8  // a side\n#endif\n#if NEBULA_SIDE > 4\nstruct Plain { int a[8]; };\n#endif\n")
+            tree.targets["codecs"]["definitions"] = "NOMINMAX;NEBULA_SIDE=8"
+            code, said = tree.check()
+            self.assertEqual(code, 0, said)
+            tree.targets["codecs"]["definitions"] = "NEBULA_SIDE=2"
+            self.refused(tree, "asks for NEBULA_SIDE, which is 2 in codecs and 8 in objects")
 
     def test_a_list_without_programs_is_no_pass(self):
         with Tree() as tree:
