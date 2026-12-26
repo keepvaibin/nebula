@@ -317,6 +317,7 @@ unit/game	native_full_screen_blur_tests
 unit/game	native_fur_map_tests
 unit/game	native_gravity_bound_tests
 unit/game	native_grow_table_tests
+unit/game	native_home_rules_tests
 unit/game	native_hud_frame_tests
 unit/game	native_icon_colour_map_tests
 unit/game	native_icon_shapes_tests

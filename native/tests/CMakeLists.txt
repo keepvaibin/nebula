@@ -166,6 +166,22 @@ native_test(native_coconut_comeback_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/coc
     "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/MapObj/CocoNut.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
     "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
     "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+# Seven rules that send a thing home only while nobody sees it, each cut from its file as it stands there (cut_functions.py).
+set(home_rules MapObj/MeteorStrikeLauncher.cpp|MeteorStrikeLauncher::create Enemy/BasaBasa.cpp|BasaBasa::tryClippingAndResetPos
+    Enemy/BegomanSpring.cpp|BegomanSpring::control Enemy/Gesso.cpp|Gesso::clipAndInitPos Enemy/Meramera.cpp|Meramera::tryRecovery
+    MapObj/SpaceShipStep.cpp|SpaceShipStep::updateResetToInitPosCheck NPC/StrayTico.cpp|StrayTico::updateWarp)
+set(home_rule_files ${home_rules})
+list(TRANSFORM home_rule_files REPLACE "^([^|]+)\\|.*$" "${game_src}/\\1")
+set(home_rules_cut "${CMAKE_CURRENT_BINARY_DIR}/home_rules/home_rules_cut.inc")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/home_rules")
+add_custom_command(OUTPUT "${home_rules_cut}"
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/cut_functions.py" "${home_rules_cut}" "${game_src}" ${home_rules}
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/cut_functions.py" ${home_rule_files} VERBATIM)
+native_test(native_home_rules_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/home_rules_tests.cpp" "${home_rules_cut}"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+target_include_directories(native_home_rules_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/home_rules")
 # Past its level's distance a thing in view stops and stays drawn: a model, and the members of a group that draws nothing.
 native_test(native_drawn_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/drawn_parts_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
