@@ -45,10 +45,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -64,8 +66,19 @@ bool expect(bool condition, const char* message) {
 
 std::string g_root = ".";
 
+// A source file's text with its lines ended by \n alone: a Windows checkout may end them with \r\n, and the rules below look for
+// text that goes over a line's end. A file that is not there reads as a failed stream.
+std::istringstream source_file(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    std::istringstream out(std::move(text));
+    if (!in.is_open()) out.setstate(std::ios::failbit);
+    return out;
+}
+
 std::string shader(const char* name) {
-    std::ifstream in(g_root + "/runtime/shaders/rt/" + name, std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/shaders/rt/" + name);
     std::ostringstream text;
     text << in.rdbuf();
     return text.str();
@@ -212,7 +225,7 @@ bool ray_reconstruction_takes_linear_light() {
     ok &= expect(holds(boundary, "wide ? rt_light_to_wide(light) : pbr_encode_sdr(pbr_display_2020(light, 1.0f))"),
                  "the denoiser's answer shown once");
     const auto source = [](const char* file) {
-        std::ifstream in(g_root + file, std::ios::binary);
+        std::istringstream in = source_file(g_root + file);
         std::ostringstream text;
         text << in.rdbuf();
         return text.str();
@@ -583,7 +596,7 @@ bool the_sky_has_no_record() {
         const std::size_t made = text.find("rt_record_of(registries_, item, material, cut, given, made)");
         return at != std::string::npos && made != std::string::npos && at < made && text.find("slot != kRtMeshNone", at + 30) > made;
     };
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream text;
     text << in.rdbuf();
     std::string glue = text.str();
@@ -672,7 +685,7 @@ bool a_glow_is_one_number_seen_and_mirrored() {
                      holds(material, "return nits / kGlowWhite * min(1.0f, most / max(bright, 1e-6f));") &&
                      holds(material, "const float most = (item_flags & kRtItemBeing) != 0u ? 1.0f : kGlowMost"),
                  "a record's 100 is the stage's white, at most three times it, a being's at most white");
-    std::ifstream cook_in(g_root + "/crates/nebula-import/src/cook/glow_face.rs", std::ios::binary);
+    std::istringstream cook_in = source_file(g_root + "/crates/nebula-import/src/cook/glow_face.rs");
     std::ostringstream cook;
     cook << cook_in.rdbuf();
     ok &= expect(holds(cook.str(), "pub const WHITE_CD: f32 = 100.0;") && holds(cook.str(), "pub const SOURCE_MOST: f32 = 3.0;"),
@@ -712,7 +725,7 @@ bool a_painted_light_shows_itself() {
     const std::string surface = shader("rt_surface.hlsl");
     const std::string frame = shader("rt_frame.hlsli");
     const std::string reference = shader("rt_reference.hlsl");
-    std::ifstream record_in(g_root + "/runtime/src/render/core/rt_record.h", std::ios::binary);
+    std::istringstream record_in = source_file(g_root + "/runtime/src/render/core/rt_record.h");
     std::ostringstream record_text;
     record_text << record_in.rdbuf();
     const std::string record = record_text.str();
@@ -835,7 +848,7 @@ bool no_ray_starts_past_its_end() {
     std::size_t checked = 0;
     for (const char* folder : {"/runtime/shaders/rt", "/runtime/shaders/water"}) {
         for (const auto& entry : std::filesystem::directory_iterator(g_root + folder)) {
-            std::ifstream in(entry.path(), std::ios::binary);
+            std::istringstream in = source_file(entry.path());
             std::ostringstream read;
             read << in.rdbuf();
             std::string text = read.str();
@@ -1010,7 +1023,7 @@ bool a_look_walks_the_blended_once() {
 // of solids names it, and the tracer's scene takes the same list. Judged by one of them alone, a dome room was a wall no pixel named or a
 // picture no ray met.
 bool a_surface_that_fades_is_one_solid_for_both() {
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream text;
     text << in.rdbuf();
     const std::string glue = text.str();
@@ -1029,7 +1042,7 @@ bool a_surface_that_fades_is_one_solid_for_both() {
 // order the first dome's star floor and most of the kitchen were laid over the traced picture as the game paints them.
 bool a_whole_surface_after_the_point_is_drawn_before_it_once() {
     const auto read = [](const char* file) {
-        std::ifstream in(g_root + file, std::ios::binary);
+        std::istringstream in = source_file(g_root + file);
         std::ostringstream text;
         text << in.rdbuf();
         return text.str();
@@ -1059,7 +1072,7 @@ bool a_whole_surface_after_the_point_is_drawn_before_it_once() {
 // comes to from behind, and the last fight's pale discs were gone. The game names the volume, the renderer makes no beam of it.
 bool a_gravity_lights_volume_is_no_lamps_beam() {
     const auto read = [](const char* file) {
-        std::ifstream in(g_root + file, std::ios::binary);
+        std::istringstream in = source_file(g_root + file);
         std::ostringstream text;
         text << in.rdbuf();
         return text.str();
@@ -1081,7 +1094,7 @@ bool a_gravity_lights_volume_is_no_lamps_beam() {
 // A solid the game draws after the tracer's point (its indirect bucket) stands in no depth the tracer reads: it hides the glass behind it
 // by the first interface's own depth, and names nothing there. A caged globe showed through a tunnel's wall. Planted: it is not drawn.
 bool a_solid_drawn_late_hides_the_glass_behind_it() {
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream text;
     text << in.rdbuf();
     std::string glue = text.str();
@@ -1105,7 +1118,7 @@ bool a_solid_drawn_late_hides_the_glass_behind_it() {
 // A goo's body is drawn by its near side, its flat lines before it left out: by its far wall, as the game has it, what stands in the goo
 // was seen bare. Raster, rays and the walk's own state all ask rt_near_side. Planted: the raster's form keeps the far wall.
 bool a_goo_is_drawn_by_its_near_side() {
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream text;
     text << in.rdbuf();
     std::string glue = text.str();
@@ -1154,7 +1167,7 @@ bool the_written_shaders_bit_is_asked_for_in_one_place() {
             if (!entry.is_regular_file() || (kind != ".h" && kind != ".cpp" && kind != ".mm" && kind != ".hpp") || name == "rt_shader_rules_tests.cpp") {
                 continue;
             }
-            std::ifstream in(entry.path(), std::ios::binary);
+            std::istringstream in = source_file(entry.path());
             std::ostringstream text;
             text << in.rdbuf();
             const std::string all = text.str();
@@ -1171,7 +1184,7 @@ bool the_written_shaders_bit_is_asked_for_in_one_place() {
     }
     ok = expect(ok, "a written shader is told from a model's program by program_written, never by the bit two in five hashes have");
     ok &= expect(files > 100u && helpers == 1u, "and the renderer's files were read, the one place that asks among them");
-    std::ifstream in(g_root + "/runtime/src/render/core/pipelines_d3d12.cpp", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/pipelines_d3d12.cpp");
     std::ostringstream text;
     text << in.rdbuf();
     const std::string drawn = text.str();
@@ -1187,7 +1200,7 @@ bool the_written_shaders_bit_is_asked_for_in_one_place() {
 bool a_surface_wears_its_paint() {
     const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli"), surface = shader("rt_surface.hlsl");
     const auto host = [](const char* name) {
-        std::ifstream in(g_root + "/runtime/src/render/core/" + name, std::ios::binary);
+        std::istringstream in = source_file(g_root + "/runtime/src/render/core/" + name);
         std::ostringstream text;
         text << in.rdbuf();
         return text.str();
@@ -1231,7 +1244,7 @@ bool a_surface_wears_its_paint() {
 bool the_cooks_cutout_states_answer_first() {
     const std::string common = shader("rt_common.hlsli");
     const std::string frame = shader("rt_frame.hlsli");
-    std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::istringstream walk_in = source_file(g_root + "/runtime/src/render/core/rt_walk.h");
     std::ostringstream walk_text;
     walk_text << walk_in.rdbuf();
     const std::string walk = walk_text.str();
@@ -1288,7 +1301,7 @@ bool the_cooks_cutout_states_answer_first() {
 bool maps_are_read_at_their_footprint() {
     const std::string common = shader("rt_common.hlsli");
     const std::string shade = shader("rt_shade.hlsli");
-    std::ifstream glue_in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream glue_in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream glue_text;
     glue_text << glue_in.rdbuf();
     const std::string glue = glue_text.str();
@@ -1308,7 +1321,7 @@ bool maps_are_read_at_their_footprint() {
 // whose programs take log2(traced / shown) off the level (draw_walker.cpp): the tracer takes the same step (g_fall.z).
 bool an_upscalers_textures_are_read_at_the_shown_size() {
     const auto source = [](const char* path) {
-        std::ifstream in(g_root + path, std::ios::binary);
+        std::istringstream in = source_file(g_root + path);
         std::ostringstream text;
         text << in.rdbuf();
         return text.str();
@@ -1327,7 +1340,7 @@ bool an_upscalers_textures_are_read_at_the_shown_size() {
 // Metal compiles its programs in a fast mode unless told not to, and in it a black hole's bent rays lost colours by whole
 // cells of 8 by 4 pixels: its program is compiled as its text states.
 bool the_black_holes_program_keeps_its_arithmetic() {
-    std::ifstream in(g_root + "/runtime/src/render/mtl/rt_mtl_backend.mm", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/mtl/rt_mtl_backend.mm");
     std::ostringstream read;
     read << in.rdbuf();
     const std::string text = read.str();
@@ -1340,7 +1353,7 @@ bool the_black_holes_program_keeps_its_arithmetic() {
 // Every draw a ray meets has its maps, whatever the raster did with it: the two places that read a draw's table walk it
 // first (rt_draw_maps.h; the walk itself on the registries' tables: gpu_sampler_tests.cpp), and no class of draw is left out.
 bool every_traced_draw_has_its_maps() {
-    std::ifstream glue_in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream glue_in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream glue_text;
     glue_text << glue_in.rdbuf();
     const std::string glue = glue_text.str();
@@ -1379,7 +1392,7 @@ bool every_traced_draw_has_its_maps() {
 // No surface's shading reads g_sun.xyz itself; the air alone does, and the filter's width, the same either way.
 bool every_surface_takes_the_sun_it_faces() {
     const std::string frame = shader("rt_frame.hlsli");
-    std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::istringstream walk_in = source_file(g_root + "/runtime/src/render/core/rt_walk.h");
     std::ostringstream walk_text;
     walk_text << walk_in.rdbuf();
     const std::string walk = walk_text.str();
@@ -1424,7 +1437,7 @@ bool every_surface_takes_the_sun_it_faces() {
 // Planted: each grid taken for the other. And the filters over time read their five by five from the group's tile: each tap's element is
 // the one the fill wrote from that tap's pixel, each element written once; planted: a margin of one.
 bool a_passes_groups_are_its_grids() {
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_walk.h");
     std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto side_of = [](const std::string& text) {
         const std::size_t at = text.find("[numthreads(");
@@ -1481,7 +1494,7 @@ bool a_passes_groups_are_its_grids() {
 bool the_tracer_filters_no_signal() {
     bool ok = true;
     const std::string table = shader("shaders.tsv");
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_walk.h");
     const std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto gone = [&](const std::string& name) { return shader(("rt_" + name + ".hlsl").c_str()).empty() && !holds(table, ("\n" + name + "\t").c_str()); };
     for (const char* name : {"near", "near_time", "indirect_up", "lights_time", "lights_variance", "lights_space", "spec_space", "reflect_time", "reflect_space", "denoise_gradient",
@@ -1832,7 +1845,7 @@ bool a_record_is_read_by_its_own_coordinate() {
     ok &= expect(holds(light, "rt_wave_world(place)") && holds(light, "& kCoordPlace) != 0u"), "rt_shade.hlsli rt_place_light: by the world's place, where the draw gave rows");
     ok &= expect(holds(hit, "[branch] if (rt_lit_by_place(m)) {\n            h.emission += rt_place_light(at, m, h.at,"), "rt_shade.hlsli rt_hit_read: every ray that meets it sees it");
     // Both ends of the block and of the code: the words the renderer writes are the bytes the shader reads.
-    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::istringstream in = source_file(g_root + "/runtime/src/render/core/rt_glue.cpp");
     std::ostringstream glue;
     glue << in.rdbuf();
     ok &= expect(holds(glue.str(), "kRtEnvironmentWords = 56u;") && holds(glue.str(), "kRtCoordPlace = 64u;") && holds(glue.str(), "std::memcpy(&block[48], place, sizeof(place));") &&
@@ -2717,7 +2730,7 @@ bool every_history_forgets_by_one_rule() {
         }
     }
     const std::string frame = shader("rt_frame.hlsli");
-    std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::istringstream walk_in = source_file(g_root + "/runtime/src/render/core/rt_walk.h");
     std::stringstream walk;
     walk << walk_in.rdbuf();
     // A spike's limit: the clear layer's and the air's by a ray's own light.
@@ -2763,7 +2776,7 @@ bool a_number_is_told_by_its_bits() {
             continue;
         }
         ++read;
-        std::ifstream in(entry.path(), std::ios::binary);
+        std::istringstream in = source_file(entry.path());
         for (std::string line; std::getline(in, line);) {
             const std::string code = line.substr(0, line.find("//"));
             for (const std::string ask : {"isfinite(", "isnan(", "isinf("}) {

@@ -496,7 +496,10 @@ class StageTest(Scratch):
 
     def test_a_file_changed_or_lost_in_the_bin_folder_is_put_back(self):
         self.stage()
+        put = os.stat(self.bin / "game.dll").st_mtime_ns
         (self.bin / "game.dll").write_text("game.dlx")       # the same length
+        # Another time than the stage's: a file clock moves in steps of up to 16 ms, and this write can come within one.
+        os.utime(self.bin / "game.dll", ns=(put + 1_000_000_000, put + 1_000_000_000))
         (self.bin / "luma/facts.json").unlink()
         self.assertEqual(self.stage(), (["game.dll", "luma/facts.json"], []))
 

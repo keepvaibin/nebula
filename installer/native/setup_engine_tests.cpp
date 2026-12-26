@@ -544,11 +544,15 @@ int wmain(int count, wchar_t** arguments) {
     }
     World w;
     w.base = fs::temp_directory_path() / ("nebula-setup-engine-" + std::to_string(GetCurrentProcessId()));
-    w.game = w.base / "disc";
     w.other = arguments[2];
     w.same = arguments[3];
     std::error_code error;
     fs::remove_all(w.base, error);
+    fs::create_directories(w.base);
+    // By its long name, as a player's folder is: %TEMP% can hold a short one (C:/Users/RUNNER~1), and Windows gives a shortcut's
+    // target by the long name, so the two would not compare as one folder.
+    w.base = fs::canonical(w.base);
+    w.game = w.base / "disc";
     fs::create_directories(w.game);
     fs::create_directories(w.base / "local");
     SetEnvironmentVariableW(L"LOCALAPPDATA", (w.base / "local").c_str());

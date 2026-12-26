@@ -76,7 +76,12 @@ void test_movie() {
                                                               std::to_string(made[c]) + " for " + std::to_string(want[c]));
         }
         if (nits[0] == nits[1] && nits[1] == nits[2]) {
-            expect(made[1] > last && made[1] <= 1.0f, "brighter greys stay apart under white");
+            char numbers[96];
+            std::snprintf(numbers, sizeof(numbers), " (%.9g at %.0f nits, after %.9g)", made[1], nits[0], last);
+            // Within half a step of ten bits a grey is shown as white, and the reference is 1 there: what is left between two of
+            // those is the device's own rounding (Windows Server 2022's gives 1,000 and 4,000 nits one value).
+            const bool shown_white = last > 1.0f - 0.5f / 1023.0f;
+            expect((shown_white ? made[1] >= last : made[1] > last) && made[1] <= 1.0f, std::string("brighter greys stay apart under white") + numbers);
             last = made[1];
         }
     }

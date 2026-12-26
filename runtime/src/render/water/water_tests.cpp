@@ -1793,11 +1793,14 @@ void test_ring_blas_slots() {
 // reflection, R1 with its never-zero fallback, the medium's Beer-Lambert and its light, the falls' flow-advected face and
 // aeration, the panes. The shared numbers are held equal across the shader files and the C++ twins.
 
+// A file's text with its lines ended by \n alone (a Windows checkout may end them with \r\n).
 std::string read_text(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     std::ostringstream s;
     s << f.rdbuf();
-    return s.str();
+    std::string text = s.str();
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    return text;
 }
 
 std::string shader_source(const char* relative) {

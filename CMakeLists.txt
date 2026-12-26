@@ -1340,8 +1340,6 @@ endif()
 if(Python3_EXECUTABLE)
     add_test(NAME galaxy_rt_raster_rows_tests
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_raster_rows_test.py")
-    add_test(NAME galaxy_rt_colour_invariants_tests
-        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_colour_invariants_test.py")
 endif()
 
 # The tracer's structural gate (tools/rt_aaa_invariants.py, RT-AAA-DEFINITIVE-SPEC 1.7.4): no traced raster row, no
@@ -1369,6 +1367,9 @@ if(Python3_EXECUTABLE)
     execute_process(COMMAND "${Python3_EXECUTABLE}" -I -c "import numpy, PIL, pytest" RESULT_VARIABLE galaxy_judges_missing
         OUTPUT_QUIET ERROR_QUIET)
     if(NOT galaxy_judges_missing)
+        # The whole-game invariants' colour part (above) reads pictures too.
+        add_test(NAME galaxy_rt_colour_invariants_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_colour_invariants_test.py")
         # The judges' own tests take minutes in one process: tools/verify/v2_judges/groups.py shares them out into groups that
         # run side by side, and its test_groups.py proves the groups together hold every test.
         set(galaxy_judge_dir "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges")
