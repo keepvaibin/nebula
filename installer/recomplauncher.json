@@ -1,0 +1,31 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "keepvaibin/nebula",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Super Mario Galaxy disc image (.rvz, .iso, .wbfs, .wia, .gcz or .ciso), disc RMGE01, RMGP01 or RMGJ01",
+      "help": "A disc image (.iso, .rvz, .wbfs, .ciso, .gcz or .wia) or an extracted game folder. North America, Europe and Japan discs work.",
+      "formats": [
+        { "type": "file", "extensions": ["iso", "rvz", "wbfs", "ciso", "gcz", "wia"] },
+        { "type": "folder" }
+      ],
+      "check": { "ids": ["RMGE01", "RMGP01", "RMGJ01"] }
+    }
+  ],
+  "prepare": {
+    "program": ["support/recomplauncher-prepare.sh", "recomplauncher-prepare.sh"],
+    "args": ["{input:game}", "{data}"],
+    "label": "Preparing the game from your disc",
+    "done": ["{data}/content/game.pak"]
+  },
+  "start": {
+    "program": ["files/nebula", "nebula"],
+    "args": ["--pak", "{data}/content/game.pak", "--saves", "{data}/saves", "--data", "{data}"]
+  },
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "saves": ["{data}/saves"]
+}
