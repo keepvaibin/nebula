@@ -788,7 +788,9 @@ waits for its worker, so two runs draw alike. Before play (no picture with a sce
 new driver cache for a third of a second and more) a draw that misses waits for its worker in the same way: the start
 waits for that set anyway, and no picture of the start leaves a draw out (R1.2's first landing: on a new driver cache the
 first draw of the system setup was left out; `engine/save-slow-exit` counted one lost draw, the tablet's `android/walk`
-three and its speed route thirteen). A form the game registers only at its first draw (a site, a per-object state) is
+three and its speed route thirteen). A texture target's form that the start left in the driver's cache (`defer`) is a
+short load, and its first draw waits for that too, in play as well: a stage's first pictures lacked such a draw. A form
+the game registers only at its first draw (a site, a per-object state) is
 made before play only when the cook's list names it (`crates/nebula-import/data/site_pipelines.txt`): the line
 "registered after the first picture, not in the cook's list" (`Pipelines::note_registered`) and the line "missed by a draw
 in play" end with the record to add there (P-371).

@@ -51,6 +51,17 @@ struct PipelinesTests {
         }
     }
     static std::size_t whole(const Pipelines& of) { return of.whole_settings_.size(); }
+    // The id's texture target form left in the driver's cache, as the start leaves one no run has drawn.
+    static void left(Pipelines& of, std::uint32_t id) { of.defer({id, std::make_shared<const PipelineEntry>(), kSceneVariantTarget, 0u}); }
+    // The urgent job of that form done, as its worker ends it.
+    static void loaded(Pipelines& of, std::uint32_t id) {
+        made(of, id, kSceneVariantTarget, 0u);
+        {
+            const std::lock_guard guard(of.lock_);
+            of.urgent_.erase(std::uint64_t{id} << 9u | Pipelines::key_of(kSceneVariantTarget, 0u));
+        }
+        of.made_.notify_all();
+    }
 };
 struct RegistriesTests {
     // The byte the GPU reads at `address`, in the page that holds it.
@@ -754,6 +765,35 @@ int main() {
         const bool stopped = pipelines.get(narrow, missing, 0, 0) == nullptr && pipelines.get(narrow, missing, 0, 0) == nullptr;
         passed &= expect(stopped && pipelines.failures() == 0u, "a draw that waits for its pipeline is let go when the workers stop");
         passed &= expect(pipelines.later() == 0u, "no form is left for a load where none was prepared");
+        pipelines.shutdown();
+    }
+    {
+        // A texture target's form the start left in the driver's cache is a short load: in play its first draw waits for it, so
+        // no picture lacks it (a stage's first pictures did, up to some hundred draws an hour). Every other form is left out.
+        core::Pipelines pipelines;
+        pipelines.scene_drawn();
+        pipelines.picture_shown();
+        const core::PipelineEntry entry{};
+        (void)pipelines.get(7u, entry, 0u, 0u);
+        (void)pipelines.get(8u, entry, 0u, 0u);
+        core::PipelinesTests::left(pipelines, 7u);
+        const bool others = pipelines.get(7u, entry, 0u, 1u) == nullptr && pipelines.get(8u, entry, kSceneVariantTarget, 0u) == nullptr &&
+                            pipelines.misses() == 4u;
+        std::atomic<bool> returned{false};
+        gpu::Pipeline* drawn_with = nullptr;
+        std::thread draw([&] {
+            drawn_with = pipelines.get(7u, entry, kSceneVariantTarget, 0u);
+            returned.store(true);
+        });
+        for (int i = 0; i < 2000 && pipelines.misses() == 4u && !returned.load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const bool waited = !returned.load();
+        core::PipelinesTests::loaded(pipelines, 7u);
+        draw.join();
+        passed &= expect(waited && drawn_with != nullptr, "in play the first draw of a form left in the driver's cache waits for its load");
+        passed &= expect(others, "in play a draw of any other form that is not made is left out, and waits for nothing");
         pipelines.shutdown();
     }
     {

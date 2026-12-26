@@ -431,8 +431,13 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
         return existing;
     }
     // Fixed steps, and before play (no picture with a scene yet: the start's set is being made and the start waits for it
-    // anyway): the draw waits for its urgent job (made by a worker, not here), whatever it ends in.
-    const bool waits = wait_for_missing_.load(std::memory_order_relaxed) || !scene_shown_.load(std::memory_order_relaxed);
+    // anyway): the draw waits for its urgent job (made by a worker, not here), whatever it ends in. So does the first draw of a
+    // form the start left in the driver's cache (defer): that is a short load, and the pictures until its end lacked the draw.
+    const Page* const page = page_of(id);
+    const bool cached = !stands_in && target_form(variant, aux) && page->left[id & kPageMask].load(std::memory_order_relaxed) != 0u;
+    const bool waits = cached || wait_for_missing_.load(std::memory_order_relaxed) || !scene_shown_.load(std::memory_order_relaxed);
+    const auto began = std::chrono::steady_clock::now();
+    bool first = false;
     std::optional<DrawWaits> waiting;
     if (waits) {
         waiting.emplace(*this);  // before the queue's lock is asked for: a lowered worker stopped inside it would hold it
@@ -451,7 +456,6 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
         if (!refused && waiting_for_memory(form)) {
             return nullptr;  // asked again once the workers' wait is over (pipeline_workers.h)
         }
-        bool first = false;
         {
             // The bit and the urgent entry under one lock: a draw on another record worker that finds the bit set and waits
             // (wait_for_missing_) finds the form in urgent_ until its pipeline is published or its job has ended.
@@ -465,31 +469,40 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
             return nullptr;  // a refused form is not asked for again: the bit keeps later draws off the lock
         }
         if (first) {
-            note_missed(id, entry, variant, aux, form, *at, stands_in);
+            note_missed(id, entry, variant, aux, form, *at, stands_in, waits, cached);
         }
     }
     if (!waits) {
         return at->load(std::memory_order_acquire);
     }
-    std::unique_lock guard(lock_);
-    made_.wait(guard, [&] { return quit_ || at->load(std::memory_order_acquire) != nullptr || urgent_.count(form) == 0u; });
+    {
+        std::unique_lock guard(lock_);
+        made_.wait(guard, [&] { return quit_ || at->load(std::memory_order_acquire) != nullptr || urgent_.count(form) == 0u; });
+    }
+    if (first && cached && scene_shown_.load(std::memory_order_relaxed)) {
+        std::fprintf(stderr, "[pipelines] a texture target's pipeline came from the driver's cache at its first draw: programs %llx %llx, %.1f ms\n",
+                     static_cast<unsigned long long>(entry.desc.vertex), static_cast<unsigned long long>(entry.desc.pixel),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+    }
     return at->load(std::memory_order_acquire);
 }
 
 void Pipelines::note_missed(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, std::uint64_t form,
-                            std::atomic<gpu::Pipeline*>& at, bool stands_in) {
+                            std::atomic<gpu::Pipeline*>& at, bool stands_in, bool waits, bool cached) {
     if (!stands_in) {
         misses_.fetch_add(1u, std::memory_order_relaxed);
         ::galaxy::timeline::record(::galaxy::timeline::Event::PipelineMissed, id, key_of(variant, aux));
     }
     // Where pipelines link from parts, the draw gets a quick link now and a worker replaces it with the optimised one.
     gpu::Pipeline* const linked = stands_in ? nullptr : build_fast(entry, variant, aux);
-    if (!stands_in && scene_shown_.load(std::memory_order_relaxed) && !(vis_left() != 0u && (aux_vis(aux) || aux == kAuxFirstInterface))) {
-        // (A visibility form still in the queue behind a tracer turned on in play, vis_needed, is one its list names.)
+    if (!stands_in && !cached && scene_shown_.load(std::memory_order_relaxed) &&
+        !(vis_left() != 0u && (aux_vis(aux) || aux == kAuxFirstInterface))) {
+        // (A visibility form still in the queue behind a tracer turned on in play, vis_needed, is one its list names; so is a form left
+        // in the driver's cache.)
         // After a scene's first picture each load has waited for what it registered: a miss here is a form no load named.
-        const char* const then = linked != nullptr                                    ? "linked from parts at once"
-                                 : wait_for_missing_.load(std::memory_order_relaxed) ? "the draw waits for its worker"
-                                                                                     : "left out until it is made";
+        const char* const then = linked != nullptr ? "linked from parts at once"
+                                 : waits           ? "the draw waits for its worker"
+                                                   : "left out until it is made";
         // The record as a line of crates/nebula-import/data/site_pipelines.txt: the cook's list then names it, and every
         // load registers it before its first picture.
         std::fprintf(stderr, "[pipelines] missed by a draw in play: programs %llx %llx variant %u aux %u, %s; record %s\n",
@@ -882,6 +895,9 @@ void Pipelines::note_registered(const PipelineEntry& entry) {
 }
 
 void Pipelines::defer(const Job& job) noexcept {
+    if (Page* const page = page_of(job.id); page != nullptr) {
+        page->left[job.id & kPageMask].store(1u, std::memory_order_relaxed);
+    }
     try {
         std::lock_guard guard(lock_);
         if (!quit_) {

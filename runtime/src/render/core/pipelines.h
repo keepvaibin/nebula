@@ -168,6 +168,7 @@ private:
         std::array<std::array<std::atomic<gpu::Pipeline*>, kKeys>, 1u << kPageBits> rows{};
         std::array<std::atomic<std::uint8_t>, 1u << kPageBits> drawn{};  // the id's texture target form has been drawn this run
         std::array<std::atomic<std::uint8_t>, 1u << kPageBits> seen{};   // a draw has asked for a form of the id this run (get)
+        std::array<std::atomic<std::uint8_t>, 1u << kPageBits> left{};   // its texture target form was left in the driver's cache (defer)
         // A draw has found the cell empty (missing): one bit for each key, so a form is counted and queued once.
         std::array<std::array<std::atomic<std::uint32_t>, kKeys / 32u>, 1u << kPageBits> missed{};
     };
@@ -198,7 +199,8 @@ private:
     };
     // A form the start's set leaves out (a texture target form no run has drawn; any other kind a caller decides the same way):
     // queued in left_jobs_, made by a worker out of play (left_taken) once jobs_ is empty, or at the queue's front when a
-    // draw needs it first (missing; the deferred job then finds its cell filled). A deferred job is not deferred again.
+    // draw needs it first (missing: the draw waits for it, a load; the deferred job then finds its cell filled). A deferred
+    // job is not deferred again.
     void defer(const Job& job) noexcept;
     // Whether a worker may take a left form now: before the first picture with a scene, and while a load waits for its pipelines. In play
     // none is begun, so no creation of theirs is in flight when a Present comes (present_gate.h).
@@ -210,13 +212,14 @@ private:
     // A draw's pipeline that is not made: never built on the draw's thread. The first time a form is missed it is counted and
     // recorded (timeline PipelineMissed), and either linked at once from parts (build_fast: Vulkan with graphics pipeline
     // libraries, the optimised link queued behind) or queued at the front of the workers' queue as an urgent job. Null then,
-    // and the draw is left out until a later picture finds the cell filled; with wait_for_missing_, and before play (no
-    // picture with a scene yet), the draw waits for the urgent job instead. Refused forms are null at once.
+    // and the draw is left out until a later picture finds the cell filled; with wait_for_missing_, before play (no
+    // picture with a scene yet), and for a form left in the driver's cache (defer), the draw waits for the urgent job
+    // instead. Refused forms are null at once.
     gpu::Pipeline* missing(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, bool stands_in);
     // The first draw that missed `form` (its urgent_ entry made under lock_ with the bit): counted, recorded, logged once a
     // scene has been shown, then linked and published, or queued at the front. Erases the urgent_ entry when nothing is queued.
     void note_missed(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux, std::uint64_t form,
-                     std::atomic<gpu::Pipeline*>& at, bool stands_in);
+                     std::atomic<gpu::Pipeline*>& at, bool stands_in, bool waits, bool cached);
     std::atomic<gpu::Pipeline*>* cell(std::uint64_t id, unsigned variant, unsigned aux);
     void refuse(std::uint64_t id, const PipelineEntry& entry, unsigned variant, unsigned aux);
     // Why a build returned null: the driver refused the pipeline, the device ran out of memory, or the device was lost.
