@@ -1,4 +1,5 @@
 #include "Game/MapObj/SmallStone.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/Util.hpp"
@@ -301,6 +302,7 @@ void SmallStoneMember::movementByHost(SmallStone* pHost) {
 
 void SmallStone::init(const TableIter& rIter) {
     MR::connectToSceneMapObjMovement(this);
+    MR::setDrawnPastDistance(this);
     MR::initDefaultPos(this, rIter);
     mMemberCount = 8;
     s32 arg = -1;

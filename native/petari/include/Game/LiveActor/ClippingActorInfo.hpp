@@ -31,6 +31,8 @@ public:
     void judgeClipping();
     bool isJudgedToClip() const;
     bool isDrawnWhileClipped() const;
+    // Whether past its distance and in view this actor stays drawn at all, by what it draws.
+    bool isKindDrawnFar() const;
     bool isGroundShown();
     void startClipped();
     void endClipped();
@@ -61,6 +63,7 @@ public:
     s32 mIndex;
     u32 mSeenStep;  // the judge's step mSeen was judged in, plus one (0: never)
     bool mSeen;
+    bool mIsDrawnPastDistance;  // MR::setDrawnPastDistance
 #if defined(NEBULA_PLAIN_MODULE)
     // testFrustum's results and the state each was made for: isJudgedToClip's for isClipped == mTestClipped, and, when
     // that one clips, isDrawnWhileClipped's frustum part for mIsDrawnClipped == mTestDrawn (mTestedOut: it was made).

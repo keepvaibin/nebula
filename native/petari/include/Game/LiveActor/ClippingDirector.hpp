@@ -29,4 +29,8 @@ namespace MR {
     ClippingDirector* getClippingDirector();
     void addToClippingTarget(LiveActor*);
     void removeFromClippingTarget(LiveActor*);
+    // For an actor whose look neither a model of its own nor its steps say: a group of flowers that passes startClipped and
+    // endClipped on to its members, a cocoon whose strands its init has placed. In view it stays drawn past its distance,
+    // as scenery does (ClippingActorInfo::isDrawnWhileClipped), whether it has run or not.
+    void setDrawnPastDistance(LiveActor*);
 };  // namespace MR

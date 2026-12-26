@@ -44,4 +44,8 @@ namespace ClippingWorld {
     // before (the pictures drawn between the two).
     bool isOnScreen(const Vec3f& rPos, f32 radius);
     bool isShown(const LiveActor* pActor);
+    // What the game's draw lists would hold: in the scene, its model on, and not taken out by clipping.
+    bool isDrawn(const LiveActor* pActor);
+    // An actor with no model and no draw code of its own.
+    void drawsNothing(LiveActor* pActor);
 }  // namespace ClippingWorld

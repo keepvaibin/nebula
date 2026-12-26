@@ -33,6 +33,8 @@ namespace ClippingWorld {
         const s32 cMaxActors = 16;
         LiveActor* sActors[cMaxActors];
         s32 sEffectLeft[cMaxActors];
+        bool sInDrawLists[cMaxActors];
+        bool sDrawsNothing[cMaxActors];
         s32 sActorNum = 0;
         ClippingDirector* sDirector = nullptr;
         Pos3f sView;
@@ -125,6 +127,15 @@ namespace ClippingWorld {
         return !pActor->mFlag.mIsHiddenModel;
     }
 
+    bool isDrawn(const LiveActor* pActor) {
+        const s32 index = indexOf(pActor);
+        return sInDrawLists[index] && !sDrawsNothing[index] && !pActor->mFlag.mIsDead && isShown(pActor);
+    }
+
+    void drawsNothing(LiveActor* pActor) {
+        sDrawsNothing[indexOf(pActor)] = true;
+    }
+
     void step() {
         static Vec3f sEyeNow, sLookNow;
         static f32 sAspectNow = 0.0f;
@@ -201,6 +212,8 @@ LiveActor::LiveActor(const char* pName)
       mRailRider(nullptr), mEffectKeeper(nullptr), mSoundObject(nullptr), mFlag(), mShadowControllerList(nullptr), mCollisionParts(nullptr),
       mStageSwitchCtrl(nullptr), mStarPointerTarget(nullptr), mActorLightCtrl(nullptr), mCameraCtrl(nullptr) {
     sActors[sActorNum] = this;
+    sInDrawLists[sActorNum] = false;
+    sDrawsNothing[sActorNum] = false;
     sEffectLeft[sActorNum++] = 0;
     sDirector->registerActor(this);
 }
@@ -219,6 +232,7 @@ void LiveActor::appear() {
 }
 void LiveActor::makeActorAppeared() {
     mFlag.mIsDead = false;
+    sInDrawLists[indexOf(this)] = true;
     MR::addToClippingTarget(this);
 }
 void LiveActor::kill() {
@@ -247,16 +261,19 @@ MtxPtr LiveActor::getTakingMtx() const {
 // Stops and starts again as LiveActor.cpp's do: an effect stopped by clipping is over.
 void LiveActor::startClipped() {
     mFlag.mIsClipped = true;
+    mFlag.mIsDrawnClipped = sClipScope == ClipScope_Run;
     if (sClipScope != ClipScope_Run) {
         sEffectLeft[indexOf(this)] = 0;
+        sInDrawLists[indexOf(this)] = false;
     }
 }
 void LiveActor::endClipped() {
-    if (sClipScope == ClipScope_All) {
-        mFlag.mIsDrawnClipped = false;
-    }
+    mFlag.mIsDrawnClipped = sClipScope == ClipScope_Seen;
     if (sClipScope != ClipScope_Seen) {
         mFlag.mIsClipped = false;
+    }
+    if (sClipScope != ClipScope_Run) {
+        sInDrawLists[indexOf(this)] = true;
     }
 }
 void LiveActor::prepareDrawClipped() {
@@ -367,8 +384,11 @@ namespace MR {
     bool isMovementPlanet(const NameObj*) {
         return false;
     }
-    bool isDrawnFarWhenClipped(const NameObj*, bool hasRun) {
-        return hasRun;
+    bool isDrawnFarWhenClipped(const NameObj* pObj, bool hasRun) {
+        return hasRun && !sDrawsNothing[indexOf(static_cast< const LiveActor* >(pObj))];
+    }
+    void setDrawnPastDistance(LiveActor* pActor) {
+        sDirector->mActorHolder->find(pActor)->mIsDrawnPastDistance = true;
     }
     const Pos3f& getCameraViewMtx() {
         return sView;

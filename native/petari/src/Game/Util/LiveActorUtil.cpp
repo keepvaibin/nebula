@@ -608,12 +608,10 @@ namespace MR {
         return true;
     }
 
+    // Asked by draw code of an actor's own, its shadow and its fur: one stopped by its distance and still in view is drawn.
     bool isValidDraw(const LiveActor* pActor) {
-        if (pActor->mFlag.mIsDead || pActor->mFlag.mIsClipped || pActor->mFlag.mIsHiddenModel) {
-            return false;
-        }
-
-        return true;
+        const LiveActorFlag& rFlag = pActor->mFlag;
+        return !rFlag.mIsDead && !rFlag.mIsHiddenModel && (!rFlag.mIsClipped || rFlag.mIsDrawnClipped);
     }
 
     void calcAnimDirect(LiveActor* pActor) {
@@ -778,8 +776,9 @@ namespace MR {
     }
 
     bool isDrawnFar(const LiveActor* pActor) {
+        // One clipped with its host has no distance of its own: it is far while the host's keeps it drawn.
         if (pActor->mFlag.mIsInvalidClipping) {
-            return false;
+            return pActor->mFlag.mIsDrawnClipped;
         }
         const ClippingActorHolder* const pHolder = MR::getClippingDirector()->mActorHolder;
         ClippingActorInfo* const pInfo = pHolder->find(pActor);

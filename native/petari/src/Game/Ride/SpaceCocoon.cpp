@@ -5,6 +5,7 @@
 #include "Game/Render/FrameList.hpp"
 #include "Game/Camera/CameraTargetArg.hpp"
 #include "Game/Camera/CameraTargetMtx.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/PartsModel.hpp"
@@ -106,6 +107,7 @@ SpaceCocoon::SpaceCocoon(const char* pName)
 
 void SpaceCocoon::init(const TableIter& rIter) {
     MR::connectToScene(this, MR::MovementType_Ride, MR::CalcAnimType_Ride, MR::DrawBufferType_None, MR::DrawType_SpaceCocoon);
+    MR::setDrawnPastDistance(this);
 
     MR::initDefaultPos(this, rIter);
 

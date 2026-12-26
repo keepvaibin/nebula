@@ -1,4 +1,5 @@
 #include "Game/MapObj/StarPieceGroup.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/MapObj/StarPiece.hpp"
 #include "Game/Util.hpp"
@@ -154,6 +155,7 @@ void StarPieceGroup::init(const TableIter& rIter) {
     }
 
     MR::connectToSceneMapObjMovement(this);
+    MR::setDrawnPastDistance(this);
 
     if (isRail) {
         MR::initAndSetRailClipping(&mRailClippingCenter, this, 100.0f, 500.0f);

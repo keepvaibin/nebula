@@ -326,8 +326,10 @@ LiveActor::ClipScope LiveActor::sClipScope = LiveActor::ClipScope_All;
 u64 LiveActor::sDeathCount = 0;
 #endif
 
+// An actor clipped with its host (a flower of its group, a body part) has the host's scope: it stays drawn when the host does.
 void LiveActor::startClipped() {
     mFlag.mIsClipped = true;
+    mFlag.mIsDrawnClipped = sClipScope == ClipScope_Run;
 
     if (sClipScope != ClipScope_Seen) {
         if (getSensorKeeper() != nullptr) {
@@ -353,8 +355,9 @@ void LiveActor::startClipped() {
 }
 
 void LiveActor::endClipped() {
-    if (sClipScope == ClipScope_All) {
-        mFlag.mIsDrawnClipped = false;
+    mFlag.mIsDrawnClipped = sClipScope == ClipScope_Seen;
+    if (mFlag.mIsDrawnClipped && mFlag.mIsInvalidClipping) {
+        prepareDrawClipped();
     }
 
     if (sClipScope != ClipScope_Seen) {

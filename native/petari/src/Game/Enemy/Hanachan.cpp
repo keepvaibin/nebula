@@ -1,5 +1,6 @@
 #include "Game/Enemy/Hanachan.hpp"
 #include "Game/Enemy/AnimScaleController.hpp"
+#include "Game/LiveActor/ClippingDirector.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/Scene/SceneFunction.hpp"
@@ -780,6 +781,7 @@ void Hanachan::init(const TableIter& rIter) {
 
     MR::useStageSwitchWriteDead(this, rIter);
     MR::connectToSceneEnemyMovement(this);
+    MR::setDrawnPastDistance(this);
     initNerve(GET_NERVE(Hanachan, HanachanNrvHanachanWalk));
     initSound(6, false);
     MR::validateClipping(this);

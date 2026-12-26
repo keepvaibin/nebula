@@ -31,7 +31,7 @@ void MirrorReflectionModel::init(const TableIter& /*rIter*/) {
 }
 
 void MirrorReflectionModel::movement() {
-    if (MR::isDead(mHost) || MR::isClipped(mHost) || MR::isHiddenModel(mHost)) {
+    if (!MR::isValidDraw(mHost)) {
         if (!mIsHostGone) {
             mIsHostGone = true;
 

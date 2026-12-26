@@ -21,6 +21,7 @@ class NameObjExecuteInfo {
 public:
     NameObjExecuteInfo();
     bool isDrawBufferOnly() const { return mDrawType == -1 && mDrawBufferType != -1; }
+    bool isDrawing() const { return mDrawType != -1 || mDrawBufferType != -1; }
     s32 getMovementType() const { return mMovementType; }
     s32 getCalcAnimType() const { return mCalcAnimType; }
 
