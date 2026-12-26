@@ -237,7 +237,7 @@ private:
 
 // Every renderer's variable-refresh answer (render/variable_refresh.h), kept on the render thread (the pacer's: its precise
 // waits give point 2's margin). `update` at a frame boundary where `ask` (point 5's events, a display change) or a change of
-// the mode asks again; it takes the system's answer, publishes the result (g_variable_refresh) and logs a change.
+// the mode asks again; it takes the system's answer, publishes the mode's rate and the result (g_display_mode_hz, g_variable_refresh) and logs a change.
 class RefreshAnswer {
 public:
     // `can_vary`: a present can be shown at once (a flip-model chain that may tear; every Vulkan and Metal surface);

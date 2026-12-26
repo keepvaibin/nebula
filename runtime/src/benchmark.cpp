@@ -42,6 +42,7 @@
 #include "galaxy/own_memory.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/platform_time.h"
+#include "galaxy/render/display_rate.h"
 #include "galaxy/render/galaxy_select.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/post_process_settings.h"
@@ -1538,11 +1539,14 @@ Measured measured_inputs(const std::vector<Analysis>& analyses) {
     return m;
 }
 
+// The display's rate: the mode's, exact where its vblanks are timed (a variable refresh display's follow the pictures and
+// are not its rate); 0 not known.
 double refresh_rate() {
     std::int64_t vblank = 0, period = 0;
-    return render::host_window::vblank_grid_known(vblank, period) && period > 0
-               ? static_cast<double>(qpc_frequency()) / static_cast<double>(period)
-               : 0.0;
+    const double timed = render::host_window::vblank_grid_known(vblank, period) && period > 0
+                             ? static_cast<double>(qpc_frequency()) / static_cast<double>(period)
+                             : 0.0;
+    return render::display_rate(render::g_display_mode_hz.load(std::memory_order_relaxed), timed).hz;
 }
 
 // The frame lists beside the result (benchmark_stats.h): each stage measured at the player's settings.
