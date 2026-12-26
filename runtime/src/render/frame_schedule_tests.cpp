@@ -2930,8 +2930,56 @@ void test_fade_stencil() {
 
 }  // namespace
 
+// The still picture under the settings and the HOME Menu (StillSlots): shown again in every slot no other present
+// was made in, its own present before not counted as one.
+void test_still_slots() {
+    constexpr std::int64_t kPeriod = 60606;  // 165 Hz, in ticks of 10 MHz
+    const auto shown_in = [](bool told, int own_every) {
+        StillSlots slots;
+        std::int64_t present = 1000;  // the last present's moment
+        slots.enter(present, kPeriod, present);
+        int shown = 0;
+        for (int slot = 1; slot <= 1650; ++slot) {
+            const std::int64_t due = slots.due();
+            check(due == 1000 + slot * kPeriod, "the slots are a period apart");
+            // The game's own picture, made just before the slot.
+            if (own_every != 0 && slot % own_every == 0) {
+                present = due - kPeriod / 4;
+                ++shown;
+            }
+            if (slots.take(due, kPeriod, present)) {
+                present = due + 300;
+                if (told) slots.presented(present);
+                ++shown;
+            }
+        }
+        return shown;
+    };
+    check(shown_in(true, 0) == 1650, "a still picture in every slot of 165 Hz");
+    check(shown_in(true, 3) == 1650, "beside the game's own at 55 a second: one a slot, no more");
+    // Its own present counted as the next slot's was every second slot (2.0.0; kept on phones and with VSync off).
+    check(shown_in(false, 0) == 825, "not told of its own present: every second slot");
+    check(StillSlots::every_slot(true) && !StillSlots::every_slot(false), "every slot with VSync, on a computer");
+
+    // Slots gone by (a hitch) are left out, not caught up with; the one running is kept.
+    StillSlots late;
+    late.enter(0, kPeriod, 1);
+    check(late.take(5 * kPeriod + kPeriod / 2, kPeriod, 1), "the slot after a hitch shows");
+    check(late.due() == 5 * kPeriod, "the slot running is the next, the four before it are left out");
+    // The menu closed, the game covered or in the background: no slot, and a new start from the next menu.
+    late.leave();
+    check(late.due() == 0, "outside: no slot");
+    late.enter(100 * kPeriod, kPeriod, 7);
+    check(late.due() == 101 * kPeriod, "in again: a period from now");
+    // An unlimited rate: always due, never ahead of now.
+    StillSlots unlimited;
+    unlimited.enter(500, 0, 1);
+    check(unlimited.due() == 500 && unlimited.take(900, 0, 1) && unlimited.due() == 500, "unlimited: due at once");
+}
+
 int main() {
     test_vblanks_per_slot();
+    test_still_slots();
     test_timed_vblanks();
     test_locked_rate();
     test_free_running();

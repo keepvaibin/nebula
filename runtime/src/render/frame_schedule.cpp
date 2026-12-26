@@ -209,6 +209,30 @@ void FrameSchedule::set_slot_period(std::int64_t period) noexcept {
     g_slot_period_qpc.store(period, std::memory_order_relaxed);
 }
 
+std::int64_t FrameSchedule::asked_slot_period() const {
+    const ScheduleSettings settings = display_.settings();
+    double cap = 0.0;
+    const bool variable = display_.variable_refresh(cap);
+    const double rate = floored_rate(variable && cap > 1.0 ? std::min(settings.present_rate, cap) : settings.present_rate);
+    std::int64_t vblank = 0;
+    std::int64_t period = 0;
+    if (!variable && (settings.vsync || std::isfinite(rate)) && display_.vblank_grid(vblank, period) && period > 0) {
+        return vblanks_per_slot(static_cast<double>(frequency_) / static_cast<double>(period), rate) * period;
+    }
+    return std::isfinite(rate) && rate > 0.0 ? static_cast<std::int64_t>(static_cast<double>(frequency_) / rate) : 0;
+}
+
+std::int64_t FrameSchedule::still_period() const {
+    if (slot_period_ <= 0 || asked_period_ <= 0) {
+        return slot_period_;
+    }
+    const std::int64_t asked = asked_slot_period();
+    if (asked <= 0 || std::llabs(asked - asked_period_) * 100 <= asked_period_) {
+        return slot_period_;
+    }
+    return std::llround(static_cast<double>(slot_period_) * static_cast<double>(asked) / static_cast<double>(asked_period_));
+}
+
 void FrameSchedule::follow_clock(std::int64_t now) noexcept {
     if (last_now_ != 0 && last_now_ - now > clock_horizon()) {
         shift_moments(now - last_now_);
@@ -428,6 +452,7 @@ void FrameSchedule::begin_waiting(std::int64_t now) {
     set_slot_period(on_vblanks ? slot_vblanks * vblank_period
                     : unbounded_ ? 0
                                  : std::max<std::int64_t>(1, static_cast<std::int64_t>(static_cast<double>(frequency) / rate)));
+    asked_period_ = asked_slot_period();
     // A lead needs pictures between the frames: none at 60 (every picture a real one) or with none generated.
     const std::int64_t slots = unbounded_ || sequence_.generated == 0u ? 0 : slots_per_step(rate);
     const bool locked_to_vblanks =

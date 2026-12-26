@@ -1030,7 +1030,7 @@ void RenderCore::supersede_interp_sequence() {
 bool RenderCore::overlay_idle_presents() const noexcept {
     static const std::int64_t frequency = galaxy::qpc_frequency();
     return (native_settings_overlay_visible() || home_menu_visible()) && !schedule_.busy() &&
-           (schedule_.unbounded() || (schedule_.slot_period() > 0 && schedule_.slot_period() * 61 < frequency));
+           (schedule_.unbounded() || (schedule_.still_period() > 0 && schedule_.still_period() * 61 < frequency));
 }
 
 // Render thread: the last part of the wait to a present slot (at most about 2 ms, after the coarse wait), ended on the
@@ -1869,9 +1869,9 @@ void RenderCore::render_loop() {
             // game's 60 Hz frame rate.
             overlay_idle = !hidden && !stop_render_thread_ && overlay_idle_presents();
             if (!overlay_idle) {
-                overlay_idle_due_qpc_ = 0;
-            } else if (overlay_idle_due_qpc_ == 0) {
-                overlay_idle_due_qpc_ = galaxy::qpc_now() + schedule_.slot_period();
+                overlay_slots_.leave();
+            } else {
+                overlay_slots_.enter(galaxy::qpc_now(), schedule_.still_period(), renderer_.last_present_qpc());
             }
             if (schedule_.busy() && frame_queue_.empty() && !stop_render_thread_) {
                 // Coarse and interruptible to about 1.5 ms before the slot
@@ -1892,13 +1892,13 @@ void RenderCore::render_loop() {
             } else if (overlay_idle && frame_queue_.empty()) {
                 const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::PacingSleep);
                 static const std::int64_t frequency = galaxy::qpc_frequency();
-                const std::int64_t remaining_us = (overlay_idle_due_qpc_ - galaxy::qpc_now()) * 1'000'000 / frequency;
+                const std::int64_t remaining_us = (overlay_slots_.due() - galaxy::qpc_now()) * 1'000'000 / frequency;
                 if (remaining_us > 2000) {
                     queue_cv_.wait_for(lock, std::chrono::microseconds(remaining_us - 1500), [this] {
                         return stop_render_thread_ || !frame_queue_.empty() || pictures_finish_asked_.load(std::memory_order_relaxed);
                     });
                 } else if (remaining_us > 0) {
-                    const std::int64_t due = overlay_idle_due_qpc_;
+                    const std::int64_t due = overlay_slots_.due();
                     lock.unlock();
                     // The picture again asks no time (it has no slot's moment): its wait ends on the moment.
                     interp_wait_until(due, false);
@@ -2012,22 +2012,15 @@ void RenderCore::render_loop() {
                 }
             } else if (overlay_idle) {
                 // A due slot presents again the picture last presented (never a newer one between the game's own
-                // presents) unless a present of the game's own landed in it.
+                // presents) unless a present of the game's own landed in it. An unlimited rate has no slot clock: again
+                // as soon as the last present is done (a period of 0: a slot is always due).
                 const std::int64_t now = galaxy::qpc_now();
-                if (schedule_.unbounded()) {
-                    // No slot clock (an unlimited rate): again as soon as the last present is done.
-                    present_cached_display_on_thread(false, false,
-                                                     last_presented_slot_.load(std::memory_order_relaxed));
-                    overlay_idle_due_qpc_ = now;
-                } else if (now >= overlay_idle_due_qpc_) {
-                    const std::int64_t period = schedule_.slot_period();
-                    if (renderer_.last_present_qpc() < overlay_idle_due_qpc_ - period) {
-                        present_cached_display_on_thread(false, false,
-                                                     last_presented_slot_.load(std::memory_order_relaxed));
-                    }
-                    overlay_idle_due_qpc_ += period;
-                    if (now >= overlay_idle_due_qpc_) {
-                        overlay_idle_due_qpc_ += ((now - overlay_idle_due_qpc_) / period + 1) * period;
+                const std::int64_t period = schedule_.unbounded() ? 0 : schedule_.still_period();
+                if (now >= overlay_slots_.due() &&
+                    (overlay_slots_.take(now, period, renderer_.last_present_qpc()) || period == 0)) {
+                    present_cached_display_on_thread(false, false, last_presented_slot_.load(std::memory_order_relaxed));
+                    if (StillSlots::every_slot(get_render_config().vsync_interval != 0u)) {
+                        overlay_slots_.presented(renderer_.last_present_qpc());
                     }
                 }
             }
