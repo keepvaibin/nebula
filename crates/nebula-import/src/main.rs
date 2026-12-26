@@ -17,6 +17,9 @@
 //!       Writes target.json and capabilities.json into a package's luma folder (its self-description, services list
 //!       and SDK already there), as LumaLink reads them to match this Nebula (CONTRACT-M1-M2 2).
 //!
+//! import, cook and overlay take `--workers N` among their options: how many files are cooked at once, 1 to 64, over
+//! NEBULA_IMPORT_WORKERS and the default (cook/workers.rs).
+//!
 //! A failure prints `Error: <reason>` on stderr and exits with code 1.
 
 use anyhow::{bail, Result};
@@ -59,10 +62,46 @@ Usage: nebula-import COMMAND
   luma-target LUMA-FOLDER VERSION [--no-dev-mode]
                                           writes target.json and capabilities.json for LumaLink in LUMA-FOLDER
   --help                                  prints this
+With import, cook and overlay: --workers N, how many files are cooked at once, 1 to 64 (else the environment's
+NEBULA_IMPORT_WORKERS, else every processor but one).
 ";
 
+/// The arguments without `--workers N`, and its N: taken from the commands that cook, wherever among their options it
+/// stands. A wrong N ends the command before anything is read.
+fn take_workers(arguments: &[OsString]) -> Result<(Vec<OsString>, Option<usize>)> {
+    let cooks = arguments.first().is_some_and(|command| ["import", "cook", "overlay", "rt-census"].iter().any(|one| command == one));
+    let (mut rest, mut workers) = (Vec::new(), None);
+    let mut each = arguments.iter();
+    while let Some(argument) = each.next() {
+        // A folder or file of that name after --output is that name.
+        if !cooks || argument != "--workers" || rest.last().is_some_and(|before| before == "--output") {
+            rest.push(argument.clone());
+            continue;
+        }
+        let said = each.next().map(|value| value.to_string_lossy().into_owned());
+        let allowed = format!("--workers takes one whole number from 1 to {}", cook::workers::MOST);
+        let Some(n) = said.as_deref().and_then(cook::workers::parse) else {
+            match said {
+                Some(said) => bail!("{allowed}, not {said:?}"),
+                None => bail!("{allowed}"),
+            }
+        };
+        if workers.replace(n).is_some() {
+            bail!("{allowed}, once");
+        }
+    }
+    Ok((rest, workers))
+}
+
 fn run(arguments: &[OsString]) -> Result<ExitCode> {
-    match arguments {
+    let (arguments, workers) = take_workers(arguments)?;
+    if let Some(workers) = workers {
+        cook::workers::set_option(workers);
+    }
+    if arguments.first().is_some_and(|command| ["import", "cook", "overlay", "rt-census"].iter().any(|one| command == one)) {
+        println!("{}", cook::workers::said());
+    }
+    match arguments.as_slice() {
         [option] if option == "--help" || option == "-h" => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)
@@ -247,4 +286,36 @@ fn movie(input: &OsString, audio: Option<&OsString>, output: &OsString) -> Resul
         facts.audio_seconds
     );
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<OsString> {
+        line.split(' ').map(OsString::from).collect()
+    }
+
+    #[test]
+    fn workers_is_taken_from_among_a_cooking_commands_options() {
+        for (line, rest, workers) in [
+            ("import disc.iso --output out", "import disc.iso --output out", None),
+            ("import --workers 4 disc.iso --output out", "import disc.iso --output out", Some(4)),
+            ("import disc.iso --workers 4 --output out", "import disc.iso --output out", Some(4)),
+            ("overlay plan --output file --workers 64", "overlay plan --output file", Some(64)),
+            ("cook folder --output --workers", "cook folder --output --workers", None),
+            ("identify --workers 4", "identify --workers 4", None),
+        ] {
+            assert_eq!(take_workers(&words(line)).unwrap(), (words(rest), workers), "{line}");
+        }
+        for (line, said) in [
+            ("import d --output o --workers 0", "--workers takes one whole number from 1 to 64, not \"0\""),
+            ("import d --output o --workers 65", "--workers takes one whole number from 1 to 64, not \"65\""),
+            ("import d --output o --workers all", "--workers takes one whole number from 1 to 64, not \"all\""),
+            ("import d --output o --workers", "--workers takes one whole number from 1 to 64"),
+            ("cook d --workers 2 --output o --workers 3", "--workers takes one whole number from 1 to 64, once"),
+        ] {
+            assert_eq!(take_workers(&words(line)).unwrap_err().to_string(), said, "{line}");
+        }
+    }
 }

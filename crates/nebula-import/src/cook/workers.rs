@@ -1,9 +1,16 @@
-//! Many files worked on at once: one thread reads them, gives them out and takes what comes back, a worker on every core
-//! does the work. When the first one ends, by its last file, the player's cancel, an error or a panic, each worker
+//! The one place that decides how many threads an import uses and how they run.
+//!
+//! How many: what the player says (`--workers N`, else NEBULA_IMPORT_WORKERS), else every processor but one, so the
+//! computer stays usable. How they run: each thread the importer starts steps back below normal priority by itself
+//! (never the process, never the caller's thread: the importer also runs inside the game and LumaLink).
+//!
+//! Many files are worked on at once (`run`): one thread reads them, gives them out and takes what comes back, the
+//! workers do the work. When the first one ends, by its last file, the player's cancel, an error or a panic, each worker
 //! finishes the file it has and starts no other, whatever is still in line (up to 256 MB of the disc is).
 
 use anyhow::{anyhow, bail, Result};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -11,9 +18,228 @@ use std::time::Duration;
 /// How long a wait for a worker goes on before the import's progress is asked again.
 const ASK_EVERY: Duration = Duration::from_millis(100);
 
-/// How many files are worked on at once.
+/// The most workers a player can ask for.
+pub const MOST: usize = 64;
+
+/// The player's own number in the environment.
+pub const VARIABLE: &str = "NEBULA_IMPORT_WORKERS";
+
+/// `--workers`, for the whole program; 0: not said.
+static OPTION: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// This thread is one of the workers: what it starts in turn runs on it, or each worker would start as many again.
+    static WORKER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A player's number: a whole number from 1 to MOST.
+pub fn parse(text: &str) -> Option<usize> {
+    text.trim().parse().ok().filter(|n| (1..=MOST).contains(n))
+}
+
+/// What `--workers` says, over the environment and the default.
+pub fn set_option(count: usize) {
+    OPTION.store(count.clamp(1, MOST), Ordering::SeqCst);
+}
+
+/// The workers of a machine whose player says nothing: every processor but one, 16 at most. A phone or tablet with
+/// little memory has fewer, for each worker holds a file's cooking. Memory that cannot be read: as a desktop.
+fn default_count(processors: usize, memory: Option<u64>, phone: bool) -> usize {
+    const GB: u64 = 1 << 30;
+    let free_one = processors.saturating_sub(1).clamp(1, 16);
+    match memory {
+        Some(bytes) if phone && bytes < 3 * GB => free_one.min(2),
+        Some(bytes) if phone && bytes < 4 * GB => free_one.min(3),
+        Some(bytes) if phone && bytes < 6 * GB => free_one.min(4),
+        _ => free_one,
+    }
+}
+
+/// The count, and the import log's line about it.
+fn resolve(option: Option<usize>, environment: Option<&str>, default: usize) -> (usize, String) {
+    let line = |count: usize, from: &str| format!("Import workers: {count} ({from})");
+    match (option, environment.filter(|text| !text.trim().is_empty())) {
+        (Some(n), _) => (n, line(n, "--workers")),
+        (None, Some(text)) => match parse(text) {
+            Some(n) => (n, line(n, VARIABLE)),
+            None => (default, line(default, &format!("default; {VARIABLE} is {text:?}, not a whole number from 1 to {MOST}"))),
+        },
+        (None, None) => (default, line(default, "default")),
+    }
+}
+
+fn resolved() -> (usize, String) {
+    let option = Some(OPTION.load(Ordering::SeqCst)).filter(|&n| n != 0);
+    let environment = std::env::var_os(VARIABLE).map(|text| text.to_string_lossy().into_owned());
+    let default = default_count(processors(), machine_memory(), cfg!(any(target_os = "android", target_os = "ios")));
+    resolve(option, environment.as_deref(), default)
+}
+
+/// How many workers an import starts.
 pub(super) fn count() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 16)
+    resolved().0
+}
+
+/// The line an import's log gets: how many workers, and who said so.
+pub fn said() -> String {
+    resolved().1
+}
+
+/// How many threads to start from this one: none further from a worker.
+fn here() -> usize {
+    if WORKER.get() {
+        1
+    } else {
+        count()
+    }
+}
+
+/// The processors this program may use. Windows' count does not see an affinity set on the program, so it is asked too.
+fn processors() -> usize {
+    let all = std::thread::available_parallelism().map_or(1, |n| n.get());
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessAffinityMask};
+        let (mut ours, mut system) = (0usize, 0usize);
+        // SAFETY: the process's own handle and two places for the answer.
+        if unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut ours, &mut system) } != 0 && ours != 0 {
+            return all.min(ours.count_ones() as usize);
+        }
+    }
+    all
+}
+
+/// The machine's memory in bytes; None where it cannot be read.
+pub fn machine_memory() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: a plain record of numbers, its size set as the call asks.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: the record above.
+        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status.ullTotalPhys)
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        meminfo_total(&std::fs::read_to_string("/proc/meminfo").ok()?)
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        extern "C" {
+            fn sysctlbyname(name: *const std::ffi::c_char, old: *mut std::ffi::c_void, old_size: *mut usize, new: *mut std::ffi::c_void, new_size: usize) -> std::ffi::c_int;
+        }
+        let (mut bytes, mut size) = (0u64, std::mem::size_of::<u64>());
+        // SAFETY: a NUL-ended name, a place of the size said, nothing set.
+        let read = unsafe { sysctlbyname(c"hw.memsize".as_ptr(), (&mut bytes as *mut u64).cast(), &mut size, std::ptr::null_mut(), 0) };
+        (read == 0 && bytes != 0).then_some(bytes)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    {
+        None
+    }
+}
+
+/// /proc/meminfo's "MemTotal:  16318412 kB".
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn meminfo_total(text: &str) -> Option<u64> {
+    let kilobytes: u64 = text.lines().find_map(|line| line.strip_prefix("MemTotal:"))?.split_whitespace().next()?.parse().ok()?;
+    kilobytes.checked_mul(1024)
+}
+
+/// Marks this thread as a worker and lowers its own priority, so what the player does meanwhile comes first. A system
+/// that refuses is left as it is.
+fn step_back() {
+    WORKER.set(true);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        // SAFETY: the calling thread's own handle.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    }
+    // Linux and Android: the nice value is each thread's own, and 0 names the calling thread. Android's background group
+    // is not asked for: it would starve the import.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        extern "C" {
+            fn getpriority(which: std::ffi::c_int, who: u32) -> std::ffi::c_int;
+            fn setpriority(which: std::ffi::c_int, who: u32, value: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const PRIO_PROCESS: std::ffi::c_int = 0;
+        // SAFETY: two calls on the calling thread; nothing is pointed at.
+        unsafe {
+            if getpriority(PRIO_PROCESS, 0) < 5 {
+                setpriority(PRIO_PROCESS, 0, 5);
+            }
+        }
+    }
+    // macOS and iOS: utility, not background, which would slow the disk as well.
+    #[cfg(target_vendor = "apple")]
+    {
+        extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const QOS_CLASS_UTILITY: u32 = 0x11;
+        // SAFETY: the calling thread's own class.
+        unsafe { pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0) };
+    }
+}
+
+/// The importer's one place that starts threads: `threads` of them, each a worker running what `hand` gives it, while
+/// `lead` runs on the caller's thread. `hand` is dropped before `lead` starts. Returns when all have ended; a worker's
+/// panic goes on in the caller.
+pub(super) fn crew<W: FnOnce() + Send, R>(threads: usize, mut hand: impl FnMut() -> W, lead: impl FnOnce() -> R) -> R {
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                let work = hand();
+                scope.spawn(move || {
+                    step_back();
+                    work()
+                })
+            })
+            .collect();
+        drop(hand);
+        let led = lead();
+        for worker in workers {
+            if let Err(panic) = worker.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        led
+    })
+}
+
+/// As many threads as `crew` needs where each takes its own work: the number for this thread, `most` at most.
+pub(super) fn threads(most: usize) -> usize {
+    here().min(most)
+}
+
+/// `work` of every item, in their order, side by side. On a worker it is done on that thread.
+pub(super) fn map<T: Send, R: Send>(items: impl IntoIterator<Item = T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let items: Vec<T> = items.into_iter().collect();
+    if WORKER.get() {
+        return items.into_iter().map(work).collect();
+    }
+    let threads = threads(items.len());
+    let jobs = Mutex::new(items.into_iter().enumerate());
+    let done = Mutex::new(Vec::new());
+    let (jobs, done_by, work) = (&jobs, &done, &work);
+    crew(
+        threads,
+        || {
+            move || loop {
+                let next = jobs.lock().unwrap_or_else(|e| e.into_inner()).next();
+                let Some((at, item)) = next else { return };
+                let one = work(item);
+                done_by.lock().unwrap_or_else(|e| e.into_inner()).push((at, one));
+            }
+        },
+        || (),
+    );
+    let mut done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    done.sort_unstable_by_key(|one| one.0);
+    done.into_iter().map(|one| one.1).collect()
 }
 
 /// Gives out the jobs, in the order they are done in. Dropped, it ends the work: no job still in line is started.
@@ -34,7 +260,7 @@ impl<J> Drop for Jobs<'_, J> {
     }
 }
 
-/// Runs `lead` on this thread with the jobs' line and what the workers are done with, and `work` on every core. Returns
+/// Runs `lead` on this thread with the jobs' line and what the workers are done with, and `work` on the workers. Returns
 /// when `lead` has ended and each worker has finished the job it had.
 pub(super) fn run<J: Send, D: Send>(work: impl Fn(J) -> D + Sync, lead: impl FnOnce(Jobs<J>, &Receiver<D>) -> Result<()>) -> Result<()> {
     let (job_tx, job_rx) = channel::<J>();
@@ -42,21 +268,21 @@ pub(super) fn run<J: Send, D: Send>(work: impl Fn(J) -> D + Sync, lead: impl FnO
     let job_rx = Mutex::new(job_rx);
     let ended = AtomicBool::new(false);
     let (job_rx, ended, work) = (&job_rx, &ended, &work);
-    std::thread::scope(|scope| {
-        for _ in 0..count() {
+    crew(
+        here(),
+        move || {
             let done_tx = done_tx.clone();
-            scope.spawn(move || loop {
+            move || loop {
                 let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok(job) = job else { break };
                 // What was in line when the work ended is still received: it is let go here.
                 if ended.load(Ordering::SeqCst) || done_tx.send(work(job)).is_err() {
                     break;
                 }
-            });
-        }
-        drop(done_tx);
-        lead(Jobs { line: job_tx, ended }, &done_rx)
-    })
+            }
+        },
+        || lead(Jobs { line: job_tx, ended }, &done_rx),
+    )
 }
 
 /// The next job a worker is done with. `ask` is called every ASK_EVERY while none is, so the player's cancel is heard while
@@ -74,8 +300,130 @@ pub(super) fn next<D>(done: &Receiver<D>, ask: &mut dyn FnMut() -> Result<()>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
     use std::sync::Condvar;
+
+    /// What the system says this thread's priority is: (below normal, as the test's own thread is).
+    fn priority() -> i32 {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+            // SAFETY: the calling thread's own handle.
+            unsafe { GetThreadPriority(GetCurrentThread()) }
+        }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            extern "C" {
+                fn getpriority(which: std::ffi::c_int, who: u32) -> std::ffi::c_int;
+            }
+            // SAFETY: a number about the calling thread.
+            unsafe { getpriority(0, 0) }
+        }
+        #[cfg(target_vendor = "apple")]
+        {
+            extern "C" {
+                fn qos_class_self() -> u32;
+            }
+            // SAFETY: a number about the calling thread.
+            unsafe { qos_class_self() as i32 }
+        }
+    }
+
+    /// `seen` is a worker's priority where the test's thread is at `lead`.
+    fn stepped_back(seen: i32, lead: i32) -> bool {
+        if cfg!(windows) {
+            seen == -1 // THREAD_PRIORITY_BELOW_NORMAL
+        } else if cfg!(target_vendor = "apple") {
+            seen == 0x11 // QOS_CLASS_UTILITY
+        } else {
+            seen == lead.max(5)
+        }
+    }
+
+    #[test]
+    fn every_worker_runs_below_normal_and_the_leading_thread_does_not() {
+        let lead = priority();
+        let (seen, leads) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let note = |_: usize| seen.lock().unwrap().push(priority());
+        run(note, |jobs, done| {
+            (0..50).try_for_each(|n| jobs.give(n))?;
+            leads.lock().unwrap().push(priority());
+            (0..50).try_for_each(|_| next(done, &mut || Ok(())))
+        })
+        .unwrap();
+        map(0..50, note);
+        crew(2, || || note(0), || leads.lock().unwrap().push(priority()));
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.len(), 102);
+        assert!(seen.iter().all(|&p| stepped_back(p, lead)), "a worker at {seen:?}, the lead at {lead}");
+        assert_eq!(leads.into_inner().unwrap(), [lead, lead], "the thread that reads and writes keeps its priority");
+        assert_eq!(priority(), lead);
+    }
+
+    #[test]
+    fn a_worker_starts_no_further_workers() {
+        let own = || std::thread::current().id();
+        let kept = map(0..8, |_| {
+            let worker = own();
+            assert_eq!(threads(64), 1);
+            map(0..8, |_| own()).into_iter().all(|inner| inner == worker)
+        });
+        assert_eq!(kept, [true; 8]);
+    }
+
+    #[test]
+    fn map_answers_in_the_items_order_and_passes_a_panic_on() {
+        assert_eq!(map(0..500, |n: usize| n * 2), (0..500).map(|n| n * 2).collect::<Vec<_>>());
+        assert!(map(0..0, |n: usize| n).is_empty());
+        let panic = std::panic::catch_unwind(|| map(0..4, |n: usize| assert_ne!(n, 2, "planted")));
+        assert!(panic.unwrap_err().downcast::<String>().unwrap().contains("planted"));
+    }
+
+    #[test]
+    fn a_free_processor_is_left_and_a_small_phone_has_fewer_workers() {
+        const GB: u64 = 1 << 30;
+        for (processors, memory, phone, workers) in [
+            (1, None, false, 1),
+            (2, Some(8 * GB), false, 1),
+            (4, Some(2 * GB), false, 3), // a desktop is not held by its memory
+            (8, None, false, 7),
+            (16, Some(64 * GB), false, 15),
+            (32, Some(64 * GB), false, 16),
+            (128, None, false, 16),
+            (8, Some(2 * GB), true, 2),
+            (8, Some(3 * GB), true, 3),
+            (8, Some(4 * GB), true, 4),
+            (8, Some(6 * GB), true, 7),
+            (8, Some(12 * GB), true, 7),
+            (8, None, true, 7),
+            (2, Some(2 * GB), true, 1),
+            (3, Some(3 * GB), true, 2),
+        ] {
+            assert_eq!(default_count(processors, memory, phone), workers, "{processors} processors, {memory:?} bytes, phone {phone}");
+        }
+    }
+
+    #[test]
+    fn the_option_wins_over_the_environment_and_a_wrong_value_never_stops_an_import() {
+        let is = |option, environment, count: usize, line: &str| assert_eq!(resolve(option, environment, 7), (count, line.to_string()));
+        is(None, None, 7, "Import workers: 7 (default)");
+        is(None, Some(""), 7, "Import workers: 7 (default)");
+        is(None, Some("3"), 3, "Import workers: 3 (NEBULA_IMPORT_WORKERS)");
+        is(Some(5), Some("3"), 5, "Import workers: 5 (--workers)");
+        is(Some(5), Some("many"), 5, "Import workers: 5 (--workers)");
+        is(None, Some("64"), 64, "Import workers: 64 (NEBULA_IMPORT_WORKERS)");
+        for wrong in ["0", "65", "-1", "2.5", "many"] {
+            is(None, Some(wrong), 7, &format!("Import workers: 7 (default; NEBULA_IMPORT_WORKERS is {wrong:?}, not a whole number from 1 to 64)"));
+        }
+        assert_eq!((parse("1"), parse(" 64 "), parse("0"), parse("65"), parse("")), (Some(1), Some(64), None, None, None));
+    }
+
+    #[test]
+    fn the_machine_says_what_memory_it_has() {
+        assert!(machine_memory().expect("this system says what memory it has") > 1 << 28);
+        assert_eq!(meminfo_total("MemFree: 5 kB\nMemTotal:       16318412 kB\n"), Some(16318412 * 1024));
+        assert_eq!(meminfo_total("MemFree: 5 kB\n"), None);
+        assert!(processors() >= 1);
+    }
 
     /// Every worker has a job in hand and 200 more are in line when `lead` ends as `end` says: how many were started.
     fn started_when_it_ends(end: fn() -> Result<()>) -> (usize, std::thread::Result<Result<()>>) {

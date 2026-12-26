@@ -95,7 +95,7 @@ pub mod texture;
 pub mod thp;
 pub mod undither;
 mod in_turn;
-mod workers;
+pub mod workers;
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};

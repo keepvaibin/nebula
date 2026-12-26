@@ -29,7 +29,7 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std", "o
 sha1.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile.workspace = true
