@@ -112,7 +112,8 @@ See [Installing Nebula](docs/using-nebula/installing-nebula.md) for details.
 ## Settings
 
 Press **F1** on a keyboard, **View + Menu** on an Xbox controller or **Minus + Plus** on a Switch controller to open
-the settings in the game. Every setting is available on every platform.
+the settings in the game. Every setting is available on every platform. On Windows, Linux and macOS, **F2** saves a
+screenshot to the `screenshots` folder beside your saves.
 
 ## Saves
 

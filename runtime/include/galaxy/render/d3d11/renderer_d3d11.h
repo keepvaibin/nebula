@@ -525,6 +525,8 @@ private:
     void gpu_pass(GpuPass pass);
     // The picture as the window shows it, drawn into `target`: black, the picture in its content rectangle through the
     // post chain or the plain blit.
+    // The player's screenshot of `source`, shown in `content` of the window (render/screenshot.h).
+    void record_screenshot(const DisplayTexture& source, const galaxy::ContentViewport& content);
     void draw_presented_picture(ID3D11RenderTargetView* target, const d3d11::Texture& picture, unsigned width, unsigned height,
                                 const galaxy::ContentViewport& content);
 

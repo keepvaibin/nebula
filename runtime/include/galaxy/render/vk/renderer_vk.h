@@ -871,6 +871,9 @@ private:
     [[nodiscard]] bool wants_ten_bit() const;
     void read_display_hdr();
     void apply_hdr_metadata(const PostOutput& levels);
+    // The player's screenshot of `picture`, shown in `content` of the window (render/screenshot.h).
+    void record_screenshot(VkCommandBuffer commands, const vk::Texture& picture, const galaxy::ContentViewport& content,
+                           const vk::PostProcessorVk::SetAllocator& allocate);
     // A capture while the swap chain is HDR10 is the SDR picture, drawn again into hdr_capture_ and copied out.
     [[nodiscard]] bool capture_sdr_picture(VkCommandBuffer commands, const vk::Texture& picture, const galaxy::ContentViewport& content,
                                            const vk::PostProcessorVk::SetAllocator& allocate);

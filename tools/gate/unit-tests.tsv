@@ -221,6 +221,7 @@ unit/windows	galaxy_save_files_tests
 unit/windows	galaxy_save_format_tests
 unit/windows	galaxy_save_transfer_tests
 unit/windows	galaxy_scene_camera_clock_tests
+unit/windows	galaxy_screenshot_tests
 unit/windows	galaxy_settings_access_page_tests
 unit/windows	galaxy_settings_advanced_page_tests
 unit/windows	galaxy_settings_benchmark_page_tests

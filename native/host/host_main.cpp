@@ -5828,7 +5828,7 @@ void extension_menu_key(void*, uint32_t key) {
         }
     }
     static constexpr int kKeys[] = {0,         VK_UP,  VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN,
-                                    VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1, VK_HOME};
+                                    VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1, VK_HOME, VK_F2};
     if (key == 0u || key >= std::size(kKeys)) {
         return;
     }

@@ -110,7 +110,7 @@ MOUSE_BUTTONS = {"LEFT", "RIGHT", "MIDDLE"}
 BUTTONS = {"A", "B", "Z", "C", "PLUS", "MINUS", "ONE", "TWO", "HOME", "UP", "DOWN", "LEFT", "RIGHT"}
 # "home": a controller's HOME button as the host's menus take it (it closes the HOME menu; {"hold": ["HOME"]} is the
 # game's Wii remote, which opens it from the game but never reaches the host's menu).
-KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace", "home"}
+KEYS = {"up", "down", "left", "right", "enter", "esc", "tab", "space", "backspace", "home", "f2"}
 # Each of Nebula's 14 languages by its own name (runtime_settings.h kTextLanguages), never one the system's region picks.
 LANGUAGES = {
     "UsEnglish": "english_us", "EuEnglish": "english_uk", "UsFrench": "french_canada", "EuFrench": "french_france",

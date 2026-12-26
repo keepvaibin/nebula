@@ -4,6 +4,7 @@
 // scene. As vk/renderer_vk_frame.cpp's second half.
 #include "renderer_mtl_internal.h"
 
+#include "galaxy/render/screenshot.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
@@ -630,6 +631,7 @@ void RendererMtl::finish_pictures() {
     wait_for_gpu_idle();
     debug_log_backbuffer_readback();
     wait_picture_files();
+    screenshot::wait();
 }
 
 void RendererMtl::set_debug_capture_paths(std::string backbuffer_ppm_path) {
@@ -694,6 +696,11 @@ bool RendererMtl::debug_copy_selected_display_to_readback(const DisplayTexture& 
 
 void RendererMtl::debug_log_backbuffer_readback() {
     captures_.finished(completed_fence_value(), [](Captures::Capture& capture) {
+        if (capture.screenshot) {
+            screenshot::deliver(capture.width, capture.height, reinterpret_cast<const std::uint8_t*>(capture.readback->mapped),
+                                capture.pitch);
+            return;
+        }
         write_capture_rows(std::move(capture.path), reinterpret_cast<const std::uint8_t*>(capture.readback->mapped),
                            capture.width, capture.height, capture.pitch, capture.form);
     });

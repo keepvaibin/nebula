@@ -284,6 +284,7 @@ void GameSystem::draw() {
     }
     drawOwn(Own_Restart);
     SingletonHolder< GameSystemRestartProcess >::get()->draw();
+    NebulaDeviceSign::drawNotice();
 }
 
 void GameSystem::update() {

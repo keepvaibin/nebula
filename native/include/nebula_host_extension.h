@@ -123,6 +123,7 @@ enum {
     NEBULA_EXT_KEY_SPACE,
     NEBULA_EXT_KEY_MENU, /* opens and closes Nebula Settings (F1) */
     NEBULA_EXT_KEY_HOME, /* a controller's HOME button over a host menu (VK_HOME): closes the HOME menu it opened */
+    NEBULA_EXT_KEY_F2,   /* the screenshot key, as the window's keyboard gives it */
 };
 
 /* NebulaHostForExtension.menu_open's answer. */

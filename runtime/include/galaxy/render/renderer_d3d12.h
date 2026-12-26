@@ -1458,6 +1458,9 @@ private:
     // The SDR picture of the frame for a capture while the swap chain is HDR: the post chain's last write again, into an
     // R8G8B8A8 target of the swap chain's size (kept). Null when the target cannot be made.
     [[nodiscard]] ID3D12Resource* hdr_capture_picture(const DisplayTexture& source, const D3D12_VIEWPORT& viewport);
+    // The player's screenshot of `source`, shown `view_width` x `view_height` on the screen (render/screenshot.h).
+    void record_screenshot(const DisplayTexture& source, int view_width, int view_height);
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> screenshot_rtv_heap_;
     Microsoft::WRL::ComPtr<ID3D12Resource> hdr_capture_target_;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> hdr_capture_rtv_heap_;
     UINT last_stats_present_count_ = 0;

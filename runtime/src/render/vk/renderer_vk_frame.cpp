@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan renderer's scene target (renderer_vk.h): its targets, draws, clears, copies and test captures.
 
+#include "galaxy/render/screenshot.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
@@ -4146,6 +4147,7 @@ void RendererVk::finish_pictures() {
     wait_for_gpu_idle();
     debug_log_backbuffer_readback();
     wait_picture_files();
+    screenshot::wait();
 }
 
 void RendererVk::set_debug_capture_paths(std::string backbuffer_ppm_path) {
@@ -4197,6 +4199,11 @@ bool RendererVk::debug_copy_selected_display_to_readback(const DisplayTexture& s
 void RendererVk::debug_log_backbuffer_readback() {
     captures_.finished(completed_fence_value(), [](Captures::Capture& capture) {
         vk::Context::get().invalidate(*capture.readback);
+        if (capture.screenshot) {
+            screenshot::deliver(capture.width, capture.height, reinterpret_cast<const std::uint8_t*>(capture.readback->mapped),
+                                capture.pitch);
+            return;
+        }
         write_capture_rows(std::move(capture.path), reinterpret_cast<const std::uint8_t*>(capture.readback->mapped),
                            capture.width, capture.height, capture.pitch, capture.form);
     });

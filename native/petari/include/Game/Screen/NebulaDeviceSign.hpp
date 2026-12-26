@@ -5,4 +5,7 @@
 // mods' last point (LUMA_DRAW_PRESENT), so no mod can draw over it, and whatever else the screen shows.
 namespace NebulaDeviceSign {
     void draw();  // GameSystem::draw, right after luma::draw::point(LUMA_DRAW_PRESENT)
+    // "Screenshot saved" at the top's middle, for the two seconds the host gives it. GameSystem::draw, last: over the
+    // settings menu and whatever else the screen shows. It is no part of a screenshot (the host holds it back).
+    void drawNotice();
 }  // namespace NebulaDeviceSign

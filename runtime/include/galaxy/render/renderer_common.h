@@ -311,6 +311,7 @@ public:
         unsigned height = 0u;
         unsigned pitch = 0u;  // bytes from one row to the next in the readback
         Form form = Form::Rgba8;
+        bool screenshot = false;  // the player's (render/screenshot.h): no path, handed over whole
     };
 
     // A kept readback that `fits` accepts, taken from the spares; an empty one when none fits (the renderer makes one).

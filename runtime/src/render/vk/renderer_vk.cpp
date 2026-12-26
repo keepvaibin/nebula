@@ -4,6 +4,7 @@
 // and copies are renderer_vk_frame.cpp.
 
 #include "renderer_vk_internal.h"
+#include "galaxy/render/screenshot.h"
 #include "galaxy/path_text.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/pacing_recorder.h"
@@ -2074,6 +2075,7 @@ void RendererVk::shutdown() {
         output_scene_active_ = false;
         output_source_sampled_ = false;
         captures_.clear();
+        screenshot::abandon_all();
         vertex_ring_.reset();
         index_ring_.reset();
         constant_ring_.reset();
@@ -3953,6 +3955,65 @@ bool RendererVk::capture_sdr_picture(VkCommandBuffer commands, const vk::Texture
     return true;
 }
 
+// The picture at the size the game renders it (screenshot::picture_size), in SDR colours whatever the swap chain is: the
+// window pass's pipelines into an 8-bit target of that size, upright and without the window's black bars.
+void RendererVk::record_screenshot(VkCommandBuffer commands, const vk::Texture& picture, const galaxy::ContentViewport& content,
+                                   const vk::PostProcessorVk::SetAllocator& allocate) {
+    vk::Context& context = vk::Context::get();
+    const screenshot::Size size = screenshot::picture_size(
+        {picture.width, picture.height},
+        {static_cast<std::uint32_t>(content.width), static_cast<std::uint32_t>(content.height)});
+    const std::uint32_t limit = context.properties().limits.maxImageDimension2D;
+    if (size.width == 0u || size.height == 0u || size.width > limit || size.height > limit || !post_.ready()) {
+        screenshot::abandon();
+        return;
+    }
+    const vk::PostProcessorVk::PresentStep step =
+        post_.prepare_present(commands, picture, picture.width, picture.height, size.width, size.height, false, allocate);
+    std::shared_ptr<vk::Texture> target = context.create_texture(
+        size.width, size.height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, true, "screenshot");
+    if (target) {
+        VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        info.renderPass = rgba8_pass_;
+        info.attachmentCount = 1;
+        info.pAttachments = &target->target_view;
+        info.width = size.width;
+        info.height = size.height;
+        info.layers = 1;
+        if (vkCreateFramebuffer(context.device(), &info, nullptr, &target->framebuffer) != VK_SUCCESS) {
+            target.reset();
+        }
+    }
+    std::shared_ptr<vk::Buffer> readback =
+        target ? capture_buffer(static_cast<std::uint64_t>(size.width) * size.height * 4u, "screenshot") : nullptr;
+    if (step.pipeline == VK_NULL_HANDLE || !readback) {
+        screenshot::abandon();
+        return;
+    }
+    const VkRect2D whole{{0, 0}, {size.width, size.height}};
+    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    begin.renderPass = rgba8_pass_;
+    begin.framebuffer = target->framebuffer;
+    begin.renderArea = whole;
+    vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    post_.finish_present(commands, step, whole, allocate, capture_output(hdr_output_), 0u);
+    vkCmdEndRenderPass(commands);
+    image_barrier(commands, target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, 1u);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {size.width, size.height, 1};
+    vkCmdCopyImageToBuffer(commands, target->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback->buffer, 1, &region);
+    target->layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    Captures::Capture capture{std::move(readback), 0u, {}, size.width, size.height, size.width * 4u, Captures::Form::Rgba8};
+    capture.screenshot = true;
+    captures_.recorded(std::move(capture));
+    retire(std::move(target));
+    reset_draw_bindings();
+}
+
 #if defined(__ANDROID__)
 // The platform overlay's newest publication (render/touch_overlay.h, G10.12) into its texture, before the present pass:
 // each piece at its place in the sheet (touch_overlay::pack), from this frame slot's staging buffer (the slot's last frame
@@ -4109,7 +4170,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         surface_lock_ = {};
         return false;  // remade at the next frame boundary
     }
-    if (!capture_backbuffer && unseen_.now(window_, window_shown_)) {
+    if (!capture_backbuffer && !screenshot::pending() && unseen_.now(window_, window_shown_)) {
         // No image while the window cannot be seen (a hidden start, minimised, cloaked): the frame is drawn, nothing is
         // presented, as Direct3D's on DXGI_STATUS_OCCLUDED. A frame that takes a test picture still presents.
         surface_lock_ = {};
@@ -4266,6 +4327,11 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
     };
+
+    // The player's screenshot (F2): into a target of its own.
+    if (!present_black_ && screenshot::take(source->picture_number)) {
+        record_screenshot(commands, *shown, content, allocate);
+    }
 
     // Screenshots and test pictures stay 8-bit SDR: neither an HDR10 image nor a 10-bit one is one the gates compare, so the
     // SDR picture is drawn again.

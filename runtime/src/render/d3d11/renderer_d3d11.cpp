@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Direct3D 11 renderer (d3d11/renderer_d3d11.h): device, swap chain, frames, present, the draws' replay, samplers and
 // tables. The scene target, its passes, copies, pictures and the renderer's parts are renderer_d3d11_scene.cpp.
+#include "galaxy/render/screenshot.h"
 #include "galaxy/game_step.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/display_wait.h"
@@ -544,6 +545,7 @@ void RendererD3D11::shutdown() {
         pictures_.clear();
         frame_pass_targets_.clear();
         captures_.clear();
+        screenshot::abandon_all();
         for (Frame& frame : frames_) {
             frame = Frame{};
         }
@@ -1714,6 +1716,7 @@ bool RendererD3D11::present(const DisplayTexture* source, bool capture_backbuffe
     host_window::native_settings_present();
     reset_draw_bindings();
     // A test capture of the presented picture: the buffer as drawn, copied before the present takes it.
+    bool captured = false;
     if (capture_backbuffer && !present_black_ && !backbuffer_capture_path_.empty()) {
         d3d11::ComPtr<ID3D11Texture2D> buffer;
         if (SUCCEEDED(swap_chain_->GetBuffer(0u, IID_PPV_ARGS(&buffer)))) {
@@ -1724,11 +1727,52 @@ bool RendererD3D11::present(const DisplayTexture* source, bool capture_backbuffe
                 context()->CopyResource(staging.Get(), buffer.Get());
                 captures_.recorded({std::move(staging), 0u, backbuffer_capture_path_, desc.Width, desc.Height, 0u,
                                     desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM ? Captures::Form::TenBit : Captures::Form::Rgba8});
-                return true;
+                captured = true;
             }
         }
     }
-    return false;
+    // The player's screenshot (F2): into a target of its own, after everything the window is given.
+    if (!present_black_ && screenshot::take(source->picture_number)) {
+        record_screenshot(*source, content);
+    }
+    return captured;
+}
+
+// The picture at the size the game renders it (screenshot::picture_size), as the window's last write draws it (SDR: this
+// renderer's swap chain has no HDR), without the window's black bars.
+void RendererD3D11::record_screenshot(const DisplayTexture& source, const galaxy::ContentViewport& content) {
+    const screenshot::Size size = screenshot::picture_size(
+        {source.width, source.height},
+        {static_cast<std::uint32_t>(content.width), static_cast<std::uint32_t>(content.height)});
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = size.width;
+    desc.Height = size.height;
+    desc.MipLevels = 1u;
+    desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    d3d11::ComPtr<ID3D11Texture2D> target;
+    d3d11::ComPtr<ID3D11RenderTargetView> view;
+    d3d11::ComPtr<ID3D11Device> device;
+    context()->GetDevice(&device);
+    const bool made = size.width != 0u && size.height != 0u && SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &target)) &&
+                      SUCCEEDED(device->CreateRenderTargetView(target.Get(), nullptr, &view));
+    d3d11::ComPtr<ID3D11Texture2D> staging =
+        made ? capture_staging(size.width, size.height, DXGI_FORMAT_R8G8B8A8_UNORM) : nullptr;
+    if (!staging) {
+        screenshot::abandon();
+        return;
+    }
+    const galaxy::ContentViewport whole{0, 0, static_cast<int>(size.width), static_cast<int>(size.height)};
+    draw_presented_picture(view.Get(), *source.texture, source.width, source.height, whole);
+    context()->OMSetRenderTargets(0u, nullptr, nullptr);
+    reset_draw_bindings();
+    context()->CopyResource(staging.Get(), target.Get());
+    Captures::Capture capture{std::move(staging), 0u, {}, size.width, size.height, 0u, Captures::Form::Rgba8};
+    capture.screenshot = true;
+    captures_.recorded(std::move(capture));
 }
 
 }  // namespace galaxy::render

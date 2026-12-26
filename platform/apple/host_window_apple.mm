@@ -1875,8 +1875,12 @@ void pump_events(int timeout_ms) noexcept {
         galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }
     for (const auto& [key, down, repeat, position] : menu_keys) {
+        // Control, Option or Command held: F2 then takes no screenshot.
+        constexpr NSEventModifierFlags kModified =
+            NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand;
         const bool taken = down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key), repeat,
-                                                                                    static_cast<std::uint32_t>(key));
+                                                                                    static_cast<std::uint32_t>(key), false,
+                                                                                    (NSEvent.modifierFlags & kModified) != 0u);
         static galaxy::input::MenuTakenKeys s_menu_keys;
         const bool kept = s_menu_keys.keeps(static_cast<std::uint32_t>(key), repeat, taken);
         // A release always reaches the game: a key the menu took going down is not left held when the menu closes on it.

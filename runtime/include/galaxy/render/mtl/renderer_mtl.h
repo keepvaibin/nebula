@@ -926,6 +926,8 @@ private:
     [[nodiscard]] std::shared_ptr<mtl::Buffer> capture_buffer(std::uint64_t bytes, const char* name);
     // The picture as the window shows it, drawn into `target` (an id<MTLTexture> of the layer's size and `format`):
     // black, the picture in its content rectangle through the post chain's last pass or the plain blit.
+    // The player's screenshot of `picture`, shown in `content` of the window (render/screenshot.h).
+    void record_screenshot(const mtl::Texture& picture, const galaxy::ContentViewport& content);
     void draw_presented_picture(mtl::Object target, mtl::Format format, const mtl::Texture& picture,
                                 const galaxy::ContentViewport& content, bool window_pass);
     std::atomic<double> measured_present_hz_{0.0};

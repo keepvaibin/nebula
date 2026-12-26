@@ -1981,6 +1981,7 @@ void pump_events(int timeout_ms) noexcept {
         bool repeat;
         int position = 0;  // the US letter at the key's place (set_key)
         bool shift = false;  // a Shift key held (Shift+Tab: the settings page before)
+        bool modified = false;  // Ctrl, Alt or Super held (F2 then takes no screenshot)
     };
     // The virtual key each place went down as: it comes up as that one, though the layout changed meanwhile.
     static std::array<int, SDL_SCANCODE_COUNT> s_down_as{};
@@ -2239,7 +2240,8 @@ void pump_events(int timeout_ms) noexcept {
                     }
                 }
                 menu_keys.push_back({vk, down, event.key.repeat, place >= 'A' && place <= 'Z' ? place : 0,
-                                     (event.key.mod & SDL_KMOD_SHIFT) != 0});
+                                     (event.key.mod & SDL_KMOD_SHIFT) != 0,
+                                     (event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0});
             }
             break;
         // Opening or closing a controller talks to it (a Switch or DualSense's set-up takes tenths of a second): not with the
@@ -2348,7 +2350,7 @@ void pump_events(int timeout_ms) noexcept {
         galaxy::render::host_window::mod_mouse_seen.store(true, std::memory_order_relaxed);
     }
     for (const MenuKey& key : menu_keys) {
-        const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key), key.shift);
+        const bool taken = key.down && galaxy::render::native_settings_handle_window_key(static_cast<std::uintptr_t>(key.key), key.repeat, static_cast<std::uint32_t>(key.key), key.shift, key.modified);
         static galaxy::input::MenuTakenKeys s_menu_keys;
         if (!s_menu_keys.keeps(static_cast<std::uint32_t>(key.key), key.repeat, taken)) {
             std::lock_guard<std::mutex> lock(g_input_mutex);

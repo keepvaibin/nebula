@@ -7,6 +7,7 @@
 // Direct3D 11 has no render passes: the scene pass is the scene target bound with its draws recorded (gpu::Encoder),
 // replayed when it ends or the renderer draws in it (flush_draws). Every call here that reads or writes a target itself
 // ends the pass first or runs the recorded draws, so the context sees each call in the stream's order.
+#include "galaxy/render/screenshot.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 
@@ -1140,6 +1141,7 @@ void RendererD3D11::finish_pictures() {
     }
     debug_log_backbuffer_readback();
     wait_picture_files();
+    screenshot::wait();
 }
 
 void RendererD3D11::set_debug_capture_paths(std::string backbuffer_ppm_path) {
@@ -1188,10 +1190,15 @@ void RendererD3D11::debug_log_backbuffer_readback() {
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if (FAILED(context()->Map(capture.readback.Get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
             std::cerr << "[capture] the picture's copy could not be read: " << capture.path << '\n';
+            if (capture.screenshot) screenshot::abandon();
             return;
         }
-        write_capture_rows(std::move(capture.path), static_cast<const std::uint8_t*>(mapped.pData), capture.width,
-                           capture.height, mapped.RowPitch, capture.form);
+        if (capture.screenshot) {
+            screenshot::deliver(capture.width, capture.height, static_cast<const std::uint8_t*>(mapped.pData), mapped.RowPitch);
+        } else {
+            write_capture_rows(std::move(capture.path), static_cast<const std::uint8_t*>(mapped.pData), capture.width,
+                               capture.height, mapped.RowPitch, capture.form);
+        }
         context()->Unmap(capture.readback.Get(), 0u);
     });
 }
