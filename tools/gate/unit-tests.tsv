@@ -270,6 +270,7 @@ unit/windows	galaxy_vendor_download_tests
 unit/windows	galaxy_vendor_latency_tests
 unit/windows	galaxy_video_memory_reading_tests
 unit/windows	galaxy_vk_driver_key_tests
+unit/windows	galaxy_vk_host_copy_image_tests
 unit/windows	galaxy_vk_present_refresh_tests
 unit/windows	galaxy_vk_stage_interface_tests
 unit/windows	galaxy_vk_swapchain_extent_tests
