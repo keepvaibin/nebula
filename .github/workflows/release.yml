@@ -1019,6 +1019,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           ref: ${{ needs.release.outputs.ref }}
+      # Both processors' builds with Gradle's copies, the NDK and the kept objects come to some 25 GB (measured on Ubuntu 24.04).
+      # GitHub promises 14: when the disk has less than 35 free, tools of the runner that nothing here uses go.
+      - name: Room on the disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          echo "$free GB free"
+          if [ "$free" -lt 35 ]; then
+            sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift
+            df -h /
+          fi
       # Both processors' caches of the check workflow, which builds one in each job; their program stages are the same.
       - id: cache
         uses: ./.github/actions/compiler-cache
@@ -1099,10 +1109,12 @@ jobs:
             ./platform/android/build_apk.ps1 -Deps (Join-Path $temp 'deps') -Work (Join-Path $temp 'apk') `
               -HostTools (Join-Path $temp 'host-tools') -FfxShaders (Join-Path $temp 'ffx-vk-shaders') -ShippedMods $shipped -Unsigned -ReleaseKey ''
           }
-      - name: The compiler cache's hits and misses
+      - name: The compiler cache's hits and misses, and the disk
         if: always() && steps.cache.outputs.key != ''
         shell: bash
-        run: sccache --show-stats
+        run: |
+          sccache --show-stats
+          df -h /
       - name: Name it
         shell: bash
         env:
