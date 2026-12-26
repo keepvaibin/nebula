@@ -3009,12 +3009,27 @@ void refresh_overlaps_locked();
 void take_mods_locked(ModsRead&& read) {
     const unsigned drafted = mods_draft_changes_locked();
     if (!s_mods_scanned || (std::exchange(s_mods_replace, false) && drafted == 0u)) {
+        // The first list is the start's own, already on. One that takes its place can hold a texture pack or movies that
+        // came since (an import, a folder copied in), or have lost some: on or off now, as the page shows it. Not in a
+        // safe start, whose list keeps the choices it leaves out.
+        const auto live = [] {
+            std::vector<std::tuple<std::filesystem::path, std::string, unsigned, std::vector<std::filesystem::path>, std::vector<std::filesystem::path>>> on;
+            for (const galaxy::mods::ModInfo& mod : s_mods_saved) {
+                if (mod.enabled && (mod.textures || mod.movies)) {
+                    on.emplace_back(mod.path, mod.problem, mod.categories_off, mod.luma_textures, mod.luma_movies);
+                }
+            }
+            return on;
+        };
+        const bool replaced = s_mods_scanned && galaxy::mods::safe_start() == galaxy::mods::SafeStart::kNo;
+        const auto before = live();
         s_mods = std::move(read.list);
         s_mods_draft.blocked = std::move(read.blocked);
         s_mods_draft.save_copies = std::move(read.save_copies);
         s_mods_draft.own_list.clear();
         s_mods_base = s_mods_draft;
         s_mods_scanned = true;
+        if (replaced && live() != before) apply_live_mods();
         return;
     }
     // What the player changed of a list of ids and has not applied, over the list as it reads now.

@@ -12,6 +12,9 @@
 #include "galaxy/mods.h"
 #include "galaxy/native_settings_pad.h"
 #include "galaxy/picked_files.h"
+#include "galaxy/render/host_window.h"
+#include "galaxy/render/picture_codecs.h"
+#include "galaxy/render/render_config.h"
 #include "galaxy/render/renderer_check.h"
 #include "galaxy/render_api.h"
 #include "galaxy/test_temp.h"
@@ -502,6 +505,82 @@ std::vector<std::pair<std::filesystem::path, bool>> s_ended;  // under s_ended_m
 void import_ended(const std::filesystem::path& handed, bool imported) {
     const std::lock_guard<std::mutex> lock(s_ended_mutex);
     s_ended.emplace_back(handed, imported);
+}
+
+// Whether the renderer has a texture folder of the mod in the folder `name`.
+bool pack_in_use(const std::filesystem::path& mods, const char* name) {
+    const std::vector<std::filesystem::path> folders = galaxy::render::texture_pack_mod_folders();
+    return std::any_of(folders.begin(), folders.end(), [&](const std::filesystem::path& folder) {
+        return folder.lexically_relative(mods).begin()->string() == name;
+    });
+}
+
+// A texture pack of one picture; two alike would be one pack to the import.
+void write_pack(const std::filesystem::path& folder, std::uint8_t shade) {
+    const std::vector<std::uint8_t> texels(16u * 16u * 4u, shade);
+    std::filesystem::create_directories(folder / "Layouts");
+    expect(galaxy::render::write_png(folder / "Layouts" / "tex1_440x256_66579db7433db2a9_5.png", 16u, 16u, texels.data()),
+           "a pack's picture is written");
+}
+
+// A texture pack that comes while the game runs is in use at once, as the page says it is on: one dropped on the window
+// before the mods page was ever open, one copied into the mods folder by hand. The renderer has it when the import ends,
+// whether or not the player leaves the page open until the folder is read again. One taken away goes. The first test here:
+// the list is still the start's own.
+void packs_come_and_go(const std::filesystem::path& root) {
+    const std::filesystem::path mods = root / "mods";
+    // As the host starts: the scan's packs to the renderer, the scan to the page.
+    const std::vector<galaxy::mods::ModInfo> start = galaxy::mods::scan_mods("RMGE01");
+    galaxy::render::set_texture_pack_mod_folders(galaxy::mods::texture_folders(start), galaxy::mods::texture_folder_categories_off(start));
+    galaxy::render::host_window::mods_scanned_at_start(start);
+    write_pack(mods / "Hand Pack", 100u);
+    write_pack(root / "dropped" / "Drop Pack", 200u);
+    {
+        const std::lock_guard<std::mutex> lock(s_ended_mutex);
+        s_ended.clear();
+    }
+    galaxy::set_imported_file_hook(&import_ended);
+    galaxy::render::native_settings_files_dropped({root / "dropped" / "Drop Pack"});
+    // Nothing draws the page here: the import's own end hands the packs over.
+    expect(galaxy::test_wait([&] { return pack_in_use(mods, "Drop Pack"); }, std::chrono::milliseconds(5), std::chrono::seconds(20)),
+           "a pack dropped on the window is in use when its import ends");
+    expect(pack_in_use(mods, "Hand Pack"), "and one copied into the mods folder since the start");
+    galaxy::set_imported_file_hook(nullptr);
+    {
+        const std::lock_guard<std::mutex> lock(s_ended_mutex);
+        expect(s_ended.size() == 1u && s_ended.front().second, "the dropped pack was imported");
+    }
+    expect(galaxy::test_wait([] { return leave(kDone); }), "the import's result closes");
+    // Taken away by hand, and the folder read again: off.
+    std::error_code error;
+    for (const char* name : {"Hand Pack", "Drop Pack"}) std::filesystem::remove_all(mods / name, error);
+    galaxy::mods::mods_changed_on_disk();
+    expect(galaxy::test_wait([&] {
+               (void)view();
+               return !pack_in_use(mods, "Drop Pack") && !pack_in_use(mods, "Hand Pack");
+           }, std::chrono::milliseconds(20), std::chrono::seconds(20)),
+           "packs taken out of the mods folder are no longer in use");
+    galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
+}
+
+// In a safe start every mod is off, and the list keeps the player's choices: a pack that comes shows on it and stays off
+// for this start. The last test here: a process is one start.
+void safe_start_leaves_packs_off(const std::filesystem::path& root) {
+    expect(galaxy::mods::take_safe_start(true) != galaxy::mods::SafeStart::kNo, "a safe start");
+    galaxy::render::set_texture_pack_mod_folders({});
+    std::error_code error;
+    std::filesystem::remove_all(root / "mods" / "code-q", error);  // it asks its question before the page
+    galaxy::render::native_settings_input(NativeSettingsInput::Open, 0);
+    NativeSettingsView v = view();
+    for (std::size_t i = 0; i < v.pages.size(); ++i) {
+        if (v.pages[i] == "MODS") galaxy::render::native_settings_input(NativeSettingsInput::SelectPage, static_cast<int>(i));
+    }
+    galaxy::render::native_settings_input(NativeSettingsInput::Revert, 0);  // with a choice not saved yet the folder waits
+    write_pack(root / "mods" / "Safe Pack", 50u);
+    galaxy::mods::mods_changed_on_disk();
+    expect(galaxy::test_wait([] { return row_of(view(), "Safe Pack") >= 0; }, std::chrono::milliseconds(20), std::chrono::seconds(20)),
+           "a pack that came in a safe start is on the list");
+    expect(galaxy::render::texture_pack_mod_folders().empty(), "and not in use in it");
 }
 
 // An import's result page (MODQA-012): a finding's row has OPEN, which shows the whole of it, its file first. A mod
@@ -1188,6 +1267,7 @@ int main(int argc, char** argv) {
     expect(packed.ok, "the test pack installs");
     galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
     galaxy::mods::set_mandatory_mods({root / "session" / "kit"});
+    packs_come_and_go(root);
 
     galaxy::render::native_settings_input(NativeSettingsInput::Open, 0);
     NativeSettingsView v = view();
@@ -1254,6 +1334,7 @@ int main(int argc, char** argv) {
     import_finding_open(root / "dropped" / "drop-mod");
     lock_matrices(root / "dropped" / "drop-mod");
     code_question(root);
+    safe_start_leaves_packs_off(root);
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
