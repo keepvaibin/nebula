@@ -5,6 +5,7 @@
 // streaming, at the 1 MiB read's edges too.
 #include "archive.h"
 #include "common.h"
+#include "stopped.h"
 
 #include <shellapi.h>
 
@@ -193,6 +194,49 @@ void LinkStarts() {
     expect(StarterArguments(developer) == developer, "other arguments go on as they are");
 }
 
+// A program that stops in one of the ways no catch sees; its next start, which stopped.h makes, writes its code to `said`.
+__declspec(noinline) int Stop(const wstring& how) {
+    stopped::Watch();
+    if (how == L"access") *reinterpret_cast<volatile int*>(8) = 1;
+    if (how == L"other") throw 7;
+    if (how == L"thread") std::thread([] { throw std::exception("in a thread"); }).join();
+    if (how == L"abort") std::abort();
+    if (how == L"parameter") _wfopen_s(nullptr, L"x", L"r");
+    return 0;
+}
+
+// 2.0.0's Setup ended without a word on each of these; and an end without a fault says nothing.
+void StopsAreSaid(const wchar_t* self) {
+    const std::pair<const wchar_t*, const char*> ways[] = {
+        {L"access", "0xC0000005"}, {L"other", "0xE06D7363"}, {L"thread", "0x40000015"}, {L"abort", "0x40000015"},
+        {L"parameter", "0xC0000417"}, {L"none", ""}};
+    for (const auto& [how, code] : ways) {
+        const wstring said = PathCombine(TempDirectory(), L"nebula-setup-stopped-" + std::to_wstring(GetCurrentProcessId()) + L"-" + how);
+        DeleteFileW(said.c_str());
+        wstring line = L"\"" + wstring(self) + L"\" stop " + how + L" \"" + said + L"\"";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof startup;
+        PROCESS_INFORMATION process{};
+        expect(CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process), "a program to stop starts");
+        WaitForSingleObject(process.hProcess, 60000);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        std::string found;
+        for (int wait = 0; wait < (*code != 0 ? 600 : 10) && found.size() < 10; ++wait) {
+            Sleep(50);
+            HANDLE file = CreateFileW(said.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (file == INVALID_HANDLE_VALUE) continue;
+            char text[64];
+            DWORD read = 0;
+            if (ReadFile(file, text, sizeof text, &read, nullptr)) found.assign(text, read);
+            CloseHandle(file);
+        }
+        if (found != code) std::printf("%ls: said \"%s\", expected \"%s\"\n", how, found.c_str(), code);
+        expect(found == code, "a Setup that stops says so once, with its code");
+        DeleteFileW(said.c_str());
+    }
+}
+
 int main() {
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -203,10 +247,17 @@ int main() {
         return 0;
     }
     if (count >= 3 && wstring(words[1]) == L"hurry") return Hurry(self, _wtoi64(words[2]));
+    if (count >= 6 && wstring(words[1]) == L"stop" && wstring(words[4]) == L"--stopped") {
+        const std::string code = Narrow(words[5]);
+        WriteAllBytes(words[3], code.data(), code.size());
+        return 1;
+    }
+    if (count >= 4 && wstring(words[1]) == L"stop") return Stop(words[2]);
     LocalFree(words);
     NoneLeftBehind(self);
     WorkEnd();
     LinkStarts();
+    StopsAreSaid(self);
     const wstring root = PathCombine(TempDirectory(), L"nebula-setup-helpers-" + std::to_wstring(GetCurrentProcessId()));
     CreateDirs(root);
 

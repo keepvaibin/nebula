@@ -8,6 +8,7 @@
 #include "ownership.h"
 #include "release_channel.h"
 #include "setup_engine.h"
+#include "stopped.h"
 #include "text.h"
 #include "ui.h"
 #include "uninstall_choice.h"
@@ -691,6 +692,23 @@ public:
     bool AskToClose(const wstring&) override { return false; }
 };
 
+// A line at the end of a log of Setup's; its path. A log that cannot be written stops nothing.
+static wstring LogError(const wchar_t* name, const wstring& what) {
+    const wstring log = PathCombine(paths::SetupLogs(), name);
+    try {
+        CreateDirs(paths::SetupLogs());
+        std::string line = Narrow(UtcNowIso() + L" " + what + L"\r\n");
+        HANDLE file = CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(file, line.data(), DWORD(line.size()), &written, nullptr);
+            CloseHandle(file);
+        }
+    } catch (const std::exception&) {
+    }
+    return log;
+}
+
 static int Unattended(const Options& options) {
     InstallLayout layout = InitialLayout(options);
     try {
@@ -723,20 +741,25 @@ static int Unattended(const Options& options) {
         engine.Run();
         return 0;
     } catch (const std::exception& error) {
-        try {
-            CreateDirs(paths::SetupLogs());
-            wstring log = PathCombine(paths::SetupLogs(), L"unattended-errors.log");
-            std::string line = Narrow(UtcNowIso() + L" " + ErrorText(error) + L"\r\n");
-            HANDLE file = CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (file != INVALID_HANDLE_VALUE) {
-                DWORD written = 0;
-                WriteFile(file, line.data(), DWORD(line.size()), &written, nullptr);
-                CloseHandle(file);
-            }
-        } catch (const std::exception&) {
-        }
+        LogError(L"unattended-errors.log", ErrorText(error));
         return 1;
     }
+}
+
+// The start after one that stopped (stopped.h): into the log and, but for an unattended one, on the screen.
+static int Stopped(const Options& options) {
+    try {
+        const InstallLayout layout = InitialLayout(options);
+        if (Has(options, L"portable") || paths::IsPortableRoot(layout.root)) paths::UsePortableRoot(layout.root);
+    } catch (const std::exception&) {
+        // the log of the account then
+    }
+    const wstring log = LogError(L"setup-errors.log", L"Setup " + wstring(build::kVersion) + L" stopped: " + options.at(L"stopped"));
+    if (!Has(options, L"unattended"))
+        MessageBoxW(nullptr, (Of(L"Nebula Setup stopped unexpectedly. Please run it again. If it stops again, share this log to report the problem.") +
+                              L"\n\n" + log + L"\n" + options.at(L"stopped")).c_str(),
+                    Of(L"Nebula Setup").c_str(), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    return 1;
 }
 
 static int Main() {
@@ -746,10 +769,12 @@ static int Main() {
         const wstring& arg = args[i];
         if (!StartsWith(arg, L"--")) continue;
         wstring key = ToLower(arg.substr(2));
-        bool takesValue = key == L"input" || key == L"root" || key == L"finish-uninstall";
+        bool takesValue = key == L"input" || key == L"root" || key == L"finish-uninstall" || key == L"stopped";
         bool hasValue = takesValue && i + 1 < args.size() && !StartsWith(args[i + 1], L"--");
         options[key] = hasValue ? args[++i] : L"";
     }
+    if (Has(options, L"stopped")) return Stopped(options);
+    stopped::Watch();
     if (Has(options, L"finish-uninstall") && Has(options, L"root")) {
         long long process = 0;
         if (ParseInt(options[L"finish-uninstall"], process)) integration::FinishUninstall(DWORD(process), options[L"root"]);
