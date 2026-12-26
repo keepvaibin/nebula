@@ -82,7 +82,7 @@
       "subheading_4": "Play",
       "paragraph_5": "Open Nebula from the Start menu. The home screen has Play, Settings, Benchmark and Quit.",
       "paragraph_6": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway.",
-      "paragraph_8": "Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. Think about it first: on most versions of Windows 11 it cannot be turned on again without resetting Windows. If you want to keep it on, leave Nebula off that PC for now.",
+      "paragraph_8": "Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. If you want to keep it on, leave Nebula off that PC for now.",
       "paragraph_7": "Other systems:",
       "item_1": "macOS, Linux and Android each download from the",
       "link_2": "GitHub releases page.",

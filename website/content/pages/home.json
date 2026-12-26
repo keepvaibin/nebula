@@ -89,7 +89,7 @@
       "heading_1": "Getting started",
       "label_1": "01",
       "subheading_1": "Check your specs",
-      "paragraph_1": "Windows 7 SP1 or later (64-bit) with a Direct3D 12, Direct3D 11 or Vulkan GPU; Direct3D 12 needs Windows 10. Linux, macOS 12, Android 8 and iOS 16 or later run it too. You need about 4 GB RAM and 5.5 GB free for setup.",
+      "paragraph_1": "Windows 7 SP1 or later (64-bit) with a Direct3D 12, Direct3D 11 or Vulkan GPU; Direct3D 12 needs Windows 10. Linux, macOS 12 and Android 8 or later run it too, and you can build it yourself for iOS 16 or later (tested only in the Simulator). You need about 4 GB RAM and 5.5 GB free for setup.",
       "label_2": "02",
       "subheading_2": "Get your game",
       "paragraph_2": "You need Super Mario Galaxy for Wii (North America RMGE01, Europe RMGP01 or Japan RMGJ01; Korea RMGK01 is experimental). Import your disc image (ISO, RVZ, WIA, WBFS, CISO or GCZ) or extracted game folder.",
