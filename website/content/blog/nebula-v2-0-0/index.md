@@ -4,6 +4,7 @@ date: 2026-12-26
 summary: The unabridged detailing of everything that was built, rewritten, and solved between Nebula v1.0.2 and v2.0.0.
 author: keepvaibin
 chapters: true
+image: cover.jpg
 ---
 
 Hey everyone! Nebula v2.0.0 is finally out!
@@ -69,6 +70,8 @@ Once the new renderer was up and running, profiling caught one of the sneakiest 
 
 Having real objects instead of a register stream let us clean up a pile of other 2007 compromises too. Real hardware stencil buffers replaced the Wii's alpha-channel shadow tricks. Everything blends at **10 bits per channel internally** instead of 8 bits, eliminating sky banding without fake deband hacks (plus optional 10-bit SDR output on D3D12/Vulkan, always on for Metal). And instead of emulating Wii TEV register combos on the fly, every material shader—**2,401 cooked GPU programs** (**1,965 pixel shaders and 436 vertex shaders**, plus **38 late-registered edge cases** like mission select, credits, swimming fish, RT light marks, and window flares)—is compiled ahead of time and cached on disk. Early in the beta, first-time play could still stutter if a draw beat background pipeline workers, so I removed synchronous mid-frame pipeline compilation from the render thread completely and gated stage loads so pipelines finish cleanly behind the loading screen.
 
+![Space Junk Galaxy: Mario on a metal platform, with glass bubbles, blue Star Chips and a bright sun in a starry sky](space-junk.webp 'Space Junk Galaxy with ray tracing on.')
+
 *(All of this optimization wasn't just cosmetic either: at native 4K with RT off on an RTX 5090, average performance more than doubled during v2 development—jumping from **1,150 FPS average / 468 1% low** earlier in December to **2,447 FPS average / 941 1% low**!)*
 
 ### Resolution, Upscaling, HDR, and High Refresh Rates
@@ -103,7 +106,18 @@ This is easily the part of v2.0.0 that took the most time, broke my brain the mo
 
 Nebula v2 ships an optional, real-time hardware ray tracing pipeline built on inline ray queries—**DXR 1.1** on Windows Direct3D 12, **`VK_KHR_ray_query`** on Windows and Linux Vulkan, and **Apple Metal ray tracing** on macOS 14+. It's off by default and costs zero overhead on non-RT GPUs, and its shaders warm in the background and cache on disk.
 
+```compare
+off: /compare/observatory-off.webp
+on: /compare/observatory-on.webp
+off-alt: The Engine Room of the Comet Observatory with ray tracing off: Mario stands between two star lamps in front of the pale engine dome.
+on-alt: The same view with ray tracing on: the dome mirrors its surroundings and the two star lamps light the floor around them.
+label: Compare ray tracing off and on in the Comet Observatory
+caption: The Comet Observatory's Engine Room, ray tracing off and on.
+```
+
 When you switch Look to `Ray Traced`, Nebula replaces the lighting and surface pipeline across six independently tunable categories (`Low`, `Medium`, `High`, `Ultra`, or `Custom`, where tweaking any single setting switches to Custom while preserving your other levels):
+
+![Nebula's Graphics settings: Visual style Ray traced, Ray tracing preset High, and below it Sun shadows, Local and emissive lights, Sky and indirect lighting and Reflections](ray-tracing-settings.webp 'The ray tracing settings, each part with its own level.')
 
 1. **Sun Shadows:** Tiled ray-traced directional shadows with soft penumbras.
 2. **Local & Emissive Lights:** Reservoir-sampled (ReSTIR) real-time lighting from lamps, Star Bits, fire, lava, and glowing objects, plus analytic lighting for glowing rings, rails, and fences.
@@ -112,7 +126,18 @@ When you switch Look to `Ray Traced`, Nebula replaces the lighting and surface p
 5. **Water, Glass, and Crystals:** This went way past basic reflections. Ocean and pool water runs a real **3-cascade JONSWAP/Tessendorf FFT wave simulation** (256×256 Stockham radix-4 FFTs with Mitsuyasu directional wave spreading), actor-stirred ripples when Mario swims, underwater refraction and transmission, caustics, thin-film iridescent soap bubbles, and refracting crystals.
 6. **Volumetrics:** Froxel volumetric lighting and fog, plus gravitational lensing around black holes (`rt_apply_lens.hlsl`).
 
+```compare
+off: /compare/beach-bowl-off.webp
+on: /compare/beach-bowl-on.webp
+off-alt: Beach Bowl Galaxy with ray tracing off: Mario and a penguin on a grassy island, with turquoise water, wooden rafts and a waterfall ahead.
+on-alt: The same view with ray tracing on: the water has waves and reflections and shows the sand under it, and Mario and the penguin cast shadows.
+label: Compare ray tracing off and on in Beach Bowl Galaxy
+caption: Beach Bowl Galaxy, ray tracing off and on.
+```
+
 You also get a **Landing Shadow** option (`Off`, `Airborne` by default so you still have a clean drop-shadow judge while midair, or `Classic` like the original Wii). And to keep scaling clean across GPUs, the four presets scale every pass intentionally: `Ultra` runs full lamps/lines, full smooth + half wide reflections, 2-ray sun, 4-pane glass, and 2-ray volumetrics; `High` drops lamps/lines/reflections to half, bounce to quarter, 1-ray sun, and 2-pane glass; `Medium` trims reflections to smoother surfaces (`<=0.45`), removes metal-in-metal 2nd bounce and shiny-floor glowing streaks, and switches NRD to Performance Mode; and `Low` trims reflections to mirror-like surfaces (`<=0.25`), uses quarter sky AO and 1-pane glass, turns volumetrics off, and keeps `SHaRC` active so iconic scenes like the Observatory's gold ring stay brightly lit.
+
+![A large clear glass globe with a gold band, with Mario and a treasure chest on top and an aurora behind it](snow-cap-globe.webp 'The glass globe in Snow Cap Galaxy, ray traced.')
 
 ### The Bugs That Almost Made Me Lose My Mind
 
@@ -123,6 +148,8 @@ Getting ray tracing working across all 42+ galaxies produced some of the wildest
 - **Cutting 1.9 GB of Vulkan VRAM From One Struct:** Inlining a 384-byte ocean parameter struct 40+ times across Vulkan RT shaders tricked NVIDIA's Vulkan driver into reserving **2,368 MB** of per-thread stack memory. Reading table rows on demand slashed that stack allocation down to **452 MB**—saving **1.9 GB of VRAM** from a single refactor.
 - **No-Visual-Cut Optimization Discipline:** While hunting for speed, I A/B-filmed **17 individual RT optimizations** in 4K motion and strictly reverted anything that quietly traded away image quality—like a 13-tap diamond filter that added grain compared to full 25 taps, or skipping outer shells in wide mirrors that robbed Beach Bowl's leaves of their blue tint.
 
+![Rosalina's library: a fire in a brick fireplace, a green rocking chair with a book on it, and full bookshelves](rosalinas-library.webp "Rosalina's Library with ray tracing on.")
+
 ### The Denoiser (and Switching to NVIDIA NRD)
 
 Building a ray tracer is only half the job. The other half—the significantly harder half—is making sure it doesn't look like a grainy, smearing mess in motion, especially for everyone who isn't on an NVIDIA RTX card with DLSS Ray Reconstruction.
@@ -131,7 +158,18 @@ For a long time, I genuinely tried to build and perfect our own in-house multi-c
 
 Eventually I had to be honest with myself: writing a production-grade real-time path-tracing denoiser from scratch is a multi-year research problem, and every time I tightened one heuristic for grain or trailing flames, another galaxy would pick up lag or specks. Even massive AAA path-traced games don't roll their own ReBLUR from scratch—they use **NVIDIA NRD**. So I archived our in-house denoiser safely onto its own branch (`archive/inhouse-denoiser`) and switched Nebula's default cross-vendor denoiser to **NVIDIA NRD (`ReBLUR` + `SIGMA`)**, built to run on AMD, Intel, NVIDIA, and Apple GPUs with Direct3D 12, Vulkan, and Metal. (I could only test ray tracing on NVIDIA and Apple hardware, so if you have an AMD card or an Intel Arc, please tell me how it runs!)
 
+![Dreadnought Galaxy: Mario on a metal grating in front of a green ramp, fenced by glowing green and red beams that light the deck](dreadnought.webp 'Dreadnought Galaxy with ray tracing on.')
+
 Because NRD is distributed under the NVIDIA RTX SDKs License (just like DLSS and Frame Generation), Nebula doesn't bundle it in the GPL-3.0 source repository. Instead, Nebula Setup offers to download the verified NRD plugin during install—it's a tiny **pure-math plugin under 1 MB** with both Quality and Performance builds inside (no giant AI weights) and skips cleanly if you're offline. If you enable Ray Tracing for the first time later, Settings prompts you with the license, downloads it, verifies the checksum, and restarts right into Ray Traced mode. On NVIDIA RTX GPUs with DLSS enabled, `Denoiser: Auto` uses **DLSS Ray Reconstruction (Preset F)**; on macOS 26 with MetalFX, it can use **MetalFX Denoised**; and everywhere else, it uses **NRD**.
+
+```compare
+off: /compare/battlerock-off.webp
+on: /compare/battlerock-on.webp
+off-alt: Battlerock Galaxy with ray tracing off: Mario on a round metal platform with bright bands of shine, and more platforms ahead.
+on-alt: The same view with ray tracing on: the platforms are dark metal that reflects what is around it.
+label: Compare ray tracing off and on in Battlerock Galaxy
+caption: Battlerock Galaxy, ray tracing off and on.
+```
 
 ### Verified Performance (RTX 5090, 4K Output, Built-in 8-Stage Benchmark)
 

@@ -133,6 +133,24 @@ Put an image on its own line to place it between paragraphs:
 - Supported files: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif` and `.svg`.
 - Images keep their shape and shrink to fit the screen. Save screenshots at the size you want them shown, at most about 2000 pixels wide, to keep the page fast.
 
+### Ray tracing off and on
+
+Two pictures of the same view, with a line to drag between them, are written as a `compare` block:
+
+````markdown
+```compare
+off: /compare/observatory-off.webp
+on: /compare/observatory-on.webp
+off-alt: What the picture with ray tracing off shows
+on-alt: What the picture with ray tracing on shows
+label: The slider's name for screen readers
+caption: An optional caption
+```
+````
+
+Both pictures must have the same size. They are files in the post's folder, or site paths to files in
+`public/`. Without scripting the two are shown one under the other.
+
 ### Videos
 
 Videos use the same syntax as images. The address decides what is shown:

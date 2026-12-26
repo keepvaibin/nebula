@@ -367,6 +367,58 @@ function makeMarked(context) {
     return block ? figure(html, caption) : html;
   };
 
+  /**
+   * A ```compare block: two pictures of one view, ray tracing off and on, with a line to drag
+   * between them. One "name: value" per line: off, on, off-alt, on-alt, label, caption. The
+   * pictures are files in the post's folder or site paths (/compare/x.webp, from public/).
+   */
+  const compare = (source) => {
+    const fields = {};
+    for (const line of source.split('\n')) {
+      const colon = line.indexOf(':');
+      if (colon > 0) fields[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+    }
+    const missing = ['off', 'on', 'off-alt', 'on-alt', 'label'].filter((name) => !fields[name]);
+    if (missing.length) {
+      state.problems.push(`${state.post.file}: a compare block needs "${missing.join('", "')}"`);
+      return '';
+    }
+    const picture = (side, label) => {
+      const href = fields[side];
+      let src = href;
+      let file;
+      if (href.startsWith('/')) {
+        src = resolveHref(href);
+        file = resolve(root, 'public', href.slice(1));
+      } else {
+        const local = localMedia(href);
+        if (!local) return { html: '' };
+        src = local.key;
+        file = local.file;
+      }
+      const dims = existsSync(file) ? imageSize(readFileSync(file)) : null;
+      if (!dims)
+        state.problems.push(
+          `${state.post.file}: compare picture "${href}" is missing or unreadable`,
+        );
+      const size = dims ? ` width="${dims.width}" height="${dims.height}"` : '';
+      const html = `<span class="compare-side compare-${side}"><img src="${escapeHtml(src)}" alt="${escapeHtml(fields[`${side}-alt`])}"${size} loading="lazy" decoding="async" /><span class="compare-label">${escapeHtml(label)}</span></span>`;
+      return { html, dims };
+    };
+    const off = picture('off', context.text.compareOff);
+    const on = picture('on', context.text.compareOn);
+    if (
+      off.dims &&
+      on.dims &&
+      `${off.dims.width}x${off.dims.height}` !== `${on.dims.width}x${on.dims.height}`
+    )
+      state.problems.push(`${state.post.file}: the two pictures of a compare block differ in size`);
+    const caption = fields.caption
+      ? `<figcaption>${marked.parseInline(fields.caption)}</figcaption>`
+      : '';
+    return `<figure class="compare"><div class="compare-frame">${off.html}${on.html}<input type="range" min="0" max="100" step="1" value="50" aria-label="${escapeHtml(fields.label)}" /><span class="compare-handle" aria-hidden="true"></span></div>${caption}</figure>\n`;
+  };
+
   marked.use({
     renderer: {
       heading({ tokens, depth, text }) {
@@ -400,6 +452,7 @@ function makeMarked(context) {
       },
       code({ text, lang }) {
         const language = (lang || '').trim().split(/\s+/)[0] || '';
+        if (language === 'compare') return compare(text);
         return `<div class="post-code"><pre tabindex="0"><code class="language-${escapeHtml(language || 'text')}">${highlight(text.replace(/\n$/, ''), language)}</code></pre></div>\n`;
       },
       table(token) {
@@ -448,6 +501,7 @@ export function buildBlog({ drafts } = {}) {
   const docRoutes = listDocRoutes();
   const context = {
     problems,
+    text,
     slugs: new Set(posts.map((p) => p.slug)),
     siteRoutes: new Set(['', ...pages, 'blog/', ...posts.map((p) => p.path), ...docRoutes]),
   };

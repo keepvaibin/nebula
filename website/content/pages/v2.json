@@ -51,12 +51,24 @@
     "showcase": {
       "div_1": "A CLOSER LOOK",
       "heading_1": "A closer look.",
-      "label_1": "✦",
+      "paragraph_1": "Ray tracing off and on, from the same spot at the same moment. Drag across a picture, or use the arrow keys, to compare.",
+      "label_off": "Ray tracing off",
+      "label_on": "Ray tracing on",
       "emphasis_1": "Comet Observatory",
-      "label_2": "✦",
+      "caption_1": "The Engine Room.",
+      "aria_label_1": "Compare ray tracing off and on in the Comet Observatory",
+      "alt_off_1": "The Engine Room of the Comet Observatory with ray tracing off: Mario stands between two star lamps in front of the pale engine dome.",
+      "alt_on_1": "The same view with ray tracing on: the dome mirrors its surroundings and the two star lamps light the floor around them.",
       "emphasis_2": "Beach Bowl Galaxy",
-      "label_3": "✦",
-      "emphasis_3": "Smoothness in motion"
+      "caption_2": "Water, sand and shadows.",
+      "aria_label_2": "Compare ray tracing off and on in Beach Bowl Galaxy",
+      "alt_off_2": "Beach Bowl Galaxy with ray tracing off: Mario and a penguin on a grassy island, with turquoise water, wooden rafts and a waterfall ahead.",
+      "alt_on_2": "The same view with ray tracing on: the water has waves and reflections and shows the sand under it, and Mario and the penguin cast shadows.",
+      "emphasis_3": "Battlerock Galaxy",
+      "caption_3": "Metal platforms in space.",
+      "aria_label_3": "Compare ray tracing off and on in Battlerock Galaxy",
+      "alt_off_3": "Battlerock Galaxy with ray tracing off: Mario on a round metal platform with bright bands of shine, and more platforms ahead.",
+      "alt_on_3": "The same view with ray tracing on: the platforms are dark metal that reflects what is around it."
     },
     "comforts": {
       "div_1": "WHAT’S NEW",

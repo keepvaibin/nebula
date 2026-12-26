@@ -49,7 +49,7 @@
       </div>
       <nav class="page-toc" aria-label="{{text.contents.aria_label_1}}">
         <a href="#overview">{{text.contents.link_1}}</a
-        ><a href="#showcase" hidden>{{text.contents.link_3}}</a
+        ><a href="#showcase">{{text.contents.link_3}}</a
         ><a href="#comforts">{{text.contents.link_4}}</a
         ><a href="#ray-tracing">{{text.contents.link_6}}</a
         ><a href="#achievements">{{text.contents.link_5}}</a>
@@ -73,31 +73,110 @@
           <!--end if-->
         </div>
       </section>
-      <!-- Shown once each card has a real screenshot or video. -->
-      <section class="content" id="showcase" hidden>
+      <section class="content" id="showcase">
         <div class="section-label">{{text.showcase.div_1}}</div>
         <div class="section-body">
           <h2>{{text.showcase.heading_1}}</h2>
-          <div class="capture-grid">
-            <figure class="media-placeholder">
-              <span aria-hidden="true">{{text.showcase.label_1}}</span>
-              <figcaption>
-                <strong>{{text.showcase.emphasis_1}}</strong>
-              </figcaption>
-            </figure>
-            <figure class="media-placeholder">
-              <span aria-hidden="true">{{text.showcase.label_2}}</span>
-              <figcaption>
-                <strong>{{text.showcase.emphasis_2}}</strong>
-              </figcaption>
-            </figure>
-            <figure class="media-placeholder">
-              <span aria-hidden="true">{{text.showcase.label_3}}</span>
-              <figcaption>
-                <strong>{{text.showcase.emphasis_3}}</strong>
-              </figcaption>
-            </figure>
-          </div>
+          <p>{{text.showcase.paragraph_1}}</p>
+          <figure class="compare">
+            <div class="compare-frame">
+              <span class="compare-side compare-off"
+                ><img
+                  src="../compare/observatory-off.webp"
+                  alt="{{text.showcase.alt_off_1}}"
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">{{text.showcase.label_off}}</span></span
+              ><span class="compare-side compare-on"
+                ><img
+                  src="../compare/observatory-on.webp"
+                  alt="{{text.showcase.alt_on_1}}"
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">{{text.showcase.label_on}}</span></span
+              ><input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="{{text.showcase.aria_label_1}}"
+              /><span class="compare-handle" aria-hidden="true"></span>
+            </div>
+            <figcaption>
+              <strong>{{text.showcase.emphasis_1}}</strong> {{text.showcase.caption_1}}
+            </figcaption>
+          </figure>
+          <figure class="compare">
+            <div class="compare-frame">
+              <span class="compare-side compare-off"
+                ><img
+                  src="../compare/beach-bowl-off.webp"
+                  alt="{{text.showcase.alt_off_2}}"
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">{{text.showcase.label_off}}</span></span
+              ><span class="compare-side compare-on"
+                ><img
+                  src="../compare/beach-bowl-on.webp"
+                  alt="{{text.showcase.alt_on_2}}"
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">{{text.showcase.label_on}}</span></span
+              ><input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="{{text.showcase.aria_label_2}}"
+              /><span class="compare-handle" aria-hidden="true"></span>
+            </div>
+            <figcaption>
+              <strong>{{text.showcase.emphasis_2}}</strong> {{text.showcase.caption_2}}
+            </figcaption>
+          </figure>
+          <figure class="compare">
+            <div class="compare-frame">
+              <span class="compare-side compare-off"
+                ><img
+                  src="../compare/battlerock-off.webp"
+                  alt="{{text.showcase.alt_off_3}}"
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">{{text.showcase.label_off}}</span></span
+              ><span class="compare-side compare-on"
+                ><img
+                  src="../compare/battlerock-on.webp"
+                  alt="{{text.showcase.alt_on_3}}"
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">{{text.showcase.label_on}}</span></span
+              ><input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="{{text.showcase.aria_label_3}}"
+              /><span class="compare-handle" aria-hidden="true"></span>
+            </div>
+            <figcaption>
+              <strong>{{text.showcase.emphasis_3}}</strong> {{text.showcase.caption_3}}
+            </figcaption>
+          </figure>
         </div>
       </section>
       <section class="content" id="comforts">

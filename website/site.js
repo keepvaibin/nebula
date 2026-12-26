@@ -102,6 +102,12 @@ document.addEventListener('keydown', (event) => {
     toggle.focus();
   }
 });
+// The line between the two pictures of a ray tracing comparison follows its range input.
+for (const input of document.querySelectorAll('.compare input')) {
+  const move = () => input.parentElement.style.setProperty('--x', `${input.value}%`);
+  input.addEventListener('input', move);
+  move();
+}
 for (const input of document.querySelectorAll('[data-filter]')) {
   const entries = [...document.querySelectorAll(input.dataset.filter)];
   const empty = input.parentElement.querySelector('.search-empty');

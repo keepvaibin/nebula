@@ -55,6 +55,8 @@
       "listLabel": "ALL POSTS",
       "readMore": "Read the post →",
       "empty": "No posts yet.",
+      "compareOff": "Ray tracing off",
+      "compareOn": "Ray tracing on",
       "readingTime": "{n} min read",
       "breadcrumbLabel": "Breadcrumb",
       "pagerLabel": "More posts",

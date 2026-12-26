@@ -89,7 +89,7 @@
         <p>What is new in Nebula v2.</p>
       </div>
       <nav class="page-toc" aria-label="On this page">
-        <a href="#overview">OVERVIEW</a><a href="#showcase" hidden>A CLOSER LOOK</a
+        <a href="#overview">OVERVIEW</a><a href="#showcase">A CLOSER LOOK</a
         ><a href="#comforts">WHAT’S NEW</a><a href="#ray-tracing">RAY TRACING</a
         ><a href="#achievements">ACHIEVEMENTS</a>
       </nav>
@@ -107,31 +107,107 @@
           <!-- The trailer box shows once "trailer_url" in content/pages/v2.json holds the address. -->
         </div>
       </section>
-      <!-- Shown once each card has a real screenshot or video. -->
-      <section class="content" id="showcase" hidden>
+      <section class="content" id="showcase">
         <div class="section-label">A CLOSER LOOK</div>
         <div class="section-body">
           <h2>A closer look.</h2>
-          <div class="capture-grid">
-            <figure class="media-placeholder">
-              <span aria-hidden="true">✦</span>
-              <figcaption>
-                <strong>Comet Observatory</strong>
-              </figcaption>
-            </figure>
-            <figure class="media-placeholder">
-              <span aria-hidden="true">✦</span>
-              <figcaption>
-                <strong>Beach Bowl Galaxy</strong>
-              </figcaption>
-            </figure>
-            <figure class="media-placeholder">
-              <span aria-hidden="true">✦</span>
-              <figcaption>
-                <strong>Smoothness in motion</strong>
-              </figcaption>
-            </figure>
-          </div>
+          <p>
+            Ray tracing off and on, from the same spot at the same moment. Drag across a picture, or
+            use the arrow keys, to compare.
+          </p>
+          <figure class="compare">
+            <div class="compare-frame">
+              <span class="compare-side compare-off"
+                ><img
+                  src="../compare/observatory-off.webp"
+                  alt="The Engine Room of the Comet Observatory with ray tracing off: Mario stands between two star lamps in front of the pale engine dome."
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">Ray tracing off</span></span
+              ><span class="compare-side compare-on"
+                ><img
+                  src="../compare/observatory-on.webp"
+                  alt="The same view with ray tracing on: the dome mirrors its surroundings and the two star lamps light the floor around them."
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">Ray tracing on</span></span
+              ><input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="Compare ray tracing off and on in the Comet Observatory"
+              /><span class="compare-handle" aria-hidden="true"></span>
+            </div>
+            <figcaption><strong>Comet Observatory</strong> The Engine Room.</figcaption>
+          </figure>
+          <figure class="compare">
+            <div class="compare-frame">
+              <span class="compare-side compare-off"
+                ><img
+                  src="../compare/beach-bowl-off.webp"
+                  alt="Beach Bowl Galaxy with ray tracing off: Mario and a penguin on a grassy island, with turquoise water, wooden rafts and a waterfall ahead."
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">Ray tracing off</span></span
+              ><span class="compare-side compare-on"
+                ><img
+                  src="../compare/beach-bowl-on.webp"
+                  alt="The same view with ray tracing on: the water has waves and reflections and shows the sand under it, and Mario and the penguin cast shadows."
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">Ray tracing on</span></span
+              ><input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="Compare ray tracing off and on in Beach Bowl Galaxy"
+              /><span class="compare-handle" aria-hidden="true"></span>
+            </div>
+            <figcaption><strong>Beach Bowl Galaxy</strong> Water, sand and shadows.</figcaption>
+          </figure>
+          <figure class="compare">
+            <div class="compare-frame">
+              <span class="compare-side compare-off"
+                ><img
+                  src="../compare/battlerock-off.webp"
+                  alt="Battlerock Galaxy with ray tracing off: Mario on a round metal platform with bright bands of shine, and more platforms ahead."
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">Ray tracing off</span></span
+              ><span class="compare-side compare-on"
+                ><img
+                  src="../compare/battlerock-on.webp"
+                  alt="The same view with ray tracing on: the platforms are dark metal that reflects what is around it."
+                  width="1920"
+                  height="1080"
+                  loading="lazy"
+                  decoding="async"
+                /><span class="compare-label">Ray tracing on</span></span
+              ><input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="Compare ray tracing off and on in Battlerock Galaxy"
+              /><span class="compare-handle" aria-hidden="true"></span>
+            </div>
+            <figcaption><strong>Battlerock Galaxy</strong> Metal platforms in space.</figcaption>
+          </figure>
         </div>
       </section>
       <section class="content" id="comforts">
