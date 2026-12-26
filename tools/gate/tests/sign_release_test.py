@@ -124,7 +124,7 @@ elif args[:2] == ["release", "download"]:
 """
 
 
-def whole_script(green, script_text):
+def whole_script(green, script_text, given=None, check_exit=0, manifest=None):
     with tempfile.TemporaryDirectory(prefix="sign-release-run-") as folder:
         root = pathlib.Path(folder)
         for name in ("installer", "tools/fleet", "bin/assets", "evidence", "temp"):
@@ -137,13 +137,15 @@ def whole_script(green, script_text):
             (root / "tools" / "release_verdict.py").write_text("print('GREEN')\n", encoding="utf-8")
         else:
             shutil.copy(SCRIPT.parent.parent / "tools" / "release_verdict.py", root / "tools")
-        (root / "tools" / "release_check.ps1").write_text("exit 0\n", encoding="utf-8")
+        (root / "tools" / "release_check.ps1").write_text("exit %d\n" % check_exit, encoding="utf-8")
         (root / "bin" / "gh.cmd").write_text(GH, encoding="ascii")
         (root / "bin" / "gh.py").write_text(GH_PY, encoding="utf-8")
         with tarfile.open(root / "bin" / "assets" / "Nebula-Linux-x64.tar.gz", "w:gz") as t:
             program = root / "temp" / "nebula"
             program.write_bytes(b"a program")
             t.add(program, "Nebula-2.0.0-linux-x64/files/nebula")
+        if manifest:
+            (root / "bin" / "assets" / "Nebula-Linux-x64.tar.gz.manifest").write_text(manifest, encoding="utf-8")
         key = root / "temp" / "key.xml"
         make = ("$r = New-Object Security.Cryptography.RSACryptoServiceProvider 2048; $r.PersistKeyInCsp = $false; "
                 "Set-Content -LiteralPath '%s' $r.ToXmlString($true); Set-Content -LiteralPath '%s' $r.ToXmlString($false)"
@@ -152,7 +154,7 @@ def whole_script(green, script_text):
         env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ.get("PATH", ""), TEMP=str(root / "temp"),
                    TMP=str(root / "temp"))
         done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / "installer" / "sign-release.ps1"),
-                               "-Tag", "v2.0.0", "-Evidence", str(root / "evidence"), "-SigningKey", str(key)],
+                               "-Tag", "v2.0.0", *(["-Evidence", str(root / "evidence")] if given is None else given), "-SigningKey", str(key)],
                               capture_output=True, text=True, env=env, cwd=folder)
         asked = (root / "bin" / "asked.txt").read_text(encoding="utf-8") if (root / "bin" / "asked.txt").is_file() else ""
         return done.stdout + done.stderr, asked
@@ -164,6 +166,21 @@ check("Nothing was signed. Not tested as they are: Nebula-Linux-x64.tar.gz" in "
       "a package no test is of is not signed and nothing is uploaded: %r / %r" % (said[-500:], asked))
 said, asked = whole_script(True, source)
 check("release upload" in asked and "SHA256SUMS" in asked, "a package tested as it is goes on to be signed: %r / %r" % (said[-500:], asked))
+
+# -SkipEvidence leaves out the evidence alone: the release check and the manifest still stop the signing. It is never the default.
+said, asked = whole_script(False, source, ["-SkipEvidence"])
+check("signed without the evidence of its tests" in " ".join(said.split()) and "release upload" in asked and "SHA256SUMS" in asked,
+      "-SkipEvidence signs a package no test is of, and says so: %r / %r" % (said[-500:], asked))
+said, asked = whole_script(False, source, ["-SkipEvidence"], check_exit=1)
+check("the release check refused" in " ".join(said.split()) and "release upload" not in asked,
+      "planted: -SkipEvidence signs nothing the release check refuses: %r / %r" % (said[-500:], asked))
+said, asked = whole_script(False, source, ["-SkipEvidence"], manifest="version=2.0.0\nasset=Nebula-Linux-x64.tar.gz\nsize=1\nsha256=%s\n" % ("0" * 64))
+check("names another file than" in " ".join(said.split()) and "release upload" not in asked,
+      "planted: -SkipEvidence signs nothing beside a manifest of another file: %r / %r" % (said[-500:], asked))
+for given in ([], ["-SkipEvidence", "-Evidence", "evidence"]):
+    said, asked = whole_script(True, source, given)
+    check("-SkipEvidence to sign without them" in " ".join(said.split()) and not asked,
+          "one of -Evidence and -SkipEvidence, never neither or both (%s): %r / %r" % (given, said[-500:], asked))
 
 text = SCRIPT.read_text(encoding="utf-8")
 check("'--json', 'body', '--jq', '.body'" in text, "the notes it checks are the draft release's own text")

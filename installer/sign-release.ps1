@@ -15,6 +15,8 @@ first, with this PC's private terms and Defender (the workflow's own run of it h
 Nothing is signed that was not tested as it is: -Evidence holds a folder for each package, named as the package is, with the cases
 tools/release_verdict.py froze for it and their results, and its `check` has to be green for the tag's commit and the programs in the
 package. A package that is red, or that has no folder there, is named and left unsigned, and the script ends with an error.
+-SkipEvidence, in place of -Evidence, leaves this one question out, for a release its owner decided to sign without it, and says so.
+Everything else stays: the release check, each manifest against its file, the app's signing and verifying, the signatures.
 
 1. The Android app (Nebula-Android-unsigned.apk) is signed with the key signing.properties names (the file
    platform/android/app/build.gradle.kts reads: storeFile, storePassword, keyAlias, keyPassword), checked with
@@ -46,7 +48,9 @@ param(
     [Parameter(Mandatory)][string]$Tag,
     [string]$Repository = 'keepvaibin/nebula',
     # The folder of the packages' tests (tools/release_verdict.py).
-    [Parameter(Mandatory)][string]$Evidence,
+    [string]$Evidence = '',
+    # Sign without those tests: only tools/release_verdict.py's question is left out. One of the two has to be given.
+    [switch]$SkipEvidence,
     # The app signing key: a properties file as platform/android/app/build.gradle.kts's nebula.signing reads it.
     [string]$AndroidSigning = '',
     # The release key's private half (RSA XML).
@@ -56,6 +60,7 @@ param(
     [string]$TimestampServer = ''
 )
 $ErrorActionPreference = 'Stop'
+if ([bool]$Evidence -eq [bool]$SkipEvidence) { throw 'Pass -Evidence <the folder of the packages'' tests>, or -SkipEvidence to sign without them.' }
 $installer = Split-Path -Parent $PSCommandPath
 . (Join-Path $installer 'authenticode.ps1')
 if ($AuthenticodeCert) { [void](Get-AuthenticodeCertificate $AuthenticodeCert); [void](Find-SignTool) }
@@ -180,7 +185,8 @@ try {
             Copy-Item -LiteralPath (Join-Path $folder $name) -Destination $file
         }
         $known = $name -replace '-unsigned', ''
-        if (-not (Test-Package $file $known $commit)) { $untested += $known }
+        if ($SkipEvidence) { Write-Host "$known is signed without the evidence of its tests (-SkipEvidence)." }
+        elseif (-not (Test-Package $file $known $commit)) { $untested += $known }
         if ($assets -contains "$name.manifest") {
             # The manifest is what an update takes the package by: it has to be this file's.
             Invoke-Checked gh @('release', 'download', $Tag, '--repo', $Repository, '--pattern', "$name.manifest", '--dir', $folder) | Out-Null
