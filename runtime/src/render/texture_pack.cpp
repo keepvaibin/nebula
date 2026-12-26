@@ -81,9 +81,7 @@ void TexturePacks::shutdown() noexcept {
 void TexturePacks::stop_workers() noexcept {
     // A worker in a job finishes it at the normal priority: the caller waits for it (N-1072). Raised before the lock is
     // taken, as the pipeline workers are (P-333): a worker preempted inside it would hold the caller too.
-    for (std::thread& worker : workers_) {
-        if (worker.joinable()) galaxy::host::raise_waited_thread(worker);
-    }
+    set_hurried(true);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         stopping_ = true;
@@ -94,6 +92,7 @@ void TexturePacks::stop_workers() noexcept {
         if (worker.joinable()) worker.join();
     }
     workers_.clear();
+    set_hurried(false);
     for (auto& chunk : free_staging_) TextureBackend::release_upload_chunk(chunk);
     free_staging_.clear();
     free_staging_bytes_ = 0u;
@@ -112,11 +111,31 @@ void TexturePacks::submit(std::function<void()> job) {
     wake_.notify_one();
 }
 
+void TexturePacks::set_hurried(bool hurried) noexcept {
+    const std::uint32_t changes = hurry_.load(std::memory_order_relaxed);
+    if (((changes & 1u) != 0u) == hurried) return;
+    hurry_.store(changes + 1u, std::memory_order_seq_cst);
+    if (!hurried) return;  // each lowers itself before its next job
+    // From outside: one at the lowest beside busy threads would not run to raise itself.
+    for (std::thread& worker : workers_) {
+        if (worker.joinable()) galaxy::host::raise_waited_thread(worker);
+    }
+}
+
+void TexturePacks::settle_priority(std::uint32_t& seen) noexcept {
+    // Read again after it is set: a raise may have come just before and been undone here.
+    do {
+        seen = hurry_.load(std::memory_order_seq_cst);
+        galaxy::host::set_current_thread_waited_for((seen & 1u) != 0u);
+    } while (hurry_.load(std::memory_order_seq_cst) != seen);
+}
+
 void TexturePacks::worker_main() {
     galaxy::host::name_current_thread(L"Nebula Texture Pack");
     // Nothing the frame waits on (replacements reach the renderer through ready_queue_ when done): below the frame's
-    // threads where a core is contended.
-    galaxy::host::lower_current_thread_priority();
+    // threads where a core is contended, but for a scene that waits (set_hurried).
+    std::uint32_t hurry = 0u;
+    settle_priority(hurry);
     for (;;) {
         std::function<void()> job;
         {
@@ -126,6 +145,7 @@ void TexturePacks::worker_main() {
             job = std::move(jobs_.front());
             jobs_.pop_front();
         }
+        if (hurry_.load(std::memory_order_seq_cst) != hurry) settle_priority(hurry);
         try {
             job();
         } catch (const std::exception& error) {
@@ -431,7 +451,21 @@ void TexturePacks::request(std::uint32_t slot) {
     const std::shared_ptr<const Index> index = index_;
     const std::uint64_t generation = generation_;
     submit([this, index, slot, generation] {
-        std::unique_ptr<Load> result = load(index->records[slot], slot, generation);
+        std::unique_ptr<Load> result;
+        try {
+            result = load(index->records[slot], slot, generation);
+        } catch (const std::exception& error) {
+            std::cerr << "[texture-pack] skipped " << display(index->records[slot].file.filename()) << ": " << error.what() << '\n';
+        } catch (...) {
+            std::cerr << "[texture-pack] skipped " << display(index->records[slot].file.filename()) << '\n';
+        }
+        if (!result) {
+            // It has ended all the same: else its slot stays on its way, and one of the outstanding loads, for good.
+            result = std::make_unique<Load>();
+            result->slot = slot;
+            result->generation = generation;
+            result->failed = true;
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         finished_.push_back(std::move(result));
     });
@@ -869,6 +903,7 @@ void TexturePacks::write_slots(std::ostream& out) const {
 
 TexturePacks::Stats TexturePacks::stats() const noexcept {
     Stats stats{};
+    stats.hurried = (hurry_.load(std::memory_order_relaxed) & 1u) != 0u;
     if (index_) {
         stats.names = index_->records.size();
         stats.files = index_->files;

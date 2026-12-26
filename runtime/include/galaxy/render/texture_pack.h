@@ -22,6 +22,7 @@
 #include "galaxy/render/picture_codecs.h"
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -152,6 +153,9 @@ public:
     // CPU copy. Set with the stager, before any load.
     using Maker = std::function<TextureBackend::MadeTexture(const TexturePackPixels& staged)>;
     void set_maker(Maker maker) { maker_ = std::move(maker); }
+    // A loaded scene waits for its replacements: the loaders run at the normal priority meanwhile, else at the lowest (beside
+    // a full processor that is seconds a picture, and the scene would start without them). Render thread, as pump.
+    void set_hurried(bool hurried) noexcept;
     // The block formats the renderer's GPU samples: such DDS files are uploaded as they are. Set with the stager.
     void set_block_forms(BlockForms forms) { block_forms_ = forms; }
     void shutdown() noexcept;
@@ -228,6 +232,7 @@ public:
         std::uint64_t unknown = 0;
         std::uint64_t loads = 0;
         std::uint64_t load_failures = 0;
+        bool hurried = false;  // set_hurried
         std::uint64_t uploads = 0;
         std::uint64_t upload_bytes = 0;
         std::uint64_t resident_bytes = 0;
@@ -342,6 +347,7 @@ private:
     void publish_summary() const;
     void start_workers();
     void submit(std::function<void()> job);
+    void settle_priority(std::uint32_t& seen) noexcept;  // the calling loader's, for hurry_
     void worker_main();
     TextureBackend::UploadChunk take_staging(std::uint64_t size);
     std::vector<TextureBackend::UploadChunk> free_staging_;
@@ -350,6 +356,7 @@ private:
 
     TexturePackSettings settings_;
     std::function<TextureBackend::UploadChunk(std::uint64_t)> stager_;
+    std::atomic<std::uint32_t> hurry_{0u};  // counts set_hurried's changes: odd while someone waits for the loaders
     Maker maker_;
     BlockForms block_forms_;
     std::shared_ptr<const Index> index_;

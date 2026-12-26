@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -31,6 +32,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -1022,6 +1024,69 @@ void test_worth(Gpu& gpu, const std::filesystem::path& root) {
         p->packs.shutdown();
     }
     {
+        // A load that throws has ended: its texture keeps the game's own, and the next ones are not held up by it.
+        const auto p = start(0u, false);
+        p->packs.set_stager([left = std::make_shared<std::atomic<int>>(3)](std::uint64_t) -> TextureBackend::UploadChunk {
+            if (left->fetch_sub(1) > 0) throw 1;
+            return {};
+        });
+        for (int i = 0; i < 5; ++i) p->packs.add_user(p->slot(i));
+        p->settle();
+        const TexturePacks::Stats stats = p->packs.stats();
+        expect(stats.load_failures == 3u && stats.resident == 2u && stats.loading == 0u && stats.coming == 0u,
+               "a load that throws has ended, and the others come");
+        p->packs.shutdown();
+    }
+    {
+        // While a scene waits the loaders run at the normal priority, one in the middle of a picture too, else at the lowest.
+        const auto p = start(0u, false);
+        struct Seen {
+            std::mutex lock;
+            std::vector<int> priorities;
+            std::atomic<DWORD> thread{0u};
+            std::atomic<bool> go{false};
+        };
+        const auto seen = std::make_shared<Seen>();
+        p->packs.set_stager([seen](std::uint64_t) -> TextureBackend::UploadChunk {
+            {
+                const std::lock_guard guard(seen->lock);
+                seen->priorities.push_back(GetThreadPriority(GetCurrentThread()));
+            }
+            seen->thread.store(GetCurrentThreadId());
+            (void)galaxy::test_wait([&] { return seen->go.load(); });
+            return {};
+        });
+        const auto all = [&](std::size_t count, int priority) {
+            const std::lock_guard guard(seen->lock);
+            const bool same = seen->priorities.size() == count &&
+                              std::all_of(seen->priorities.begin(), seen->priorities.end(), [&](int p) { return p == priority; });
+            seen->priorities.clear();
+            return same;
+        };
+        p->packs.add_user(p->slot(0));
+        (void)galaxy::test_wait([&] {
+            p->frame();
+            return seen->thread.load() != 0u;
+        });
+        expect(all(1u, THREAD_PRIORITY_LOWEST), "a loader nobody waits for runs at the lowest priority");
+        const HANDLE loader = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, seen->thread.load());
+        p->packs.set_hurried(true);
+        expect(loader != nullptr && GetThreadPriority(loader) == THREAD_PRIORITY_NORMAL, "one in the middle of a picture is raised");
+        p->packs.set_hurried(false);  // the scene has started before the picture is done
+        seen->go.store(true);
+        p->settle();
+        for (int i = 1; i < 4; ++i) p->packs.add_user(p->slot(i));
+        p->settle();
+        expect(all(3u, THREAD_PRIORITY_LOWEST), "and the loaders are at the lowest again after it");
+        p->packs.set_hurried(true);
+        for (int i = 4; i < 7; ++i) p->packs.add_user(p->slot(i));
+        p->settle();
+        expect(all(3u, THREAD_PRIORITY_NORMAL), "pictures a scene waits for load at the normal priority");
+        if (loader != nullptr) (void)CloseHandle(loader);
+        p->packs.shutdown();
+        expect(!p->packs.stats().hurried, "nobody waits after a stop");
+    }
+    {
         // The device has no memory for one: it waits, and comes once there is.
         const auto p = start(0u, false);
         p->packs.add_user(p->slot(0));
@@ -1362,6 +1427,12 @@ void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
     const TexturePacks::Stats stats = cache.texture_pack_stats();
     expect(stats.in_use == 4u && stats.no_room == 0u && hd(3) && hd(4) && hd(5) && hd(6) && !hd(0),
            "with another pack every texture it has is replaced");
+    cache.set_replacements_hurried(true);
+    next_frame();
+    const bool hurried = cache.texture_pack_stats().hurried;
+    cache.set_replacements_hurried(false);
+    next_frame();
+    expect(hurried && !cache.texture_pack_stats().hurried, "a scene that waits hurries the loaders, and only while it waits");
     // And back: now a later texture's old number is an earlier one's new number.
     settings.packs = {root / "budget-a"};
     cache.configure_texture_packs(settings);

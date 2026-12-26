@@ -1610,6 +1610,7 @@ void TextureStore::apply_texture_packs() {
     std::uint64_t create_ns = 0u, record_ns = 0u, swap_ns = 0u;
     std::uint32_t largest = 0u;
     const bool hurried = replacements_hurried_.load(std::memory_order_relaxed);
+    packs_.set_hurried(hurried);
     if (packs_.pump(pack_uploads_, hurried ? TexturePacks::kUploadBytesHurried : TexturePacks::kUploadBytesPerFrame)) {
         // New index, packs turned off, or dumping toggled: every texture is looked up again. All let go of their slot first:
         // a number of the old index is another picture's in the new one, whose user must not be counted off by it.
