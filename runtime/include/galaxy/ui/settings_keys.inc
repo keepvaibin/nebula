@@ -201,6 +201,8 @@ SETTING_TUNE(PointerSpeed, pointer_speed, "pointer_speed", Number(0.2f, 6.0f, 0.
 SETTING_TUNE(InvertPointerY, invert_pointer_y, "invert_pointer_y", Bool(), Controls, InvertPointerY, Now, "-yy", "Invert pointer Y", "")
 SETTING_TUNE(GyroPointer, gyro_pointer, "gyro_pointer", Bool(), Controls, Pointer, Now, "-yy", "Gyro pointer (right stick: camera)", "the pad has a gyroscope; one choice with touch_pointer")
 SETTING_TUNE(GyroSensitivity, gyro_sensitivity, "gyro_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, GyroSensitivity, Now, "-yy", "Gyro sensitivity", "the pad has a gyroscope, or the device lends its own")
+SETTING_TUNE(StandInPointer, stand_in_pointer, "device_pointer", Bool(), Controls, Pointer, Now, "-y-", "Gyro pointer by the device", "Android; the device stands in for the pad's sensors")
+SETTING_TUNE(StandInShake, stand_in_shake, "device_motion", Named(kMotionShakeNames), Controls, MotionShake, Now, "-y-", "Motion by the device", "Android; the device stands in for the pad's sensors")
 SETTING_TUNE(TouchPointer, touch_pointer, "touch_pointer", Bool(), Controls, Pointer, Now, "-yy", "Touchpad pointer", "the pad has a touchpad; one choice with gyro_pointer")
 SETTING_TUNE(TouchSensitivity, touch_sensitivity, "touch_sensitivity", Number(0.2f, 5.0f, 0.1f), Controls, TouchSensitivity, Now, "-yy", "Touchpad sensitivity", "the pad has a touchpad")
 SETTING_TUNE(PointerHideSeconds, pointer_hide_seconds, "pointer_hide_seconds", Number(0.0f, 30.0f, 1.0f, 0.0f, 60.0f), Controls, PointerHide, Now, "-yy", "Hide idle pointer (s)", "a controller")

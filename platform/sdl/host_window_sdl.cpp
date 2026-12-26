@@ -785,7 +785,9 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
     }
     galaxy::input::SchemeTuning tuning = s_controls.tune(scheme_of(g_gamepads[index]));
 #if defined(__ANDROID__)
-    tuning = galaxy::input::device_motion_tuning(g_device_motion_on, scheme_of(g_gamepads[index]), tuning);
+    if (index == g_borrower) {
+        tuning = galaxy::input::device_motion_tuning(scheme_of(g_gamepads[index]), tuning);
+    }
 #endif
     sw::MotionSettings settings{};
     settings.shake = tuning.motion_shake != galaxy::input::MotionShake::Off;
@@ -1075,6 +1077,8 @@ bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_re
                          g_device_gyroscope.load(std::memory_order_relaxed) ? 1 : 0);
         }
     }
+    galaxy::input::g_lent_scheme.store(borrower < kMaxPads ? static_cast<int>(scheme_of(g_gamepads[borrower])) : -1,
+                                       std::memory_order_relaxed);
     return g_device_motion_wanted.exchange(borrower < kMaxPads, std::memory_order_acq_rel) != (borrower < kMaxPads);
 }
 
@@ -2704,6 +2708,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePadS
 // are wanted, and each sample on the screen's axes, queued with the controllers' own.
 extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeDeviceSensors(JNIEnv*, jclass, jboolean gyro, jboolean accel) {
     galaxy::sdl::g_device_gyroscope.store(gyro != JNI_FALSE, std::memory_order_relaxed);
+    galaxy::input::g_device_has_gyroscope.store(gyro != JNI_FALSE, std::memory_order_relaxed);
     galaxy::sdl::g_device_accelerometer.store(accel != JNI_FALSE, std::memory_order_relaxed);
 }
 

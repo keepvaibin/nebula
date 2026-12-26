@@ -2158,15 +2158,27 @@ void test_device_motion() {
     expect(broken == 0u, ("whose motion, every pair of controllers: " + std::to_string(broken) + " wrong").c_str());
 
     const ControlsConfig defaults = default_controls_config();
-    expect(device_motion_controls(false, defaults) == defaults, "device motion off: every controller plays as before");
-    const ControlsConfig lent = device_motion_controls(true, defaults);
-    for (std::size_t s = 0; s < kControlSchemeCount; ++s) {
-        const auto scheme = static_cast<ControlScheme>(s);
-        if (scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
-            expect(lent.tune(scheme).gyro_pointer && lent.tune(scheme).motion_shake == MotionShake::Remote,
-                   "a family with no sensors aims and shakes by the device's");
-        } else {
-            expect(lent.tune(scheme) == defaults.tune(scheme), "a family with sensors keeps its own choices");
+    expect(device_motion_controls(-1, defaults) == defaults, "nothing lent: every controller plays as before");
+    for (std::size_t lent = 0; lent < kControlSchemeCount; ++lent) {
+        const ControlsConfig config = device_motion_controls(static_cast<int>(lent), defaults);
+        for (std::size_t s = 0; s < kControlSchemeCount; ++s) {
+            const auto scheme = static_cast<ControlScheme>(s);
+            if (s == lent && scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
+                expect(config.tune(scheme).gyro_pointer && config.tune(scheme).motion_shake == MotionShake::Remote,
+                       "a borrower with no motion aims and shakes by the device's");
+            } else {
+                expect(config.tune(scheme) == defaults.tune(scheme), "no other family is touched");
+            }
+        }
+    }
+    // Aim and shake are each their own.
+    for (const bool aim : {false, true}) {
+        for (const MotionShake shake : {MotionShake::Off, MotionShake::Remote, MotionShake::Nunchuk}) {
+            SchemeTuning tuning = defaults.tune(ControlScheme::Xbox);
+            tuning.stand_in_pointer = aim;
+            tuning.stand_in_shake = shake;
+            const SchemeTuning got = device_motion_tuning(ControlScheme::Xbox, tuning);
+            expect(got.gyro_pointer == aim && got.motion_shake == shake, "the borrower's aim and shake by its own choices");
         }
     }
 
@@ -2190,14 +2202,36 @@ void test_device_motion() {
            "no row and no change but on a device that can lend its sensors (Android)");
     expect(!has(rows(ControlScheme::Keyboard, true, true, false), ControlsRow::DeviceMotion), "the keyboard has no such row");
     const auto off = rows(ControlScheme::Xbox, true, false, false);
-    expect(has(off, ControlsRow::DeviceMotion) && !has(off, ControlsRow::GyroSensitivity) && !has(off, ControlsRow::ShakeSensitivity),
+    expect(has(off, ControlsRow::DeviceMotion) && !has(off, ControlsRow::Pointer) && !has(off, ControlsRow::GyroSensitivity) &&
+               !has(off, ControlsRow::MotionShake) && !has(off, ControlsRow::ShakeSensitivity),
            "off: the row alone");
     const auto on = rows(ControlScheme::Xbox, true, true, false);
-    expect(at(on, ControlsRow::GyroSensitivity) == at(on, ControlsRow::DeviceMotion) + 1 && has(on, ControlsRow::ShakeSensitivity) &&
-               !has(on, ControlsRow::Pointer) && !has(on, ControlsRow::MotionShake),
-           "on: the gyro and shake sensitivities with it");
+    for (const ControlsRow row : {ControlsRow::Pointer, ControlsRow::DeviceMotion, ControlsRow::GyroSensitivity,
+                                  ControlsRow::InvertPointerY, ControlsRow::MotionShake, ControlsRow::ShakeSensitivity}) {
+        expect(has(on, row), "on: every motion row");
+    }
+    // Each row sets its own stand-in choice: aim off with shake on, and the other way round.
+    {
+        const galaxy::ui::ControlsSensors have =
+            galaxy::ui::with_device_motion(ControlScheme::Xbox, {false, false, false, false, true, true});
+        SchemeTuning tuning = defaults.tune(ControlScheme::Xbox);
+        expect(galaxy::ui::change_tuning(ControlsRow::Pointer, tuning, have, -1) && !tuning.gyro_pointer, "the pad's own stays");
+        expect(!tuning.stand_in_pointer && tuning.stand_in_shake == MotionShake::Remote, "aim off, shake on");
+        const auto aimless = galaxy::ui::controls_tail_rows(ControlScheme::Xbox, tuning, have);
+        expect(!has(aimless, ControlsRow::GyroSensitivity) && has(aimless, ControlsRow::ShakeSensitivity), "its rows");
+        (void)galaxy::ui::change_tuning(ControlsRow::Pointer, tuning, have, 1);
+        (void)galaxy::ui::change_tuning(ControlsRow::MotionShake, tuning, have, -1);
+        expect(tuning.stand_in_pointer && tuning.stand_in_shake == MotionShake::Off, "aim on, shake off");
+    }
+    // A device with no gyroscope lends tilt and shake alone.
+    {
+        const auto shakes = galaxy::ui::controls_tail_rows(ControlScheme::Xbox, defaults.tune(ControlScheme::Xbox),
+                                                         {false, false, false, false, true, true, false});
+        expect(!has(shakes, ControlsRow::Pointer) && !has(shakes, ControlsRow::GyroSensitivity) && has(shakes, ControlsRow::MotionShake),
+               "no gyroscope: shake rows, no aim rows");
+    }
     const auto own = rows(ControlScheme::PlayStation, true, true, true);
-    expect(at(own, ControlsRow::GyroSensitivity) == at(own, ControlsRow::DeviceMotion) + 1, "beside Gyro sensitivity");
+    expect(own == rows(ControlScheme::PlayStation, true, false, true), "a pad with its own gyroscope keeps its rows");
 
     // It is this controller's own gyroscope that decides, not its family's: a Switch pad with none (Android before
     // kernel 6.1) has the device's, and its rows are the ones it would have with its own.
@@ -2209,11 +2243,13 @@ void test_device_motion() {
     stick.gyro_pointer = false;
     galaxy::ui::ControlsSensors borrowing{true, true, false, false, true, true};
     const auto stick_rows = galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, stick, borrowing);
-    expect(has(switch_rows(false, true, true), ControlsRow::GyroSensitivity) && has(stick_rows, ControlsRow::GyroSensitivity),
-           "a Switch pad with no sensor borrows: its gyro sensitivity is the device's");
+    expect(has(switch_rows(false, true, true), ControlsRow::GyroSensitivity) && has(stick_rows, ControlsRow::Pointer) &&
+               !has(stick_rows, ControlsRow::GyroSensitivity) && has(stick_rows, ControlsRow::MotionShake),
+           "a Switch pad with no sensor borrows: its own rows, by its own choices");
     expect(!has(switch_rows(false, false, false), ControlsRow::GyroSensitivity), "with the setting off it has no gyroscope");
     borrowing.own_gyro = true;
-    expect(!has(galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, stick, borrowing), ControlsRow::GyroSensitivity),
+    expect(!galaxy::ui::with_device_motion(ControlScheme::SwitchPro, borrowing).stands_in &&
+               galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, stick, borrowing) == stick_rows,
            "with its own gyroscope nothing is lent");
 
     // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
@@ -2223,6 +2259,8 @@ void test_device_motion() {
     ControlsConfig changed = defaults;
     changed.tune(ControlScheme::Xbox).gyro_sensitivity = 2.0f;
     changed.tune(ControlScheme::Xbox).shake_sensitivity = 5;
+    changed.tune(ControlScheme::Xbox).stand_in_pointer = false;
+    changed.tune(ControlScheme::Generic).stand_in_shake = MotionShake::Off;
     ControlsConfig read = default_controls_config();
     std::istringstream text(format_controls_settings(changed));
     for (std::string line; std::getline(text, line);) {

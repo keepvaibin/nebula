@@ -71,12 +71,12 @@ constexpr std::int32_t kStarPointerModeTitle = 4;
 
 const in::ControlsConfig& live_controls() {
 #if defined(__ANDROID__)
-    // With the device lending its sensors, a family with none of its own plays as one with motion (device_motion.h).
-    const bool lent = galaxy::get_runtime_settings().device_motion;
+    // With the device lending its sensors, the borrower's family plays by them (device_motion.h).
+    const int lent = in::g_lent_scheme.load(std::memory_order_relaxed);
 #else
-    constexpr bool lent = false;
+    constexpr int lent = -1;
 #endif
-    static bool was_lent = lent;
+    static int was_lent = lent;
     static in::ControlsConfig config = in::device_motion_controls(lent, in::get_controls_config());
     static std::uint64_t generation = in::controls_config_generation();
     if (const std::uint64_t now = in::controls_config_generation(); now != generation || lent != was_lent) {

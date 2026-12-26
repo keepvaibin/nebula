@@ -3,6 +3,7 @@
 // The settings menu and HOME Menu on every platform: their state, keys and what they show. The window's own side is the
 // interface in host_window.h (host_window_win32.cpp, the SDL host).
 
+#include "galaxy/input/device_motion.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/content_viewport.h"
 #include "galaxy/desktop_window.h"
@@ -805,7 +806,8 @@ ControlsSensors controls_sensors() {
             have.touch = have.touch && connected[i].touch;
         }
     }
-    return have;
+    have.device_gyroscope = galaxy::input::g_device_has_gyroscope.load(std::memory_order_relaxed);
+    return ui::with_device_motion(s_controls_scheme, have);
 }
 
 void refresh_controls_devices(bool force);
@@ -6581,7 +6583,7 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         return text;
     case ControlsRow::MotionShake: {
         static constexpr const char* kMotion[] = {"OFF", "WII REMOTE", "NUNCHUK"};
-        return std::string("MOTION SHAKE: ") + kMotion[static_cast<unsigned>(tuning.motion_shake) % 3u];
+        return std::string("MOTION SHAKE: ") + kMotion[static_cast<unsigned>(ui::shake_of(tuning, controls_sensors())) % 3u];
     }
     case ControlsRow::ShakeSensitivity:
         std::snprintf(text, sizeof(text), "SHAKE SENSITIVITY: %u", static_cast<unsigned>(tuning.shake_sensitivity));
@@ -6590,7 +6592,7 @@ std::string controls_row_text(const ControlsRowInfo& info, const std::vector<gal
         static constexpr const char* kSources[] = {"STICK", "MOTION", "TOUCHPAD", "MOTION + TOUCHPAD"};
         const ControlsSensors have = controls_sensors();
         return std::string("POINTER: ") +
-               kSources[(tuning.gyro_pointer && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u)];
+               kSources[(ui::pointer_by_gyro(tuning, have) && have.gyro ? 1u : 0u) | (tuning.touch_pointer && have.touch ? 2u : 0u)];
     }
     case ControlsRow::TouchSensitivity:
         std::snprintf(text, sizeof(text), "TOUCHPAD SENSITIVITY: %.1f",

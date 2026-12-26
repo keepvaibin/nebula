@@ -7,6 +7,7 @@
 #include "galaxy/input_bindings.h"
 #include "galaxy/runtime_settings.h"
 
+#include <atomic>
 #include <span>
 
 namespace galaxy::input {
@@ -36,23 +37,27 @@ struct MotionPad {
     return borrower;
 }
 
-// A controller's tuning on a device that lends its sensors: with the setting on, a family with no motion of its own
-// points by the gyroscope and shakes the Wii Remote, at its gyro and shake sensitivities. Every other family, and every
-// family with the setting off, is as it was.
-[[nodiscard]] inline SchemeTuning device_motion_tuning(bool enabled, ControlScheme scheme, SchemeTuning tuning) noexcept {
-    if (enabled && scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
-        tuning.gyro_pointer = true;
-        tuning.motion_shake = MotionShake::Remote;
+// The borrower's tuning: a family with no motion of its own points and shakes by its stand_in_ choices, at its own
+// sensitivities. A family with motion (a pad whose own sensors Android does not give) plays by its own choices.
+[[nodiscard]] inline SchemeTuning device_motion_tuning(ControlScheme scheme, SchemeTuning tuning) noexcept {
+    if (scheme_is_gamepad(scheme) && !scheme_has_motion(scheme)) {
+        tuning.gyro_pointer = tuning.stand_in_pointer;
+        tuning.motion_shake = tuning.stand_in_shake;
     }
     return tuning;
 }
 
-[[nodiscard]] inline ControlsConfig device_motion_controls(bool enabled, ControlsConfig config) noexcept {
-    for (std::size_t s = 0; s < kControlSchemeCount; ++s) {
-        config.tuning[s] = device_motion_tuning(enabled, static_cast<ControlScheme>(s), config.tuning[s]);
+// The controls while the family `lent` (a ControlScheme, or -1: none) has the device's sensors.
+[[nodiscard]] inline ControlsConfig device_motion_controls(int lent, ControlsConfig config) noexcept {
+    if (lent >= 0 && static_cast<std::size_t>(lent) < kControlSchemeCount) {
+        config.tuning[lent] = device_motion_tuning(static_cast<ControlScheme>(lent), config.tuning[lent]);
     }
     return config;
 }
+
+// The host's word on what is lent now (SDL's thread writes; the game's thread and the menu read).
+inline std::atomic<int> g_lent_scheme{-1};
+inline std::atomic<bool> g_device_has_gyroscope{false};
 
 // The device's sensors, on the screen's axes as it is turned (x right, y up, z out of the glass), in a controller's
 // frame (switch_controller.h ImuSample: x right, y out of the face, z toward the player).

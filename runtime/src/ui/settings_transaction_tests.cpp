@@ -238,11 +238,14 @@ bool scheme_has(const Descriptor& setting, std::size_t of) {
     input::SchemeTuning pointing{};
     pointing.gyro_pointer = pointing.touch_pointer = true;
     const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true};
+    const ControlsSensors lent = with_device_motion(scheme, have);
     const std::string_view id = setting.id;
     if (id == "GyroPointer") return have.gyro;
+    if (id == "StandInPointer" || id == "StandInShake") return lent.stands_in;
+    if (id == "MotionShake") return input::scheme_has_motion(scheme);  // the others' is StandInShake, on the same row
     if (id == "TouchPointer") return have.touch;
     if (id == "PointerHideRadius") return input::scheme_is_gamepad(scheme);  // beside PointerHide, on no page
-    for (const ControlsRow row : controls_tail_rows(scheme, pointing, have)) {
+    for (const ControlsRow row : controls_tail_rows(scheme, pointing, lent)) {
         const char* const name = row == ControlsRow::PointerSpeed       ? "PointerSpeed"
                                  : row == ControlsRow::InvertPointerY    ? "InvertPointerY"
                                  : row == ControlsRow::StickDeadzone     ? "StickDeadzone"
@@ -1131,7 +1134,7 @@ void pages() {
         std::set<std::string> reached;
         for (std::size_t s = 0; s < input::kControlSchemeCount; ++s) {
             const auto scheme = static_cast<input::ControlScheme>(s);
-            const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true};
+            const ControlsSensors have = with_device_motion(scheme, {input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true});
             for (const bool pointers : {false, true}) {
                 SettingsValues start;
                 start.controls = input::default_controls_config();

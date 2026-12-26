@@ -384,7 +384,7 @@ void gyro_shows_a_pointer_it_did_not_hide() {
 void device_motion_aims() {
     const auto defaults = default_controls_config();
     const auto aim = [&](bool lent, bool gyro_missing) {
-        const auto config = device_motion_controls(lent, defaults);
+        const auto config = device_motion_controls(lent ? static_cast<int>(ControlScheme::Xbox) : -1, defaults);
         LiveControlsEngine engine; Host host;
         LivePad pad; pad.sample.connected = true; pad.sample.scheme = ControlScheme::Xbox; pad.device_slot = 0;
         pad.imu_live = true; pad.gyro_missing = gyro_missing;

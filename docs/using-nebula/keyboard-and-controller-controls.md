@@ -347,6 +347,8 @@ When Nebula loads an older `controls_version`, it migrates entries that still ma
 | `pointer_speed` | All schemes | `0.2` to `6.0` pointer units per second at full tilt (`2` equals one screen width) | Keyboard: `1.6`; controllers: `2.4` |
 | `rumble` | Controllers | `10` to `100` percent, in steps of `10` | `50` |
 | `shake_sensitivity` | Gyro controllers | `1` (hard shake) to `5` (light shake) | `3` |
+| `device_pointer` | Controllers without motion, on Android with the device's sensors | `0` or `1` (aim by the device's gyroscope) | `1` |
+| `device_motion` | Controllers without motion, on Android with the device's sensors | `off`, `remote`, or `nunchuk` (what shaking the device does) | `remote` |
 | `stick_curve` | Controllers | `1` (straight) to `3`: the move stick's response between the dead zone and `stick_outer`, as that share of the travel raised to this power | `1` |
 | `stick_deadzone` | Controllers | `0` to `0.9` of full tilt | Xbox: `0.24`; generic controllers: `0.15`; others: `0.12` |
 | `stick_outer` | Controllers | `0.5` to `1` of full tilt: the push that already counts as full | `1` |

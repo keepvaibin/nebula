@@ -209,6 +209,10 @@ struct SchemeTuning {
     std::uint8_t shake_sensitivity = 3;  // 1 (strong shake) .. 5 (light)
     bool gyro_pointer = false;
     float gyro_sensitivity = 1.0f;  // 1: a picture width per 40 degrees of turn
+    // A family with no motion of its own, while the device's sensors stand in for them (input/device_motion.h): its
+    // pointer by the gyroscope, and what its shake does.
+    bool stand_in_pointer = true;
+    MotionShake stand_in_shake = MotionShake::Remote;
     // The touch surface (scheme_has_touch) moves the pointer as a finger moves on it: the surface's width
     // `touch_sensitivity` picture widths.
     bool touch_pointer = false;
