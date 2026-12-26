@@ -11,7 +11,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import dev.nebula.galaxy.ui.NebulaApp
 import dev.nebula.galaxy.ui.NebulaTheme
@@ -91,12 +90,6 @@ class LauncherActivity : ComponentActivity() {
     private fun shareLog() {
         val log = GameFiles.log(this)
         if (!log.isFile) return
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", log)
-        val send = Intent(Intent.ACTION_SEND)
-            .setType("text/plain")
-            .putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.LogSubject))
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(send, getString(R.string.ShareGameLog)))
+        startActivity(ShareFile.sheet(this, log, "text/plain", getString(R.string.LogSubject), getString(R.string.ShareGameLog)))
     }
 }
