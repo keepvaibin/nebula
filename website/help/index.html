@@ -141,7 +141,7 @@
             "name": "Security warning on download",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it."
+              "text": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it. Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. Think about it first: on most versions of Windows 11 it cannot be turned on again without resetting Windows. If you want to keep it on, leave Nebula off that PC for now."
             }
           }
         ]
@@ -317,6 +317,14 @@
               your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in
               Discord before you run it.
             </p>
+            <p>
+              Windows 11’s Smart App Control is a different thing from that message. Where it is on,
+              it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run
+              anyway button. You can turn it off in Windows Security, under App &amp; browser
+              control. Think about it first: on most versions of Windows 11 it cannot be turned on
+              again without resetting Windows. If you want to keep it on, leave Nebula off that PC
+              for now.
+            </p>
           </details>
         </div>
       </section>
@@ -344,9 +352,11 @@
             <li>A screenshot or video for visual problems.</li>
           </ul>
           <p>
-            For a crash, attach the newest .txt and .dmp files from
-            <code>%LOCALAPPDATA%\Nebula\crashes</code> on Windows, or the crashes folder in Nebula’s
-            data folder elsewhere.
+            For a crash on Windows, attach the newest .txt and .dmp files from
+            <code>%LOCALAPPDATA%\Nebula\crashes</code>. On Linux and macOS, attach logs/game.log
+            from Nebula’s data folder. On Android, choose Share the game’s log in Settings. On
+            iPhone and iPad the report goes into logs/game.log inside the app, which the Files app
+            does not show.
           </p>
           <p>
             For a visual or timing problem, choose Record next to Diagnostics on the SYSTEM page,

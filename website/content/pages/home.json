@@ -30,7 +30,7 @@
     },
     "stats": {
       "aria_label_1": "Nebula at a glance",
-      "emphasis_1": "5",
+      "emphasis_1": "4",
       "label_1": "Platforms",
       "emphasis_2": "14",
       "label_2": "Languages",
@@ -61,7 +61,7 @@
       "label_5": "Graphics",
       "subheading_3": "Resolution and upscaling",
       "label_6": "→",
-      "paragraph_5": "Internal resolution up to 8K, aspect ratios from 4:3 to 32:9, and DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX upscaling.",
+      "paragraph_5": "Internal resolution up to 8K, aspect ratios from 4:3 to 48:9, and DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX upscaling.",
       "label_7": "Controls",
       "subheading_4": "Controllers",
       "label_8": "→",

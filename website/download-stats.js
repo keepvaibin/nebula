@@ -24,10 +24,15 @@ const PACKAGE_SUFFIXES = Object.values(PACKAGE_ENDINGS)
   .flat()
   .map((ending) => `.${ending}`);
 
+// Two kinds of archive are not the game, although their names end like a package: the ray tracing denoiser's
+// plug-in, which Setup and the game download by themselves, and the SDK for people who make mods.
+const NOT_THE_GAME = [/^nebula-nrd-.*\.zip$/, /-modsdk\.zip$/];
+
 /** True when a release file, by its name, is a package of the game (see above). */
 export function isPackage(name) {
   if (typeof name !== 'string') return false;
   const lower = name.toLowerCase();
+  if (NOT_THE_GAME.some((pattern) => pattern.test(lower))) return false;
   return PACKAGE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 

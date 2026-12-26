@@ -244,6 +244,13 @@
             Download Nebula only from its GitHub releases. If Windows shows “Windows protected your
             PC”, choose More info, then Run anyway.
           </p>
+          <p>
+            Windows 11’s Smart App Control is a different thing from that message. Where it is on,
+            it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run
+            anyway button. You can turn it off in Windows Security, under App &amp; browser control.
+            Think about it first: on most versions of Windows 11 it cannot be turned on again
+            without resetting Windows. If you want to keep it on, leave Nebula off that PC for now.
+          </p>
           <p>Other systems:</p>
           <ul class="player-list">
             <li>
@@ -283,15 +290,23 @@
           <h2>iPhone and iPad</h2>
           <p>
             There is no App Store version. You build Nebula on a Mac and install it yourself. It
-            needs iOS or iPadOS 16 or later.
+            needs iOS or iPadOS 16 or later. So far it has only been tested in Apple’s iOS
+            Simulator, not on a real iPhone or iPad.
           </p>
           <h3>What you need</h3>
           <p>
-            A Mac with Apple silicon and Xcode, the build tools the macOS build uses, and a free
-            Apple ID. Build the macOS app first: its shader tools run during the iOS build.
+            A Mac with Apple silicon and Xcode, the build tools the macOS build uses, and, for a
+            real device, a paid Apple Developer Program account.
           </p>
           <h3>Build</h3>
-          <p>Build libc++ for iOS once, then build and pack the app with build_ios.sh:</p>
+          <p>
+            Add the Rust target and point LLVM_ROOT at the toolchain’s LLVM. Build the macOS app
+            first, since its shader tools run during the iOS build. Then build libc++ for iOS (once)
+            and the app:
+          </p>
+          <p><code>rustup target add aarch64-apple-ios</code></p>
+          <p><code>export LLVM_ROOT=~/nebula-tools/toolchain/llvm</code></p>
+          <p><code>platform/apple/build_macos.sh -t ~/nebula-tools -w ~/nebula-work/build</code></p>
           <p>
             <code
               >platform/apple/build_libcxx.sh &lt;llvm-source&gt; ~/nebula-tools/toolchain/llvm
@@ -316,25 +331,25 @@
           </p>
           <h3>Install</h3>
           <p>
-            Each tool signs Nebula with your own Apple ID. With a free Apple ID the app stays signed
-            for 7 days, then does not open until it is signed again, and you can have 3 sideloaded
-            apps at a time. Your game data and saves stay on the device.
+            Nebula maps the whole 4.2 GB game.pak into memory, which needs the Extended Virtual
+            Addressing capability. Apple offers it to paid Developer Program accounts only, so a
+            free Apple ID is not enough. Sign with your paid account. When the signature runs out,
+            sign the app again; your game data and saves stay on the device.
           </p>
           <ul class="player-list">
             <li>
               AltStore or SideStore: install the tool, copy Nebula.ipa to the device, then in My
-              Apps tap + and choose it. They sign it again before the 7 days run out when their
-              helper can be reached.
+              Apps tap + and choose it.
             </li>
             <li>
               Sideloadly: connect the device, drop Nebula.ipa on its window, enter your Apple ID and
-              click Start. Repeat within 7 days.
+              click Start.
             </li>
             <li>
-              Xcode with a free Apple ID: add the Apple ID in Settings &gt; Accounts, turn on
-              Developer Mode on the device, build with your Personal Team’s identity and a profile
-              for dev.nebula.galaxy (build_ios.sh -c and -e), install it with the command below,
-              then trust your certificate in Settings &gt; General &gt; VPN &amp; Device Management.
+              Xcode: add your Apple ID in Settings &gt; Accounts, turn on Developer Mode on the
+              device, build with your team’s identity and a profile for dev.nebula.galaxy
+              (build_ios.sh -c and -e), install it with the command below, then trust your
+              certificate in Settings &gt; General &gt; VPN &amp; Device Management.
             </li>
           </ul>
           <p>
@@ -344,9 +359,9 @@
             >
           </p>
           <p>
-            When you sign it yourself, give the App ID in your provisioning profile the Extended
-            Virtual Addressing capability. Nebula maps the whole 4.2 GB game.pak into memory, which
-            needs it.
+            The profile’s App ID needs Extended Virtual Addressing. The bundle ID dev.nebula.galaxy
+            is written in platform/ios/Info.ios.plist.in; to sign under another ID, change it there
+            before you build.
           </p>
           <h3>First start</h3>
           <p>

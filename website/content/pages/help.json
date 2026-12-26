@@ -79,7 +79,8 @@
       "link_4": "Save backup and import guide",
       "paragraph_14": ".",
       "question_10": "Security warning on download",
-      "paragraph_15": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it."
+      "paragraph_15": "Download Nebula only from its GitHub releases. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If an antivirus flags a file, ask in Discord before you run it.",
+      "paragraph_16": "Windows 11’s Smart App Control is a different thing from that message. Where it is on, it blocks Nebula-Setup.exe, because Setup is not code-signed, and it offers no Run anyway button. You can turn it off in Windows Security, under App & browser control. Think about it first: on most versions of Windows 11 it cannot be turned on again without resetting Windows. If you want to keep it on, leave Nebula off that PC for now."
     },
     "error-codes": {
       "div_1": "ERROR CODES",
@@ -96,9 +97,9 @@
       "item_3": "Galaxy and mission, plus the exact steps to reproduce the problem.",
       "item_4": "Graphics settings you changed and all enabled mods.",
       "item_5": "A screenshot or video for visual problems.",
-      "paragraph_2": "For a crash, attach the newest .txt and .dmp files from",
+      "paragraph_2": "For a crash on Windows, attach the newest .txt and .dmp files from",
       "code_1": "%LOCALAPPDATA%\\Nebula\\crashes",
-      "paragraph_3": "on Windows, or the crashes folder in Nebula’s data folder elsewhere.",
+      "paragraph_3": ". On Linux and macOS, attach logs/game.log from Nebula’s data folder. On Android, choose Share the game’s log in Settings. On iPhone and iPad the report goes into logs/game.log inside the app, which the Files app does not show.",
       "paragraph_4": "For a visual or timing problem, choose Record next to Diagnostics on the SYSTEM page, play until it happens, then attach the files from the diagnostics folder.",
       "link_1": "Submit a bug ↗",
       "link_2": "Check existing issues ↗",
