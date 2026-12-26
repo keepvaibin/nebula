@@ -323,7 +323,18 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         } else {
             // A setup the app's end cut off left its new game, or a game with no install file: room given back.
             Storage.sweepSetup(app)
+            GameSwap.takeCutOff(GameFiles.pak(app).parentFile!!)?.let { began ->
+                transferResult = TransferResult(false, app.getString(R.string.SetupFailed), app.getString(whySetupEnded(began)))
+            }
         }
+    }
+
+    // Why the app ended during the setup that began then, as Android recorded it (Android 11 and later).
+    private fun whySetupEnded(began: Long): Int {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return R.string.SetupStopped
+        val memory = app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, 0, 8)
+            .firstOrNull { it.processName == app.packageName && it.timestamp >= began }?.reason == ApplicationExitInfo.REASON_LOW_MEMORY
+        return if (memory) R.string.SetupNoMemory else R.string.SetupStopped
     }
 
     /** A newer release to offer (Updates), over the launcher until the player answers. */

@@ -18,6 +18,38 @@ object GameSwap {
     const val INSTALL_NEW = "install.properties.new"
     /** The importer's file while it builds game.pak.new (nebula-import's write_pak: ".<name>.importing", renamed when whole). */
     const val IMPORTING = ".$NEW.importing"
+    /** There while a setup runs. One left behind says the app was ended during it (Android, the player, the battery). */
+    const val RUNNING = "setup.running"
+
+    /** A setup starts: [RUNNING] holds when, in milliseconds of the clock. */
+    fun begin(folder: File, now: Long) {
+        runCatching { File(folder, RUNNING).writeText(now.toString()) }
+    }
+
+    /** A setup ended by itself: done, failed or cancelled. */
+    fun end(folder: File) {
+        File(folder, RUNNING).delete()
+    }
+
+    /** When the setup began that the app's end cut off, once (the next call has none); null without one. Not while a setup runs. */
+    fun takeCutOff(folder: File): Long? {
+        val mark = File(folder, RUNNING)
+        if (!mark.isFile) return null
+        val began = runCatching { mark.readText().trim().toLong() }.getOrDefault(0L)
+        mark.delete()
+        return began
+    }
+
+    /** Why a setup did not finish. */
+    enum class Unfinished { STOPPED_BY_ANDROID, CANCELLED, NO_SPACE, FAILED }
+
+    /** Android's stop (ImportService.onTimeout) cancels as the player does, so it is asked first; [error]: the importer's words. */
+    fun unfinished(error: String, stoppedBySystem: Boolean, cancelled: Boolean): Unfinished = when {
+        stoppedBySystem -> Unfinished.STOPPED_BY_ANDROID
+        cancelled -> Unfinished.CANCELLED
+        isNoSpace(error) -> Unfinished.NO_SPACE
+        else -> Unfinished.FAILED
+    }
 
     /** How a setup makes room. */
     enum class Room {

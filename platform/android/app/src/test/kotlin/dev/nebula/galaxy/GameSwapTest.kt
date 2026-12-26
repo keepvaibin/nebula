@@ -154,4 +154,36 @@ class GameSwapTest {
         assertFalse(GameSwap.isNoSpace(java.io.FileNotFoundException("open failed: EACCES (Permission denied)")))
         assertFalse(GameSwap.isNoSpace(java.io.IOException(null, null)))
     }
+
+    // Android ends an app for its memory or to save the battery: the next start says so, once.
+    @Test
+    fun aSetupCutOffByTheAppsEndIsToldOnce() {
+        val folder = folder()
+        installed(folder, "old")
+        assertEquals("no setup ran", null, GameSwap.takeCutOff(folder))
+        GameSwap.begin(folder, 1234L)
+        File(folder, GameSwap.IMPORTING).writeText("a fifth")
+        // The app ended here. The next start gives the room back, then asks.
+        assertEquals(7L, GameSwap.sweep(folder))
+        assertEquals(1234L, GameSwap.takeCutOff(folder))
+        assertEquals("told once", null, GameSwap.takeCutOff(folder))
+        assertEquals("the game in place stays", "old", File(folder, GameSwap.PAK).readText())
+        // One that ended by itself has nothing to tell.
+        GameSwap.begin(folder, 5678L)
+        GameSwap.end(folder)
+        assertEquals(null, GameSwap.takeCutOff(folder))
+        // A mark cut while it was written still says that a setup was cut off.
+        File(folder, GameSwap.RUNNING).writeText("")
+        assertEquals(0L, GameSwap.takeCutOff(folder))
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun aSetupAndroidStoppedIsNotCalledCancelled() {
+        fun why(error: String, stopped: Boolean, cancelled: Boolean) = GameSwap.unfinished(error, stopped, cancelled)
+        assertEquals(GameSwap.Unfinished.STOPPED_BY_ANDROID, why("the import was cancelled", stopped = true, cancelled = true))
+        assertEquals(GameSwap.Unfinished.CANCELLED, why("the import was cancelled", stopped = false, cancelled = true))
+        assertEquals(GameSwap.Unfinished.NO_SPACE, why("No space left on device (os error 28)", stopped = false, cancelled = false))
+        assertEquals(GameSwap.Unfinished.FAILED, why("a damaged file", stopped = false, cancelled = false))
+    }
 }
