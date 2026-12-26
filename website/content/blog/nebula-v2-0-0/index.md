@@ -69,7 +69,7 @@ Once the new renderer was up and running, profiling caught one of the sneakiest 
 
 Having real objects instead of a register stream let us clean up a pile of other 2007 compromises too. Real hardware stencil buffers replaced the Wii's alpha-channel shadow tricks. Everything blends at **10 bits per channel internally** instead of 8 bits, eliminating sky banding without fake deband hacks (plus optional 10-bit SDR output on D3D12/Vulkan, always on for Metal). And instead of emulating Wii TEV register combos on the fly, every material shader—**2,401 cooked GPU programs** (**1,965 pixel shaders and 436 vertex shaders**, plus **38 late-registered edge cases** like mission select, credits, swimming fish, RT light marks, and window flares)—is compiled ahead of time and cached on disk. Early in the beta, first-time play could still stutter if a draw beat background pipeline workers, so I removed synchronous mid-frame pipeline compilation from the render thread completely and gated stage loads so pipelines finish cleanly behind the loading screen.
 
-*(All of this optimization wasn't just cosmetic either: at native 4K with RT off on an RTX 5090, average performance more than doubled during v2 development—jumping from **1,150 FPS average / 468 1% low** earlier in December to **2,418 FPS average / 903 1% low**!)*
+*(All of this optimization wasn't just cosmetic either: at native 4K with RT off on an RTX 5090, average performance more than doubled during v2 development—jumping from **1,150 FPS average / 468 1% low** earlier in December to **2,447 FPS average / 941 1% low**!)*
 
 ### Resolution, Upscaling, HDR, and High Refresh Rates
 
@@ -139,12 +139,12 @@ Measured on an RTX 5090 + Ryzen 9 9950X3D (Windows D3D12, driver 621.47, 3840×2
 
 | Preset | Render Res | Upscaling | Average FPS | 1% Low |
 |---|---|---|---:|---:|
-| Ray Tracing Off | 2160p | Off | 2,418 | 903 |
-| Medium | 1080p | Off | 232 | 136 |
-| High | 1440p | Off | 141 | 63 |
-| High | 1440p | DLSS Quality | 115 | 60 |
-| High | 1080p | DLSS Performance | 172 | 81 |
-| Ultra | 1440p | DLSS Quality | 102 | 42 |
+| Ray Tracing Off | 2160p | Off | 2,447 | 941 |
+| Medium | 1080p | Off | 232 | 119 |
+| High | 1440p | Off | 141 | 67 |
+| High | 1440p | DLSS Quality | 116 | 63 |
+| High | 1080p | DLSS Performance | 175 | 90 |
+| Ultra | 1440p | DLSS Quality | 104 | 47 |
 
 ---
 
