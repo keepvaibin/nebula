@@ -42,7 +42,7 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
    > Because the installer is not code-signed, Windows SmartScreen displays an **Unknown publisher** warning. Select **More info**, then select **Run anyway**.
 
    > [!IMPORTANT]
-   > Windows 11 **Smart App Control** is a different thing. Where it is on, Windows refuses to start Setup, and there is no **Run anyway** button. You can turn it off in **Windows Security** > **App & browser control** > **Smart App Control settings**. On most versions of Windows 11, you cannot turn it on again without resetting Windows, so think about it first. It is fine to leave it on and not install Nebula on that PC.
+   > Windows 11 **Smart App Control** is a different thing. Where it is on, Windows refuses to start Setup, and there is no **Run anyway** button. You can turn it off in **Windows Security** > **App & browser control** > **Smart App Control settings**. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks Nebula too. It is fine to leave it on and not install Nebula on that PC.
 
 1. Select your disc image and click **Install**.
 1. Launch **Nebula** from the Start menu.
@@ -73,7 +73,7 @@ The **Ray Traced** look on macOS needs macOS 14 or later and a GPU that supports
 
 To start the game without the launcher, open **Settings** > **Add to Home screen**, choose a name and, if you like, a picture. The shortcut opens the game directly.
 
-To update Nebula on Android, install the new APK over the existing installation. Your saves and settings are preserved.
+To update Nebula on Android, choose **Update** in the app: it downloads the new version, and Android's installer asks you to confirm it. You can also install the new APK over the existing installation. Your saves and settings are preserved.
 
 > [!WARNING]
 > On Android, Qualcomm Adreno GPUs are verified and supported. ARM Mali GPUs (such as Mali-G57 and Mali-G720) are currently experimental and have not yet been tested on Mali hardware; the game may stop during the opening sequence ([issue 82](https://github.com/keepvaibin/nebula/issues/82), [issue 83](https://github.com/keepvaibin/nebula/issues/83)).
@@ -150,7 +150,7 @@ All updates are cryptographically signed, and Nebula verifies the signature befo
 * **Windows:** Select **Update** on the **UPDATES** page. Nebula closes and Nebula Setup installs the new version.
 * **macOS:** Select **Update**, then select **Restart**.
 * **Linux:** Select **Update**, then select **Restart**. In-app updates work for the AppImage (which replaces the file and saves the previous version as `<name>.previous`) and for user or portable installations created by `install.sh`. For other installations, Nebula notifies you of the new release so you can install it manually.
-* **Android:** Install the updated APK over your existing installation.
+* **Android:** Choose **Update** in the app, or install the new APK over your existing installation.
 
 ## Further reading
 
