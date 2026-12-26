@@ -133,6 +133,8 @@ unit/windows	galaxy_pad_battery_tests
 unit/windows	galaxy_pad_controller_tests
 unit/windows	galaxy_pass_cull_tests
 unit/windows	galaxy_pass_replay_tests
+unit/windows	galaxy_path_text_check
+unit/windows	galaxy_path_text_check_tests
 unit/windows	galaxy_pbr_tests
 unit/windows	galaxy_perf_hint_tests
 unit/windows	galaxy_picked_files_tests
