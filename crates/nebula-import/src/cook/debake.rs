@@ -8,6 +8,9 @@
 
 use std::collections::HashMap;
 
+#[path = "debake_rays.rs"]
+mod rays;
+
 /// A stop is this many steps of a gain's byte, which so holds four stops either way (rt_common.hlsli kRtGainSteps).
 pub const GAIN_STEPS: f64 = 31.0;
 
@@ -346,58 +349,6 @@ impl Occluders {
         self.build(right, first + middle);
     }
 
-    /// The nearest hit within `reach`.
-    fn nearest(&self, from: V3, to: V3, reach: f64) -> Option<f64> {
-        let inverse = to.map(|d| 1.0 / if d.abs() < 1e-12 { 1e-12f64.copysign(d) } else { d });
-        let mut best = reach;
-        let mut hit = false;
-        // The tree halves at each step: 64 levels hold more triangles than a model can have.
-        let mut stack = [0u32; 66];
-        let mut top = usize::from(!self.nodes.is_empty());
-        while top > 0 {
-            top -= 1;
-            let k = stack[top] as usize;
-            let node = &self.nodes[k];
-            let (mut near, mut far) = (0.0f64, best);
-            for a in 0..3 {
-                let (t0, t1) = ((node.low[a] - from[a]) * inverse[a], (node.high[a] - from[a]) * inverse[a]);
-                near = near.max(t0.min(t1));
-                far = far.min(t0.max(t1));
-            }
-            if near > far {
-                continue;
-            }
-            if node.count == 0 {
-                stack[top] = k as u32 + 1;
-                stack[top + 1] = node.at;
-                top += 2;
-                continue;
-            }
-            for &[a, e, f] in &self.triangles[node.at as usize..(node.at + node.count) as usize] {
-                let p = cross(to, f);
-                let det = dot(e, p);
-                if det.abs() < 1e-14 {
-                    continue;
-                }
-                let s = sub(from, a);
-                let u = dot(s, p) / det;
-                if !(0.0..=1.0).contains(&u) {
-                    continue;
-                }
-                let q = cross(s, e);
-                let v = dot(to, q) / det;
-                if v < 0.0 || u + v > 1.0 {
-                    continue;
-                }
-                let t = dot(f, q) / det;
-                if t > 0.0 && t < best {
-                    (best, hit) = (t, true);
-                }
-            }
-        }
-        hit.then_some(best)
-    }
-
     /// The share of the light of an even sky that reaches a point: 1 open, 0 closed in. What stands at the reach's end
     /// takes nothing, so that no edge shows there.
     pub fn open(&self, at: V3, normal: V3, seed: u32) -> f64 {
@@ -412,21 +363,27 @@ impl Occluders {
         let lift = self.radius * 1e-4;
         let from = [0, 1, 2].map(|k: usize| at[k] + normal[k] * lift);
         let turn = f64::from(seed.wrapping_mul(0x9E37_79B9) >> 8) / f64::from(1u32 << 24);
+        let to: [V3; RAYS] = std::array::from_fn(|i| {
+            let (r, c, s, z) = on_the_spiral(i, turn);
+            [0, 1, 2].map(|k: usize| t[k] * r * c + b[k] * r * s + normal[k] * z)
+        });
         let mut blocked = 0.0;
-        for i in 0..RAYS {
-            // Cosine-weighted, on a golden spiral turned by the vertex.
-            let r2 = (i as f64 + 0.5) / RAYS as f64;
-            let angle = std::f64::consts::TAU * (i as f64 * 0.618_033_988_749_895 + turn).fract();
-            let (s, c) = angle.sin_cos();
-            let (r, z) = (r2.sqrt(), (1.0 - r2).sqrt());
-            let to = [0, 1, 2].map(|k: usize| t[k] * r * c + b[k] * r * s + normal[k] * z);
-            if let Some(d) = self.nearest(from, to, reach) {
+        for d in rays::nearest(self, from, &to, reach) {
+            if d < reach {
                 let left = 1.0 - d / reach;
                 blocked += left * left;
             }
         }
         1.0 - blocked / RAYS as f64
     }
+}
+
+/// Ray `i` of a point's RAYS, cosine-weighted, on a golden spiral turned by `turn`: how far it leans from the normal (a
+/// sine), the cosine and sine of its angle about it, and its height.
+fn on_the_spiral(i: usize, turn: f64) -> (f64, f64, f64, f64) {
+    let r2 = (i as f64 + 0.5) / RAYS as f64;
+    let (s, c) = (std::f64::consts::TAU * (i as f64 * 0.618_033_988_749_895 + turn).fract()).sin_cos();
+    (r2.sqrt(), c, s, (1.0 - r2).sqrt())
 }
 
 /// A part of a model as the split takes it.

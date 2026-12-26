@@ -10,6 +10,7 @@ pub mod celestial;
 pub mod census_invariants;
 pub mod materials_table;
 pub mod art_split;
+mod art_tape;
 pub mod beside;
 pub mod block_forms;
 pub mod debake;

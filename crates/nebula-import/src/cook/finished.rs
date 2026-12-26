@@ -174,7 +174,7 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
             }
         });
     }
-    let art = Art { laid, m, split };
+    let art = Art::new(laid, m, split);
     let varying = |n: usize| {
         let (mut low, mut high) = (f64::MAX, f64::MIN);
         for s in laid.shapes_of(material) {
@@ -534,7 +534,7 @@ mod tests {
         let ir = square(1.0, 2.0);
         let laid = Laid::new(&ir).unwrap();
         let split = art_split::split(&ir.materials[0]).unwrap();
-        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let art = Art::new(&laid, &ir.materials[0], &split);
         let plan = plan(&laid, 0, &split, 0, Moves::default()).unwrap();
         assert_eq!((plan.size, plan.wrap, plan.sources), ([16, 16], [1, 1], 3), "the second map twice over the repeat both share");
         let texels = plan.draw(&art, 0, 1.0, true, None, None);
@@ -586,7 +586,7 @@ mod tests {
         ir.materials[0].matrices[0].scale = [1.0, 0.8];
         let laid = Laid::new(&ir).unwrap();
         let split = art_split::split(&ir.materials[0]).unwrap();
-        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let art = Art::new(&laid, &ir.materials[0], &split);
         let scrolls = Moves { matrices: 1, maps: 0, still: false };
         assert!(plan(&laid, 0, &split, 0, scrolls).is_err(), "without the row's key no one picture holds it");
         let plan = plan(&laid, 0, &split, 0, Moves { matrices: 1, maps: 0, still: true }).unwrap();
@@ -607,7 +607,7 @@ mod tests {
         // Its record is the picture's: fitted to the art as drawn, a tenth off, the fit would answer the shift.
         let mut near = near;
         near.size = [64, 64];
-        let drawn = Art { laid: &laid, m: &ir.materials[0], split: &art };
+        let drawn = Art::new(&laid, &ir.materials[0], &art);
         let picture = Picture::new(64, 64, near.draw(&drawn, 0, 1.0, true, None, None));
         let off = |plan: &Plan| {
             let made = FinishedMap { plan, picture: &picture, swap: None };

@@ -30,7 +30,7 @@ fn hue_sat(c: [f64; 3]) -> (f64, f64, f64) {
 /// The share of a surface's area whose colour, its painted light out, is not its metal's (a grey metal's: coloured; a
 /// gold's, a copper's, a brass's: of another hue, or grey), and the mean colour it has there, sRGB as "r g b" bytes.
 fn coloured_share(laid: &Laid, m: &model_ir::MaterialIr, split: &art_split::Split, material: usize, clean: &super::super::debake_map::CleanMaterial, s: &Surface) -> (f64, String) {
-    let art = Art { laid, m, split };
+    let art = Art::new(laid, m, split);
     let (points, _) = art.points(material, 512);
     let own = hue_sat(s.f0.map(f64::from));
     let grey = s.f0_from_art || own.1 < 0.15;

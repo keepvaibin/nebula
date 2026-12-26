@@ -349,7 +349,7 @@ mod tests {
         ir.records.push(cook(&Image { format: Format::Rgba8, width: 8, height: 8, levels: 1, data: &data, palette: None }).unwrap());
         let laid = Laid::new(&ir).unwrap();
         let split = art_split::split(&ir.materials[0]).unwrap();
-        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let art = Art::new(&laid, &ir.materials[0], &split);
         let made = second(&art, 0, 0.0, 1.0, &[Some((0, 0))], true, 0.8).expect("a base form");
         assert!(made.shapes.is_empty() && made.art.base[0] < -0.3 && made.off < 0.1, "base {:?}, off {:.3}", made.art.base, made.off);
     }
@@ -359,7 +359,7 @@ mod tests {
         let ir = masked();
         let laid = Laid::new(&ir).unwrap();
         let split = art_split::split(&ir.materials[0]).unwrap();
-        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let art = Art::new(&laid, &ir.materials[0], &split);
         let made = fit(&art, 0, 0.0, 1.0, &[None], 0.005).unwrap();
         // The corners are joined by a straight line of light where the art is one of encoded values: near, not equal.
         let corner = |v: usize| {

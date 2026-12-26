@@ -172,7 +172,7 @@ impl<'a> Drawn<'a> {
                 let mut maps = std::collections::BTreeSet::new();
                 split.art.iter().for_each(|&id| split.full.maps(id, &mut maps));
                 let (mesh, posed) = (&laid.meshes[k], &laid.posed[k]);
-                let art = Art { laid, m, split };
+                let art = Art::new(laid, m, split);
                 for t in posed.indices.chunks_exact(3) {
                     let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
                     let p = corner.map(|c| posed.positions[c]);
@@ -229,18 +229,20 @@ impl<'a> Drawn<'a> {
                 if body.is_some_and(|b| !in_the_picture(b.kind)) {
                     continue;
                 }
-                let art = Art { laid, m, split };
+                let art = Art::new(laid, m, split);
                 let posed = &laid.posed[k];
                 for t in posed.indices.chunks_exact(3) {
                     let corner = [0, 1, 2].map(|c: usize| t[c] as usize);
                     let p = corner.map(|c| posed.positions[c]);
                     let Some([x0, x1, y0, y1]) = bounds(face, side, p) else { continue };
+                    let mut triangle = None;
                     for y in y0.max(rows.start)..y1.min(rows.end) {
                         for x in x0..x1 {
                             let d = direction(face, (x as f64 + 0.5) / side as f64, (y as f64 + 0.5) / side as f64);
                             let n = (y - rows.start) * side + x;
                             let Some((far, share)) = meet(d, p).filter(|m| m.0 <= depth[n]) else { continue };
-                            let [r, g, b, a] = art.show(k, &At { corner, share }, false);
+                            let triangle = triangle.get_or_insert_with(|| art.triangle(k, corner));
+                            let [r, g, b, a] = art.shown_on(triangle, share, false, None).0;
                             let a = a.clamp(0.0, 1.0);
                             let c = [r, g, b].map(|v| srgb_to_linear(v.clamp(0.0, 1.0)));
                             let under = wide(light[n]);

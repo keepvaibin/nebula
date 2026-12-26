@@ -360,7 +360,7 @@ pub(super) fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Wr
             fact.review = split.review.clone();
             fact.pulse = pulses(m, split, written);
             split.art[..3].iter().for_each(|&id| split.full.walk(id, &mut |n| fact.live |= matches!(n, art_split::Node::Row(_))));
-            let art = Art { laid, m, split };
+            let art = Art::new(laid, m, split);
             let lit = substance(i).is_some_and(shines);
             let (points, area) = art.points(i, if lit { 1 << 16 } else { 8192 });
             fact.area = area;
@@ -410,7 +410,7 @@ pub(super) fn finish(facts: &mut [Fact], laid: &Laid, tables: &Tables, pack: &Pa
         let one = found.and_then(|record| {
             let surface = pack.records.get(record as usize)?.unpack();
             let share = super::pack_tables::debake_share(&model, &m.name);
-            let colour = pbr_pack::finished_colour(&Art { laid, m, split: &split }, i, &surface, &pack.maps, albedo_range(substance).is_some(), &gains, share)?;
+            let colour = pbr_pack::finished_colour(&Art::new(laid, m, &split), i, &surface, &pack.maps, albedo_range(substance).is_some(), &gains, share)?;
             Some(Finished { record, surface, colour })
         });
         match one {

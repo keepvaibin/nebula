@@ -8,8 +8,10 @@ use super::materials_table::encoded;
 use super::limits::NONE;
 use super::model_ir::{MaterialIr, ModelIr};
 use super::model_write::MeshStreams;
-use super::art_split::{self, Atom, Fetch, Inputs, Row, Split};
+use super::art_split::{self, Fetch, Row, Split};
+use super::art_tape::{Constants, Tape};
 use super::texture;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether the stages read the corner colour one channel at a time, each as a whole colour (a swap table such as rrra):
@@ -324,6 +326,7 @@ impl Picture {
             let i = (v * n as f64).floor().clamp(-1e9, 1e9) as i64;
             let n = n as i64;
             (match mode {
+                1 if n & (n - 1) == 0 => i & (n - 1),
                 1 => i.rem_euclid(n),
                 2 => {
                     let k = i.rem_euclid(2 * n);
@@ -415,35 +418,136 @@ pub struct Art<'a> {
     pub laid: &'a Laid<'a>,
     pub m: &'a MaterialIr,
     pub split: &'a Split,
+    ready: OnceCell<Ready>,
 }
 
-struct ArtAt<'a> {
-    m: &'a MaterialIr,
-    maps: &'a dyn Fn(Fetch) -> [f64; 4],
-    ramp: &'a dyn Fn(u8) -> [f64; 4],
-    vertex: [[f64; 4]; 2],
+/// What is the same at every point the art is read at.
+struct Ready {
+    tape: Tape,
+    /// The coordinates the art's maps are read by.
+    coords: Vec<Coordinate>,
+    /// A coordinate's place among them, a read map each (the tape's order).
+    by: Vec<usize>,
+    /// Whether a read map is light laid by the place, and no colour (place_light.rs `is_no_colour`).
+    no_colour: OnceCell<Vec<bool>>,
+    /// One point's values, to write the next one's into.
+    values: Cell<Vec<f64>>,
 }
 
-impl Inputs for ArtAt<'_> {
-    fn map(&self, fetch: Fetch) -> f64 {
-        (self.maps)(fetch)[fetch.channel as usize]
+/// Where a coordinate stands: whose numbers it takes, and the matrix over them.
+struct Coordinate {
+    coord: u8,
+    /// None: the material has no such coordinate.
+    source: Option<Source>,
+    matrix: Option<Matrix>,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    /// The mesh's own of this number; a half where the mesh has none.
+    Mesh(usize),
+    /// The mesh's first, which holds the place where the cook laid it (place_light.rs), else the place itself.
+    Laid,
+    Place,
+    Half,
+}
+
+struct Matrix {
+    center: [f64; 2],
+    scale: [f64; 2],
+    /// Of its rotation.
+    sin: f64,
+    cos: f64,
+    translation: [f64; 2],
+}
+
+/// A coordinate at a triangle's corners, or the one value it has everywhere.
+#[derive(Clone, Copy)]
+enum Corners {
+    Of([[f64; 2]; 3]),
+    One([f64; 2]),
+}
+
+/// A triangle of a mesh, ready to be read at its points.
+pub struct Triangle {
+    vertex: [[[f64; 4]; 2]; 3],
+    coords: Vec<Corners>,
+}
+
+impl Coordinate {
+    fn new(m: &MaterialIr, coord: u8) -> Coordinate {
+        let c = m.coords.get(usize::from(coord));
+        let source = c.map(|c| match c.source {
+            4..=11 => Source::Mesh(usize::from(c.source - 4)),
+            0 if super::place_light::laid(m).is_some_and(|l| l.0 == coord) => Source::Laid,
+            0 => Source::Place,
+            _ => Source::Half,
+        });
+        let matrix = c.and_then(|c| m.matrices.iter().find(|x| c.matrix != NONE && u32::from(x.slot) == c.matrix && x.info & 0x3F == 0)).map(|x| {
+            let (sin, cos) = f64::from(x.rotation).sin_cos();
+            Matrix { center: [x.center[0], x.center[1]].map(f64::from), scale: x.scale.map(f64::from), sin, cos, translation: x.translation.map(f64::from) }
+        });
+        Coordinate { coord, source, matrix }
     }
-    fn ramp_top(&self, map: u8, channel: u8) -> f64 {
-        (self.ramp)(map)[channel as usize]
+
+    fn corners(&self, laid: &Laid, shape: usize, corner: [usize; 3]) -> Corners {
+        let (mesh, posed) = (&laid.meshes[shape], &laid.posed[shape]);
+        let own = |n: usize| Corners::Of(corner.map(|v| mesh.coord(v, n).map(f64::from)));
+        match self.source {
+            Some(Source::Mesh(n)) if mesh.has_coord(n) => own(n),
+            Some(Source::Laid) if mesh.has_coord(0) => own(0),
+            Some(Source::Laid | Source::Place) => Corners::Of(corner.map(|v| [posed.positions[v][0] / 1000.0, posed.positions[v][2] / 1000.0])),
+            Some(Source::Mesh(_) | Source::Half) => Corners::One([0.5; 2]),
+            None => Corners::One([0.0; 2]),
+        }
     }
+
+    fn at(&self, corners: &Corners, share: [f64; 3]) -> [f64; 2] {
+        let uv = match corners {
+            Corners::One(uv) => *uv,
+            Corners::Of(uv) => uv.iter().zip(share).fold([0.0; 2], |out, (uv, s)| [out[0] + uv[0] * s, out[1] + uv[1] * s]),
+        };
+        let Some(x) = &self.matrix else { return uv };
+        let q = [(uv[0] - x.center[0]) * x.scale[0], (uv[1] - x.center[1]) * x.scale[1]];
+        [x.cos * q[0] - x.sin * q[1] + x.center[0] + x.translation[0], x.sin * q[0] + x.cos * q[1] + x.center[1] + x.translation[1]]
+    }
+}
+
+impl Constants for Art<'_> {
     fn row(&self, row: Row) -> f64 {
         art_split::row_value(self.m, row)
     }
-    fn atom(&self, atom: Atom) -> f64 {
-        match atom {
-            Atom::Vertex(n, c) => self.vertex[usize::from(n & 1)][usize::from(c & 3)],
-            // At full light; nothing looked up by the view is left in the parts read here.
-            _ => 1.0,
-        }
+    fn ramp_top(&self, map: u8, channel: u8) -> f64 {
+        self.laid.picture(self.m, map).map_or(1.0, |(p, _)| {
+            let top = p.texels.iter().max_by_key(|t| u32::from(t[0]) + u32::from(t[1]) + u32::from(t[2])).copied().unwrap_or([255; 4]);
+            f64::from(top[usize::from(channel)]) / 255.0
+        })
     }
 }
 
-impl Art<'_> {
+impl<'a> Art<'a> {
+    pub fn new(laid: &'a Laid<'a>, m: &'a MaterialIr, split: &'a Split) -> Art<'a> {
+        Art { laid, m, split, ready: OnceCell::new() }
+    }
+
+    fn ready(&self) -> &Ready {
+        self.ready.get_or_init(|| {
+            let tape = Tape::new(self.split, self);
+            let mut coords: Vec<Coordinate> = Vec::new();
+            let by = tape
+                .reads
+                .iter()
+                .map(|(f, _)| {
+                    coords.iter().position(|c| c.coord == f.coord).unwrap_or_else(|| {
+                        coords.push(Coordinate::new(self.m, f.coord));
+                        coords.len() - 1
+                    })
+                })
+                .collect();
+            Ready { values: Cell::new(tape.values()), tape, coords, by, no_colour: OnceCell::new() }
+        })
+    }
+
     pub fn colours(&self, mesh: &MeshStreams, v: usize) -> [[f64; 4]; 2] {
         let open = |c: Option<&u32>| c.map_or([1.0; 4], |c| [24, 16, 8, 0].map(|s| f64::from(c >> s & 255) / 255.0));
         [open(mesh.colors.get(v)), open(mesh.colors1.get(v))]
@@ -451,34 +555,8 @@ impl Art<'_> {
 
     /// Where a coordinate stands at a point: the mesh's own, through its matrix where that is a plain one.
     pub fn coordinate(&self, shape: usize, coord: u8, at: &At) -> [f64; 2] {
-        let (mesh, posed) = (&self.laid.meshes[shape], &self.laid.posed[shape]);
-        let Some(c) = self.m.coords.get(usize::from(coord)) else { return [0.0; 2] };
-        let of = |f: &dyn Fn(usize) -> [f64; 2]| -> [f64; 2] {
-            let mut out = [0.0; 2];
-            for (&v, s) in at.corner.iter().zip(at.share) {
-                let uv = f(v);
-                out = [out[0] + uv[0] * s, out[1] + uv[1] * s];
-            }
-            out
-        };
-        let uv = match c.source {
-            4..=11 if mesh.has_coord(usize::from(c.source - 4)) => of(&|v| mesh.coord(v, usize::from(c.source - 4)).map(f64::from)),
-            0 if super::place_light::laid(self.m).is_some_and(|l| l.0 == coord) && mesh.has_coord(0) => of(&|v| mesh.coord(v, 0).map(f64::from)),
-            0 => of(&|v| [posed.positions[v][0] / 1000.0, posed.positions[v][2] / 1000.0]),
-            _ => [0.5; 2],
-        };
-        match self.m.matrices.iter().find(|x| c.matrix != NONE && u32::from(x.slot) == c.matrix && x.info & 0x3F == 0) {
-            Some(x) => {
-                let (s, k) = (f64::from(x.rotation)).sin_cos();
-                let p = [uv[0] - f64::from(x.center[0]), uv[1] - f64::from(x.center[1])];
-                let q = [p[0] * f64::from(x.scale[0]), p[1] * f64::from(x.scale[1])];
-                [
-                    k * q[0] - s * q[1] + f64::from(x.center[0]) + f64::from(x.translation[0]),
-                    s * q[0] + k * q[1] + f64::from(x.center[1]) + f64::from(x.translation[1]),
-                ]
-            }
-            None => uv,
-        }
+        let c = Coordinate::new(self.m, coord);
+        c.at(&c.corners(self.laid, shape, at.corner), at.share)
     }
 
     /// The material's colour and alpha at a point of a shape, at full light. `neutral`: every map at its mean, its colour as one grey, so
@@ -501,50 +579,62 @@ impl Art<'_> {
     /// `shown` with one texture's texels changed (a map with its painted light taken out): `swap` is its number in the
     /// model and the texels in its place.
     pub fn shown_with(&self, shape: usize, at: &At, neutral: bool, swap: Option<(u32, &Picture)>) -> ([f64; 4], [f64; 3]) {
+        self.shown_on(&self.triangle(shape, at.corner), at.share, neutral, swap)
+    }
+
+    /// A triangle to be read at many points (`shown_on`).
+    pub fn triangle(&self, shape: usize, corner: [usize; 3]) -> Triangle {
         let mesh = &self.laid.meshes[shape];
+        Triangle {
+            vertex: corner.map(|v| self.colours(mesh, v)),
+            coords: self.ready().coords.iter().map(|c| c.corners(self.laid, shape, corner)).collect(),
+        }
+    }
+
+    /// `shown_with` at a point of a triangle.
+    pub fn shown_on(&self, triangle: &Triangle, share: [f64; 3], neutral: bool, swap: Option<(u32, &Picture)>) -> ([f64; 4], [f64; 3]) {
         let mut vertex = [[0.0; 4]; 2];
-        for (&v, s) in at.corner.iter().zip(at.share) {
-            let own = self.colours(mesh, v);
+        for (own, s) in triangle.vertex.iter().zip(share) {
             for n in 0..2 {
                 for c in 0..4 {
                     vertex[n][c] += own[n][c] * s;
                 }
             }
         }
-        let maps = |f: Fetch| -> [f64; 4] {
-            match self.laid.picture(self.m, f.map) {
-                Some((p, _)) if super::place_light::is_no_colour(self, p, f) => [0.0, 0.0, 0.0, p.mean[3]],
-                Some((p, _)) if neutral => {
-                    let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
-                    [grey, grey, grey, p.mean[3]]
-                }
-                Some((p, wrap)) => {
-                    let p = swap.filter(|s| self.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(p, |s| s.1);
-                    p.at(self.coordinate(shape, f.coord, at), wrap)
-                }
-                None => [1.0; 4],
+        let ready = self.ready();
+        let no_colour = ready.no_colour.get_or_init(|| {
+            ready.tape.reads.iter().map(|&(f, _)| self.laid.picture(self.m, f.map).is_some_and(|(p, _)| super::place_light::is_no_colour(self, p, f))).collect()
+        });
+        self.run(vertex, |n, f| match self.laid.picture(self.m, f.map) {
+            Some((p, _)) if no_colour[n] => [0.0, 0.0, 0.0, p.mean[3]],
+            Some((p, _)) if neutral => {
+                let grey = luma([p.mean[0], p.mean[1], p.mean[2]]);
+                [grey, grey, grey, p.mean[3]]
             }
-        };
-        self.sample(&maps, vertex)
+            Some((p, wrap)) => {
+                let p = swap.filter(|s| self.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(p, |s| s.1);
+                p.at(ready.coords[ready.by[n]].at(&triangle.coords[ready.by[n]], share), wrap)
+            }
+            None => [1.0; 4],
+        })
     }
 
-    /// The art with each map read as `maps` gives it and `vertex` for the two vertex colours: `shown`'s two colours.
+    /// The art with each map read as `maps` gives it (by its map and its coordinate) and `vertex` for the two vertex
+    /// colours: `shown`'s two colours.
     pub fn sample(&self, maps: &dyn Fn(Fetch) -> [f64; 4], vertex: [[f64; 4]; 2]) -> ([f64; 4], [f64; 3]) {
-        let ramp = |map: u8| -> [f64; 4] {
-            self.laid.picture(self.m, map).map_or([1.0; 4], |(p, _)| {
-                let top = p.texels.iter().max_by_key(|t| u32::from(t[0]) + u32::from(t[1]) + u32::from(t[2])).copied().unwrap_or([255; 4]);
-                top.map(|v| f64::from(v) / 255.0)
-            })
-        };
-        let inputs = ArtAt { m: self.m, maps, ramp: &ramp, vertex };
-        let taken = self.split.taken(&inputs);
-        let (mut held, mut open) = (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)));
-        for c in 0..3 {
-            if taken[c] != 0.0 {
-                (held[c], open[c]) = ((held[c] + taken[c]).max(0.0), (open[c] + taken[c]).max(0.0));
-            }
+        self.run(vertex, |_, f| maps(f))
+    }
+
+    fn run(&self, vertex: [[f64; 4]; 2], maps: impl Fn(usize, Fetch) -> [f64; 4]) -> ([f64; 4], [f64; 3]) {
+        let ready = self.ready();
+        // `maps` may read the art as well: then the place is empty, and that point has values of its own.
+        let mut values = ready.values.take();
+        if values.is_empty() {
+            values = ready.tape.values();
         }
-        (held, open)
+        let out = ready.tape.run(&mut values, maps, vertex);
+        ready.values.set(values);
+        out
     }
 
     /// Points spread evenly over the material's area, `count` in all, the same on every run: (shape, point), and the
@@ -742,7 +832,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
                 varies: false,
             };
             let Some(split) = splits.get(i).and_then(Option::as_ref) else { return out };
-            let art = Art { laid, m, split };
+            let art = Art::new(laid, m, split);
             let (points, _) = art.points(i, MEAN_POINTS);
             let lit = range(i);
             // Art that is light keeps the console's white-hot clamp; a surface keeps its hue.
