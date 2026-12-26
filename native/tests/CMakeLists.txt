@@ -347,6 +347,14 @@ add_test(NAME native_self_draw_inventory_check
             "${CMAKE_CURRENT_LIST_DIR}/../..")
 add_test(NAME native_self_draw_inventory_self_test
     COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/self_draw_inventory.py" --self-test)
+# What brings a thing back asks on every step whether its place is off the player's screen, and a group's members stay
+# drawn in view as a model does (tools/verify/come_back_rules.py: every rule on what is seen has its line); the check's
+# own planted faults refused.
+add_test(NAME native_come_back_rules_check
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/come_back_rules.py"
+            "${CMAKE_CURRENT_LIST_DIR}/../..")
+add_test(NAME native_come_back_rules_self_test
+    COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/verify/come_back_rules.py" --self-test)
 
 # The game's headers build from their own folder and the SDK a package carries (native/include/luma*) builds alone, as C11
 # and C++20 with every warning an error (tools/check_sdk_headers.py), and the check's own planted faults refused.

@@ -77,6 +77,7 @@ tools/rt_colour_invariants*.py	build,unit
 tools/rt_pass_times*.py	build,unit
 tools/rt_raster_rows*.py	build,unit
 tools/verify/self_draw_inventory*.py	build,unit
+tools/verify/come_back_rules*.py	build,unit
 tools/gate/unit_list.py	build,unit
 tools/rt_verify/**	build,unit
 tools/verify/v2_judges/**	build,unit
