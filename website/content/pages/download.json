@@ -60,7 +60,7 @@
       "paragraph_4": "Android 8 or newer, 64-bit ARM, Vulkan 1.1. Touch controls and controllers. Tested on Qualcomm Adreno graphics; Arm Mali graphics are experimental.",
       "label_5": "Build it yourself",
       "subheading_5": "iPhone and iPad",
-      "paragraph_5": "Not on the App Store. Build Nebula on a Mac and install it with a sideloading tool.",
+      "paragraph_5": "Not on the App Store. Build Nebula on a Mac and install it with a sideloading tool. So far it has only been tested in Apple’s iOS Simulator, not on a real iPhone or iPad.",
       "link_1": "iPhone and iPad steps"
     },
     "before": {

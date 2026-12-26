@@ -129,3 +129,27 @@ test('a file of a kind the site has not seen adds nothing until it is named', as
   );
   assert.equal(stats.total, 5);
 });
+
+test('the game packages of a release count; the denoiser plug-ins, the mod SDK and the side files do not', async () => {
+  const counted = [
+    'Nebula-Setup.exe',
+    'Nebula-Linux-x64.tar.gz',
+    'Nebula-Linux-x86_64.AppImage',
+    'Nebula-macOS.zip',
+    'Nebula-Android.apk',
+  ];
+  const others = [
+    'nebula-nrd-win64.zip',
+    'nebula-nrd-linux64.zip',
+    'nebula-nrd-macos.zip',
+    'Nebula-2.0.0-ModSDK.zip',
+    'Nebula-Setup.exe.sig',
+    'Nebula-macOS.zip.manifest',
+    'Nebula-macOS.zip.manifest.sig',
+    'SHA256SUMS',
+  ];
+  for (const name of counted) assert.equal(isPackage(name), true, name);
+  for (const name of others) assert.equal(isPackage(name), false, name);
+  const assets = [...counted.map((n) => file(n, 1)), ...others.map((n) => file(n, 1000))];
+  assert.equal((await fetchDownloadStats(serve([{ assets }]))).total, counted.length);
+});

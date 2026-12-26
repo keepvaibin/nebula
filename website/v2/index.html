@@ -194,6 +194,7 @@
             emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and
             volumetrics. It is off by default and runs on GPUs that support ray tracing: on Windows
             with Direct3D 12, on Windows and Linux with Vulkan, and on macOS 14 or newer with Metal.
+            There is no ray tracing on Android.
           </p>
           <p>
             Turn it on with LOOK on the GRAPHICS page: choose Ray Traced, then a RAY TRACING PRESET.
@@ -211,8 +212,10 @@
             </li>
             <li>
               Denoiser: Auto, Ray Reconstruction or Built-in. Auto uses DLSS Ray Reconstruction with
-              DLSS upscaling, and the game’s built-in denoiser otherwise. Ray Reconstruction is
-              offered on NVIDIA RTX GPUs on Windows once DLSS is installed.
+              DLSS upscaling, MetalFX’s denoiser with MetalFX upscaling on macOS 26, and the
+              built-in denoiser otherwise. Built-in is NVIDIA NRD, downloaded once (less than 1 MB)
+              and followed by a restart. Ray Reconstruction is offered on NVIDIA RTX GPUs on Windows
+              once DLSS is installed.
             </li>
             <li>
               Landing shadow: a soft mark under the player to judge a landing. Off, Airborne (only

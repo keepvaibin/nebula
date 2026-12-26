@@ -146,7 +146,7 @@
                 </tr>
                 <tr>
                   <th scope="row">Aspect ratio</th>
-                  <td>Auto, or a fixed ratio from 4:3 to 32:9.</td>
+                  <td>Auto, or a fixed ratio from 4:3 to 48:9.</td>
                   <td>Auto follows your window.</td>
                 </tr>
                 <tr>
@@ -213,7 +213,8 @@
                   <td>
                     Low, Medium, High, Ultra or Custom, with the Ray Traced look. Traces shadows,
                     light, reflections, water and fog through the whole scene. Direct3D 12, Vulkan,
-                    and Metal on macOS 14 or newer, on GPUs that support ray tracing.
+                    and Metal on macOS 14 or newer, on GPUs that support ray tracing. There is no
+                    ray tracing on Android.
                   </td>
                   <td>
                     Shown with the Ray Traced look (off by default), where MSAA and ambient
@@ -225,7 +226,9 @@
                   <th scope="row">Denoiser</th>
                   <td>
                     Cleans up the noise of the traced light. Auto uses DLSS Ray Reconstruction with
-                    DLSS upscaling, and the built-in denoiser otherwise.
+                    DLSS upscaling, MetalFX’s denoiser with MetalFX upscaling on macOS 26, and the
+                    built-in denoiser otherwise. Built-in is NVIDIA NRD, downloaded once (less than
+                    1 MB) and followed by a restart.
                   </td>
                   <td>Shown while ray tracing is on. Leave it on Auto.</td>
                 </tr>
