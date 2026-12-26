@@ -905,7 +905,8 @@ std::uint64_t TextureStore::queued_ops() {
 
 // The replacements on their way for textures that wait for them; published before the operations that asked for them.
 void TextureStore::publish_replacements_coming() {
-    std::uint32_t coming = 0u;
+    // Packs still being read: any texture may have a replacement then, and none is known.
+    std::uint32_t coming = packs_.replacing() == TexturePacks::Replacing::Pending ? 1u : 0u;
     for (const auto& waiting : pack_waiters_) {
         if (packs_.coming(waiting.first)) ++coming;
     }
@@ -1596,6 +1597,7 @@ void TextureStore::configure_texture_packs(const TexturePackSettings& settings) 
     }
     packs_.configure(settings);
     dumping_.store(packs_.dumping(), std::memory_order_relaxed);
+    publish_replacements_coming();
 }
 
 void TextureStore::apply_texture_packs() {

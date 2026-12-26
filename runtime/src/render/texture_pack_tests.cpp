@@ -1438,7 +1438,13 @@ void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
     TexturePackSettings settings{};
     settings.packs = {root / "budget-a"};
     settings.budget_bytes = 1ull << 30u;
+    expect(cache.replacements_coming() == 0u, "without a pack no scene waits");
     cache.configure_texture_packs(settings);
+    expect(cache.replacements_coming() != 0u, "a scene waits while its packs are still being read");
+    cache.begin_frame(frame++ % 2u, 2u);
+    cache.backend().set_upload_list(gpu.list.Get());
+    if (const auto ops = cache.take_ops()) cache.apply_ops(*ops, freed);
+    expect(cache.replacements_coming() != 0u, "also once its textures are made, when none of them has a replacement yet");
     drawn = {0, 1, 2, 3, 4, 5, 6};
     settle(7u);
     const std::uint64_t each = cache.texture_pack_stats().resident_bytes / 7u;
@@ -1492,6 +1498,21 @@ void test_cache_budget(Gpu& gpu, const std::filesystem::path& root) {
     sharp = 0;
     for (int i = 0; i < 7; ++i) sharp += hd(i) ? 1 : 0;
     expect(cache.texture_pack_stats().in_use == 7u && sharp == 7, "and with the first pack again all of them");
+    // A pack that cannot be read (Windows lets a file have a name that is no text): no scene waits for it, nor for the next.
+    std::filesystem::create_directories(root / "budget-unread");
+    write_file(root / "budget-unread" / L"\xD800.png", file);
+    expect(!std::filesystem::is_empty(root / "budget-unread"), "the file with no readable name is there");
+    settings.packs = {root / "budget-unread"};
+    cache.configure_texture_packs(settings);
+    expect(galaxy::test_wait([&] {
+               next_frame();
+               return cache.replacements_coming() == 0u;
+           }) && cache.texture_pack_stats().names == 0u && !hd(0),
+           "packs that cannot be read are done with, and the game's own textures shown");
+    settings.packs = {root / "budget-a"};
+    cache.configure_texture_packs(settings);
+    settle(7u);
+    expect(hd(0) && hd(6), "the next one is read");
     gpu.run();
     expect(gpu.device->GetDeviceRemovedReason() == S_OK, "device alive");
     cache.backend().set_upload_list(nullptr);

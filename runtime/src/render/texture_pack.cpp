@@ -253,7 +253,7 @@ void TexturePacks::configure(const TexturePackSettings& settings) {
     const std::uint64_t generation = ++generation_;
     const std::uint64_t reload = settings_.reload;
     submit([this, packs, categories_off, generation, reload] {
-        std::shared_ptr<Index> index = build_index(packs, categories_off, generation);
+        std::shared_ptr<Index> index = read_packs(packs, categories_off, generation);
         index->reload = reload;
         std::lock_guard<std::mutex> lock(mutex_);
         built_ = std::move(index);
@@ -273,6 +273,19 @@ void TexturePacks::clear_slots() noexcept {
     preload_full_ = false;
     resident_bytes_ = 0;
     resident_count_ = 0;
+}
+
+std::shared_ptr<TexturePacks::Index> TexturePacks::read_packs(std::span<const std::filesystem::path> packs,
+                                                              std::span<const std::uint32_t> categories_off,
+                                                              std::uint64_t generation) {
+    try {
+        return build_index(packs, categories_off, generation);
+    } catch (const std::exception& error) {
+        std::cerr << "[texture-pack] the packs could not be read, none is shown: " << error.what() << '\n';
+    }
+    auto none = std::make_shared<Index>();
+    none->generation = generation;
+    return none;
 }
 
 std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const std::filesystem::path> packs,

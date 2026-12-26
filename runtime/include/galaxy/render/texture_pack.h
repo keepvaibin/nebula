@@ -289,6 +289,10 @@ public:
         std::uint64_t generation = 0;
         std::uint64_t reload = 0;  // the settings' reload number it was built for
     };
+    // build_index, or an empty index when it threw: replacing() is Pending no longer than the packs are being read.
+    [[nodiscard]] static std::shared_ptr<Index> read_packs(std::span<const std::filesystem::path> packs,
+                                                           std::span<const std::uint32_t> categories_off,
+                                                           std::uint64_t generation);
     [[nodiscard]] static std::shared_ptr<Index> build_index(std::span<const std::filesystem::path> packs,
                                                             std::span<const std::uint32_t> categories_off,
                                                             std::uint64_t generation);

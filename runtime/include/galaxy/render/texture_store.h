@@ -185,7 +185,7 @@ public:
     void apply_texture_packs();
     // A loaded scene waits for the replacements of the textures it made (NEBULA_OPTION_SCENE_TEXTURES). Any thread: the
     // texture operations queued so far (a count that only grows), those the render thread has applied, and the
-    // replacements of applied textures still loading or uploading.
+    // replacements of applied textures still loading or uploading (not 0 either while the packs are still being read).
     [[nodiscard]] std::uint64_t queued_ops();
     [[nodiscard]] std::uint64_t applied_ops() const noexcept { return applied_ops_.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint32_t replacements_coming() const noexcept {
