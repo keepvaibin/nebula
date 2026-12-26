@@ -1139,12 +1139,15 @@ bool RendererVk::create_swapchain() {
     const VkPresentModeKHR mode = vk::choose_present_mode(modes, vsync);
 
     // The image count, one rule on every platform from the surface's own limits: MAILBOX and IMMEDIATE take 3 (clamped to the
-    // surface's minimum and maximum); FIFO the minimum plus one, so a picture can wait behind the one showing without the
-    // next acquire waiting for an image the display has not released (Direct3D's three buffers). The queue's depth is the
-    // pacing's (present_pacer_, the slot clock, the present wait), not this count. --diagnostics images-min (G10.7, the
-    // A/B of G10.5m): FIFO takes the minimum alone.
-    const std::uint32_t fifo_extra = ::galaxy::diagnosing(::galaxy::kDiagnoseImagesMin) ? 0u : 1u;
-    std::uint32_t images = mode == VK_PRESENT_MODE_FIFO_KHR ? caps.minImageCount + fifo_extra : 3u;
+    // surface's minimum and maximum); FIFO the minimum plus one, and enough for the presents in flight where a present wait
+    // bounds them (vk::fifo_images; not where display timing's slots count the images, Android, nor with frame generation,
+    // which takes no such wait). The queue's depth is the pacing's (present_pacer_, the slot clock, the present wait), not
+    // this count. --diagnostics images-min (G10.7, the A/B of G10.5m): FIFO takes the minimum alone.
+    const bool paced = (context.present_wait() || context.present_timing()) && !context.display_timing() &&
+                       get_render_config().frame_generation == 0u;
+    std::uint32_t images = mode != VK_PRESENT_MODE_FIFO_KHR                         ? 3u
+                           : ::galaxy::diagnosing(::galaxy::kDiagnoseImagesMin) ? caps.minImageCount
+                                                                                : vk::fifo_images(caps.minImageCount, paced);
     images = std::max(images, caps.minImageCount);
     if (caps.maxImageCount != 0u) {
         images = std::min(images, caps.maxImageCount);

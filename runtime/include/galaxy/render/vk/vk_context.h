@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <volk.h>
 
+#include "galaxy/render/present_in_flight.h"
 #include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/video_memory_reading.h"
 #include "galaxy/render/vk/device_quirks_vk.h"
@@ -62,6 +63,16 @@ inline constexpr VkFormat kWaterDepthFormatVk = VK_FORMAT_D32_SFLOAT;
     return has(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR
            : has(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR
                                               : VK_PRESENT_MODE_FIFO_KHR;
+}
+
+// The images of a FIFO swap chain, from the surface's minimum: one more, so a picture can wait behind the one showing
+// without the next acquire waiting for an image the display has not released. Where the presents wait for a picture shown
+// (`paced`: present wait or present timing's reports) that wait bounds the queue, not the images, and there are enough
+// for the most presents in flight and the one on the screen: a compositor that holds each picture two refreshes keeps
+// three of them, and with three images in all the next picture had none to be drawn into (110 pictures a second at
+// 165 Hz, 160 at 240 Hz). Without such a wait an image more would be a refresh more of delay.
+[[nodiscard]] constexpr std::uint32_t fifo_images(std::uint32_t surface_least, bool paced) noexcept {
+    return paced ? std::max(surface_least + 1u, PresentsInFlight::kMost + 1u) : surface_least + 1u;
 }
 
 // A display's turn that changed alone (the size the same) is followed once it has held this long. A phone's display

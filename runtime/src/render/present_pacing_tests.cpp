@@ -155,6 +155,7 @@ struct Launch {
     double remade_at_s = 0.0;  // when the swap chain is made again (a resize; 0: never)
     double longer_at_s = 0.0;  // when the compositor begins to hold a picture a refresh longer (0: never), and when it stops
     double longer_to_s = 1e9;
+    unsigned images = PresentsInFlight::kMost + 1u;  // Vulkan's, on a surface whose least is two (vk::fifo_images)
 };
 
 struct Outcome {
@@ -378,6 +379,8 @@ private:
     void present(std::int64_t moment, double content, std::int64_t work) {
         if (rate_hz_ == 0.0 || ask_ || now_ - rate_read_ >= kFrequency / 2 || question_.varies(true) != variable_) refresh_rate();
         until(now_ + work);
+        // An image to draw into: the one of the picture before those the display still has, free when the next is shown.
+        if (!dxgi() && l_.vsync && id_ + 2u >= first_id_ + l_.images) wait_shown(id_ + 2u - l_.images, kFrequency / 10);
         gpu_free_ = std::max(gpu_free_, now_) + ms(l_.gpu_ms * chance(0.9, 1.1));
         const std::int64_t drawn = gpu_free_;
         probe_hz_ = question_.probing(true, l_.vsync, probe_keeps_steps(rate_hz_, kGameStepRate)) ? question_.probe_hz(kFrequency) : 0.0;
@@ -880,6 +883,24 @@ void test_present_wait() {
     const Outcome third = Game(old).run();
     check(third.shown_hz < 170.0, "2.0.0's waits two back held 240 a second at " + figure(third.shown_hz));
     check(o.shown_hz >= 238.5 && o.depth == 3u, "240 Hz, two refreshes held: " + figure(o.shown_hz) + " a second, " + std::to_string(o.depth) + " in flight");
+    // A swap chain of three images, 2.0.0's: the display has all of them.
+    l.images = 3u;
+    o = Game(l).run();
+    check(o.shown_hz < 170.0, "with three images the same stood at " + figure(o.shown_hz));
+    for (const double hz : {144.0, 165.0, 240.0}) {
+        for (const Api api : {Api::Vulkan, Api::VulkanWaits}) {
+            Launch two;
+            two.monitor = {hz, hz, false};
+            two.api = api;
+            two.hold = 2;
+            two.gpu_ms = 1.0;
+            two.play_s = 30.0;
+            const Outcome four = Game(two).run();
+            two.images = 3u;
+            const Outcome three = Game(two).run();
+            check(four.shown_hz >= hz - 1.5 && three.shown_hz < 0.7 * hz, text(two) + ": " + figure(four.shown_hz) + " a second with four images, " + figure(three.shown_hz) + " with three");
+        }
+    }
 }
 
 // The system begins to hold every picture a refresh longer in the middle of play (a window it composes again), for good or
