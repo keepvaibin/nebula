@@ -65,6 +65,8 @@ unit/windows	galaxy_fsr_generation_tests
 unit/windows	galaxy_game_step_tests
 unit/windows	galaxy_gpu_pass_times_tests
 unit/windows	galaxy_gpu_sampler_tests
+unit/windows	galaxy_gpu_shared_check
+unit/windows	galaxy_gpu_shared_check_tests
 unit/windows	galaxy_guarded_steps_tests
 unit/windows	galaxy_haptics_bus_tests
 unit/windows	galaxy_harness_menu_tests
