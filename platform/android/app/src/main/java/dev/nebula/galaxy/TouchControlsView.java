@@ -41,6 +41,9 @@ final class TouchControlsView extends View {
         /** The held buttons and the stick (-1..1, up positive) changed. */
         void onControls(int buttons, float stickX, float stickY);
 
+        /** The Recentre button was pressed. */
+        default void recentre() {}
+
         /** A finger on the picture: 0 down, 1 moved, 2 up, 3 cancelled (no tap); x, y in pixels. */
         void onPointer(int action, int id, float x, float y);
 
@@ -136,6 +139,11 @@ final class TouchControlsView extends View {
     private float scale;
     private boolean haptics;
     private boolean shown = true;
+    // The Recentre button, on while the phone's own gyroscope aims (DeviceMotion.TOUCH_AIM). Not one of the arranged
+    // controls: it keeps its place by HOME. Its node for a screen reader comes after theirs.
+    private static final int RECENTRE_NODE = TouchLayouts.ITEMS;
+    private final Button recentre = new Button(0, "", false, false);
+    private boolean aiming;
     private int safeLeft, safeTop, safeRight, safeBottom;  // the room the cutout and the edge gestures take
 
     // The D-pad: centre and reach.
@@ -200,6 +208,27 @@ final class TouchControlsView extends View {
         this.haptics = haptics;
         layoutControls(getWidth(), getHeight());
         invalidate();
+    }
+
+    /** The phone's gyroscope aims, or no longer does: the Recentre button comes or goes. */
+    void setAiming(boolean value) {
+        if (aiming != value) {
+            aiming = value;
+            invalidate();
+        }
+    }
+
+    // Left of MINUS at the top centre; on a pointer screen, where HOME is in the corner, under it.
+    private Button placedRecentre() {
+        final Button home = buttons.get(HOME_BUTTON);
+        recentre.radius = home.radius;
+        recentre.x = pointerScreen ? home.x : home.x - 5.5f * home.radius;
+        recentre.y = pointerScreen ? home.y + 2.6f * home.radius : home.y;
+        return recentre;
+    }
+
+    private boolean recentreShown() {
+        return aiming && shown && !arranging;
     }
 
     /**
@@ -361,6 +390,9 @@ final class TouchControlsView extends View {
             return;
         }
         final float margin = (arranging ? 14.0f : 3.0f) * dp;
+        if (recentreShown()) {
+            addOverlayRect(placedRecentre().x, recentre.y, recentre.radius + margin);
+        }
         for (Button button : buttons) {
             if (pointerScreen && !arranging && button != buttons.get(HOME_BUTTON)) {
                 continue;
@@ -678,18 +710,30 @@ final class TouchControlsView extends View {
         if (stick <= 1.0f && stick < bestDistance) {
             best = ITEM_STICK;
         }
+        if (recentreShown() && Math.hypot(x - placedRecentre().x, y - recentre.y) <= recentre.radius * 1.25f) {
+            best = RECENTRE_NODE;
+        }
         return best;
     }
 
     private float itemX(int item) {
+        if (item == RECENTRE_NODE) {
+            return placedRecentre().x;
+        }
         return item == ITEM_STICK ? stickRestX : item == ITEM_DPAD ? dpadX : buttons.get(item).x;
     }
 
     private float itemY(int item) {
+        if (item == RECENTRE_NODE) {
+            return placedRecentre().y;
+        }
         return item == ITEM_STICK ? stickRestY : item == ITEM_DPAD ? dpadY : buttons.get(item).y;
     }
 
     private float itemRadius(int item) {
+        if (item == RECENTRE_NODE) {
+            return placedRecentre().radius;
+        }
         return item == ITEM_STICK ? stickRadius : item == ITEM_DPAD ? dpadRadius : buttons.get(item).radius;
     }
 
@@ -812,6 +856,9 @@ final class TouchControlsView extends View {
 
     /** Whether item `id` is on screen now: as collectOverlayRects draws them. */
     private boolean accessibleShown(int id) {
+        if (id == RECENTRE_NODE) {
+            return recentreShown();
+        }
         if (id < 0 || id >= TouchLayouts.ITEMS || (!arranging && !shown)) {
             return false;
         }
@@ -820,6 +867,9 @@ final class TouchControlsView extends View {
 
     private String accessibleName(int id) {
         final Context c = getContext();
+        if (id == RECENTRE_NODE) {
+            return c.getString(R.string.TouchRecenter);
+        }
         if (id == ITEM_STICK) {
             return c.getString(R.string.TouchStick);
         }
@@ -860,7 +910,7 @@ final class TouchControlsView extends View {
             final AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(this);
             onInitializeAccessibilityNodeInfo(info);
             info.setContentDescription(getContext().getString(R.string.TouchControlsName));
-            for (int i = 0; i < TouchLayouts.ITEMS; ++i) {
+            for (int i = 0; i <= RECENTRE_NODE; ++i) {
                 if (accessibleShown(i)) {
                     info.addChild(this, i);
                 }
@@ -871,7 +921,7 @@ final class TouchControlsView extends View {
             return null;
         }
         final AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(this, id);
-        final boolean button = id < buttons.size();
+        final boolean button = id < buttons.size() || id == RECENTRE_NODE;
         info.setPackageName(getContext().getPackageName());
         info.setClassName(button ? "android.widget.Button" : View.class.getName());
         info.setParent(this);
@@ -922,6 +972,11 @@ final class TouchControlsView extends View {
             sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
             return true;
         }
+        if (action == AccessibilityNodeInfo.ACTION_CLICK && id == RECENTRE_NODE) {
+            listener.recentre();
+            sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
+            return true;
+        }
         if (action == AccessibilityNodeInfo.ACTION_CLICK && id < buttons.size() && !arranging) {
             final int bit = buttons.get(id).bit;
             clickBits |= bit;
@@ -943,7 +998,7 @@ final class TouchControlsView extends View {
         }
         final AccessibilityEvent event = AccessibilityEvent.obtain(type);
         event.setPackageName(getContext().getPackageName());
-        event.setClassName(id < buttons.size() ? "android.widget.Button" : View.class.getName());
+        event.setClassName(id < buttons.size() || id == RECENTRE_NODE ? "android.widget.Button" : View.class.getName());
         event.setContentDescription(accessibleName(id));
         event.setEnabled(true);
         event.setSource(this, id);
@@ -978,7 +1033,7 @@ final class TouchControlsView extends View {
     // After the overlay is collected: a screen reader hears of controls that came, went or moved.
     private void accessibleMaybeChanged() {
         long signature = arranging ? 1 : 0;
-        for (int i = 0; i < TouchLayouts.ITEMS; ++i) {
+        for (int i = 0; i <= RECENTRE_NODE; ++i) {
             if (accessibleShown(i)) {
                 signature = signature * 1000003L + i * 7919L + Math.round(itemX(i)) * 31L + Math.round(itemY(i)) * 17L
                         + Math.round(itemRadius(i));
@@ -1043,6 +1098,15 @@ final class TouchControlsView extends View {
         }
         int target = TARGET_POINTER;
         syncMenuContext();
+        if (recentreShown() && Math.hypot(x - placedRecentre().x, y - recentre.y) <= recentre.radius * 1.25f) {
+            // No control's and no tap on the picture: a tap there presses A.
+            targets[id] = TARGET_NONE;
+            listener.recentre();
+            if (haptics) {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            }
+            return;
+        }
         if (shown) {
             final int button = buttonAt(x, y);
             if (button >= 0) {
@@ -1244,6 +1308,13 @@ final class TouchControlsView extends View {
             return;
         }
         stroke.setStrokeWidth(1.6f * dp);
+        if (recentreShown()) {
+            drawButton(canvas, placedRecentre(), false);
+            stroke.setStrokeWidth(2.0f * dp);
+            canvas.drawCircle(recentre.x, recentre.y, recentre.radius * 0.42f, stroke);
+            canvas.drawCircle(recentre.x, recentre.y, recentre.radius * 0.1f, stroke);
+            stroke.setStrokeWidth(1.6f * dp);
+        }
         if (pointerScreen) {
             final Button home = buttons.get(HOME_BUTTON);
             drawButton(canvas, home, (heldButtons & home.bit) != 0);

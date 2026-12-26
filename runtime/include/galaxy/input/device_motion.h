@@ -4,6 +4,7 @@
 // controller they move, and what that controller's tuning then is.
 #pragma once
 
+#include "galaxy/pointer_control.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/runtime_settings.h"
 
@@ -57,6 +58,13 @@ struct MotionPad {
 }
 
 // The host's word on what is lent now (SDL's thread writes; the game's thread and the menu read).
+// Whether the finger is what points on a touch device (the game then draws no Star Pointer and asks for no aim): it
+// moved the pointer last, or nothing else can point. The device's own gyroscope can (owner Gyro with no controller).
+[[nodiscard]] constexpr bool finger_points(bool mouse, PointerSource owner, bool any_pad, bool wii_remote) noexcept {
+    return !mouse && (owner == PointerSource::Mouse ||
+                      (!any_pad && !wii_remote && owner != PointerSource::Keys && owner != PointerSource::Gyro));
+}
+
 inline std::atomic<int> g_lent_scheme{-1};
 inline std::atomic<bool> g_device_has_gyroscope{false};
 inline std::atomic<bool> g_device_has_accelerometer{false};

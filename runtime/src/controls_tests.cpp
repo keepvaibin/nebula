@@ -2310,6 +2310,17 @@ void test_device_motion() {
         }
     }
 
+    // Who points on a touch device, for every owner: the phone's gyroscope is not the finger.
+    for (const auto owner : {galaxy::input::PointerSource::None, galaxy::input::PointerSource::Mouse, galaxy::input::PointerSource::Keys,
+                             galaxy::input::PointerSource::Stick, galaxy::input::PointerSource::Gyro, galaxy::input::PointerSource::Touch}) {
+        using galaxy::input::PointerSource;
+        using galaxy::input::finger_points;
+        const bool alone = owner != PointerSource::Keys && owner != PointerSource::Gyro;
+        expect(finger_points(false, owner, false, false) == alone && finger_points(false, owner, true, false) == (owner == PointerSource::Mouse) &&
+                   finger_points(false, owner, false, true) == (owner == PointerSource::Mouse) && !finger_points(true, owner, false, false),
+               ("who points, owner " + std::to_string(static_cast<int>(owner))).c_str());
+    }
+
     // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
     expect(format_controls_settings(defaults).find("tune.xbox.gyro_sensitivity") == std::string::npos &&
                format_controls_settings(defaults).find("tune.xbox.shake_sensitivity") == std::string::npos,

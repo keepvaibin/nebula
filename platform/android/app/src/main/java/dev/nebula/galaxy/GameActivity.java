@@ -49,7 +49,6 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private SensorManager sensors;
     private boolean started;          // between onStart and onStop
     private int motionListened;       // whom the phone's sensors are registered for (DeviceMotion, syncPhoneMotion)
-    private android.widget.TextView recentre;
     private final float[] screenSample = new float[3];
     private final float[] phoneGyro = new float[3];
     private final float[] phoneAccel = new float[3];
@@ -431,6 +430,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         final SharedPreferences prefs = GameFiles.controls(this);
         controls = new TouchControlsView(this, new TouchControlsView.Listener() {
             @Override
+            public void recentre() {
+                nativeRecentre();
+            }
+
+            @Override
             public void onControls(int buttons, float stickX, float stickY) {
                 nativeTouchControls(buttons, stickX, stickY);
             }
@@ -573,36 +577,11 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
             DeviceMotion.change(motionListened, listen, motionSensors);
         }
         motionListened = listen;
-        showRecentre(listen == DeviceMotion.TOUCH_AIM);
+        if (controls != null) {
+            controls.setAiming(listen == DeviceMotion.TOUCH_AIM);
+        }
     }
 
-    // The button that puts the gyro pointer back in the middle, shown while the phone's own gyroscope aims: a tap on the
-    // picture presses A, so no tap can do it.
-    private void showRecentre(boolean aiming) {
-        if (recentre == null) {
-            if (!aiming || mLayout == null) {
-                return;
-            }
-            final float density = getResources().getDisplayMetrics().density;
-            recentre = new android.widget.TextView(this);
-            recentre.setText("\u25ce");
-            recentre.setTextSize(30);
-            recentre.setTextColor(0xCCFFFFFF);
-            recentre.setGravity(android.view.Gravity.CENTER);
-            recentre.setContentDescription(getString(R.string.TouchRecenter));
-            final android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
-            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            circle.setColor(0x66000000);
-            recentre.setBackground(circle);
-            recentre.setOnClickListener(view -> nativeRecentre());
-            final android.widget.RelativeLayout.LayoutParams place =
-                new android.widget.RelativeLayout.LayoutParams(Math.round(56 * density), Math.round(56 * density));
-            place.leftMargin = Math.round(56 * density);
-            place.topMargin = Math.round(12 * density);
-            mLayout.addView(recentre, place);
-        }
-        recentre.setVisibility(aiming ? android.view.View.VISIBLE : android.view.View.GONE);
-    }
 
     // Called by libmain.so (host_window_sdl.cpp, on SDL's thread): a controller began or stopped wanting the sensors.
     public void deviceMotionChanged() {
