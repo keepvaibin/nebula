@@ -10,6 +10,8 @@
 #include "galaxy/test_wait.h"
 #include "galaxy/texture_categories.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -18,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -155,6 +158,200 @@ void test_preload(const std::filesystem::path& root) {
     packs.shutdown();
 }
 
+// Packs added, put in another order, switched off, on again and removed while the game runs, with the pictures of the state
+// before still being read and handed over: what is handed over is always whole, and each texture ends with the picture of the
+// last pack that has it.
+void test_changed_in_play(const std::filesystem::path& root) {
+    constexpr std::uint32_t kNames = 18u;
+    const std::filesystem::path home = root / "live";
+    std::vector<galaxy::textures::TextureName> names;
+    for (std::uint32_t i = 0; i < kNames; ++i) {
+        galaxy::textures::TextureName row;
+        row.name = "Live" + std::to_string(i);
+        row.hash = galaxy::textures::name_hash(row.name);
+        names.push_back(row);
+    }
+    galaxy::textures::set_index_for_tests(std::move(names));
+    // Pack 0 has the first twelve, pack 1 the last twelve, pack 2 the middle six; each its own texels.
+    struct Pack {
+        std::uint32_t from, to;
+    };
+    constexpr Pack kPacks[] = {{0u, 12u}, {6u, 18u}, {6u, 12u}};
+    const auto texels = [](std::uint32_t pack, std::uint32_t i) { return picture(16u + i * 4u, 64u, pack * 40u + i); };
+    const auto folder = [&home](std::uint32_t pack) { return home / ("pack" + std::to_string(pack)); };
+    const auto write_pack = [&](std::uint32_t pack) {
+        std::filesystem::create_directories(folder(pack));
+        for (std::uint32_t i = kPacks[pack].from; i < kPacks[pack].to; ++i) {
+            const std::filesystem::path file = folder(pack) / ("Live" + std::to_string(i));
+            const std::vector<std::uint8_t> rgba = texels(pack, i);
+            if ((i + pack) % 2u == 0u) {
+                expect(write_png(file.string() + ".png", 16u + i * 4u, 64u, rgba.data()), "a live pack's picture is written");
+            } else {
+                write_dds(file.string() + ".dds", 16u + i * 4u, 64u, rgba);
+            }
+        }
+    };
+    struct Change {
+        const char* what;
+        std::vector<std::uint32_t> packs;  // the last wins
+        int gone = -1;                     // this pack's folder is deleted first
+        int kind_off = -1;                 // this pack's textures of no kind are switched off: all it has
+    };
+    const std::vector<Change> changes = {
+        {"added", {0u}},          {"a second added", {0u, 1u}},      {"put in another order", {1u, 0u}}, {"a third added", {1u, 0u, 2u}},
+        {"one off", {1u, 2u}},    {"on again", {1u, 0u, 2u}},        {"all off", {}},                    {"all on again", {0u, 1u, 2u}},
+        {"a kind of texture off", {0u, 1u, 2u}, -1, 2}, {"one removed", {0u, 2u}, 1}, {"the last ones removed", {}}, {"added again", {1u, 0u}},
+    };
+    // What happens between two changes: nothing, a picture of the state before still being read when the next one's are asked
+    // for, or everything handed over.
+    enum class Between { Nothing, OneHeld, Settled };
+    for (const Between between : {Between::Nothing, Between::OneHeld, Between::Settled}) {
+        for (std::uint32_t pack = 0; pack < 3u; ++pack) write_pack(pack);
+        std::mutex mutex;
+        std::condition_variable woken;
+        std::size_t state = 0u;     // the change that is on, counted from 1
+        std::size_t held = 0u;      // the last change whose first picture is held back
+        std::size_t released = 0u;  // pictures of the changes up to this one go on
+        std::vector<std::unique_ptr<std::uint8_t[]>> buffers;
+        TexturePacks packs;
+        packs.set_stager([&](std::uint64_t size) {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (between == Between::OneHeld && held < state) {
+                const std::size_t mine = held = state;  // the first picture asked for since the change
+                woken.notify_all();
+                woken.wait(lock, [&released, mine] { return released >= mine; });
+            }
+            buffers.push_back(std::make_unique<std::uint8_t[]>(size));
+            TextureBackend::UploadChunk chunk;
+            chunk.cpu_base = buffers.back().get();
+            chunk.size = size;
+            return chunk;
+        });
+        TexturePackSettings settings;
+        settings.preload = true;
+        std::vector<int> has(kNames, -1);  // the pack whose picture came last
+        std::uint32_t handed = 0u;
+        const auto frame = [&] {
+            packs.begin_frame();
+            std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
+            (void)packs.pump(uploads);
+            for (auto& [slot, pixels] : uploads) {
+                const std::filesystem::path file = packs.file(slot);
+                const std::uint32_t i = static_cast<std::uint32_t>(std::stoul(file.stem().string().substr(4u)));
+                const std::uint32_t pack = static_cast<std::uint32_t>(file.parent_path().filename().string().back() - '0');
+                const std::uint32_t width = 16u + i * 4u;
+                const std::vector<std::uint8_t> want = texels(pack, i);
+                bool whole = pixels.staging && pixels.width == width && pixels.height == 64u && pixels.level_count == 7u &&
+                             pixels.pitches.size() == 7u && pixels.offsets.size() == 7u;
+                for (std::uint32_t y = 0; whole && y < 64u; ++y) {
+                    whole = std::memcmp(pixels.staging->cpu_base + pixels.offsets[0] + std::uint64_t{y} * pixels.pitches[0],
+                                        want.data() + std::size_t{y} * width * 4u, width * 4u) == 0;
+                }
+                expect(whole, "changed in play: " + file.filename().string() + " of pack " + std::to_string(pack) + " comes whole");
+                has[i] = static_cast<int>(pack);
+                ++handed;
+                if (i % 2u == 0u) packs.make_resident(slot, TextureReplacement{});  // the others stay on their way
+            }
+        };
+        for (std::size_t at = 0; at < changes.size(); ++at) {
+            const Change& change = changes[at];
+            if (change.gone >= 0) std::filesystem::remove_all(folder(static_cast<std::uint32_t>(change.gone)));
+            if (at + 1u == changes.size()) write_pack(1u);
+            settings.packs.clear();
+            std::vector<int> want(kNames, -1);
+            for (const std::uint32_t pack : change.packs) {
+                settings.packs.push_back(folder(pack));
+                if (change.kind_off >= 0 && change.packs[static_cast<std::size_t>(change.kind_off)] == pack) continue;
+                for (std::uint32_t i = kPacks[pack].from; i < kPacks[pack].to; ++i) want[i] = static_cast<int>(pack);
+            }
+            settings.pack_categories_off.assign(change.packs.size(), 0u);
+            if (change.kind_off >= 0) {
+                settings.pack_categories_off[static_cast<std::size_t>(change.kind_off)] =
+                    1u << static_cast<unsigned>(galaxy::textures::Category::Other);
+            }
+            {
+                const std::lock_guard<std::mutex> lock(mutex);
+                state = at + 1u;
+            }
+            packs.configure(settings);
+            const bool last = at + 1u == changes.size();
+            if (between == Between::Nothing && !last) continue;
+            if (between == Between::OneHeld) {
+                // Until this change's first picture is held, or it has none; then the one held before it is let go, and arrives
+                // while this change's textures wait for theirs.
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(change.packs.empty() ? 5 : 2000);
+                for (bool waits = true; waits && std::chrono::steady_clock::now() < until;) {
+                    frame();
+                    std::unique_lock<std::mutex> lock(mutex);
+                    waits = !woken.wait_for(lock, std::chrono::milliseconds(1), [&held, &state] { return held == state; });
+                }
+                {
+                    const std::lock_guard<std::mutex> lock(mutex);
+                    released = last ? state : state - 1u;
+                }
+                woken.notify_all();
+                for (int i = 0; i < 20; ++i) {
+                    frame();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                if (!last) continue;
+            }
+            std::size_t textures = 0u;
+            for (const int pack : want) textures += pack >= 0 ? 1u : 0u;
+            const bool settled = galaxy::test_wait([&] {
+                frame();
+                bool all = packs.stats().names == textures;
+                for (std::uint32_t i = 0; i < kNames; ++i) all = all && (want[i] < 0 || has[i] == want[i]);
+                return all;
+            });
+            std::string shown;
+            for (std::uint32_t i = 0; i < kNames; ++i) shown += " " + std::to_string(has[i]);
+            expect(settled, "changed in play (" + std::to_string(static_cast<int>(between)) + "), " + std::string(change.what) +
+                                ": each texture has the last pack's picture (" + std::to_string(packs.stats().names) + " textures," +
+                                shown + ")");
+        }
+        expect(handed >= kNames, "changed in play: pictures were handed over");
+        packs.shutdown();
+    }
+}
+
+// Two changes before the next frame, the first a pack of many files: two loaders read them side by side, and the first is
+// done last. The pack chosen last is in use all the same.
+void test_last_choice_wins(const std::filesystem::path& root) {
+    const std::filesystem::path large = root / "last-choice" / "large";
+    const std::filesystem::path little = root / "last-choice" / "little";
+    std::filesystem::create_directories(large);
+    std::filesystem::create_directories(little);
+    for (int i = 0; i < 3000; ++i) std::ofstream(large / ("large" + std::to_string(i) + ".png"), std::ios::binary) << 'x';
+    const std::vector<std::uint8_t> texels(16u * 16u * 4u, 90u);
+    expect(write_png(little / "Live0.png", 16u, 16u, texels.data()), "the little pack's picture is written");
+    TexturePacks packs;
+    TexturePackSettings settings;
+    const auto in_use = [&packs](std::size_t textures) {
+        return galaxy::test_wait([&] {
+            packs.begin_frame();
+            std::vector<std::pair<std::uint32_t, TexturePackPixels>> uploads;
+            (void)packs.pump(uploads);
+            return packs.stats().names == textures;
+        }, std::chrono::milliseconds(5), std::chrono::seconds(10));
+    };
+    for (int round = 0; round < 3; ++round) {
+        settings.packs = {little};
+        packs.configure(settings);
+        expect(in_use(1u), "the little pack alone is in use");
+        settings.packs = {large};
+        packs.configure(settings);
+        expect(in_use(0u), "the large pack has none of the game's textures");
+        settings.packs = {large, large};
+        packs.configure(settings);
+        settings.packs = {little};
+        packs.configure(settings);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));  // both are read by the next frame
+        expect(in_use(1u), "two changes before a frame: the last one's pack is in use");
+    }
+    packs.shutdown();
+}
+
 }  // namespace
 
 int main() {
@@ -162,6 +359,8 @@ int main() {
     std::filesystem::create_directories(root);
     test_mod_picture(root);
     test_preload(root);
+    test_changed_in_play(root);
+    test_last_choice_wins(root);
     std::error_code error;
     std::filesystem::remove_all(root, error);
     if (failures != 0) {

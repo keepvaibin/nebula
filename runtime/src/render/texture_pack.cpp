@@ -208,7 +208,8 @@ void TexturePacks::configure(const TexturePackSettings& settings) {
         std::shared_ptr<Index> index = build_index(packs, categories_off, generation);
         index->reload = reload;
         std::lock_guard<std::mutex> lock(mutex_);
-        built_ = std::move(index);
+        // Two changes close together are read side by side: the one before, done last, never takes the last one's place.
+        if (!built_ || built_->generation < generation) built_ = std::move(index);
     });
 }
 
