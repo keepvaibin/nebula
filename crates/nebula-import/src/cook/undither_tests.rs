@@ -3,6 +3,9 @@
 use super::*;
 use crate::cook::texture::Image;
 
+#[path = "undither_plain.rs"]
+mod plain;
+
 const SIDE: usize = 64;
 const STEP: C3 = [255.0 / 31.0, 255.0 / 63.0, 255.0 / 31.0];
 
@@ -40,10 +43,10 @@ fn spread(texels: &[[u8; 4]], part: impl Fn(usize, usize) -> bool) -> u8 {
 
 /// The strength, in steps, of the pattern of period two and four (`comb`) in a picture.
 fn beat(texels: &[[u8; 4]]) -> f32 {
-    let field = Field { size: [SIDE; 2], again: [true; 2] };
+    let field = plain::Field { size: [SIDE; 2], again: [true; 2] };
     let of: Vec<C3> = texels.iter().map(|t| [0, 1, 2].map(|k| f32::from(t[k]) / STEP[k])).collect();
     let (_, beat) = field.comb(&of, &of);
-    (squares(&beat).iter().sum::<f32>() / beat.len() as f32).sqrt()
+    (plain::squares(&beat).iter().sum::<f32>() / beat.len() as f32).sqrt()
 }
 
 /// Like the deck of the Dreadnought (ringbeamerrushplanet nomalfloormip): one blue, in squares of two or three texels
@@ -278,6 +281,62 @@ fn a_record_is_made_once_and_only_where_there_is_dither() {
 }
 
 /// The same bytes on every machine: these are of the first run, on a Mac.
+/// By rows, with eight lanes and without, a picture's numbers are those of the plain rule, to the last bit.
+#[test]
+fn by_rows_and_texel_by_texel_give_the_same_numbers() {
+    let sizes = [[8, 8], [16, 8], [8, 32], [12, 20], [36, 24], [64, 64], [72, 40], [128, 64]];
+    let (mut moved, mut round) = (0, 0);
+    for size @ [w, h] in sizes {
+        for kind in 0..4u64 {
+            for again in [[false; 2], [true, false], [false, true], [true; 2]] {
+                round += 1;
+                let bound = [0.0, 0.5, 0.625, 1.0][round % 4];
+                // A slope in steps, dithered; the same with a drawing's edges; with grain; and squares of two texels.
+                let d: Vec<C3> = (0..w * h)
+                    .map(|i| {
+                        let (x, y) = (i % w, i / w);
+                        let slope = (x as f32 * 0.03 + y as f32 * 0.017) % 29.0 + if kind == 2 { chance(x, y, 21) * 2.0 } else { 0.0 };
+                        let edge = if kind == 1 && (x / 7 + y / 5) % 2 == 0 { 6.0 } else { 0.0 };
+                        let at = if kind == 3 { ordered(x / 2, y / 2, 0.5) } else { ordered(x, y, slope.fract()) };
+                        [slope + edge, slope * 0.7, 30.0 - slope + edge].map(|v| (v.floor() + at).clamp(0.0, 31.0))
+                    })
+                    .collect();
+                let was = plain::Field { size, again }.clean(&d, bound);
+                moved += was.iter().zip(&d).filter(|(a, b)| a != b).count();
+                let field = Field::new(size, again);
+                for (field, name) in [(field, "as this processor has it"), (field.plain(), "plain")] {
+                    let now = field.clean([0, 1, 2].map(|k: usize| d.iter().map(|c| c[k]).collect()), bound);
+                    for (i, was) in was.iter().enumerate() {
+                        assert!((0..3).all(|k| was[k] == now[k][i]), "{name}: {size:?} kind {kind} {again:?} bound {bound}, texel {i}: {was:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(moved > 100_000, "{moved} texels moved: the pictures say little");
+}
+
+/// However many pictures are asked for, KNOWN_BYTES of them are held, and what was asked for last is among them.
+#[test]
+fn the_pictures_held_are_bounded() {
+    let picture = |hash: u64, side: usize| Some(Arc::new(Clean { record: vec![0; side * side], hash, picture: Picture::new(side, side, vec![[hash as u8; 4]; side * side]) }));
+    let mut known = Known::default();
+    let first = (0, [true; 2]);
+    known.put(first, picture(0, 64));
+    for n in 1..400u64 {
+        let made = if n % 5 == 0 { None } else { picture(n, [64, 128, 256][n as usize % 3]) };
+        known.put((n, [false; 2]), made);
+        assert!(known.bytes <= KNOWN_BYTES, "{} bytes held", known.bytes);
+        assert_eq!(known.bytes, known.made.values().map(|e| e.1).sum::<usize>());
+        assert_eq!(known.get(&(n, [false; 2])).expect("the last is held").map(|c| c.hash), (n % 5 != 0).then_some(n));
+        assert_eq!(known.get(&first).expect("asked for again and again, it stays").map(|c| c.hash), Some(0));
+    }
+    assert!(known.get(&(1, [false; 2])).is_none() && known.made.len() > 20);
+    // One that is larger than the store by itself is not held, and holds nothing up.
+    known.put((1000, [false; 2]), picture(1000, 2048));
+    assert!(known.bytes <= KNOWN_BYTES);
+}
+
 #[test]
 fn the_same_on_every_machine() {
     let of = |t: Vec<[u8; 4]>| texture::xxh64(cleaned(&t, [true, false]).as_flattened());
