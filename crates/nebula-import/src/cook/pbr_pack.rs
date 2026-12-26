@@ -443,7 +443,12 @@ impl Pack {
         let mut bytes = Vec::with_capacity(sky.light.len() * 16 / 3 + 16 * levels.len());
         for level in levels {
             let at = bytes.len();
-            level.light.iter().for_each(|c| bytes.extend(shared_exponent(*c).to_le_bytes()));
+            bytes.resize(at + level.light.len() * 4, 0);
+            // A share of the texels to each worker: the stream's bytes are the sky's own whoever writes them.
+            const SHARE: usize = 1 << 16;
+            super::workers::map(bytes[at..].chunks_mut(SHARE * 4).zip(level.light.chunks(SHARE)), |(bytes, light)| {
+                bytes.chunks_exact_mut(4).zip(light).for_each(|(to, c)| to.copy_from_slice(&shared_exponent(*c).to_le_bytes()));
+            });
             self.mips.push(Mip { at: at as u64, side: level.side as u32, bytes: (bytes.len() - at) as u32 });
             bytes.resize(bytes.len().next_multiple_of(16), 0);
         }
@@ -1831,15 +1836,13 @@ impl Gathered {
         let own = ir; // the model that is written: a part that comes on is read in a copy, which ends here
         let ir = &*written.turned_on(&model, own);
         let made = Laid::new(ir)
-            .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
+            .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (laid, made, stops, wraps) }))
             .with_context(|| file.to_string());
         match made {
-            Ok((mut made, mut stops, wraps)) => {
+            Ok((laid, mut made, mut stops, wraps)) => {
                 let key = model_key(&model, hash);
-                let (done, tints) = match Laid::new(ir) {
-                    Ok(laid) => self.finish(file, &model, key, &laid, tables, written, &mut made),
-                    Err(_) => (BTreeSet::new(), Vec::new()),
-                };
+                let (done, tints) = self.finish(file, &model, key, &laid, tables, written, &mut made);
+                drop(laid);
                 held_stops(ir, &made, &done, &tints, &mut stops);
                 if tints.iter().any(|t| !t.is_empty()) {
                     let _ = own.tints.set(tints);

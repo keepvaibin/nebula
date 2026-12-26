@@ -87,6 +87,24 @@ pub fn texel_angle(side: usize, x: usize, y: usize) -> f64 {
     at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0)
 }
 
+/// `texel_angle` of every texel of a face, its rows on end.
+fn texel_angles(side: usize) -> Vec<f64> {
+    if side >= 1024 {
+        return (0..side * side).map(|n| texel_angle(side, n % side, n / side)).collect();
+    }
+    // Four texels share a corner, and all six faces a texel's angle.
+    let c = |n: usize| 2.0 * n as f64 / side as f64 - 1.0;
+    let row = |y: f64| -> Vec<f64> { (0..=side).map(c).map(|x| (x * y).atan2((x * x + y * y + 1.0).sqrt())).collect() };
+    let mut over = row(c(0));
+    let mut angles = Vec::with_capacity(side * side);
+    for y in 0..side {
+        let under = row(c(y + 1));
+        angles.extend((0..side).map(|x| under[x + 1] - under[x] - over[x + 1] + over[x]));
+        over = under;
+    }
+    angles
+}
+
 /// Where a ray from the middle meets a triangle: how far, and the corners' shares.
 fn meet(d: V3, p: [V3; 3]) -> Option<(f64, V3)> {
     let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -134,8 +152,8 @@ fn bounds(face: usize, side: usize, p: [V3; 3]) -> Option<[usize; 4]> {
     (lo[0] < hi[0]).then(|| [held(lo[0].floor()), held(hi[0].ceil()), held(lo[1].floor()), held(hi[1].ceil())]).filter(|b| b[0] < b[1] && b[2] < b[3])
 }
 
-/// How many rows of a face are drawn or halved at once.
-const BAND: usize = 64;
+/// How many rows of a face are drawn or halved at once: each worker holds as many, at twice the side.
+const BAND: usize = 16;
 
 /// A cube's texels in bands of rows, each with its face and its first row: every worker writes its own.
 fn bands<'a>(side: usize, light: &'a mut [Texel], own: &'a mut [bool]) -> Vec<(usize, usize, &'a mut [Texel], &'a mut [bool])> {
@@ -438,8 +456,9 @@ impl Sky {
     /// The mean light of the sky without the bodies the record shines for.
     pub fn fill(&self) -> V3 {
         let (mut sum, mut over) = ([0.0; 3], 0.0);
+        let angles = texel_angles(self.side);
         for (n, c) in self.light.iter().enumerate() {
-            let a = self.angle(n);
+            let a = angles[n % angles.len()];
             over += a;
             if !self.own[n] {
                 (0..3).for_each(|k| sum[k] += f64::from(c[k]) * a);
@@ -511,11 +530,13 @@ impl Sky {
         }
         let height = dot(middle, up).clamp(-1.0, 1.0).asin();
         let (mut sum, mut over) = (0.0, 0.0);
+        let angles = texel_angles(self.side);
         for n in open() {
             let d = at(n);
             if (dot(d, up).clamp(-1.0, 1.0).asin() - height).abs() <= SKY_SUN_RING.to_radians() && dot(d, middle) < near {
-                sum += light(n) * self.angle(n);
-                over += self.angle(n);
+                let angle = angles[n % angles.len()];
+                sum += light(n) * angle;
+                over += angle;
             }
         }
         let ring = if over > 0.0 { sum / over } else { 0.0 };
@@ -523,7 +544,7 @@ impl Sky {
         for n in open() {
             let d = at(n);
             if light(n) >= 0.5 * most && dot(d, middle) >= near && dot(d, up) >= least {
-                (0..3).for_each(|k| way[k] += d[k] * light(n) * self.angle(n));
+                (0..3).for_each(|k| way[k] += d[k] * light(n) * angles[n % angles.len()]);
             }
         }
         // A glow alone at its height (the ring all dark) stands out as far as a measure can say.
@@ -536,13 +557,14 @@ impl Sky {
     pub fn mean_way_open(&self, up: V3, least: f64) -> Option<(V3, f64)> {
         let half = 0.5 / self.side as f64;
         let (mut way, mut sum) = ([0.0; 3], 0.0);
+        let angles = texel_angles(self.side);
         for n in (0..self.light.len()).filter(|&n| !self.own[n]) {
             let on = n % (self.side * self.side);
             let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
             if dot(d, up) < least {
                 continue;
             }
-            let w = luma(wide(self.light[n])) * self.angle(n);
+            let w = luma(wide(self.light[n])) * angles[n % angles.len()];
             if w > 0.0 {
                 (0..3).for_each(|k| way[k] += d[k] * w);
                 sum += w;
@@ -584,10 +606,11 @@ impl Sky {
     pub fn mean(&self, weight: &dyn Fn(V3) -> f64) -> Option<V3> {
         let (mut sum, mut over) = ([0.0; 3], 0.0);
         let half = 0.5 / self.side as f64;
+        let angles = texel_angles(self.side);
         for (n, c) in self.light.iter().enumerate().filter(|n| !self.own[n.0]) {
             let on = n % (self.side * self.side);
             let d = direction(n / (self.side * self.side), (on % self.side) as f64 / self.side as f64 + half, (on / self.side) as f64 / self.side as f64 + half);
-            let w = weight(d) * self.angle(n);
+            let w = weight(d) * angles[n % angles.len()];
             if w > 0.0 {
                 over += w;
                 (0..3).for_each(|k| sum[k] += f64::from(c[k]) * w);
@@ -665,6 +688,15 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_faces_angles_are_its_texels_own() {
+        for side in [1, 2, 8, 64, 256, 1024] {
+            for (n, angle) in texel_angles(side).into_iter().enumerate() {
+                assert_eq!(angle.to_bits(), texel_angle(side, n % side, n / side).to_bits(), "texel {n} of {side}");
+            }
+        }
+    }
 
     fn dark(side: usize) -> Sky {
         Sky { side, light: vec![[0.01, 0.012, 0.02]; 6 * side * side], own: vec![false; 6 * side * side], stars: Vec::new() }

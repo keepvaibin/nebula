@@ -1942,10 +1942,10 @@ pub fn input_code(input: &Input) -> u8 {
 }
 
 /// What the game's own animations write, once the store's cook has walked them. Unset (a mod's conversion): anything.
-static WRITTEN: std::sync::Mutex<Option<Written>> = std::sync::Mutex::new(None);
+static WRITTEN: std::sync::Mutex<Option<std::sync::Arc<Written>>> = std::sync::Mutex::new(None);
 
-pub fn written_or_unknown() -> Written {
-    WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(Written::unknown)
+pub fn written_or_unknown() -> std::sync::Arc<Written> {
+    WRITTEN.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Written::unknown().into())
 }
 
 /// Files read, looked through by the workers (`find`) and what each holds taken (`take`), in the files' own order. `tell`
@@ -2064,7 +2064,7 @@ pub fn prepare_written_files(
     let held = |found: &Vec<(String, super::model_ir::ModelIr)>| found.iter().flat_map(|(_, ir)| &ir.records).map(|r| r.len() as u64).sum();
     each_in_order(&holding, room, read, &find, &held, &mut |found| found.iter().for_each(|(name, ir)| hit_record::twins_put(name, ir)),
         &mut |share| tell(NAMES_SHARE + share * (1.0 - NAMES_SHARE)))?;
-    *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(written);
+    *WRITTEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(written.into());
     Ok(())
 }
 

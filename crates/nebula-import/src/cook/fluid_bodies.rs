@@ -2172,13 +2172,28 @@ pub fn cook_all(source: &mut dyn FluidSource, registry: &Registry, stages: &[&st
 }
 
 /// `cook_all`, telling `tell(done, total)` the stages cooked before each stage and after the last; false from it stops
-/// the cook ("the import was cancelled"). The whole disc's fluids take some 100 s on one thread (C-03): without it the
-/// import's bar stood still that long and could not be stopped.
+/// the cook ("the import was cancelled").
 pub fn cook_all_told(
     source: &mut dyn FluidSource,
     registry: &Registry,
     stages: &[&str],
     tell: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<Census> {
+    let mut cooked = Vec::new();
+    let census = cook_each_told(source, registry, stages, tell, &mut |stage| {
+        cooked.push(stage);
+        Ok(())
+    })?;
+    Ok(Census { stages: cooked, ..census })
+}
+
+/// `cook_all_told`, each stage's fluids to `take` as they are cooked: the census that comes back holds none.
+pub fn cook_each_told(
+    source: &mut dyn FluidSource,
+    registry: &Registry,
+    stages: &[&str],
+    tell: &mut dyn FnMut(usize, usize) -> bool,
+    take: &mut dyn FnMut(StageFluids) -> Result<()>,
 ) -> Result<Census> {
     let mut census = Census::default();
     let mut reached: BTreeSet<String> = BTreeSet::new();
@@ -2205,7 +2220,7 @@ pub fn cook_all_told(
             }
         }
         reached.extend(f.reached.iter().cloned());
-        census.stages.push(f);
+        take(f)?;
     }
     if !tell(stages.len(), stages.len()) {
         bail!("the import was cancelled");

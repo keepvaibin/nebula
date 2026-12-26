@@ -90,7 +90,7 @@ fn write_the_review_cells() {
                 rows.push((format!("{file}\t{stem}\t{}\tUNSPLIT", m.name), Vec::new()));
                 continue;
             };
-            let art = Art { laid: &laid, m, split };
+            let art = Art::new(&laid, m, split);
             let (signature, program) = laid.signature(m, split);
             let mut cells = vec![40u8; SIDE * SIDE * 9];
             let mut put = |cell: usize, n: usize, c: [f64; 3]| {
@@ -101,7 +101,7 @@ fn write_the_review_cells() {
             for (n, hit) in whole.iter().enumerate() {
                 if let Some((s, at, light)) = hit {
                     let own = ir.shapes[*s].material as usize;
-                    let o = Art { laid: &laid, m: &ir.materials[own], split: splits[own].as_ref().unwrap_or(split) };
+                    let o = Art::new(&laid, &ir.materials[own], splits[own].as_ref().unwrap_or(split));
                     let c = colour(&o, *s, at).map(|v| v * light);
                     put(0, n, if own == i { c } else { [0.25 * (c[0] + c[1] + c[2]) / 3.0 + 0.08; 3] });
                 }

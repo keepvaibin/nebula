@@ -517,14 +517,15 @@ fn from_snorm8(v: u32) -> f32 {
 /// Three numbers of one exponent (RGB9E5): 0 to 65,408.
 pub fn shared_exponent(c: [f32; 3]) -> u32 {
     let c = c.map(|v| if v > 0.0 { v.min(65408.0) } else { 0.0 });
-    let most = c[0].max(c[1]).max(c[2]);
-    let mut e = (most.max(1.0 / 65536.0).log2().floor() as i32).max(-16) + 1 + 15;
-    if (most / 2f32.powi(e - 24) + 0.5) as u32 == 512 {
+    let most = c[0].max(c[1]).max(c[2]).max(1.0 / 65536.0);
+    // The power of two at or under it stands in its own bits: no logarithm is asked for, millions of times a sky.
+    let mut e = (most.to_bits() >> 23) - 127 + 16;
+    let step = |e: u32| f32::from_bits((e + 127 - 24) << 23);
+    if (most / step(e) + 0.5) as u32 == 512 {
         e += 1;
     }
-    let step = 2f32.powi(e - 24);
-    let m = c.map(|v| (v / step + 0.5) as u32);
-    m[0] | m[1] << 9 | m[2] << 18 | (e as u32) << 27
+    let m = c.map(|v| (v / step(e) + 0.5) as u32);
+    m[0] | m[1] << 9 | m[2] << 18 | e << 27
 }
 pub fn from_shared_exponent(w: u32) -> [f32; 3] {
     let step = 2f32.powi((w >> 27) as i32 - 24);
@@ -1166,6 +1167,43 @@ pub fn shipped() -> Result<Shipped, TableError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The exponent out of a number's bits is the logarithm's, whatever the number.
+    #[test]
+    fn a_shared_exponent_is_the_logarithms() {
+        let rule = |c: [f32; 3]| -> u32 {
+            let c = c.map(|v| if v > 0.0 { v.min(65408.0) } else { 0.0 });
+            let most = c[0].max(c[1]).max(c[2]);
+            let mut e = (most.max(1.0 / 65536.0).log2().floor() as i32).max(-16) + 1 + 15;
+            if (most / 2f32.powi(e - 24) + 0.5) as u32 == 512 {
+                e += 1;
+            }
+            let step = 2f32.powi(e - 24);
+            let m = c.map(|v| (v / step + 0.5) as u32);
+            m[0] | m[1] << 9 | m[2] << 18 | (e as u32) << 27
+        };
+        let mut n = 0x9E37_79B9u32;
+        let mut any = || {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            n
+        };
+        // Both sides of every power of two, by some steps of the last bit; then numbers of any bits.
+        for power in -20..20 {
+            for off in -40_000i32..=40_000 {
+                let v = f32::from_bits((2f32.powi(power).to_bits() as i32 + off * if off % 2 == 0 { 1 } else { 97 }) as u32);
+                for c in [[v; 3], [v, v * 0.7, 0.0], [0.0, v * 0.01, v]] {
+                    assert_eq!(shared_exponent(c), rule(c), "{c:?}");
+                }
+            }
+        }
+        for _ in 0..1_000_000 {
+            let c = [any(), any(), any()].map(f32::from_bits);
+            assert_eq!(shared_exponent(c), rule(c), "{c:?}");
+        }
+        for c in [[0.0; 3], [-0.0; 3], [f32::NAN, 1.0, f32::INFINITY], [f32::MIN_POSITIVE / 2.0; 3], [65408.0, 65407.9, 1e30]] {
+            assert_eq!(shared_exponent(c), rule(c), "{c:?}");
+        }
+    }
 
     const HEAD: &str = "substance\tfamily\talbedo\tf0\tedge\tior\trough\taniso\tcoat\tsheen\ttransport\tthrough\tspread\tdepth\tscatter\tg\tfilm\temission\tnote\n";
 

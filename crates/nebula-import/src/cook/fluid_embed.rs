@@ -133,29 +133,23 @@ impl Embedded {
     }
 }
 
-/// Every stage's two packs, in the stages' order, desktop then mobile.
-pub fn stage_paks(stages: &[StageFluids]) -> Result<Vec<Embedded>> {
-    let mut out = Vec::with_capacity(stages.len() * 2);
-    for f in stages {
-        for tier in [Tier::Desktop, Tier::Mobile] {
-            let bytes = fluid_pack::from_stage(f, tier)
-                .and_then(|p| fluid_pack::write(&p))
-                .map_err(|e| anyhow::anyhow!("{e}"))
-                .with_context(|| format!("{}: {}", f.stage, tier_file(tier)))?;
-            out.push(Embedded { path: stage_pak_path(&f.stage, tier), tier, bytes });
-        }
-    }
-    Ok(out)
+/// One of a stage's two packs.
+fn stage_pak(f: &StageFluids, tier: Tier) -> Result<Embedded> {
+    let bytes = fluid_pack::from_stage(f, tier)
+        .and_then(|p| fluid_pack::write(&p))
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("{}: {}", f.stage, tier_file(tier)))?;
+    Ok(Embedded { path: stage_pak_path(&f.stage, tier), tier, bytes })
 }
 
 /// The manifest's text for `paks`, in their order.
 pub fn manifest(paks: &[Embedded]) -> Vec<u8> {
-    let mut text = String::from(MANIFEST_HEADER);
-    text.push('\n');
-    for p in paks {
-        text.push_str(&format!("{}\t{}\t{}\n", p.path, p.bytes.len(), hex(&p.sha256())));
-    }
-    text.into_bytes()
+    let rows: String = paks.iter().map(manifest_row).collect();
+    format!("{MANIFEST_HEADER}\n{rows}").into_bytes()
+}
+
+fn manifest_row(p: &Embedded) -> String {
+    format!("{}\t{}\t{}\n", p.path, p.bytes.len(), hex(&p.sha256()))
 }
 
 /// One manifest row.
@@ -255,13 +249,16 @@ pub fn place_fluid_paks_told(
         // A partition with no stages (no game's disc: the cook's own tests' tables): the manifest alone, of no packs.
         return place_packs(pak, at, Vec::new(), stats);
     }
+    let mut packs = Packs::new(pak, at, stats);
     let census = {
         let mut source = fluid_bodies::DiscSource::new(files, read);
         let mut told = |done: usize, total: usize| tell(done as f64 / total.max(1) as f64);
-        fluid_bodies::cook_all_told(&mut source, &registry, &stages, &mut told).context("the stages' fluids")?
+        // Each stage's two are written as it is cooked, desktop then mobile, and let go.
+        let mut take = |stage: StageFluids| [Tier::Desktop, Tier::Mobile].into_iter().try_for_each(|tier| packs.put(stage_pak(&stage, tier)?));
+        fluid_bodies::cook_each_told(&mut source, &registry, &stages, &mut told, &mut take).context("the stages' fluids")?
     };
-    stats.lacking.extend(census.lacking.iter().cloned());
-    place_stage_paks(pak, at, &census.stages, stats)
+    packs.stats.lacking.extend(census.lacking.iter().cloned());
+    packs.finish()
 }
 
 /// The files of a disc's file table, by their paths in lower case.
@@ -298,29 +295,51 @@ pub fn lacked_stages<'s>(files: &[crate::cook::PakFile], stages: &[&'s str]) -> 
     lacked
 }
 
-/// `place_fluid_paks` from stages already cooked.
-pub fn place_stage_paks(pak: &mut File, at: &mut u64, stages: &[StageFluids], stats: &mut crate::cook::Stats) -> Result<Vec<store::Placed>> {
-    place_packs(pak, at, stage_paks(stages)?, stats)
-}
-
 /// Places packs already written and their manifest, then reads each pack back from the file and verifies it against
 /// the manifest (the tests' entry: packs of a hand-made stage).
 pub fn place_packs(pak: &mut File, at: &mut u64, paks: Vec<Embedded>, stats: &mut crate::cook::Stats) -> Result<Vec<store::Placed>> {
-    let listed = manifest(&paks);
-    let rows = parse_manifest(&listed)?;
-    let mut placed = Vec::with_capacity(paks.len() + 1);
-    for p in paks {
-        let item = crate::cook::StoreItem { path: String::new(), order: 0, bytes: Some(p.bytes) };
-        placed.extend(crate::cook::place(pak, at, &p.path, vec![item], stats)?);
+    let mut packs = Packs::new(pak, at, stats);
+    paks.into_iter().try_for_each(|p| packs.put(p))?;
+    packs.finish()
+}
+
+/// The packs being placed in a store, one after another, and their manifest after them.
+struct Packs<'a> {
+    pak: &'a mut File,
+    at: &'a mut u64,
+    stats: &'a mut crate::cook::Stats,
+    listed: String,
+    placed: Vec<store::Placed>,
+}
+
+impl<'a> Packs<'a> {
+    fn new(pak: &'a mut File, at: &'a mut u64, stats: &'a mut crate::cook::Stats) -> Self {
+        Packs { pak, at, stats, listed: format!("{MANIFEST_HEADER}\n"), placed: Vec::new() }
     }
-    let item = crate::cook::StoreItem { path: String::new(), order: 0, bytes: Some(listed) };
-    placed.extend(crate::cook::place(pak, at, MANIFEST, vec![item], stats)?);
-    for row in &rows {
-        let file = placed.iter().find(|f| f.path == row.path).with_context(|| format!("{} was not placed", row.path))?;
-        let bytes = read_back(pak, file.position, file.size)?;
-        verify_pack(row, &bytes)?;
+
+    fn place(&mut self, path: &str, bytes: Vec<u8>) -> Result<()> {
+        let item = crate::cook::StoreItem { path: String::new(), order: 0, bytes: Some(bytes) };
+        self.placed.extend(crate::cook::place(self.pak, self.at, path, vec![item], self.stats)?);
+        Ok(())
     }
-    Ok(placed)
+
+    fn put(&mut self, p: Embedded) -> Result<()> {
+        self.listed.push_str(&manifest_row(&p));
+        self.place(&p.path, p.bytes)
+    }
+
+    /// Places the manifest and verifies every pack against it, read back from the file.
+    fn finish(mut self) -> Result<Vec<store::Placed>> {
+        let listed = std::mem::take(&mut self.listed).into_bytes();
+        let rows = parse_manifest(&listed)?;
+        self.place(MANIFEST, listed)?;
+        for row in &rows {
+            let file = self.placed.iter().find(|f| f.path == row.path).with_context(|| format!("{} was not placed", row.path))?;
+            let bytes = read_back(self.pak, file.position, file.size)?;
+            verify_pack(row, &bytes)?;
+        }
+        Ok(self.placed)
+    }
 }
 
 /// Verifies a finished store's fluid packs against its manifest; the number of packs verified.

@@ -10,7 +10,7 @@
 //! in the same order, with the same operations on 64-bit floats; only rays that miss a box are left out sooner. The tests
 //! hold it to the plain rule.
 
-use super::{cross, dot, sub, Node, Occluders, RAYS, V3};
+use super::{cross, dot, sub, Occluders, RAYS, V3};
 use std::sync::OnceLock;
 
 const LANES: usize = 8;
@@ -227,7 +227,7 @@ impl Block {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Posed;
+    use super::super::{Node, Posed};
     use super::*;
 
     /// The rule: one ray at a time.
