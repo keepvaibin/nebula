@@ -6,7 +6,8 @@
 //                      the top of the mod (or of its only subfolder) count as files/ too.
 //   loose files        files with nothing else beside them (Mario.arc). Each replaces every game file with that name,
 //                      like a Riivolution path without a '/'.
-//   textures/          a texture pack (tex1_ names). A mod holding only tex1_ files is a pack.
+//   textures/          a texture pack (tex1_ names or the game's own). Without that folder, a mod holding tex1_ or .dds
+//                      files, or a game folder (RMGE01, RMG), is a pack itself, also beside loose files.
 //   movies/            HD videos for the game's movies (movie_playback.h).
 // If a mod's text lacks the language being played, its text in a near language is shown (the same language from
 // another region, else English), unless its TEXT choice keeps the game's text.

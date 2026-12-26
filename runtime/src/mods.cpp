@@ -470,11 +470,12 @@ std::string language_of(std::string_view disc_path) {
 // Notes beside a mod's files: never placed on the disc.
 bool mod_note(const fs::path& file) {
     const std::string extension = lower(galaxy::path_text(file.extension()));
-    for (const char* known : {".txt", ".md", ".pdf", ".url", ".htm", ".html", ".rtf", ".png", ".jpg", ".jpeg",
+    // The disc has no .png and no .dds: such a file is a picture of the mod or of its texture pack.
+    for (const char* known : {".txt", ".md", ".pdf", ".url", ".htm", ".html", ".rtf", ".png", ".dds", ".jpg", ".jpeg",
                               ".webp", ".gif", ".nfo", ".xml", ".ini", ".db", ".zip", ".7z", ".rar"}) {
         if (extension == known) return true;
     }
-    return false;
+    return lower(utf8_name(file)) == "manifest.json";  // a texture pack's (read_pack)
 }
 
 // A folder the game has at its root, or one language's.
@@ -575,8 +576,8 @@ void convert_dolphin_textures(const fs::path& textures, const std::string& id) {
     for (const std::string& file : done.failed) std::fprintf(stderr, "[mods] %s: not converted: %s\n", id.c_str(), file.c_str());
 }
 
-// A texture pack without a textures/ folder, within a few folders of `dir`: a tex1_ file, a game folder (RMGE01, RMG)
-// or a converted pack's .dolphin/ folder.
+// A texture pack without a textures/ folder, within a few folders of `dir`: a tex1_ file, any .dds, a game folder (RMGE01,
+// RMG) or a converted pack's .dolphin/ folder.
 bool has_pack_textures(const fs::path& dir) {
     std::error_code error;
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, error);
@@ -591,7 +592,7 @@ bool has_pack_textures(const fs::path& dir) {
             if (name == ".dolphin" || name == "rmg" || (name.size() == 6u && name.starts_with("rmg"))) return true;
             continue;
         }
-        if (name.starts_with("tex1_") && (name.ends_with(".png") || name.ends_with(".dds"))) return true;
+        if (name.ends_with(".dds") || (name.starts_with("tex1_") && name.ends_with(".png"))) return true;
     }
     return false;
 }
@@ -812,8 +813,9 @@ ModLayout layout_of(const fs::path& mod) {
             }
         }
         std::sort(layout.loose.begin(), layout.loose.end());
-        // A texture pack without a textures/ folder (its RMGE01 or RMG folder, or tex1_ files themselves).
-        if (layout.textures.empty() && layout.loose.empty() && has_pack_textures(mod)) layout.textures = mod;
+        // A texture pack without a textures/ folder (its RMGE01 or RMG folder, or its files themselves), alone or with loose
+        // files beside it.
+        if (layout.textures.empty() && has_pack_textures(mod)) layout.textures = mod;
     }
     return layout;
 }
@@ -2938,8 +2940,9 @@ bool update_pack_categories(ModInfo& mod) {
     mod.game_textures = game_textures;
     mod.categories_final = sorted;
     // A texture pack (not a .luma) with none of this game's textures is for another game (or another release's other
-    // art). A .luma's own pictures are each said in the log instead, and never keep its other changes out.
-    if (sorted && !mod.package && game_textures == 0u && !mod.pack_textures->empty() && mod.own_problem.empty()) {
+    // art). A .luma's own pictures are each said in the log instead, and never keep its other changes out; nor do pictures
+    // beside loose files.
+    if (sorted && !mod.package && !mod.loose && game_textures == 0u && !mod.pack_textures->empty() && mod.own_problem.empty()) {
         mod.own_problem = "THESE TEXTURES ARE FOR ANOTHER GAME";
         if (mod.problem.empty()) mod.problem = mod.own_problem;
     }

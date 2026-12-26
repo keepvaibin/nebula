@@ -248,12 +248,11 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
         if (!std::filesystem::is_directory(root, error)) continue;
         ++index->folders;
         // Game folders: <root>/<GameID>, its 3-letter region-free prefix, or the same one or two levels down (a pack
-        // unpacked into its own folder); the root itself when it is one or holds none (a mod's textures/ folder).
-        std::vector<std::filesystem::path> games;
+        // unpacked into its own folder). The root itself always counts too: it is one, holds none (a mod's textures/
+        // folder), or has a converted pack's files beside a game folder that was left or added later.
+        std::vector<std::filesystem::path> games{root};
         const std::string root_name = ascii_lower(root.filename());
-        if (root_name == id || root_name == region_free) {
-            games.push_back(root);
-        } else {
+        if (root_name != id && root_name != region_free) {
             for (auto it = std::filesystem::recursive_directory_iterator(
                      root, std::filesystem::directory_options::skip_permission_denied, error);
                  !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
@@ -270,31 +269,37 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
                     it.disable_recursion_pending();
                 }
             }
-            if (games.empty()) games.push_back(root);
         }
-        // Packs side by side in one folder: by name, a later one winning a name (as later folders do).
+        // Packs side by side in one folder: by name, a later one winning a name (as later folders do). The root is first:
+        // a game folder's file wins over one beside it.
         std::sort(games.begin(), games.end());
         for (std::size_t g = 0; g < games.size(); ++g) {
             const std::filesystem::path& game = games[g];
+            const bool beside = g == 0u && games.size() > 1u;  // what lies beside the game folders
             const auto priority = std::pair{f, g};
             for (auto it = std::filesystem::recursive_directory_iterator(
                      game, std::filesystem::directory_options::skip_permission_denied, error);
                  !error && it != std::filesystem::recursive_directory_iterator(); it.increment(error)) {
                 std::error_code kind;
                 if (it->is_directory(kind)) {
-                    // A converted Dolphin pack's own files.
-                    if (ascii_lower(it->path().filename()) == kDolphinKept) it.disable_recursion_pending();
+                    // A converted Dolphin pack's own files; beside this game's folders, any release's folder.
+                    const std::string name = ascii_lower(it->path().filename());
+                    if (name == kDolphinKept ||
+                        (beside && name.starts_with(region_free) && (name.size() == region_free.size() || name.size() == id.size()))) {
+                        it.disable_recursion_pending();
+                    }
                     continue;
                 }
                 if (!it->is_regular_file(kind)) continue;
                 const std::string ext = ascii_lower(it->path().extension());
                 const bool dds = ext == ".dds";
                 if (!dds && ext != ".png") continue;
-                ++index->files;
                 const std::string stem = display(it->path().stem());
                 const std::filesystem::path relative = it->path().lexically_relative(game);
+                // Beside the game folders only the pictures of the game's textures are the pack's, not its other pictures.
+                if (!beside) ++index->files;
                 if (galaxy::textures::is_dolphin_pack_name(stem)) {
-                    index->dolphin.push_back(display(relative.generic_u8string()));
+                    if (!beside) index->dolphin.push_back(display(relative.generic_u8string()));
                     continue;
                 }
                 const std::string folder = display(relative.parent_path().generic_u8string());
@@ -304,11 +309,12 @@ std::shared_ptr<TexturePacks::Index> TexturePacks::build_index(std::span<const s
                 if (index->named) {
                     const std::uint64_t key = galaxy::textures::pack_file_key(*name);
                     if (galaxy::textures::find_name(key) == nullptr) {
-                        if (name->level == 0u) index->unknown.push_back(display(relative.generic_u8string()));
+                        if (name->level == 0u && !beside) index->unknown.push_back(display(relative.generic_u8string()));
                         continue;
                     }
                     keys = {key, key};
                 }
+                if (beside) ++index->files;
                 if (off != 0u && (off & galaxy::textures::category_bit(
                                             galaxy::textures::category_of_pack_texture(keys[0], folder))) != 0u) {
                     continue;

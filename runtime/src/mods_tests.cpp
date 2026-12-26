@@ -59,6 +59,7 @@ bool expect(bool condition, const char* message) {
     if (!condition) std::cerr << "FAIL: " << message << '\n';
     return condition;
 }
+bool expect(bool condition, const std::string& message) { return expect(condition, message.c_str()); }
 
 void write(const fs::path& path, std::string_view text) {
     fs::create_directories(path.parent_path());
@@ -1163,6 +1164,46 @@ void test_texture_categories() {
 }
 
 
+// A pack file's name read by the one rule of Nebula and LumaLink: the same list of cases as LumaLink's test.
+bool pack_file_names() {
+    using namespace galaxy::textures;
+    bool ok = true;
+    std::ifstream list(fs::path(MODS_FIXTURES_DIR) / "pack-file-names.tsv", std::ios::binary);
+    std::string line;
+    unsigned cases = 0;
+    while (std::getline(list, line)) {
+        if (line.empty() || line.front() == '#' || line.starts_with("folder\t")) continue;
+        std::vector<std::string> cells(1);
+        for (const char c : line) {
+            if (c == '\t') cells.emplace_back();
+            else cells.back().push_back(c);
+        }
+        if (!expect(cells.size() == 7u, "seven cells in " + line)) return false;
+        std::vector<TextureName> rows;
+        for (std::size_t at = 0; cells[2] != "none" && at <= cells[2].size();) {
+            const std::size_t end = std::min(cells[2].find('|', at), cells[2].size());
+            TextureName row;
+            row.name = cells[2].substr(at, end - at);
+            row.hash = name_hash(row.name);
+            rows.push_back(std::move(row));
+            at = end + 1u;
+        }
+        set_index_for_tests(std::move(rows));
+        const auto name = parse_pack_file(cells[0], cells[1]);
+        const std::string what = cells[0] + " / " + cells[1] + ": " + cells[6];
+        ok &= expect(name && std::to_string(name->level) == cells[4] && std::to_string(int{name->arbitrary}) == cells[5], what + " (endings)");
+        if (name) {
+            ok &= expect(cells[3] == "-" ? find_name(pack_file_key(*name)) == nullptr : pack_file_key(*name) == name_hash(cells[3]),
+                         what + " (the texture it names)");
+        }
+        ++cases;
+    }
+    ok &= expect(cases >= 30u, "the list of names is read whole");
+    ok &= expect(!parse_pack_file("Kuribo", "_mip2") && !parse_pack_file("Kuribo", "tex1_8x8_0000000000000001_1"), "no name at all");
+    set_index_for_tests({});
+    return ok;
+}
+
 // The game's texture names (the store's names table), a pack's file names, and Dolphin packs converted to them. Sets the
 // names index the rest of the tests see.
 bool texture_names() {
@@ -1347,6 +1388,55 @@ bool texture_names() {
                      old->category_textures[static_cast<std::size_t>(Category::Enemies)] == 2u &&
                      read_all(mods / "mods" / "Old Pack" / "textures" / "Kuribo" / "KuriboBody.png") == "old",
                  "an installed Dolphin pack converted and sorted");
+
+    // A pack of .dds files as its import leaves it (no textures/ folder, its game folder lifted away): converted at the first
+    // start, its files stand at the mod's top. They are the pack's at every start, never loose disc files.
+    {
+        const fs::path dds = mods / "mods" / "Full DDS";
+        write(dds / "info.txt", "notes");
+        write(dds / "manifest.json", R"({"name": "Full"})");
+        write(dds / "HUD" / "tex1_16x16_0000000000002222_000000000000aaaa_9.dds", "icon a");
+        write(dds / "HUD" / "tex1_16x16_0000000000002222_000000000000bbbb_9.dds", "icon b");
+        write(dds / "Enemies" / "tex1_32x32_m_0000000000001111_14.dds", "body");
+        // The game's own names, no .dolphin/ beside them; and a picture beside a loose file that names nothing of the game.
+        write(mods / "mods" / "Named DDS" / "IconA.dds", "icon a");
+        write(mods / "mods" / "Loose" / "Kuribo.arc", "x");
+        write(mods / "mods" / "Loose" / "screenshot.png", "shot");
+        write(mods / "mods" / "Loose Preview" / "Kuribo.arc", "x");
+        write(mods / "mods" / "Loose Preview" / "preview.dds", "shot");
+        const auto find = [](const std::vector<galaxy::mods::ModInfo>& in, const char* id) {
+            const auto it = std::find_if(in.begin(), in.end(), [&id](const galaxy::mods::ModInfo& m) { return m.id == id; });
+            return it != in.end() ? *it : galaxy::mods::ModInfo{};
+        };
+        const auto used = [](const std::vector<galaxy::mods::ModInfo>& in, const fs::path& folder) {
+            const std::vector<fs::path> folders = galaxy::mods::texture_folders(in);
+            return std::count(folders.begin(), folders.end(), folder) == 1 &&
+                   folders.size() == galaxy::mods::texture_folder_categories_off(in).size();
+        };
+        for (int start = 1; start <= 3; ++start) {
+            if (start == 3) write(dds / "Mario.arc", "x");
+            const std::vector<galaxy::mods::ModInfo> scan = galaxy::mods::scan_mods();
+            const galaxy::mods::ModInfo pack_mod = find(scan, "Full DDS");
+            const std::string when = " (start " + std::to_string(start) + ")";
+            ok &= expect(fs::exists(dds / "IconA.dds") && fs::exists(dds / "IconB.dds") && fs::exists(dds / "Kuribo" / "KuriboBody.dds"),
+                         "the .dds pack's files at the mod's top" + when);
+            ok &= expect(pack_mod.textures && !pack_mod.files && pack_mod.loose == (start == 3) && pack_mod.problem.empty() &&
+                             pack_mod.game_textures == 4u && pack_mod.changed_files == (start == 3 ? 1u : 0u),
+                         start == 3 ? "a loose disc file beside them is placed, and they stay the pack's"
+                                    : "a .dds pack is textures, no files" + when);
+            ok &= expect(used(scan, dds), "the renderer gets the .dds pack's folder" + when);
+            const galaxy::mods::ModInfo named = find(scan, "Named DDS");
+            ok &= expect(named.textures && !named.loose && named.game_textures == 1u && used(scan, mods / "mods" / "Named DDS"),
+                         "a .dds of the game's own name is a pack" + when);
+            const galaxy::mods::ModInfo arc = find(scan, "Loose");
+            const galaxy::mods::ModInfo preview = find(scan, "Loose Preview");
+            ok &= expect(arc.loose && !arc.textures && arc.problem.empty() && arc.changed_files == 1u,
+                         "a picture beside a loose file is no pack" + when);
+            ok &= expect(preview.loose && preview.problem.empty() && preview.changed_files == 1u,
+                         "a .dds that names nothing never keeps the loose file beside it out" + when);
+        }
+        for (const char* id : {"Full DDS", "Named DDS", "Loose", "Loose Preview"}) fs::remove_all(mods / "mods" / id, ec);
+    }
 
     // A .luma whose picture names no texture of the game (MODQA-036): that picture is said once in the log, naming the
     // file, and the mod keeps no problem, so its other changes are used. A texture pack of none of the game's textures
@@ -1951,11 +2041,13 @@ bool unconverted_mods_known() {
     write(root / "package" / "luma.json", "{}");
     write(root / "package" / "riivolution" / "mod.xml", "<wiidisc/>");
     write(root / "textures" / "textures" / "tex1_8x8_0123456789abcdef_0.png", "x");
+    write(root / "dds" / "IconA.dds", "x");
     fs::create_directories(root / "empty", ec);
     namespace mods = galaxy::mods;
     ok &= expect(mods::unconverted_mod(root / "riiv") && mods::unconverted_mod(root / "files") && mods::unconverted_mod(root / "loose"),
                  "Riivolution, files and loose files need LumaLink where unconverted mods do not play");
-    ok &= expect(!mods::unconverted_mod(root / "package") && !mods::unconverted_mod(root / "textures") && !mods::unconverted_mod(root / "empty"),
+    ok &= expect(!mods::unconverted_mod(root / "package") && !mods::unconverted_mod(root / "textures") && !mods::unconverted_mod(root / "empty") &&
+                     !mods::unconverted_mod(root / "dds"),
                  "a .luma, a texture pack and an empty folder do not");
 #if defined(__ANDROID__)
     ok &= expect(!mods::plays_unconverted_mods(), "Android plays converted mods only");
@@ -2874,7 +2966,7 @@ int main(int argc, char** argv) {
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
-    const bool results[] = {texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
+    const bool results[] = {pack_file_names(), texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
                             luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),

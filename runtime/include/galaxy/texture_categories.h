@@ -89,7 +89,9 @@ bool wait_for_index();
 // A pack's file by its folder inside the pack and its stem: "<folder>/<texture>.png" names a model's texture
 // ("kuribo/KuriboBody") and "<texture>.png" a texture file's, under any folders of the pack's own above them. `keys`:
 // the name with its last folder, then alone, hashed; `level` from a "_mip<n>" ending, `arbitrary` from "_arb" (levels with
-// content of their own). nullopt: no name (a Dolphin pack's tex1_ file, which mod import converts).
+// content of their own). An ending is one only where the name with it is none of the game's (its foresthomeplanet/gras02_mip3
+// is a texture, no level 3): wait_for_index first, without the game's names both always come off. LumaLink reads names by the
+// same rule (runtime/tests/pack-file-names.tsv). nullopt: no name (a Dolphin pack's tex1_ file, which mod import converts).
 struct PackFileName {
     std::array<std::uint64_t, 2> keys{};
     std::uint8_t level = 0;

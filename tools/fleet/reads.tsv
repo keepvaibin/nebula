@@ -39,6 +39,7 @@ galaxy_menu_steps_tests	localization/NebulaText.tsv
 galaxy_menu_steps_tests	tests/mods/consent/mods/jc-none/luma.json
 galaxy_menu_steps_tests	tests/mods/startval/mods/jv-bad/luma.json
 galaxy_menu_steps_tests	tests/mods/startval/mods/jv-good/luma.json
+galaxy_mods_tests	runtime/tests/pack-file-names.tsv
 galaxy_mods_tests	runtime/tests/pack-fixture.lumas
 galaxy_mods_tests	runtime/tests/riivolution_memory_patches.xml
 galaxy_mods_tests	tests/hostile/cases.tsv
