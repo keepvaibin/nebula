@@ -52,6 +52,8 @@ To build for iOS, you need an Apple silicon Mac, Xcode, the [build tools for the
 
    This produces `~/nebula-work/ios-device/Nebula.app`. Pass `-p iphonesimulator` to target the iOS Simulator, and use `-j` to limit parallel compilation jobs.
 
+The shaders of the **Ray Traced** look are made during both builds and need `dxc`, which is in the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home). Set `VULKAN_SDK` to the SDK's folder before you build. Without it the app builds and runs, but **Ray Traced** does not start.
+
 By default, `build_ios.sh` signs the app ad hoc (`-c -`), which is sufficient for the Simulator or for re-signing with a sideloading tool. To sign directly for a physical device, pass a signing identity with `-c` and a provisioning profile with `-e`.
 
 ## Extended Virtual Addressing
