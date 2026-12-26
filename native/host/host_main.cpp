@@ -304,8 +304,7 @@ using Clock = std::chrono::steady_clock;
 const Clock::time_point kStart = Clock::now();
 
 std::string utf8_of(const fs::path& path) {
-    const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return galaxy::path_text(path);
 }
 
 // The line goes to the log by its writer's thread (galaxy/whole_lines.h): the game thread, a caller, never waits on

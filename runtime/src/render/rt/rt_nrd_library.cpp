@@ -3,6 +3,7 @@
 #include "galaxy/render/rt/rt_nrd_library.h"
 
 #include "galaxy/nrd_library.h"
+#include "galaxy/path_text.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -43,7 +44,7 @@ void* open_library() {
 #else
         void* const library = nrd_library_is_pinned(file) ? dlopen(file.c_str(), RTLD_NOW | RTLD_LOCAL) : nullptr;
 #endif
-        std::fprintf(stderr, "[nrd] the denoiser's plug-in in %s %s\n", folder.string().c_str(),
+        std::fprintf(stderr, "[nrd] the denoiser's plug-in in %s %s\n", ::galaxy::path_text(folder).c_str(),
                      library != nullptr ? "is loaded" : "is not the one this Nebula knows, or does not load: not used");
         if (library != nullptr) {
             return library;
