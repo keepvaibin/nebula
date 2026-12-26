@@ -2177,7 +2177,7 @@ void test_device_motion() {
 
     // The page's rows.
     const auto rows = [&](ControlScheme scheme, bool device, bool on, bool sensors) {
-        galaxy::ui::ControlsSensors have{sensors, sensors, false, device, on};
+        galaxy::ui::ControlsSensors have{sensors, sensors, false, sensors, device, on};
         return galaxy::ui::controls_tail_rows(scheme, defaults.tune(scheme), have);
     };
     const auto at = [](const std::vector<ControlsRow>& list, ControlsRow row) {
@@ -2198,6 +2198,23 @@ void test_device_motion() {
            "on: the gyro and shake sensitivities with it");
     const auto own = rows(ControlScheme::PlayStation, true, true, true);
     expect(at(own, ControlsRow::GyroSensitivity) == at(own, ControlsRow::DeviceMotion) + 1, "beside Gyro sensitivity");
+
+    // It is this controller's own gyroscope that decides, not its family's: a Switch pad with none (Android before
+    // kernel 6.1) has the device's, and its rows are the ones it would have with its own.
+    const auto switch_rows = [&](bool own, bool on_now, bool gyroscope) {
+        galaxy::ui::ControlsSensors have{true, gyroscope, false, own, true, on_now};
+        return galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, defaults.tune(ControlScheme::SwitchPro), have);
+    };
+    SchemeTuning stick = defaults.tune(ControlScheme::SwitchPro);
+    stick.gyro_pointer = false;
+    galaxy::ui::ControlsSensors borrowing{true, true, false, false, true, true};
+    const auto stick_rows = galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, stick, borrowing);
+    expect(has(switch_rows(false, true, true), ControlsRow::GyroSensitivity) && has(stick_rows, ControlsRow::GyroSensitivity),
+           "a Switch pad with no sensor borrows: its gyro sensitivity is the device's");
+    expect(!has(switch_rows(false, false, false), ControlsRow::GyroSensitivity), "with the setting off it has no gyroscope");
+    borrowing.own_gyro = true;
+    expect(!has(galaxy::ui::controls_tail_rows(ControlScheme::SwitchPro, stick, borrowing), ControlsRow::GyroSensitivity),
+           "with its own gyroscope nothing is lent");
 
     // The file: nothing new until changed, and the device's two sensitivities of a family without sensors are kept.
     expect(format_controls_settings(defaults).find("tune.xbox.gyro_sensitivity") == std::string::npos &&

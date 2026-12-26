@@ -1192,12 +1192,17 @@ void sample_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
     motion.has_gyro = source.has_gyro || motion.imu_live;
     motion.has_accel = source.has_accel || motion.imu_live;
 #if defined(__ANDROID__)
-    if (index == g_borrower) {
+    const bool borrowed = index == g_borrower;
+#else
+    constexpr bool borrowed = false;
+#endif
+#if defined(__ANDROID__)
+    if (borrowed) {
         // The pad has the device's sensors: its gyroscope or none, whether or not a sample has come.
         motion.has_gyro = g_device_gyroscope.load(std::memory_order_relaxed);
         motion.has_accel = true;
     }
-    if (index != g_borrower && !motion.has_gyro && !sdl_hid_driver(gamepad)) {
+    if (!borrowed && !motion.has_gyro && !sdl_hid_driver(gamepad)) {
         // The controller's own sensors as Android lists them, before their first sample.
         std::lock_guard<std::mutex> lock(g_android_pad_mutex);
         const std::uint16_t vendor = SDL_GetGamepadVendor(gamepad);
@@ -1210,6 +1215,7 @@ void sample_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
         }
     }
 #endif
+    motion.own_gyro = !borrowed && motion.has_gyro;
     motion.has_touch = SDL_GetNumGamepadTouchpads(gamepad) > 0;
     if (SDL_GetNumGamepadTouchpads(gamepad) > 0) {
         bool down = false;
@@ -3707,6 +3713,7 @@ std::size_t connected_controllers(std::span<input::ControllerInfo> out) noexcept
                                                                                                       : "Game controller")
                              .data();
             info.gyro = state.motion[i].has_gyro;
+            info.own_gyro = state.motion[i].own_gyro;
             info.sensors = state.motion[i].has_gyro || state.motion[i].has_accel;
             info.touch = state.motion[i].has_touch;
             out[count++] = info;

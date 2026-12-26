@@ -237,7 +237,7 @@ bool scheme_has(const Descriptor& setting, std::size_t of) {
     const auto scheme = static_cast<input::ControlScheme>(of);
     input::SchemeTuning pointing{};
     pointing.gyro_pointer = pointing.touch_pointer = true;
-    const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), true, true};
+    const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true};
     const std::string_view id = setting.id;
     if (id == "GyroPointer") return have.gyro;
     if (id == "TouchPointer") return have.touch;
@@ -1131,7 +1131,7 @@ void pages() {
         std::set<std::string> reached;
         for (std::size_t s = 0; s < input::kControlSchemeCount; ++s) {
             const auto scheme = static_cast<input::ControlScheme>(s);
-            const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), true, true};
+            const ControlsSensors have{input::scheme_has_motion(scheme), input::scheme_has_motion(scheme), input::scheme_has_touch(scheme), input::scheme_has_motion(scheme), true, true};
             for (const bool pointers : {false, true}) {
                 SettingsValues start;
                 start.controls = input::default_controls_config();

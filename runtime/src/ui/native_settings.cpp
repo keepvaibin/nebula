@@ -801,6 +801,7 @@ ControlsSensors controls_sensors() {
         if (connected[i].scheme == s_controls_device.scheme && connected[i].slot == s_controls_device.slot) {
             have.sensors = have.sensors && connected[i].sensors;
             have.gyro = have.gyro && connected[i].gyro;
+            have.own_gyro = connected[i].own_gyro;
             have.touch = have.touch && connected[i].touch;
         }
     }

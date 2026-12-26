@@ -53,6 +53,7 @@ struct ControlsSensors {
     bool sensors = false;
     bool gyro = false;
     bool touch = false;
+    bool own_gyro = false;   // this controller reports a gyroscope of its own, whatever its family
     bool device = false;     // this device can lend its own sensors to a controller (Android)
     bool device_on = false;  // and the player has asked it to (RuntimeSettings::device_motion)
 };
@@ -79,8 +80,8 @@ inline std::vector<ControlsRow> controls_tail_rows(input::ControlScheme scheme, 
             rows.push_back(ControlsRow::VibrationStrength);
         }
     }
-    // A family with no sensors of its own has the device's while the setting is on: their two sensitivities.
-    const bool lent = have.device && have.device_on && input::scheme_is_gamepad(scheme) && !input::scheme_has_motion(scheme);
+    // A controller with no gyroscope of its own has the device's sensors while the setting is on: their rows.
+    const bool lent = have.device && have.device_on && input::scheme_is_gamepad(scheme) && !have.own_gyro;
     // The pointer's source where the controller has more than its stick, each source's sensitivity while it points.
     if (have.gyro || have.touch) rows.push_back(ControlsRow::Pointer);
     if (have.device && input::scheme_is_gamepad(scheme)) rows.push_back(ControlsRow::DeviceMotion);

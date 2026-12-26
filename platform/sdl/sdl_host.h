@@ -121,6 +121,7 @@ struct PadMotion {
     bool has_gyro = false;
     bool has_accel = false;
     bool has_touch = false;
+    bool own_gyro = false;  // has_gyro by the pad's own sensors, not the device's
     bool imu_live = false;
     bool touch_live = false;
     bool gravity_valid = false;
