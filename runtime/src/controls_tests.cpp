@@ -2108,7 +2108,8 @@ void test_device_motion() {
     using galaxy::RuntimeInputMode;
     using galaxy::ui::ControlsRow;
     using Mode = RuntimeInputMode;
-    constexpr MotionPad none{}, plain{true}, gyro{true, true}, second{true, false, true}, second_gyro{true, true, true};
+    constexpr MotionPad none{}, plain{true}, gyro{true, true, false, false, ControlScheme::SwitchPro}, second{true, false, true},
+        second_gyro{true, true, true, false, ControlScheme::SwitchPro}, unused_gyro{true, true, false, false, ControlScheme::Generic};
     struct Case {
         const char* what;
         bool enabled;
@@ -2123,6 +2124,8 @@ void test_device_motion() {
         {"controller only", true, {none, plain}, Mode::Controller, false, true, 1},
         {"no controller: the touch controls' remote, as before", true, {}, Mode::Auto, false, true, -1},
         {"its own gyroscope wins", true, {gyro}, Mode::Auto, false, true, -1},
+        {"a gyroscope the game does not use: borrows", true, {unused_gyro}, Mode::Auto, false, true, 0},
+        {"an unused gyroscope beside a plain pad", true, {plain, unused_gyro}, Mode::Auto, false, true, 0},
         {"either player-1 controller's gyroscope wins", true, {plain, gyro}, Mode::Auto, false, true, -1},
         {"two without one: the first", true, {plain, plain}, Mode::Auto, false, true, 0},
         {"co-star: player 2 never", true, {second, plain}, Mode::Auto, false, true, 1},
@@ -2141,20 +2144,22 @@ void test_device_motion() {
 
     // Every pair of controllers in every state: never two sources for one player, never sensors nobody uses.
     unsigned broken = 0u;
-    for (unsigned bits = 0u; bits < (1u << 10); ++bits) {
+    for (unsigned bits = 0u; bits < (1u << 12); ++bits) {
         for (const Mode mode : {Mode::Auto, Mode::KeyboardMouse, Mode::Controller, Mode::RealWiimote, Mode::Phone, Mode::WiimoteMotion}) {
             for (const auto use : {galaxy::DeviceMotionUse::Auto, galaxy::DeviceMotionUse::On, galaxy::DeviceMotionUse::Off}) {
                 const std::array<MotionPad, 2> pair{
-                    MotionPad{(bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 256u) != 0u},
-                    MotionPad{(bits & 8u) != 0u, (bits & 16u) != 0u, (bits & 32u) != 0u, (bits & 512u) != 0u}};
+                    MotionPad{(bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u, (bits & 256u) != 0u,
+                              (bits & 1024u) != 0u ? ControlScheme::PlayStation : ControlScheme::Generic},
+                    MotionPad{(bits & 8u) != 0u, (bits & 16u) != 0u, (bits & 32u) != 0u, (bits & 512u) != 0u,
+                              (bits & 2048u) != 0u ? ControlScheme::SwitchPro : ControlScheme::Xbox}};
                 const bool wii_remote = (bits & 64u) != 0u, accelerometer = (bits & 128u) != 0u;
                 const auto players_one = [](const MotionPad& pad) { return pad.connected && !pad.second_player; };
                 const auto eligible = [&](const MotionPad& pad) {
                     return players_one(pad) && (use == galaxy::DeviceMotionUse::On || pad.built_in);
                 };
                 const bool may = use != galaxy::DeviceMotionUse::Off && (mode == Mode::Auto || mode == Mode::Controller) &&
-                                 !wii_remote && accelerometer && !(players_one(pair[0]) && pair[0].own_gyro) &&
-                                 !(players_one(pair[1]) && pair[1].own_gyro);
+                                 !wii_remote && accelerometer && !(players_one(pair[0]) && pair[0].own_gyro && (bits & 1024u) != 0u) &&
+                                 !(players_one(pair[1]) && pair[1].own_gyro && (bits & 2048u) != 0u);
                 const int wanted = !may ? -1 : eligible(pair[0]) ? 0 : eligible(pair[1]) ? 1 : -1;
                 broken += device_motion_pad(use, pair, mode, wii_remote, accelerometer) == wanted ? 0u : 1u;
             }
@@ -2300,13 +2305,17 @@ void test_device_motion() {
     for (std::size_t s = 0; s < galaxy::input::kControlSchemeCount; ++s) {
         const auto scheme = static_cast<ControlScheme>(s);
         if (!galaxy::input::scheme_is_gamepad(scheme)) continue;
-        for (const bool own : {false, true}) {
+        for (const bool reports : {false, true}) {
             galaxy::ui::ControlsSensors have;
-            have.own_gyro = own;
+            have.own_gyro = reports;
             have.device = have.device_on = true;
             const auto got = galaxy::ui::with_device_motion(scheme, have);
-            expect(got.gyro == !own && got.sensors == !own,
-                   ("borrowing goes by the controller's own gyroscope, family " + std::to_string(s)).c_str());
+            const bool used = reports && galaxy::input::scheme_has_motion(scheme);
+            expect(got.gyro == !used && got.sensors == !used,
+                   ("borrowing goes by the gyroscope the game uses, family " + std::to_string(s)).c_str());
+            const std::array<MotionPad, 1> one{MotionPad{true, reports, false, true, scheme}};
+            expect((device_motion_pad(galaxy::DeviceMotionUse::Auto, one, galaxy::RuntimeInputMode::Auto, false, true) == 0) == !used,
+                   ("and so does the borrower, family " + std::to_string(s)).c_str());
         }
     }
 

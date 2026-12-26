@@ -19,7 +19,15 @@ struct MotionPad {
     bool own_gyro = false;       // it reports a gyroscope of its own
     bool second_player = false;  // co-star mode's player 2
     bool built_in = false;       // part of the device itself (DeviceMotion.builtIn)
+    ControlScheme scheme = ControlScheme::Xbox;
 };
+
+// Whether the game uses a gyroscope of this controller: it reports one and its family plays by motion. A pad of another
+// family that reports one (an Xbox or generic pad, a handheld's built-in controls listed with the device's sensors) is
+// as a pad without: the game reads nothing from it.
+[[nodiscard]] constexpr bool game_uses_own_gyro(ControlScheme scheme, bool reports_one) noexcept {
+    return reports_one && scheme_has_motion(scheme);
+}
 
 // The slot the device's sensors move under the setting (`use`), or -1. Auto lends to a built-in pad alone. A real Wii Remote, the Phone and the keyboard modes never borrow; a
 // player-1 controller with a gyroscope of its own keeps the device's sensors off (never both). Gravity is what tilts
@@ -33,7 +41,7 @@ struct MotionPad {
     for (std::size_t i = 0; i < pads.size(); ++i) {
         const MotionPad& pad = pads[i];
         if (!pad.connected || pad.second_player) continue;
-        if (pad.own_gyro) return -1;
+        if (game_uses_own_gyro(pad.scheme, pad.own_gyro)) return -1;
         if (borrower < 0 && (use == DeviceMotionUse::On || pad.built_in)) borrower = static_cast<int>(i);
     }
     return borrower;

@@ -893,6 +893,11 @@ void poll_pad_motion(std::size_t index, SDL_Gamepad* gamepad) {
     if (source.by_events || !source.has_gyro || source.android) {
         return;
     }
+#if defined(__ANDROID__)
+    if (index == g_borrower) {
+        return;  // the device's sensors move it: never both
+    }
+#endif
     float gyro[3]{};
     if (!SDL_GetGamepadSensorData(gamepad, SDL_SENSOR_GYRO, gyro, 3)) {
         return;
@@ -1067,6 +1072,7 @@ bool choose_motion_borrower(const galaxy::RuntimeSettings& settings, bool wii_re
         pads[i].built_in = built_in_pad(gamepad);
         any_built_in = any_built_in || pads[i].built_in;
         pads[i].own_gyro = g_device_motion_on && pad_own_gyro(i, gamepad);
+        pads[i].scheme = scheme_of(gamepad);
         ++connected;
         if (newest == kMaxPads || SDL_GetGamepadID(gamepad) > SDL_GetGamepadID(g_gamepads[newest])) {
             newest = i;

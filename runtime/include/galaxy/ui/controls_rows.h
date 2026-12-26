@@ -6,6 +6,7 @@
 // Every row here is one of galaxy/ui/settings_keys.inc by its name; settings_transaction_tests.cpp holds the two together.
 
 #include "galaxy/runtime_settings.h"
+#include "galaxy/input/device_motion.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/ui/settings_transaction.h"
 
@@ -59,17 +60,17 @@ struct ControlsSensors {
     bool sensors = false;
     bool gyro = false;
     bool touch = false;
-    bool own_gyro = false;   // this controller reports a gyroscope of its own, whatever its family
+    bool own_gyro = false;   // this controller reports a gyroscope of its own (used only by input::game_uses_own_gyro)
     bool device = false;     // this device can lend its own sensors to a controller (Android)
     bool device_on = false;  // and the player has asked it to (RuntimeSettings::device_motion)
     bool device_gyroscope = true;
     bool stands_in = false;  // the rows set SchemeTuning's stand_in_ choices (with_device_motion)
 };
 
-// `have` with what the device lends: a controller with no gyroscope of its own, while the setting is on, has the
+// `have` with what the device lends: a controller whose own gyroscope the game does not use, while the setting is on, has the
 // device's sensors, and their rows.
 inline ControlsSensors with_device_motion(input::ControlScheme scheme, ControlsSensors have) {
-    if (have.device && have.device_on && input::scheme_is_gamepad(scheme) && !have.own_gyro) {
+    if (have.device && have.device_on && input::scheme_is_gamepad(scheme) && !input::game_uses_own_gyro(scheme, have.own_gyro)) {
         have.sensors = true;
         have.gyro = have.device_gyroscope;
         have.stands_in = !input::scheme_has_motion(scheme);
