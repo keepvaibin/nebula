@@ -299,6 +299,7 @@ unit/game	native_binder_tests
 unit/game	native_blue_noise_tests
 unit/game	native_camera_frame_tests
 unit/game	native_category_list_tests
+unit/game	native_coconut_comeback_tests
 unit/game	native_collision_index_tests
 unit/game	native_cpu_level_tests
 unit/game	native_cutscene_skip_bound_tests

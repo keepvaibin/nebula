@@ -769,6 +769,10 @@ namespace MR {
         return pInfo != nullptr ? pInfo->isSeen() : !pJudge->isJudgedUnseen(pActor->mPosition, 0.0f, 0);
     }
 
+    bool isOutOfPicture(const LiveActor* pActor) {
+        return MR::getClippingDirector()->mActorHolder->find(pActor)->isOutOfPicture();
+    }
+
     bool isInvalidClipping(const LiveActor* pActor) {
         return pActor->mFlag.mIsInvalidClipping;
     }

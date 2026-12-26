@@ -12,8 +12,10 @@ public:
     virtual void initAfterPlacement() override;
     virtual void startClipped() override;
     virtual void control() override;
-    // What leaving sight does: in ReplaceReady it stands again where it waits; a respawning one goes to its spawn.
+    // What leaving sight does: a nut breaking or sinking, and one that respawns then (Obj_arg1), goes to its spawn.
     void leaveSight();
+    // In ReplaceReady, asked every step: with no demo playing and its spawn off the player's screen it stands there again.
+    void tryComeBack();
     SeenEdge mSeenEdge;  // the trigger of its startClipped rule with G5's switch on
     virtual void calcAndSetBaseMtx() override;
     virtual void attackSensor(HitSensor* pSender, HitSensor* pReceiver) override;

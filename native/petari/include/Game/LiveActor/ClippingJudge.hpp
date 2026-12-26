@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/LiveActor/PictureVolume.hpp"
 #include "Game/NameObj/NameObj.hpp"
 #include <nebula_geometry.hpp>
 
@@ -26,6 +27,9 @@ public:
     bool isJudgedUnseen(const Vec3f& rPos, f32 radius, s32 farClipLevel) const;
     // Outside the draw volume (the camera's near plane, level 0's far Z): a clipped actor is not drawn.
     bool isJudgedToClipDraw(const Vec3f& rPos, f32 radius) const;
+    // No part of the ball is on the player's own screen, in this step and in the one before (the pictures between two steps
+    // are drawn from cameras between theirs): for a rule that waits to change a thing unseen.
+    bool isOutOfPicture(const Vec3f& rPos, f32 radius) const;
     // The draw volume's near clip this step (nebula_view_policy.h drawNearClip of MR::getNearZ).
     f32 getDrawNearClip() const {
         return mDrawNearClip;
@@ -47,6 +51,8 @@ private:
     f32 mDrawNearClip;
     bool mRunAll;
     u32 mStep;
+    PictureVolume mPicture;
+    PictureVolume mPictureBefore;  // the step before's
 };
 
 namespace MR {

@@ -160,6 +160,12 @@ native_test(native_gravity_bound_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/gravit
 target_compile_definitions(native_gravity_bound_tests PRIVATE NEBULA_PLAIN_MODULE=1)
 # The reference volume the rules' "seen" asks holds every offered shape's picture (G5.1, header only).
 native_test(native_reference_volume_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/reference_volume_tests.cpp")
+# Coconuts come back once their place is off the player's screen, on every shape of screen, never on it: the nut's own code
+# and the game's own clipping in a small world (clipping_world.hpp).
+native_test(native_coconut_comeback_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/coconut_comeback_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/MapObj/CocoNut.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
 # The picture's shape on every display (DisplayShape.hpp, LayoutAspect::canvasFor, Ui::edgeOffset, Ui::cinemaBar): at 4:3,
 # 3:2, 16:10, 16:9, 21:9, 32:9, 5:4, an iPad and a phone held upright the canvas covers the picture, edges are flush, the
 # 3D view and the 2D agree, pointers come back to the pixel and pane effects stay on their panes; and the game's code that

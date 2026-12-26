@@ -1,0 +1,161 @@
+{
+  "harness": 1,
+  "name": "7208-coconut-comes-back",
+  "about": "On a 16:9 screen the beach's coconut, fallen and then sunk, stays gone while its place is watched and stands there again a second after the camera has turned 70 degrees aside. In 2.0.0 it came back only once its place had left the volume of every screen, 96:9 wide and 9:21 tall: never, near a small planet.",
+  "proves": [
+    "kernel.hook.before",
+    "kernel.hook.after",
+    "kernel.field",
+    "services.inspect",
+    "draw.view"
+  ],
+  "mods": [
+    "../mods/clip-back"
+  ],
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7600
+      ]
+    },
+    {
+      "at": 270,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7602
+      ]
+    },
+    {
+      "at": 560,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 570,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7601
+      ]
+    },
+    {
+      "at": 630,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 640,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7600
+      ]
+    },
+    {
+      "at": 660,
+      "picture": "back"
+    },
+    {
+      "at": 700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7603
+      ]
+    },
+    {
+      "at": 890,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 900,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7601
+      ]
+    },
+    {
+      "at": 960,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 980,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.clip-back.nuts",
+      "is": 1
+    },
+    {
+      "fact": "mod.clip-back.nuts_there",
+      "at_most": 0,
+      "when": "first"
+    },
+    {
+      "fact": "mod.clip-back.gone_unseen",
+      "is": 0,
+      "frames": [
+        600,
+        660
+      ]
+    },
+    {
+      "fact": "mod.clip-back.gone_unseen",
+      "is": 0,
+      "frames": [
+        930,
+        980
+      ]
+    },
+    {
+      "fact": "mod.clip-back.came_back",
+      "at_least": 2,
+      "when": "last"
+    },
+    {
+      "fact": "mod.clip-back.popped_in",
+      "is": 0,
+      "when": "all"
+    }
+  ]
+}

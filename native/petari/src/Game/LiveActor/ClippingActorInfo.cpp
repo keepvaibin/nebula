@@ -111,6 +111,10 @@ bool ClippingActorInfo::isSeen() {
     return mSeen;
 }
 
+bool ClippingActorInfo::isOutOfPicture() const {
+    return MR::getClippingJudge()->isOutOfPicture(*mCenter, mRadius);
+}
+
 bool ClippingActorInfo::isGroundShown() {
     if (!mGroundFound) {
         mGroundFound = true;

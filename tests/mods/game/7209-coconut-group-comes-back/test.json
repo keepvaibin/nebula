@@ -1,0 +1,161 @@
+{
+  "harness": 1,
+  "name": "7209-coconut-group-comes-back",
+  "about": "The same for the 20 coconuts of the hourglass galaxy, six of which sleep and wake as one group: in 2.0.0 none of the six came back unless all of them had left every screen's volume together.",
+  "proves": [
+    "kernel.hook.before",
+    "kernel.hook.after",
+    "kernel.field",
+    "services.inspect",
+    "draw.view"
+  ],
+  "mods": [
+    "../mods/clip-back"
+  ],
+  "stage": {
+    "name": "SandClockGalaxy",
+    "scenario": 3
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7600
+      ]
+    },
+    {
+      "at": 270,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7602
+      ]
+    },
+    {
+      "at": 560,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 570,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7601
+      ]
+    },
+    {
+      "at": 630,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 640,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7600
+      ]
+    },
+    {
+      "at": 660,
+      "picture": "back"
+    },
+    {
+      "at": 700,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7603
+      ]
+    },
+    {
+      "at": 890,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 900,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7601
+      ]
+    },
+    {
+      "at": 960,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7604
+      ]
+    },
+    {
+      "at": 980,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.clip-back.nuts",
+      "is": 20
+    },
+    {
+      "fact": "mod.clip-back.nuts_there",
+      "at_most": 19,
+      "when": "first"
+    },
+    {
+      "fact": "mod.clip-back.gone_unseen",
+      "is": 0,
+      "frames": [
+        600,
+        660
+      ]
+    },
+    {
+      "fact": "mod.clip-back.gone_unseen",
+      "is": 0,
+      "frames": [
+        930,
+        980
+      ]
+    },
+    {
+      "fact": "mod.clip-back.came_back",
+      "at_least": 2,
+      "when": "last"
+    },
+    {
+      "fact": "mod.clip-back.popped_in",
+      "is": 0,
+      "when": "all"
+    }
+  ]
+}

@@ -39,6 +39,8 @@ public:
     // The rules' "seen" with G5's switch on: the clipping sphere in the reference volume at the level isJudgedToClip
     // uses, judged once a step and kept for it.
     bool isSeen();
+    // The clipping sphere is off the player's own screen (ClippingJudge::isOutOfPicture).
+    bool isOutOfPicture() const;
     void setTypeToSphere(f32, const Vec3f*);
     void setGroupClippingNo(const TableIter&);
 

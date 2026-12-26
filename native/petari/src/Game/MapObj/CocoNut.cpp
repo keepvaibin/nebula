@@ -96,6 +96,11 @@ void CocoNut::initAfterPlacement() {
 void CocoNut::startClipped() {
     leaveSight();
     LiveActor::startClipped();
+
+    // Still waiting (a demo plays, or its spawn is on the screen): it stays awake, or it would miss the step it may come back.
+    if (isNerve(GET_NERVE(CocoNut, CocoNutNrvReplaceReady))) {
+        MR::invalidateClipping(this);
+    }
 }
 
 // With G5's switch on, its startClipped rule from its own step.
@@ -107,27 +112,35 @@ void CocoNut::control() {
 
 void CocoNut::leaveSight() {
     if (isNerve(GET_NERVE(CocoNut, CocoNutNrvReplaceReady))) {
-        if (!MR::isDemoActive()) {
-            mFallSpeed = 0.0f;
-            mMoveSpeed = 0.0f;
-            mAreaVelocity.zero();
-            mVelocity.zero();
-            MR::onBind(this);
-            MR::onCalcGravity(this);
-            MR::showModel(this);
-            MR::validateHitSensors(this);
-
-            if (!mSphericalShadow) {
-                mIsBindOff = false;
-                setNerve(GET_NERVE(CocoNut, CocoNutNrvWait));
-            } else {
-                setNerve(GET_NERVE(CocoNut, CocoNutNrvWaitOnBind));
-            }
-        }
-    } else if (mRespawnWhenOutOfView) {
+        tryComeBack();
+    } else if (mRespawnWhenOutOfView || isNerve(GET_NERVE(CocoNut, CocoNutNrvBreak)) || isNerve(GET_NERVE(CocoNut, CocoNutNrvInWater))) {
         statusToHide();
         mPosition.set(mSpawnPosition);
         setNerve(GET_NERVE(CocoNut, CocoNutNrvReplaceReady));
+        tryComeBack();
+    }
+}
+
+void CocoNut::tryComeBack() {
+    if (MR::isDemoActive() || !MR::isOutOfPicture(this)) {
+        return;
+    }
+
+    mFallSpeed = 0.0f;
+    mMoveSpeed = 0.0f;
+    mAreaVelocity.zero();
+    mVelocity.zero();
+    MR::onBind(this);
+    MR::onCalcGravity(this);
+    MR::showModel(this);
+    MR::validateHitSensors(this);
+    MR::validateClipping(this);
+
+    if (!mSphericalShadow) {
+        mIsBindOff = false;
+        setNerve(GET_NERVE(CocoNut, CocoNutNrvWait));
+    } else {
+        setNerve(GET_NERVE(CocoNut, CocoNutNrvWaitOnBind));
     }
 }
 
@@ -905,6 +918,8 @@ void CocoNut::exeBreak() {
 
 void CocoNut::exeReplaceReady() {
     if (MR::isFirstStep(this)) {
-        MR::validateClipping(this);
+        MR::invalidateClipping(this);
     }
+
+    tryComeBack();
 }

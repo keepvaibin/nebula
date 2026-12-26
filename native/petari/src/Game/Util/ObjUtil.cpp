@@ -67,6 +67,10 @@ bool MR::isJudgedUnseen100m(const Vec3f& rCenter, f32 radius) {
     return MR::getClippingJudge()->isJudgedUnseen(rCenter, radius, 6);
 }
 
+bool MR::isOutOfPicture(const Vec3f& rCenter, f32 radius) {
+    return MR::getClippingJudge()->isOutOfPicture(rCenter, radius);
+}
+
 // Seen: inside the run volume, the same on every screen (P-243), not the window's picture.
 bool MR::isSeenOnScreen(const Vec3f& rPos) {
     return !MR::getClippingJudge()->isJudgedUnseen(rPos, 0.0f, 0);
