@@ -2454,6 +2454,26 @@ void finish_stall_dump() {
 }
 #endif
 
+// The settings' first opening asks whether the vendors' files are the pinned ones (DLSS and XeSS: up to 200 MB to hash, 0.6 s
+// of a fast processor on the game's thread). They are looked at here, once the game draws, on a thread that takes only the
+// processor's and the disk's idle time; the menu finds the answers in memory (vendor_download::installed). Opened before this
+// is through, it reads what is left by itself. Direct3D 11 runs none of them, so nothing is read there.
+#if defined(NEBULA_HOST_RENDERER)
+void look_at_vendor_files() {
+#if defined(_WIN32) && !defined(NEBULA_GPU_D3D11)
+    std::thread([] {
+        galaxy::host::lower_current_thread_priority();
+        (void)SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        namespace window = galaxy::render::host_window;
+        (void)window::dlss_files_present();
+        (void)window::dlss_rr_files_present();
+        (void)window::frame_generation_files_present();
+        (void)window::xess_files_present();
+    }).detach();
+#endif
+}
+#endif
+
 // ST1: the player is asked, on a thread of its own (the loop that found the stall goes on watching), whether to start
 // again. Yes: the loop ends the game with a new start (finish_and_exit(true), whose waits are each bounded).
 std::atomic<bool> gHangRestart{false};
@@ -9062,6 +9082,7 @@ int main(int argc, char** argv) {
         if (!first_frame && gSubmissions.load(std::memory_order_relaxed) != 0u) {
             first_frame = true;
             boot_mark("first game frame");
+            look_at_vendor_files();
         }
         if (Clock::now() < next_report) {
             continue;

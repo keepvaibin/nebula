@@ -469,6 +469,18 @@ int main() {
                   vd::installed(Package::Dlss, folder) && vd::missing_megabytes(Package::Dlss, folder) == 0u,
               "and only it is read: the package is whole");
         vd::acknowledge();
+        // Looked at by another thread first (host_main.cpp, look_at_vendor_files): the menu's question then reads nothing. Shown
+        // by a file changed behind the size and time it was seen with.
+        const auto ahead = root / "ahead";
+        std::filesystem::copy(folder, ahead);
+        std::thread([&ahead] { (void)vd::installed(Package::Dlss, ahead); }).join();
+        const auto seen = std::filesystem::last_write_time(ahead / "sl.dlss.dll");
+        {
+            std::ofstream out(ahead / "sl.dlss.dll", std::ios::binary);
+            out << std::string(upscaler.size(), 'x');
+        }
+        std::filesystem::last_write_time(ahead / "sl.dlss.dll", seen);
+        check(vd::installed(Package::Dlss, ahead), "an answer another thread has got is in memory: nothing is read again");
         // A damaged file of the right size is not taken for the pinned one (I-17).
         std::string damaged = upscaler;
         damaged[500000] = static_cast<char>(damaged[500000] ^ 1);

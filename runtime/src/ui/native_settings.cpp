@@ -6886,8 +6886,11 @@ bool frame_generation_offered() {
     if (host_window::upscaler_caps().frame_generation) {
         return true;
     }
-    static const bool installed = host_window::frame_generation_files_present();
-    return (installed && host_window::upscaler_caps().dlss) || dlss_frames_download_offered();
+    if (host_window::upscaler_caps().dlss) {  // first: without DLSS (Direct3D 11 always) no file is read
+        static const bool installed = host_window::frame_generation_files_present();
+        if (installed) return true;
+    }
+    return dlss_frames_download_offered();
 }
 
 // DLSS or XeSS chosen before it is installed is not applied: it stays a change of the draft's, and the menu asks to
