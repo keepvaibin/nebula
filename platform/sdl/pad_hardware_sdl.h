@@ -24,6 +24,7 @@ namespace galaxy::sdl {
         hardware.motors = SDL_GetBooleanProperty(has, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
     }
     hardware.wireless = SDL_GetGamepadConnectionState(pad) == SDL_JOYSTICK_CONNECTION_WIRELESS;
+    hardware.call(SDL_GetGamepadName(pad));
     return hardware;
 }
 

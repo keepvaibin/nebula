@@ -683,6 +683,7 @@ void open_gamepad(GCController* controller) {
         }
         // The system says no more of a controller's link than that it is one of the device's own (isAttachedToDevice).
         g_input.hardware[index] = {};
+        g_input.hardware[index].call(controller.vendorName.UTF8String);
         if (@available(macOS 11.0, *)) {
             g_input.hardware[index].light = controller.light != nil;
             g_input.hardware[index].motors = controller.haptics != nil;
