@@ -212,6 +212,12 @@ fn the_disc_cooks() {
         let most = (0..entries).map(|i| word(&file, 5 + 3 * i)).max().unwrap_or(0);
         let stack = (0..entries).map(|i| word(&file, 6 + 3 * i)).max().unwrap_or(0);
         println!("{}: {entries} entries, {} bytes, tracks at most {most}, stack at most {stack}", member.path, word(&file, 3));
+        // Every phrase's own form: its children, and room for their notes (all but ME_TALKBLN_EXCLA, which plays none).
+        assert_eq!(entries, DISC_PHRASES.len());
+        for (i, &children) in DISC_PHRASES.iter().enumerate() {
+            assert_eq!(word(&file, 6 + 3 * i), 1 + u32::from(children), "phrase {i}");
+            assert_eq!(word(&file, 7 + 3 * i), u32::from(children != 0), "phrase {i}");
+        }
     }
 }
 
@@ -266,6 +272,120 @@ fn a_me_stack_bound_counts_calls_loops_and_children() {
     // A call to itself nests without end.
     let bytes = [0, 0, 0, 1, 0, 0, 0, 8, 0x31, 0x00, 0x00, 0x08, 0x24];
     assert!(me_program(&bytes).is_err());
+}
+
+/// A BME of `phrases`, each the number of its child tracks: the form of the game's own (a phrase without children only
+/// ends; every other opens its children and ends, and each child only calls a note's definition, then ends). The phrase
+/// itself calls nothing, so its room comes from its children alone.
+fn a_games_me_program(phrases: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let head = 4 + 4 * phrases.len();
+    let (child, note) = (head, head + 6);
+    let at24 = |to: usize| [(to >> 16) as u8, (to >> 8) as u8, to as u8];
+    let mut code = vec![0x40];
+    code.extend(at24(note)); // child: a note by its definition, velocity 100
+    code.extend([100, 0x24]);
+    code.extend([0x70, 0x86, 60, 0x71]); // the definition: key 60
+    bytes.extend((phrases.len() as u32).to_be_bytes());
+    for &children in phrases {
+        bytes.extend(((head + code.len()) as u32).to_be_bytes());
+        for c in 0..children {
+            code.extend([0x10, c]);
+            code.extend(at24(child));
+        }
+        code.push(0x24);
+    }
+    bytes.extend(code);
+    bytes
+}
+
+/// The game walks a phrase's program itself for the room its calls need (SoundDataCheck::meStackNeed): its table of operand
+/// bytes is this cook's.
+#[test]
+fn me_operands_are_the_games() {
+    let source = include_str!("../../../../native/petari/src/Game/Sound/SoundDataCheck.cpp");
+    let table = &source[source.find("cMeOperands[0xa0] = {").unwrap()..];
+    let table = &table[table.find('{').unwrap() + 1..table.find('}').unwrap()];
+    let theirs: Vec<usize> = table
+        .lines()
+        .flat_map(|l| l.split("//").next().unwrap().split(','))
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    let ours: Vec<usize> = (0..0xA0u8)
+        .map(|code| {
+            let mut b = vec![0; 512]; // room for the note list an operand of zeros names
+            b[0] = code;
+            me_op(&b, 0).unwrap().end - 1
+        })
+        .collect();
+    assert_eq!(theirs, ours);
+}
+
+/// The child tracks of the disc's 40 phrases, in the table's order (the same on all three discs); ME_TALKBLN_EXCLA has none
+/// and plays nothing.
+#[rustfmt::skip]
+const DISC_PHRASES: [u8; 40] = [
+    1, 1, 2, 1, 2, 2, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 4, 1, 1, 1, 1, 1, 1,
+];
+
+/// A phrase's room is its children's need too, however little it calls itself: 2.0.0 cooked 0 for every child, so the game
+/// dropped every note of every phrase.
+#[test]
+fn every_me_phrase_has_room_for_its_childrens_notes() {
+    let file = me_program(&a_games_me_program(&DISC_PHRASES)).unwrap();
+    assert_eq!(word(&file, 2), 40);
+    for (i, &children) in DISC_PHRASES.iter().enumerate() {
+        let (tracks, stack) = (word(&file, 6 + 3 * i), word(&file, 7 + 3 * i));
+        assert_eq!(tracks, 1 + u32::from(children), "phrase {i}");
+        assert_eq!(stack, u32::from(children != 0), "phrase {i}");
+    }
+}
+
+/// The deepest track counts wherever it hangs, and a program opened from several places has one answer in any order.
+#[test]
+fn a_me_stack_bound_is_the_deepest_tracks() {
+    // A (8): open 0 at B, end. B (0x0E): call C, open 0 at D, end. C (0x18): return. D (0x19): loop 2, loop 2, call C, loop
+    // end twice, end.
+    #[rustfmt::skip]
+    let bytes = [
+        0, 0, 0, 1, 0, 0, 0, 8,       // one entry, at 8
+        0x10, 0x00, 0x00, 0x00, 0x0E, // 0x08: A
+        0x24,                         // 0x0D
+        0x31, 0x00, 0x00, 0x18,       // 0x0E: B
+        0x10, 0x00, 0x00, 0x00, 0x19, // 0x12
+        0x24,                         // 0x17
+        0x32,                         // 0x18: C
+        0x33, 0x00, 0x02,             // 0x19: D
+        0x33, 0x00, 0x02,             // 0x1C
+        0x31, 0x00, 0x00, 0x18,       // 0x1F
+        0x34, 0x34,                   // 0x23
+        0x24,                         // 0x25
+    ];
+    let needs = [(0x08usize, 3u32), (0x0E, 3), (0x19, 3), (0x18, 0)];
+    for first in 0..needs.len() {
+        let (mut memo, mut open) = (HashMap::new(), HashSet::new());
+        for k in 0..needs.len() {
+            let (start, need) = needs[(first + k) % needs.len()];
+            assert_eq!(me_stack_bound(&bytes, start, &mut memo, &mut open).unwrap(), need, "{start:#x} from {first}");
+        }
+        assert!(open.is_empty());
+    }
+    assert_eq!(word(&me_program(&bytes).unwrap(), 7), 3);
+}
+
+/// Tracks that open one another without end are refused, by either count, and never counted as needing nothing.
+#[test]
+fn me_tracks_that_open_themselves_are_refused() {
+    // Itself; and A opens B, B opens A.
+    let own: &[u8] = &[0, 0, 0, 1, 0, 0, 0, 8, 0x10, 0x00, 0x00, 0x00, 0x08, 0x24];
+    let pair: &[u8] =
+        &[0, 0, 0, 1, 0, 0, 0, 8, 0x10, 0x00, 0x00, 0x00, 0x0E, 0x24, 0x10, 0x00, 0x00, 0x00, 0x08, 0x24];
+    for bytes in [own, pair] {
+        let counted = me_stack_bound(bytes, 8, &mut HashMap::new(), &mut HashSet::new());
+        assert!(format!("{:#}", counted.unwrap_err()).contains("opens itself"));
+        assert!(me_program(bytes).is_err());
+    }
 }
 
 /// The names of a cooked archive: items with a name, in order, each once; an item only in the table has none.
