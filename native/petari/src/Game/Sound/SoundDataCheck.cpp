@@ -40,22 +40,6 @@ namespace {
         return code != SEQ_RETURN && code != SEQ_JUMP && code != SEQ_JUMP_TABLE && code != SEQ_FINISH;
     }
 
-    // The bytes after each Me operation's code, as MeTrack::parse reads them (the cook's me_op; its test compares the two).
-    // clang-format off
-    const u8 cMeOperands[0xa0] = {
-        1, 1, 2, 2, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x00
-        4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x10
-        1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0, 0,  // 0x20
-        3, 3, 0, 2, 0, 3, 3, 0, 0, 0, 3, 3, 0, 0, 0, 0,  // 0x30
-        4, 5, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x40
-        1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 2, 2, 1, 2, 0, 0,  // 0x50
-        1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0,  // 0x60
-        0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0,  // 0x70
-        0, 3, 3, 3, 1, 0, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0,  // 0x80
-        3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  // 0x90
-    };
-    // clang-format on
-
     // Past this many nested calls and loops a Me program nests without end: the cook refuses it.
     const u32 cMeStackLimit = 4096;
 

@@ -303,7 +303,7 @@ fn a_games_me_program(phrases: &[u8]) -> Vec<u8> {
 /// bytes is this cook's.
 #[test]
 fn me_operands_are_the_games() {
-    let source = include_str!("../../../../native/petari/src/Game/Sound/SoundDataCheck.cpp");
+    let source = include_str!("../../../../native/petari/include/Game/Sound/MeTrack.hpp");
     let table = &source[source.find("cMeOperands[0xa0] = {").unwrap()..];
     let table = &table[table.find('{').unwrap() + 1..table.find('}').unwrap()];
     let theirs: Vec<usize> = table
