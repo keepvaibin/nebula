@@ -1,0 +1,90 @@
+// svc.xr 1.0 against the tests' stand-in runtime, by the steps of play: refusals, the session, head, eyes and hands,
+// haptics, the settings, a lost headset, a second session, stop.
+use svc.xr
+use svc.viewport
+
+var frames = 0
+// The harness presses B after each picture: the next phase.
+var phase = 0
+var lost = false
+
+hook after MarioActor::movement() {
+    if MR::testSystemTriggerB() {
+        phase += 1
+        frames = 0
+    }
+    frames += 1
+    // A session left running: the harness takes the mod out under it.
+    if phase == 5 and frames == 900 {
+        log fact "third" xr.start()
+    }
+    if phase == 5 and frames == 2300 {
+        log fact "shot" "leave"
+    }
+    if phase == 5 and frames == 1400 {
+        log fact "shot" "third"
+    }
+    if phase == 0 and frames == 1400 {
+        log fact "off_running" xr.running()
+        log fact "off_recenter" xr.recenter()
+        log fact "off_head" xr.head() == none
+        log fact "available" xr.available()
+        log fact "shot" "flat"
+    }
+    if phase == 1 and frames == 900 {
+        log fact "started" xr.start()
+        log fact "again" xr.start()
+        log fact "no_views" viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }) == none
+        log fact "bad_scale" xr.set_world_scale(5.0)
+        log fact "bad_hud" xr.set_hud(0.1, 1.0)
+        log fact "bad_vignette" xr.set_vignette(2.0)
+        log fact "good_scale" xr.set_world_scale(0.01)
+        log fact "good_hud" xr.set_hud(2.0, 1.6)
+    }
+    if phase == 1 and frames == 1400 {
+        log fact "running" xr.running()
+        if let head = xr.head(), let left = xr.eye(xr.LEFT), let right = xr.eye(xr.RIGHT) {
+            let across = right.position - left.position
+            log fact "eyes_apart" sqrt(across.x * across.x + across.y * across.y + across.z * across.z)
+            log fact "left_out" left.fov_left
+            log fact "left_in" left.fov_right
+            log fact "head_ahead_y" head.forward.y
+        }
+        if let hand = xr.hand(xr.RIGHT) {
+            log fact "trigger" hand.trigger
+            log fact "stick_x" hand.stick_x
+            log fact "buttons" hand.buttons
+        }
+        log fact "bad_hand" xr.hand(5) == none
+        log fact "bad_pulse" xr.haptic(xr.LEFT, 2.0, 1.0)
+        log fact "pulse" xr.haptic(xr.LEFT, 0.5, 0.2)
+        log fact "shot" "stereo"
+    }
+    if phase == 2 and frames == 900 {
+        xr.set_vignette(1.0)
+        xr.recenter()
+    }
+    if phase == 2 and frames == 1400 {
+        log fact "shot" "vignette"
+    }
+    if phase == 3 and frames == 900 {
+        // The stand-in takes the headset away at a full 5 second pulse on the right hand.
+        xr.haptic(xr.RIGHT, 1.0, 5.0)
+    }
+    if phase == 3 and frames == 1400 {
+        lost = not xr.running()
+        log fact "lost" lost
+        log fact "shot" "lost"
+    }
+    if phase == 4 and frames == 900 {
+        log fact "restarted" xr.start()
+    }
+    if phase == 4 and frames == 1400 {
+        log fact "running_again" xr.running()
+        xr.stop()
+        log fact "stopped" not xr.running()
+    }
+    if phase == 4 and frames == 2000 {
+        log fact "shot" "back"
+    }
+}

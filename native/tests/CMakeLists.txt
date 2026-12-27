@@ -192,6 +192,11 @@ native_test(native_drawn_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/drawn_pa
     "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
     "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
     "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+# svc.viewport: what only another view of the split screen sees runs and is drawn.
+native_test(native_view_clipping_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/view_clipping_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
+    "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
+    "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
 # The picture's shape on every display (DisplayShape.hpp, LayoutAspect::canvasFor, Ui::edgeOffset, Ui::cinemaBar): at 4:3,
 # 3:2, 16:10, 16:9, 21:9, 32:9, 5:4, an iPad and a phone held upright the canvas covers the picture, edges are flush, the
 # 3D view and the 2D agree, pointers come back to the pixel and pane effects stay on their panes; and the game's code that

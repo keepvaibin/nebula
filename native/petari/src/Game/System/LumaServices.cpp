@@ -18,6 +18,8 @@
 #include "Game/System/LumaDrawNative.hpp"
 #include "Game/System/LumaDrawPost.hpp"
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/System/LumaViewport.hpp"
+#include "Game/System/LumaXr.hpp"
 #include "Game/System/LumaEvents.hpp"
 #include "Game/System/LumaLoader.hpp"
 #include "Game/System/LumaSave.hpp"
@@ -69,6 +71,10 @@ namespace luma {
                 {"movie", 1, 0, nullptr, "movies"},
                 {"draw.inst", 1, 0, nullptr, "draw"},
                 {"draw.view", 1, 3, nullptr, "draw"},
+                // svc.viewport
+                {"viewport", 1, 0, nullptr, "services-viewport"},
+                // svc.xr
+                {"xr", 1, 0, nullptr, "services-xr"},
                 {"draw.post", 1, 0, nullptr, "draw"},
                 {"draw.native", 1, 1, LUMA_DRAW_NATIVE_PERMISSION, "draw"},
                 {"anim", 1, 1, nullptr, "animation"},
@@ -913,6 +919,10 @@ namespace luma {
             (void)provide(luma::movie::provider());
             (void)provide(luma::draw::inst::provider());
             (void)provide(luma::draw::view::provider());
+            // svc.viewport
+            (void)provide(luma::viewport::provider());
+            // svc.xr
+            (void)provide(luma::xr::provider());
             (void)provide(luma::draw::post::provider());
             (void)provide(luma::draw::native::provider());
             (void)provide(luma::anim::provider());

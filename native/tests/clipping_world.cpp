@@ -16,6 +16,7 @@
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/System/LumaViewport.hpp"
 #include "Game/Util.hpp"
 #include "Game/Util/PlacementId.hpp"
 
@@ -690,3 +691,35 @@ namespace MR {
     void stopScene(s32) {
     }
 }  // namespace MR
+
+// The judge counts a split screen's views beside the game camera's: the one a test sets (mView), or none.
+namespace luma::viewport {
+    bool on() {
+        return ClippingWorld::sState.mView;
+    }
+    u32 clipViews(ClipView* pOut, u32 room) {
+        const ClippingWorld::State& rState = ClippingWorld::sState;
+        if (!rState.mView || room == 0) {
+            return 0;
+        }
+        Vec3f back(-rState.mViewLook.x, -rState.mViewLook.y, -rState.mViewLook.z);
+        back.scale(1.0f / sqrtf(back.dot(back)));
+        const Vec3f worldUp(0.0f, 1.0f, 0.0f);
+        Vec3f right;
+        right.cross(worldUp, back);
+        right.scale(1.0f / sqrtf(right.dot(right)));
+        Vec3f up;
+        up.cross(back, right);
+        const Vec3f* const rows[3] = {&right, &up, &back};
+        for (s32 r = 0; r < 3; r++) {
+            pOut->view.mMtx[r][0] = rows[r]->x;
+            pOut->view.mMtx[r][1] = rows[r]->y;
+            pOut->view.mMtx[r][2] = rows[r]->z;
+            pOut->view.mMtx[r][3] = -rows[r]->dot(rState.mViewEye);
+        }
+        pOut->fovY = rState.mFovy;
+        pOut->aspect = rState.mAspect * 0.5f;
+        pOut->place = rState.mViewEye;
+        return 1;
+    }
+}  // namespace luma::viewport

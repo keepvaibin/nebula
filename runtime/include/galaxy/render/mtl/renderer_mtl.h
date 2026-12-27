@@ -316,6 +316,8 @@ public:
     [[nodiscard]] bool draw_depth_pass(std::uint64_t key, TextureStore& textures) {
         return publish_scene_depth_copy(key, textures);
     }
+    // svc.xr: no OpenXR on Apple systems (galaxy/render/xr_bridge.h).
+    void xr_eye(std::uint64_t, std::uint32_t, std::uint32_t) {}
     [[nodiscard]] bool draw_frame_pass(const FramePassRequest& params, TextureStore& textures,
                                        mtl::Texture* source = nullptr);
     // A frame copy made before the list writes the frame: the frame is still the picture shown last (`shown`), as a

@@ -21,6 +21,7 @@
 #include "galaxy/math/slot_phase.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/screenshot.h"
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
@@ -3733,6 +3734,23 @@ int32_t svc_post_register(void*, const void* text, uint32_t size, uint32_t reads
 void svc_post_free(void*, uint32_t program) {
     galaxy::render::mod_post_free(program);
 }
+
+// svc.xr (galaxy/render/xr_bridge.h).
+int32_t svc_xr_present(void*) {
+    return galaxy::xr::present() ? 1 : 0;
+}
+int32_t svc_xr_start(void*) {
+    return galaxy::xr::start();
+}
+void svc_xr_stop(void*) {
+    galaxy::xr::stop();
+}
+int32_t svc_xr_sample(void*, NebulaXrSample* sample) {
+    return galaxy::xr::sample(*sample) ? 1 : 0;
+}
+void svc_xr_haptic(void*, uint32_t hand, float amplitude, float seconds) {
+    galaxy::xr::haptic(hand, amplitude, seconds);
+}
 #else
 // With no renderer nothing is drawn: every id is 0 and a list is read by nobody.
 uint32_t svc_model_register(void*, const void*, uint32_t* first_mesh) {
@@ -3782,6 +3800,19 @@ int32_t svc_post_register(void*, const void*, uint32_t, uint32_t, uint32_t* prog
     return NEBULA_POST_COMPILE;
 }
 void svc_post_free(void*, uint32_t) {}
+// svc.xr: with no renderer there is no picture for a headset.
+int32_t svc_xr_present(void*) {
+    return 0;
+}
+int32_t svc_xr_start(void*) {
+    return -1;
+}
+void svc_xr_stop(void*) {}
+int32_t svc_xr_sample(void*, NebulaXrSample* sample) {
+    *sample = NebulaXrSample{};
+    return 0;
+}
+void svc_xr_haptic(void*, uint32_t, float, float) {}
 #endif
 
 // The Mii library's file (mii_import.h) in the data folder; a Wii save folder's Mii database (or an earlier Nebula's)
@@ -8707,6 +8738,11 @@ int main(int argc, char** argv) {
     services.take_pause_request = svc_take_pause_request;
     services.post_register = svc_post_register;
     services.post_free = svc_post_free;
+    services.xr_present = svc_xr_present;
+    services.xr_start = svc_xr_start;
+    services.xr_stop = svc_xr_stop;
+    services.xr_sample = svc_xr_sample;
+    services.xr_haptic = svc_xr_haptic;
     // A mod's request screen pauses the game as Start does (services/mods.md 9, services/save.md 8).
     galaxy::mods::set_screen_pause([] { gPauseRequest.store(true, std::memory_order_release); });
     services.test_frame_step = deterministic_mode() ? svc_test_frame_step : nullptr;

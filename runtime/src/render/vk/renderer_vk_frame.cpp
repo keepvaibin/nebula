@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan renderer's scene target (renderer_vk.h): its targets, draws, clears, copies and test captures.
 
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/render/screenshot.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/render/gpu_wait.h"
@@ -1133,6 +1134,65 @@ bool RendererVk::publish_picture(std::uint64_t key, std::uint32_t width, std::ui
     textures.backend().write_view(picture.view, picture.sampled != VK_NULL_HANDLE ? picture.sampled
                                                                                  : picture.viewed->view);
     return true;
+}
+
+// svc.xr: the eye's image is the picture's size; the runtime scales it to the headset through the eye's field of view. The
+// picture is blitted to RGBA8 and its bytes copied into the runtime's image: a blit into an sRGB image would encode the
+// already encoded colour once more.
+void RendererVk::xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t serial) {
+    const auto found = pictures_.find(key);
+    if (found == pictures_.end() || !found->second.viewed) {
+        return;
+    }
+    vk::Texture& source = *found->second.viewed;
+    vk::Context& context = vk::Context::get();
+    galaxy::xr::Graphics graphics;
+    graphics.api = galaxy::xr::Api::Vulkan;
+    graphics.vk_instance = context.instance();
+    graphics.vk_physical_device = context.physical_device();
+    graphics.vk_device = context.device();
+    graphics.vk_queue_family = context.queue_family();
+    const VkImage image = (VkImage)galaxy::xr::eye_image(graphics, eye, serial, source.width, source.height);
+    if (image == VK_NULL_HANDLE) {
+        return;
+    }
+    end_scene_pass();
+    if (!xr_image_ || xr_image_->width != source.width || xr_image_->height != source.height) {
+        xr_image_ = context.create_texture(source.width, source.height, 1u, VK_FORMAT_R8G8B8A8_UNORM,
+                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                               VK_IMAGE_USAGE_SAMPLED_BIT,
+                                           false, "xr eye");
+        if (!xr_image_) {
+            return;
+        }
+    }
+    const auto change = [&](VkImage which, VkImageLayout from, VkImageLayout to) {
+        vk::image_barrier(commands_, which, VK_IMAGE_ASPECT_COLOR_BIT, from, to, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                          VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    };
+    const VkImageLayout held = source.layout;
+    change(source.image, held, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    change(xr_image_->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkOffset3D corner{static_cast<std::int32_t>(source.width), static_cast<std::int32_t>(source.height), 1};
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    blit.srcOffsets[1] = corner;
+    blit.dstSubresource = blit.srcSubresource;
+    blit.dstOffsets[1] = corner;
+    vkCmdBlitImage(commands_, source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, xr_image_->image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &blit, VK_FILTER_NEAREST);
+    change(xr_image_->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    change(image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy copy{};
+    copy.srcSubresource = blit.srcSubresource;
+    copy.dstSubresource = blit.srcSubresource;
+    copy.extent = {source.width, source.height, 1u};
+    vkCmdCopyImage(commands_, xr_image_->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &copy);
+    change(image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    change(source.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, held);
+    reset_draw_bindings();
 }
 
 bool RendererVk::publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures) {

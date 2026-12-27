@@ -678,6 +678,9 @@ namespace {
         u32 mViewIndex;
         // The move views are listed with now (Frame::moveBegin): 1 + its index in the list's moves, 0 none.
         u32 mMove = 0;
+        // Frame::window: the part of the screen the frame's views are listed inside.
+        f32 mWindow[4];
+        bool mWindowed = false;
 
         // The lights now: each number's record as a draw last took it, and its stamp (0: none), as many as the game has
         // used (the highest number, plus one); the words saying which follow the camera. A light set of the list holds
@@ -1212,6 +1215,7 @@ namespace {
         R.mSortRun = NEBULA_NONE32;
         R.mViewListed = false;
         R.mMove = 0;
+        R.mWindowed = false;
         R.mLightsDirty = true;
         R.mLightSet = NEBULA_NONE32;
         R.mAmbientPair = NEBULA_NONE32;
@@ -1359,6 +1363,8 @@ namespace Frame {
     static void seedRecorder(Recorder& rTo, const Recorder& rFrom) {
         rTo.mView = rFrom.mView;
         rTo.mViewListed = false;
+        rTo.mWindowed = rFrom.mWindowed;
+        memcpy(rTo.mWindow, rFrom.mWindow, sizeof(rTo.mWindow));
         copyGrown(rTo.mLights, rFrom.mLights);
         copyGrown(rTo.mLightStamps, rFrom.mLightStamps);
         copyGrown(rTo.mLightFollow, rFrom.mLightFollow);
@@ -2194,6 +2200,13 @@ namespace Frame {
                 rView.viewport[i] = R.mView.mViewport[i] * NEBULA_FRAME_UNITS;
                 rView.scissor[i] = R.mView.mScissor[i] * NEBULA_FRAME_UNITS;
             }
+            if (R.mWindowed && R.mTarget == 0) {
+                for (u32 i = 0; i < 4; i++) {
+                    const f32 origin = i < 2 ? R.mWindow[i] * NEBULA_FRAME_UNITS : 0.0f;
+                    rView.viewport[i] = origin + rView.viewport[i] * R.mWindow[2 + (i & 1)];
+                    rView.scissor[i] = origin + rView.scissor[i] * R.mWindow[2 + (i & 1)];
+                }
+            }
             rView.viewport[4] = R.mView.mViewport[4];
             rView.viewport[5] = R.mView.mViewport[5];
             rView.orthographic = R.mView.mOrthographic ? 1 : 0;
@@ -2842,6 +2855,14 @@ namespace Frame {
         rPass.arg0 = listOnly ? NEBULA_COPY_LIST_ONLY : 0u;
     }
 
+    void copyEye(const void* pKey, u32 eye, u32 serial) {
+        const u32 texture = RenderTexture::idOf(pKey);
+        NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_FRAME);
+        rPass.target = texture;
+        rPass.arg0 = NEBULA_COPY_XR_EYE | (eye & 1u) << NEBULA_COPY_XR_EYE_SHIFT;
+        rPass.arg1 = serial;
+    }
+
     void copyDepth(const void* pKey) {
         const u32 texture = RenderTexture::idOf(pKey);
         NebulaFramePass& rPass = addPass(NEBULA_PASS_COPY_DEPTH);
@@ -3000,6 +3021,26 @@ namespace Frame {
         R.mOpenDraw = -1;
         R.mSeam = false;
         setObject(0, 0);
+    }
+
+    void splitViews() {
+        store()->mList.flags |= NEBULA_FRAME_SPLIT_VIEWS;
+    }
+
+    void window(f32 left, f32 top, f32 width, f32 height) {
+        Recorder& R = rec();
+        R.mWindow[0] = left;
+        R.mWindow[1] = top;
+        R.mWindow[2] = width;
+        R.mWindow[3] = height;
+        R.mWindowed = true;
+        R.mViewListed = false;
+    }
+
+    void windowEnd() {
+        Recorder& R = rec();
+        R.mWindowed = false;
+        R.mViewListed = false;
     }
 
     void mirror(bool begin) {

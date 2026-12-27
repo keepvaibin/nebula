@@ -513,6 +513,7 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/mod_shader_build.cpp
     runtime/src/render/mod_shader_compile_d3d12.cpp
     runtime/src/render/mod_post.cpp
+    runtime/src/render/xr/xr_bridge.cpp
     runtime/src/render/mod_post_d3d12.cpp
     runtime/src/render/post_process.cpp
     runtime/src/render/post_process_settings.cpp
@@ -561,6 +562,8 @@ target_link_libraries(galaxy_render PRIVATE nebula_fidelityfx)
 # The renderer check reads the Vulkan headers in every Windows build (cmake/vulkan_headers.cmake).
 include(cmake/vulkan_headers.cmake)
 target_link_libraries(galaxy_render PRIVATE nebula_vulkan_headers)
+# OpenXR 1.1.65 headers (svc.xr, render/xr/xr_bridge.cpp): the runtime is loaded at run time, nothing is linked.
+target_include_directories(galaxy_render SYSTEM PRIVATE third_party/openxr/include)
 target_link_libraries(galaxy_render PUBLIC galaxy_asset_store)
 # Intel XeSS headers (Intel Simplified Software License, third_party/xess): the runtime loads the signed library from a vendor folder at run time.
 target_include_directories(galaxy_render SYSTEM PRIVATE third_party/xess/include)
@@ -1083,6 +1086,7 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/mod_shader_build.cpp
         runtime/src/render/vk/mod_shader_compile_vk.cpp
         runtime/src/render/mod_post.cpp
+        runtime/src/render/xr/xr_bridge.cpp
         runtime/src/render/vk/mod_post_vk.cpp
         runtime/src/render/vk/mod_shader_present_vk.cpp
         runtime/src/render/vk/shader_compile_vk.cpp
@@ -1110,6 +1114,7 @@ runtime/src/render/host_window_win32.cpp
         "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
     target_compile_features(galaxy_render_vk PUBLIC cxx_std_20)
     target_link_libraries(galaxy_render_vk PUBLIC galaxy_asset_store)
+    target_include_directories(galaxy_render_vk SYSTEM PRIVATE third_party/openxr/include)
     target_include_directories(galaxy_render_vk SYSTEM PRIVATE third_party/xess/include "${GALAXY_STREAMLINE_SDK}/include")
     target_compile_definitions(galaxy_render_vk PRIVATE GALAXY_STREAMLINE_VK=1)
     if(NEBULA_FSR3)
@@ -1239,6 +1244,7 @@ if(NEBULA_D3D11)
         runtime/src/render/mod_shaders.cpp
         runtime/src/render/mod_shader_build.cpp
         runtime/src/render/mod_post.cpp
+        runtime/src/render/xr/xr_bridge.cpp
         ${galaxy_render_d3d11_backend}
         "${galaxy_utility_sm50_dir}/utility_shaders_dxbc.h"
         ${galaxy_post_headers}
@@ -1253,6 +1259,7 @@ if(NEBULA_D3D11)
     target_compile_features(galaxy_render_d3d11 PUBLIC cxx_std_20)
     target_compile_definitions(galaxy_render_d3d11 PUBLIC NEBULA_GPU_D3D11=1)
     target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_vulkan_headers)
+    target_include_directories(galaxy_render_d3d11 SYSTEM PRIVATE third_party/openxr/include)
     target_link_libraries(galaxy_render_d3d11 PRIVATE galaxy_picture_codecs)
     target_link_libraries(galaxy_render_d3d11
         PUBLIC

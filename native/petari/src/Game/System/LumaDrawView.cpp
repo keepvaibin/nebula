@@ -1138,6 +1138,33 @@ namespace luma {
                 }
             }
 
+            const char* rigFaultOf(const LumaDrawViewCamera* pCamera, bool* pDead) {
+                return rigFault(pCamera, pDead);
+            }
+
+            bool rigEye(const LumaDrawViewCamera& rCamera, LumaDrawViewEye* pOut) {
+                Vec3f eye, at, up;
+                if (rCamera.rig == LUMA_DRAW_VIEW_RIG_FIXED) {
+                    eye.set(rCamera.eye[0], rCamera.eye[1], rCamera.eye[2]);
+                    at.set(rCamera.at[0], rCamera.at[1], rCamera.at[2]);
+                    up.set(rCamera.up[0], rCamera.up[1], rCamera.up[2]);
+                } else {
+                    const LiveActor* const pActor = static_cast< const LiveActor* >(rCamera.actor);
+                    if (pActor == nullptr || MR::isDead(pActor) ||
+                        !actorEye(pActor, static_cast< u32 >(rCamera.rig),
+                                  Vec3f(rCamera.offset[0], rCamera.offset[1], rCamera.offset[2]), rCamera.joint, &eye, &at, &up)) {
+                        return false;
+                    }
+                }
+                *pOut = {{eye.x, eye.y, eye.z}, {at.x, at.y, at.z}, {up.x, up.y, up.z}, rCamera.fov_y};
+                return true;
+            }
+
+            bool lookView(Mtx out, const LumaDrawViewEye& rEye) {
+                return lookAt(out, Vec3f(rEye.eye[0], rEye.eye[1], rEye.eye[2]), Vec3f(rEye.at[0], rEye.at[1], rEye.at[2]),
+                              Vec3f(rEye.up[0], rEye.up[1], rEye.up[2]));
+            }
+
             const LumaServiceProvider* provider() {
                 return &cProvider;
             }

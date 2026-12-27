@@ -1,4 +1,5 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/render/screenshot.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
@@ -3042,6 +3043,8 @@ RendererD3D12::Kept RendererD3D12::take_apart_lost_device() {
 void RendererD3D12::shutdown() {
     gpu_drains::end_play("d3d12");
     release_wait();  // what the worker still holds goes before the device
+    galaxy::xr::release_graphics();
+    xr_rtv_heap_.Reset();
     frame_gpu_.reset_scene_ema();
     frame_scene_drawn_.fill(false);
     if (fsr_swap_chain_ && swap_chain_) {
@@ -4731,6 +4734,7 @@ std::uint64_t RendererD3D12::end_frame(
     }
     // Readbacks recorded on this list complete at this signal; nothing waits for them here.
     captures_.submitted(submitted_fence);
+    galaxy::xr::frame_done();  // the eyes to the headset (svc.xr; one load with no runtime)
     // Reached only after a successful signal; presenting follows.
     if (on_submitted != nullptr) {
         on_submitted(submission_context, submitted_fence);
@@ -5963,6 +5967,59 @@ bool RendererD3D12::publish_picture(std::uint64_t key, std::uint32_t width, std:
     device_->CreateShaderResourceView(picture.viewed.Get(), &desc, cpu);
     textures.backend().publish_view(picture.view);
     return true;
+}
+
+// The eye's image is the picture's size: the runtime scales it to the headset through the eye's field of view.
+void RendererD3D12::xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t serial) {
+    const auto found = pictures_.find(key);
+    if (found == pictures_.end() || !found->second.viewed) {
+        return;
+    }
+    ID3D12Resource* const source = found->second.viewed.Get();
+    const D3D12_RESOURCE_DESC desc = source->GetDesc();
+    galaxy::xr::Graphics graphics;
+    graphics.api = galaxy::xr::Api::D3D12;
+    graphics.device = device_.Get();
+    graphics.queue = queue_.Get();
+    auto* const image = static_cast<ID3D12Resource*>(
+        galaxy::xr::eye_image(graphics, eye, serial, static_cast<std::uint32_t>(desc.Width), desc.Height));
+    if (image == nullptr) {
+        return;
+    }
+    if (!xr_rtv_heap_) {
+        D3D12_DESCRIPTOR_HEAP_DESC heap{};
+        heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heap.NumDescriptors = 1u;
+        d3d_check(device_->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&xr_rtv_heap_)), "CreateXrRtvHeap");
+    }
+    // The runtime's images are typeless (XR_KHR_D3D12_enable): the picture's encoded colour is written as it is.
+    D3D12_RENDER_TARGET_VIEW_DESC view{};
+    view.Format = kBackbufferFormat;
+    view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv = xr_rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    device_->CreateRenderTargetView(image, &view, rtv);
+    const DescriptorRing::Table table = srv_ring_.allocate(1);
+    D3D12_SHADER_RESOURCE_VIEW_DESC read{};
+    read.Format = desc.Format;
+    read.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    read.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    read.Texture2D.MipLevels = 1;
+    srv_ring_.write_view(table.cpu, source, read);
+    const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(desc.Width), static_cast<float>(desc.Height), 0.0f, 1.0f};
+    const D3D12_RECT scissor{0, 0, static_cast<LONG>(desc.Width), static_cast<LONG>(desc.Height)};
+    command_list_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    command_list_->SetGraphicsRootSignature(s_blit_root_sig.Get());
+    command_list_->SetPipelineState(blit_pipeline_.Get());
+    srv_ring_.bind(command_list_.Get());
+    command_list_->SetGraphicsRootDescriptorTable(0, table.gpu);
+    command_list_->RSSetViewports(1, &viewport);
+    command_list_->RSSetScissorRects(1, &scissor);
+    command_list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    command_list_->DrawInstanced(3, 1, 0, 0);
+    // The frame's own root signature and targets again: the list's next draws are the scene's.
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
+    invalidate_draw_bindings();
+    bind_scene();
 }
 
 bool RendererD3D12::publish_frame_pass(const FramePassRequest& params, gpu::TextureRef texture, TextureStore& textures) {

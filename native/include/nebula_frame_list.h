@@ -444,6 +444,10 @@ typedef enum NebulaPassKind {
    the target (render/core/frame_plan.h); where the next list reads it before its own copy, the renderer makes it there,
    from the frame as it stands (or the picture shown last before the list draws the frame). */
 #define NEBULA_COPY_LIST_ONLY 1u
+/* svc.xr: the picture also goes to eye (arg0 >> NEBULA_COPY_XR_EYE_SHIFT) & 1 of the headset, drawn from the located
+   frame whose serial is arg1. */
+#define NEBULA_COPY_XR_EYE 2u
+#define NEBULA_COPY_XR_EYE_SHIFT 2u
 
 /* A NEBULA_ITEM_FAR item's flags, bits NEBULA_ITEM_FAR_NEAR_SHIFT and up (4 bits, above the category's): the share of
    the drawn-whole it still keeps, in steps of 1 / NEBULA_ITEM_FAR_NEAR_STEPS, 0 none (its far share alone). A model
@@ -521,6 +525,9 @@ enum {
     NEBULA_FRAME_HAS_SCENE = 1u << 1,  /* draws a 3D scene */
     NEBULA_FRAME_HOLD = 1u << 2,       /* nothing new to show: the picture shown stays */
     NEBULA_FRAME_CAMERA_IN_WATER = 1u << 3, /* the scene's camera is inside a body of water (the game's water areas) */
+    /* The list draws its scene once for each of several views (svc.viewport, svc.xr), each copied from the frame after
+       its end: no history of one picture goes into the next, and no ray tracing. */
+    NEBULA_FRAME_SPLIT_VIEWS = 1u << 4,
 };
 
 /* Draws the game orders far to near at a camera (FRAME-MODEL 2.15, R7.2): a run of `entry_count` entries from

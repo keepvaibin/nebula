@@ -303,6 +303,8 @@ namespace Frame {
     // `listOnly`: the picture is read by this list and the next one's passes before its own copy, never later
     // (NEBULA_COPY_LIST_ONLY): the renderer makes it only where a pass of the list reads it.
     void copyFrame(const void* pKey, bool listOnly = false);
+    // copyFrame, the picture also the headset's eye's (svc.xr; NEBULA_COPY_XR_EYE), drawn from located frame `serial`.
+    void copyEye(const void* pKey, u32 eye, u32 serial);
     // The frame's depth so far as `pKey`'s picture, at full precision in the host's encoding (reversed: 1 nearest).
     void copyDepth(const void* pKey);
     void takeFrame(const void* pKey);
@@ -324,6 +326,12 @@ namespace Frame {
     void sceneEnd();
     void scene2D(bool begin);
     void mirror(bool begin);
+    // The list draws the scene once for each of several views (NEBULA_FRAME_SPLIT_VIEWS).
+    void splitViews();
+    // From window to windowEnd the frame's draws (not a target's) take their viewport and scissor inside this part of the
+    // screen (parts of it): the HUD inside one view.
+    void window(f32 left, f32 top, f32 width, f32 height);
+    void windowEnd();
     void phase(u8 phase);
     // The draws from here on are of this category (NEBULA_CATEGORY_*; 0 none): what the game draws them as.
     void category(u8 category);

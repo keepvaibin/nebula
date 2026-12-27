@@ -4,7 +4,10 @@
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Util.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/LumaViewport.hpp"
+#include <luma_viewport.h>
 #include <nebula_view_policy.h>
+#include <math.h>
 
 namespace {
     // Level 0's entry is unused: it ends at the camera's far Z.
@@ -15,6 +18,24 @@ namespace {
     // Whether they are drawn is the draw volume's, by the camera's own near plane (nebula_view_policy.h).
     const f32 cNearClip = nebula_view::cRunNearClip;
     const f32 cNearClipSubjective = nebula_view::cRunNearClipSubjective;
+
+    // svc.viewport: each open view's volumes beside the game camera's own, so nothing only a view can see is left out. A
+    // view's sides are no narrower than the reference volume's and then a margin wider: a rig's camera moves on after
+    // the step is judged. Not fields of the class, whose layout mods read.
+    const f32 cViewMargin = 1.15f;
+    u32 sViewCount;
+    Hex3f sViewRun[LUMA_VIEWPORTS_MOST][ClippingJudge::cFarClipLevelNum];
+    Hex3f sViewDraw[LUMA_VIEWPORTS_MOST];
+    PictureVolume sViewPicture[LUMA_VIEWPORTS_MOST];
+
+    bool viewRuns(const Vec3f& rPos, f32 radius, s32 level) {
+        for (u32 i = 0; i < sViewCount; i++) {
+            if (sViewRun[i][level].mayIntersectBall3(rPos, radius)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // A view's volumes per far level from the camera's matrix and the near rectangle's half `width` and `height` at
     // `nearClip`: every level shares the four side planes and the near plane; only the far plane differs.
@@ -71,22 +92,32 @@ void ClippingJudge::movement() {
 }
 
 bool ClippingJudge::isJudgedToClipFrustum(const Vec3f& rPos, f32 radius) const {
-    return !mFrustums[0].mayIntersectBall3(rPos, radius);
+    return !mFrustums[0].mayIntersectBall3(rPos, radius) && !::viewRuns(rPos, radius, 0);
 }
 
 bool ClippingJudge::isJudgedToClipFrustum(const Vec3f& rPos, f32 radius, s32 farClipLevel) const {
-    return !mFrustums[farClipLevel].mayIntersectBall3(rPos, radius);
+    return !mFrustums[farClipLevel].mayIntersectBall3(rPos, radius) && !::viewRuns(rPos, radius, farClipLevel);
 }
 
 bool ClippingJudge::isJudgedUnseen(const Vec3f& rPos, f32 radius, s32 farClipLevel) const {
-    return !mFrustums[farClipLevel].mayIntersectBall3(rPos, radius);
+    return !mFrustums[farClipLevel].mayIntersectBall3(rPos, radius) && !::viewRuns(rPos, radius, farClipLevel);
 }
 
 bool ClippingJudge::isJudgedToClipDraw(const Vec3f& rPos, f32 radius) const {
+    for (u32 i = 0; i < sViewCount; i++) {
+        if (sViewDraw[i].mayIntersectBall3(rPos, radius)) {
+            return false;
+        }
+    }
     return !mDrawFrustum.mayIntersectBall3(rPos, radius);
 }
 
 bool ClippingJudge::isOutOfPicture(const Vec3f& rPos, f32 radius) const {
+    for (u32 i = 0; i < sViewCount; i++) {
+        if (!sViewPicture[i].isOutside(rPos, radius)) {
+            return false;
+        }
+    }
     return mPicture.isOutside(rPos, radius) && mPictureBefore.isOutside(rPos, radius);
 }
 
@@ -118,6 +149,24 @@ void ClippingJudge::calcViewingVolumes(f32 farZ) {
     mPicture.make(cameraMtx, across, up, mDrawNearClip, farZ);
     if (mStep == 1) {
         mPictureBefore = mPicture;
+    }
+    sViewCount = 0;
+    if (luma::viewport::on()) {
+        luma::viewport::ClipView views[LUMA_VIEWPORTS_MOST];
+        const u32 count = luma::viewport::clipViews(views, LUMA_VIEWPORTS_MOST);
+        for (u32 i = 0; i < count; i++) {
+            const f32 half = tanf(views[i].fovY * (3.14159265358979f / 360.0f));
+            ReferenceVolume::tangents(views[i].fovY, &across, &up);
+            across = (half * views[i].aspect > across ? half * views[i].aspect : across) * ::cViewMargin;
+            up = (half > up ? half : up) * ::cViewMargin;
+            Pos3f viewMtx;
+            viewMtx.setPositionFromLookAt(views[i].view);
+            ::buildVolumes(sViewRun[i], viewMtx, nearClip, nearClip * across, nearClip * up, farZ);
+            ::buildVolumes(drawLevels, viewMtx, mDrawNearClip, mDrawNearClip * across, mDrawNearClip * up, farZ);
+            sViewDraw[i] = drawLevels[0];
+            sViewPicture[i].make(viewMtx, across, up, mDrawNearClip, farZ);
+        }
+        sViewCount = count;
     }
 }
 
