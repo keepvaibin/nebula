@@ -2,6 +2,7 @@
   "harness": 1,
   "tests": [
     "3900-mii-head",
-    "3901-content-model-place"
+    "3901-content-model-place",
+    "3902-mii-leaks"
   ]
 }

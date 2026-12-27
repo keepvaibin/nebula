@@ -453,6 +453,10 @@ typedef enum NebulaPassKind {
 #define NEBULA_ITEM_FAR_NEAR_STEPS 12u
 #define NEBULA_ITEM_FADE_STEPS 16u
 
+/* NebulaFrameItem::part of a mod's Mii head (svc.mii), from this number up: the tracer does not take the head, so the
+   game's draw of it is laid over the traced picture. The game's own Mii characters keep their numbers below. */
+#define NEBULA_PART_MOD_MII 64u
+
 /* draw.native (services/draw.md): what a native call is given, valid only during it (one struct with the mods'). */
 typedef LumaDrawNativeFrame NebulaFrame;
 
