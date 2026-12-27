@@ -83,6 +83,21 @@
   ],
   "expect": [
     {
+      "fact": "mod.game-colliders.stand_from",
+      "near": -13081,
+      "within": 2
+    },
+    {
+      "fact": "mod.game-colliders.stand_on",
+      "near": -13051,
+      "within": 2
+    },
+    {
+      "fact": "mod.game-colliders.stand_after",
+      "near": -13081,
+      "within": 2
+    },
+    {
       "fact": "mod.game-colliders.mario",
       "is": 1
     },

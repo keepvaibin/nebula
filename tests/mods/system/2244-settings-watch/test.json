@@ -66,6 +66,10 @@
   ],
   "expect": [
     {
+      "fact": "mod.sys-watch.ev_status",
+      "is": 0
+    },
+    {
       "fact": "mod.sys-watch.reduce_motion",
       "is": 0
     },

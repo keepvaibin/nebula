@@ -281,6 +281,35 @@
    "is": true
   },
   {
+   "fact": "mod.w7-stereo.eyes_apart",
+   "near": 6.4,
+   "within": 0.05
+  },
+  {
+   "fact": "mod.w7-stereo.left_out",
+   "near": 50.0,
+   "within": 0.1
+  },
+  {
+   "fact": "mod.w7-stereo.left_in",
+   "near": 40.0,
+   "within": 0.1
+  },
+  {
+   "fact": "mod.w7-stereo.trigger",
+   "near": 1.0,
+   "within": 0.01
+  },
+  {
+   "fact": "mod.w7-stereo.stick_x",
+   "near": -1.0,
+   "within": 0.01
+  },
+  {
+   "fact": "mod.w7-stereo.buttons",
+   "is": 8
+  },
+  {
    "fact": "mod.w7-stereo.bad_hand",
    "is": true
   },

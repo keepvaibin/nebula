@@ -37,6 +37,22 @@
   ],
   "expect": [
     {
+      "fact": "mod.jm-state-checks.info_stage",
+      "is": "EggStarGalaxy"
+    },
+    {
+      "fact": "mod.jm-state-checks.import_kind",
+      "is": 2
+    },
+    {
+      "fact": "mod.jm-state-checks.miss_capture_why",
+      "is": 6
+    },
+    {
+      "fact": "mod.jm-state-checks.scene_why",
+      "is": 8
+    },
+    {
       "fact": "mod.jm-state-checks.cutscene_refused",
       "is": true
     },

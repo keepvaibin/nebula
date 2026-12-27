@@ -191,6 +191,21 @@
  ],
  "expect": [
   {
+   "fact": "mod.w7-split.area_x",
+   "near": 416,
+   "within": 1
+  },
+  {
+   "fact": "mod.w7-split.area_w",
+   "near": 416,
+   "within": 1
+  },
+  {
+   "fact": "mod.w7-split.points_in_view",
+   "near": 12200,
+   "within": 900
+  },
+  {
    "fact": "mod.w7-split.bad_small",
    "is": true
   },

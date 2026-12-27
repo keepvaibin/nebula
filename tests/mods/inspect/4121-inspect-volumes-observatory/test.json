@@ -29,6 +29,26 @@
   ],
   "expect": [
     {
+      "fact": "mod.ji-more.area_count",
+      "is": 70
+    },
+    {
+      "fact": "mod.ji-more.boxes",
+      "is": 37
+    },
+    {
+      "fact": "mod.ji-more.spheres",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.cylinders",
+      "is": 32
+    },
+    {
+      "fact": "mod.ji-more.rail_count",
+      "is": 8
+    },
+    {
       "fact": "mod.ji-more.areas",
       "is": 0
     },

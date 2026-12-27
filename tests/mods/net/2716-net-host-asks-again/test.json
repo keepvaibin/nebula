@@ -44,6 +44,14 @@
   ],
   "expect": [
     {
+      "fact": "mod.net-host.again_status",
+      "is": 0
+    },
+    {
+      "fact": "mod.net-host.again_bytes",
+      "is": 17
+    },
+    {
       "fact": "mod.net-host.kept",
       "is": 1
     },

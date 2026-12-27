@@ -748,6 +748,18 @@
   ],
   "expect": [
     {
+      "fact": "mod.jm-state-stress.restores",
+      "is": 100
+    },
+    {
+      "fact": "mod.jm-state-stress.captures",
+      "is": 51
+    },
+    {
+      "fact": "mod.jm-state-stress.refusals",
+      "is": 0
+    },
+    {
       "fact": "mod.jm-state-stress.done",
       "is": true
     }

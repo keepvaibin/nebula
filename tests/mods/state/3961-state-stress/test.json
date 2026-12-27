@@ -56,6 +56,10 @@
   ],
   "expect": [
     {
+      "fact": "mod.jm-state-stress.captures",
+      "is": 51
+    },
+    {
       "fact": "mod.jm-state-stress.done",
       "is": true
     },

@@ -34,6 +34,10 @@
   ],
   "expect": [
     {
+      "fact": "mod.sys-shot.ev_status",
+      "is": 0
+    },
+    {
       "fact": "mod.sys-shot.shot",
       "is": 1
     },
