@@ -3,6 +3,7 @@
 // The Vulkan renderer (renderer_vk.h): device, swapchain, frames, present and the overlay. The scene target, draws,
 // and copies are renderer_vk_frame.cpp.
 
+#include "galaxy/render/xr_bridge.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/screenshot.h"
 #include "galaxy/path_text.h"
@@ -1978,6 +1979,8 @@ void RendererVk::shutdown() {
     const VkDevice device = context.device();
     if (device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device);
+        galaxy::xr::release_graphics();
+        xr_image_ = {};
         if (swapchain_fsr_) {
             fsr_generation_.destroy(swapchain_.handle);
         }
@@ -2486,6 +2489,7 @@ std::uint64_t RendererVk::end_frame(bool present_swap_chain, SubmissionCallback 
     frame_scene_drawn_[frame_slot_] = scene_drawn_;
     timestamp_pending_[frame_slot_] = timestamps_ != VK_NULL_HANDLE;
     captures_.submitted(fence);
+    galaxy::xr::frame_done();  // the eyes to the headset (svc.xr; one load with no runtime)
     if (on_submitted != nullptr) {
         on_submitted(submission_context, fence);
     }

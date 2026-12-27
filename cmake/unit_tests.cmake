@@ -229,6 +229,19 @@ galaxy_test(galaxy_unicode_paths_tests SOURCES ${rt}/unicode_paths_tests.cpp ${r
     LIBS galaxy_atomic_file nebula_archive)
 # Console mods the tests read as files (runtime/tests).
 target_compile_definitions(galaxy_mods_tests PRIVATE MODS_FIXTURES_DIR="${galaxy_root}/runtime/tests")
+# svc.xr's host side against the tests' stand-in OpenXR runtime (render/xr/xr_bridge_tests.cpp).
+if(WIN32 AND TARGET nebula_vulkan_headers)
+    add_library(galaxy_xr_test_runtime MODULE "${galaxy_root}/tools/test_driver/extension/xr_fake_runtime.cpp")
+    target_compile_features(galaxy_xr_test_runtime PRIVATE cxx_std_20)
+    target_include_directories(galaxy_xr_test_runtime SYSTEM PRIVATE "${galaxy_root}/third_party/openxr/include")
+    target_link_libraries(galaxy_xr_test_runtime PRIVATE nebula_vulkan_headers dxgi)
+    galaxy_test(galaxy_xr_bridge_tests SOURCES ${render_src}/xr/xr_bridge_tests.cpp ${render_src}/xr/xr_bridge.cpp
+        ${rt}/strict_json.cpp LIBS nebula_vulkan_headers d3d11 d3d12 dxgi advapi32)
+    target_include_directories(galaxy_xr_bridge_tests SYSTEM PRIVATE "${galaxy_root}/third_party/openxr/include")
+    target_include_directories(galaxy_xr_bridge_tests PRIVATE "${galaxy_root}/native/include")
+    target_compile_definitions(galaxy_xr_bridge_tests PRIVATE "XR_TEST_RUNTIME_DLL=L\"$<TARGET_FILE:galaxy_xr_test_runtime>\"")
+    add_dependencies(galaxy_xr_bridge_tests galaxy_xr_test_runtime)
+endif()
 # draw.post's registry (mod_post.cpp) without a device.
 galaxy_test(galaxy_mod_post_tests SOURCES ${render_src}/mod_post_tests.cpp ${render_src}/mod_post.cpp)
 

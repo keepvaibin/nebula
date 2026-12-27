@@ -1100,6 +1100,16 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         device_extensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
     }
     // The driver's per-heap budget (the internal-resolution memory check), where it reports one.
+#if defined(_WIN32)
+    // What an OpenXR runtime shares its eye images through (svc.xr); unused with none.
+    for (const char* name : {"VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32",
+                             "VK_KHR_external_fence_win32", "VK_KHR_win32_keyed_mutex"}) {
+        if (app.apiVersion >= VK_API_VERSION_1_1 && properties_.apiVersion >= VK_API_VERSION_1_1 &&
+            has_device_extension(physical_, name)) {
+            device_extensions.push_back(name);
+        }
+    }
+#endif
     memory_budget_ = has_device_extension(physical_, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     memory_reading_.forget();
     if (memory_budget_) {

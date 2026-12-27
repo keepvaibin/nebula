@@ -7,6 +7,12 @@ add_library(nebula_test_extension MODULE ${test_extension}/test_extension.cpp ${
     ${test_extension}/test_services.cpp ${test_extension}/data_guard.cpp ${test_extension}/process_memory.cpp ${test_extension}/heap_callers.cpp
     ${rt}/hidden_start.cpp)
 target_link_libraries(nebula_test_extension PRIVATE galaxy_runtime_abi)
+# The stand-in OpenXR runtime (GALAXY_TEST_XR_RUNTIME=harness, svc.xr's tests).
+if(WIN32 AND TARGET nebula_vulkan_headers)
+    target_sources(nebula_test_extension PRIVATE ${test_extension}/xr_fake_runtime.cpp)
+    target_include_directories(nebula_test_extension SYSTEM PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../third_party/openxr/include)
+    target_link_libraries(nebula_test_extension PRIVATE nebula_vulkan_headers dxgi)
+endif()
 # The game's switch (Game/Render/RenderPath.hpp, header only): the groups a plan's `paths` line names.
 target_include_directories(nebula_test_extension PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../../native/petari/include)
 if(WIN32)

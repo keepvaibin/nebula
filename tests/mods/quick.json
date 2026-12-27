@@ -68,6 +68,8 @@
   "varargs/1901-va-call",
   "world/2492-native-declined",
   "lumalink/script/k1-hook",
-  "lumalink/kit/kit-boot-menus"
+  "lumalink/kit/kit-boot-menus",
+  "viewport/7100-viewport-split",
+    "xr/7110-xr-stereo"
  ]
 }

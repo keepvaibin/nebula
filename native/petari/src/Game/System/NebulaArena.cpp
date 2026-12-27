@@ -18,6 +18,7 @@ extern "C" const NebulaHostServices* nebula_host(void);
 #include "Game/System/LumaWeak.hpp"
 #include "Game/System/LumaDrawInst.hpp"
 #include "Game/System/LumaDrawView.hpp"
+#include "Game/System/LumaViewport.hpp"
 #include "Game/System/LumaAnim.hpp"
 #include "Game/System/LumaPlayer.hpp"
 #include "Game/System/LumaUi.hpp"
@@ -237,6 +238,7 @@ void NebulaArena::releaseRange(const void* pStart, const void* pEnd) {
     luma::draw::inst::released(pStart, pEnd);
     luma::draw::released(pStart, pEnd);  // draw.mesh's models made in it
     luma::draw::view::released(pStart, pEnd);  // views stop following actors in it
+    luma::viewport::released(pStart, pEnd);   // svc.viewport's views likewise
     // The mods' screens made in it (ui): ended, never touched again.
     luma::ui::released(pStart, pEnd);
     luma::anim::released(pStart, pEnd);

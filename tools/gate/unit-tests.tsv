@@ -308,6 +308,7 @@ unit/windows	galaxy_windows_power_tests
 unit/windows	galaxy_work_cpu_tests
 unit/windows	galaxy_worker_pool_tests
 unit/windows	galaxy_world_lights_tests
+unit/windows	galaxy_xr_bridge_tests
 unit/game	native_alias_names_tests
 unit/game	native_arena_tests
 unit/game	native_benchmark_summary_tests
@@ -325,6 +326,7 @@ unit/game	native_cut_hold_tests
 unit/game	native_cutscene_skip_bound_tests
 unit/game	native_display_shape_tests
 unit/game	native_drawn_parts_tests
+unit/game	native_view_clipping_tests
 unit/game	native_effect_scale_tests
 unit/game	native_font_code_points_tests
 unit/game	native_formatted_name_tests

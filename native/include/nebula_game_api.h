@@ -1083,6 +1083,32 @@ typedef struct NebulaLoadCost {
    (NebulaDeviceSign::drawNotice). 0 while there is none, and while a screenshot waits to be taken. */
 #define NEBULA_SIGN_SCREENSHOT 0x80000000u
 
+/* svc.xr: what the host's OpenXR session located last (galaxy/render/xr_bridge.h). Metres, in the runtime's local space:
+   x right, y up, z back; orientations x, y, z, w; fov radians, all positive: left, right, up, down. */
+typedef struct NebulaXrEye {
+    float position[3];
+    float orientation[4];
+    float fov[4];
+} NebulaXrEye;
+
+typedef struct NebulaXrHand {
+    float position[3];
+    float orientation[4];
+    float stick[2];
+    float trigger, grip;
+    uint32_t buttons; /* LUMA_XR_BUTTON_* */
+    uint32_t tracked;
+} NebulaXrHand;
+
+typedef struct NebulaXrSample {
+    uint32_t serial; /* of the located frame; a frame list's eye pictures name it */
+    uint32_t ready;  /* 0: the session has located nothing yet */
+    float head_position[3];
+    float head_orientation[4];
+    NebulaXrEye eyes[2];
+    NebulaXrHand hands[2];
+} NebulaXrSample;
+
 typedef struct NebulaHostServices {
     uint32_t version;
     uint32_t size;
@@ -1377,6 +1403,15 @@ typedef struct NebulaHostServices {
     /* The graphics card's memory still free of what the system gives this process (the test's budget where one is set),
        in bytes; UINT64_MAX where the renderer cannot say. Game thread. Read only when size reaches past it. */
     uint64_t (*video_free_bytes)(void* user);
+
+    /* svc.xr (luma_xr.h): the player's OpenXR runtime. Game thread. xr_present: a runtime is registered (nothing is
+       loaded). xr_start: 0 when the runtime has started and has a headset. xr_sample: 0 when the runtime ended or failed
+       the session. */
+    int32_t (*xr_present)(void* user);
+    int32_t (*xr_start)(void* user);
+    void (*xr_stop)(void* user);
+    int32_t (*xr_sample)(void* user, NebulaXrSample* sample);
+    void (*xr_haptic)(void* user, uint32_t hand, float amplitude, float seconds);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

@@ -224,6 +224,9 @@ namespace ModelSys {
     // draw.view (draw.md 14): while not null, a camera (eye from world) the scene's poses draw under in
     // place of their own, in blocks never kept: the scene seen from another camera. Mirror and shadow poses keep theirs.
     extern const f32 (*mViewOverride)[4];
+    // The role of the blocks under mViewOverride: NEBULA_CAMERA_OTHER (draw.view), NEBULA_CAMERA_SCENE (svc.viewport, the
+    // scene itself from another camera).
+    extern u32 mViewOverrideRole;
 
     // G3.4 (P-040, P-146): the scene's calcAnim pass. Between the two, a model's pose that nothing outside it reads waits
     // (Model::waitPose); endPoses makes the waiting ones on the workers, each with its own walk state, before anything

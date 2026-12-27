@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The Direct3D 11 renderer (d3d11/renderer_d3d11.h): device, swap chain, frames, present, the draws' replay, samplers and
 // tables. The scene target, its passes, copies, pictures and the renderer's parts are renderer_d3d11_scene.cpp.
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/render/screenshot.h"
 #include "galaxy/game_step.h"
 #include "galaxy/render/gpu_drains.h"
@@ -517,6 +518,7 @@ RendererD3D11::Kept RendererD3D11::take_apart_lost_device() {
 void RendererD3D11::shutdown() {
     gpu_drains::end_play("d3d11");
     release_wait();  // what the worker still holds goes before the context
+    galaxy::xr::release_graphics();
     memory_.release();
     set_mod_post_compiler(nullptr, false);
     d3d11::Context& context = d3d11::Context::get();
@@ -882,6 +884,7 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
     frame.generated = generated;
     last_submitted_ = fence;
     captures_.submitted(fence);
+    galaxy::xr::frame_done();  // the eyes to the headset (svc.xr; one load with no runtime)
     if (on_submitted != nullptr) {
         on_submitted(submission_context, fence);
     }
@@ -1656,6 +1659,39 @@ gpu::Address RendererD3D11::zero_stream(std::uint32_t bytes) {
 }
 
 // ---- present ----
+
+// svc.xr: the eye's image is the picture's size; the runtime scales it to the headset through the eye's field of view.
+void RendererD3D11::xr_eye(std::uint64_t key, std::uint32_t eye, std::uint32_t serial) {
+    const auto found = pictures_.find(key);
+    if (found == pictures_.end() || !found->second.viewed) {
+        return;
+    }
+    d3d11::Texture& source = *found->second.viewed;
+    galaxy::xr::Graphics graphics;
+    graphics.api = galaxy::xr::Api::D3D11;
+    graphics.device = d3d11::Context::get().device();
+    auto* const image = static_cast<ID3D11Texture2D*>(
+        galaxy::xr::eye_image(graphics, eye, serial, source.width, source.height));
+    if (image == nullptr) {
+        return;
+    }
+    end_scene_pass();
+    // The runtime's images are typeless (XR_KHR_D3D11_enable): the picture's encoded colour is written as it is.
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+    if (FAILED(d3d11::Context::get().device()->CreateRenderTargetView(image, &view, &target))) {
+        return;
+    }
+    ID3D11DeviceContext* const ctx = context();
+    ctx->OMSetRenderTargets(1u, target.GetAddressOf(), nullptr);
+    const D3D11_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(source.width), static_cast<float>(source.height), 0.0f, 1.0f};
+    utility_draw(Utility::Blit, source.view.Get(), nullptr, 0u, viewport,
+                 gpu::rect(0, 0, static_cast<int>(source.width), static_cast<int>(source.height)));
+    ctx->OMSetRenderTargets(0u, nullptr, nullptr);
+    reset_draw_bindings();
+}
 
 // The picture as the window shows it: black, then the picture in its content rectangle.
 void RendererD3D11::draw_presented_picture(ID3D11RenderTargetView* target, const d3d11::Texture& picture, unsigned width,

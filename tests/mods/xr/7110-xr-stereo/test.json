@@ -1,0 +1,385 @@
+{
+ "harness": 1,
+ "name": "7110-xr-stereo",
+ "about": "svc.xr 1.0 with the tests' stand-in OpenXR runtime: refusals, a session, poses and controllers, haptics, the eyes side by side and submitted, a lost headset, a second session, stop.",
+ "proves": [
+  "xr.stereo"
+ ],
+ "mods": [
+  "../mods/w7-stereo"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0",
+  "GALAXY_TEST_XR_RUNTIME=harness"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "flat"
+   },
+   "picture": "flat",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "flat"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "stereo"
+   },
+   "picture": "stereo",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "stereo"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "vignette"
+   },
+   "picture": "vignette",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "vignette"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "lost"
+   },
+   "picture": "lost",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "lost"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "back"
+   },
+   "picture": "back",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "back"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4,
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "third"
+   },
+   "picture": "third",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "leave"
+   },
+   "take_out": "w7-stereo",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "leave"
+   },
+   "picture": "taken_out",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w7-stereo.shot",
+    "is": "leave"
+   },
+   "end": true,
+   "timeout": 7200
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w7-stereo.off_running",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-stereo.off_recenter",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-stereo.off_head",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.available",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.started",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.again",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.no_views",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.bad_scale",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-stereo.bad_hud",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-stereo.bad_vignette",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-stereo.good_scale",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.good_hud",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.running",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.bad_hand",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.bad_pulse",
+   "is": false
+  },
+  {
+   "fact": "mod.w7-stereo.pulse",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.lost",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.restarted",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.running_again",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.stopped",
+   "is": true
+  },
+  {
+   "fact": "mod.w7-stereo.third",
+   "is": true
+  },
+  {
+   "picture": "flat",
+   "box": [
+    540,
+    400,
+    200,
+    60
+   ],
+   "mean_rgb": [
+    114,
+    155,
+    13
+   ],
+   "within": 20
+  },
+  {
+   "picture": "stereo",
+   "box": [
+    100,
+    20,
+    1080,
+    140
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    0
+   ],
+   "within": 20
+  },
+  {
+   "picture": "vignette",
+   "box": [
+    100,
+    20,
+    1080,
+    140
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    0
+   ],
+   "within": 20
+  },
+  {
+   "picture": "vignette",
+   "box": [
+    540,
+    400,
+    200,
+    60
+   ],
+   "mean_rgb": [
+    36,
+    44,
+    3
+   ],
+   "within": 20
+  },
+  {
+   "picture": "back",
+   "box": [
+    100,
+    20,
+    1080,
+    140
+   ],
+   "mean_rgb": [
+    59,
+    76,
+    108
+   ],
+   "within": 20
+  },
+  {
+   "picture": "third",
+   "box": [
+    100,
+    20,
+    1080,
+    140
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    0
+   ],
+   "within": 20
+  },
+  {
+   "picture": "third",
+   "box": [
+    540,
+    400,
+    200,
+    60
+   ],
+   "mean_rgb": [
+    149,
+    179,
+    147
+   ],
+   "within": 20
+  },
+  {
+   "picture": "taken_out",
+   "box": [
+    100,
+    20,
+    1080,
+    140
+   ],
+   "mean_rgb": [
+    63,
+    81,
+    108
+   ],
+   "within": 20
+  },
+  {
+   "log": "\\[xr\\] runtime: Nebula test runtime"
+  },
+  {
+   "log": "\\[xr-fake\\] frame 100 eye 0 fov"
+  },
+  {
+   "log": "\\[xr-fake\\] frame 100 eye 1 fov"
+  },
+  {
+   "no_log": "violation"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}
