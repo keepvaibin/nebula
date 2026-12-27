@@ -218,9 +218,16 @@ namespace luma {
                 bool actorEye(const LiveActor* pActor, u32 rig, const Vec3f& rOffset, const char* pJoint, Vec3f* pEye,
                               Vec3f* pAt, Vec3f* pUp) {
                     Vec3f side, front;
-                    MR::calcSideVec(&side, pActor);
-                    MR::calcUpVec(pUp, pActor);
-                    MR::calcFrontVec(&front, pActor);
+                    // An actor with no model has no matrix of its own: the way it is turned.
+                    Mtx turned;
+                    MtxPtr pBase = pActor->getBaseMtx();
+                    if (pBase == nullptr) {
+                        MR::makeMtxRotate(turned, pActor->mRotation);
+                        pBase = turned;
+                    }
+                    side.set(pBase[0][0], pBase[1][0], pBase[2][0]);
+                    pUp->set(pBase[0][1], pBase[1][1], pBase[2][1]);
+                    front.set(pBase[0][2], pBase[1][2], pBase[2][2]);
                     const Vec3f& rPlace = pActor->mPosition;
                     if (rig == LUMA_DRAW_VIEW_RIG_JOINT) {
                         if (!hasJoint(pActor, pJoint)) {
