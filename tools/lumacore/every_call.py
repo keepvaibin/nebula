@@ -14,8 +14,8 @@ LEFT_OUT = {
     ("LumaGameService", "warp"): "leaves the stage: called now and then only (BIG)",
     ("LumaInspectService", "stage_reload"): "leaves the stage: called now and then only (BIG)",
 }
-# After these the mod puts the clock back, or the run would stand still.
-AFTER = {"hold": "release", "set_rate": "release"}
+# After these the mod puts the clock back, or the run would stand still, and its own frame function, or it would call no more.
+AFTER = {"hold": "release(lt_mod)", "set_rate": "set_rate(lt_mod, 1000)", "on_frame": "on_frame(lt_mod, frame, 0)"}
 FLOATS = {"float", "double"}
 INTS = {"uint8_t", "int8_t", "uint16_t", "int16_t", "uint32_t", "int32_t", "uint64_t", "int64_t", "bool", "char"}
 COUNT = re.compile(r"count|length|len|size|room|most|bytes|capacity|num|frames|samples")
@@ -233,7 +233,7 @@ def main():
         for line in keep:
             put("        " + line)
         if name == "LumaTimeService" and fn in AFTER:
-            put("        %s->release(lt_mod);" % slot if fn == "hold" else "        %s->set_rate(lt_mod, 1000);" % slot)
+            put("        %s->%s;" % (slot, AFTER[fn]))
         put("        break;")
         put("    }")
     put("    default: break;")
@@ -258,6 +258,7 @@ def main():
 
 BASE = r'''
 #define ROOM 65536u
+static void frame(void* user, const LumaTimeNow* now);
 static uint64_t state = 0x9E3779B97F4A7C15ull;
 static uint64_t next(void) {
     state ^= state << 13;

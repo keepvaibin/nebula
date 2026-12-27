@@ -34,6 +34,7 @@
 #include <luma_xr.h>
 
 #define ROOM 65536u
+static void frame(void* user, const LumaTimeNow* now);
 static uint64_t state = 0x9E3779B97F4A7C15ull;
 static uint64_t next(void) {
     state ^= state << 13;
@@ -4501,6 +4502,7 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
         status = (long long)s_luma_time->on_frame(lt_mod, (LumaTimeFn)(void*)called, (void*)a2);
+        s_luma_time->on_frame(lt_mod, frame, 0);
         break;
     }
     case 377: {
