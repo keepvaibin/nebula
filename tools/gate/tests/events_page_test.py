@@ -41,8 +41,6 @@ def main():
             failed.append("docs/modding/reference/events.md is stale: run python -X utf8 tools/modding/events_list.py .")
 
     rows = [l for l in text(PAGE).splitlines() if l.startswith("| `NEBULA_MOD_EVENT_")]
-    if len(rows) != 29:
-        failed.append("events.md lists %d events, not 29" % len(rows))
     for row in rows:
         cells = [c.strip() for c in row.strip().strip("|").split("|")]
         if len(cells) < 3 or "`" not in cells[-1] or cells[-1] == cells[1]:
@@ -51,6 +49,9 @@ def main():
     api = text(API)
     start = api.index("typedef enum NebulaModEvent")
     end = api.index("NebulaModCallback", start)
+    named = set(re.findall(r"^\s*(NEBULA_MOD_EVENT_\w+)", api[start:end], re.M)) - {"NEBULA_MOD_EVENT_COUNT"}
+    if len(rows) != len(named) or not named:
+        failed.append("events.md lists %d events, nebula_mod_api.h %d" % (len(rows), len(named)))
     for n, line in enumerate(api[start:end].splitlines(), api[:start].count("\n") + 1):
         if PROMISES.search(line):
             failed.append("nebula_mod_api.h:%d promises a result: %s" % (n, line.strip()))
