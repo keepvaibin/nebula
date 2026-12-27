@@ -685,7 +685,8 @@ SwitchMotion::Output SwitchMotion::feed(const ImuSample& sample, float dt, std::
             for (float& c : rate) c *= scale;
         }
         const Vec3& up = gravity_;
-        const float yaw = dot(rate, up);
+        // The controller's frame has the screen's up along -Z (screen_to_pad_axes).
+        const float yaw = settings.by_screen ? -rate[2] : dot(rate, up);
         Vec3 pitch_axis{1.0f, 0.0f, 0.0f};
         const float along = dot(pitch_axis, up);
         for (std::size_t i = 0; i < 3; ++i) pitch_axis[i] -= up[i] * along;
@@ -695,7 +696,7 @@ SwitchMotion::Output SwitchMotion::feed(const ImuSample& sample, float dt, std::
         } else {
             pitch_axis = {1.0f, 0.0f, 0.0f};
         }
-        const float pitch = dot(rate, pitch_axis);
+        const float pitch = settings.by_screen ? rate[0] : dot(rate, pitch_axis);
         const float sensitivity = std::clamp(
             std::isfinite(settings.gyro_sensitivity) ? settings.gyro_sensitivity : 1.0f, 0.1f, 10.0f);
         const float gain_x = 2.0f / (kDegreesPerPictureWidth * kPi / 180.0f) * sensitivity;

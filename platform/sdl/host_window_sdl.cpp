@@ -801,6 +801,12 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
     settings.shake_sensitivity = tuning.shake_sensitivity;
     settings.gyro_pointer = tuning.gyro_pointer;
     settings.gyro_sensitivity = tuning.gyro_sensitivity;
+#if defined(__ANDROID__)
+    if (index == g_borrower) {
+        settings = galaxy::input::device_motion_settings(settings.gyro_pointer, settings.gyro_sensitivity, settings.shake,
+                                                         settings.shake_sensitivity);
+    }
+#endif
     const sw::SwitchMotion::Output out = g_motion[index].feed(imu, dt, now_us, settings);
     PadMotion& motion = g_input.motion[index];
     motion.imu_live = true;
@@ -2677,17 +2683,17 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePhon
     const float dt = s_last_ns != 0 ? std::min(0.1f, static_cast<float>(time_ns - s_last_ns) * 1e-9f) : 0.0f;
     s_last_ns = time_ns;
     sw::ImuSample imu{};
-    imu.gyro[0] = gx;
-    imu.gyro[1] = gz;
-    imu.gyro[2] = -gy;
-    imu.accel[0] = ax / SDL_STANDARD_GRAVITY;
-    imu.accel[1] = az / SDL_STANDARD_GRAVITY;
-    imu.accel[2] = -ay / SDL_STANDARD_GRAVITY;
-    sw::MotionSettings settings{};
-    settings.shake = galaxy::sdl::g_phone_shake.load(std::memory_order_relaxed);
-    settings.shake_sensitivity = static_cast<std::uint8_t>(galaxy::sdl::g_phone_shake_sensitivity.load(std::memory_order_relaxed));
-    settings.gyro_pointer = galaxy::sdl::g_phone_pointer.load(std::memory_order_relaxed);
-    settings.gyro_sensitivity = galaxy::sdl::g_phone_gyro_sensitivity.load(std::memory_order_relaxed);
+    float turn[3]{}, pull[3]{};
+    galaxy::input::screen_to_pad_axes({gx, gy, gz}, turn);
+    galaxy::input::screen_to_pad_axes({ax, ay, az}, pull);
+    for (std::size_t axis_index = 0; axis_index < 3u; ++axis_index) {
+        imu.gyro[axis_index] = turn[axis_index];
+        imu.accel[axis_index] = pull[axis_index] / SDL_STANDARD_GRAVITY;
+    }
+    const sw::MotionSettings settings = galaxy::input::device_motion_settings(
+        galaxy::sdl::g_phone_pointer.load(std::memory_order_relaxed), galaxy::sdl::g_phone_gyro_sensitivity.load(std::memory_order_relaxed),
+        galaxy::sdl::g_phone_shake.load(std::memory_order_relaxed),
+        static_cast<std::uint8_t>(galaxy::sdl::g_phone_shake_sensitivity.load(std::memory_order_relaxed)));
     const std::uint64_t now_us = galaxy::steady_us();
     const sw::SwitchMotion::Output out = s_motion.feed(imu, dt, now_us, settings);
     std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);

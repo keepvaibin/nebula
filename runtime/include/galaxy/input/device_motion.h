@@ -7,6 +7,7 @@
 #include "galaxy/pointer_control.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/runtime_settings.h"
+#include "galaxy/switch_controller.h"
 
 #include <atomic>
 #include <span>
@@ -84,6 +85,13 @@ constexpr void screen_to_pad_axes(const float (&screen)[3], float (&pad)[3]) noe
     pad[0] = screen[0];
     pad[1] = screen[2];
     pad[2] = -screen[1];
+}
+
+// How the device's sensors point and shake, for the phone's own pointer and for a controller they are lent to alike: the
+// player looks at the screen that turns, so they point by its axes (MotionSettings::by_screen).
+[[nodiscard]] constexpr switch_hid::MotionSettings device_motion_settings(bool pointer, float sensitivity, bool shake,
+                                                                          std::uint8_t shake_sensitivity) noexcept {
+    return {.shake = shake, .shake_sensitivity = shake_sensitivity, .gyro_pointer = pointer, .gyro_sensitivity = sensitivity, .by_screen = true};
 }
 
 }  // namespace galaxy::input

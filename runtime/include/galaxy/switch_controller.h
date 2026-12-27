@@ -234,7 +234,9 @@ void apply_gamecube_triggers(std::span<const std::uint8_t> report, std::array<st
 // Pointer: rotation about the world vertical (yaw) moves it sideways and
 // rotation about the horizontal right axis (pitch) moves it up and down, so the
 // controller points the same way held flat or upright (JoyShockMapper's
-// "world space"). A picture width is 40 degrees of yaw at sensitivity 1;
+// "world space"). A device the player looks at while it turns (`by_screen`: a phone, a handheld) points by its
+// screen's own axes instead: the edge that comes toward the player is where the pointer goes, however the device is held.
+// About gravity, a phone held flat would answer to turning on the spot alone and never to a tilt to the side. A picture width is 40 degrees of yaw at sensitivity 1;
 // vertical gain keeps equal pixels per degree on the picture's shape as the
 // game draws it (display_aspect.h latched_content_aspect, on every host).
 // Rates under kGyroNoiseGate are scaled down toward zero so resting noise
@@ -249,6 +251,7 @@ struct MotionSettings {
     std::uint8_t shake_sensitivity = 3;  // 1 (hard) .. 5 (light)
     bool gyro_pointer = true;
     float gyro_sensitivity = 1.0f;       // multiplier on 40 degrees per picture width
+    bool by_screen = false;              // the sensors sit behind the screen itself (input/device_motion.h)
 };
 
 // Another program holding the same controller can change its report mode or turn its sensors off: Steam does, 1 to 3 s

@@ -2197,6 +2197,50 @@ void test_device_motion() {
     screen_to_pad_axes(screen, pad_axes);
     expect(pad_axes[0] == 1.0f && pad_axes[1] == 3.0f && pad_axes[2] == -2.0f, "the screen's axes as a controller's");
 
+    // The device tilts by 20 degrees, half a picture, from every way it is held: lying flat, half raised, upright, past
+    // upright. The edge that comes toward the player is where the pointer goes; turning it on the spot, like a steering
+    // wheel, is no aim.
+    {
+        using namespace switch_hid;
+        constexpr float kDegree = 3.14159265f / 180.0f;
+        const auto tilt = [&](float held, std::array<float, 3> axis) {
+            SwitchMotion motion{};
+            const MotionSettings settings = device_motion_settings(true, 1.0f, true, 3);
+            const std::array<float, 3> up{0.0f, std::sin(held * kDegree), std::cos(held * kDegree)};
+            std::array<float, 2> moved{};
+            constexpr int kSamples = 100;
+            for (int i = 0; i <= kSamples; ++i) {
+                const float angle = 20.0f * kDegree * static_cast<float>(i) / kSamples;
+                const std::array<float, 3> now = rotate(up, axis, -angle);
+                const float rate = i == 0 ? 0.0f : 20.0f * kDegree / (kSamples * 0.005f);
+                ImuSample sample{};
+                float turn[3]{}, pull[3]{};
+                screen_to_pad_axes({axis[0] * rate, axis[1] * rate, axis[2] * rate}, turn);
+                screen_to_pad_axes({now[0], now[1], now[2]}, pull);
+                for (std::size_t a = 0; a < 3; ++a) {
+                    sample.gyro[a] = turn[a];
+                    sample.accel[a] = pull[a];
+                }
+                const auto out = motion.feed(sample, 0.005f, static_cast<std::uint64_t>(i) * 5000u, settings);
+                moved[0] += out.pointer_x;
+                moved[1] += out.pointer_y;
+            }
+            return moved;
+        };
+        const auto about = [](float a, float b) { return std::fabs(a - b) < 0.02f; };
+        for (const float held : {0.0f, 20.0f, 45.0f, 70.0f, 90.0f, 110.0f}) {
+            const auto right = tilt(held, {0.0f, -1.0f, 0.0f}), left = tilt(held, {0.0f, 1.0f, 0.0f});
+            const auto top = tilt(held, {1.0f, 0.0f, 0.0f}), bottom = tilt(held, {-1.0f, 0.0f, 0.0f});
+            const auto spin = tilt(held, {0.0f, 0.0f, 1.0f});
+            const std::string how = " (held at " + std::to_string(static_cast<int>(held)) + " degrees)";
+            expect(about(right[0], 1.0f) && about(right[1], 0.0f), ("the right edge toward the player aims right" + how).c_str());
+            expect(about(left[0], -1.0f) && about(left[1], 0.0f), ("the left edge toward the player aims left" + how).c_str());
+            expect(about(top[1], 16.0f / 9.0f) && about(top[0], 0.0f), ("the top edge toward the player aims up" + how).c_str());
+            expect(about(bottom[1], -16.0f / 9.0f) && about(bottom[0], 0.0f), ("the bottom edge toward the player aims down" + how).c_str());
+            expect(about(spin[0], 0.0f) && about(spin[1], 0.0f), ("turning it on the spot does not aim" + how).c_str());
+        }
+    }
+
     // The page's rows.
     const auto rows = [&](ControlScheme scheme, bool device, bool on, bool sensors) {
         galaxy::ui::ControlsSensors have{sensors, sensors, false, sensors, device, on};
