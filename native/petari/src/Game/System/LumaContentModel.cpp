@@ -1755,6 +1755,13 @@ namespace luma {
                     if (rAttached.part != nullptr && rAttached.part->low != nullptr) {
                         followLevel(rAttached, facts);
                     }
+                    // Held joints' callback again each frame: a restored state may have put an old one back.
+                    if (Part* const pPart = rAttached.part;
+                        pPart != nullptr && pPart->posed != 0 && pPart->follow != LUMA_CONTENT_MODEL_SKELETON) {
+                        Model* const pModel = MR::getModel(pPart->actor);
+                        pModel->mUserArea = reinterpret_cast< uintptr_t >(pPart);
+                        pModel->mCalcCallBack = followSkeleton;
+                    }
                     if (facts && rAttached.part != nullptr && rAttached.frame < static_cast< u32 >(120)) {
                         poseFact(rAttached);
                     }
