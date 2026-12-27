@@ -118,7 +118,7 @@ typedef struct LumaDrawViewService {
        `clear` (0xRRGGBBAA). Its texture is one of the mod's draw textures (counted in LUMA_DRAW_TEXTURES_MOST and
        w x h x 4 in its bytes). LUMA_OK and *out. A size out of range, a null out: LUMA_E_ARGUMENT, reported;
        LUMA_DRAW_VIEWS_MOST of the mod's or ALL_MOST of all, or no texture room: LUMA_E_LIMIT, reported. 1.4: a view
-       wider or higher than 1024, or a mod's third or fourth, where the graphics card has not the memory left (16 bytes
+       wider or higher than 1024, or a mod's third or fourth, where the graphics card has not the memory left (28 bytes
        a pixel): LUMA_E_LIMIT, reported; nothing is made. Off the game thread: LUMA_E_THREAD; while the game takes the
        mod out: LUMA_E_CANCELLED. */
     int32_t (*create)(const LumaMod* mod, uint32_t w, uint32_t h, LumaColor clear, LumaDrawViewRegion* out);

@@ -436,12 +436,13 @@ namespace luma {
                         report(pMod, pWhere, 104u, most, nullptr);
                         return LUMA_E_LIMIT;
                     }
-                    // Past what 1.3 allowed, the card is asked first (colour, depth and their resolve: 16 bytes a pixel).
+                    // Past what 1.3 allowed, the card is asked first: a view took 27 bytes a pixel of it when measured (four of
+                    // 2048 x 2048: 427 MB), asked as 28.
                     if (w > 1024u || h > 1024u || own >= 2u) {
                         const NebulaHostServices* const pHost = nebula_host();
                         const bool asks = pHost->size >= offsetof(NebulaHostServices, video_free_bytes) + sizeof(pHost->video_free_bytes) &&
                                           pHost->video_free_bytes != nullptr;
-                        const u64 need = static_cast< u64 >(w) * h * 16u;
+                        const u64 need = static_cast< u64 >(w) * h * 28u;
                         if (asks && pHost->video_free_bytes(pHost->user) < need) {
                             char text[24];
                             nebula_snprintf(text, sizeof(text), "%llu bytes", static_cast< unsigned long long >(need));

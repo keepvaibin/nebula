@@ -62,7 +62,8 @@ typedef struct LumaDrawLightDesc {
     float direction[3]; /* a spotlight's axis, the way it shines, in the world: any length above 0 */
     float cone;         /* degrees from the axis to the edge: 0 for a light all round (direction then unread), else
                            CONE_LEAST to CONE_MOST. Brightest on the axis, dark from the edge out. Surfaces the game
-                           lights with distance falloff show it; with ray tracing the light shines all round */
+                           lights with distance falloff show it (the player, not the ground of the stage); with ray tracing the light
+                           shines all round */
 } LumaDrawLightDesc;
 
 /* 1.1: the sun while set_sun holds: the first directional light of everything the game lights as it lights actors and
