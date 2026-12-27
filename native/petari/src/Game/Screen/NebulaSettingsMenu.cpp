@@ -306,7 +306,7 @@ namespace {
          {KeyApply, KeyBack, 0}, QuestionNumberOne},
         // A mod's settings back to their defaults (Reset to Defaults), the mod's name above the question.
         {NEBULA_SETTINGS_STATUS_MOD_RESET_ASK, "SettingsModResetAsk", "SettingsModResetAsk", 2,
-         {"S.RESET", "SettingsChoiceKeep", nullptr},
+         {"S.RESET", "SettingsChoiceCancel", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
          {KeyApply, KeyBack, 0}},
         // A mod's colour picker: the option's name and value over its picture, kept or put back.

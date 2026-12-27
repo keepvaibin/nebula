@@ -5527,7 +5527,7 @@ SettingsRow mods_buttons_row() {
     // A phone picks files (its picker has no folders); an iPhone's or iPad's picker takes both.
     offer("IMPORT FOLDER", Button::ImportFolder);
 #endif
-    offer(settings ? "SETTINGS" : "-SETTINGS", Button::Settings);
+    offer(std::string(settings ? "" : "-") + "SETTINGS", Button::Settings);
     offer(details ? "DETAILS" : "-DETAILS", Button::Details);
 #if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
     offer("OPEN FOLDER", Button::OpenFolder);
