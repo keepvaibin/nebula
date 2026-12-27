@@ -25,7 +25,7 @@ The header is `native/include/luma_movie.h`. In LumaScript, a service is called 
 
 ## Enumerations
 
-### Other constants
+### `LUMA_MOVIE_EVENT_ENDED`
 
 The event a movie gives (`LumaEvent`.kind; handle: the movie).
 

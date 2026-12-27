@@ -66,7 +66,7 @@ on frame {
 
 ## Enumerations
 
-### Other constants
+### `LUMA_DRAW_LIGHT_CASTS`
 
 `LumaDrawLightDesc`.flags.
 

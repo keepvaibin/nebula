@@ -92,7 +92,7 @@ Text placing (text, text_measure): where x is on each line.
 | `LUMA_DRAW_CENTRE = 1` | Lines centered on x. |
 | `LUMA_DRAW_RIGHT = 2` | Lines end at x. |
 
-### Other constants
+### `LUMA_DRAW_TEXTURE_` constants
 
 `texture_from_pixels` flags.
 

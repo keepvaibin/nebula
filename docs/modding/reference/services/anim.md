@@ -67,7 +67,7 @@ on frame {
 
 ## Enumerations
 
-### Other constants
+### `LUMA_ANIM_EVENT_` constants
 
 The events a play gives (`LumaEvent`.kind; handle: the play).
 

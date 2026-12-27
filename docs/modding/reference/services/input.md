@@ -96,7 +96,7 @@ What aims a player's pointer (1.2, pointer_source).
 | `LUMA_INPUT_POINTER_SOURCE_MOUSE = 3` | The mouse, where it points on the picture. |
 | `LUMA_INPUT_POINTER_SOURCE_STICK = 4` | The pointer stick (the right stick, as bound in Controls). |
 
-### Other constants
+### `LUMA_INPUT_BUTTON_A` to `LUMA_INPUT_BUTTONS_ALL`
 
 The game's buttons, as `LumaInputGame`.buttons holds them (the Wii Remote's and the Nunchuk's).
 
@@ -117,7 +117,7 @@ The game's buttons, as `LumaInputGame`.buttons holds them (the Wii Remote's and 
 | `LUMA_INPUT_BUTTON_Z = 1u << 12` |  |
 | `LUMA_INPUT_BUTTONS_ALL = (1u << 13) - 1u` |  |
 
-### Other constants
+### `LUMA_INPUT_DEVICE_` constants
 
 The kind of device a player plays with.
 
@@ -129,7 +129,7 @@ The kind of device a player plays with.
 | `LUMA_INPUT_DEVICE_TOUCH = 3` | A phone's on-screen controls. |
 | `LUMA_INPUT_DEVICE_MOTION = 4` | A Wii Remote. |
 
-### Other constants
+### `LUMA_INPUT_MOTION_` constants
 
 1.6. Which motion fields hold a value (bits).
 
@@ -141,7 +141,7 @@ The kind of device a player plays with.
 | `LUMA_INPUT_MOTION_GYRO = 1u << 3` | Motion only: `LumaInputMotion`.gyro. |
 | `LUMA_INPUT_MOTION_ACCEL = 1u << 4` | Motion only: `LumaInputMotion`.accel. |
 
-### Other constants
+### `LUMA_INPUT_MOUSE_` constants
 
 | Name | Description |
 |---|---|
@@ -151,7 +151,7 @@ The kind of device a player plays with.
 | `LUMA_INPUT_MOUSE_X1 = 1u << 3` |  |
 | `LUMA_INPUT_MOUSE_X2 = 1u << 4` |  |
 
-### Other constants
+### `LUMA_INPUT_TEXT_` constants
 
 What a text request takes.
 
@@ -161,7 +161,7 @@ What a text request takes.
 | `LUMA_INPUT_TEXT_NUMBER = 1` | Digits, one leading minus and one point. |
 | `LUMA_INPUT_TEXT_NAME = 2` | No line breaks, no tabs, no control characters (a file or a player's name). |
 
-### Other constants
+### `LUMA_INPUT_EVENT_` constants
 
 The input events (`LumaEvent`.kind).
 
@@ -171,7 +171,7 @@ The input events (`LumaEvent`.kind).
 | `LUMA_INPUT_EVENT_TEXT = 2` | A text request ended (text_request), `handle` the request: status `LUMA_OK` with `data` the UTF-8 text (no 0 at its end; `data_size` its bytes, `value` its code points), or `LUMA_E_CANCELLED` (the player canceled it, the mod did, another request took the keyboard, or the window lost the keyboard) with no data. |
 | `LUMA_INPUT_EVENT_REPORT = 3` | A raw report from an open device (input.dev open): `handle` the device, `data` the report as the device sent it (its report id first), `value` the reports dropped before it (0 normally), `flags` 1 when it was cut to `LUMA_INPUT_REPORT_MOST`; or status `LUMA_E_CLOSED` once when the device went away (no event after). |
 
-### Other constants
+### `LUMA_INPUT_ICONS_` constants
 
 1.6. The family a controller's button pictures belong to.
 
@@ -184,7 +184,7 @@ The input events (`LumaEvent`.kind).
 | `LUMA_INPUT_ICONS_STEAM = 4` |  |
 | `LUMA_INPUT_ICONS_GENERIC = 5` |  |
 
-### Other constants
+### `LUMA_INPUT_CAN_` constants
 
 1.6. What a controller has (bits).
 
@@ -196,7 +196,7 @@ The input events (`LumaEvent`.kind).
 | `LUMA_INPUT_CAN_GYRO = 1u << 3` |  |
 | `LUMA_INPUT_CAN_TOUCH = 1u << 4` |  |
 
-### Other constants
+### `LUMA_INPUT_MOD_` constants
 
 1.6. The modifiers held with a key (bits).
 

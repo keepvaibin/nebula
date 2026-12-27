@@ -65,7 +65,7 @@ on start {
 
 ## Enumerations
 
-### Other constants
+### `LUMA_UI_EVENT_ANIMATION_END`
 
 The events a screen's animation gives (`LumaEvent`.kind; handle: the screen, or the pane for play_pane).
 

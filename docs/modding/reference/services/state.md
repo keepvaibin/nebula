@@ -107,7 +107,7 @@ Why a capture or a restore is not done.
 | `LUMA_STATE_WHY_MEMORY = 12` | No memory. |
 | `LUMA_STATE_WHY_EMPTY = 13` | The state holds nothing. |
 
-### Other constants
+### `LUMA_STATE_KIND_` constants
 
 What a state holds (`LumaStateInfo`.kind).
 
@@ -117,7 +117,7 @@ What a state holds (`LumaStateInfo`.kind).
 | `LUMA_STATE_KIND_WORLD = 1` | Captured: the whole stage. |
 | `LUMA_STATE_KIND_CHECKPOINT = 2` | Imported: the stage, and where the player stood and faced. |
 
-### Other constants
+### `LUMA_STATE_EVENT_` constants
 
 The events a state gives (`LumaEvent`.kind; handle: the state). status: `LUMA_OK`, or why it was not done as the call would return it; value: a `LUMA_STATE_WHY_`.
 

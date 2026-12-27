@@ -220,7 +220,7 @@ fn add_ramp(at: vec3) -> game.Collider? {
 
 ## Enumerations
 
-### Other constants
+### `LUMA_GAME_TEXT_` constants
 
 1.1. How a text replacement matches (`LumaGameTextOptions`.flags).
 

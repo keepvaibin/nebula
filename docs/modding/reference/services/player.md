@@ -71,7 +71,7 @@ A phone has far less to give. On a Samsung Galaxy M32 the game keeps 60 frames a
 
 ## Enumerations
 
-### Other constants
+### `LUMA_PLAYER_DRAWN_` constants
 
 1.1. What of a player set_drawn draws (bits).
 
@@ -90,7 +90,7 @@ What drives an extra player (`LumaPlayerInit`.input).
 | `LUMA_PLAYER_INPUT_PAD = 0` | The controller `pad`: its stick, buttons and shakes drive it as player 1's drive player 1. |
 | `LUMA_PLAYER_INPUT_NONE = 1` | None: it stands, falls and is pushed as the game moves it; a mod moves it by the game's calls on it. |
 
-### Other constants
+### `LUMA_PLAYER_BUTTON_` constants
 
 1.2. The buttons of set_input's state (bits).
 
@@ -103,7 +103,7 @@ What drives an extra player (`LumaPlayerInit`.input).
 | `LUMA_PLAYER_BUTTON_SPIN = 1u << 4` | A shake: one spin each time it goes from up to down. |
 | `LUMA_PLAYER_BUTTON_ALL = (1u << 5) - 1u` |  |
 
-### Other constants
+### `LUMA_PLAYER_PVP_` constants
 
 1.2. How players touch each other (bits of set_pvp).
 

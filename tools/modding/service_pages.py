@@ -20,6 +20,7 @@ function, is a difference.
 """
 import argparse
 import difflib
+import os
 import pathlib
 import re
 import sys
@@ -493,6 +494,21 @@ def kept_parts(text):
     return front, about_heading, about, extra
 
 
+def group_name(e, enums):
+    """An enumeration's heading: its name; of constants without one, what their names share, or the first and the last."""
+    if e["name"]:
+        return "`%s`" % e["name"]
+    names = [code.split("=")[0].strip().rstrip(",").strip() for code, _, _ in e["cases"]]
+    if len(names) == 1:
+        return "`%s`" % names[0]
+    shared = os.path.commonprefix(names)
+    shared = shared[:shared.rfind("_") + 1]
+    every = os.path.commonprefix([code for x in enums for code, _, _ in x["cases"]])
+    if len(shared) > len(every[:every.rfind("_") + 1]) and shared.count("_") > 2:
+        return "`%s` constants" % shared
+    return "`%s` to `%s`" % (names[0], names[-1])
+
+
 def made_page(text, header_path, forms, waits):
     front, about_heading, about, extra = kept_parts(text)
     r = parse(header_path)
@@ -525,7 +541,7 @@ def made_page(text, header_path, forms, waits):
     if r["enums"]:
         L += ["## Enumerations", ""]
         for e in r["enums"]:
-            L += ["### %s" % ("`%s`" % e["name"] if e["name"] else "Other constants"), ""]
+            L += ["### %s" % group_name(e, r["enums"]), ""]
             if e["pre"]:
                 L += [sentence(e["pre"]), ""]
             L += ["| Name | Description |", "|---|---|"]

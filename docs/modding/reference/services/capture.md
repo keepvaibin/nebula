@@ -68,7 +68,7 @@ The microphone's events (`LumaEvent`.kind); `handle` is the open's.
 | `LUMA_AUDIO_MICROPHONE_EVENT_SAMPLES = 1` | Data, `LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES` frames of float (the desc's channels, interleaved; valid during the call); value: the frames; flags: the rate; status `LUMA_E_BUSY` when blocks before it were lost. |
 | `LUMA_AUDIO_MICROPHONE_EVENT_ENDED = 3` | The device stopped on its own: `LUMA_E_ABSENT` (none, or the player's system refused it), `LUMA_E_IO` (unplugged, taken by another program). The handle is closed after it. |
 
-### Other constants
+### `LUMA_AUDIO_MICROPHONE_KIND_` constants
 
 1.1. How a microphone is attached, where the system says (Android); else UNKNOWN.
 
