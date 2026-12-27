@@ -50,7 +50,7 @@ on frame {
 }
 ```
 
-The controller parts of `input` 1.6 (`set_light`, `rumble_ex`, `motion`, `touch` and `controller_info`) work on Windows. On other systems they answer `LUMA_E_ABSENT`, and in LumaScript `none` or `false`. `rumble_ex` uses its frequencies on a Switch Pro Controller only.
+The controller parts of `input` 1.6 (`set_light`, `rumble_ex`, `motion`, `touch` and `controller_info`) work with a controller on every system, as far as the system and the controller go: one without a light, a touchpad or sensors answers `LUMA_E_ABSENT`, and in LumaScript `none` or `false`. `controller_info` says what it can do. On a Mac both motors run together, at the stronger of the two strengths. `rumble_ex` uses its frequencies on a Switch Pro Controller only.
 
 ## Limits and constants
 

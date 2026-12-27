@@ -131,6 +131,20 @@ struct PadMotion {
     float touch_dy = 0.0f;  // the surface's width and height 1 each
     std::array<float, 3> gravity{0.0f, 1.0f, 0.0f};
     std::uint64_t shake_until_us = 0u;
+    // For mods (the input service's motion and touch): the last report as the controller gave it, and the finger on its
+    // touch surface.
+    bool raw = false;                     // gyro_rad and accel_g hold one (the gyroscope's all zero with has_gyro false)
+    std::array<float, 3> gyro_rad{};      // rad/s: about right, up, toward the player
+    std::array<float, 3> accel_g{};       // g, the same axes
+    bool touch_held = false;
+    std::array<float, 2> touch_at{};      // 0..1 from the left and the top
+};
+
+// What a pad has beyond them, as the system says.
+struct PadHardware {
+    bool light = false;     // a light whose colour can be set
+    bool motors = false;
+    bool wireless = false;
 };
 
 struct InputState {
@@ -189,6 +203,8 @@ struct InputState {
     std::array<galaxy::input::PadBattery, kMaxPads> pad_batteries{};
     // Each pad's motion and touch surface since the game last took them (take_pad_motion).
     std::array<PadMotion, kMaxPads> motion{};
+    // Each pad's light, motors and link, read when it is opened.
+    std::array<PadHardware, kMaxPads> hardware{};
     // The device's own sensors (a phone), when it has them.
     PadMotion device_motion{};
 };
@@ -205,10 +221,12 @@ void set_direct_touch(bool direct) noexcept;
 // A mod's first-person look holds the mouse (any thread; the window's thread applies it at its next pump): the cursor
 // hidden and kept still, its moves into InputState::mouse_dx/dy. Given up while the window is not in front.
 void set_mouse_look(bool hold) noexcept;
-// Rumble on the gamepad with this SDL id (0: none) at `strength` (0..1). Any thread: SDL's thread applies it.
-void rumble(std::uint32_t pad_id, float strength) noexcept;
-// Player 2's (co-star mode) the same way, on its own gamepad; a gamepad both players name runs at the stronger.
-void rumble_second(std::uint32_t pad_id, float strength) noexcept;
+// Player `player`'s rumble (0 to 3; 1: co-star mode's) on the gamepad with this SDL id (0: none), its heavy and its light
+// motor at 0..1. Any thread: SDL's thread applies it. A gamepad more players name runs at the strongest.
+void rumble(std::size_t player, std::uint32_t pad_id, float low, float high) noexcept;
+// The light a mod chose for player `player`'s gamepad with this SDL id; 0: none, and the gamepad's own light comes back.
+// Any thread, as rumble.
+void pad_light(std::size_t player, std::uint32_t pad_id, const std::array<std::uint8_t, 3>& rgb) noexcept;
 
 
 }  // namespace galaxy::sdl

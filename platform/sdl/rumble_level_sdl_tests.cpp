@@ -36,6 +36,12 @@ int main() {
     check(motor_level(0, 100) == 0.0f, "a still game runs nothing");
     check(near(motor_level(255, 200), 1.0f), "a strength past 100 is full, never past it");
     static_assert(motor_level(255, 100) == 1.0f, "a constant expression");
+    using galaxy::sdl::two_motors;
+    using galaxy::sdl::TwoMotors;
+    check(two_motors(120, {}, false) == TwoMotors{120, 120}, "the game's level runs both motors");
+    check(two_motors(120, {200, 0, 0.0f, 0.0f}, false) == TwoMotors{200, 0}, "a mod's stronger pair runs them apart");
+    check(two_motors(120, {60, 90, 0.0f, 0.0f}, false) == TwoMotors{120, 120}, "a weaker pair stands back for the game");
+    check(two_motors(120, {200, 10, 0.0f, 0.0f}, true) == TwoMotors{}, "a menu holds them");
     if (g_failures == 0) std::puts("rumble_level_sdl: all passed");
     return g_failures == 0 ? 0 : 1;
 }

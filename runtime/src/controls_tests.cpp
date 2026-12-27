@@ -1192,16 +1192,18 @@ void test_rumble_gate() {
     {
         // The hosts that send a level (SDL, Apple): the game stops publishing when it is suspended or stalls.
         rb::MotorLevels motors;
-        expect(motors.publish(0, 7u, 1.0f, 1'000'000u), "a level that is new wakes the window's thread");
-        expect(!motors.publish(0, 7u, 1.0f, 1'016'000u), "the same level again does not");
-        expect(motors.publish(1, 9u, 0.5f, 1'016'000u), "player 2's has its own");
-        expect(motors.now(0, true, 1'020'000u) == rb::MotorLevels::Level{7u, 65535u}, "in front and fresh: the motor runs");
-        expect(motors.now(1, true, 1'020'000u) == rb::MotorLevels::Level{9u, 32767u}, "player 2's runs at its level");
-        expect(motors.now(0, false, 1'020'000u) == rb::MotorLevels::Level{7u, 0u}, "out of sight or without the focus: off");
-        expect(motors.now(0, true, 1'016'000u + rb::kStallUs) == rb::MotorLevels::Level{7u, 65535u}, "on while the game renews it");
-        expect(motors.now(0, true, 1'016'001u + rb::kStallUs) == rb::MotorLevels::Level{7u, 0u}, "no frame for over 100 ms: off");
-        (void)motors.publish(0, 7u, 0.0f, 2'000'000u);
-        expect(motors.now(0, true, 2'000'000u) == rb::MotorLevels::Level{7u, 0u}, "the game's off is off");
+        expect(motors.publish(0, 7u, 1.0f, 1.0f, 1'000'000u), "a level that is new wakes the window's thread");
+        expect(!motors.publish(0, 7u, 1.0f, 1.0f, 1'016'000u), "the same level again does not");
+        expect(motors.publish(1, 9u, 0.5f, 0.5f, 1'016'000u), "player 2's has its own");
+        expect(motors.publish(3, 9u, 1.0f, 0.0f, 1'016'000u), "player 4's has two motors apart");
+        expect(motors.now(0, true, 1'020'000u) == rb::MotorLevels::Level{7u, 65535u, 65535u}, "in front and fresh: the motor runs");
+        expect(motors.now(1, true, 1'020'000u) == rb::MotorLevels::Level{9u, 32767u, 32767u}, "player 2's runs at its level");
+        expect(motors.now(3, true, 1'020'000u) == rb::MotorLevels::Level{9u, 65535u, 0u}, "player 4's heavy motor runs alone");
+        expect(motors.now(0, false, 1'020'000u) == rb::MotorLevels::Level{7u, 0u, 0u}, "out of sight or without the focus: off");
+        expect(motors.now(0, true, 1'016'000u + rb::kStallUs) == rb::MotorLevels::Level{7u, 65535u, 65535u}, "on while the game renews it");
+        expect(motors.now(0, true, 1'016'001u + rb::kStallUs) == rb::MotorLevels::Level{7u, 0u, 0u}, "no frame for over 100 ms: off");
+        (void)motors.publish(0, 7u, 0.0f, 0.0f, 2'000'000u);
+        expect(motors.now(0, true, 2'000'000u) == rb::MotorLevels::Level{7u, 0u, 0u}, "the game's off is off");
     }
     auto clock_back = in;
     clock_back.published_us = in.now_us + 1;

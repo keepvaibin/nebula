@@ -147,20 +147,20 @@ bool motor_should_run(const GateInputs& in) noexcept {
            in.now_us >= in.published_us && in.now_us - in.published_us <= kStallUs;
 }
 
-bool MotorLevels::publish(std::size_t player, std::uint32_t pad, float strength, std::uint64_t now_us) noexcept {
-    const auto level = static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f);
-    const std::uint64_t value = (static_cast<std::uint64_t>(pad) << 32u) | level;
+bool MotorLevels::publish(std::size_t player, std::uint32_t pad, float low, float high, std::uint64_t now_us) noexcept {
+    const auto level = [](float strength) { return static_cast<std::uint32_t>(std::clamp(strength, 0.0f, 1.0f) * 65535.0f); };
+    const std::uint64_t value = (static_cast<std::uint64_t>(pad) << 32u) | (level(low) << 16u) | level(high);
     players_[player].published_us.store(now_us, std::memory_order_relaxed);
     return players_[player].value.exchange(value, std::memory_order_release) != value;
 }
 
 MotorLevels::Level MotorLevels::now(std::size_t player, bool in_front, std::uint64_t now_us) const noexcept {
     const std::uint64_t value = players_[player].value.load(std::memory_order_acquire);
-    const auto level = static_cast<std::uint32_t>(value);
+    const auto levels = static_cast<std::uint32_t>(value);
     const std::uint64_t published = players_[player].published_us.load(std::memory_order_relaxed);
     // Published after `now_us` was read is fresh.
-    const bool run = motor_should_run({level != 0u, std::max(now_us, published), published, in_front, false, kMaxStrength});
-    return {static_cast<std::uint32_t>(value >> 32u), run ? level : 0u};
+    const bool run = motor_should_run({levels != 0u, std::max(now_us, published), published, in_front, false, kMaxStrength});
+    return {static_cast<std::uint32_t>(value >> 32u), run ? levels >> 16u : 0u, run ? levels & 0xFFFFu : 0u};
 }
 
 XInputMotors split_motor_speeds(std::uint8_t level, std::uint8_t low, std::uint8_t high, std::uint8_t strength) noexcept {
