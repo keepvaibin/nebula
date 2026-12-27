@@ -1,9 +1,9 @@
 {
   "verdict": "pass",
   "references": {
-    "d3d12": "581c6892531f72f1 (looked at 2026-12-27: the title of 2.0.0 to the pixel, but for the version label, v2.0.1)",
-    "vulkan": "dd532fc32f0bcf15 (the same)",
-    "d3d11": "581c6892531f72f1 (the same)"
+    "d3d12": "657fb6aa10a2268f (2026-12-27: the logo's shimmer is one step further than in 2.0.0, to the pixel its picture of the next step, for the title's music is read on the step it is asked; all else as before)",
+    "vulkan": "f6bc0585e5d1d084 (the same)",
+    "d3d11": "657fb6aa10a2268f (the same)"
   },
   "note": "Passes against refs/<renderer>/title.png; a renderer without one is a harness-error naming it, until `luma_test.py refs` writes it after a person looked at the run's picture."
 }

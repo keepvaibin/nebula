@@ -1012,11 +1012,15 @@ namespace {
             gate.waitSemaphoreCount = 1u;
             gate.pWaitSemaphores = &slow.gate;
             gate.pWaitDstStageMask = &all;
-            const std::uint32_t gates = slow.gate != VK_NULL_HANDLE ? 1u : 0u;
-            if (gates != 0u) value = slow.next();
+            // The mark first: it is passed when the application's own commands are, not when this gate opens. The gate holds
+            // what comes after it.
             if (vkCreateFence(rt.vk.device, &info, nullptr, &fence) == VK_SUCCESS &&
-                vkQueueSubmit(rt.vk.queue, gates, gates != 0u ? &gate : nullptr, fence) == VK_SUCCESS) {
+                vkQueueSubmit(rt.vk.queue, 0u, nullptr, fence) == VK_SUCCESS) {
                 chain.marks.push_back(fence);
+            }
+            if (slow.gate != VK_NULL_HANDLE) {
+                value = slow.next();
+                (void)vkQueueSubmit(rt.vk.queue, 1u, &gate, VK_NULL_HANDLE);
             }
         }
     }
@@ -1033,10 +1037,10 @@ namespace {
 #endif
         if (rt.vk.device != VK_NULL_HANDLE) {
             VK_DEVICE_FN(vkDestroyFence);
-            VK_DEVICE_FN(vkGetFenceStatus);
             VK_DEVICE_FN(vkWaitForFences);
             for (const VkFence fence : chain.marks) {
-                if (vkGetFenceStatus(rt.vk.device, fence) == VK_NOT_READY) {
+                // The mark is passed a moment after the commands before it: an application that waited for those has done so.
+                if (vkWaitForFences(rt.vk.device, 1u, &fence, VK_TRUE, 5000000u) == VK_TIMEOUT) {
                     busy = true;
                     (void)vkWaitForFences(rt.vk.device, 1u, &fence, VK_TRUE, 5000000000u);
                 }

@@ -1,5 +1,5 @@
 /* J's anim conformance mods (contract animation 7; native/include/luma_anim.h), one case each (-DCASE=n). Run steps
-   call MR::getRandom(0, 3600 + k) and the hook gives 1; k 1 to 6 are the case's steps. Each call's status is the fact
+   call MR::getRandom(0, 3600 + k) and the hook gives 1; k 1 to 8 are the case's steps. Each call's status is the fact
    mod.<id>.<name>. A play's events come to on_event with user = which play of the case (1, 2): facts ev<n>_mark<i>
    (how many times mark i came), ev<n>_end_status, ev<n>_end_why, ev<n>_ends.
    The model <mod>:sway is make_sway.py's cube (layers/base/assets/sway.gltf): Nod (once, 30 frames), Sway (loop, 60),
@@ -32,7 +32,9 @@
    ja-mask    (12) 3622 (anim 1.2): the mod's chain (layers/base/assets/chain.gltf: 20 blocks, clip Bend: joints j5
                    and j15 turned 60 degrees): k 1 attach it right of the player, play Bend with mask_joint "j10"
                    ("play": only the bend at j15 shows); k 2 stop it (the chain is straight), a mask joint the chain
-                   lacks ("missing": LUMA_E_NOT_FOUND); k 3 play Bend whole ("whole": both bends); k 4 play the player's
+                   lacks ("missing": LUMA_E_NOT_FOUND); k 6 Bend with mask_joint "j10" held at its middle, fading in
+                   over 600 frames ("fading": still straight 4 frames later), k 7 without a fade ("at_once": bent), k 8
+                   stop it ("stop_held"); k 3 play Bend whole ("whole": both bends); k 4 play the player's
                    "Run" with mask_joint "Spine1" while he stands ("player": the arms run, the legs stand); k 5 its
                    frame has moved ("moved"), set_rate 0 ("freeze"); the test then takes the mod out (the player and
                    the chain as they were). */
@@ -199,7 +201,7 @@ static int32_t look(LumaCall* call, void* user) {
 static int32_t trigger(LumaCall* call, void* user) {
     (void)user;
     const int32_t k = LUMA_ARG(call, 2, int32_t) - 3600;
-    if (k < 1 || k > 6) return 0;
+    if (k < 1 || k > 8) return 0;
 #if CASE == 1
     if (k == 1) {
         static const float at[4] = {0.0f, 10.0f, 20.0f, 999.0f};
@@ -377,6 +379,15 @@ static int32_t trigger(LumaCall* call, void* user) {
             lt_fact("missing", an->play_on_model(lt_mod, model, "Bend", &how, on_event, (void*)1, &play1));
         } else if (k == 3) {
             lt_fact("whole", an->play_on_model(lt_mod, model, "Bend", &how, on_event, (void*)1, &play2));
+        } else if (k == 6 || k == 7) {
+            if (k == 7) (void)an->stop(lt_mod, play1);
+            how.mask_joint = "j10";
+            how.start = 30.0f; /* the middle of the clip */
+            how.blend = k == 6 ? 600 : 0;
+            lt_fact(k == 6 ? "fading" : "at_once", an->play_on_model(lt_mod, model, "Bend", &how, on_event, (void*)1, &play1));
+            (void)an->set_rate(lt_mod, play1, 0.0f);
+        } else if (k == 8) {
+            lt_fact("stop_held", an->stop(lt_mod, play1));
         } else if (k == 4) {
             how.mask_joint = "Spine1";
             lt_fact("player", an->play(lt_mod, player(), "Run", &how, on_event, (void*)2, &play1));

@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "1124-handles-most",
-  "about": "A mod that asks for handles without end from start: timers stop at 64 (a 65th LUMA_E_LIMIT), audio streams at 4 (a 5th LUMA_E_LIMIT), file reads at 32 (a 33rd LUMA_E_LIMIT), each refusal Service.Limit in the mod log; a timer cancelled makes room for one again; the mod keeps running and the game goes on into a stage",
+  "about": "A mod that asks for handles without end from start: timers stop at 64 (a 65th LUMA_E_LIMIT), audio streams at 16 (a 17th LUMA_E_LIMIT), file reads at 32 (a 33rd LUMA_E_LIMIT), each refusal Service.Limit in the mod log; a timer cancelled makes room for one again; the mod keeps running and the game goes on into a stage",
   "proves": [
     "kernel.services.limits"
   ],
@@ -50,7 +50,7 @@
     },
     {
       "fact": "mod.lt-handlebomb.streams",
-      "is": 4
+      "is": 16
     },
     {
       "fact": "mod.lt-handlebomb.stream_refused",

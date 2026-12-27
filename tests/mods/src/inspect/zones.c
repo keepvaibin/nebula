@@ -65,7 +65,7 @@ static void run(void) {
     uint32_t total = 0;
     lt_fact("actors", look->scene_actors(lt_mod, actors, 2048u, &total));
     if (total > 2048u) total = 2048u;
-    uint32_t with_sensor = 0, sensors_ok = 0, rails = 0, rails_ok = 0, round = 1, same_actor = 1;
+    uint32_t with_sensor = 0, sensors_ok = 0, rails = 0, rails_ok = 0, round = 1, same_actor = 1, radius_said = 0;
     for (uint32_t i = 0; i < total; i++) {
         const uint64_t h = actors[i].handle;
         for (uint32_t k = 0; k < 16u; k++) sensors[k].size = sizeof(LumaInspectSensor);
@@ -75,6 +75,14 @@ static void run(void) {
         }
         sensors_ok++;
         with_sensor += n > 0u;
+        for (uint32_t k = 0; k < n && !radius_said; k++) {
+            if (sensors[k].radius > 0.0f) {
+                radius_said = 1u;
+                say("sensor_of", actors[i].name);
+                say("sensor", sensors[k].name);
+                lt_fact("sensor_radius", (long long)(sensors[k].radius * 10.0f + 0.5f));
+            }
+        }
         LumaActor actor = 0;
         LumaInspectActor one;
         one.size = sizeof(one);

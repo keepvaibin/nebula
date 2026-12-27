@@ -122,6 +122,7 @@ tools/lumacore/mod_tests.py	mods,modui
 # The mod engine, what makes it and what plays its tests: the same list as ENGINE in mod_tests.py (tools/gate/tests/mods_scope_test.py compares them).
 native/include/**	mods
 native/host/luma_guard*	mods
+native/host/luma_system*	mods
 native/petari/src/Game/System/Luma*	mods
 native/petari/include/Game/**Luma*	mods
 native/petari/include/Game/System/generated/lumacore*	mods

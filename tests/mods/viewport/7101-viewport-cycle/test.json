@@ -91,7 +91,20 @@
   },
   {
    "fact": "mod.w7-cycle.started",
-   "is": true
+   "is": true,
+   "systems": [
+    "windows",
+    "linux"
+   ]
+  },
+  {
+   "fact": "mod.w7-cycle.started",
+   "is": false,
+   "systems": [
+    "macos",
+    "android",
+    "ios"
+   ]
   },
   {
    "no_log": "violation"

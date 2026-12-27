@@ -1,5 +1,5 @@
 /* lt-handlebomb: a mod that asks for handles without end (each service's own most, J S-9). From start, in a loop until
-   refused: timers (LUMA_TIME_TIMERS_MOST, a 65th LUMA_E_LIMIT), audio streams (LUMA_AUDIO_STREAMS_MOST, a 5th
+   refused: timers (LUMA_TIME_TIMERS_MOST, a 65th LUMA_E_LIMIT), audio streams (LUMA_AUDIO_STREAMS_MOST, a 17th
    LUMA_E_LIMIT), file reads (LUMA_FS_REQUESTS_MOST, a 33rd LUMA_E_LIMIT); none comes due or ends while start runs
    (the timers are due in 2^40 frames, a read's event comes at a frame's start). A timer cancelled makes room for one
    again. Each refusal is reported in the mod log; the game goes on. */

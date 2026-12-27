@@ -96,6 +96,12 @@
       "is": 0
     },
     {
+      "picture": "aimed",
+      "box": [631, 346, 6, 6],
+      "mean_rgb": [166, 9, 9],
+      "within": 25
+    },
+    {
       "no_log": "GUARD"
     }
   ]

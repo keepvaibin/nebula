@@ -81,6 +81,14 @@
       "is": 1
     },
     {
+      "fact": "mod.ji-more.sensor",
+      "is": "search"
+    },
+    {
+      "fact": "mod.ji-more.sensor_radius",
+      "is": 50
+    },
+    {
       "fact": "mod.ji-more.rails_any",
       "is": 1
     },

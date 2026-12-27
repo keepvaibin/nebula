@@ -16,7 +16,7 @@
   1280,
   720
  ],
- "limit_seconds": 300,
+ "limit_seconds": 900,
  "settings": [
   "GALAXY_LOOK=enhanced",
   "GALAXY_FRAME_GENERATION=off",

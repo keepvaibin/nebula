@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "3622-anim-mask",
-  "about": "anim 1.2 mask_joint: the clip Bend on joint j10 of the mod chain bends only above it (picture masked); stopped, the chain is straight (straight); whole, it bends twice (whole); the player running from Spine1 up while he stands (player); the mod taken out leaves him standing (gone)",
+  "about": "anim 1.2 mask_joint: the clip Bend on joint j10 of the mod chain bends only above it (picture masked); stopped, the chain is straight (straight); held bent, 4 frames into a fade of 600 it is still straight (fading), without a fade bent at once (at_once); whole, it bends twice (whole); the player running from Spine1 up while he stands (player); the mod taken out leaves him standing (gone)",
   "proves": [
     "anim.mask"
   ],
@@ -42,6 +42,41 @@
     {
       "at": 240,
       "picture": "straight"
+    },
+    {
+      "at": 242,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3606
+      ]
+    },
+    {
+      "at": 246,
+      "picture": "fading"
+    },
+    {
+      "at": 248,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3607
+      ]
+    },
+    {
+      "at": 252,
+      "picture": "at_once"
+    },
+    {
+      "at": 254,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3608
+      ]
     },
     {
       "at": 260,
@@ -115,6 +150,30 @@
     {
       "fact": "mod.ja-mask.whole",
       "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.fading",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.at_once",
+      "is": 0
+    },
+    {
+      "fact": "mod.ja-mask.stop_held",
+      "is": 0
+    },
+    {
+      "picture": "fading",
+      "box": [526, 110, 6, 6],
+      "mean_rgb": [209, 37, 30],
+      "within": 25
+    },
+    {
+      "picture": "at_once",
+      "box": [526, 110, 6, 6],
+      "mean_rgb": [120, 58, 38],
+      "within": 25
     },
     {
       "fact": "mod.ja-mask.player",

@@ -227,6 +227,7 @@
   {"fact": "mod.w7-stereo.recentred_by", "near": 0.866, "within": 0.02},
   {"fact": "mod.w7-stereo.head_hud", "is": true},
   {"fact": "xr.panel", "has": {"following": 1}, "when": "any"},
+  {"fact": "xr.panel", "has": {"yaw": 30, "following": 0}, "when": "any"},
   {"fact": "xr.panel", "has": {"anchor": 1, "curve": 0}, "when": "any"},
   {
    "fact": "mod.w7-stereo.off_running",
