@@ -60,6 +60,10 @@ struct ModOption {
     // text.<key>; empty: the manifest's default). Filled by the Mods page.
     std::string kind;
     std::string text;
+    // Format 1.2, in the language played: the option's section title, help line and why it is disabled.
+    std::string group;
+    std::string help;
+    std::string reason;
 };
 
 // What two enabled mods both change: game files, textures, and settings (tunables, table cells, lines, constants;
@@ -339,6 +343,13 @@ void set_mods(const ModSettings& next, const ui::CommitToken&);
 [[nodiscard]] bool take_profile(ModSettings& settings, unsigned n);
 // Pack `pack_id`'s members back to the pack author's choices; the player's answers about code and permissions stay.
 void reset_pack(ModSettings& settings, std::string_view pack_id);
+// A .luma option's value in `mod`'s list line as mods.option reads it (luma::option_value's form), for the rules of
+// enabled_when and visible_when; nothing for a key or button option or a key the mod has not.
+[[nodiscard]] std::optional<std::string> mod_option_value(const ModInfo& mod, std::string_view key);
+// Sets that line to `value`, in that form. False when the mod has no such option.
+bool set_mod_option(ModInfo& mod, std::string_view key, std::string_view value);
+// Every option of `mod`'s luma.json back to its default (a modpack member's: the pack's).
+void reset_mod_options(ModInfo& mod);
 // The profile `settings.list` is (matching_mod_profile), an own list not written yet among them.
 [[nodiscard]] std::optional<unsigned> profile_of(const ModSettings& settings);
 // The mods folder read as if mods.ini held `list` and the blocklist `blocked`.

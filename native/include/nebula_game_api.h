@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 188u
+#define NEBULA_GAME_API_VERSION 189u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -618,6 +618,7 @@ enum {
     NEBULA_SETTINGS_ROW_SHARED = 2048,   /* shown red: a binding with an input another control is bound to as well, or
                                             (with MOD_OFF or MOD_ON) a mod with errors */
     NEBULA_SETTINGS_ROW_CHANGED = 4096,  /* the player changed it and has not applied it: marked */
+    NEBULA_SETTINGS_ROW_OFF = 8192,      /* disabled: its label and value dimmed */
 };
 
 /* The game's button icons (its picture font's A, B, C, Z, 1, 2, Plus, Minus, HOME and Control Pad, in this order):
@@ -809,6 +810,8 @@ enum {
     NEBULA_SETTINGS_STATUS_DENOISER_RESTART, /* it is installed: restart now? yes: APPLY, later: CLOSE */
     NEBULA_SETTINGS_STATUS_DENOISER_NOT_INSTALLED, /* it is not, and nothing was applied: `status_number` 1 without an
                                                 internet connection. OK: APPLY or CLOSE */
+    NEBULA_SETTINGS_STATUS_MOD_RESET_ASK, /* reset a mod's settings to their defaults? `status_text` the mod's name.
+                                                yes: APPLY, no: CLOSE */
 };
 /* A line of the leave question's list: which of its words are shown as they are, not translated. */
 #define NEBULA_SETTINGS_LEAVE_LINES 8

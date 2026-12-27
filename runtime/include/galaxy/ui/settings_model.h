@@ -35,6 +35,9 @@ struct SettingsRow {
     // A setting along a range (a slider): its steps from the first value and where it is.
     std::uint16_t slider_steps = 0u;
     std::uint16_t slider_at = 0u;
+    // A slider the row moves itself to a step (a mod's number), in place of stepping there.
+    std::function<void(RenderConfig&, unsigned)> slide;
+    bool off = false;  // disabled (a mod option's enabled_when): dimmed, its help says why
 };
 
 SettingsRow button_row(std::string label, std::vector<std::string> buttons,

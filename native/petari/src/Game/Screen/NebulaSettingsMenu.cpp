@@ -303,6 +303,11 @@ namespace {
          {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
          {KeyApply, KeyBack, 0}, QuestionNumberOne},
+        // A mod's settings back to their defaults (Reset to Defaults), the mod's name above the question.
+        {NEBULA_SETTINGS_STATUS_MOD_RESET_ASK, "SettingsModResetAsk", "SettingsModResetAsk", 2,
+         {"S.RESET", "SettingsChoiceKeep", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}},
         // The SYSTEM page's BENCHMARK: run it, from the title (status_number 1: a file is in play, its unsaved progress
         // lost); send the last result, with What is sent where the system can show it (status_number 1). Their texts
         // are in parts (fillLongQuestion).
@@ -2889,7 +2894,10 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 pText[k] = static_cast< char16_t >(digits.c_str()[k]);
             }
         }
-        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, heading ? ink().mAccent : ink().mText, heading ? ink().mAccent : ink().mText, 3);
+        const u32 labelColor = heading                                          ? ink().mAccent
+                               : (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0  ? ink().mDisabled
+                                                                               : ink().mText;
+        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, labelColor, labelColor, 3);
         setLine(rRow.mLabel, rRow.mLabelLine, text.c_str());
         rRow.mLabelWidth = rRow.mLabelLine.mFullWidth;
         rRow.mRule->SetVisible(heading);
@@ -2928,7 +2936,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             continue;
         }
         // A binding whose input another control shares is red: both act together.
-        const u32 valueColor = (rData.flags & NEBULA_SETTINGS_ROW_SHARED) != 0    ? ink().mWarning
+        const u32 valueColor = (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0       ? ink().mDisabled
+                               : (rData.flags & NEBULA_SETTINGS_ROW_SHARED) != 0  ? ink().mWarning
                                : (rData.flags & NEBULA_SETTINGS_ROW_CHANGES) != 0 ? ink().mText
                                                                                   : ink().mDisabled;
         translateLine(text, rData.value, (rData.flags & NEBULA_SETTINGS_ROW_NAME) != 0);
@@ -3240,7 +3249,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                                                                : "SettingsJoyConConnect";
     }
     getNumbered(text, pText, rView.status_number);
-    if ((rView.status == NEBULA_SETTINGS_STATUS_MODS_CODE_ASK || rView.status == NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK) &&
+    if ((rView.status == NEBULA_SETTINGS_STATUS_MODS_CODE_ASK || rView.status == NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK ||
+         rView.status == NEBULA_SETTINGS_STATUS_MOD_RESET_ASK) &&
         rView.status_text != nullptr && rView.status_text[0] != 0) {
         // The mod's name above the question: more than one can wait for an answer (a removed mod's: its id).
         MR::Text16 asked;

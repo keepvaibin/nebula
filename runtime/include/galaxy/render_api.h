@@ -285,6 +285,7 @@ struct NativeSettingsViewRow {
     bool shared = false;      // shown red: a binding with an input another control is bound to as well (both act
                               // together), or a mod on the MODS page's lists with errors
     bool changed = false;     // the player changed it and has not applied it
+    bool off = false;         // disabled: dimmed
     unsigned slider_steps = 0u;  // a setting along a range: its steps, and the one it is at
     unsigned slider_at = 0u;
 };
@@ -345,6 +346,7 @@ enum class NativeSettingsStatus : unsigned {
     DenoiserRestart,     // it is installed: restart now? (yes: Apply, later: Close)
     DenoiserNotInstalled, // it is not, and nothing was applied: status_number 1 without an internet connection (OK: Apply or
                           // Close)
+    ModResetAsk,         // reset a mod's settings to their defaults? status_text the mod (yes: Apply, no: Close)
 };
 // A picture the menu shows (a mod's icon or one of its pictures): RGBA8 rows, tightly packed, straight alpha.
 struct NativeSettingsPicture {

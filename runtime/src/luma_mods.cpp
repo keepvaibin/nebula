@@ -2043,6 +2043,12 @@ void option_pressed(std::string_view mod_id, std::string_view key) {
     }
 }
 
+void keep_mod_options(std::span<const galaxy::mods::ModInfo> mods) {
+    if (!galaxy::mods::save_mod_settings(mods) && g_log != nullptr) {
+        g_log("[mods] what a mod set of its options could not be written to mods.ini; it holds until the game closes");
+    }
+}
+
 bool option_writes_waiting() noexcept {
     return g_option_writes_waiting.load(std::memory_order_acquire);
 }

@@ -2043,6 +2043,14 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
                         }
                     }
                 }
+                for (ModOption& option : mod.options) {
+                    for (const luma::Option& entry : manifest->options) {
+                        if (entry.id != option.key) continue;
+                        option.group = entry.section.in(words);
+                        option.help = entry.help.in(words);
+                        option.reason = entry.disabled_reason.in(words);
+                    }
+                }
                 if (manifest->save_player_can_change && manifest->save_mode != luma::SaveMode::Shared) {
                     ModOption option;
                     option.key = kSavesOption;
@@ -2765,6 +2773,67 @@ bool take_profile(ModSettings& settings, unsigned n) {
     const DraftFiles draft{out.str(), &settings.blocked};
     settings.list = scan({}, &draft);
     return true;
+}
+
+namespace {
+
+const luma::Option* manifest_option(const ModInfo& mod, std::string_view key) {
+    if (!mod.luma) return nullptr;
+    for (const luma::Option& entry : mod.luma->options) {
+        if (entry.id == key) return &entry;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+std::optional<std::string> mod_option_value(const ModInfo& mod, std::string_view key) {
+    const luma::Option* const entry = manifest_option(mod, key);
+    if (entry == nullptr || entry->kind == "key" || entry->kind == "button") return std::nullopt;
+    for (const ModOption& option : mod.options) {
+        if (option.key != key) continue;
+        if (entry->kind == "choice" || entry->kind == "toggle") {
+            const std::string id = option.selected != 0u && option.selected <= option.choice_ids.size()
+                                       ? option.choice_ids[option.selected - 1u]
+                                       : std::string("off");
+            if (entry->kind == "toggle") return std::string(id == "on" ? "1" : "0");
+            return id;
+        }
+        if (entry->kind == "text" && option.text.empty()) return entry->fallback;
+        return option.text;
+    }
+    return std::nullopt;
+}
+
+bool set_mod_option(ModInfo& mod, std::string_view key, std::string_view value) {
+    const luma::Option* const entry = manifest_option(mod, key);
+    if (entry == nullptr) return false;
+    for (ModOption& option : mod.options) {
+        if (option.key != key) continue;
+        if (entry->kind == "choice" || entry->kind == "toggle") {
+            const std::string_view id = entry->kind == "toggle" ? std::string_view(value == "1" ? "on" : "off") : value;
+            const auto found = std::find(option.choice_ids.begin(), option.choice_ids.end(), id);
+            option.selected = found == option.choice_ids.end() ? 0u : static_cast<unsigned>(found - option.choice_ids.begin()) + 1u;
+        } else {
+            option.text = value;
+        }
+        return true;
+    }
+    return false;
+}
+
+void reset_mod_options(ModInfo& mod) {
+    if (!mod.luma) return;
+    for (const luma::Option& entry : mod.luma->options) {
+        if (entry.kind == "key" || entry.kind == "button") continue;
+        if (entry.kind == "text") {
+            (void)set_mod_option(mod, entry.id, {});
+        } else if (entry.kind == "toggle") {
+            (void)set_mod_option(mod, entry.id, entry.fallback == "on" ? "1" : "0");
+        } else {
+            (void)set_mod_option(mod, entry.id, entry.fallback);
+        }
+    }
 }
 
 void reset_pack(ModSettings& settings, std::string_view pack_id) {

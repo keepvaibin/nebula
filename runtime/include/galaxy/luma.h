@@ -369,7 +369,7 @@ inline constexpr std::string_view kTraceGrant = "renderer.trace";
 // The luma.json format this game reads: "1.1" (and 1.0, which it extends). A newer one is read no further than its
 // format and id (the validator's L205 refuses it).
 inline constexpr std::uint32_t kFormat = 1;
-inline constexpr std::uint32_t kFormatMinor = 1;
+inline constexpr std::uint32_t kFormatMinor = 2;
 // Most pictures a mod page shows besides the icon; extra ones are ignored.
 inline constexpr std::size_t kMaxPictures = 16;
 // Most achievements one mod can add; extra ones are ignored.

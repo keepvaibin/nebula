@@ -128,6 +128,11 @@ void check_option_values() {
 // Format 1.2: what an option gains, and the rules.
 void check_format_1_2() {
     using namespace galaxy::luma;
+    // A manifest that says 1.2 is read whole, not by format and id only as a newer one is.
+    const std::optional<Manifest> said = parse_manifest(
+        R"({"format":"1.2","id":"abc","name":"Said","version":"1.0.0","summary":"S","authors":["A"],"game":{"id":"RMG"},)"
+        R"("options":[{"key":"match","kind":"button","name":"Match"}]})");
+    check(said && said->name.fallback == "Said" && said->options.size() == 1u, "1.2: a manifest of format 1.2 is read");
     const std::optional<Manifest> read = parse_manifest(one_form("abc", R"(,"layers":[],"options":[
         {"key":"who","kind":"mii","name":"Mii","default":"","section":"Character","help":"Whose face."},
         {"key":"body","kind":"choice","name":"Body","default":"tall","values":["small","tall"],"value_names":{"small":"S","tall":"T"},
