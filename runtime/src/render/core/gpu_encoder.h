@@ -5,6 +5,7 @@
 // What the walker records a frame's draws through. One class per backend, chosen when the backend is built; every call
 // compares against what is bound.
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/render/gpu_types.h"
 
 #include <cstdint>

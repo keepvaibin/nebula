@@ -1,0 +1,1552 @@
+{
+  "harness": 1,
+  "name": "6110-packs-changed-in-play",
+  "about": "Two texture packs turned on, put in the other order, turned off, on again and removed while the game runs: the picture is always the top pack's, and nothing stops the game",
+  "mods": [
+    {
+      "path": "../mods/live-red",
+      "enabled": false
+    },
+    {
+      "path": "../mods/live-blue",
+      "enabled": false
+    }
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "settings": [
+    "GALAXY_TEXTURE_PACKS=1",
+    "GALAXY_TEXTURE_PACK_PRELOAD=1"
+  ],
+  "steps": [
+    {
+      "at": 60,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-red"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "right"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "added"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-blue"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "right"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "second-on"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-blue"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "down"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "down"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "other-order"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-red"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "left"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "first-off"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-red"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "right"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "on-again"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-red"
+      }
+    },
+    {
+      "press": "S.DETAILS"
+    },
+    {
+      "wait": {
+        "screen": "mod_page"
+      }
+    },
+    {
+      "press": "S.REMOVE"
+    },
+    {
+      "wait": {
+        "screen": "mod_question"
+      }
+    },
+    {
+      "answer": "yes"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "removed"
+    },
+    {
+      "menu": "mods"
+    },
+    {
+      "select": {
+        "mod": "live-blue"
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "left"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "key": "space"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsApply"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "pointer": [
+        0.5,
+        0.5
+      ],
+      "frames": 1
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "picture": "none"
+    },
+    {
+      "after": {
+        "log": "host: frame \\d+"
+      },
+      "timeout": 200000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "picture": "added",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 60
+    },
+    {
+      "picture": "second-on",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        255
+      ],
+      "within": 60
+    },
+    {
+      "picture": "other-order",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 60
+    },
+    {
+      "picture": "first-off",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        255
+      ],
+      "within": 60
+    },
+    {
+      "picture": "on-again",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 60
+    },
+    {
+      "picture": "removed",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        255
+      ],
+      "within": 60
+    },
+    {
+      "picture": "none",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        114,
+        131,
+        146
+      ],
+      "within": 60
+    }
+  ],
+  "limit_seconds": 300
+}

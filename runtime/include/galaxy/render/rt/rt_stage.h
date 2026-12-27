@@ -6,6 +6,7 @@
 // once before the renderer starts, and the stage the game is playing, each time it names one (svc_game_stage). Builds
 // with no tracer (Direct3D 11, Android) keep neither.
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/render/rt/rt_active.h"
 
 #include <cstdint>

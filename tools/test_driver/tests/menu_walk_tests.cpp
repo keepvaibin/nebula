@@ -174,6 +174,8 @@ int main(int argc, char** argv) {
             title = true;
             galaxy::extensions::log_line("boot:", "title screen at 1 ms");
         }
+        // The game's line of its frames, for a test that waits by it: one a second there, sooner here.
+        if (title && frame % 10u == 0u) galaxy::extensions::log_line("host:", ("frame " + std::to_string(frame)).c_str());
         galaxy::extensions::frame({frame});
         (void)galaxy::extensions::picture_path(frame, 0u);  // the present that would keep a picture: none is drawn here
         std::this_thread::sleep_for(std::chrono::milliseconds(1));

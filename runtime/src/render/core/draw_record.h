@@ -9,6 +9,8 @@
 // a command list (Direct3D 12) or a secondary command buffer (Vulkan) of their own; the renderer runs them in order after the
 // commands already recorded. replay_ops is also how the render thread replays a recorded pass itself (a small one, or one thread).
 
+#include "galaxy/render/gpu_api.h"
+
 #include "render/core/gpu_encoder.h"
 
 #include <algorithm>

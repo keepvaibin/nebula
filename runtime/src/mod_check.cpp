@@ -149,7 +149,7 @@ bool read_description(const std::filesystem::path& folder, Description& out, std
         return false;
     }
     std::sort(rows.begin(), rows.end(),
-              [](const std::filesystem::path& a, const std::filesystem::path& b) { return a.generic_u8string() < b.generic_u8string(); });
+              [](const std::filesystem::path& a, const std::filesystem::path& b) { return galaxy::generic_path_text(a) < galaxy::generic_path_text(b); });
     const auto read = [&why](const std::filesystem::path& path, std::string& into) {
         std::ifstream in(path, std::ios::binary);
         if (!in) {

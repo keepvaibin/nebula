@@ -255,7 +255,7 @@ if(APPLE)
     target_link_libraries(galaxy_connectivity_tests PRIVATE "-framework Network")
 endif()
 galaxy_test(galaxy_diag_report_tests SOURCES ${rt}/diag_report_tests.cpp ${rt}/diag_report.cpp ${rt}/diag_seal.cpp ${rt}/strict_json.cpp
-    ${render_src}/gpu_pass_times.cpp LIBS nebula_archive nebula_bssl_crypto)
+    ${render_src}/gpu_pass_times.cpp LIBS galaxy_atomic_file nebula_archive nebula_bssl_crypto)
 target_compile_definitions(galaxy_diag_report_tests PRIVATE
     NEBULA_BENCHMARK_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark.json"
     NEBULA_BENCHMARK_PLAYED_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark_played.json")

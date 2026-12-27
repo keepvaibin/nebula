@@ -6,6 +6,8 @@
 // (NEBULA_GPU_VULKAN) elsewhere and in the Windows Vulkan test build, Metal (NEBULA_GPU_METAL) on Apple, Direct3D 11
 // (NEBULA_GPU_D3D11) for Windows adapters Direct3D 12 cannot use. Compile-time, so draws make no virtual calls.
 
+#include "galaxy/render/gpu_api.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>

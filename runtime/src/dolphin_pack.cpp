@@ -5,6 +5,7 @@
 #include "galaxy/dolphin_pack.h"
 
 #include "galaxy/atomic_file.h"
+#include "galaxy/path_text.h"
 
 #include <algorithm>
 #include <array>
@@ -53,8 +54,7 @@ bool known_format(std::uint32_t format) noexcept {
 }
 
 std::string utf8(const fs::path& path) {
-    const std::u8string text = path.generic_u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+    return galaxy::generic_path_text(path);
 }
 
 fs::path from_utf8(std::string_view text) {
@@ -228,16 +228,17 @@ std::string names_mark(std::span<const TextureName> names) {
 constexpr const char* kMark = "names";
 
 // The converted file made whole or not at all: a link, else a copy under another name that takes its own when it is done.
-bool link_or_copy(const fs::path& from, const fs::path& to) {
+bool link_or_copy(const fs::path& from, const fs::path& to, io::Patience& patience) {
     std::error_code error;
     fs::create_directories(to.parent_path(), error);
-    error.clear();
-    fs::create_hard_link(from, to, error);
-    if (!error) return true;
     const fs::path making = to.parent_path() / (to.filename().native() + fs::path(".copying").native());
-    error.clear();
-    fs::copy_file(from, making, fs::copy_options::overwrite_existing, error);
-    if (!error) fs::rename(making, to, error);
+    io::patiently(patience, error, [&](std::error_code& said) {
+        fs::create_hard_link(from, to, said);
+        if (!said) return;
+        said.clear();
+        fs::copy_file(from, making, fs::copy_options::overwrite_existing, said);
+        if (!said) fs::rename(making, to, said);
+    });
     if (!error) return true;
     std::error_code ignored;
     fs::remove(making, ignored);
@@ -282,7 +283,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
             const std::string relative = utf8(path.lexically_relative(kept));
             std::error_code error;
             // The same file outside .dolphin/ is the pack's newer one.
-            if (!fs::exists(folder / from_utf8(relative), error)) {
+            if (!fs::exists(folder / path.lexically_relative(kept), error)) {
                 sources.push_back({path, relative, extension, parse_dolphin_name(utf8(path.stem())), true});
             }
             return true;
@@ -307,14 +308,16 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
     std::sort(by_image.begin(), by_image.end(), [](const TextureName* a, const TextureName* b) { return a->image < b->image; });
 
     std::vector<fs::path> emptied;
+    io::Patience patience;  // a pack just unpacked: a virus scanner may still read its files
     for (const Source& source : sources) {
         std::error_code error;
+        const fs::path inside = source.path.lexically_relative(source.moved ? kept : folder);  // in the pack
         // The game folder that held it: <folder>/<..>/RMGE01 within three folders, else the pack's own root.
         fs::path base = folder;
         {
             fs::path walked = folder;
             std::size_t depth = 0;
-            for (const fs::path& part : from_utf8(source.relative).parent_path()) {
+            for (const fs::path& part : inside.parent_path()) {
                 walked /= part;
                 if (++depth > 3u) break;
                 if (game_folder_name(lower_ascii(utf8(part)))) {
@@ -323,7 +326,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
                 }
             }
         }
-        const fs::path moved = kept / from_utf8(source.relative);
+        const fs::path moved = kept / inside;
         bool matched = false;
         bool whole = true;
         if (source.name) {
@@ -348,7 +351,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
                         continue;
                     }
                 }
-                if (link_or_copy(source.path, target)) {
+                if (link_or_copy(source.path, target, patience)) {
                     ++out.textures;
                 } else {
                     whole = false;
@@ -358,8 +361,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
         }
         if (whole && !source.moved) {
             fs::create_directories(moved.parent_path(), error);
-            error.clear();
-            fs::rename(source.path, moved, error);
+            io::move_path(source.path, moved, error, patience);
             if (error) {
                 whole = false;
                 out.failed.push_back(source.relative);

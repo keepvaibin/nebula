@@ -1,0 +1,34 @@
+# How a texture pack's file is read, one rule for Nebula (galaxy::textures) and LumaLink: the whole <folder>/<stem>, then the whole <stem>, is looked up among
+# the game's names; only when neither is one, _mip<n> (1-31) comes off and both are looked up again, then _arb and both again. No names table: both endings come off.
+# names: the game's, by '|'; "none": no names table. key: the name it answers to, lower case; "-": none of the game's (level and arb as they came off).
+folder	stem	names	key	level	arb	about
+foresthomeplanet	gras02_mip3	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip3	0	0	the game's own name ends in _mip3: no level
+foresthomepartstreetower	gras_mip3	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomepartstreetower/gras_mip3	0	0	the same, whose name without _mip3 the game does not have either
+RMG/ForestHomePlanet	Gras02_MIP3	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip3	0	0	any case, under folders of the pack's own
+foresthomeplanet	gras02_mip	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip	0	0	_mip without a number is no ending
+foresthomeplanet	gras02_mip3_mip2	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip3	2	0	level 2 of a texture whose own name ends in _mip3
+foresthomeplanet	gras02_mip3_arb	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip3	0	1	_arb behind such a name
+foresthomeplanet	gras02_mip3_arb_mip1	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip3	1	1	both endings behind such a name
+foresthomeplanet	gras02_mip_mip4	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	foresthomeplanet/gras02_mip	4	0	level 4 of a name that ends in _mip
+foresthomeplanet	gras02_mip4	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	4	0	no such name, and none without _mip4 either
+kuribo	KuriboBody	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	kuribo/kuribobody	0	0	a model's texture
+Enemies/Kuribo	KuriboBody_mip2	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	kuribo/kuribobody	2	0	a custom level
+kuribo	KuriboBody_arb	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	kuribo/kuribobody	0	1	levels with content of their own
+kuribo	KuriboBody_arb_mip31	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	kuribo/kuribobody	31	1	the last level there is
+kuribo	KuriboBody_mip0	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	0	0	level 0 is no ending
+kuribo	KuriboBody_mip32	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	0	0	nor is 32
+kuribo	KuriboBody_mip+2	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	0	0	nor a number with a sign
+kuribo	KuriboBody_mip2_arb	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	0	1	the endings the wrong way round: only _arb comes off
+	mytitlelogo	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	mytitlelogo	0	0	a texture file's, at the pack's top
+HUD and UI	mytitlelogo	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	mytitlelogo	0	0	the same under a folder of the pack's own
+Icons	IconA_arb_mip2	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	icona	2	1	the same with both endings
+coin	coin_arb	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	coin/coin_arb	0	0	the game's own name ends in _arb: no ending
+coin	coin_arb_mip1	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	coin/coin_arb	1	0	looked up again once _mip1 is off
+coin	coin_arb_arb	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	coin/coin_arb	0	1	_arb behind such a name
+kuribo	Nothing	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	0	0	none of the game's
+RMG/Unconverted	RMGE01_1c6e7cb9_1	foresthomeplanet/gras02_mip3|foresthomeplanet/gras02_mip|foresthomepartstreetower/gras_mip3|kuribo/KuriboBody|mytitlelogo|IconA|coin/coin_arb	-	0	0	an old Dolphin's name: none of the game's
+kuribo	leaf_mip2	leaf_mip2|kuribo/leaf	leaf_mip2	0	0	the whole stem, alone, before _mip2 comes off
+kuribo	leaf_mip2	leaf|kuribo/leaf	kuribo/leaf	2	0	the name with its folder before the name alone
+foresthomeplanet	gras02_mip3	none	foresthomeplanet/gras02	3	0	no names table: the endings always come off
+Kuribo	KuriboBody_arb_mip2	none	kuribo/kuribobody	2	1	no names table
+	IconB	none	iconb	0	0	no names table

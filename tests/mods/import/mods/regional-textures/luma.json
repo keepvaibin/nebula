@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "version": "1.0.0",
+  "id": "regional-textures",
+  "name": "regional-textures",
+  "summary": "Dolphin texture names kept for two releases.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}

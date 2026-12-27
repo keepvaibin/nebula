@@ -14,6 +14,7 @@
 #include "galaxy/mod_import.h"
 #include "galaxy/luma.h"
 #include "galaxy/test_files.h"
+#include "galaxy/test_wait.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/mod_xml.h"
 #include "galaxy/mod_crash.h"
@@ -23,6 +24,7 @@
 #include "galaxy/mod_reload_rules.h"
 #include "galaxy/mod_load_sentence.h"
 #include "galaxy/ui/settings_journal.h"
+#include "pack_layouts_test.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -59,6 +61,7 @@ bool expect(bool condition, const char* message) {
     if (!condition) std::cerr << "FAIL: " << message << '\n';
     return condition;
 }
+bool expect(bool condition, const std::string& message) { return expect(condition, message.c_str()); }
 
 void write(const fs::path& path, std::string_view text) {
     fs::create_directories(path.parent_path());
@@ -730,6 +733,21 @@ bool luma_import() {
                          !fs::exists(tidy / ".importing-cut-4000000000-1") && !fs::exists(tidy / ".importing-kept-previous-4000000000-2") &&
                          fs::exists(tidy / "kept" / "luma.json") && fs::exists(tidy / ".importing-odd" / "a.txt"),
                      "a cut-off update's mod goes back and its staging goes");
+#if defined(_WIN32)
+        // The same with a file of the moved-aside mod held by another program: it is the player's only copy, and waits whole.
+        const fs::path aside = tidy / ".importing-only-previous-4000000000-3";
+        write(aside / "a.txt", "a");
+        write(aside / "luma.json", "{}");
+        {
+            galaxy::test::Held held(aside / "luma.json");  // a deletion would have taken a.txt before it stops here
+            galaxy::mods::apply_pending_updates(tidy);
+            ok &= expect(held.ok() && fs::exists(aside / "a.txt") && fs::exists(aside / "luma.json") && !fs::exists(tidy / "only"),
+                         "a cut-off update's mod that is held stays whole");
+        }
+        galaxy::mods::apply_pending_updates(tidy);
+        ok &= expect(fs::exists(tidy / "only" / "a.txt") && fs::exists(tidy / "only" / "luma.json") && !fs::exists(aside),
+                     "and goes back at the next start");
+#endif
     }
     const auto version_in = [](const fs::path& folder) {
         std::ifstream in(folder / "layers" / "layer" / "files" / "a.txt");
@@ -1163,6 +1181,118 @@ void test_texture_categories() {
 }
 
 
+// A pack file's name read by the one rule of Nebula and LumaLink: the same list of cases as LumaLink's test.
+bool pack_file_names() {
+    using namespace galaxy::textures;
+    bool ok = true;
+    std::ifstream list(fs::path(MODS_FIXTURES_DIR) / "pack-file-names.tsv", std::ios::binary);
+    std::string line;
+    unsigned cases = 0;
+    while (std::getline(list, line)) {
+        if (line.empty() || line.front() == '#' || line.starts_with("folder\t")) continue;
+        std::vector<std::string> cells(1);
+        for (const char c : line) {
+            if (c == '\t') cells.emplace_back();
+            else cells.back().push_back(c);
+        }
+        if (!expect(cells.size() == 7u, "seven cells in " + line)) return false;
+        std::vector<TextureName> rows;
+        for (std::size_t at = 0; cells[2] != "none" && at <= cells[2].size();) {
+            const std::size_t end = std::min(cells[2].find('|', at), cells[2].size());
+            TextureName row;
+            row.name = cells[2].substr(at, end - at);
+            row.hash = name_hash(row.name);
+            rows.push_back(std::move(row));
+            at = end + 1u;
+        }
+        set_index_for_tests(std::move(rows));
+        const auto name = parse_pack_file(cells[0], cells[1]);
+        const std::string what = cells[0] + " / " + cells[1] + ": " + cells[6];
+        ok &= expect(name && std::to_string(name->level) == cells[4] && std::to_string(int{name->arbitrary}) == cells[5], what + " (endings)");
+        if (name) {
+            ok &= expect(cells[3] == "-" ? find_name(pack_file_key(*name)) == nullptr : pack_file_key(*name) == name_hash(cells[3]),
+                         what + " (the texture it names)");
+        }
+        ++cases;
+    }
+    ok &= expect(cases >= 30u, "the list of names is read whole");
+    ok &= expect(!parse_pack_file("Kuribo", "_mip2") && !parse_pack_file("Kuribo", "tex1_8x8_0000000000000001_1"), "no name at all");
+    set_index_for_tests({});
+    return ok;
+}
+
+// How players' mods and packs are laid out (pack-layouts.tsv): each, as its archive unpacks, without its own top folder, beside a
+// game folder left over, further down and through the import, is what it is at the first start and at the second. A pack's pictures are all
+// handed to the renderer, or the player is told why none is: never disc files, never nothing.
+bool pack_layouts() {
+    using namespace galaxy::tests;
+    const std::vector<PackLayout> layouts = read_pack_layouts(fs::path(MODS_FIXTURES_DIR) / "pack-layouts.tsv");
+    const auto packs = std::count_if(layouts.begin(), layouts.end(), [](const PackLayout& layout) { return !layout.textures.empty(); });
+    bool ok = expect(layouts.size() >= 28u && packs >= 7, "the layouts are read whole");
+    const fs::path root = galaxy::test_temp_path("nebula_pack_layouts");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    enum class How { Whole, Lifted, BesideGameFolder, Below, Imported, OtherGame };
+    const auto place = [&root](const PackLayout& layout, How how, const fs::path& mods) {
+        const std::string top = layout.top();
+        const fs::path to = how == How::Imported ? root / "source" / layout.mod : mods / layout.mod;
+        layout.put(how == How::Below ? to / "Load" / "Textures" : to, how == How::Lifted || how == How::BesideGameFolder ? top.size() : 0u);
+        if (how == How::BesideGameFolder) write(to / "RMG" / "read me.txt", "notes");
+        return how != How::Imported || galaxy::mods::import_mod(to, mods).ok;
+    };
+    for (const auto& [how, what] : std::initializer_list<std::pair<How, const char*>>{
+             {How::Whole, "as its archive has it"}, {How::Lifted, "without its top folder"}, {How::BesideGameFolder, "beside a game folder"},
+             {How::Below, "two folders further down"}, {How::Imported, "imported"}, {How::OtherGame, "of another game"}}) {
+        std::vector<galaxy::textures::TextureName> game;
+        if (how == How::OtherGame) {
+            game.emplace_back().name = "Kuribo/KuriboBody";
+            game.back().hash = galaxy::textures::name_hash(game.back().name);
+        } else {
+            game = pack_layout_names(layouts);
+        }
+        galaxy::textures::set_index_for_tests(std::move(game));
+        const fs::path mods = root / what / "mods";
+        fs::create_directories(mods);
+        galaxy::mods::set_mods_folder(mods, root / what / "mods.ini", "RMGE01");
+        for (const PackLayout& layout : layouts) {
+            if (layout.textures.empty() && how != How::Whole && how != How::Lifted && how != How::Imported) continue;
+            ok &= expect(place(layout, how, mods), layout.mod + " " + what + " is placed");
+        }
+        for (int start = 1; start <= 2; ++start) {
+            const std::vector<galaxy::mods::ModInfo> scan = galaxy::mods::scan_mods();
+            const std::vector<fs::path> folders = galaxy::mods::texture_folders(scan);
+            for (const PackLayout& layout : layouts) {
+                if (layout.textures.empty() && how != How::Whole && how != How::Lifted && how != How::Imported) continue;
+                const auto mod = std::find_if(scan.begin(), scan.end(), [&layout](const galaxy::mods::ModInfo& m) { return m.id == layout.mod; });
+                const std::string where = layout.mod + ", " + what + ", start " + std::to_string(start) + ": ";
+                if (!expect(mod != scan.end(), where + "listed")) {
+                    ok = false;
+                    continue;
+                }
+                const bool handed = std::any_of(folders.begin(), folders.end(), [&mod](const fs::path& folder) {
+                    return folder == mod->path || folder.lexically_relative(mod->path).generic_string().rfind("..", 0) != 0u;
+                });
+                bool good = false;
+                if (how == How::OtherGame) {
+                    good = !mod->files && !mod->loose && mod->changed_files == 0u && mod->problem == "THESE TEXTURES ARE FOR ANOTHER GAME";
+                } else if (!layout.textures.empty()) {
+                    good = mod->textures && !mod->files && !mod->loose && mod->changed_files == 0u && mod->problem.empty() && handed &&
+                           mod->game_textures == layout.textures.size();
+                } else {
+                    good = !mod->textures && !handed && (mod->changed_files != 0u) == mod->problem.empty();
+                }
+                ok &= expect(good, where + "textures " + std::to_string(mod->textures) + ", handed over " + std::to_string(handed) + ", the game's " +
+                                       std::to_string(mod->game_textures) + " of " + std::to_string(layout.textures.size()) + ", files " +
+                                       std::to_string(mod->files) + ", loose " + std::to_string(mod->loose) + ", changed files " +
+                                       std::to_string(mod->changed_files) + ", problem '" + mod->problem + "'");
+            }
+        }
+    }
+    galaxy::textures::set_index_for_tests({});
+    fs::remove_all(root, ec);
+    return ok;
+}
+
 // The game's texture names (the store's names table), a pack's file names, and Dolphin packs converted to them. Sets the
 // names index the rest of the tests see.
 bool texture_names() {
@@ -1281,6 +1411,26 @@ bool texture_names() {
                      read_all(pack / ".dolphin" / "unmatched.txt").find("tex1_64x64_0000000000009999_6.png") != std::string::npos,
                  "originals kept in .dolphin/, emptied folders gone, the unmatched listed");
     ok &= expect(!has_dolphin_files(pack) && convert_dolphin_pack(pack, names()).files == 0u, "converted once");
+#if defined(_WIN32)
+    // A pack just unpacked: a virus scanner holds one of its files for a moment, and the pack is whole all the same.
+    {
+        const fs::path fresh = galaxy::test_temp_path("nebula_tex1_scanned");
+        fs::remove_all(fresh, ec);
+        write(fresh / "RMGE01" / "tex1_16x16_0000000000002222_000000000000aaaa_9.png", "icon a");
+        std::optional<galaxy::test::Held> held(std::in_place, fresh / "RMGE01" / "tex1_16x16_0000000000002222_000000000000aaaa_9.png");
+        ok &= expect(held->ok(), "a file of the new pack is held");
+        std::thread scanner([&held] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            held.reset();
+        });
+        const DolphinConversion scanned = convert_dolphin_pack(fresh, names());
+        scanner.join();
+        ok &= expect(scanned.files == 1u && scanned.textures == 1u && scanned.failed.empty() && !dolphin_pack_waits(fresh, names()) &&
+                         read_all(fresh / "RMGE01" / "IconA.png") == "icon a",
+                     "a file held for a moment is converted with the rest");
+        fs::remove_all(fresh, ec);
+    }
+#endif
 
     // C-10: whatever stops a conversion, the next start ends with every picture usable.
     {
@@ -1347,6 +1497,80 @@ bool texture_names() {
                      old->category_textures[static_cast<std::size_t>(Category::Enemies)] == 2u &&
                      read_all(mods / "mods" / "Old Pack" / "textures" / "Kuribo" / "KuriboBody.png") == "old",
                  "an installed Dolphin pack converted and sorted");
+
+    // A pack of .dds files as its import leaves it (no textures/ folder, its game folder lifted away): converted at the first
+    // start, its files stand at the mod's top. They are the pack's at every start, never loose disc files.
+    {
+        const fs::path dds = mods / "mods" / "Full DDS";
+        write(dds / "info.txt", "notes");
+        write(dds / "manifest.json", R"({"name": "Full"})");
+        write(dds / "HUD" / "tex1_16x16_0000000000002222_000000000000aaaa_9.dds", "icon a");
+        write(dds / "HUD" / "tex1_16x16_0000000000002222_000000000000bbbb_9.dds", "icon b");
+        write(dds / "Enemies" / "tex1_32x32_m_0000000000001111_14.dds", "body");
+        // The game's own names, no .dolphin/ beside them; and a picture beside a loose file that names nothing of the game.
+        write(mods / "mods" / "Named DDS" / "IconA.dds", "icon a");
+        write(mods / "mods" / "Loose" / "Kuribo.arc", "x");
+        write(mods / "mods" / "Loose" / "screenshot.png", "shot");
+        write(mods / "mods" / "Loose Preview" / "Kuribo.arc", "x");
+        write(mods / "mods" / "Loose Preview" / "preview.dds", "shot");
+        const auto find = [](const std::vector<galaxy::mods::ModInfo>& in, const char* id) {
+            const auto it = std::find_if(in.begin(), in.end(), [&id](const galaxy::mods::ModInfo& m) { return m.id == id; });
+            return it != in.end() ? *it : galaxy::mods::ModInfo{};
+        };
+        const auto used = [](const std::vector<galaxy::mods::ModInfo>& in, const fs::path& folder) {
+            const std::vector<fs::path> folders = galaxy::mods::texture_folders(in);
+            return std::count(folders.begin(), folders.end(), folder) == 1 &&
+                   folders.size() == galaxy::mods::texture_folder_categories_off(in).size();
+        };
+        for (int start = 1; start <= 3; ++start) {
+            if (start == 3) write(dds / "Mario.arc", "x");
+            const std::vector<galaxy::mods::ModInfo> scan = galaxy::mods::scan_mods();
+            const galaxy::mods::ModInfo pack_mod = find(scan, "Full DDS");
+            const std::string when = " (start " + std::to_string(start) + ")";
+            ok &= expect(fs::exists(dds / "IconA.dds") && fs::exists(dds / "IconB.dds") && fs::exists(dds / "Kuribo" / "KuriboBody.dds"),
+                         "the .dds pack's files at the mod's top" + when);
+            ok &= expect(pack_mod.textures && !pack_mod.files && pack_mod.loose == (start == 3) && pack_mod.problem.empty() &&
+                             pack_mod.game_textures == 4u && pack_mod.changed_files == (start == 3 ? 1u : 0u),
+                         start == 3 ? "a loose disc file beside them is placed, and they stay the pack's"
+                                    : "a .dds pack is textures, no files" + when);
+            ok &= expect(used(scan, dds), "the renderer gets the .dds pack's folder" + when);
+            const galaxy::mods::ModInfo named = find(scan, "Named DDS");
+            ok &= expect(named.textures && !named.loose && named.game_textures == 1u && used(scan, mods / "mods" / "Named DDS"),
+                         "a .dds of the game's own name is a pack" + when);
+            const galaxy::mods::ModInfo arc = find(scan, "Loose");
+            const galaxy::mods::ModInfo preview = find(scan, "Loose Preview");
+            ok &= expect(arc.loose && !arc.textures && arc.problem.empty() && arc.changed_files == 1u,
+                         "a picture beside a loose file is no pack" + when);
+            ok &= expect(preview.loose && preview.problem.empty() && preview.changed_files == 1u,
+                         "a .dds that names nothing never keeps the loose file beside it out" + when);
+        }
+        for (const char* id : {"Full DDS", "Named DDS", "Loose", "Loose Preview"}) fs::remove_all(mods / "mods" / id, ec);
+
+        // A pack sorted into folders of the disc's names, at its top or one folder down, is a pack at every start; the same
+        // folders with a file for the disc in them are disc files.
+        write(mods / "mods" / "Sorted" / "LayoutData" / "Icons" / "tex1_16x16_0000000000002222_$_9.png", "icon");
+        write(mods / "mods" / "Sorted" / "ObjectData" / "tex1_64x64_0000000000009999_6.png", "other game");
+        write(mods / "mods" / "Sorted" / "ObjectData" / "read me.txt", "notes");
+        write(mods / "mods" / "Sorted Below" / "Neo" / "LayoutData" / "tex1_16x16_0000000000002222_$_9.png", "icon");
+        write(mods / "mods" / "Disc" / "ObjectData" / "Kuribo.arc", "x");
+        write(mods / "mods" / "Disc" / "ObjectData" / "preview.png", "shot");
+        write(mods / "mods" / "Disc Below" / "Top" / "ObjectData" / "Kuribo.arc", "x");
+        for (int start = 1; start <= 2; ++start) {
+            const std::vector<galaxy::mods::ModInfo> scan = galaxy::mods::scan_mods();
+            const std::string when = " (start " + std::to_string(start) + ")";
+            for (const char* id : {"Sorted", "Sorted Below"}) {
+                const galaxy::mods::ModInfo sorted = find(scan, id);
+                ok &= expect(sorted.textures && !sorted.files && !sorted.loose && sorted.changed_files == 0u && sorted.game_textures == 2u &&
+                                 sorted.problem.empty() && used(scan, mods / "mods" / id),
+                             std::string(id) + ": a pack in folders of the disc's names is textures" + when);
+            }
+            for (const char* id : {"Disc", "Disc Below"}) {
+                const galaxy::mods::ModInfo disc = find(scan, id);
+                ok &= expect(disc.files && !disc.textures && disc.changed_files >= 1u, std::string(id) + ": disc files stay disc files" + when);
+            }
+        }
+        for (const char* id : {"Sorted", "Sorted Below", "Disc", "Disc Below"}) fs::remove_all(mods / "mods" / id, ec);
+    }
 
     // A .luma whose picture names no texture of the game (MODQA-036): that picture is said once in the log, naming the
     // file, and the mod keeps no problem, so its other changes are used. A texture pack of none of the game's textures
@@ -1580,33 +1804,37 @@ bool crash_record_files() {
     ok &= expect(!fs::exists(root / "mods" / ".crashed_at_start"), "a start done clears its mods");
     ok &= expect(galaxy::mods::take_safe_start(true) == galaxy::mods::SafeStart::kNo, "taken once a process");
 
-    // A file another program holds for a moment is waited for, not read as empty.
-    const auto let_go_soon = [](std::optional<galaxy::test::Held>& held) {
-        return std::thread([&held] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(120));
-            held.reset();
+    // A file another program holds for a moment is waited for, not read as empty. The thread that lets it go can come later than
+    // the reader's whole patience on a busy machine: such a try says nothing, and the next one is made.
+    const auto waited_for = [](const fs::path& file, const std::string& words, const auto& read) {
+        return galaxy::test_wait([&] {
+            write(file, words);
+            std::optional<galaxy::test::Held> held(std::in_place, file);
+            if (!held->ok()) return false;
+            std::thread release([&held] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                held.reset();
+            });
+            const bool whole = read();
+            release.join();
+            return whole;
         });
     };
     const fs::path listed = root / "mods" / ".crashed_at_start";
-    write(listed, "m.two\n");
-    {
-        std::optional<galaxy::test::Held> held(std::in_place, listed);
-        ok &= expect(held->ok(), "the list of mods that crashed is held");
-        std::thread release = let_go_soon(held);
-        const std::string done[] = {"m.two"};
-        galaxy::mods::note_start_done(done);
-        release.join();
-    }
-    ok &= expect(!fs::exists(listed), "a held list of crashed mods is waited for");
-    write(root / "mods" / ".crash", "nebula crash 1\nphase start\ncode 0\nmod m.one\n");
-    {
-        std::optional<galaxy::test::Held> held(std::in_place, root / "mods" / ".crash");
-        ok &= expect(held->ok(), "the crash record is held");
-        std::thread release = let_go_soon(held);
-        const std::optional<Record> late = mc::take(root / "mods" / ".crash");
-        release.join();
-        ok &= expect(late && late->mod == "m.one", "a held crash record is waited for");
-    }
+    ok &= expect(waited_for(listed, "m.two\n",
+                            [&listed] {
+                                const std::string done[] = {"m.two"};
+                                galaxy::mods::note_start_done(done);
+                                std::error_code error;
+                                return !fs::exists(listed, error) && !error;
+                            }),
+                 "a held list of crashed mods is waited for");
+    ok &= expect(waited_for(root / "mods" / ".crash", "nebula crash 1\nphase start\ncode 0\nmod m.one\n",
+                            [&root] {
+                                const std::optional<Record> late = mc::take(root / "mods" / ".crash");
+                                return late && late->mod == "m.one";
+                            }),
+                 "a held crash record is waited for");
     // Still held: what could not be read is not written over.
     const fs::path layers = root / "mods" / ".cooked" / "code-layers";
     write(layers, "m.one\that\n");
@@ -1951,11 +2179,13 @@ bool unconverted_mods_known() {
     write(root / "package" / "luma.json", "{}");
     write(root / "package" / "riivolution" / "mod.xml", "<wiidisc/>");
     write(root / "textures" / "textures" / "tex1_8x8_0123456789abcdef_0.png", "x");
+    write(root / "dds" / "IconA.dds", "x");
     fs::create_directories(root / "empty", ec);
     namespace mods = galaxy::mods;
     ok &= expect(mods::unconverted_mod(root / "riiv") && mods::unconverted_mod(root / "files") && mods::unconverted_mod(root / "loose"),
                  "Riivolution, files and loose files need LumaLink where unconverted mods do not play");
-    ok &= expect(!mods::unconverted_mod(root / "package") && !mods::unconverted_mod(root / "textures") && !mods::unconverted_mod(root / "empty"),
+    ok &= expect(!mods::unconverted_mod(root / "package") && !mods::unconverted_mod(root / "textures") && !mods::unconverted_mod(root / "empty") &&
+                     !mods::unconverted_mod(root / "dds"),
                  "a .luma, a texture pack and an empty folder do not");
 #if defined(__ANDROID__)
     ok &= expect(!mods::plays_unconverted_mods(), "Android plays converted mods only");
@@ -2874,7 +3104,7 @@ int main(int argc, char** argv) {
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
-    const bool results[] = {texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
+    const bool results[] = {pack_file_names(), pack_layouts(), texture_names(), xml(), importing(), no_program_is_started(argv[0]), code_patch_notes(), setting_overlaps(), patches_by_key_in_the_plan(), layer_only_mods(), layer_assets(), libraries_load_when_needed(), libraries_act_with_their_users_permissions(""), libraries_act_with_their_users_permissions("some-pack+"), a_mod_in_a_pack_is_the_mod(), files_of_one_name_are_apart(), galaxy_saves(),
                             luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),

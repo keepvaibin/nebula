@@ -1273,7 +1273,12 @@ void keep_player_data(const std::filesystem::path& data, std::string_view versio
             return;
         }
         const std::vector<fs::path> older = kept_copies(folder);
-        fs::rename(partial, target);
+        std::error_code moved;
+        galaxy::io::move_path(partial, target, moved);
+        if (moved) {
+            give_up(moved.message());
+            return;
+        }
         (void)flush_path(folder);
         std::fprintf(stderr, "[update] the saves, settings and small mod files of %s are copied to %s (%zu larger files were left out)\n", name.c_str(),
                      galaxy::path_text(target).c_str(), skipped);

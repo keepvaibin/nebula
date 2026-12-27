@@ -1,0 +1,64 @@
+{
+  "harness": 1,
+  "name": "6107-regional-textures-import",
+  "about": "A .luma whose textures keep their Dolphin names for two releases (as LumaLink keeps a name it knows from another disc), imported: no error, no warning",
+  "mods": [
+    {
+      "path": "../mods/regional-textures",
+      "install": "import",
+      "loads": false
+    }
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "steps": [
+    {
+      "wait": {
+        "screen": "import_result",
+        "limit_ms": 10000
+      }
+    },
+    {
+      "press": "S.DONE"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true
+      }
+    },
+    {
+      "at": 60,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "import.regional-textures",
+      "has": {
+        "line": 1,
+        "text": "IMPORTED",
+        "checked": true,
+        "refused": false
+      },
+      "when": "any"
+    },
+    {
+      "fact": "import.regional-textures",
+      "matching": {
+        "error": true
+      },
+      "absent": true
+    }
+  ]
+}

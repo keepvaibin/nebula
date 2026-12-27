@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Programs a mod needs and didn't bring, or brought for an earlier Nebula: built here from the texts the cooker wrote, in the file
 // format of mod_shaders.h. Each graphics interface compiles a stage its own way (compile_mod_shader_stage).
+#include "galaxy/atomic_file.h"
 #include "galaxy/cpu_count.h"
 #include "galaxy/path_text.h"
 #include "galaxy/render/compile_within.h"
@@ -241,7 +242,7 @@ ModShaderBuild build_missing_mod_shaders(const std::filesystem::path& sources, c
         }
         std::error_code rename_error;
         if (written) {
-            fs::rename(temporary, output, rename_error);
+            io::move_path(temporary, output, rename_error);
         }
         if (!written || rename_error) {
             fs::remove(temporary, rename_error);

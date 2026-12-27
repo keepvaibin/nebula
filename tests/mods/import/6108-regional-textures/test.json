@@ -1,0 +1,73 @@
+{
+  "harness": 1,
+  "name": "6108-regional-textures",
+  "about": "The start after the import gives the textures of this game their own names: the title shows the mod's picture, and Mods > Log has nothing to say of the mod",
+  "continue_from": "6107-regional-textures-import",
+  "mods": [
+    "../mods/regional-textures"
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "steps": [
+    {
+      "at": 400,
+      "picture": "title"
+    },
+    {
+      "at": 420,
+      "settings": "mods"
+    },
+    {
+      "wait": {
+        "screen": "mods"
+      }
+    },
+    {
+      "press": "S.LOG"
+    },
+    {
+      "wait": {
+        "screen": "mod_log"
+      }
+    },
+    {
+      "at": 700,
+      "picture": "log"
+    },
+    {
+      "at": 720,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "modlog.page",
+      "exists": true
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "regional-textures"
+      },
+      "absent": true
+    },
+    {
+      "picture": "title",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        255
+      ],
+      "within": 30
+    }
+  ]
+}

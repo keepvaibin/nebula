@@ -5,6 +5,7 @@
 // A pipeline is a registered pair of programs and a state word, for one kind of target and one set of aux targets. All of
 // them are prepared in the background ahead of play; a draw only reads a table.
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/render/program_table.h"
 #include "render/core/frame_core.h"
 #include "render/core/pipeline_cache_file.h"

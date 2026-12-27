@@ -5,6 +5,7 @@
 // between lists at the times the display wants. A full queue blocks the producer. A render-thread failure is rethrown from the
 // render_frame() call rather than leaving a frozen display.
 
+#include "galaxy/render/gpu_api.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/list_still.h"
 #include "galaxy/render/game_bloom_shape.h"

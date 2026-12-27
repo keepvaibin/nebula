@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
 
 namespace galaxy::io::detail {
 
@@ -630,6 +631,34 @@ std::size_t remove_stale_temporaries(const std::filesystem::path& folder) noexce
 #endif
 
 namespace galaxy::io {
+
+void patiently(Patience& patience, std::error_code& error, const std::function<void(std::error_code&)>& act) {
+    for (std::chrono::milliseconds step{50};; step += std::chrono::milliseconds(50)) {
+        error.clear();
+        act(error);
+#if defined(_WIN32)
+        const bool held = error.category() == std::system_category() &&
+                          (error.value() == ERROR_SHARING_VIOLATION || error.value() == ERROR_LOCK_VIOLATION ||
+                           error.value() == ERROR_ACCESS_DENIED);
+        if (!held || patience.left <= std::chrono::milliseconds::zero()) return;
+        const std::chrono::milliseconds wait = std::min(step, patience.left);
+        patience.left -= wait;
+        std::this_thread::sleep_for(wait);
+#else
+        (void)patience;
+        return;
+#endif
+    }
+}
+
+void move_path(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error, Patience& patience) {
+    patiently(patience, error, [&](std::error_code& said) { std::filesystem::rename(from, to, said); });
+}
+
+void move_path(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error) {
+    Patience patience;
+    move_path(from, to, error, patience);
+}
 
 std::filesystem::path linked_file(std::filesystem::path path) noexcept {
     try {

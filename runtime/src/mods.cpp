@@ -58,8 +58,7 @@ std::string lower(std::string_view s) {
 bool same_name(std::string_view a, std::string_view b) { return lower(a) == lower(b); }
 
 std::string utf8_name(const fs::path& path) {
-    const std::u8string u = path.filename().u8string();
-    return std::string(u.begin(), u.end());
+    return galaxy::path_text(path.filename());
 }
 
 fs::path from_utf8(std::string_view s) {
@@ -470,11 +469,12 @@ std::string language_of(std::string_view disc_path) {
 // Notes beside a mod's files: never placed on the disc.
 bool mod_note(const fs::path& file) {
     const std::string extension = lower(galaxy::path_text(file.extension()));
-    for (const char* known : {".txt", ".md", ".pdf", ".url", ".htm", ".html", ".rtf", ".png", ".jpg", ".jpeg",
+    // The disc has no .png and no .dds: such a file is a picture of the mod or of its texture pack.
+    for (const char* known : {".txt", ".md", ".pdf", ".url", ".htm", ".html", ".rtf", ".png", ".dds", ".jpg", ".jpeg",
                               ".webp", ".gif", ".nfo", ".xml", ".ini", ".db", ".zip", ".7z", ".rar"}) {
         if (extension == known) return true;
     }
-    return false;
+    return lower(utf8_name(file)) == "manifest.json";  // a texture pack's (read_pack)
 }
 
 // A folder the game has at its root, or one language's.
@@ -494,6 +494,27 @@ bool has_disc_folder(const fs::path& dir) {
         if (child_any_case(dir, folder, true)) return true;
     }
     return false;
+}
+
+// Whether `dir` holds files for the disc in the disc's folders. Pictures and notes alone are none: a texture pack is often
+// sorted into folders of the disc's names (LayoutData/Buttons/tex1_...png).
+bool holds_disc_files(const fs::path& dir) {
+    if (!has_disc_folder(dir)) return false;
+    bool pictures = false;
+    std::error_code error;
+    for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, error);
+         !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
+        std::error_code kind;
+        if (it->is_directory(kind)) {
+            if (utf8_name(it->path()) == ".dolphin") it.disable_recursion_pending();  // a converted pack's own files
+            continue;
+        }
+        if (!it->is_regular_file(kind)) continue;
+        if (!mod_note(it->path())) return true;
+        const std::string extension = lower(utf8_name(it->path().extension()));
+        pictures = pictures || extension == ".png" || extension == ".dds";
+    }
+    return !pictures;
 }
 
 // Every file below `dir`, as paths relative to it ("/StageData/A.arc", lower case).
@@ -575,13 +596,13 @@ void convert_dolphin_textures(const fs::path& textures, const std::string& id) {
     for (const std::string& file : done.failed) std::fprintf(stderr, "[mods] %s: not converted: %s\n", id.c_str(), file.c_str());
 }
 
-// A texture pack without a textures/ folder, within a few folders of `dir`: a tex1_ file, a game folder (RMGE01, RMG)
-// or a converted pack's .dolphin/ folder.
+// A texture pack without a textures/ folder, within a few folders of `dir`: a tex1_ file, any .dds, a game folder (RMGE01,
+// RMG) or a converted pack's .dolphin/ folder.
 bool has_pack_textures(const fs::path& dir) {
     std::error_code error;
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, error);
          !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
-        if (it.depth() > 4) {
+        if (it.depth() > 8) {
             it.disable_recursion_pending();
             continue;
         }
@@ -591,7 +612,7 @@ bool has_pack_textures(const fs::path& dir) {
             if (name == ".dolphin" || name == "rmg" || (name.size() == 6u && name.starts_with("rmg"))) return true;
             continue;
         }
-        if (name.starts_with("tex1_") && (name.ends_with(".png") || name.ends_with(".dds"))) return true;
+        if (name.ends_with(".dds") || (name.starts_with("tex1_") && name.ends_with(".png"))) return true;
     }
     return false;
 }
@@ -626,6 +647,7 @@ void read_pack(ModInfo& mod, const fs::path& textures) {
         list->push_back(texture);
     });
     mod.pack_textures = std::move(list);
+    mod.pack_unmatched = fs::exists(textures / ".dolphin" / "unmatched.txt", error);
     // A resource pack's manifest, in the mod or one folder down.
     std::vector<fs::path> places{mod.path, textures};
     for (const auto& entry : entries_of(mod.path)) {
@@ -774,7 +796,7 @@ ModLayout layout_of(const fs::path& mod) {
     // riivolution/ in the mod, or one folder down (an archive's own top folder).
     std::vector<fs::path> roots{mod};
     for (const auto& entry : entries_of(mod, &layout.unreadable)) {
-        if (entry.is_directory(error)) roots.push_back(entry.path());
+        if (entry.is_directory(error) && utf8_name(entry.path()) != ".dolphin") roots.push_back(entry.path());
     }
     for (const fs::path& root : roots) {
         if (std::optional<fs::path> riiv = child_any_case(root, "riivolution", true)) {
@@ -791,13 +813,14 @@ ModLayout layout_of(const fs::path& mod) {
     }
     if (std::optional<fs::path> files = child_any_case(mod, "files", true)) {
         layout.files_root = *files;
-    } else if (has_disc_folder(mod)) {
+    } else if (holds_disc_files(mod)) {
         layout.files_root = mod;
     } else if (layout.xmls.empty()) {
-        // The disc's folders one folder down (an archive's own top folder): that folder, when only one has them.
+        // The disc's folders one folder down (an archive's own top folder): that folder, when only one has them. Never a
+        // converted Dolphin pack's own files (.dolphin/), whatever its folders are called.
         std::vector<fs::path> with;
         for (const auto& entry : entries_of(mod, &layout.unreadable)) {
-            if (entry.is_directory(error) && has_disc_folder(entry.path())) with.push_back(entry.path());
+            if (entry.is_directory(error) && utf8_name(entry.path()) != ".dolphin" && holds_disc_files(entry.path())) with.push_back(entry.path());
         }
         if (with.size() == 1u) layout.files_root = with.front();
     }
@@ -812,8 +835,9 @@ ModLayout layout_of(const fs::path& mod) {
             }
         }
         std::sort(layout.loose.begin(), layout.loose.end());
-        // A texture pack without a textures/ folder (its RMGE01 or RMG folder, or tex1_ files themselves).
-        if (layout.textures.empty() && layout.loose.empty() && has_pack_textures(mod)) layout.textures = mod;
+        // A texture pack without a textures/ folder (its RMGE01 or RMG folder, or its files themselves), alone or with loose
+        // files beside it.
+        if (layout.textures.empty() && has_pack_textures(mod)) layout.textures = mod;
     }
     return layout;
 }
@@ -1194,8 +1218,7 @@ std::string code_hash(const fs::path& library) {
     if (files.empty()) return {};
     Sha256 hash;
     for (const fs::path& file : files) {
-        const std::u8string name = file.filename().u8string();
-        hash.part({reinterpret_cast<const char*>(name.data()), name.size()});
+        hash.part(utf8_name(file));
         const std::string content = file_hash(file);
         if (content.empty()) return {};
         hash.part(content);
@@ -1252,8 +1275,8 @@ std::string old_code_hash(const fs::path& library) {
         for (std::size_t i = 0; i < size; ++i) hash = (hash ^ static_cast<unsigned char>(bytes[i])) * 1099511628211ull;
     };
     for (const fs::path& file : files) {
-        const std::u8string name = file.filename().u8string();
-        add(reinterpret_cast<const char*>(name.c_str()), name.size() + 1u);
+        const std::string name = utf8_name(file);
+        add(name.c_str(), name.size() + 1u);
         std::ifstream in(file, std::ios::binary);
         if (!in) return {};
         char buffer[65536];
@@ -2938,8 +2961,10 @@ bool update_pack_categories(ModInfo& mod) {
     mod.game_textures = game_textures;
     mod.categories_final = sorted;
     // A texture pack (not a .luma) with none of this game's textures is for another game (or another release's other
-    // art). A .luma's own pictures are each said in the log instead, and never keep its other changes out.
-    if (sorted && !mod.package && game_textures == 0u && !mod.pack_textures->empty() && mod.own_problem.empty()) {
+    // art); a Dolphin pack's are in its .dolphin/ then, not among its pictures. A .luma's own pictures are each said in the
+    // log instead, and never keep its other changes out; nor do pictures beside loose files.
+    if (sorted && !mod.package && !mod.loose && game_textures == 0u && (!mod.pack_textures->empty() || mod.pack_unmatched) &&
+        mod.own_problem.empty()) {
         mod.own_problem = "THESE TEXTURES ARE FOR ANOTHER GAME";
         if (mod.problem.empty()) mod.problem = mod.own_problem;
     }
@@ -3530,12 +3555,17 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
     for (auto& [key, file] : chosen) plan.files.push_back(std::move(file));
     grant_libraries_for_users(plan.plugins, libraries.all);
     // The plan is lines of tab-separated fields: a name holding a tab or a line end would be read as other fields or
-    // another line by the cooker, so such a file is left out and named.
+    // another line by the cooker, and one that is no text (path_has_text) names no file there, so such a file is left out
+    // and named.
     const auto plain = [](const std::string& text) { return text.find_first_of("\t\r\n") == std::string::npos; };
+    const auto why = [](const fs::path& host) {
+        return galaxy::path_has_text(host) ? "its name holds a tab or a line end" : "its name is no valid text";
+    };
+    const auto plain_host = [&plain](const fs::path& host) { return galaxy::path_has_text(host) && plain(galaxy::path_text(host)); };
     const auto keep_files = [&](std::vector<ModPlan::File>& list, const char* what) {
         std::erase_if(list, [&](const ModPlan::File& file) {
-            if (plain(file.disc) && plain(galaxy::path_text(file.host))) return false;
-            plan.notes.push_back(std::string(what) + " " + galaxy::path_text(file.host) + " is not used: its name holds a tab or a line end");
+            if (plain(file.disc) && plain_host(file.host)) return false;
+            plan.notes.push_back(std::string(what) + " " + galaxy::path_text(file.host) + " is not used: " + why(file.host));
             return true;
         });
     };
@@ -3543,13 +3573,13 @@ ModPlan plan_mod_changes(const galaxy::assets::AssetStore& store, const std::str
     keep_files(plan.merges, "the merge file");
     keep_files(plan.materials, "the material file");
     std::erase_if(plan.patches, [&](const ModPlan::Patch& patch) {
-        if (plain(patch.entry) && plain(patch.disc) && plain(galaxy::path_text(patch.host))) return false;
-        plan.notes.push_back(patch.mod_id + ": " + galaxy::path_text(patch.host) + " is not used: its name holds a tab or a line end");
+        if (plain(patch.entry) && plain(patch.disc) && plain_host(patch.host)) return false;
+        plan.notes.push_back(patch.mod_id + ": " + galaxy::path_text(patch.host) + " is not used: " + why(patch.host));
         return true;
     });
     std::erase_if(plan.textures, [&](const ModPlan::Patch& texture) {
-        if (plain(texture.entry) && plain(galaxy::path_text(texture.host))) return false;
-        plan.notes.push_back(texture.mod_id + ": " + galaxy::path_text(texture.host) + " is not checked: its name holds a tab or a line end");
+        if (plain(texture.entry) && plain_host(texture.host)) return false;
+        plan.notes.push_back(texture.mod_id + ": " + galaxy::path_text(texture.host) + " is not checked: " + why(texture.host));
         return true;
     });
     if (!record_session) return plan;

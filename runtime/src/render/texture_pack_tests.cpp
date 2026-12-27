@@ -13,6 +13,7 @@
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/texture_pack.h"
 #include "nebula_cooked_texture.h"
+#include "../pack_layouts_test.h"
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -63,7 +64,8 @@ void set_names() {
                                            row("Misc/Thing", Category::Other), row("LoadTex0", Category::Objects),
                                            row("LoadTex1", Category::Objects), row("LoadTex2", Category::Objects),
                                            row("LoadTex3", Category::Objects), row("LoadTex4", Category::Objects),
-                                           row("LoadTex5", Category::Objects), row("LoadTex6", Category::Objects)});
+                                           row("LoadTex5", Category::Objects), row("LoadTex6", Category::Objects),
+                                           row("Model/Grass_mip3", Category::Planets), row("Beside", Category::Hud)});
 }
 
 void put32(std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t value) { std::memcpy(v.data() + at, &value, 4u); }
@@ -709,6 +711,117 @@ void test_priority(const std::filesystem::path& root) {
            "a mod's textures win over the TexturePacks folder");
 }
 
+// Converted files at a pack's top and a game folder beside them, left over or added later: both are the pack's.
+void test_beside_game_folder(const std::filesystem::path& root) {
+    const std::vector<std::uint8_t> pixels(8u * 8u * 4u, 9u);
+    const std::filesystem::path pack = root / "beside";
+    const auto put = [&](const std::filesystem::path& file) {
+        std::filesystem::create_directories((pack / file).parent_path());
+        expect(write_png(pack / file, 8u, 8u, pixels.data()), "beside: a picture is written");
+    };
+    const auto index_of = [&pack] { return TexturePacks::build_index(std::vector<std::filesystem::path>{pack}, {}, 1u); };
+    const auto file_of = [&pack](const std::shared_ptr<TexturePacks::Index>& in, const char* name) {
+        const auto it = in->names.find(name_hash(name));
+        return it != in->names.end() ? in->records[it->second].file.lexically_relative(pack).generic_string() : std::string{};
+    };
+    // Unconverted, in its game folder alone: found there, and waiting for the conversion, as ever.
+    put("RMG/Planets/tex1_32x32_0000000000001111_14.png");
+    put("preview.png");
+    auto index = index_of();
+    expect(index->names.empty() && index->dolphin.size() == 1u && index->files == 1u && index->unknown.empty(),
+           "beside: an unconverted pack, and its preview picture is none of it");
+    // Converted files at the top, the game folder left with a file.
+    put("Model/Body.png");
+    put("Model/Body_mip1.png");
+    put("IconCmpr.png");
+    index = index_of();
+    expect(file_of(index, "Model/Body") == "Model/Body.png" && file_of(index, "IconCmpr") == "IconCmpr.png" && index->names.size() == 2u,
+           "beside: a game folder left over hides none of the converted files");
+    expect(index->files == 4u && index->levels == 1u && index->shadowed == 0u && index->dolphin.size() == 1u && index->unknown.empty(),
+           "beside: every file is counted once");
+    // The game folder's own file wins; its other textures and the top's others are both used. Another release's folder is not.
+    put("RMGE01/Planets/Model/Body.png");
+    put("RMGE01/Coin.png");
+    put("RMGP01/Shared.png");
+    put("Beside.png");
+    index = index_of();
+    expect(file_of(index, "Model/Body") == "RMGE01/Planets/Model/Body.png" && file_of(index, "Coin") == "RMGE01/Coin.png" &&
+               file_of(index, "Beside") == "Beside.png" && file_of(index, "Shared").empty() && index->shadowed == 1u,
+           "beside: a game folder's file wins over one beside it, another release's folder is left out");
+    // Only another release's folder: its files are used by their names, as ever.
+    std::filesystem::remove_all(pack / "RMGE01");
+    std::filesystem::remove_all(pack / "RMG");
+    expect(file_of(index_of(), "Shared") == "RMGP01/Shared.png", "beside: no folder for this release, every file by its name");
+}
+
+// The packs players have (pack-layouts.tsv), converted as an import converts them: every texture the pack has a picture of is in
+// the index, from the pack's folder as it is and without its own top folder.
+void test_pack_layouts(const std::filesystem::path& root) {
+    const std::vector<galaxy::tests::PackLayout> layouts = galaxy::tests::read_pack_layouts(std::filesystem::path(MODS_FIXTURES_DIR) / "pack-layouts.tsv");
+    const std::vector<galaxy::textures::TextureName> before(galaxy::textures::names().begin(), galaxy::textures::names().end());
+    galaxy::textures::set_index_for_tests(galaxy::tests::pack_layout_names(layouts));
+    unsigned packs = 0u;
+    for (const galaxy::tests::PackLayout& layout : layouts) {
+        if (layout.textures.empty()) continue;
+        ++packs;
+        for (const std::size_t strip : {std::size_t{0}, layout.top().size()}) {
+            const std::filesystem::path pack = root / "layouts" / std::to_string(strip != 0u) / layout.mod;
+            layout.put(pack, strip);
+            (void)galaxy::textures::convert_dolphin_pack(pack, galaxy::textures::names());
+            const auto index = TexturePacks::build_index(std::vector<std::filesystem::path>{pack}, {}, 1u);
+            const bool all = std::all_of(layout.textures.begin(), layout.textures.end(), [&index](const std::string& name) {
+                return index->names.contains(name_hash(name));
+            });
+            const std::string what = "layouts: " + layout.mod + (strip != 0u ? ", without its top folder" : "") + ": " + std::to_string(index->names.size()) +
+                                     " of " + std::to_string(layout.textures.size()) + " textures in the index, " + std::to_string(index->dolphin.size()) + " Dolphin names left";
+            expect(all && index->names.size() == layout.textures.size() && index->dolphin.empty(), what.c_str());
+        }
+    }
+    expect(packs >= 7u, "layouts: the list is read whole");
+    galaxy::textures::set_index_for_tests(before);
+}
+
+// Some of the game's own names end like a level's (foresthomeplanet/gras02_mip3): the texture, not a level of another.
+void test_names_like_levels(const std::filesystem::path& root) {
+    const std::vector<std::uint8_t> pixels(16u * 16u * 4u, 9u);
+    const std::filesystem::path pack = root / "like-levels";
+    std::filesystem::create_directories(pack / "Model");
+    for (const char* name : {"Grass_mip3.png", "Grass_mip3_mip1.png"}) {
+        const std::uint32_t side = std::string_view(name) == "Grass_mip3.png" ? 16u : 8u;
+        expect(write_png(pack / "Model" / name, side, side, pixels.data()), "like a level: a picture is written");
+    }
+    const auto index = TexturePacks::build_index(std::vector<std::filesystem::path>{pack}, {}, 1u);
+    const auto it = index->names.find(name_hash("Model/Grass_mip3"));
+    expect(it != index->names.end() && index->names.size() == 1u && index->levels == 1u && index->unknown.empty(),
+           "like a level: a game's texture whose own name ends in _mip3 is replaced, with its custom level 1");
+}
+
+#if defined(_WIN32)
+// A file whose name is no text (half a surrogate pair, which Windows allows): it is named in the log and left out, and every
+// other file of every pack stays in use. A folder of such a name is read like any other.
+void test_names_no_text(const std::filesystem::path& root) {
+    const std::vector<std::uint8_t> pixels(8u * 8u * 4u, 9u);
+    const std::filesystem::path first = root / "no-text-1";
+    const std::filesystem::path second = root / "no-text-2";
+    const std::wstring half = L"half\xDC00";
+    for (const std::filesystem::path& file : {first / "Coin.png", first / half / "Model" / "Body.png", second / "IconCmpr.png"}) {
+        std::filesystem::create_directories(file.parent_path());
+        expect(write_png(file, 8u, 8u, pixels.data()), "no text: a picture is written");
+    }
+    std::filesystem::copy_file(first / "Coin.png", first / (half + L".png"));
+    std::filesystem::copy_file(first / "Coin.png", first / half / (half + L".dds"));
+    try {
+        const auto index = TexturePacks::build_index(std::vector<std::filesystem::path>{first, second}, {}, 1u);
+        expect(index->names.contains(name_hash("Coin")) && index->names.contains(name_hash("Model/Body")) &&
+                   index->names.contains(name_hash("IconCmpr")) && index->names.size() == 3u,
+               "no text: the good files of every pack are in use");
+        expect(index->files == 5u && index->unknown.size() == 2u, "no text: the bad ones are counted and named in the log");
+    } catch (const std::exception& error) {
+        expect(false, error.what());
+    }
+}
+#endif
+
 // The texture store with a pack: the original shows first, the replacement takes its place at a frame begin, and
 // turning packs off brings the original back. Dump mode writes the original under the name the pack uses.
 void test_cache(Gpu& gpu, const std::filesystem::path& root) {
@@ -1321,6 +1434,12 @@ int main() {
     test_authored_levels();
     test_texture_blocks();
     test_priority(root);
+    test_beside_game_folder(root);
+    test_pack_layouts(root);
+    test_names_like_levels(root);
+#if defined(_WIN32)
+    test_names_no_text(root);
+#endif
     test_reload(root);
     Gpu gpu;
     if (!gpu.create()) {

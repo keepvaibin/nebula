@@ -8,6 +8,8 @@
 // NebulaData/Fluid/<stage>/Fluid.nfld, cook/fluid_embed.rs) is read on a worker thread when the stage changes, and the
 // render thread takes it once read. Builds with no tracer (Direct3D 11, Android) keep neither.
 
+#include "galaxy/render/gpu_api.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>

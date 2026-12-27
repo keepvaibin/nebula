@@ -6,7 +6,8 @@
 //                      the top of the mod (or of its only subfolder) count as files/ too.
 //   loose files        files with nothing else beside them (Mario.arc). Each replaces every game file with that name,
 //                      like a Riivolution path without a '/'.
-//   textures/          a texture pack (tex1_ names). A mod holding only tex1_ files is a pack.
+//   textures/          a texture pack (tex1_ names or the game's own). Without that folder, a mod holding tex1_ or .dds
+//                      files, or a game folder (RMGE01, RMG), is a pack itself, also beside loose files.
 //   movies/            HD videos for the game's movies (movie_playback.h).
 // If a mod's text lacks the language being played, its text in a near language is shown (the same language from
 // another region, else English), unless its TEXT choice keeps the game's text.
@@ -170,6 +171,7 @@ struct ModInfo {
     // Texture pack details: its textures, counts per category and of this game's textures, and the categories turned
     // off (category_bit). A pack's manifest.json gives its title, author and description.
     std::shared_ptr<const std::vector<PackTexture>> pack_textures;
+    bool pack_unmatched = false;  // a Dolphin pack with a picture for none of the game's textures (kept in .dolphin/)
     galaxy::textures::CategoryCounts category_textures{};
     unsigned game_textures = 0;
     bool categories_final = false;  // the game's textures were known when these were counted

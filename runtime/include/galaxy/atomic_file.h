@@ -1,6 +1,7 @@
 // Crash-safe replacement of small files (settings, saves, stats, achievements, caches).
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -75,6 +76,22 @@ enum class ReadResult {
 void hold_writes(const std::filesystem::path& path) noexcept;
 void allow_writes(const std::filesystem::path& path) noexcept;
 [[nodiscard]] bool writes_held(const std::filesystem::path& path) noexcept;
+
+// How long a job still waits for files another program holds: one for all its moves, so a folder nothing can be moved in costs this
+// much once, not for each file.
+struct Patience {
+    std::chrono::milliseconds left{5000};
+};
+
+// Runs `act` until it leaves no error, again while the system says that the file is held. Windows: a virus scanner holds what was just
+// written or unpacked for a moment (a folder counts as held while anything in it is), and a move, a link or a copy is refused then.
+// 50 ms before the second try and 50 ms more before each next, while `patience` lasts. Any other error ends it at once, and other
+// systems refuse none of these for a file in use. `error` is what the last try said.
+void patiently(Patience& patience, std::error_code& error, const std::function<void(std::error_code&)>& act);
+
+// std::filesystem::rename (a file takes the place of one that is there), patiently.
+void move_path(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error, Patience& patience);
+void move_path(const std::filesystem::path& from, const std::filesystem::path& to, std::error_code& error);
 
 inline constexpr unsigned kReadRetries = 4u;
 inline constexpr unsigned kReadRetryStepMs = 50u;

@@ -394,29 +394,40 @@ bool is_dolphin_pack_name(std::string_view stem) noexcept {
 
 std::optional<PackFileName> parse_pack_file(std::string_view folder, std::string_view stem) noexcept {
     if (stem.empty() || is_dolphin_pack_name(stem)) return std::nullopt;
+    const std::size_t slash = folder.find_last_of("/\\");
+    std::string_view last = slash == std::string_view::npos ? folder : folder.substr(slash + 1u);
+    if (last == ".") last = {};
     PackFileName out;
-    // _mip<n> last, _arb before it.
-    if (const std::size_t at = stem.rfind("_mip"); at != std::string_view::npos && at + 4u < stem.size()) {
+    // The keys of what is left of the stem: true when one of them is the game's, and the name is read to its end.
+    const auto names_a_texture = [&out, &stem, last] {
+        out.keys[1] = name_hash(stem);
+        if (last.empty()) {
+            out.keys[0] = out.keys[1];
+        } else {
+            std::string with_folder;
+            with_folder.reserve(last.size() + 1u + stem.size());
+            with_folder.append(last).append(1u, '/').append(stem);
+            out.keys[0] = name_hash(with_folder);
+        }
+        return find_name(out.keys[0]) != nullptr || find_name(out.keys[1]) != nullptr;
+    };
+    if (names_a_texture()) return out;
+    // _mip<n> last, _arb before it: some of the game's own names end like that (foresthomeplanet/gras02_mip3), so an ending
+    // comes off only while what is there names none of them.
+    if (const std::size_t at = stem.rfind("_mip"); at != std::string_view::npos) {
         std::uint32_t level = 0;
         if (parse_number(stem.substr(at + 4u), level) && level != 0u && level < 32u) {
             out.level = static_cast<std::uint8_t>(level);
             stem = stem.substr(0, at);
+            if (stem.empty()) return std::nullopt;
+            if (names_a_texture()) return out;
         }
     }
     if (stem.size() > 4u && stem.substr(stem.size() - 4u) == "_arb") {
         out.arbitrary = true;
         stem.remove_suffix(4u);
+        (void)names_a_texture();
     }
-    if (stem.empty()) return std::nullopt;
-    const std::size_t slash = folder.find_last_of("/\\");
-    const std::string_view last = slash == std::string_view::npos ? folder : folder.substr(slash + 1u);
-    std::string with_folder;
-    if (!last.empty() && last != ".") {
-        with_folder.reserve(last.size() + 1u + stem.size());
-        with_folder.append(last).append(1u, '/').append(stem);
-    }
-    out.keys[0] = with_folder.empty() ? name_hash(stem) : name_hash(with_folder);
-    out.keys[1] = name_hash(stem);
     return out;
 }
 

@@ -127,7 +127,7 @@ set(galaxy_rt_walk "${galaxy_rt_render_dir}/core/rt_walk.cpp" "${galaxy_rt_rende
 
 if(TARGET galaxy_render)
     target_sources(galaxy_render PRIVATE ${galaxy_rt_common} "${galaxy_rt_dir}/rt_backend_d3d12.cpp" ${galaxy_rt_walk})
-    target_compile_definitions(galaxy_render PRIVATE NEBULA_RT_HOST=1)
+    target_compile_definitions(galaxy_render PUBLIC NEBULA_RT_HOST=1)
     target_link_libraries(galaxy_render PRIVATE galaxy_pbr)  # the surfaces and suns (pbr/pbr_sources.cmake)
     target_link_libraries(galaxy_render PRIVATE galaxy_water)  # the water's GPU pass (rt_water_device.h)
     if(GALAXY_RT_SHADER_DIR_DXIL)
@@ -141,7 +141,7 @@ endif()
 
 if(TARGET galaxy_render_vk)
     target_sources(galaxy_render_vk PRIVATE ${galaxy_rt_common} "${galaxy_rt_render_dir}/vk/rt_vk_backend.cpp" ${galaxy_rt_walk})
-    target_compile_definitions(galaxy_render_vk PRIVATE NEBULA_RT_HOST=1)
+    target_compile_definitions(galaxy_render_vk PUBLIC NEBULA_RT_HOST=1)
     target_link_libraries(galaxy_render_vk PRIVATE galaxy_pbr)
     target_link_libraries(galaxy_render_vk PRIVATE galaxy_water)
     target_link_libraries(galaxy_render_vk PRIVATE ${CMAKE_DL_LIBS})  # rt_game_bridge.cpp finds the game module's record

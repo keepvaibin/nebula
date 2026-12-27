@@ -455,9 +455,10 @@ add_custom_command(OUTPUT "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
     COMMAND galaxy_utility_shaders "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
     DEPENDS galaxy_utility_shaders VERBATIM)
 
-# Mods' pictures (PNG, JPEG, DDS, WebP) are strangers' files. What opens them names no GPU type (texture_pack.h), so one
-# build of it serves every renderer, with the host's guards.
+# Mods' pictures (PNG, JPEG, DDS, WebP) are strangers' files. One build of what opens them serves every renderer, with the
+# host's guards: its header (picture_codecs.h) names no GPU type, and a header that does is refused (NEBULA_GPU_NONE, gpu_api.h).
 add_library(galaxy_picture_codecs STATIC runtime/src/render/texture_pack_codecs.cpp)
+target_compile_definitions(galaxy_picture_codecs PRIVATE NEBULA_GPU_NONE=1)
 target_link_libraries(galaxy_picture_codecs PUBLIC galaxy_runtime_abi PRIVATE nebula_webpdec)
 galaxy_host_options(galaxy_picture_codecs)
 galaxy_host_options(nebula_webpdec)
@@ -933,6 +934,10 @@ endforeach()
 foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
+# A pack's and a mod's pictures through each renderer's own library, as its program loads them. The shared decoder's object
+# goes first: where it and the renderer both hold an inline function, the linker keeps the decoder's (its worst choice).
+galaxy_test(galaxy_pack_pictures_d3d12_tests
+    SOURCES $<TARGET_OBJECTS:galaxy_picture_codecs> ${render_src}/pack_pictures_tests.cpp LIBS galaxy_render)
 # Where the frame generation report goes with its frame is read from the render core's source.
 target_compile_definitions(galaxy_render_config_tests PRIVATE
     GALAXY_RENDER_CORE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/render_core.cpp")
@@ -942,7 +947,7 @@ target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_refe
 # The HDR10 last write's true black is the CPU's (post_process.hlsl HdrRolloff, read as text).
 target_compile_definitions(galaxy_post_process_tests PRIVATE GALAXY_POST_PROCESS_HLSL="${galaxy_post_hlsl}")
 # The pictures the mod check reads with the same answers (crates/nebula-import cook/pack_texture.rs).
-target_compile_definitions(galaxy_texture_pack_tests PRIVATE
+target_compile_definitions(galaxy_texture_pack_tests PRIVATE MODS_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/runtime/tests"
     NEBULA_PACK_PICTURES="${CMAKE_CURRENT_SOURCE_DIR}/crates/nebula-import/data/pack-pictures")
 # The import check of P-059 (R2.3): every texture record of a store judged by the runtime against the cook's bit. It
 # needs a disc's game.pak, so it is built with the tests and run by hand, not by ctest.
@@ -1136,6 +1141,8 @@ runtime/src/render/host_window_win32.cpp
     nebula_host_cpu_entry(NebulaVk)
     nebula_host_delay_loads(NebulaVk)
 
+    galaxy_test(galaxy_pack_pictures_vk_tests
+        SOURCES $<TARGET_OBJECTS:galaxy_picture_codecs> runtime/src/render/pack_pictures_tests.cpp LIBS galaxy_render_vk)
     # The Vulkan pipeline cache file name (device_quirks_vk.cpp driver_key).
     galaxy_test(galaxy_vk_driver_key_tests SOURCES runtime/src/render/vk/driver_key_tests.cpp
         runtime/src/render/vk/device_quirks_vk.cpp runtime/src/render/vk/vk_libraries.cpp
@@ -1273,6 +1280,8 @@ if(NEBULA_D3D11)
     # Both CPU levels like the other hosts (NebulaD11-x86-64-v2.exe from the baseline tree).
     nebula_host_cpu_entry(NebulaD11)
     nebula_host_delay_loads(NebulaD11)
+    galaxy_test(galaxy_pack_pictures_d3d11_tests
+        SOURCES $<TARGET_OBJECTS:galaxy_picture_codecs> runtime/src/render/pack_pictures_tests.cpp LIBS galaxy_render_d3d11)
     # The constant ring on the machine's own device (P-242); the test compiles its own small shaders.
     galaxy_test(galaxy_d3d11_constant_ring_tests SOURCES runtime/src/render/d3d11_constant_ring_tests.cpp
         LIBS galaxy_render_d3d11 d3dcompiler)
@@ -1421,3 +1430,25 @@ if(NEBULA_AV1)
 endif()
 include(runtime/src/render/rt/rt_sources.cmake)
 include(runtime/src/render/pbr/pbr_sources.cmake)
+
+# Code built once for the programs of several renderers does not depend on the GPU API (tools/check_gpu_shared.py reads every
+# target made above), and the checker's own checks (planted faults refused).
+include(cmake/gpu_shared_check.cmake)
+nebula_gpu_shared_targets("${CMAKE_BINARY_DIR}/gpu_shared_targets.tsv")
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_gpu_shared_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_gpu_shared.py"
+                --targets "${CMAKE_BINARY_DIR}/gpu_shared_targets.tsv" --root "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME galaxy_gpu_shared_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_gpu_shared_test.py")
+    # A player's file name becomes text in one place, which takes any name (runtime/include/galaxy/path_text.h).
+    add_test(NAME galaxy_path_text_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_path_text.py")
+    add_test(NAME galaxy_path_text_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_path_text_test.py")
+    # A finished file is put in place by one function, which waits while another program holds it (atomic_file.h).
+    add_test(NAME galaxy_file_moves_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_moves.py")
+    add_test(NAME galaxy_file_moves_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_moves_test.py")
+endif()

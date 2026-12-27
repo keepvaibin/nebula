@@ -39,7 +39,9 @@ galaxy_menu_steps_tests	localization/NebulaText.tsv
 galaxy_menu_steps_tests	tests/mods/consent/mods/jc-none/luma.json
 galaxy_menu_steps_tests	tests/mods/startval/mods/jv-bad/luma.json
 galaxy_menu_steps_tests	tests/mods/startval/mods/jv-good/luma.json
+galaxy_mods_tests	runtime/tests/pack-file-names.tsv
 galaxy_mods_tests	runtime/tests/pack-fixture.lumas
+galaxy_mods_tests	runtime/tests/pack-layouts.tsv
 galaxy_mods_tests	runtime/tests/riivolution_memory_patches.xml
 galaxy_mods_tests	tests/hostile/cases.tsv
 galaxy_mods_tests	tests/hostile/m143-zip-case/Case.zip
@@ -251,6 +253,7 @@ galaxy_texture_pack_tests	crates/nebula-import/data/pack-pictures/short.dds
 galaxy_texture_pack_tests	crates/nebula-import/data/pack-pictures/too-wide.dds
 galaxy_texture_pack_tests	crates/nebula-import/data/pack-pictures/too-wide.png
 galaxy_texture_pack_tests	crates/nebula-import/data/pack-pictures/volume.dds
+galaxy_texture_pack_tests	runtime/tests/pack-layouts.tsv
 galaxy_update_tests	installer/release-public-key.xml
 galaxy_walk_plan_tests	runtime/src/render/core/testdata/frame-plans/010-CannonFleetGalaxy-1.txt
 galaxy_walk_plan_tests	runtime/src/render/core/testdata/frame-plans/022-EggStarGalaxy-1.txt

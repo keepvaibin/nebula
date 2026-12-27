@@ -65,6 +65,8 @@ crates/nebula-import/include/**	build,unit,start,pictures
 tools/dev/shader_cache.py	build,unit,start,pictures
 # CTest starts these itself: only the unit tests see a fault in them (A4-44).
 tools/check_apple_gpu_features*.py	build,unit
+tools/check_gpu_shared*.py	build,unit
+tools/check_path_text*.py	build,unit
 tools/check_rt_character_light*.py	build,unit
 tools/check_sdk_headers.py	build,unit
 tools/check_win7_imports*.py	build,unit
