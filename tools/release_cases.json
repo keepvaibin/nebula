@@ -10,9 +10,17 @@
     {"id": "windows/setup", "target": "host", "runner": "command", "selector": "installer/tests/run-setup-update-e2e.ps1", "artifacts": ["setup.log"]},
     {"id": "windows/start-d3d12", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "engine/boot", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
     {"id": "windows/start-vulkan", "target": "pc", "renderer": "vulkan", "runner": "luma_test", "selector": "engine/boot", "plays": ["NebulaVk.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
-    {"id": "windows/start-d3d11", "target": "pc", "renderer": "d3d11", "runner": "luma_test", "selector": "engine/boot", "plays": ["NebulaD11.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}}
+    {"id": "windows/start-d3d11", "target": "pc", "renderer": "d3d11", "runner": "luma_test", "selector": "engine/boot", "plays": ["NebulaD11.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/packs-in-play-d3d12", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "mods/import/6110-packs-changed-in-play", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/packs-in-play-vulkan", "target": "pc", "renderer": "vulkan", "runner": "luma_test", "selector": "mods/import/6110-packs-changed-in-play", "plays": ["NebulaVk.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/packs-in-play-d3d11", "target": "pc", "renderer": "d3d11", "runner": "luma_test", "selector": "mods/import/6110-packs-changed-in-play", "plays": ["NebulaD11.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/coconut", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "mods/game/7208-coconut-comes-back", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/coconut-group", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "mods/game/7209-coconut-group-comes-back", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/far-things", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "mods/game/7210-far-flowers-stay", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/far-rails", "target": "pc", "renderer": "d3d12", "runner": "luma_test", "selector": "mods/game/7214-far-electric-rails-stay", "plays": ["Nebula.exe", "smg_game.dll"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "NVIDIA GeForce RTX 5090"}}},
+    {"id": "windows/older-game-pak", "target": "host", "runner": "command", "selector": "the game.pak and saves of the release before: no new import, and the saves are there", "plays": ["Nebula.exe", "smg_game_plain.dll"], "artifacts": ["run.log", "observed.json"]}
    ],
-   "require": {"ids": ["windows/gate", "windows/setup"], "cells": [{"target": "pc", "renderer": "d3d12"}, {"target": "pc", "renderer": "vulkan"}, {"target": "pc", "renderer": "d3d11"}]}
+   "require": {"ids": ["windows/gate", "windows/setup", "windows/packs-in-play-d3d12", "windows/packs-in-play-vulkan", "windows/packs-in-play-d3d11", "windows/coconut", "windows/coconut-group", "windows/far-things", "windows/far-rails", "windows/older-game-pak"], "cells": [{"target": "pc", "renderer": "d3d12"}, {"target": "pc", "renderer": "vulkan"}, {"target": "pc", "renderer": "d3d11"}]}
   },
   "Linux-x64.tar.gz": {
    "programs": {"nebula": "files/nebula", "libsmg_game.so": "files/libsmg_game.so", "libsmg_game_plain.so": "files/libsmg_game_plain.so"},
@@ -33,9 +41,11 @@
    "programs": {"lib/arm64-v8a/libmain.so": "lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game.so": "lib/arm64-v8a/libsmg_game.so",
                  "lib/arm64-v8a/libsmg_game_plain.so": "lib/arm64-v8a/libsmg_game_plain.so"},
    "cases": [
-    {"id": "android/start", "target": "tablet", "renderer": "vulkan", "runner": "luma_test", "selector": "engine/boot", "plays": ["lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game.so"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "Adreno (TM) 740"}}}
+    {"id": "android/start-adreno", "target": "phone", "renderer": "vulkan", "runner": "luma_test", "selector": "engine/boot", "plays": ["lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game.so"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "Adreno (TM) 840"}}},
+    {"id": "android/start-mali", "target": "phone", "renderer": "vulkan", "runner": "luma_test", "selector": "engine/boot", "plays": ["lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game.so"], "artifacts": ["run.log", "result.json", "test.json"], "expect": {"facts": {"adapter": "Mali-G52 MC2"}}},
+    {"id": "android/sound-mali", "target": "phone", "renderer": "vulkan", "runner": "command", "selector": "the first cutscene with its sound (dumpsys media.audio_flinger), a disc imported on the phone", "plays": ["lib/arm64-v8a/libmain.so", "lib/arm64-v8a/libsmg_game_plain.so"], "artifacts": ["run.log", "observed.json"], "expect": {"facts": {"adapter": "Mali-G52 MC2"}}}
    ],
-   "require": {"ids": [], "cells": [{"target": "tablet", "renderer": "vulkan"}]}
+   "require": {"ids": ["android/start-adreno", "android/start-mali", "android/sound-mali"], "cells": [{"target": "phone", "renderer": "vulkan"}]}
   },
   "macOS.zip": {
    "programs": {"Nebula.app/Contents/MacOS/Nebula": "Nebula.app/Contents/MacOS/Nebula"},

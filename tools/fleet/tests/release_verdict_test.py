@@ -217,6 +217,14 @@ class Cases(unittest.TestCase):
                         "cases": [dict(c, required=True, **({"builds": {p: "cd" * 32 for p in c["plays"]}} if "plays" in c else {})) for c in r["cases"]]}
             self.assertEqual(rv.verdict.manifest_faults(manifest, rv.required(r)), [], name)
 
+    # A case that names a test nobody has can never be shown, and the package never be signed.
+    def test_every_play_the_release_asks_for_is_a_test(self):
+        tests = HERE.parents[3] / "tests"
+        for name, r in rv.verdict.load(rv.CASES)["packages"].items():
+            for c in r["cases"]:
+                if c["runner"] in rv.verdict.HARNESS:
+                    self.assertTrue((tests / c["selector"] / "test.json").is_file(), "%s: %s" % (name, c["selector"]))
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])
