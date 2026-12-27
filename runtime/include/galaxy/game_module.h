@@ -37,7 +37,7 @@ namespace galaxy::game_module {
 // The module a Mac or iOS app names when it is not told (--module): its rows module in the app's own folder
 // `frameworks` (Contents/Frameworks), or the framework form of it. An app with no mod support has only the plain module
 // there (build_macos.sh -n): the rows module's name is given all the same, in that folder, since the plain module is the
-// file beside it (plain_beside), and a name in the program's folder would send the start to a folder with no module.
+// file beside it (plain_beside; on iOS in the framework beside its own), and a name in the program's folder would send the start to a folder with no module.
 // Without a Frameworks folder (a build folder): the rows module's name beside the program, `program_folder`.
 [[nodiscard]] std::filesystem::path module_in_app(const std::filesystem::path& frameworks,
                                                   const std::filesystem::path& program_folder);

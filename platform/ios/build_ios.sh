@@ -109,35 +109,33 @@ cmake -S "$apple" -B "$work/host" $common "-DNEBULA_DEPS=$tools/deps" "-DNEBULA_
 # shellcheck disable=SC2086
 cmake --build "$work/host" --target nebula_metal $jobs
 
-# The app: a flat bundle, the program at its top and the game module in Frameworks/smg_game.framework, which
-# module_in_app names (galaxy/game_module.h); the plain module beside the rows module in it (plain_beside).
+# The app: a flat bundle, the program at its top and each game module in a framework of its own in Frameworks, which
+# module_in_app and plain_beside name (galaxy/game_module.h). One program to a framework: what installs an .ipa (AltStore,
+# SideStore, Sideloadly) signs only the CFBundleExecutable of each, and iOS refuses a module left with the old signature.
 app="$work/Nebula.app"
-framework="$app/Frameworks/smg_game.framework"
 rm -rf "$app"
-mkdir -p "$framework"
+mkdir -p "$app/Frameworks"
 cp "$work/host/nebula-metal" "$app/Nebula"
-if [ -z "$nomods" ]; then
-    cp "$work/game/libsmg_game.dylib" "$framework/smg_game"
-    install_name_tool -id @rpath/smg_game.framework/smg_game "$framework/smg_game"
-fi
-cp "$work/game/libsmg_game_plain.dylib" "$framework/smg_game_plain"
-install_name_tool -id @rpath/smg_game.framework/smg_game_plain "$framework/smg_game_plain"
 version=$(sed -n 's/^project(Nebula VERSION \([0-9.]*\).*/\1/p' "$root/CMakeLists.txt")
-executable=smg_game
-[ -z "$nomods" ] || executable=smg_game_plain
-cat > "$framework/Info.plist" <<PLIST
+# make_framework NAME IDENTIFIER: Frameworks/NAME.framework with the module libNAME.dylib as its program NAME.
+make_framework() {
+    framework="$app/Frameworks/$1.framework"
+    mkdir -p "$framework"
+    cp "$work/game/lib$1.dylib" "$framework/$1"
+    install_name_tool -id "@rpath/$1.framework/$1" "$framework/$1"
+    cat > "$framework/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>$executable</string>
+    <string>$1</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.nebula.galaxy.game</string>
+    <string>$2</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>smg_game</string>
+    <string>$1</string>
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
@@ -153,6 +151,10 @@ cat > "$framework/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+    plutil -lint "$framework/Info.plist"
+}
+[ -n "$nomods" ] || make_framework smg_game dev.nebula.galaxy.game
+make_framework smg_game_plain dev.nebula.galaxy.smg-game-plain
 
 # The programs' and the renderer's own Metal libraries (NSBundle's resources: the bundle's top on iOS).
 for library in programs_2_4.metallib programs_3_0.metallib utility.metallib; do
@@ -206,12 +208,13 @@ if [ "${NEBULA_IOS_EXEMPT_ENCRYPTION:-}" = 1 ]; then
 fi
 plutil -lint "$app/Info.plist"
 
-# Signed from the inside out: each module in the framework, the framework, then the app (which seals the rest).
+# Signed from the inside out: each framework, then the app (which seals the rest).
 if [ -n "$profile" ]; then
     cp "$profile" "$app/embedded.mobileprovision"
 fi
-[ -n "$nomods" ] || codesign --force --sign "$identity" "$framework/smg_game_plain"
-codesign --force --sign "$identity" "$framework"
+for framework in "$app"/Frameworks/*.framework; do
+    codesign --force --sign "$identity" "$framework"
+done
 if [ -n "$profile" ]; then
     # A device build's entitlements are its profile's (the application identifier and team the system checks).
     entitlements="$work/entitlements.plist"
@@ -222,4 +225,9 @@ else
     codesign --force --sign "$identity" "$app"
 fi
 codesign --verify --deep --strict "$app"
+if [ -n "$nomods" ]; then
+    python3 -X utf8 -I "$root/tools/check_ios_app.py" "$app" --no-mods
+else
+    python3 -X utf8 -I "$root/tools/check_ios_app.py" "$app" --mods
+fi
 echo "$app"

@@ -1953,6 +1953,23 @@ bool module_names() {
     ok &= expect(galaxy::game_module::module_in_app(root / "none", program) == program / "libsmg_game.dylib", "no Frameworks folder: beside the program");
     ok &= expect(galaxy::game_module::module_in_app({}, program) == program / "libsmg_game.dylib", "an empty Frameworks name: beside the program");
 
+    // iOS: a framework for each module (smg_game.framework/smg_game, smg_game_plain.framework/smg_game_plain).
+    const fs::path flat = root / "iOS" / "Nebula.app";
+    const fs::path rows_ios = flat / "Frameworks" / "smg_game.framework" / "smg_game";
+    const fs::path plain_ios = flat / "Frameworks" / "smg_game_plain.framework" / "smg_game_plain";
+    ok &= expect(galaxy::game_module::plain_beside(rows_ios) == plain_ios, "iOS: the plain module is in a framework of its own");
+    write(plain_ios, "plain");
+    ok &= expect(galaxy::game_module::module_in_app(flat / "Frameworks", flat) == rows_ios, "iOS, no mod support: the rows module's name in its framework");
+    ok &= expect(galaxy::game_module::choose_with(false, galaxy::game_module::module_in_app(flat / "Frameworks", flat), {}, {}, "", false, false, "",
+                                                  nullptr) == plain_ios,
+                 "iOS, no mod support: the start chooses the plain framework's file");
+    write(rows_ios, "rows");
+    ok &= expect(galaxy::game_module::module_in_app(flat / "Frameworks", flat) == rows_ios, "iOS, both frameworks: the rows module");
+    ok &= expect(galaxy::game_module::choose_with(true, rows_ios, {}, {}, "", false, false, "", nullptr) == plain_ios,
+                 "iOS, both frameworks, no mod with code: the plain framework's file");
+    ok &= expect(galaxy::game_module::plain_beside(root / "Other.framework" / "smg_game") == root / "Other.framework" / "smg_game_plain",
+                 "a folder that is another framework: the file beside it");
+
     // The line the host stops with.
     const std::string gone = galaxy::game_module::load_failure(program / "libsmg_game_plain.dylib", "dlopen: tried nothing");
     ok &= expect(gone == "cannot load the game module libsmg_game_plain.dylib: the file is not there (Contents/MacOS)",

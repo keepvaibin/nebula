@@ -33,7 +33,7 @@
     {
       "fact": "process.memory",
       "field": "bytes",
-      "rises_at_most": 1200000000
+      "rises_at_most": 300000000
     }
   ]
 }

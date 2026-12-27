@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-placed-names",
+  "name": "jm-placed-names",
+  "summary": "jm-placed-names (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

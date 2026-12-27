@@ -118,7 +118,8 @@ void* find_in_loaded_module(const char* name) {
     // global), then the two modules by name, only if already loaded (RTLD_NOLOAD: nothing is loaded here).
     if (void* found = dlsym(RTLD_DEFAULT, name)) return found;
 #if defined(__APPLE__)
-    constexpr const char* kNames[] = {"libsmg_game.dylib", "libsmg_game_plain.dylib", "smg_game.framework/smg_game"};
+    constexpr const char* kNames[] = {"libsmg_game.dylib", "libsmg_game_plain.dylib", "smg_game.framework/smg_game",
+                                       "smg_game_plain.framework/smg_game_plain"};
 #else
     constexpr const char* kNames[] = {"libsmg_game.so", "libsmg_game_plain.so"};
 #endif

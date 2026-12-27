@@ -1,0 +1,39 @@
+{
+  "harness": 1,
+  "name": "7228-placed-names",
+  "about": "an object of the stage changed to one whose model the place does not have: the placeholder stands there and the game goes on",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/jm-placed-names"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-placed-names.done",
+        "is": 1
+      },
+      "timeout": 12000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-placed-names.done",
+      "is": 1
+    },
+    {
+      "fact": "mod.jm-placed-names.refused",
+      "absent": true
+    },
+    {
+      "log": "there is no model AstroDome-1"
+    }
+  ]
+}

@@ -77,7 +77,7 @@ cp -R Nebula.app ipa/Payload/
 ```
 
 > [!NOTE]
-> The `-y` flag preserves symbolic links inside the game module's framework. Your sideloading tool re-signs the `.ipa` during installation, so the initial ad-hoc signature does not affect installation.
+> Your sideloading tool signs the `.ipa` again when it installs it, so the ad-hoc signature from the build does not matter. Each game module is in a framework of its own (`smg_game.framework` and `smg_game_plain.framework`), because these tools sign one program per framework. The build checks this.
 
 ## Installing Nebula
 

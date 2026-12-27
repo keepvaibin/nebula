@@ -19,9 +19,14 @@ std::atomic<bool> g_plain{false};
 }  // namespace
 
 std::filesystem::path plain_beside(const std::filesystem::path& rows_module) {
-    std::filesystem::path plain = rows_module;
-    plain.replace_filename(rows_module.stem().native() + std::filesystem::path("_plain").native() + rows_module.extension().native());
-    return plain;
+    const std::filesystem::path name = rows_module.stem().native() + std::filesystem::path("_plain").native() + rows_module.extension().native();
+    // iOS: a framework each (Frameworks/smg_game.framework/smg_game), as only one program of a framework is signed at the install.
+    const std::filesystem::path folder = rows_module.parent_path();
+    const std::filesystem::path framework = std::filesystem::path(".framework");
+    if (folder.extension() == framework && folder.stem() == rows_module.filename()) {
+        return folder.parent_path() / (name.native() + framework.native()) / name;
+    }
+    return folder / name;
 }
 
 std::filesystem::path module_in_app(const std::filesystem::path& frameworks, const std::filesystem::path& program_folder) {
@@ -32,7 +37,9 @@ std::filesystem::path module_in_app(const std::filesystem::path& frameworks, con
             if (std::filesystem::exists(candidate, error)) return candidate;
         }
         // No mod support: only the plain module is in the app. The name of the rows module beside it stands for both.
-        if (std::filesystem::exists(frameworks / "libsmg_game_plain.dylib", error)) return frameworks / "libsmg_game.dylib";
+        for (const std::filesystem::path& rows : {frameworks / "libsmg_game.dylib", frameworks / "smg_game.framework" / "smg_game"}) {
+            if (std::filesystem::exists(plain_beside(rows), error)) return rows;
+        }
     }
     if (program_folder.empty()) {
         return std::filesystem::path{};

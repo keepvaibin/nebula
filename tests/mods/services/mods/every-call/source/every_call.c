@@ -4807,6 +4807,7 @@ static void say(unsigned which) {
     lt_core->log(lt_mod, line);
 }
 static unsigned only; /* 0: every service; else the one of this number (owner) */
+static unsigned last(void) { return only == 0 ? FRAMES : FRAMES / 4u; } /* one service alone: a quarter calls each of its functions often */
 static int skipped(unsigned which) {
     if (only != 0 && owner[which] != only) return 1;
     for (unsigned i = 0; i < sizeof(big) / sizeof(big[0]); i++) if (big[i] == which) return 1;
@@ -4816,7 +4817,7 @@ static int skipped(unsigned which) {
 static unsigned turn;
 static int inside, begun;
 static void draw_some(void) {
-    if (inside || !begun || frames >= FRAMES) return;
+    if (inside || !begun || frames >= last()) return;
     inside = 1;
     for (unsigned i = 0; i < 4; i++) {
         const unsigned which = drawing[rnd(sizeof(drawing) / sizeof(drawing[0]))];
@@ -4840,7 +4841,7 @@ static int32_t begin(LumaCall* call, void* user) {
 }
 static void frame(void* user, const LumaTimeNow* now) {
     (void)user;
-    if (!begun || now->state == LUMA_TIME_BOOT || now->state == LUMA_TIME_LOADING || frames >= FRAMES) return;
+    if (!begun || now->state == LUMA_TIME_BOOT || now->state == LUMA_TIME_LOADING || frames >= last()) return;
     frames++;
     if (frames % 60u == 1u) {
         LumaInspectActor* all = (LumaInspectActor*)rooms[0];
@@ -4868,7 +4869,7 @@ static void frame(void* user, const LumaTimeNow* now) {
         say(which);
         one_call(which);
     }
-    if (frames == FRAMES && (only == 0 || only == owner[asks[0]])) {
+    if (frames == last() && (only == 0 || only == owner[asks[0]])) {
         for (unsigned i = 0; i < 64u; i++) {
             const unsigned which = asks[i % (sizeof(asks) / sizeof(asks[0]))];
             say(which);
@@ -4876,7 +4877,7 @@ static void frame(void* user, const LumaTimeNow* now) {
         }
     }
     inside = 0;
-    if (frames == FRAMES) {
+    if (frames == last()) {
         unsigned functions = 0, answered = 0;
         for (unsigned i = 0; i < CALLS; i++) {
             functions += made[i] != 0;
