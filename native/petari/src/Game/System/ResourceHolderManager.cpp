@@ -12,6 +12,16 @@ ResourceHolderManager::ResourceHolderManager() {
     mResourceArray.clear();
 }
 
+bool ResourceHolderManager::isModel(const char* pArcName) {
+    if (find(pArcName, false) == nullptr) {
+        MR::FormattedName path;
+        if (!MR::makeObjectArchiveFileName(path, pArcName) || MR::getArchive(path.c_str()) == nullptr) {
+            return false;
+        }
+    }
+    return createAndAdd(pArcName, nullptr)->mModelResTable->isExistRes(MR::getArchiveModelName(pArcName));
+}
+
 ResourceHolder* ResourceHolderManager::createAndAdd(const char* pArcName, NebulaArena*) {
     return createAndAddInner(pArcName, MR::makeObjectArchiveFileName, &ResourceHolderManager::createResourceHolder, false)->mResourceHolder;
 }

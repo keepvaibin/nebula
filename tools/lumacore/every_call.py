@@ -14,6 +14,8 @@ LEFT_OUT = {
     ("LumaGameService", "warp"): "leaves the stage: called now and then only (BIG)",
     ("LumaInspectService", "stage_reload"): "leaves the stage: called now and then only (BIG)",
 }
+# What opens a question the game waits in until the player answers: called at the very end, odd values and all.
+ASKS = {("LumaModsInstallService", "request"), ("LumaModsInstallService", "propose_stack")}
 # After these the mod puts the clock back, or the run would stand still, and its own frame function, or it would call no more.
 AFTER = {"hold": "release(lt_mod)", "set_rate": "set_rate(lt_mod, 1000)", "on_frame": "on_frame(lt_mod, frame, 0)"}
 FLOATS = {"float", "double"}
@@ -93,6 +95,8 @@ def main():
         if t == "bool":
             return "(rnd(2) != 0)"
         if t in INTS:
+            if name == "buttons":  # never HOME: its menu waits for the player too
+                return "(%s)(any_int() & ~(long long)LUMA_INPUT_BUTTON_HOME)" % t
             return "(%s)any_int()" % t
         if t in enums:
             return "(%s)any_small()" % t
@@ -249,6 +253,7 @@ def main():
                                                                                   ", ".join("%d %s" % (i + 1, x) for i, x in enumerate(order))))
     big = [i for i, x in enumerate(calls) if (x[0], x[4]) in LEFT_OUT]
     put("static const unsigned big[] = {%s};" % ", ".join("%du" % i for i in big))
+    put("static const unsigned asks[] = {%s};" % ", ".join("%du" % i for i, x in enumerate(calls) if (x[0], x[4]) in ASKS))
     put("static const unsigned drawing[] = {%s};" % ", ".join("%du" % i for i, x in enumerate(calls) if names[x[2]].startswith("draw")))
     put(DRIVE)
     put("static const LumaImport imports[] = {")
@@ -381,6 +386,7 @@ static unsigned only; /* 0: every service; else the one of this number (owner) *
 static int skipped(unsigned which) {
     if (only != 0 && owner[which] != only) return 1;
     for (unsigned i = 0; i < sizeof(big) / sizeof(big[0]); i++) if (big[i] == which) return 1;
+    for (unsigned i = 0; i < sizeof(asks) / sizeof(asks[0]); i++) if (asks[i] == which) return 1;
     return 0;
 }
 static unsigned turn;
@@ -437,6 +443,13 @@ static void frame(void* user, const LumaTimeNow* now) {
         const unsigned which = big[rnd(sizeof(big) / sizeof(big[0]))];
         say(which);
         one_call(which);
+    }
+    if (frames == FRAMES && (only == 0 || only == owner[asks[0]])) {
+        for (unsigned i = 0; i < 64u; i++) {
+            const unsigned which = asks[i % (sizeof(asks) / sizeof(asks[0]))];
+            say(which);
+            one_call(which);
+        }
     }
     inside = 0;
     if (frames == FRAMES) {

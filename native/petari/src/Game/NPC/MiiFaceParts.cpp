@@ -5,6 +5,7 @@
 #include "Game/Util/FixedPosition.hpp"
 #include "Game/Util/MtxUtil.hpp"
 #include "Game/System/LumaCore.hpp"
+#include "Game/System/NebulaArena.hpp"
 
 MiiFaceParts::MiiFaceParts(const char* pName, const MiiFaceRecipe& rRecipe)
     : LiveActor(pName), mRecipe(rRecipe), mFollowMtx(nullptr), mFixedPosition(nullptr), mWaiting(true) {
@@ -65,6 +66,8 @@ void MiiFaceParts::changeFaceModel(const MiiFaceRecipe& rRecipe) {
 }
 
 void MiiFaceParts::buildIfWaiting() {
+    // Drawing time's arena outlives the scene: the head's meshes and pictures go with this actor's.
+    const NebulaArena::CurrentScope scope(NebulaArena::findFromRoot(this));
     if (!mWaiting) {
         mHead.refreshPictures();
         return;

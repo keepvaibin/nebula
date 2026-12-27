@@ -58,6 +58,8 @@ public:
     ResourceHolderManager();
 
     ResourceHolder* createAndAdd(const char* pArcName, NebulaArena*);
+    // Whether createAndAdd would find the archive and it holds the model of its name (MR::getArchiveModelName).
+    bool isModel(const char* pArcName);
     LayoutHolder* createAndAddLayoutHolder(const char* pArcName, NebulaArena*);
     LayoutHolder* createAndAddLayoutHolderRawData(const char* pArcPath);
     LayoutHolder* createAndAddGameLayoutHolder(const char* pArcName);

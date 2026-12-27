@@ -23,6 +23,8 @@
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/ResourceHolder.hpp"
+#include "Game/System/ResourceHolderManager.hpp"
+#include "Game/Util/SingletonHolder.hpp"
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/ModelUtil.hpp"
@@ -408,6 +410,13 @@ void LiveActor::initModelManagerWithAnm(const char* pModelName, const char* pAni
     pModelName = NebulaMods::modelFor(mName, pModelName);
     if (pAnimName != nullptr) {
         pAnimName = NebulaMods::modelFor(mName, pAnimName);
+    }
+    // A mod can place an object by a name or a number that has no model ("AstroDome" as dome -1): the placeholder stands there.
+    ResourceHolderManager* const pModels = SingletonHolder< ResourceHolderManager >::get();
+    if (!pModels->isModel(pModelName) && pModels->isModel("NebulaPlaceholder")) {
+        nebula_log("actor: there is no model %s for %s; the placeholder is drawn\n", pModelName, mName);
+        pModelName = "NebulaPlaceholder";
+        pAnimName = nullptr;
     }
     mModelManager->init(pModelName, pAnimName, deferMaterials);
 
