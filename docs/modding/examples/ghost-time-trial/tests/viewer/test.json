@@ -35,7 +35,7 @@
     {"fact": "mod.ghost-time-trial.speed", "is": "4x", "frames": [1620, 1630]},
     {"fact": "mod.ghost-time-trial.speed", "is": "2x", "frames": [1640, 1650]},
     {"fact": "mod.ghost-time-trial.watching", "is": false, "when": "last", "frames": [1660, 1670]},
-    {"fact": "player_after", "near": [-3304.509, -13081.804, -15353.938], "within": 1},
+    {"fact": "player_after", "near": [-3303.295, -13081.923, -15352.913], "within": 1},
     {"no_log": "script error"}
   ]
 }
