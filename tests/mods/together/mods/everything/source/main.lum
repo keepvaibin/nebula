@@ -1,0 +1,244 @@
+// Every service at work at once, through 40 stages: extra players, four viewports, drawing views, lamps, sun and fog,
+// texts, streams and placed sounds, music layers, models on joints, animations on half a body, colliders, lookups,
+// timers, messages, rumble and lights. Each stage makes it all anew; the game takes the old with the scene.
+use svc.achievements
+use svc.anim
+use svc.audio
+use svc.content.fx
+use svc.content.model
+use svc.draw
+use svc.draw.inst
+use svc.draw.light
+use svc.draw.view
+use svc.events
+use svc.game
+use svc.input
+use svc.inspect
+use svc.mods
+use svc.player
+use svc.presence
+use svc.system
+use svc.time
+use svc.viewport
+
+let stages_most = 40
+let zero = vec3(0.0, 0.0, 0.0)
+
+fn stage_name(n: int) -> text {
+    let names = ["EggStarGalaxy", "HoneyBeeKingdomGalaxy", "OceanRingGalaxy", "SurfingLv1Galaxy", "FlipPanelExGalaxy",
+                 "TriLegLv1Galaxy", "OceanFloaterLandGalaxy", "HeavensDoorGalaxy", "PhantomGalaxy", "SandClockGalaxy"]
+    return names[n % names.len()]
+}
+
+var stages = 0
+var ticks = 0
+var stood = 0
+var refused = 0
+var seen = 0
+var heard = 0
+var looked = 0
+var timers = 0
+var others: list<ref<LiveActor>> = []
+var views: list<viewport.Region> = []
+var lamps: list<light.Light> = []
+var region: view.Region? = none
+var staged: view.Region? = none
+var stream: audio.Request? = none
+var voice: audio.Request? = none
+var ground: game.Collider? = none
+var coin: model.Model? = none
+var tinted: inst.Inst? = none
+var wave: anim.Play? = none
+
+fn must(ok: bool, what: text) {
+    if not ok {
+        refused += 1
+        log "refused {what} in stage {stages}"
+    }
+}
+
+on start {
+    must(events.watch_kinds(events.ALL_KINDS, fn(e: events.Event) { seen += 1 }), "events")
+    mods.watch_topic("everything/tick", fn(e: mods.Event) { heard += 1 })
+    must(achievements.add("all", "Everything", "Every service at once", 0), "achievement")
+    let _t = time.timer(time.Clock.Frames, 60, 60, fn(e: time.TimerEvent) { timers += 1 })
+}
+
+fn rig_of(who: LiveActor, side: f32) -> view.Camera {
+    return view.Camera { rig: view.Rig.Follow, eye: zero, at: zero, up: zero, fov_y: 50.0, actor: who,
+                         offset: vec3(side, 350.0, -900.0), joint: "", near_z: 0.0 }
+}
+
+fn make_all(me: MarioActor) {
+    let at = me.mPosition
+    others = []
+    views = []
+    lamps = []
+    let many = if stages % 4 == 3 { 15 } else { 3 }
+    for i in 0..many {
+        let side = vec3((i as f32 - many as f32 * 0.5) * 130.0, 60.0, 200.0)
+        if let made = player.make(player.Init { input: player.Input.None, pad: 0, pos: at + side, rot: zero }) {
+            others.push(ref(made))
+        } else {
+            must(false, "player")
+        }
+    }
+    for i in 0..4 {
+        let x = (i % 2) as f32 * 0.5
+        let y = (i / 2) as f32 * 0.5
+        if let v = viewport.add(viewport.Rect { x: x, y: y, w: 0.5, h: 0.5 }) {
+            if i == 0 {
+                viewport.game_camera(v)
+            } else {
+                viewport.set_rig(v, rig_of(me, (i as f32 - 2.0) * 300.0))
+            }
+            viewport.set_hud(v, if i == 0 { 1 } else { 0 })
+            views.push(v)
+        } else {
+            must(false, "viewport")
+        }
+    }
+    for i in 0..4 {
+        lamps.push(light.add(light.Desc { position: at + vec3(i as f32 * 200.0, 300.0, 0.0), colour: vec3(1.0, 0.5, 0.2),
+                                          candela: 400.0, radius: 0.0, flags: 0, direction: vec3(0.0, -1.0, 0.0),
+                                          cone: if i % 2 == 0 { 0.0 } else { 40.0 } }))
+    }
+    light.set_sun(light.Sun { direction: vec3(1.0, -0.5, 0.2), colour: vec3(1.0, 0.8, 0.6), ambient: vec3(0.3, 0.3, 0.4) })
+    must(light.set_fog(light.Fog { begin: 4000.0, full: 60000.0, colour: vec3(0.6, 0.7, 0.9) }), "fog")
+    let small = view.create(512, 512, color(0.00, 0.00, 0.00, 1.00))
+    view.rig(small, rig_of(me, 500.0))
+    region = small
+    let model_alone = view.create(256, 256, color(0.08, 0.08, 0.16, 1.00))
+    must(view.stage(model_alone, view.Stage { model: "Kuribo", turn: zero, zoom: 1.0, fov_y: 0.0, colour: color(1.00, 1.00, 1.00, 1.00) }), "stage")
+    staged = model_alone
+    ground = game.add_collider(game.ColliderDesc { shape: 0, position: at + vec3(0.0, 2000.0, 0.0), rotation: zero,
+                                                   half_size: vec3(300.0, 20.0, 300.0), radius: 0.0 })
+    must(ground != none, "collider")
+    coin = model.attach(me, model "Coin", model.Follow.Joint, "Head", none)
+    let how = anim.How { rate: 1.0, blend: 8, loop: 2, start: 0.0, mask_joint: "Spine1" }
+    wave = anim.play(me, "Run", how, none)
+    let look = inst.of(me)
+    inst.set_colour(look, color(1.00, 0.86, 0.86, 1.00))
+    tinted = look
+    if stream == none {
+        stream = audio.stream_open(audio.StreamDesc { rate: 48000, channels: 1, bus: 1, volume: 0.2 }, fn(e: audio.Event) { heard += 1 })
+        must(stream != none, "stream")
+    }
+    voice = audio.game_play("SE_OJ_COIN_GET", audio.Place { follow: 0, pos: at })
+    must(game.change_object(0, "Kuribo", if stages % 2 == 0 { "Kuribo" } else { "Coin" }), "object")
+    input.seats(4)
+    let _shook = input.rumble_ex(0, input.Rumble { low: 0.3, high: 0.6, low_hz: 0.0, high_hz: 0.0, seconds: 1.0 })
+    let _lit = input.set_light(0, 0, 255, 0)
+    let _shown = presence.set(presence.Activity { details: "Everything", state: "Stage {stages}", party_id: "", party_size: 0, party_max: 0,
+                                                  join_secret: "", large_text: "", small_image: "", small_text: "", start_seconds: 0, end_seconds: 0 })
+}
+
+fn look_around(me: MarioActor) {
+    let at = me.mPosition
+    if let areas = inspect.areas() { looked += areas.len() }
+    if let near = inspect.collision_near(at, 800.0) { looked += near.len() }
+    if let pull = inspect.gravity_fields(at, 2000.0) { looked += pull.len() }
+    if let actors = inspect.scene_actors() { looked += actors.len() }
+    looked += inspect.switches().len()
+    if let on_screen = draw.world_to_screen(draw.Vec3 { x: at.x, y: at.y, z: at.z }) { looked += 1 }
+}
+
+on draw draw.Point.HudAfter {
+    if let r = region {
+        let _a = draw.image(view.texture(r), draw.Rect { x: 20.0, y: 20.0, w: 96.0, h: 96.0 }, none, color(1.00, 1.00, 1.00, 1.00))
+    }
+    if let r = staged {
+        let _b = draw.image(view.texture(r), draw.Rect { x: 130.0, y: 20.0, w: 96.0, h: 96.0 }, none, color(1.00, 1.00, 1.00, 1.00))
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let me = MarioAccess::getPlayerActor() else { return }
+    if ref(self) != ref(me) {
+        return
+    }
+    // The first stage's own opening takes the player and the HUD on and off: its clock starts once they stood a while.
+    if stages == 0 and stood < 400 {
+        stood = if MR::isActiveDefaultGameLayout() { stood + 1 } else { 0 }
+        ticks = 0
+        return
+    }
+    ticks += 1
+    if ticks == 30 {
+        make_all(me)
+    }
+    if ticks > 30 {
+        for i in 0..others.len() {
+            if let who = others[i].get() {
+                let turn = (ticks + i * 40) as f32 * 0.03
+                player.set_input(who, player.InputState { buttons: if (ticks + i * 7) % 90 < 5 { player.BUTTON_JUMP } else { 0 },
+                                                          stick: vec2(sin(turn), cos(turn)), flags: 0, direction: zero })
+            }
+        }
+        for i in 0..lamps.len() {
+            light.move(lamps[i], me.mPosition + vec3(sin(ticks as f32 * 0.05) * 300.0, 300.0, i as f32 * 100.0))
+        }
+        if let g = ground {
+            game.move_collider(g, me.mPosition + vec3(0.0, 2000.0 + sin(ticks as f32 * 0.1) * 50.0, 0.0), vec3(0.0, ticks as f32, 0.0))
+        }
+        if let s = stream {
+            var wave_out: list<f32> = []
+            for i in 0..800 {
+                wave_out.push(sin((ticks * 800 + i) as f32 * 0.03) * 0.1)
+            }
+            let _pushed = audio.stream_push(s, wave_out)
+            audio.stream_place(s, audio.Place { follow: 0, pos: me.mPosition })
+        }
+        if ticks % 20 == 0 {
+            look_around(me)
+            let _sent = mods.emit("everything/tick", b"x")
+        }
+    }
+    if ticks == 180 {
+        log fact "full" stages + 1
+    }
+    if ticks == 240 {
+        // Half of it given back by hand, the rest left to the scene's end.
+        for v in views {
+            viewport.remove(v)
+        }
+        views = []
+        if let t = tinted { inst.release(t) }
+        tinted = none
+        if let c = coin { model.detach(c) }
+        coin = none
+        light.set_sun(none)
+        let _f = light.set_fog(none)
+    }
+    if ticks == 300 {
+        stages += 1
+        log fact "stage" stages
+        log fact "refused" refused
+        if stages >= stages_most {
+            log fact "seen" seen > 0
+            log fact "heard" heard > 0
+            log fact "looked" looked > 0
+            log fact "timers" timers > 0
+            log fact "done" true
+            return
+        }
+        for lamp in lamps {
+            light.remove(lamp)
+        }
+        lamps = []
+        if let r = region { view.release(r) }
+        if let r = staged { view.release(r) }
+        region = none
+        staged = none
+        if stages % 5 == 0 {
+            if let s = stream { audio.stream_close(s, 0) }
+            stream = none
+        }
+        must(game.warp(stage_name(stages), 1, 0), "warp")
+        ticks = -100000
+    }
+}
+
+on stage ready {
+    ticks = 0
+}

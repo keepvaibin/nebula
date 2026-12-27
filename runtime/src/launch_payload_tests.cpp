@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // What an invitation or a link hands a mod (galaxy/launch_payload.h): another program's text, so its form is checked.
 #include "galaxy/launch_payload.h"
+#include "damaged_bytes.h"
 
 #include <cstdio>
 #include <string>
@@ -31,6 +32,19 @@ int main() {
     check(take() == "2", "eight wait, the oldest left first");
     for (int i = 3; i < 10; ++i) check(take() == std::to_string(i), "in the order they came");
     check(!take(), "each once");
+    {
+        // Another program's text: whatever it is, a mod gets a C text within the limit, or nothing.
+        const std::string good[] = {"nebula:invite/room 7", "nebula://join?room=7", "nebula:invite/" + std::string(kBytesMost, 'a')};
+        galaxy::tests::Damage damage(4202u);
+        bool within = true;
+        for (int i = 0; i < 100000; ++i) {
+            const bool kept = keep(damage.of(good));
+            const std::optional<std::string> got = take();
+            within &= kept == got.has_value() &&
+                      (!got || (!got->empty() && got->size() <= kBytesMost && got->find('\0') == std::string::npos));
+        }
+        check(within, "a damaged link is refused or within the limits");
+    }
     std::printf(failures == 0 ? "launch payload: all passed\n" : "launch payload: %d failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

@@ -106,7 +106,8 @@
         255,
         0
       ],
-      "within": 3
+      "within": 3,
+      "one_colour": true
     },
     {
       "fact": "modlog",

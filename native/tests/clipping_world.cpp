@@ -27,6 +27,12 @@
 
 const Vec gZeroVec = {0.0f, 0.0f, 0.0f};
 
+// The leak checker of a sanitizer build is asked whether to look (its other checks stay): a scene's holders and an
+// actor's state machine have no destructors, the scene's arena goes whole in the game, and these tests have no arena.
+extern "C" int __lsan_is_turned_off() {
+    return 1;
+}
+
 namespace ClippingWorld {
     State sState;
 

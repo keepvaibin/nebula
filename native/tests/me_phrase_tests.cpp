@@ -111,12 +111,14 @@ SeqTrack* SeqTrack::rootTrack() {
 }
 
 // ---- A chord in use.
-static AudSystem* sSystem;
+// Places for the two, nothing in them read: only the functions below are called.
 AudSystem* AudWrap::getSystem() {
-    return sSystem;
+    alignas(AudSystem) static u8 storage[sizeof(AudSystem)];
+    return reinterpret_cast< AudSystem* >(storage);
 }
 AudChordInfo* AudSystem::getChordInfo() {
-    return nullptr;
+    alignas(AudChordInfo) static u8 storage[sizeof(AudChordInfo)];
+    return reinterpret_cast< AudChordInfo* >(storage);
 }
 bool AudChordInfo::isAvailable() const {
     return true;
@@ -169,12 +171,16 @@ namespace {
             mFile.assign(*pBytes / 4 + 1, 0);
             u8* const out = reinterpret_cast< u8* >(mFile.data());
             memcpy(out, &header, sizeof(header));
-            memcpy(out + sizeof(header), mEntries.data(), entries);
+            if (entries != 0) {
+                memcpy(out + sizeof(header), mEntries.data(), entries);
+            }
             f32* const levels = reinterpret_cast< f32* >(out + sizeof(header) + entries);
             for (u32 i = 0; i < mLevels; i++) {
                 levels[i] = 0.5f;
             }
-            memcpy(levels + mLevels, mCode.data(), mCode.size());
+            if (!mCode.empty()) {
+                memcpy(levels + mLevels, mCode.data(), mCode.size());
+            }
             return reinterpret_cast< const MeProgramFile* >(out);
         }
         // Both given to the manager, as the game gives it the archive's.

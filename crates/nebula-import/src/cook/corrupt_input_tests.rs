@@ -19,6 +19,28 @@ impl Noise {
     }
 }
 
+/// No panic's words while it lives. The hook is the process's: one test at a time, or one's failure is told to nobody.
+struct Quiet(Option<PanicHook>, #[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send>;
+
+impl Quiet {
+    fn begin() -> Quiet {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        Quiet(Some(before), one)
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        if let Some(before) = self.0.take() {
+            std::panic::set_hook(before);
+        }
+    }
+}
+
 type Reader = fn(&[u8]);
 
 fn readers() -> Vec<(&'static str, Reader)> {
@@ -140,8 +162,7 @@ fn panics(reader: Reader, input: &[u8]) -> bool {
 
 #[test]
 fn damaged_files_answer_errors_never_panics() {
-    let quiet = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+    let quiet = Quiet::begin();
     let mut seeds = format_seeds();
     seeds.extend(file_seeds());
     let mut noise = Noise(0x9E37_79B9_7F4A_7C15);
@@ -174,7 +195,107 @@ fn damaged_files_answer_errors_never_panics() {
             }
         }
     }
-    std::panic::set_hook(quiet);
+    drop(quiet);
     found.dedup();
     assert!(found.is_empty(), "readers that panicked on a damaged file:\n{}", found.join("\n"));
+}
+
+/// A coloured triangle as a .glb that holds its data and its picture.
+fn glb() -> Vec<u8> {
+    let mut data = Vec::new();
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [0u16, 1, 2, 0] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let png = super::effects::tests::png();
+    let at = data.len();
+    data.extend_from_slice(&png);
+    data.resize(data.len().next_multiple_of(4), 0);
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"materials":[{{"name":"m","pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],"textures":[{{"source":0}}],"images":[{{"bufferView":3,"mimeType":"image/png"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"TEXCOORD_0":1}},"indices":2,"material":0}}]}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}},{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}},{{"bufferView":2,"componentType":5123,"count":3,"type":"SCALAR"}}],"bufferViews":[{{"buffer":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":24}},{{"buffer":0,"byteOffset":60,"byteLength":6}},{{"buffer":0,"byteOffset":{at},"byteLength":{}}}],"buffers":[{{"byteLength":{}}}]}}"#,
+        png.len(),
+        data.len()
+    )
+    .into_bytes();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let mut out = b"glTF".to_vec();
+    for word in [2, 28 + json.len() as u32 + data.len() as u32, json.len() as u32] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&data);
+    out
+}
+
+/// 400 samples of 16-bit sound with a loop.
+fn wav() -> Vec<u8> {
+    let mut out = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&[1, 0, 1, 0]);
+    out.extend_from_slice(&32000u32.to_le_bytes());
+    out.extend_from_slice(&64000u32.to_le_bytes());
+    out.extend_from_slice(&[2, 0, 16, 0]);
+    out.extend_from_slice(b"smpl");
+    out.extend_from_slice(&60u32.to_le_bytes());
+    let loops = out.len();
+    out.resize(loops + 60, 0);
+    out[loops + 28] = 1;
+    out[loops + 44] = 40;
+    out[loops + 48] = 200;
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&800u32.to_le_bytes());
+    out.extend((0..400i32).flat_map(|i| (((i * 700) % 16000 - 8000) as i16).to_le_bytes()));
+    let size = out.len() as u32 - 8;
+    out[4..8].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+/// What a mod cooks while the game runs (`assets.cook`, assets 1.2): the same, for each kind of source and place.
+#[test]
+fn a_damaged_source_cooked_while_playing_answers_an_error() {
+    let sources = [
+        ("ObjectData/Shown.glb", glb()),
+        ("ObjectData/Shown.png", super::effects::tests::png()),
+        ("Sounds/Tone.wav", wav()),
+        ("AudioRes/Stream/Tone.wav", wav()),
+    ];
+    let _cook = super::COOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // As cook_c::cook_one holds them.
+    let _reading = super::refuse::reading();
+    let _from_a_mod = super::refuse::mod_cook();
+    let cook = |name: &str, bytes: &[u8]| {
+        let _budget = super::budget::scope(super::budget::MOD_FILE);
+        let result = super::overlay::cook_runtime(name, bytes.to_vec(), &mut Stats::default());
+        super::refuse::take_facts();
+        super::refuse::take_notes();
+        result
+    };
+    for (name, bytes) in &sources {
+        assert!(cook(name, bytes).is_ok(), "{name}: the whole file cooks: {:?}", cook(name, bytes).err());
+    }
+    let quiet = Quiet::begin();
+    let mut noise = Noise(0x2F0C_1D5B_93A7_E681);
+    let mut found = Vec::new();
+    for (name, bytes) in &sources {
+        let bad = |input: &[u8]| catch_unwind(AssertUnwindSafe(|| drop(cook(name, input)))).is_err();
+        found.extend((0..bytes.len()).step_by(3).find(|&cut| bad(&bytes[..cut])).map(|cut| format!("{name}: cut at {cut}")));
+        for round in 0..3000 {
+            let mut damaged = bytes.clone();
+            for _ in 0..1 + noise.next() % 6 {
+                let at = (noise.next() as usize) % damaged.len();
+                damaged[at] = [0, 0xFF, 0x7F, 0x80, b'9', noise.next() as u8][(noise.next() % 6) as usize];
+            }
+            if bad(&damaged) {
+                found.push(format!("{name}: round {round}"));
+                break;
+            }
+        }
+    }
+    drop(quiet);
+    assert!(found.is_empty(), "sources that made the cooker panic:\n{}", found.join("\n"));
 }

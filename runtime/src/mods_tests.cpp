@@ -26,6 +26,7 @@
 #include "galaxy/mod_load_sentence.h"
 #include "galaxy/ui/settings_journal.h"
 #include "pack_layouts_test.h"
+#include "damaged_bytes.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -3171,6 +3172,25 @@ bool proposed_stack() {
     std::string long_list;
     for (int i = 0; i < 257; ++i) long_list += "+m" + std::to_string(i) + "\n";
     ok &= expect(!parse_stack(long_list), "stack: 257 lines are refused");
+    {
+        const std::string good[] = {"+one\n+two\n-three", "+three\r\n\n+one\n+gone\n", long_list.substr(0, long_list.size() - 6u)};
+        galaxy::tests::Damage damage(4203u);
+        bool within = true;
+        unsigned read = 0u;
+        for (int i = 0; i < 20000; ++i) {
+            const auto list = parse_stack(damage.of(good));
+            if (!list) continue;
+            ++read;
+            std::set<std::string> ids;
+            for (const auto& entry : *list) {
+                within &= !entry.id.empty() && entry.id.size() <= 67u && ids.insert(entry.id).second &&
+                          std::all_of(entry.id.begin(), entry.id.end(), [](unsigned char c) { return c >= 0x20u && c != 0x7Fu; });
+            }
+            within &= !list->empty() && list->size() <= galaxy::mods::kStackEntriesMost;
+        }
+        ok &= expect(within, "stack: a damaged list is refused or within the limits");
+        ok &= expect(read > 100u && read < 20000u, "stack: some damaged lists still read, some do not");
+    }
     const auto entries = parse_stack("+three\r\n\n+one\n+gone\n");
     ok &= expect(entries && entries->size() == 3u, "stack: lines, blanks passed over");
     if (!entries) return false;
