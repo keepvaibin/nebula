@@ -42,4 +42,7 @@ class EveryCallTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if "--work" in sys.argv:        # the gate gives every self-test a folder; this one writes in a temporary one
+        at = sys.argv.index("--work")
+        del sys.argv[at:at + 2]
     unittest.main()

@@ -83,7 +83,7 @@ def input_at(plan, steps, rate):
 def cases(check, work):
     # The key.
     plain = read(work, "plain", {}, bare=False)
-    check(plain.get("rate") is None and all("rate" not in line for line in luma_test.plan_text(plain, work / "out").splitlines()),
+    check(plain.get("rate") is None and all("game rate" not in line for line in luma_test.plan_text(plain, work / "out").splitlines()),
           "a test without the key: no rate and no rate line in the plan")
     steady = read(work, "steady", {"rate": 1000}, bare=False)
     check(steady["rate"] == 1000 and steady["steps"][0]["line"] == "game rate 1000" and steady["steps"][0]["at"] == 0,

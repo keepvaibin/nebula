@@ -1178,7 +1178,7 @@ class SuiteInputs:
 # quick set, one or more tests of every suite (--changed). Repository paths; * stays in a name, ** is any folders.
 # harness_mod_changed_test.py refuses a file that includes a mod header and is neither here nor in its own list of mere users.
 ENGINE = (
-    "native/include/**", "native/host/luma_guard*", "native/petari/src/Game/System/Luma*", "native/petari/include/Game/**Luma*",
+    "native/include/**", "native/host/luma_guard*", "native/host/luma_system*", "native/petari/src/Game/System/Luma*", "native/petari/include/Game/**Luma*",
     "native/petari/include/Game/System/generated/lumacore*",
     "runtime/include/galaxy/luma*", "runtime/include/galaxy/mod*", "runtime/include/galaxy/**/mod_*",
     "runtime/src/luma*", "runtime/src/mod*", "runtime/src/**/mod_*", "runtime/src/game_module.cpp", "runtime/include/galaxy/host_extension.h",
