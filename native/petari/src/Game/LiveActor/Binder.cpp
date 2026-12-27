@@ -75,7 +75,7 @@ bool Binder::compSensor(const HitInfo* pPlane1, const HitInfo* pPlane2) {
 namespace {
     // Binders move on the game thread, one at a time. A bind without a plane list of its own keeps every plane it meets
     // here.
-    MR::GrowBuffer< HitInfo > sLocalPlanes{nullptr, 0, 1};
+    MR::GrowBuffer< HitInfo > sLocalPlanes;
 }  // namespace
 
 HitInfo* Binder::planes() {

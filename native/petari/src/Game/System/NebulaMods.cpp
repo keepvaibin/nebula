@@ -361,7 +361,7 @@ namespace {
         if (dome < 1 || ppGalaxies == nullptr || pCoins == nullptr || count <= 0) {
             return -1;
         }
-        GalaxyCometTimePaper* pPaper = new (NebulaArena::root(), 0) GalaxyCometTimePaper[static_cast< size_t >(count) + 1];
+        GalaxyCometTimePaper* pPaper = new (NebulaArena::kept(), 0) GalaxyCometTimePaper[static_cast< size_t >(count) + 1];
         for (s32 i = 0; i < count; i++) {
             pPaper[i].mGalaxyName = copyText(ppGalaxies[i]);
             pPaper[i].mCategory = pCoins[i];

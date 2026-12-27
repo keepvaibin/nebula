@@ -523,7 +523,7 @@ namespace NebulaState {
             const ArenaPart& rPart = sParts[i];
             pSnapshot->mArenas[i] = rPart;
             rPart.mArena->record(pData + rPart.mRecordAt);
-            memcpy(pData + rPart.mBytesAt, rPart.mStart, static_cast< size_t >(rPart.mHanded));
+            rPart.mArena->copyHandedOut(pData + rPart.mBytesAt, rPart.mHanded);
         }
         pSnapshot->mArenaCount = count;
         pSnapshot->mSize = size;
@@ -659,6 +659,17 @@ namespace NebulaState {
 
     bool isCheckpoint(const Snapshot* pSnapshot) {
         return holds(pSnapshot) && pSnapshot->mCheckpointOnly;
+    }
+
+    void noteSections() {
+#if !defined(NEBULA_STATE_ABSENT)
+        Range world[cRanges];
+        sectionsOf(cWorld, world);
+        for (u32 r = 0; r < cRanges; r++) {
+            NebulaArena::sWorld[r][0] = world[r].mStart;
+            NebulaArena::sWorld[r][1] = world[r].mEnd;
+        }
+#endif
     }
 
     void noteScene() {

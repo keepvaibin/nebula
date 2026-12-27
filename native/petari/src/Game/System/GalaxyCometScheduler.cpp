@@ -7,6 +7,11 @@
 #include "Game/Util/EventUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
 
+// Builds whose sources go to no named sections have no save states (NebulaStateSections.h).
+#ifndef NEBULA_STATE_STAYS
+#define NEBULA_STATE_STAYS
+#endif
+
 const GalaxyCometTimePaper sCometTimeTableGrandGalaxy1[] = {
     {"EggStarGalaxy", GalaxyCometCategory_Normal},
     {"HoneyBeeKingdomGalaxy", GalaxyCometCategory_Normal},
@@ -157,8 +162,9 @@ const GalaxyCometTimePaper* const sGalaxyCometTimerPaper[] = {
 };
 
 // A mod's schedule for a dome, in place of the game's; null: the game's. A mod can have more domes than the game's six.
-static MR::GrowBuffer< const GalaxyCometTimePaper* > sTimePaperSet;
-static s32 sTimePaperCount;  // one past the highest dome a mod set
+// svc.state: only mods write them, so a restore leaves them (the schedules asked now stay asked, hasTimePaper with them).
+static NEBULA_STATE_STAYS MR::GrowBuffer< const GalaxyCometTimePaper* > sTimePaperSet;
+static NEBULA_STATE_STAYS s32 sTimePaperCount;  // one past the highest dome a mod set
 
 const GalaxyCometSerializeInfo cSerializeInfoPurpleCometAppear = {0x0007, 0};
 

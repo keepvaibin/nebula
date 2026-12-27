@@ -14,7 +14,7 @@ extern "C" const NebulaHostServices* nebula_host(void);
 
 namespace {
     // The open movie's path in the game's data, for the host's replacement videos (one movie plays at a time).
-    MR::GrowBuffer< char > sMovieName{nullptr, 0, 1};
+    MR::GrowBuffer< char > sMovieName;
 
     void movieFrame(const char* pName, s32 frame, f32 frameRate, const void* pData, u64 size, u32 width, u32 height) {
         const NebulaHostServices* const host = nebula_host();

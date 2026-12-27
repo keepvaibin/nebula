@@ -53,6 +53,8 @@ namespace NebulaState {
     const char* stageName(const Snapshot* pSnapshot);
     s32 scenario(const Snapshot* pSnapshot);
 
+    // Once at the start: tells the arenas where the world's global sections are (NebulaArena::outside).
+    void noteSections();
     // Arenas::createScene and createSceneFiles: a snapshot of the scene before is of another scene.
     void noteScene();
     // SaveRequest: the save file is about to be written.

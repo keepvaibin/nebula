@@ -45,9 +45,17 @@ public:
     // a child of the root, made at first use, which no save state puts back (NebulaState). What the kernel makes for one
     // scene stays in that scene's arenas. Game thread.
     static NebulaArena* kept();
-    // kept() where it was made, else the root: for headers (MR::GrowBuffer), which a test links without the arenas.
-    static inline NebulaArena* sOutside = nullptr;
-    static NebulaArena* outside() {
+    // Where a buffer goes whose owner, at pOwner, lies in no arena (MR::GrowBuffer): the root for a global of a world
+    // file, which a restore puts back whole, its pointer and its size together; else kept(), which no restore touches
+    // (a global of Nebula's own files, the host's heap). Inline, so a header's user links without the arenas.
+    static inline NebulaArena* sOutside = nullptr;  // kept(), where it was made
+    static inline const void* sWorld[2][2] = {};     // the world's global sections, from and to (NebulaState::noteSections)
+    static NebulaArena* outside(const void* pOwner) {
+        for (const auto& rSection : sWorld) {
+            if (pOwner >= rSection[0] && pOwner < rSection[1]) {
+                return sRoot;
+            }
+        }
         return sOutside != nullptr ? sOutside : sRoot;
     }
 
@@ -129,7 +137,11 @@ public:
     // Its bookkeeping (free lists, counts, the objects it owns), recordBytes() of it.
     static u32 recordBytes();
     void record(void* pRecord) const;
-    // The arena as it was when `pRecord` was taken: pBytes (the record's handedOut() of them) and its bookkeeping back,
+    // Copies the first `bytes` handed out to pTo (8-byte aligned), the one way to read them all: an address-sanitizer
+    // build keeps what no block holds poisoned, and the copy is poisoned in the same places, so that rewind puts the
+    // poison back with the bytes (read such a copy only through rewind). Elsewhere a memcpy.
+    void copyHandedOut(void* pTo, u64 bytes) const;
+    // The arena as it was when `pRecord` was taken: pBytes (copyHandedOut of its handed-out bytes) and its bookkeeping back,
     // and what was handed out since as new memory again. The mods' handles on what was handed out since end first. The
     // record must be of this arena.
     void rewind(const void* pRecord, const void* pBytes);

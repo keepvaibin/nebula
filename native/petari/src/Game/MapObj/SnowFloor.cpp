@@ -359,9 +359,9 @@ bool SnowFloor::doErase(const Vec3f& rPosition, f32 radius, f32 amount) {
 
 namespace {
     // Floors move on the game thread; a move holds at most one entry per cell of its box.
-    MR::GrowBuffer< u16 > sXs{nullptr, 0, 1};
-    MR::GrowBuffer< u16 > sYs{nullptr, 0, 1};
-    MR::GrowBuffer< f32 > sWeights{nullptr, 0, 1};
+    MR::GrowBuffer< u16 > sXs;
+    MR::GrowBuffer< u16 > sYs;
+    MR::GrowBuffer< f32 > sWeights;
 }  // namespace
 
 f32 SnowFloor::doMove(Vec2f from, Vec2f to, f32 radius, f32 amount) {

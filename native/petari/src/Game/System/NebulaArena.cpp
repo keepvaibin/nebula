@@ -291,6 +291,38 @@ void NebulaArena::destroy(NebulaArena* pArena) {
     ::free(pArena);
 }
 
+namespace {
+    // The bytes of a snapshot, out of an arena or back into one, with their poison (address-sanitizer builds). The
+    // sanitizer checks memcpy whatever this file is built with, so each poisoned stretch is opened for its copy.
+    void copyWithPoison(u8* pTo, u8* pFrom, size_t bytes) {
+#ifdef NEBULA_ASAN_HEAPS
+        UNPOISON_BLOCK(pTo, bytes);
+        u8* const pEnd = pFrom + bytes;
+        for (u8* pAt = pFrom; pAt < pEnd;) {
+            u8* pBad = static_cast< u8* >(__asan_region_is_poisoned(pAt, static_cast< size_t >(pEnd - pAt)));
+            if (pBad == nullptr) {
+                pBad = pEnd;
+            }
+            memcpy(pTo + (pAt - pFrom), pAt, static_cast< size_t >(pBad - pAt));
+            u8* pGood = pBad;
+            while (pGood < pEnd && __asan_address_is_poisoned(pGood)) {
+                pGood++;
+            }
+            const size_t poisoned = static_cast< size_t >(pGood - pBad);
+            if (poisoned != 0) {
+                UNPOISON_BLOCK(pBad, poisoned);
+                memcpy(pTo + (pBad - pFrom), pBad, poisoned);
+                POISON_BLOCK(pBad, poisoned);
+                POISON_BLOCK(pTo + (pBad - pFrom), poisoned);
+            }
+            pAt = pGood;
+        }
+#else
+        memcpy(pTo, pFrom, bytes);
+#endif
+    }
+}  // namespace
+
 void NebulaArena::commitTo(u8* pEnd) {
     if (pEnd > mEnd) {
         ARENA_PANIC("an arena used all of its %llu bytes of addresses", static_cast< unsigned long long >(cSpan));
@@ -634,15 +666,21 @@ u64 NebulaArena::recordedHandedOut(const void* pRecord) const {
     return static_cast< u64 >(pNext - mStart);
 }
 
+void NebulaArena::copyHandedOut(void* pTo, u64 bytes) const {
+    copyWithPoison(static_cast< u8* >(pTo), mStart, static_cast< size_t >(bytes));
+}
+
 void NebulaArena::rewind(const void* pRecord, const void* pBytes) {
     const u64 handed = recordedHandedOut(pRecord);
     u8* const pNext = mStart + handed;
     u8* const pCommitted = mCommitted;
     if (mNext > pNext) {
         releaseForRewind(pNext, mNext);
+        UNPOISON_BLOCK(pNext, mNext - pNext);
         memset(pNext, 0, static_cast< size_t >(mNext - pNext));
+        POISON_BLOCK(pNext, mNext - pNext);  // as memory not yet handed out is
     }
-    memcpy(mStart, pBytes, static_cast< size_t >(handed));
+    copyWithPoison(mStart, static_cast< u8* >(const_cast< void* >(pBytes)), static_cast< size_t >(handed));
     memcpy(static_cast< void* >(this), pRecord, sizeof(NebulaArena));
     mCommitted = pCommitted;  // memory committed since stays committed
 }
