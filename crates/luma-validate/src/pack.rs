@@ -630,6 +630,8 @@ fn option_value(kind: &str, option: &Value, value: &Value) -> Option<String> {
             let s = value.as_str()?;
             manifest::key_default(s).ok().map(|_| s.to_string())
         }
+        // Format 1.2: a colour is kept in capitals, a Mii by its ID. A button has no value.
+        "color" | "mii" => crate::options::value_of_json(option, value),
         _ => None,
     }
 }

@@ -2,6 +2,7 @@
 
 use super::{p, seg, t, Ctx};
 use crate::json::{self, Kind, Value};
+use crate::options;
 use crate::semver::{Range, Version};
 use crate::source::ReadError;
 use crate::zip::EntryKind;
@@ -69,7 +70,9 @@ fn old_key(ptr: &str, key: &str, layer: Option<&str>) -> Option<String> {
     Some(new)
 }
 const REQUIRED: [&str; 7] = ["format", "id", "version", "name", "summary", "authors", "game"];
-const OPTION_KINDS: [&str; 5] = ["choice", "number", "toggle", "text", "key"];
+/// The keys format 1.2 adds to an option.
+const OPTION_KEYS_1_2: [&str; 10] =
+    ["section", "help", "enabled_when", "visible_when", "disabled_reason", "display", "unit", "value_images", "preview", "alpha"];
 
 /// The game's controls by the names its input bindings use (`runtime/src/input_bindings.cpp` kTargetIds, compared as
 /// `parse_game_input` does, without case): what a key option's default binds (key options
@@ -80,6 +83,8 @@ const GAME_CONTROLS: [&str; 25] = [
     "pointer_left", "pointer_right", "pointer_recenter", "jump_back",
 ];
 pub const MAX_OPTIONS: usize = 64;
+/// The most characters of an option section's title.
+pub const MAX_SECTION: usize = 48;
 /// The most pictures: 8 in format 1.0, 12 in 1.1.
 pub const MAX_PICTURES: usize = 12;
 const MAX_PICTURES_1_0: usize = 8;
@@ -269,10 +274,14 @@ impl M<'_, '_, '_> {
     }
     /// L222 when the manifest says format 1.0 and uses what 1.1 adds (`key` as shown).
     fn needs_1_1(&mut self, minor: u32, v: &Value, ptr: &str, key: &str) -> bool {
-        if minor >= 1 {
+        self.needs(1, minor, v, ptr, key)
+    }
+    /// L222 when the manifest's format 1.`minor` is older than the 1.`wanted` that adds what it uses.
+    fn needs(&mut self, wanted: u32, minor: u32, v: &Value, ptr: &str, key: &str) -> bool {
+        if minor >= wanted {
             return true;
         }
-        self.at(222, v, ptr, vec![("key", t(key))]);
+        self.at(222, v, ptr, vec![("key", t(key)), ("version", t(format!("1.{wanted}")))]);
         false
     }
     /// L221 (a Note) at a key of `pre_standard`, `shown` its dotted name.
@@ -366,7 +375,8 @@ pub(crate) type GroupRows = (String, std::rc::Rc<std::collections::HashSet<Strin
 /// What the other blocks need from the manifest, read once here.
 #[derive(Default, Debug)]
 pub(crate) struct Facts {
-    /// The format's minor: 0 for "1.0", 1 for "1.1" (and when `format` does not read, 1: no L222 on top of its own).
+    /// The format's minor: 0 for "1.0", 1 for "1.1", 2 for "1.2" (and when `format` does not read, 2: no L222 on top
+    /// of its own).
     pub format_minor: u32,
     pub regions: Vec<String>,
     pub layers: Vec<(String, json::Pos, String)>,
@@ -404,6 +414,8 @@ pub(crate) struct OptionFacts {
     pub key: String,
     pub kind: String,
     pub values: Vec<String>,
+    /// A colour option that takes #RRGGBBAA.
+    pub alpha: bool,
 }
 
 pub(crate) fn check(ctx: &mut Ctx) {
@@ -453,7 +465,7 @@ pub(crate) fn check(ctx: &mut Ctx) {
             if member.key == "description" {
                 m.ctx.add(220, FILE, Some(member.key_pos), Some(&at), vec![("key", t(member.key.clone())), ("expected", t("summary"))]);
             } else {
-                m.ctx.add(222, FILE, Some(member.key_pos), Some(&at), vec![("key", t(member.key.clone()))]);
+                m.ctx.add(222, FILE, Some(member.key_pos), Some(&at), vec![("key", t(member.key.clone())), ("version", t("1.1"))]);
             }
         }
     }
@@ -585,12 +597,13 @@ pub(crate) fn check(ctx: &mut Ctx) {
     m.ctx.facts = facts;
 }
 
-/// The format's minor as luma.json gives it: 0 for "1.0", 1 for "1.1", and 1 when it does not read (its own finding
-/// says so; no L222 is added for a format that is not there).
+/// The format's minor as luma.json gives it: 0 for "1.0", 1 for "1.1", and 2 for "1.2" and when it does not read
+/// (its own finding says so; no L222 is added for a format that is not there).
 fn format_minor(root: &Value) -> u32 {
     match root.get("format").and_then(Value::as_str) {
         Some("1.0") => 0,
-        _ => 1,
+        Some("1.1") => 1,
+        _ => 2,
     }
 }
 
@@ -702,6 +715,11 @@ fn references(m: &mut M, root: &Value, facts: &mut Facts) {
 }
 
 fn options(m: &mut M, root: &Value, facts: &mut Facts) {
+    option_list(m, root, facts);
+    option_links(m, root, facts);
+}
+
+fn option_list(m: &mut M, root: &Value, facts: &mut Facts) {
     let facts_minor = facts.format_minor;
     let Some(v) = root.get("options") else { return };
     let Some(items) = m.array(v, "/options", "options", 0, MAX_OPTIONS) else { return };
@@ -715,12 +733,33 @@ fn options(m: &mut M, root: &Value, facts: &mut Facts) {
             "text" => &["max_length"],
             _ => &[],
         };
-        let allowed: Vec<&str> = ["key", "kind", "default", "name"].iter().chain(by_kind).copied().collect();
-        m.keys(obj, &ptr, &allowed);
-        // Every kind has a default: a text option's within max_length, a key option's a control the game names.
-        let mut required = vec!["key", "kind", "name", "default"];
+        let optional: &[&str] = match kind {
+            "choice" => &["value_images", "preview"],
+            "number" => &["display", "unit"],
+            "color" => &["alpha"],
+            _ => &[],
+        };
+        // Every kind but a button, which has no value, has a default: a text option's within max_length, a key
+        // option's a control the game names.
+        let mut required = vec!["key", "kind", "name"];
+        if kind != "button" {
+            required.push("default");
+        }
         required.extend_from_slice(by_kind);
+        let allowed: Vec<&str> = required
+            .iter()
+            .chain(optional)
+            .chain(&["section", "help", "enabled_when", "visible_when", "disabled_reason"])
+            .copied()
+            .collect();
+        m.keys(obj, &ptr, &allowed);
         m.required(obj, &ptr, &required);
+        for member in obj.members() {
+            let key = member.key.as_str();
+            if OPTION_KEYS_1_2.contains(&key) && allowed.contains(&key) {
+                m.needs(2, facts_minor, &member.value, &format!("{ptr}/{key}"), &format!("options/{key}"));
+            }
+        }
         let key = obj.get("key").and_then(|k| {
             let s = m.string(k, &format!("{ptr}/key"), "options/key")?;
             if key_ok(s) {
@@ -738,15 +777,28 @@ fn options(m: &mut M, root: &Value, facts: &mut Facts) {
         }
         if let Some(x) = obj.get("kind") {
             if let Some(s) = m.string(x, &format!("{ptr}/kind"), "options/kind") {
-                if !OPTION_KINDS.contains(&s) {
+                if !options::KINDS.contains(&s) {
                     m.wrong(x, &format!("{ptr}/kind"), "options/kind", "Expect.OptionKind");
+                } else if options::KINDS_1_2.contains(&s) {
+                    m.needs(2, facts_minor, x, &format!("{ptr}/kind"), "options/kind");
                 }
             }
         }
         if let Some(x) = obj.get("name") {
             m.line(x, &format!("{ptr}/name"), "options/name", 1, 64);
         }
+        for (key, most) in [("section", MAX_SECTION), ("help", 200), ("disabled_reason", 160)] {
+            if let Some(x) = obj.get(key) {
+                m.line(x, &format!("{ptr}/{key}"), &format!("options/{key}"), 1, most);
+            }
+        }
+        if let Some(x) = obj.get("disabled_reason") {
+            if obj.get("enabled_when").is_none() {
+                m.at(210, x, &format!("{ptr}/disabled_reason"), vec![("key", t(shown.clone())), ("why", p("Option.ReasonNoRule"))]);
+            }
+        }
         let default = obj.get("default");
+        let mut alpha = false;
         let mut values = Vec::new();
         match kind {
             "choice" => {
@@ -789,6 +841,31 @@ fn options(m: &mut M, root: &Value, facts: &mut Facts) {
                         }
                     }
                 }
+                if let Some(x) = obj.get("value_images") {
+                    let ip = format!("{ptr}/value_images");
+                    if let Some(images) = m.object(x, &ip, "options/value_images") {
+                        for member in images.members() {
+                            let mp = format!("{ip}/{}", seg(&member.key));
+                            if !values.contains(&member.key) {
+                                m.ctx.add(210, FILE, Some(member.key_pos), Some(&mp), vec![("key", t(shown.clone())), ("why", p("Option.ImageOfNoValue")), ("value", t(member.key.clone()))]);
+                            }
+                            // The picture itself: media().
+                            m.string(&member.value, &mp, "options/value_images");
+                        }
+                    }
+                }
+                if let Some(x) = obj.get("preview") {
+                    let pp = format!("{ptr}/preview");
+                    if let Some(preview) = m.object(x, &pp, "options/preview") {
+                        m.keys(preview, &pp, &["kind", "mii_option"]);
+                        m.required(preview, &pp, &["kind", "mii_option"]);
+                        if let Some(k) = preview.get("kind") {
+                            if k.as_str() != Some("mii_body") {
+                                m.wrong(k, &format!("{pp}/kind"), "options/preview/kind", "Expect.Preview");
+                            }
+                        }
+                    }
+                }
             }
             "number" => {
                 let num = |m: &mut M, key: &str| -> Option<f64> {
@@ -820,6 +897,37 @@ fn options(m: &mut M, root: &Value, facts: &mut Facts) {
                 if let Some(step) = step {
                     if step <= 0.0 {
                         m.at(210, obj.get("step").unwrap_or(obj), &format!("{ptr}/step"), vec![("key", t(shown.clone())), ("why", p("Option.StepNotPositive"))]);
+                    }
+                }
+                if let Some(x) = obj.get("display") {
+                    if x.as_str() != Some("slider") {
+                        m.wrong(x, &format!("{ptr}/display"), "options/display", "Expect.Display");
+                    }
+                }
+                if let Some(x) = obj.get("unit") {
+                    m.line(x, &format!("{ptr}/unit"), "options/unit", 1, 8);
+                }
+            }
+            "color" => {
+                if let Some(x) = obj.get("alpha") {
+                    match x.as_bool() {
+                        Some(on) => alpha = on,
+                        None => m.wrong(x, &format!("{ptr}/alpha"), "options/alpha", "Expect.Bool"),
+                    }
+                }
+                if let Some(d) = default {
+                    if let Some(s) = m.string(d, &format!("{ptr}/default"), "options/default") {
+                        if options::color_value(s, alpha).is_none() {
+                            let why = if alpha { "Option.DefaultColorAlpha" } else { "Option.DefaultColor" };
+                            m.at(210, d, &format!("{ptr}/default"), vec![("key", t(shown.clone())), ("why", p(why))]);
+                        }
+                    }
+                }
+            }
+            "mii" => {
+                if let Some(d) = default {
+                    if m.string(d, &format!("{ptr}/default"), "options/default").is_some_and(|s| !s.is_empty()) {
+                        m.at(210, d, &format!("{ptr}/default"), vec![("key", t(shown.clone())), ("why", p("Option.DefaultMii"))]);
                     }
                 }
             }
@@ -890,8 +998,124 @@ fn options(m: &mut M, root: &Value, facts: &mut Facts) {
             _ => {}
         }
         if let Some(k) = key {
-            facts.options.push(OptionFacts { key: k, kind: kind.to_string(), values });
+            facts.options.push(OptionFacts { key: k, kind: kind.to_string(), values, alpha });
         }
+    }
+}
+
+/// What one option says of another, once all are read: the rules of `enabled_when` and `visible_when` (and no circle of
+/// them), and a preview's Mii option.
+fn option_links(m: &mut M, root: &Value, facts: &Facts) {
+    let Some(items) = root.get("options").filter(|v| v.is_array()).map(Value::items) else { return };
+    let mut uses: std::collections::BTreeMap<&str, Vec<(String, json::Pos, String)>> = std::collections::BTreeMap::new();
+    for (i, obj) in items.iter().enumerate().take(MAX_OPTIONS) {
+        if !obj.is_object() {
+            continue;
+        }
+        let ptr = format!("/options/{i}");
+        let own = obj.get("key").and_then(Value::as_str).unwrap_or("");
+        let shown = if own.is_empty() { i.to_string() } else { own.to_string() };
+        for key in ["enabled_when", "visible_when"] {
+            let Some(x) = obj.get(key) else { continue };
+            let mut named = Vec::new();
+            rule(m, facts, x, &format!("{ptr}/{key}"), &shown, 1, &mut named);
+            for (other, pos, at) in named {
+                if other == own {
+                    m.ctx.add(210, FILE, Some(pos), Some(&at), vec![("key", t(shown.clone())), ("why", p("Option.RuleSelf"))]);
+                } else {
+                    uses.entry(own).or_default().push((other, pos, at));
+                }
+            }
+        }
+        if let Some(x) = obj.get("preview").and_then(|v| v.get("mii_option")) {
+            let at = format!("{ptr}/preview/mii_option");
+            if let Some(name) = m.string(x, &at, "options/preview/mii_option") {
+                if !facts.options.iter().any(|o| o.key == name && o.kind == "mii") {
+                    m.at(210, x, &at, vec![("key", t(shown.clone())), ("why", p("Option.PreviewMii")), ("value", t(name))]);
+                }
+            }
+        }
+    }
+    // A circle: an option whose rules lead back to it. Said once, at the first of its options.
+    let mut said: BTreeSet<&str> = BTreeSet::new();
+    for (&start, _) in &uses {
+        if said.contains(start) {
+            continue;
+        }
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut todo: Vec<&str> = vec![start];
+        while let Some(at) = todo.pop() {
+            for (other, _, _) in uses.get(at).into_iter().flatten() {
+                if seen.insert(other.as_str()) {
+                    todo.push(other.as_str());
+                }
+            }
+        }
+        if !seen.contains(start) {
+            continue;
+        }
+        said.extend(seen);
+        let (other, pos, at) = &uses[start][0];
+        m.ctx.add(210, FILE, Some(*pos), Some(at), vec![("key", t(start)), ("why", p("Option.RuleCircle")), ("value", t(other.clone()))]);
+    }
+}
+
+/// One rule of `shown`'s `enabled_when` or `visible_when`, at depth `depth`; `named` collects the options it names.
+fn rule(m: &mut M, facts: &Facts, v: &Value, ptr: &str, shown: &str, depth: usize, named: &mut Vec<(String, json::Pos, String)>) {
+    let bad = |m: &mut M, v: &Value, ptr: &str| m.at(210, v, ptr, vec![("key", t(shown)), ("why", p("Option.RuleShape"))]);
+    if !v.is_object() || depth > options::MAX_RULE_DEPTH {
+        bad(m, v, ptr);
+        return;
+    }
+    for group in ["all", "any"] {
+        if let Some(list) = v.get(group) {
+            let at = format!("{ptr}/{group}");
+            if v.members().len() != 1 || !list.is_array() || list.items().is_empty() || list.items().len() > options::MAX_RULES {
+                bad(m, v, ptr);
+                return;
+            }
+            for (i, item) in list.items().iter().enumerate() {
+                rule(m, facts, item, &format!("{at}/{i}"), shown, depth + 1, named);
+            }
+            return;
+        }
+    }
+    m.keys(v, ptr, &["option", "equals", "not_equals", "not_empty", "in"]);
+    let comparisons: Vec<&str> = options::COMPARISONS.iter().copied().filter(|c| v.get(c).is_some()).collect();
+    let (Some(name), [comparison]) = (v.get("option"), comparisons.as_slice()) else {
+        bad(m, v, ptr);
+        return;
+    };
+    let at = format!("{ptr}/option");
+    let Some(name_text) = m.string(name, &at, "options/enabled_when/option") else { return };
+    named.push((name_text.to_string(), name.pos, at.clone()));
+    let Some(other) = facts.options.iter().find(|o| o.key == name_text) else {
+        m.at(210, name, &at, vec![("key", t(shown)), ("why", p("Option.RuleNoOption")), ("value", t(name_text))]);
+        return;
+    };
+    if other.kind == "button" || other.kind == "key" {
+        m.at(210, name, &at, vec![("key", t(shown)), ("why", p("Option.RuleNoValue")), ("value", t(name_text))]);
+        return;
+    }
+    let Some(x) = v.get(comparison) else { return };
+    let at = format!("{ptr}/{comparison}");
+    let fits = |w: &Value| match other.kind.as_str() {
+        "toggle" => w.as_bool().is_some(),
+        "number" => w.as_f64().is_some(),
+        "choice" => w.as_str().is_some_and(|s| other.values.iter().any(|v| v == s)),
+        "text" => w.as_str().is_some(),
+        "color" => w.as_str().is_some_and(|s| options::color_value(s, other.alpha).is_some()),
+        "mii" => w.as_str().is_some_and(|s| options::mii_value(s).is_some()),
+        // A kind that is wrong is said at it.
+        _ => true,
+    };
+    let ok = match *comparison {
+        "not_empty" => x.as_bool() == Some(true) && matches!(other.kind.as_str(), "text" | "mii"),
+        "in" => x.is_array() && !x.items().is_empty() && x.items().len() <= 64 && x.items().iter().all(fits),
+        _ => fits(x),
+    };
+    if !ok {
+        m.at(210, x, &at, vec![("key", t(shown)), ("why", p("Option.RuleValue")), ("value", t(name_text))]);
     }
 }
 
@@ -911,7 +1135,26 @@ fn text(m: &mut M, root: &Value, facts: &Facts) {
             m.ctx.add(214, FILE, Some(member.key_pos), Some(&ptr), vec![("found", t(member.key.clone()))]);
         }
         let Some(lang) = m.object(&member.value, &ptr, &member.key) else { continue };
-        m.keys(lang, &ptr, &["name", "summary", "options", "permissions", "description"]);
+        m.keys(lang, &ptr, &["name", "summary", "options", "permissions", "description", "sections"]);
+        // 1.2: a section's title in this language, keyed by the title `section` writes.
+        if let Some(x) = lang.get("sections") {
+            let sp = format!("{ptr}/sections");
+            if m.needs(2, facts.format_minor, x, &sp, "text/sections") {
+                if let Some(titles) = m.object(x, &sp, "text/sections") {
+                    let used: Vec<&str> = root
+                        .get("options")
+                        .map(|v| v.items().iter().filter_map(|o| o.get("section").and_then(Value::as_str)).collect())
+                        .unwrap_or_default();
+                    for title in titles.members() {
+                        let tp = format!("{sp}/{}", seg(&title.key));
+                        if !used.contains(&title.key.as_str()) {
+                            m.ctx.add(202, FILE, Some(title.key_pos), Some(&tp), vec![("key", t(title.key.clone()))]);
+                        }
+                        m.line(&title.value, &tp, "text/sections", 1, MAX_SECTION);
+                    }
+                }
+            }
+        }
         if let Some(x) = lang.get("description") {
             m.needs_1_1(facts.format_minor, x, &format!("{ptr}/description"), "text/description");
         }
@@ -943,7 +1186,15 @@ fn text(m: &mut M, root: &Value, facts: &Facts) {
                 continue;
             };
             let Some(entry) = m.object(&o.value, &p2, &o.key) else { continue };
-            m.keys(entry, &p2, &["name", "value_names"]);
+            m.keys(entry, &p2, &["name", "value_names", "help", "disabled_reason"]);
+            for (key, most) in [("help", 200), ("disabled_reason", 160)] {
+                if let Some(x) = entry.get(key) {
+                    let at = format!("{p2}/{key}");
+                    if m.needs(2, facts.format_minor, x, &at, &format!("text/options/{key}")) {
+                        m.line(x, &at, &format!("text/options/{key}"), 1, most);
+                    }
+                }
+            }
             if let Some(x) = entry.get("name") {
                 m.line(x, &format!("{p2}/name"), "text/options/name", 1, 64);
             }
@@ -1274,8 +1525,9 @@ fn layers(m: &mut M, root: &Value, facts: &mut Facts) {
                         m.ctx.add(301, FILE, Some(member.key_pos), Some(&mp), vec![("layer", t(name.clone())), ("why", p("Layer.NoSuchOption")), ("value", t(member.key.clone()))]);
                         continue;
                     };
-                    // The mod reads its text and key options itself (services/mods.md); they choose no layer.
-                    if option.kind == "text" || option.kind == "key" {
+                    // The mod reads its text, key, color, mii and button options itself (services/mods.md); they choose no
+                    // layer.
+                    if matches!(option.kind.as_str(), "text" | "key" | "color" | "mii" | "button") {
                         m.ctx.add(301, FILE, Some(member.key_pos), Some(&mp), vec![("layer", t(name.clone())), ("why", p("Layer.OptionNotChoosing")), ("value", t(member.key.clone()))]);
                         continue;
                     }
@@ -1556,10 +1808,22 @@ pub(crate) fn media(m: &mut M, root: &Value, facts: &Facts) {
             }
         }
     }
+    // 1.2: a choice's pictures, one a value.
+    if minor >= 2 {
+        for (i, option) in root.get("options").filter(|v| v.is_array()).map(Value::items).unwrap_or_default().iter().enumerate().take(MAX_OPTIONS) {
+            let Some(images) = option.get("value_images").filter(|v| v.is_object()) else { continue };
+            for member in images.members() {
+                if let Some(s) = member.value.as_str() {
+                    entries.push((s.to_string(), &member.value, format!("/options/{i}/value_images/{}", seg(&member.key)), MediaUse::Picture));
+                }
+            }
+        }
+    }
     for (path, v, ptr, what) in entries {
         let key = match what {
             MediaUse::Icon => "icon",
             MediaUse::Banner => "banner",
+            _ if ptr.starts_with("/options/") => "options/value_images",
             _ => "pictures",
         };
         named.insert(path.clone());
