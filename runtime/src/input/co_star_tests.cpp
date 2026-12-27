@@ -10,6 +10,7 @@
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/luma_input_service.h"
 #include "galaxy/native_input.h"
 #include "galaxy/pointer_control.h"
 #include "galaxy/runtime_settings.h"
@@ -21,6 +22,34 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+// The input service (luma_input.cpp) with no mod: one player with a controller of their own, nothing asked. What the host
+// publishes all the same is counted: it must be nothing.
+namespace {
+int g_published = 0;
+}
+namespace galaxy::luma_input {
+void game_read(std::uint32_t, NebulaInputSample*, std::uint32_t, bool) noexcept {}
+bool hardware_wanted() noexcept {
+    return false;
+}
+std::uint32_t seats_wanted() noexcept {
+    return 1u;
+}
+void publish_hardware(std::uint32_t, const Hardware&) noexcept {
+    ++g_published;
+}
+void publish_keys(const std::array<std::uint64_t, 4>&, bool) noexcept {
+    ++g_published;
+}
+void player_gone(std::uint32_t) noexcept {}
+LightChoice light_choice(std::uint32_t) noexcept {
+    return {};
+}
+bool text_open() noexcept {
+    return false;
+}
+}  // namespace galaxy::luma_input
 
 namespace {
 
@@ -383,6 +412,20 @@ int main() {
     mouse.window_focused = false;
     controls::play_co_star(by_the_mouse, config, mouse);
     expect(galaxy::host::native_game_co_star(&by_mouse) == PlayerTwo::Mouse && !by_mouse.buttons.b, "IN3: a window not in front hears no button");
+
+    // No mod asks for controllers or keys: a host's publishing each game frame gives the service nothing.
+    {
+        const std::vector<LivePad> here = {pad(scheme, 0u, 0.5f)};
+        const in::KeyboardMouseLevels keys{};
+        controls::PublishFrame frame{};
+        frame.pads = here;
+        frame.config = &config;
+        frame.keys = &keys;
+        frame.focused = frame.motors = frame.lights = true;
+        controls::Seats seats;
+        controls::publish_players(frame, seats);
+        expect(g_published == 0, "nothing is published while no mod asked", g_published);
+    }
 
     if (g_failures != 0) {
         std::fprintf(stderr, "co-star: %d failed\n", g_failures);
