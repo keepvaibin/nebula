@@ -1,4 +1,11 @@
 #include "Game/System/LumaDraw.hpp"
+#include "Game/Screen/LayoutActor.hpp"
+#include "Game/Ui/Layout.hpp"
+#include "Game/Ui/Picture.hpp"
+#include "Game/Ui/Material.hpp"
+#include "Game/Ui/Pane.hpp"
+#include "Game/Ui/TexMap.hpp"
+#include "Game/Util/LayoutUtil.hpp"
 #include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaGrowTable.hpp"
 
@@ -111,6 +118,7 @@ namespace luma {
                 ResTIMG info;       // a texture by name: the record its GameTexture reads
                 bool pixels;        // from pixels: the image is the GameTexture's own, handed to the renderer
                 bool target;        // a view's picture (draw.view): a key the frame draws into, the slot's own
+                bool borrowed;      // a picture the game keeps (borrowTexture): never deleted here
                 u32 width;
                 u32 height;
                 u64 bytes;          // from pixels: width x height x 4
@@ -151,6 +159,25 @@ namespace luma {
             u32 sFreedCount = 0;
             u32 sFreedRoom = 0;
             GameTexture* sPlaceholder = nullptr;
+            // Textures something else than their mod shows (hold): a freed one waits here for its last letGo.
+            struct Held {
+                GameTexture* texture;  // null: a free entry
+                u32 holds;
+                bool freed;   // its handle is gone: the last letGo frees the picture
+                bool pixels;  // as its slot's
+                bool target;
+            };
+            luma::GrowTable<Held> sHeld;
+            u32 sHeldHigh = 0;
+
+            Held* heldOf(const GameTexture* pTexture) {
+                for (u32 i = 0; i < sHeldHigh; i++) {
+                    if (sHeld.at(i).texture == pTexture) {
+                        return &sHeld.at(i);
+                    }
+                }
+                return nullptr;
+            }
 
             // The call being made: its point (kPoints: none), its mod, its stacks.
             u32 sPoint = kPoints;
@@ -493,18 +520,27 @@ namespace luma {
                 return true;
             }
 
-            void freeTexture(Texture& rTexture) {
-                if (rTexture.pixels || rTexture.target) {
+            // The picture itself goes: pixels and targets after this frame.
+            void dropPicture(GameTexture* pTexture, bool pixels, bool target) {
+                if (pixels || target) {
                     // A slot freed, made again and freed in one frame is freed twice: the list grows past the slots then.
                     if (sFreedCount == sFreedRoom && !growFreed(sFreedRoom == 0u ? 64u : sFreedRoom * 2u)) {
                         // No memory: kept rather than freed under the frame (the renderer may still draw it).
                         nebula_log("LumaDraw: a freed texture kept (no memory for the freed list)\n");
                     } else {
-                        sFreedTarget[sFreedCount] = rTexture.target;
-                        sFreed[sFreedCount++] = rTexture.texture;
+                        sFreedTarget[sFreedCount] = target;
+                        sFreed[sFreedCount++] = pTexture;
                     }
                 } else {
-                    delete rTexture.texture;  // the store's image stays mapped (the game's or the mod's file)
+                    delete pTexture;  // the store's image stays mapped (the game's or the mod's file)
+                }
+            }
+
+            void freeTexture(Texture& rTexture) {
+                if (Held* const pHeld = heldOf(rTexture.texture); pHeld != nullptr) {
+                    pHeld->freed = true;
+                } else if (!rTexture.borrowed) {
+                    dropPicture(rTexture.texture, rTexture.pixels, rTexture.target);
                 }
                 if (ModDraw* const pDraw = modDraw(rTexture.mod, false); pDraw != nullptr) {
                     pDraw->textures--;
@@ -1833,6 +1869,77 @@ namespace luma {
                 return status;
             }
 
+            // ---- The life counter's portrait (1.1) ----
+
+            struct LifeIcon {
+                const LumaMod* mod;  // null: a free entry
+                const GameTexture* texture;  // held
+                u32 stamp;                   // the newest shows
+                bool face;                   // a Mii's picture: drawn as large as the portrait it takes the place of, lined
+            };
+            LifeIcon sLifeIcons[16];
+            u32 sLifeStamp = 0;
+
+            const LifeIcon* lifeNow() {
+                const LifeIcon* pNewest = nullptr;
+                for (const LifeIcon& rIcon : sLifeIcons) {
+                    if (rIcon.mod != nullptr && (pNewest == nullptr || rIcon.stamp > pNewest->stamp)) {
+                        pNewest = &rIcon;
+                    }
+                }
+                return pNewest;
+            }
+
+            void dropLifeIcon(const LumaMod* pMod) {
+                for (LifeIcon& rIcon : sLifeIcons) {
+                    if (rIcon.mod == pMod) {
+                        letGo(rIcon.texture);
+                        rIcon = LifeIcon{};
+                    }
+                }
+            }
+
+            int32_t svcSetLifeIcon(const LumaMod* pMod, LumaDrawTexture texture) {
+                const char* const pWhere = "draw.set_life_icon";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                const LumaMod* pOwner = nullptr;
+                bool face = false;
+                for (u32 i = 0; texture != 0 && i < sTextureHigh; i++) {
+                    if (sTextures.at(i).handle == texture) {
+                        pOwner = sTextures.at(i).mod;
+                        face = sTextures.at(i).borrowed;  // the game keeps only Mii pictures
+                    }
+                }
+                const GameTexture* const pTexture = pOwner != nullptr ? hold(pOwner, texture) : nullptr;
+                if (pTexture == nullptr) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr);
+                    return LUMA_E_HANDLE;
+                }
+                dropLifeIcon(pMod);
+                for (LifeIcon& rIcon : sLifeIcons) {
+                    if (rIcon.mod == nullptr) {
+                        rIcon = LifeIcon{pMod, pTexture, ++sLifeStamp, face};
+                        if (luma::modlog::facts()) {
+                            luma::modlog::fact("draw.life_icon", "{\"set\":true}");
+                        }
+                        return LUMA_OK;
+                    }
+                }
+                letGo(pTexture);
+                report(pMod, pWhere, 104u, "16", nullptr);
+                return LUMA_E_LIMIT;
+            }
+
+            int32_t svcClearLifeIcon(const LumaMod* pMod) {
+                if (const s32 status = enter(pMod, "draw.clear_life_icon"); status != LUMA_OK) {
+                    return status;
+                }
+                dropLifeIcon(pMod);
+                return LUMA_OK;
+            }
+
             const LumaDrawService cTable = {
                 {sizeof(LumaDrawService), LUMA_DRAW_MAJOR, LUMA_DRAW_MINOR},
                 svcAt,
@@ -1858,6 +1965,8 @@ namespace luma {
                 svcTri3,
                 svcMesh,
                 svcBillboard,
+                svcSetLifeIcon,
+                svcClearLifeIcon,
             };
 
             // The service's rows (services/registry.md 11: draw's block, 470-569).
@@ -1872,6 +1981,7 @@ namespace luma {
 
             void modGone(void* pUser, const LumaMod* pMod) {
                 (void)pUser;
+                dropLifeIcon(pMod);
                 for (u32 p = 0; p < kPoints; p++) {
                     for (u32 i = 0; i < sHandlerCount[p];) {
                         if (sHandlers[p][i].mod == pMod) {
@@ -2111,6 +2221,138 @@ namespace luma {
             pDraw->textureBytes += bytes;
             *pOut = pSlot->handle;
             return LUMA_OK;
+        }
+
+        s32 borrowTexture(const LumaMod* pMod, const char* pWhere, const GameTexture* pTexture, u32 w, u32 h, LumaHandle* pOut) {
+            for (u32 i = 0; i < sTextureHigh; i++) {
+                const Texture& rTexture = sTextures.at(i);
+                if (rTexture.handle != 0 && rTexture.mod == pMod && rTexture.borrowed && rTexture.texture == pTexture) {
+                    *pOut = rTexture.handle;
+                    return LUMA_OK;
+                }
+            }
+            ModDraw* pDraw = nullptr;
+            s32 status = LUMA_E_LIMIT;
+            Texture* const pSlot = textureSlot(pMod, pWhere, 0, &pDraw, &status);
+            if (pSlot == nullptr) {
+                return status;
+            }
+            pSlot->texture = const_cast< GameTexture* >(pTexture);
+            pSlot->handle = ++sNextHandle;
+            pSlot->mod = pMod;
+            pSlot->borrowed = true;
+            pSlot->width = w;
+            pSlot->height = h;
+            pDraw->textures++;
+            *pOut = pSlot->handle;
+            return LUMA_OK;
+        }
+
+        const GameTexture* hold(const LumaMod* pMod, LumaHandle handle) {
+            const Texture* const pSlot = textureOf(pMod, handle);
+            if (pSlot == nullptr) {
+                return nullptr;
+            }
+            if (pSlot->borrowed) {
+                return pSlot->texture;  // the game's own to keep
+            }
+            Held* pHeld = heldOf(pSlot->texture);
+            if (pHeld == nullptr) {
+                pHeld = heldOf(nullptr);
+                if (pHeld == nullptr) {
+                    pHeld = sHeld.reserve(sHeldHigh);
+                    if (pHeld == nullptr) {
+                        return nullptr;
+                    }
+                    sHeldHigh++;
+                }
+                *pHeld = Held{pSlot->texture, 0, false, pSlot->pixels, pSlot->target};
+            }
+            pHeld->holds++;
+            return pHeld->texture;
+        }
+
+        void letGo(const GameTexture* pTexture) {
+            Held* const pHeld = pTexture != nullptr ? heldOf(pTexture) : nullptr;
+            if (pHeld == nullptr || --pHeld->holds != 0) {
+                return;
+            }
+            if (pHeld->freed) {
+                dropPicture(pHeld->texture, pHeld->pixels, pHeld->target);
+            }
+            *pHeld = Held{};
+        }
+
+        void lifeIcon(LayoutActor* pLayout, LifeIconPane& rPane) {
+            const LifeIcon* const pIcon = lifeNow();
+            if (pIcon == nullptr && rPane.shown == nullptr) {
+                return;
+            }
+            Ui::Picture* const pFace =
+                Ui::PaneCast< Ui::Picture >(MR::getRootPane(pLayout)->FindPaneByName("PicMario", true));
+            if (pFace == nullptr) {
+                return;
+            }
+            Ui::Picture* const pShadow = Ui::PaneCast< Ui::Picture >(pFace->GetParent());
+            if (rPane.own == nullptr) {
+                // The layout's own pictures, kept to give back.
+                SiteTexture site;
+                pFace->GetMaterial()->GetTexture(0).Get(&site);
+                rPane.own = new Ui::TexMap(site);
+                rPane.mine = new Ui::TexMap(site);
+                if (pShadow != nullptr) {
+                    pShadow->GetMaterial()->GetTexture(0).Get(&site);
+                    rPane.shadow = new Ui::TexMap(site);
+                    rPane.scale = pShadow->mScale;
+                }
+            }
+            const bool face = pIcon != nullptr && pIcon->face && pShadow != nullptr;
+            if (pIcon != nullptr) {
+                rPane.mine->Set(pIcon->texture->site());
+                rPane.shown = pIcon->texture;
+            } else {
+                rPane.shown = nullptr;
+            }
+            pFace->GetMaterial()->SetTexture(0, pIcon != nullptr ? *rPane.mine : *rPane.own);
+            if (pShadow == nullptr) {
+                return;
+            }
+            pShadow->GetMaterial()->SetTexture(0, pIcon != nullptr ? *rPane.mine : *rPane.shadow);
+            // A Mii's picture has room around the face that the layout's portrait does not.
+            const f32 size = face ? 1.17f : 1.0f;
+            pShadow->mScale.x = rPane.scale.x * size;
+            pShadow->mScale.y = rPane.scale.y * size;
+            if (face && rPane.line[0] == nullptr) {
+                Ui::Layout* const pTree = pFace->GetLayout();
+                pShadow->RemoveChild(pFace);
+                for (u32 i = 0; i < 8; i++) {
+                    const f32 cLine = 0.9f;  // the line's width, in the layout's units
+                    const f32 x[8] = {1.0f, 0.7f, 0.0f, -0.7f, -1.0f, -0.7f, 0.0f, 0.7f};
+                    Ui::Picture* const pLine = pTree->NewPane< Ui::Picture >(*rPane.mine);
+                    pLine->mSize = pFace->mSize;
+                    pLine->mScale = pFace->mScale;
+                    pLine->mBasePosition = pFace->mBasePosition;
+                    pLine->mTranslate = pFace->mTranslate;
+                    pLine->mTranslate.x += x[i] * cLine;
+                    pLine->mTranslate.y += x[(i + 6) % 8] * cLine;
+                    for (u32 corner = 0; corner < 4; corner++) {
+                        pLine->SetVtxColorElement(corner * 4 + 0, 0);
+                        pLine->SetVtxColorElement(corner * 4 + 1, 0);
+                        pLine->SetVtxColorElement(corner * 4 + 2, 0);
+                        pLine->SetVtxColorElement(corner * 4 + 3, 255);
+                    }
+                    pLine->SetInfluencedAlpha(true);
+                    pShadow->AppendChild(pLine);
+                    rPane.line[i] = pLine;
+                }
+                pShadow->AppendChild(pFace);
+            }
+            for (Ui::Picture* const pLine : rPane.line) {
+                if (pLine != nullptr) {
+                    pLine->GetMaterial()->SetTexture(0, *rPane.mine);
+                    pLine->SetVisible(face);
+                }
+            }
         }
 
         GameTexture* targetOf(const LumaMod* pMod, LumaHandle handle) {

@@ -1,0 +1,82 @@
+// A character of your own with your Mii's head: a model of the mod's, the first Mii of the library on it, that Mii on
+// the life counter, and the Luma sitting above the head.
+use kit.player.character
+use svc.content.model as cm
+use svc.mii
+
+var frames = 0
+var going = false // the steps start when A is first pressed
+var me: character.CharacterId? = none
+var head: mii.Head? = none
+var has_icon = false
+var shown = ""
+
+// A new scene builds the player anew, and the head put on the last one ended with it.
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = 0
+    going = false
+    head = none
+    has_icon = false
+}
+
+// One step of the game (not of loading screens, where frames pass far faster).
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if MR::testSystemTriggerA() {
+        going = true
+    }
+    if not going {
+        return
+    }
+    guard let who = mii.at(0) else { return } // no Mii imported: the game's own Mario
+    frames += 1
+    if frames == 30 {
+        if me == none {
+            me = character.define(character.Character { id: "block", name: "Block", look: model "cube",
+                luma_offset: vec3(0.0, 120.0, 0.0) })
+        }
+        if let id = me {
+            id.play()
+            // The body in the Mii's height and build (0 to 1 each): the game has no Mii body, so the mod sizes its own.
+            if let body = character.current_model() {
+                let tall = 0.8 + 0.4 * who.height
+                let wide = 0.8 + 0.4 * who.build
+                cm.set_place(body, cm.Pose { pos: vec3(0.0, 0.0, 0.0), rot: vec3(0.0, 0.0, 0.0), scale: vec3(wide, tall, wide) })
+            }
+            shown = who.name
+            log "mii-character: playing as {shown}"
+        }
+        // 1.6 times the game's size, on the joint "Head", 40 above it.
+        head = mii.attach_head(player, who.id, "Head", mii.Place { offset: vec3(0.0, 40.0, 0.0), turn: vec3(0.0, 0.0, 0.0) })
+        if let h = head {
+            mii.set_scale(h, 1.6)
+        }
+    }
+    // The Mii's picture is made at a draw: ask until it is there.
+    if frames > 30 and not has_icon {
+        if let id = me {
+            if let picture = mii.icon(who.id) {
+                character.set_icon(id, picture)
+                has_icon = true
+                log "mii-character: the life counter shows {shown}"
+            }
+        }
+    }
+    if frames == 220 {
+        if let h = head {
+            mii.set_expression(h, mii.Expression.Excited)
+        }
+        // A colour of the Mii's on the block.
+        if let model = character.current_model() {
+            cm.set_param(model, "lamp", "emissive", vec4(0.1, 0.8, 0.2, 1.0))
+        }
+    }
+    if frames == 380 {
+        character.mario().play()
+        if let h = head {
+            mii.detach_head(h)
+        }
+        head = none
+        log "mii-character: Mario again"
+    }
+}

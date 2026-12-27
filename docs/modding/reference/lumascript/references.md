@@ -82,6 +82,7 @@ When `content.model`, `content.fx`, `draw` texture lookups, or `audio` calls (`p
 | 626 | `Content.MissingJoint` | `{mod}: {model} has no joint "{found}"; its root is used.` | model, found |
 | 627 | `Content.MissingAnimation` | `{mod}: {model} has no animation "{found}".` | model, found |
 | 628 | `Content.MissingProgram` | `{mod}: the material "{found}" has no program for {renderer}; it is drawn plainly.` | found, renderer |
+| 629 | `Content.MissingMaterial` | `{mod}: {model} has no material "{found}".` | model, found |
 | 640-669 | Effects | See [Adding particle effects](../../how-tos/adding-particle-effects.md). | |
 | 670 | `Content.EventPastEnd` | `{mod}: the event "{found}" of {clip} is at frame {frame}, after its last frame {last}, so it never plays.` | found, clip, frame, last |
 | 671 | `Content.MissingParam` | `{mod}: the material "{material}" of {model} has no shader parameter "{found}".` | model, found, material |

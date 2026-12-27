@@ -92,14 +92,16 @@ namespace Mii {
             mParts[i].present = false;
         }
         for (u32 e = 0; e < ExpressionCount; e++) {
-            delete mFaceTextures[e];
+            freeFaceTexture(mFaceTextures[e]);
             mFaceTextures[e] = nullptr;
         }
         mBuilt = false;
     }
 
-    bool Head::build(const Character& rMii, u32 expressions, u32 faceSize) {
-        const Parts* pParts = parts();
+    bool Head::build(const Character& rMii, u32 expressions, u32 faceSize, const Parts* pParts) {
+        if (pParts == nullptr) {
+            pParts = parts();
+        }
 
         release();
         if (pParts == nullptr) {
@@ -184,7 +186,7 @@ namespace Mii {
             if ((expressions & (1u << e)) == 0) {
                 continue;
             }
-            mFaceTextures[e] = makeFaceTexture(rMii, static_cast< Expression >(e), faceSize);
+            mFaceTextures[e] = makeFaceTexture(rMii, static_cast< Expression >(e), faceSize, pParts);
             if (mExpressions == 0) {
                 mExpression = static_cast< Expression >(e);
             }
@@ -225,7 +227,7 @@ namespace Mii {
         material.constants[4] = static_cast< f32 >(rPart.form);
         material.constants[5] = static_cast< f32 >(rStyle.chain);
         material.constants[6] = static_cast< f32 >(rStyle.alphaTest);
-        material.constants[7] = static_cast< f32 >(rPart.substance);
+        material.constants[7] = static_cast< f32 >(rStyle.ownHair && rPart.substance == SubstanceHair ? SubstanceCloth : rPart.substance);
         material.setColor(8, rStyle.material.r, rStyle.material.g, rStyle.material.b, rStyle.material.a);
         material.setColor(12, rStyle.ambient.r, rStyle.ambient.g, rStyle.ambient.b, rStyle.ambient.a);
         material.constants[16] = static_cast< f32 >(rStyle.lightMask);
@@ -258,7 +260,8 @@ namespace Mii {
         }
         const u32 first = Frame::nextPart();
         Frame::setPart(first + PartMask);
-        drawPart(mParts[PartMask], rStyle, hasExpression(mExpression) ? mFaceTextures[mExpression] : nullptr);
+        const GameTexture* const pFace = mOwnFace != nullptr ? mOwnFace : hasExpression(mExpression) ? mFaceTextures[mExpression] : nullptr;
+        drawPart(mParts[PartMask], rStyle, pFace);
         Frame::setPart(first + PartNoseLine);
         drawPart(mParts[PartNoseLine], rStyle, mParts[PartNoseLine].texture);
         Frame::setPart(first + PartGlasses);

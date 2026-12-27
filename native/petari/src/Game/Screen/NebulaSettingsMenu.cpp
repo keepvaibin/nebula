@@ -6,6 +6,7 @@
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/GameSystemFunction.hpp"
 #include <nebula_module.h>
+#include <nebula_color_wheel.h>
 
 #include "Game/AudioLib/AudSystem.hpp"
 #include "Game/AudioLib/AudWrap.hpp"
@@ -303,6 +304,16 @@ namespace {
          {"SettingsChoiceRemove", "SettingsChoiceKeep", nullptr},
          {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
          {KeyApply, KeyBack, 0}, QuestionNumberOne},
+        // A mod's settings back to their defaults (Reset to Defaults), the mod's name above the question.
+        {NEBULA_SETTINGS_STATUS_MOD_RESET_ASK, "SettingsModResetAsk", "SettingsModResetAsk", 2,
+         {"S.RESET", "SettingsChoiceCancel", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}},
+        // A mod's colour picker: the option's name and value over its picture, kept or put back.
+        {NEBULA_SETTINGS_STATUS_MOD_COLOR, "SettingsModResetAsk", "SettingsModResetAsk", 2,
+         {"SettingsChoiceApply", "SettingsChoiceCancel", nullptr},
+         {NEBULA_SETTINGS_APPLY, NEBULA_SETTINGS_CLOSE, 0},
+         {KeyApply, KeyBack, 0}},
         // The SYSTEM page's BENCHMARK: run it, from the title (status_number 1: a file is in play, its unsaved progress
         // lost); send the last result, with What is sent where the system can show it (status_number 1). Their texts
         // are in parts (fillLongQuestion).
@@ -566,7 +577,7 @@ namespace {
 
     // One of the buttons drawn on the rows in sight, and the row's button it is now: one of a row of buttons, a
     // setting's arrow back or on, a slider's knob.
-    enum { ChipLess = -1, ChipMore = -2, ChipKnob = -3 };
+    enum { ChipLess = -1, ChipMore = -2, ChipKnob = -3, ChipSwatch = -4 };
     struct RowChip {
         Chip mChip;    // its word (the game's button art stays hidden: its ends are a fixed pill)
         Window* mEdge;  // drawn as a box with the rows' corners: a darker edge under its face
@@ -1607,6 +1618,14 @@ private:
     void placeJoyCon(f32 top);
     void takeModPicture(const NebulaSettingsView& rView);
     void placeModPicture(bool shown, f32 width, f32 top, f32 bottom);
+    const u8* colorPicture(const NebulaSettingsView& rView);
+    void pressColorPicture(const NebulaSettingsView& rView, f32 x, f32 y);
+    nebula_color::Pick mColorPick;
+    u8* mColorPictures[2] = {nullptr, nullptr};
+    char mColorState[64] = {};
+    s32 mColorPictureShown = -1;
+    s32 mColorArea = -1;  // the part a press on the picker began on
+    s32 mColorSent = -1;
     void paintJoyCon(u32 budgetMicros, f32* pPixelsX, f32* pPixelsY) const;
     void inkTexts();
     void fillHome(s32 homeView);
@@ -2829,7 +2848,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
         s32 at = 0;
         const u32 count = rView.crumb_count < NEBULA_SETTINGS_CRUMBS_MAX ? rView.crumb_count : NEBULA_SETTINGS_CRUMBS_MAX;
         for (u32 i = 0; i < count; i++) {
-            const bool name = rView.crumb_last_name != 0 && i + 1 == count;
+            // Which part is a name: 1 the last, 2 the one before it.
+            const bool name = rView.crumb_last_name != 0 && i + rView.crumb_last_name == count;
             if (i == 0) {
                 translateLine(joined[0], rView.crumbs[i], name);
                 continue;
@@ -2889,7 +2909,10 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                 pText[k] = static_cast< char16_t >(digits.c_str()[k]);
             }
         }
-        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, heading ? ink().mAccent : ink().mText, heading ? ink().mAccent : ink().mText, 3);
+        const u32 labelColor = heading                                          ? ink().mAccent
+                               : (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0  ? ink().mDisabled
+                                                                               : ink().mText;
+        setTextStyle(rRow.mLabel, heading ? cHeadingSize : cTextSize, labelColor, labelColor, 3);
         setLine(rRow.mLabel, rRow.mLabelLine, text.c_str());
         rRow.mLabelWidth = rRow.mLabelLine.mFullWidth;
         rRow.mRule->SetVisible(heading);
@@ -2928,7 +2951,8 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
             continue;
         }
         // A binding whose input another control shares is red: both act together.
-        const u32 valueColor = (rData.flags & NEBULA_SETTINGS_ROW_SHARED) != 0    ? ink().mWarning
+        const u32 valueColor = (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0       ? ink().mDisabled
+                               : (rData.flags & NEBULA_SETTINGS_ROW_SHARED) != 0  ? ink().mWarning
                                : (rData.flags & NEBULA_SETTINGS_ROW_CHANGES) != 0 ? ink().mText
                                                                                   : ink().mDisabled;
         translateLine(text, rData.value, (rData.flags & NEBULA_SETTINGS_ROW_NAME) != 0);
@@ -3240,7 +3264,11 @@ __attribute__((noinline)) void NebulaSettingsScreen::fillTexts(const NebulaSetti
                                                                : "SettingsJoyConConnect";
     }
     getNumbered(text, pText, rView.status_number);
-    if ((rView.status == NEBULA_SETTINGS_STATUS_MODS_CODE_ASK || rView.status == NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK) &&
+    if (rView.status == NEBULA_SETTINGS_STATUS_MOD_COLOR && rView.status_text != nullptr) {
+        fromUtf8(text, 0, rView.status_text);
+    }
+    if ((rView.status == NEBULA_SETTINGS_STATUS_MODS_CODE_ASK || rView.status == NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK ||
+         rView.status == NEBULA_SETTINGS_STATUS_MOD_RESET_ASK) &&
         rView.status_text != nullptr && rView.status_text[0] != 0) {
         // The mod's name above the question: more than one can wait for an answer (a removed mod's: its id).
         MR::Text16 asked;
@@ -4743,6 +4771,7 @@ void NebulaSettingsScreen::readPointer(const NebulaSettingsView& rView) {
                 mHoverButton = &mChoices[i];
             }
         }
+        pressColorPicture(rView, x, y);
         mHdrHover = hdr && mHoverButton == nullptr && x >= mHdrSliderLeft - cKnobSize * 0.5f * scale &&
                     x <= mHdrSliderRight + cKnobSize * 0.5f * scale && __builtin_fabsf(y - mHdrSliderY) <= cKnobSize * 0.5f * scale + cReach;
         if (mHdrDragging) {
@@ -5724,6 +5753,9 @@ bool NebulaSettingsScreen::rowChipWanted(const NebulaSettingsView& rView, const 
     if (rPooled.mButton == ChipKnob) {
         return rRow.mSliderRight > rRow.mSliderLeft;
     }
+    if (rPooled.mButton == ChipSwatch) {
+        return (rView.rows[rPooled.mRow].flags & NEBULA_SETTINGS_ROW_SWATCH) != 0 && rRow.mButtonCount > 0;
+    }
     return rPooled.mButton >= 0 && rPooled.mButton < rRow.mButtonCount;
 }
 
@@ -5852,6 +5884,21 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             rChip.mText->mTranslate = Vec3f(0.0f, textCentre(0.0f, cRowButtonSize), 0.0f);
             x -= width * 0.5f + cRowButtonGap;
         }
+        // A colour's button has the colour beside it (its value, "#RRGGBB" or "#RRGGBBAA").
+        RowChip* pSwatch = (rData.flags & NEBULA_SETTINGS_ROW_SWATCH) != 0 && rRow.mButtonCount > 0 && rData.value != nullptr
+                               ? useRowChip(i, ChipSwatch, 0, u"")
+                               : nullptr;
+        if (pSwatch != nullptr) {
+            nebula_color::Pick pick;
+            (void)nebula_color::read_text(pick, rData.value[0] == '-' ? rData.value + 1 : rData.value);
+            f32 rgb[3];
+            nebula_color::rgb_of(pick.h, pick.s, pick.v, rgb);
+            const u32 color = NEBULA_RGBA(nebula_color::byte_of(rgb[0]), nebula_color::byte_of(rgb[1]), nebula_color::byte_of(rgb[2]),
+                                          nebula_color::byte_of(pick.a));
+            placeRowBox(*pSwatch, x - mRowButton * 0.5f, y, mRowButton, mRowButton, cRowButtonRadius, false, false);
+            paint(pSwatch->mFace, color, cFrameRing);
+            pSwatch->mEdge->SetVisible(false);
+        }
     }
 }
 
@@ -5929,7 +5976,9 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
         // The row as a button: the selected one (the keys' or under the pointer) white and ringed in the game's blue; a
         // row that only shows something fainter.
         const bool selected = row == static_cast< s32 >(rView.selected) && !asking;
-        const bool fixed = (rData.flags & (NEBULA_SETTINGS_ROW_CHANGES | NEBULA_SETTINGS_ROW_BUTTONS)) == 0;
+        // A disabled row is one of those, whatever control it shows.
+        const bool fixed = (rData.flags & (NEBULA_SETTINGS_ROW_CHANGES | NEBULA_SETTINGS_ROW_BUTTONS)) == 0 ||
+                           (rData.flags & NEBULA_SETTINGS_ROW_OFF) != 0;
         // The others' ring in their fill: their whole box shows (the ring's colour is near the window's).
         const u32 fill = selected ? cHighlightFill : fixed ? cFrameFixed : cFrameFill;
         paint(rRow.mFrame, fill, selected ? ink().mHighlightRing : fill);
@@ -6123,6 +6172,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         const f32 gap = cQuestionMargin - cQuestionRing;
         const bool about = rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT;
         const bool results = rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS;
+        const bool color = rView.status == NEBULA_SETTINGS_STATUS_MOD_COLOR;
         const bool license = rView.status == NEBULA_SETTINGS_STATUS_LICENSE || about || results;
         // A mod's banner over its first ABOUT page's text: the rows the host kept for it, the last the room under it.
         const bool header = about && rView.picture != nullptr && rView.picture_header != 0;
@@ -6144,14 +6194,14 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
             needs[i] = cButtonHeight + key + (key > 0.0f ? cKeyGap : 0.0f) + mChoices[i].mWordWidth + 2.0f;
             answersWidth += needs[i];
         }
-        f32 panelWidth = hdr ? mHdrWidth : license || inResults ? widest : askWidth > 0.0f ? askWidth : cQuestionWidth;
+        f32 panelWidth = hdr ? mHdrWidth : license || inResults || color ? widest : askWidth > 0.0f ? askWidth : cQuestionWidth;
         if (!hdr && panelWidth < answersWidth) {
             panelWidth = answersWidth < widest ? answersWidth : widest;
         }
         const f32 height = hdr                   ? mHdrHeight
                            : joycon              ? cQuestionMargin * 2.0f + gap * 2.0f + picture + mQuestionInk + cButtonHeight
                            : results || inResults ? resultsHeight(panelWidth, tallest)
-                           : license              ? tallest
+                           : license || color     ? tallest
                                                   : askHeight > cQuestionHeight ? askHeight : cQuestionHeight;
         // The window comes in; another screen of it turns in, the window going from its size then to this one.
         const f32 turn = easeOut(mTurnIn);
@@ -6172,7 +6222,9 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
                           : mChoiceCount == 0 ? 0.0f
                           : bar               ? roomMiddle + (cBarGap + cSliderHeight) * 0.5f
                                                : (height * 0.5f + answersY + cButtonHeight * 0.5f) * 0.5f;
-        if (hdr) {
+        if (color) {
+            mQuestionText->mTranslate = Vec3f(0.0f, top - mQuestionInk * 0.5f, 0.0f);
+        } else if (hdr) {
             placeHdr(rView, panelWidth, height);
         } else if (results) {
             placeResults(panelWidth, height, answersY);
@@ -6197,7 +6249,7 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         if (header) {
             placeModPicture(true, panelWidth - cQuestionMargin * 2.0f, top, top - headerRoom + cLicenseTextSize * NebulaRichPage::cLineGap);
         } else if (!results && !hdr) {
-            placeModPicture(about, panelWidth - cQuestionMargin * 2.0f, top - mQuestionInk - gap,
+            placeModPicture(about || color, panelWidth - cQuestionMargin * 2.0f, top - mQuestionInk - gap,
                             answersY + cButtonHeight * 0.5f + gap);
         }
         if (bar) {
@@ -6222,9 +6274,16 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
 // is another one; none on another screen. Read while the host's pointer is good (the view of this step).
 void NebulaSettingsScreen::takeModPicture(const NebulaSettingsView& rView) {
     const bool about = rView.open && rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT;
-    const u8* const pFrom = about ? rView.picture : nullptr;
-    const u32 width = pFrom != nullptr ? rView.picture_width : 0;
-    const u32 height = pFrom != nullptr ? rView.picture_height : 0;
+    const u8* pFrom = about ? rView.picture : nullptr;
+    u32 width = pFrom != nullptr ? rView.picture_width : 0;
+    u32 height = pFrom != nullptr ? rView.picture_height : 0;
+    if (rView.open && rView.status == NEBULA_SETTINGS_STATUS_MOD_COLOR) {
+        pFrom = colorPicture(rView);
+        width = pFrom != nullptr ? nebula_color::kWidth : 0;
+        height = pFrom != nullptr ? nebula_color::kHeight : 0;
+    } else {
+        mColorArea = -1;
+    }
     if (pFrom == mModPictureFrom && width == mModPictureWidth && height == mModPictureHeight) {
         return;
     }
@@ -6274,6 +6333,62 @@ void NebulaSettingsScreen::takeModPicture(const NebulaSettingsView& rView) {
     mModPictureMap.SetLOD(0.0f, 0.0f);
     mModPictureReady = true;
     mModPictureNew = true;
+}
+
+// The colour picker's picture for the view's pick, drawn when the pick changes; one of two places in turn, so that
+// the picture's address says it is another one.
+const u8* NebulaSettingsScreen::colorPicture(const NebulaSettingsView& rView) {
+    nebula_color::Pick pick;
+    if (!nebula_color::read_state(pick, rView.long_text)) {
+        return nullptr;
+    }
+    mColorPick = pick;
+    char state[64];
+    nebula_color::write_state(pick, state);
+    if (mColorPictureShown >= 0 && strcmp(state, mColorState) == 0) {
+        return mColorPictures[mColorPictureShown];
+    }
+    const s32 next = mColorPictureShown == 0 ? 1 : 0;
+    if (mColorPictures[next] == nullptr) {
+        mColorPictures[next] = static_cast< u8* >(
+            NebulaArena::alloc(nebula_color::kWidth * nebula_color::kHeight * 4, 16, NebulaArena::root()));
+        if (mColorPictures[next] == nullptr) {
+            return nullptr;
+        }
+    }
+    nebula_color::draw(pick, ink().mHighlightRing, ink().mText, mColorPictures[next]);
+    memcpy(mColorState, state, sizeof(state));
+    mColorPictureShown = next;
+    return mColorPictures[next];
+}
+
+// A press on the picker's picture, and the pointer or finger dragged from it: the part it began on, at the place under
+// it now, told to the host when it changes.
+void NebulaSettingsScreen::pressColorPicture(const NebulaSettingsView& rView, f32 x, f32 y) {
+    if (rView.status != NEBULA_SETTINGS_STATUS_MOD_COLOR || mModPicture == nullptr || !mModPicture->IsVisible() || (!mHeld && !mTapped)) {
+        mColorArea = -1;
+        return;
+    }
+    const f32 w = mModPicture->mSize.width;
+    const f32 h = mModPicture->mSize.height;
+    if (w <= 0.0f || h <= 0.0f) {
+        return;
+    }
+    const f32 px = (x - (mModPicture->mTranslate.x - w * 0.5f)) / w * nebula_color::kWidth;
+    const f32 py = (mModPicture->mTranslate.y + h * 0.5f - y) / h * nebula_color::kHeight;
+    if (mPressed || (mTapped && mColorArea < 0)) {
+        mColorArea = nebula_color::area_at(mColorPick, px, py);
+        mColorSent = -1;
+    }
+    if (mColorArea < 0) {
+        return;
+    }
+    const s32 at = nebula_color::pack_press(mColorArea, static_cast< s32 >(px < 0.0f ? 0.0f : px),
+                                            static_cast< s32 >(py < 0.0f ? 0.0f : py));
+    if (at != mColorSent) {
+        mColorSent = at;
+        NebulaHost::settingsInput(NEBULA_SETTINGS_PICK, at);
+    }
 }
 
 // The ABOUT window's picture centred in the room from `top` down to `bottom`, `width` wide, its shape kept; a small one

@@ -285,6 +285,8 @@ struct NativeSettingsViewRow {
     bool shared = false;      // shown red: a binding with an input another control is bound to as well (both act
                               // together), or a mod on the MODS page's lists with errors
     bool changed = false;     // the player changed it and has not applied it
+    bool off = false;         // disabled: dimmed
+    bool swatch = false;      // its button's word is a colour, shown beside it
     unsigned slider_steps = 0u;  // a setting along a range: its steps, and the one it is at
     unsigned slider_at = 0u;
 };
@@ -345,6 +347,9 @@ enum class NativeSettingsStatus : unsigned {
     DenoiserRestart,     // it is installed: restart now? (yes: Apply, later: Close)
     DenoiserNotInstalled, // it is not, and nothing was applied: status_number 1 without an internet connection (OK: Apply or
                           // Close)
+    ModResetAsk,         // reset a mod's settings to their defaults? status_text the mod (yes: Apply, no: Close)
+    ModColor,            // a mod's colour picker: status_text the option's name and value, long_text the pick's state
+                         // (native/include/nebula_color_wheel.h); keep: Apply, put back: Close
 };
 // A picture the menu shows (a mod's icon or one of its pictures): RGBA8 rows, tightly packed, straight alpha.
 struct NativeSettingsPicture {
@@ -400,11 +405,15 @@ struct NativeSettingsView {
     // kNativeSettingsCrumbsMax); the last one a name shown as is when crumb_last_name. Empty on a page.
     std::vector<std::string> crumbs;
     bool crumb_last_name = false;
+    bool crumb_name_middle = false;  // the name is the one before the last
     NativeSettingsFooter footer = NativeSettingsFooter::Page;
     std::string footer_word;  // Done's or Back's word (a host word); empty: Apply's or Back's own
 };
 // The menu as it stands. The first call hands the drawing to the game: the overlay draws nothing of its own after.
 [[nodiscard]] NativeSettingsView native_settings_view();
+// What mods set with set_option and mods.ini does not have yet, written now (the game's end, a restart, a phone's going to
+// the background). Nothing to write: nothing done.
+void save_mod_option_writes();
 // What the hints name now (NativeSettingsView::input): the button style chosen, else what the player last used.
 [[nodiscard]] unsigned native_settings_hint_input();
 // The pointer's input to the menu (the game's own menu takes the pointer; the window thread the keyboard and pads).
@@ -412,7 +421,7 @@ struct NativeSettingsView {
 // closes a menu that asks nothing; one that asks is hidden as it stands, nothing answered, until
 // native_settings_reopen_held at the game's first 3D scene opens it again (asked at each scene frame: the first one no
 // host extension holds, galaxy::extensions::holds_menus).
-enum class NativeSettingsInput : unsigned { Open = 1, Close, SelectPage, SelectRow, Change, Apply, Revert, Press, MoveMod, SetValue, CloseUnseen };
+enum class NativeSettingsInput : unsigned { Open = 1, Close, SelectPage, SelectRow, Change, Apply, Revert, Press, MoveMod, SetValue, CloseUnseen, Pick };
 void native_settings_input(NativeSettingsInput input, int arg);
 void native_settings_reopen_held();
 

@@ -282,6 +282,14 @@ native_test(native_stream_ring_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/stream_r
 # A message file (NMSG version 3, MessageHolder.hpp MessageFile) on the file the cook writes (P-202): its runs, and the
 # files attach refuses.
 native_test(native_message_runs_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/message_runs_tests.cpp")
+# A mod's text replacements (Game/Util/TextReplaceMatch.hpp): words in each script, capitals, order, tags and ruby kept,
+# the player's names in the game's languages.
+native_test(native_text_replace_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/text_replace_tests.cpp")
+# Its cases' strings make frames past the game's limit: a test program may, with the probes a large frame needs.
+target_compile_options(native_text_replace_tests PRIVATE -Wno-frame-larger-than $<$<PLATFORM_ID:Windows>:-mstack-arg-probe>)
+# The replacements' kept results, on the game's arenas: a source's memory used again, and what a long play holds.
+native_test(native_text_store_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/text_store_tests.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
+    "${game_src}/System/NebulaTextReplace.cpp" "${game_src}/Util/TextRunBuffer.cpp" "${game_src}/Util/TextString.cpp" "${game_src}/System/NebulaArena.cpp")
 set(outline_font_sources "${game_src}/Ui/OutlineFont.cpp" "${game_src}/Ui/GlyphInk.cpp" "${game_src}/Util/Table.cpp"
     "${game_src}/Util/HashUtil.cpp" "${game_src}/Util/MemoryUtil.cpp" "${game_src}/System/NebulaFormat.c")
 # A character past U+FFFF from the font the cook writes (NFNT version 3, P-187): the font's lookup, its reader and the
@@ -302,6 +310,8 @@ native_test(native_menu_focus_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/menu_focu
 native_test(native_particle_motion_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/particle_motion_tests.cpp")
 # The places of a Mii face's levels (header only).
 native_test(native_mii_face_levels_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_levels_tests.cpp")
+# A Mii's face arithmetic over every value: expressions and changes alter only what they name (header only).
+native_test(native_mii_face_math_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/mii_face_math_tests.cpp")
 # The benchmark run screen's part names (header only).
 native_test(native_run_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/run_parts_tests.cpp")
 # The pointer's touch ids from a counter, one a target (P-237, header only).

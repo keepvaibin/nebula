@@ -9,6 +9,9 @@
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
 #include "Game/Scene/SceneFunction.hpp"
+#include "Game/Render/GameTexture.hpp"
+#include "Game/Render/Material.hpp"
+#include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -24,6 +27,7 @@
 #include "Game/Util/Table.hpp"
 #include <luma.h>
 #include <luma_content_model.h>
+#include <luma_draw.h>
 #include <luma_modlog.h>
 #include <luma_service_provider.h>
 #include <luma_services.h>
@@ -65,6 +69,7 @@ namespace luma {
                 const u32 cMissingModelCode = 621;
                 const u32 cMissingJointCode = 626;
                 const u32 cMissingParamCode = 671;
+                const u32 cMissingMaterialCode = 629;
 
                 struct Part {
                     Part* next;        // every part, for reuse and release
@@ -84,6 +89,14 @@ namespace luma {
                     Mtx* own;
                     Part* low;              // the model's Low level, made with it; null: none
                     const LodCtrl* hostLod;  // the host's LodCtrl with its far model (with `low`)
+                    f32 size[3];             // the actor's own scale: set_place's scale is times it
+                    // set_texture: what the part holds, by material and map (null: a free entry).
+                    struct Swapped {
+                        const GameTexture* texture;
+                        u16 material;
+                        u8 map;
+                        const LumaMod* mod;  // whose texture it is
+                    } swaps[LUMA_CONTENT_MODEL_TEXTURES_MOST];
                 };
 
                 struct Attached {
@@ -94,6 +107,7 @@ namespace luma {
                     u32 frame;          // frames the frame has seen it
                     bool reused;        // its part was a dead one used again (harness fact)
                     s8 level;           // the level last written as a fact: -1 none yet, 0 the base, 1 Low
+                    bool shared;        // other mods may change its look (share)
                 };
 
                 const LumaServiceKernel* sKernel = nullptr;
@@ -321,11 +335,15 @@ namespace luma {
                     pPart->own = nullptr;
                     pPart->low = nullptr;
                     pPart->hostLod = nullptr;
+                    memset(pPart->swaps, 0, sizeof(pPart->swaps));
                     // With the player, its decorations' lists (after the player's pose); else the map objects' (after
                     // every enemy's, NPC's and object's pose: SceneFunction::executeCalcAnimList).
                     const int drawBuffer = pHost == MR::getPlayerDemoActor() ? static_cast< int >(MR::DrawBufferType_PlayerDecoration) : -1;
                     PartsModel* const pActor = new PartsModel(pHost, "LumaCore model", pPart->archive, nullptr, drawBuffer, false);
                     pPart->actor = pActor;
+                    pPart->size[0] = pActor->mScale.x;
+                    pPart->size[1] = pActor->mScale.y;
+                    pPart->size[2] = pActor->mScale.z;
                     // The skeleton's callback before the part first appears: makeActorAppeared poses it at once
                     // (MR::resetPosition), and that pose is the one drawn the frame it is attached.
                     if (follow == LUMA_CONTENT_MODEL_SKELETON) {
@@ -360,6 +378,39 @@ namespace luma {
                             pOwn->mSources.setRegister(n, pShared->mSources.getRegister(n));
                             pOwn->mSources.setConstant(n, pShared->mSources.getConstant(n));
                         }
+                        pOwn->mSources.setMaterialColor(0, pShared->mSources.getMaterialColor(0));
+                    }
+                }
+
+                // The textures a part holds (set_texture) let go: nothing of its materials shows them after.
+                void dropSwaps(Part* pPart) {
+                    for (Part::Swapped& rSwap : pPart->swaps) {
+                        if (rSwap.texture == nullptr) {
+                            continue;
+                        }
+                        if (pPart->actor != nullptr) {
+                            if (Model* const pModel = MR::getModel(pPart->actor); pModel != nullptr) {
+                                Material* const pOwn = pModel->getMaterial(rSwap.material);
+                                if (pOwn->mSwap != nullptr) {
+                                    pOwn->mSwap->mTexture[rSwap.map] = nullptr;
+                                }
+                            }
+                        }
+                        luma::draw::letGo(rSwap.texture);
+                        rSwap.texture = nullptr;
+                    }
+                }
+
+                // A part used again: everything a handle changed back to as it was attached.
+                void freshPart(Part* pPart) {
+                    PartsModel* const pActor = pPart->actor;
+                    pActor->mScale.set(pPart->size[0], pPart->size[1], pPart->size[2]);
+                    freshColours(pActor);
+                    if (Model* const pModel = MR::getModel(pActor); pModel != nullptr) {
+                        const ModelData* const pData = pModel->getModelData();
+                        for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+                            pModel->getMeshEntry(pData->getMaterialAt(i)->getMesh()->getIndex())->offFlag(MeshEntry::Flag_ModHidden);
+                        }
                     }
                 }
 
@@ -373,13 +424,13 @@ namespace luma {
                             p->actor->mFixedPosition->mLocalRotate = rTurn;
                             p->actor->makeActorAppeared();
                             MR::showModelIfHidden(p->actor);
-                            freshColours(p->actor);
+                            freshPart(p);
                             if (p->low != nullptr) {
                                 // Dead until the frame finds the host's far model drawn.
                                 p->low->actor->mFixedPosition->mLocalTrans = rOffset;
                                 p->low->actor->mFixedPosition->mLocalRotate = rTurn;
                                 MR::showModelIfHidden(p->low->actor);
-                                freshColours(p->low->actor);
+                                freshPart(p->low);
                             }
                             *pReused = true;
                             return p;
@@ -415,6 +466,16 @@ namespace luma {
                     for (u32 i = 0; i < sHigh; i++) {
                         if (sAttached[i].handle == handle) {
                             return sAttached[i].mod == pMod ? &sAttached[i] : nullptr;
+                        }
+                    }
+                    return nullptr;
+                }
+
+                // The handle for a call that changes the model's look: the mod's own, or one shared.
+                Attached* lookOf(const LumaMod* pMod, LumaHandle handle) {
+                    for (u32 i = 0; handle != 0 && i < sHigh; i++) {
+                        if (sAttached[i].handle == handle) {
+                            return sAttached[i].mod == pMod || sAttached[i].shared ? &sAttached[i] : nullptr;
                         }
                     }
                     return nullptr;
@@ -541,6 +602,10 @@ namespace luma {
                         if (stop && pPart->low != nullptr && !MR::isDead(pPart->low->actor)) {
                             pPart->low->actor->makeActorDead();
                         }
+                        dropSwaps(pPart);
+                        if (pPart->low != nullptr) {
+                            dropSwaps(pPart->low);
+                        }
                         pPart->busy = false;
                     }
                     rAttached = Attached();
@@ -573,6 +638,8 @@ namespace luma {
                     }
                     rAttached.level = level;
                 }
+
+                bool writeColour(LiveActor* pActor, const char* pName, const char* pMaterial, const char* pParam, const float* pRgba);
 
                 // ---- The service ----
 
@@ -725,7 +792,7 @@ namespace luma {
                     if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
                         return status;
                     }
-                    Attached* const pAttached = attachedOf(pMod, model);
+                    Attached* const pAttached = lookOf(pMod, model);
                     if (pAttached == nullptr) {
                         report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
                         return LUMA_E_HANDLE;
@@ -859,6 +926,16 @@ namespace luma {
                     if (place < 0 || index == pData->getMaterialCount()) {
                         return -1;
                     }
+                    for (u32 i = index + 1; i < pData->getMaterialCount(); i++) {
+                        if (strcmp(pData->getMaterialName(i), pMaterial) == 0) {
+                            Material* const pNext = pModel->ownMaterial(i);
+                            if (place < 3) {
+                                pNext->mSources.setRegister(static_cast< u32 >(place), pRgba);
+                            } else {
+                                pNext->mSources.setConstant(static_cast< u32 >(place - 3), pRgba);
+                            }
+                        }
+                    }
                     Material* const pOwn = pModel->ownMaterial(index);
                     // The floats as given (R3.11): not rounded to 255ths, not held to the console's register ranges.
                     f32 color[4];
@@ -898,7 +975,7 @@ namespace luma {
                         report(pMod, pWhere, 101u, "rgba", nullptr, nullptr);
                         return LUMA_E_ARGUMENT;
                     }
-                    Attached* const pAttached = attachedOf(pMod, model);
+                    Attached* const pAttached = lookOf(pMod, model);
                     if (pAttached == nullptr) {
                         report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
                         return LUMA_E_HANDLE;
@@ -922,8 +999,9 @@ namespace luma {
                         sayMissingParam(pMod, "-", pMaterial, pParam);
                         return LUMA_E_NOT_FOUND;
                     }
-                    const s32 place = writeParam(pActor, pName, pMaterial, pParam, pRgba);
-                    if (place < 0) {
+                    s32 place = writeParam(pActor, pName, pMaterial, pParam, pRgba);
+                    const bool colour = place < 0 && writeColour(pActor, pAttached->part->archive, pMaterial, pParam, pRgba);
+                    if (place < 0 && !colour) {
                         sayMissingParam(pMod, pName, pMaterial, pParam);
                         return LUMA_E_NOT_FOUND;
                     }
@@ -931,7 +1009,11 @@ namespace luma {
                     if (const Part* const pLow = pAttached->part->low; pLow != nullptr) {
                         const ResourceHolder* const pLowHolder = MR::getModelResourceHolder(pLow->actor);
                         if (pLowHolder != nullptr && pLowHolder->getModelName() != nullptr) {
-                            (void)writeParam(pLow->actor, pLowHolder->getModelName(), pMaterial, pParam, pRgba);
+                            if (colour) {
+                                (void)writeColour(pLow->actor, pLow->archive, pMaterial, pParam, pRgba);
+                            } else {
+                                (void)writeParam(pLow->actor, pLowHolder->getModelName(), pMaterial, pParam, pRgba);
+                            }
                         }
                     }
                     if (luma::modlog::facts()) {
@@ -952,6 +1034,369 @@ namespace luma {
                     return LUMA_OK;
                 }
 
+                // ---- 1.2: place, materials, textures, joints ----
+
+                // The handle's attached model, or null after the report.
+                Attached* openOf(const LumaMod* pMod, const char* pWhere, LumaHandle handle) {
+                    Attached* const pAttached = lookOf(pMod, handle);
+                    if (pAttached == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
+                    }
+                    return pAttached;
+                }
+
+                // A pose's size as the mod was built: false after the report.
+                bool poseSize(const LumaMod* pMod, const char* pWhere, const LumaContentModelPose* pPose, const char* pName) {
+                    uint32_t size = 0;
+                    if (pPose == nullptr || luma_struct_size(sKernel, pMod, pPose, &size) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, pName, nullptr, nullptr);
+                        return false;
+                    }
+                    if (size < sizeof(LumaContentModelPose)) {
+                        char found[16];
+                        char expected[16];
+                        nebula_snprintf(found, sizeof(found), "%u", size);
+                        nebula_snprintf(expected, sizeof(expected), "%u", static_cast< u32 >(sizeof(LumaContentModelPose)));
+                        report(pMod, pWhere, 103u, "LumaContentModelPose", found, expected);
+                        return false;
+                    }
+                    return true;
+                }
+
+                int32_t svcSetPlace(const LumaMod* pMod, LumaContentModel model, const LumaContentModelPose* pGiven) {
+                    const char* const pWhere = "content.model.set_place";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    if (!poseSize(pMod, pWhere, pGiven, "place")) {
+                        return LUMA_E_ARGUMENT;
+                    }
+                    LumaContentModelPose place = {};
+                    if (luma_struct_in(sKernel, pMod, pGiven, sizeof(place), &place) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "place", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    Attached* const pAttached = openOf(pMod, pWhere, model);
+                    if (pAttached == nullptr) {
+                        return LUMA_E_HANDLE;
+                    }
+                    for (u32 i = 0; i < 3; i++) {
+                        if (!std::isfinite(place.pos[i]) || !std::isfinite(place.rot[i]) || !std::isfinite(place.scale[i])) {
+                            report(pMod, pWhere, 101u, "place", nullptr, nullptr);
+                            return LUMA_E_ARGUMENT;
+                        }
+                    }
+                    Part* const pPart = pAttached->part;
+                    if (pPart == nullptr) {
+                        return LUMA_OK;  // a model that shows nothing has no place to show it at
+                    }
+                    if (pPart->follow == LUMA_CONTENT_MODEL_SKELETON) {
+                        return LUMA_E_STATE;
+                    }
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        p->actor->mFixedPosition->mLocalTrans.set(place.pos[0], place.pos[1], place.pos[2]);
+                        p->actor->mFixedPosition->mLocalRotate.set(place.rot[0], place.rot[1], place.rot[2]);
+                        p->actor->mScale.set(p->size[0] * place.scale[0], p->size[1] * place.scale[1], p->size[2] * place.scale[2]);
+                    }
+                    if (luma::modlog::facts()) {
+                        char key[48];
+                        nebula_snprintf(key, sizeof(key), "model.place.%llu", static_cast< unsigned long long >(pAttached->handle));
+                        char json[200];
+                        nebula_snprintf(json, sizeof(json), "{\"pos\":[%.2f,%.2f,%.2f],\"rot\":[%.2f,%.2f,%.2f],\"scale\":[%.3f,%.3f,%.3f]}",
+                                        static_cast< double >(place.pos[0]), static_cast< double >(place.pos[1]),
+                                        static_cast< double >(place.pos[2]), static_cast< double >(place.rot[0]),
+                                        static_cast< double >(place.rot[1]), static_cast< double >(place.rot[2]),
+                                        static_cast< double >(place.scale[0]), static_cast< double >(place.scale[1]),
+                                        static_cast< double >(place.scale[2]));
+                        luma::modlog::fact(key, json);
+                    }
+                    return LUMA_OK;
+                }
+
+                // Content.MissingMaterial: the model and the material it lacks.
+                void sayMissingMaterial(const LumaMod* pMod, const char* pModel, const char* pMaterial) {
+                    char column[300];
+                    nebula_snprintf(column, sizeof(column), "%s/%s", pModel, pMaterial);
+                    sayContent(pMod, cMissingMaterialCode, "Content.MissingMaterial", MR::getHashCode(column), "model", pModel, "found",
+                               pMaterial);
+                }
+
+                // The materials of the part's model with the name (a glTF material is one for each mesh that has it):
+                // the first at or past `from`, or the count.
+                u32 materialNamed(const ModelData* pData, const char* pName, u32 from) {
+                    for (u32 i = from; i < pData->getMaterialCount(); i++) {
+                        if (strcmp(pData->getMaterialName(i), pName) == 0) {
+                            return i;
+                        }
+                    }
+                    return pData->getMaterialCount();
+                }
+
+                int32_t svcSetMaterialVisible(const LumaMod* pMod, LumaContentModel model, const char* pMaterialGiven, bool on) {
+                    const char* const pWhere = "content.model.set_material_visible";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    char material[1024];
+                    if (pMaterialGiven == nullptr || luma_text_in(sKernel, pMod, pMaterialGiven, material) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "material", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    Attached* const pAttached = openOf(pMod, pWhere, model);
+                    if (pAttached == nullptr) {
+                        return LUMA_E_HANDLE;
+                    }
+                    Part* const pPart = pAttached->part;
+                    Model* const pModel = pPart != nullptr ? MR::getModel(pPart->actor) : nullptr;
+                    if (pModel == nullptr || materialNamed(pModel->getModelData(), material, 0) == pModel->getModelData()->getMaterialCount()) {
+                        sayMissingMaterial(pMod, pPart != nullptr ? modelNameOf(pPart->actor) : "-", material);
+                        return LUMA_E_NOT_FOUND;
+                    }
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        Model* const pOf = MR::getModel(p->actor);
+                        const ModelData* const pData = pOf->getModelData();
+                        for (u32 i = materialNamed(pData, material, 0); i < pData->getMaterialCount(); i = materialNamed(pData, material, i + 1)) {
+                            MeshEntry* const pEntry = pOf->getMeshEntry(pData->getMaterialAt(i)->getMesh()->getIndex());
+                            if (on) {
+                                pEntry->offFlag(MeshEntry::Flag_ModHidden);
+                            } else {
+                                pEntry->onFlag(MeshEntry::Flag_ModHidden);
+                            }
+                        }
+                    }
+                    if (luma::modlog::facts()) {
+                        char key[48];
+                        nebula_snprintf(key, sizeof(key), "model.visible.%llu", static_cast< unsigned long long >(pAttached->handle));
+                        char name[160];
+                        luma::modlog::jsonString(name, sizeof(name), material);
+                        char json[240];
+                        nebula_snprintf(json, sizeof(json), "{\"material\":%s,\"on\":%s}", name, on ? "true" : "false");
+                        luma::modlog::fact(key, json);
+                    }
+                    return LUMA_OK;
+                }
+
+                // The part's map shows `pTexture` (held once for it). False: no room, or no memory.
+                bool swapIn(Part* pPart, u32 material, u32 map, const LumaMod* pMod, LumaHandle texture) {
+                    Part::Swapped* pEntry = nullptr;
+                    for (Part::Swapped& rSwap : pPart->swaps) {
+                        if (rSwap.texture != nullptr && rSwap.material == material && rSwap.map == map) {
+                            pEntry = &rSwap;
+                            break;
+                        }
+                        if (rSwap.texture == nullptr && pEntry == nullptr) {
+                            pEntry = &rSwap;
+                        }
+                    }
+                    if (pEntry == nullptr) {
+                        return false;
+                    }
+                    Model* const pModel = MR::getModel(pPart->actor);
+                    Material* const pOwn = pModel->ownMaterial(material);
+                    if (pOwn->mSwap == nullptr) {
+                        pOwn->mSwap = new (NebulaArena::findFromRoot(pModel), 0) Material::TextureSwap();
+                        memset(pOwn->mSwap, 0, sizeof(*pOwn->mSwap));
+                    }
+                    const GameTexture* const pTexture = luma::draw::hold(pMod, texture);
+                    if (pTexture == nullptr) {
+                        return false;
+                    }
+                    if (pEntry->texture != nullptr) {
+                        luma::draw::letGo(pEntry->texture);
+                    }
+                    pEntry->texture = pTexture;
+                    pEntry->material = static_cast< u16 >(material);
+                    pEntry->map = static_cast< u8 >(map);
+                    pEntry->mod = pMod;
+                    pOwn->mSwap->mTexture[map] = pTexture;
+                    pOwn->mSwap->mFileIndex[map] = pOwn->getTextureIndex(map);
+                    return true;
+                }
+
+                int32_t svcSetTexture(const LumaMod* pMod, LumaContentModel model, const char* pMaterialGiven, uint32_t slot,
+                                      LumaDrawTexture texture) {
+                    const char* const pWhere = "content.model.set_texture";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    char material[1024];
+                    if (pMaterialGiven == nullptr || luma_text_in(sKernel, pMod, pMaterialGiven, material) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "material", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (slot >= 8) {
+                        report(pMod, pWhere, 101u, "slot", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    Attached* const pAttached = openOf(pMod, pWhere, model);
+                    if (pAttached == nullptr) {
+                        return LUMA_E_HANDLE;
+                    }
+                    // The texture is the mod's: held for the call to know (and let go at once).
+                    const GameTexture* const pProbe = luma::draw::hold(pMod, texture);
+                    if (pProbe == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
+                        return LUMA_E_HANDLE;
+                    }
+                    luma::draw::letGo(pProbe);
+                    Part* const pPart = pAttached->part;
+                    Model* const pModel = pPart != nullptr ? MR::getModel(pPart->actor) : nullptr;
+                    if (pModel == nullptr || materialNamed(pModel->getModelData(), material, 0) == pModel->getModelData()->getMaterialCount()) {
+                        sayMissingMaterial(pMod, pPart != nullptr ? modelNameOf(pPart->actor) : "-", material);
+                        return LUMA_E_NOT_FOUND;
+                    }
+                    u32 done = 0;
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        const ModelData* const pData = MR::getModel(p->actor)->getModelData();
+                        for (u32 i = materialNamed(pData, material, 0); i < pData->getMaterialCount(); i = materialNamed(pData, material, i + 1)) {
+                            if (!MR::getModel(p->actor)->getMaterial(i)->usesMap(slot)) {
+                                continue;
+                            }
+                            if (!swapIn(p, i, slot, pMod, texture)) {
+                                char most[16];
+                                nebula_snprintf(most, sizeof(most), "%u", LUMA_CONTENT_MODEL_TEXTURES_MOST);
+                                report(pMod, pWhere, 104u, most, nullptr, nullptr);
+                                return LUMA_E_LIMIT;
+                            }
+                            done++;
+                        }
+                    }
+                    if (done != 0 && luma::modlog::facts()) {
+                        char key[48];
+                        nebula_snprintf(key, sizeof(key), "model.texture.%llu", static_cast< unsigned long long >(pAttached->handle));
+                        char name[160];
+                        luma::modlog::jsonString(name, sizeof(name), material);
+                        char json[240];
+                        nebula_snprintf(json, sizeof(json), "{\"material\":%s,\"slot\":%u,\"materials\":%u}", name, slot, done);
+                        luma::modlog::fact(key, json);
+                    }
+                    return done != 0 ? LUMA_OK : LUMA_E_NOT_FOUND;
+                }
+
+                // A joint's world matrix as a pose: the turn as MR::makeMtxRotate composes it (Z x Y x X), the scale the
+                // columns' lengths.
+                void poseOf(const MtxPtr m, LumaContentModelPose* pOut) {
+                    const f32 cDegrees = 57.29577951308232f;
+                    f32 r[3][3];
+                    for (u32 c = 0; c < 3; c++) {
+                        const f32 length = sqrtf(m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]);
+                        pOut->scale[c] = length;
+                        pOut->pos[c] = m[c][3];
+                        for (u32 row = 0; row < 3; row++) {
+                            r[row][c] = length > 0.0f ? m[row][c] / length : (row == c ? 1.0f : 0.0f);
+                        }
+                    }
+                    const f32 sinY = -r[2][0] < -1.0f ? -1.0f : -r[2][0] > 1.0f ? 1.0f : -r[2][0];
+                    pOut->rot[1] = asinf(sinY) * cDegrees;
+                    if (sinY < 0.9999f && sinY > -0.9999f) {
+                        pOut->rot[0] = atan2f(r[2][1], r[2][2]) * cDegrees;
+                        pOut->rot[2] = atan2f(r[1][0], r[0][0]) * cDegrees;
+                    } else {
+                        pOut->rot[0] = atan2f(sinY > 0.0f ? r[0][1] : -r[0][1], r[1][1]) * cDegrees;
+                        pOut->rot[2] = 0.0f;
+                    }
+                }
+
+                int32_t svcJointPose(const LumaMod* pMod, LumaActor actor, const char* pJointGiven, LumaContentModelPose* pOut) {
+                    const char* const pWhere = "content.model.joint_pose";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    char joint[1024];
+                    if (pJointGiven == nullptr || luma_text_in(sKernel, pMod, pJointGiven, joint) != LUMA_OK || joint[0] == 0) {
+                        report(pMod, pWhere, 101u, "joint", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    LiveActor* const pActor = lumacore::liveActorOf(actor);
+                    if (pActor == nullptr || !lumacore::isA(lumacore::classOf(pActor), lumacore::kClassId< LiveActor >) ||
+                        MR::isDead(pActor) || pActor->mModelManager == nullptr) {
+                        report(pMod, pWhere, 101u, "actor", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (!poseSize(pMod, pWhere, pOut, "out")) {
+                        return LUMA_E_ARGUMENT;
+                    }
+                    if (MR::getModelData(pActor)->findJoint(joint) < 0) {
+                        return LUMA_E_NOT_FOUND;
+                    }
+                    LumaContentModelPose pose = {};
+                    poseOf(MR::getJointMtx(pActor, joint), &pose);
+                    // Past the mod's own size field.
+                    if (sKernel->copy_out(pMod, &pOut->pos, &pose.pos, sizeof(pose) - sizeof(pose.size)) != LUMA_OK) {
+                        report(pMod, pWhere, 101u, "out", nullptr, nullptr);
+                        return LUMA_E_ARGUMENT;
+                    }
+                    return LUMA_OK;
+                }
+
+                int32_t svcShare(const LumaMod* pMod, LumaContentModel model) {
+                    const char* const pWhere = "content.model.share";
+                    if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                        return status;
+                    }
+                    Attached* const pAttached = attachedOf(pMod, model);
+                    if (pAttached == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
+                        return LUMA_E_HANDLE;
+                    }
+                    pAttached->shared = true;
+                    return LUMA_OK;
+                }
+
+                // ---- glTF colours (set_param, 1.2) ----
+
+                // "base_color", "alpha" or "emissive" written into the model's own copy of every material of the name.
+                // False: the model is not a mod's, or none of them has that value.
+                bool writeColour(LiveActor* pActor, const char* pName, const char* pMaterial, const char* pParam, const float* pRgba) {
+                    const bool base = strcmp(pParam, "base_color") == 0;
+                    const bool alpha = strcmp(pParam, "alpha") == 0;
+                    const bool glow = strcmp(pParam, "emissive") == 0;
+                    // A mod's own cooked model: the resource "Luma/<mod id>/<name>".
+                    if (strncmp(pName, "Luma/", 5) != 0 || (!base && !alpha && !glow)) {
+                        return false;
+                    }
+                    Model* const pModel = MR::getModel(pActor);
+                    const ModelData* const pData = pModel->getModelData();
+                    bool done = false;
+                    for (u32 i = materialNamed(pData, pMaterial, 0); i < pData->getMaterialCount(); i = materialNamed(pData, pMaterial, i + 1)) {
+                        const Material* const pShared = pData->getMaterialAt(i);
+                        // A glTF material's glow is constant colour 1, its factor constant colour 0 where the mesh has
+                        // colours of its own (gltf.rs), else material colour 0.
+                        if (glow && !pShared->readsSource(NEBULA_SOURCE_CONSTANT, 1)) {
+                            continue;
+                        }
+                        if (alpha && !pShared->isTranslucent() &&
+                            (pShared->mFile->form_count == 0 || pShared->getForm(0)->alpha_mode == NEBULA_FORM_ALPHA_NONE)) {
+                            continue;
+                        }
+                        const bool coloured = (pShared->getMesh()->mFile->attributes & NEBULA_MESH_COLOR0) != 0;
+                        Material* const pOwn = pModel->ownMaterial(i);
+                        f32 value[4];
+                        const f32* const pNow = glow     ? pOwn->mSources.getConstant(1)
+                                                : coloured ? pOwn->mSources.getConstant(0)
+                                                           : pOwn->mSources.getMaterialColor(0);
+                        for (u32 c = 0; c < 4; c++) {
+                            value[c] = pNow[c];
+                        }
+                        if (alpha) {
+                            value[3] = pRgba[0];
+                        } else {
+                            value[0] = pRgba[0];
+                            value[1] = pRgba[1];
+                            value[2] = pRgba[2];
+                        }
+                        if (glow) {
+                            pOwn->mSources.setConstant(1, value);
+                        } else if (coloured) {
+                            pOwn->mSources.setConstant(0, value);
+                        } else {
+                            pOwn->mSources.setMaterialColor(0, value);
+                        }
+                        done = true;
+                    }
+                    return done;
+                }
+
                 const LumaContentModelService cTable = {
                     {sizeof(LumaContentModelService), LUMA_CONTENT_MODEL_MAJOR, LUMA_CONTENT_MODEL_MINOR},
                     svcAttach,
@@ -959,6 +1404,11 @@ namespace luma {
                     svcShow,
                     svcPlayerParts,
                     svcSetParam,
+                    svcSetPlace,
+                    svcSetMaterialVisible,
+                    svcSetTexture,
+                    svcJointPose,
+                    svcShare,
                 };
 
                 // ---- The provider ----
@@ -969,6 +1419,23 @@ namespace luma {
                     for (u32 i = 0; i < sHigh; i++) {
                         if (sAttached[i].handle != 0 && sAttached[i].mod == pMod) {
                             end(sAttached[i], "mod", true);
+                        }
+                    }
+                    // Its textures on models others share.
+                    for (Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
+                        for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                            for (Part::Swapped& rSwap : p->swaps) {
+                                if (rSwap.texture == nullptr || rSwap.mod != pMod) {
+                                    continue;
+                                }
+                                if (Model* const pModel = MR::getModel(p->actor); pModel != nullptr) {
+                                    if (Material* const pOwn = pModel->getMaterial(rSwap.material); pOwn->mSwap != nullptr) {
+                                        pOwn->mSwap->mTexture[rSwap.map] = nullptr;
+                                    }
+                                }
+                                luma::draw::letGo(rSwap.texture);
+                                rSwap.texture = nullptr;
+                            }
                         }
                     }
                 }
@@ -1033,6 +1500,11 @@ namespace luma {
                     Part* const pPart = *ppLink;
                     if (inRange(pPart, pStart, pEnd) || inRange(pPart->host, pStart, pEnd)) {
                         *ppLink = pPart->next;
+                        for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                            for (const Part::Swapped& rSwap : p->swaps) {
+                                luma::draw::letGo(rSwap.texture);  // the model goes with the scene: nothing to reset
+                            }
+                        }
                     } else {
                         ppLink = &pPart->next;
                     }

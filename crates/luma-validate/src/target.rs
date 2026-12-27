@@ -182,7 +182,7 @@ mod tests {
         );
         let c = capabilities_json(&input);
         let root = crate::json::parse(c.as_bytes()).unwrap();
-        assert_eq!(root.get("luma_format").and_then(|v| v.as_str()), Some("1.1"));
+        assert_eq!(root.get("luma_format").and_then(|v| v.as_str()), Some("1.2"));
         assert_eq!(root.get("pack_format").and_then(|v| v.as_str()), Some("1.0"));
         assert_eq!(root.get("regions").map(|v| v.items().len()), Some(4));
         let platforms: Vec<&str> = root.get("platforms").map(|v| v.items().iter().filter_map(|p| p.as_str()).collect()).unwrap_or_default();

@@ -161,6 +161,7 @@ void StageResultInformer::exeAppearGetPowerStar() {
         MR::setTextBoxArgStringRecursive(
             this, "Result",
             MR::getScenarioNameOnCurrentLanguage(GameSequenceFunction::getClearedStageName(), GameSequenceFunction::getClearedPowerStarId()), 1);
+        MR::fitReplacedTextRecursive(this, "Result");
         MR::startAnim(this, "Line", 1);
         MR::setAnimFrameAndStopAdjustTextHeight(this, "Result", 1);
         MR::setTextBoxNumberRecursive(this, ::cNamePowerStarNum, mSequenceChecker->getPrevPowerStarNum());

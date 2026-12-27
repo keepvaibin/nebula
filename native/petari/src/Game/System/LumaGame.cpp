@@ -6,6 +6,7 @@
 #include "Game/System/GameEventFlagTable.hpp"
 #include "Game/System/NebulaDataTables.hpp"
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/NebulaTextReplace.hpp"
 #include "Game/System/GameAssets.hpp"
 #include "Game/Util/FileUtil.hpp"
 #include "Game/Util/StringUtil.hpp"
@@ -13,17 +14,22 @@
 #include <luma_game.h>
 #include <luma_service_provider.h>
 #include <nebula_format.h>
+#include <nebula_utf8.h>
 #include <cmath>
+#include <cstring>
 
 // The game service (luma_game.h). Game thread throughout. It sets what the old mod API's rows set (NebulaMods: added
 // galaxies and their hungry Lumas, progression rows, object swaps, a dome's schedule for GalaxyCometScheduler, a comet
 // mission's time limit; MarioConst's tables), so a converted mod's pre_standard rows and a mod's own calls land in the
-// same place. Nothing is kept here past a call.
+// same place. Nothing is kept here past a call; the text replacements are NebulaTextReplace's, a mod's own until it is
+// gone.
 
 // The sizes luma_game.h states for 1.0: a mod built against it passes these, so they never change within 1.x.
 static_assert(sizeof(LumaGameComet) == 72, "LumaGameComet 1.0 is 72 bytes");
 static_assert(sizeof(LumaGameGalaxy) == 352, "LumaGameGalaxy 1.0 is 352 bytes");
 static_assert(sizeof(LumaGameFlag) == 208, "LumaGameFlag 1.0 is 208 bytes");
+static_assert(sizeof(LumaGameTextOptions) == 8, "LumaGameTextOptions 1.1 is 8 bytes");
+static_assert(LUMA_GAME_TEXT_BYTES_MOST < TextReplaceMatch::cWordMost, "a word fits a rule");
 
 namespace luma {
     namespace game {
@@ -380,6 +386,115 @@ namespace luma {
                 return luma_value_out(sKernel, pMod, pOut, value) == LUMA_OK ? LUMA_OK : badArgument(pMod, pWhere, "out");
             }
 
+            // A target or replacement as the mod gave it, as code points: false for one the service refuses (unreadable,
+            // too long, a control character, "" unless allowed).
+            bool wordIn(const LumaMod* pMod, const char* pText, char32_t (&rOut)[TextReplaceMatch::cWordMost], u32* pNum, bool empty) {
+                // copy_text refuses a text of cap - 1 bytes or more, so one byte past the longest and its end.
+                char text[LUMA_GAME_TEXT_BYTES_MOST + 2];
+                *pNum = 0;
+                if (!textIn(pMod, pText, text, sizeof(text)) || strlen(text) > LUMA_GAME_TEXT_BYTES_MOST) {
+                    return false;
+                }
+                const u8* p = reinterpret_cast< const u8* >(text);
+                const u8* const pEnd = p + strlen(text);
+                while (p < pEnd) {
+                    const u32 code = nebula_utf8::next(p, pEnd);
+                    if (code < 0x20u || code == 0x7Fu) {
+                        return false;
+                    }
+                    rOut[(*pNum)++] = static_cast< char32_t >(code);
+                }
+                return empty || *pNum != 0;
+            }
+
+            s32 tooMany(const LumaMod* pMod, const char* pWhere) {
+                char most[16];
+                const u32 mine = NebulaTextReplace::count(pMod);
+                nebula_snprintf(most, sizeof(most), "%u",
+                                mine >= LUMA_GAME_TEXT_REPLACEMENTS_MOST ? static_cast< u32 >(LUMA_GAME_TEXT_REPLACEMENTS_MOST)
+                                                                         : NebulaTextReplace::cRulesMost);
+                report(pMod, pWhere, 104u, most, nullptr);
+                return LUMA_E_LIMIT;
+            }
+
+            // A rule as add_text_replacement reads it (static: the game thread's alone, and past the stack's frame).
+            TextReplaceMatch::Rule sRule;
+
+            int32_t svcAddTextReplacement(const LumaMod* pMod, const char* pTarget, const char* pReplacement,
+                                          const LumaGameTextOptions* pOptions, LumaGameTextReplacement* pOut) {
+                const char* const pWhere = "game.add_text_replacement";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (luma_value_out(sKernel, pMod, pOut, LumaGameTextReplacement{0}) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                u32 flags = 0;
+                if (pOptions != nullptr) {
+                    LumaGameTextOptions options;
+                    if (const s32 status = structIn(pMod, pWhere, "LumaGameTextOptions", pOptions, &options); status != LUMA_OK) {
+                        return status;
+                    }
+                    flags = options.flags;
+                }
+                if ((flags & ~static_cast< u32 >(LUMA_GAME_TEXT_MATCH_CASE | LUMA_GAME_TEXT_ANY_PART)) != 0) {
+                    return badArgument(pMod, pWhere, "options");
+                }
+                sRule = {};
+                sRule.mFlags = ((flags & LUMA_GAME_TEXT_MATCH_CASE) != 0 ? TextReplaceMatch::Rule_MatchCase : 0) |
+                               ((flags & LUMA_GAME_TEXT_ANY_PART) != 0 ? TextReplaceMatch::Rule_AnyPart : 0);
+                if (!wordIn(pMod, pTarget, sRule.mTarget, &sRule.mTargetNum, false)) {
+                    return badArgument(pMod, pWhere, "target");
+                }
+                if (!wordIn(pMod, pReplacement, sRule.mText, &sRule.mTextNum, false)) {
+                    return badArgument(pMod, pWhere, "replacement");
+                }
+                if (NebulaTextReplace::count(pMod) >= LUMA_GAME_TEXT_REPLACEMENTS_MOST) {
+                    return tooMany(pMod, pWhere);
+                }
+                const u64 handle = NebulaTextReplace::add(pMod, sKernel->mod_order(pMod), sRule);
+                if (handle == 0) {
+                    return tooMany(pMod, pWhere);
+                }
+                return luma_value_out(sKernel, pMod, pOut, static_cast< LumaGameTextReplacement >(handle)) == LUMA_OK
+                           ? LUMA_OK
+                           : badArgument(pMod, pWhere, "out");
+            }
+
+            int32_t svcRemoveTextReplacement(const LumaMod* pMod, LumaGameTextReplacement replacement) {
+                const char* const pWhere = "game.remove_text_replacement";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (!NebulaTextReplace::remove(pMod, replacement)) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr);
+                    return LUMA_E_HANDLE;
+                }
+                return LUMA_OK;
+            }
+
+            int32_t svcSetPlayerNameReplacement(const LumaMod* pMod, const char* pReplacement) {
+                const char* const pWhere = "game.set_player_name_replacement";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                char32_t name[TextReplaceMatch::cWordMost];
+                u32 num = 0;
+                if (pReplacement != nullptr && !wordIn(pMod, pReplacement, name, &num, true)) {
+                    return badArgument(pMod, pWhere, "replacement");
+                }
+                // A name the mod has set already is changed in its place; a first one counts as one more.
+                if (num != 0 && !NebulaTextReplace::hasPlayerName(pMod) &&
+                    NebulaTextReplace::count(pMod) >= LUMA_GAME_TEXT_REPLACEMENTS_MOST) {
+                    return tooMany(pMod, pWhere);
+                }
+                return NebulaTextReplace::setPlayerName(pMod, sKernel->mod_order(pMod), name, num) ? LUMA_OK : tooMany(pMod, pWhere);
+            }
+
+            void modGone(void*, const LumaMod* pMod) {
+                NebulaTextReplace::removeOwner(pMod);
+            }
+
             const LumaGameService cTable = {
                 {sizeof(LumaGameService), LUMA_GAME_MAJOR, LUMA_GAME_MINOR},
                 svcAddGalaxy,
@@ -389,6 +504,9 @@ namespace luma {
                 svcSetCometTimeLimit,
                 svcSetPlayerConstant,
                 svcPlayerConstant,
+                svcAddTextReplacement,
+                svcRemoveTextReplacement,
+                svcSetPlayerNameReplacement,
             };
 
             const LumaServiceRow cRows[] = {
@@ -413,7 +531,7 @@ namespace luma {
                 static_cast< uint32_t >(sizeof(cRows) / sizeof(cRows[0])),
                 nullptr,
                 nullptr,
-                nullptr,
+                modGone,
                 nullptr,
                 registered,
             };

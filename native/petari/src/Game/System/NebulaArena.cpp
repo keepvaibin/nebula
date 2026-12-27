@@ -13,6 +13,7 @@ extern "C" const NebulaHostServices* nebula_host(void);
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/LumaContentFx.hpp"
 #include "Game/System/LumaContentModel.hpp"
+#include "Game/System/LumaMii.hpp"
 #include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaWeak.hpp"
 #include "Game/System/LumaDrawInst.hpp"
@@ -227,6 +228,7 @@ void NebulaArena::destroy(NebulaArena* pArena) {
     luma::content::fx::released(pArena->mStart, pArena->mEnd);
     // The mods' attached models made in it or on actors in it (content.model): ended, never touched again.
     luma::content::model::released(pArena->mStart, pArena->mEnd);
+    luma::mii::released(pArena->mStart, pArena->mEnd);
     // The mods' overrides of actors in it (draw.inst): ended, never touched again.
     luma::draw::inst::released(pArena->mStart, pArena->mEnd);
     luma::draw::released(pArena->mStart, pArena->mEnd);  // draw.mesh's models made in it

@@ -1958,6 +1958,8 @@ bool start() noexcept {
                 case SDL_EVENT_WILL_ENTER_BACKGROUND:
                 case SDL_EVENT_DID_ENTER_BACKGROUND:
                     g_background.store(true, std::memory_order_release);
+                    // Here, not from the pump, which reads the event only when the app is back. It waits a second at most.
+                    galaxy::render::save_mod_option_writes();
 #if defined(NEBULA_GPU_METAL)
                     // A second at most: the system gives an app about five to go to the background.
                     if (!galaxy::render::mtl::Context::get().hold_gpu(true, 1'000'000'000ull)) {
@@ -2220,6 +2222,9 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             galaxy::render::host_window::quit_request.store(true, std::memory_order_release);
+            break;
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+            galaxy::render::save_mod_option_writes();  // the system may end a backgrounded app
             break;
         case SDL_EVENT_LOW_MEMORY:
             g_low_memory.store(true, std::memory_order_release);

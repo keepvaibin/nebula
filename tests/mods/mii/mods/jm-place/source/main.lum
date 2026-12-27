@@ -1,0 +1,107 @@
+// content.model 1.2 on the mod's own cube (layers/base/assets/cube.gltf): place, materials, a texture, glTF colours.
+use svc.content.model as cm
+use svc.draw
+
+var frames = 0
+var going = false // the steps start when A is first pressed
+var cube: cm.Model? = none
+var picture: draw.Texture? = none
+
+fn place(x: f32, y: f32, turn: f32, size: f32) -> cm.Pose {
+    return cm.Pose { pos: vec3(x, y, 0.0), rot: vec3(0.0, turn, 0.0), scale: vec3(size, size, size) }
+}
+
+// A new scene: every attached model of the last one has ended, and the steps start again.
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = 0
+    going = false
+    cube = none
+}
+
+// One step of the game (not of loading screens, where frames pass far faster).
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if MR::testSystemTriggerA() {
+        going = true
+    }
+    if not going {
+        return
+    }
+    frames += 1
+    if frames == 30 {
+        cube = cm.attach(player, model "cube", cm.Follow.Actor, none, none)
+        log fact "attached" cube != none
+        // Red and blue squares, 2 by 2.
+        var px = b""
+        for v in [255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255] {
+            px.push(v as u8)
+        }
+        picture = draw.texture_from_pixels(2, 2, px, 0)
+        log fact "picture" picture != none
+    }
+    if frames == 50 {
+        log fact "shot" "attached"
+    }
+    if frames == 100 {
+        log fact "shot" "placed"
+    }
+    if frames == 160 {
+        log fact "shot" "turned"
+    }
+    if frames == 230 {
+        log fact "shot" "hidden"
+    }
+    if frames == 260 {
+        log fact "shot" "texture"
+    }
+    if frames == 290 {
+        log fact "shot" "freed"
+    }
+    if frames == 340 {
+        log fact "shot" "green"
+    }
+    if frames == 410 {
+        log fact "shot" "glow"
+    }
+    guard let h = cube else { return }
+    if frames == 60 {
+        cm.set_place(h, place(150.0, 0.0, 0.0, 1.0))
+    }
+    if frames == 120 {
+        cm.set_place(h, place(150.0, 50.0, 45.0, 1.5))
+    }
+    if frames == 180 {
+        cm.set_material_visible(h, "lamp", false)
+        // Refused: a material the model lacks.
+        cm.set_material_visible(h, "JmNoMaterial", false)
+    }
+    if frames == 240 {
+        cm.set_material_visible(h, "lamp", true)
+        if let t = picture {
+            cm.set_texture(h, "paint", 0, t)
+            // Refused: a slot past the last.
+            cm.set_texture(h, "paint", 8, t)
+        }
+    }
+    if frames == 270 {
+        // The mod frees its picture: the model keeps showing it.
+        if let t = picture {
+            draw.texture_free(t)
+        }
+    }
+    if frames == 300 {
+        cm.set_param(h, "paint", "base_color", vec4(0.2, 1.0, 0.2, 1.0))
+    }
+    if frames == 360 {
+        cm.set_param(h, "paint", "alpha", vec4(0.35, 0.0, 0.0, 0.0))
+        cm.set_param(h, "lamp", "emissive", vec4(1.0, 0.1, 0.1, 1.0))
+        // Refused: a material with no glow to set.
+        cm.set_param(h, "paint", "emissive", vec4(1.0, 0.1, 0.1, 1.0))
+    }
+    if frames == 420 {
+        cm.detach(h)
+        // Refused: ended.
+        cm.set_place(h, place(0.0, 0.0, 0.0, 1.0))
+        log fact "done" true
+    }
+}

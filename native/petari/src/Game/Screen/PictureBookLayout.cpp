@@ -229,6 +229,7 @@ namespace {
 
         if (MR::isExistGameMessage(rMessageId.c_str())) {
             MR::setTextBoxGameMessageRecursive(pActor, "Text", rMessageId.c_str());
+            MR::fitReplacedTextRecursive(pActor, "Text");
 
             return true;
         }

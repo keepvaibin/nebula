@@ -45,10 +45,11 @@ Each page lists a service's limits, types, events and functions as its C header 
 | `anim` | [anim](anim.md) | Animations and their marks. |
 | `content.fx` | [content.fx](content-fx.md) | Particle effects. |
 | `content.model` | [content.model](content-model.md) | Models on actors, materials and parts. |
+| `mii` | [mii](mii.md) | The player's Miis: heads on actors, expressions and face pictures. |
 | `movie` | [movie](movie.md) | Video files. |
 | `player` | [player](player.md) | The player character. |
 | `inspect` | [inspect](inspect.md) | The stage list, the scene's actors, collision and gravity near a point, for tools. |
-| `game` | [game](game.md) | New galaxies, progression rows, object swaps, comet schedules and the player's constants. |
+| `game` | [game](game.md) | New galaxies, progression rows, object swaps, comet schedules, the player's constants and text replacements. |
 
 ## Further reading
 

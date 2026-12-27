@@ -69,6 +69,7 @@ bool PlayerLeft::isWait() const {
 }
 
 void PlayerLeft::control() {
+    luma::draw::lifeIcon(this, mLifeIcon);
     updateCounter();
     mLayoutAppearer->update();
     mPaneRumbler->update();

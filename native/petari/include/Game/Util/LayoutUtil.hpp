@@ -47,6 +47,14 @@ private:
     const TextRuns& mText;
 };
 
+// Every box's text made to fit its width while a mod's replacements stand (Ui::TextBox::FitReplacedText).
+class TextBoxRecursiveFitReplaced : public TextBoxRecursiveOperation {
+public:
+    virtual void execute(Ui::TextBox* pTextBox) const override {
+        pTextBox->FitReplacedText();
+    }
+};
+
 class TextBoxRecursiveSetArgNumber : public TextBoxRecursiveOperation {
 public:
     /// @brief Creates a new `TextBoxRecursiveSetArgNumber`.
@@ -147,6 +155,7 @@ namespace MR {
     // A plain text made by a format.
     void setTextBoxFormatRecursive(LayoutActor*, const char*, const char16_t*, ...);
     void setTextBoxArgNumberRecursive(LayoutActor*, const char*, s32, s32);
+    void fitReplacedTextRecursive(LayoutActor* pActor, const char* pPaneName);
     void setTextBoxArgStringRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText, s32 argIndex);
     void setTextBoxArgGameMessageRecursive(LayoutActor*, const char*, const char*, s32);
     void setTextBoxVerticalPositionTopRecursive(LayoutActor*, const char*);

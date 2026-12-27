@@ -63,14 +63,17 @@ void InformationMessage::disappear() {
 
 void InformationMessage::setMessage(const char* pMessageId) {
     MR::setTextBoxGameMessageRecursive(this, nullptr, pMessageId);
+    MR::fitReplacedTextRecursive(this, nullptr);
 }
 
 void InformationMessage::setMessage(const TextRuns& rMessage) {
     MR::setTextBoxMessageRecursive(this, nullptr, rMessage);
+    MR::fitReplacedTextRecursive(this, nullptr);
 }
 
 void InformationMessage::setReplaceString(const TextRuns& rString, s32 argIndex) {
     MR::setTextBoxArgStringRecursive(this, nullptr, rString, argIndex);
+    MR::fitReplacedTextRecursive(this, nullptr);
 }
 
 void InformationMessage::exeAppear() {

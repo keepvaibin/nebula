@@ -1,0 +1,20 @@
+#pragma once
+
+// LumaCore's `mii` service (docs/modding/reference/services/mii.md): the library's Miis, heads on actors, faces as
+// pictures. Game thread. No cost while no mod has a head or watches.
+
+#include <luma_service_provider.h>
+
+namespace luma {
+    namespace mii {
+        // GameSystem::update: blinks, heads whose actor went, the library's changes. One load while there is nothing.
+        void frame();
+        // GameScene::draw, with the game's own Mii heads: heads and faces that wait to be made (target passes).
+        void prepare();
+        // SceneExecutor's opaque list, with the game's own Mii heads: the mods' heads.
+        void draw();
+        // NebulaArena::destroy: the heads of actors in [pStart, pEnd) end.
+        void released(const void* pStart, const void* pEnd);
+        const LumaServiceProvider* provider();
+    }  // namespace mii
+}  // namespace luma

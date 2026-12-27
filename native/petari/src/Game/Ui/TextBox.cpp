@@ -1,3 +1,4 @@
+#include "Game/System/NebulaTextReplace.hpp"
 #include "Game/Util/TextString.hpp"
 #include "Game/Ui/DrawInfo.hpp"
 #include "Game/Render/FrameList.hpp"
@@ -219,6 +220,7 @@ namespace Ui {
         }
         mRuns->clear();
         mRuns->addUnits(pText, units);
+        mFit = 1.0f;
         UpdateTextRuns();
 
         return units;
@@ -233,11 +235,34 @@ namespace Ui {
             mRuns = new (NebulaArena::findFromRoot(this), 0) TextRunBuffer();
         }
         mRuns->assign(rText);
+        mFit = 1.0f;
         UpdateTextRuns();
     }
 
     void TextBox::UpdateTextRuns() {
         mRunsView = mRuns != nullptr ? mRuns->view() : TextRuns::none();
+    }
+
+    void TextBox::FitReplacedText() {
+        mFit = 1.0f;
+        if (!NebulaTextReplace::isActive() || mTextRoom == 0 || mRuns == nullptr || !mpFont) {
+            return;
+        }
+        // The widest line with no limit to break at (as a number is measured). Measured again after each step: the
+        // spaces between characters do not shrink with them.
+        const f32 room = GetDrawSize().width;
+        for (u32 step = 0; step < 4 && room > 0.0f; step++) {
+            WideTextWriter writer;
+            SetupTextWriter(&writer, true);
+            Rect rect;
+            writer.CalcRunsRect(&rect, mRunsView, TextRunReader::begin(), TextRunReader::end(mRunsView));
+            if (rect.GetWidth() <= room || mFit <= cFitLeast) {
+                break;
+            }
+            // A hair under, so that the line's own width never rounds past the box.
+            const f32 fit = mFit * room / rect.GetWidth() * 0.995f;
+            mFit = fit > cFitLeast ? fit : cFitLeast;
+        }
     }
 
     void TextBox::SetFont(const Font* pFont) {
@@ -271,7 +296,7 @@ namespace Ui {
         pWriter->SetCursor(0.0f, 0.0f);
 
         pWriter->SetFont(*mpFont);
-        pWriter->SetFontSize(mFontSize.width, mFontSize.height);
+        pWriter->SetFontSize(mFontSize.width * mFit, mFontSize.height * mFit);
 
         pWriter->SetLineSpace(mLineSpace);
         pWriter->SetCharSpace(mCharSpace);

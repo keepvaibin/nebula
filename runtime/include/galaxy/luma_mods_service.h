@@ -22,6 +22,21 @@ namespace galaxy::luma_mods {
 // changed, with the page's line for it). Any thread. When the mod is in this session's list, each option whose text
 // changed is the new value at once and, when the mod watches, one OPTION event at the next frame's start.
 void options_applied(const galaxy::mods::ModInfo& mod);
+// The Mods page's press of a button option (format 1.2): a running mod that watches gets its OPTION event at the next
+// frame's start. A button has no value. Any thread.
+void option_pressed(std::string_view mod_id, std::string_view key);
+// What running mods set with set_option (mods 1.3) since the last take, for the Mods page to keep: the newest value
+// of each mod and option, in the form mods.option reads it. `waiting` is one load, for a caller each frame.
+struct OptionWrite {
+    std::string mod;
+    std::string key;
+    std::string value;
+};
+[[nodiscard]] bool option_writes_waiting() noexcept;
+void take_option_writes(std::vector<OptionWrite>& out);
+// mods.ini written as `mods` has it: an action of its own, outside the settings draft (a button option's press, what a
+// mod set).
+void keep_mod_options(std::span<const galaxy::mods::ModInfo> mods);
 
 // The three providers, in catalog order, for luma_services::provide_all (game thread, once, before the first mod).
 // `log` says what goes wrong with the record outside any mod's call.

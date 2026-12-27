@@ -3,7 +3,8 @@
    numbered spaces by `<mod id>/<name>` (`mods.ids`), and a request to install a mod through the import screen
    (`mods.install`). None needs a permission. Calling another mod's functions is the loader's (import kind 6).
    1.2: each running mod's cost and reload counts (stats), the session's stack fingerprint (session_hash), and an event
-   at each hot reload (watch_reload). */
+   at each hot reload (watch_reload).
+   1.3: a mod sets its own options (set_option), and `option` reads the color and mii kinds of luma.json format 1.2. */
 #ifndef LUMA_MODS_H
 #define LUMA_MODS_H
 
@@ -15,7 +16,7 @@ extern "C" {
 
 #define LUMA_MODS_NAME "mods"
 #define LUMA_MODS_MAJOR 1u
-#define LUMA_MODS_MINOR 2u
+#define LUMA_MODS_MINOR 3u
 #define LUMA_MODS_IDS_NAME "mods.ids"
 #define LUMA_MODS_IDS_MAJOR 1u
 #define LUMA_MODS_IDS_MINOR 0u
@@ -87,6 +88,10 @@ typedef struct LumaModsService {
          key:    the game control the action follows, the manifest's `default` (one of the names luma.json
                  takes, input_bindings kTargetIds). The player binds keys and buttons to the action in Controls,
                  not another game control: input's `read` gives the action as bound, its `bound` 1 once bound.
+         color:  1.3: "#RRGGBB", or "#RRGGBBAA" for an option with `alpha`, in capitals;
+         mii:    1.3: the chosen Mii's ID, 16 lower-case hex digits, "" for none. A Mii the player removed from the
+                 library keeps its ID here;
+         button: no value: LUMA_E_NOT_FOUND (Mods.OptionNoValue).
        Returns the text's length in bytes without the NUL. A null buf with size 0 asks the length only (not reported).
        Mistakes, each reported and nothing written: a null key, or a key that is not one of this mod's options:
        LUMA_E_NOT_FOUND (Mods.OptionUnknown); a key naming another mod's option ("<mod id>/<key>"): LUMA_E_DENIED
@@ -150,6 +155,17 @@ typedef struct LumaModsService {
        Mode. A later call replaces fn and user; a null fn stops the events. LUMA_OK. */
     /* events: RELOAD(data) */
     int32_t (*watch_reload)(const LumaMod* mod, LumaEventFn fn, void* user);
+    /* 1.3. Game thread. Sets the calling mod's own option `key` to `value`, a UTF-8 text in the form `option` reads it
+       (toggle "1" or "0"; a choice's value id; a number's decimal; a text; a color's "#RRGGBB" or "#RRGGBBAA", capitals
+       or not; a Mii's ID or ""). The value is the option's at once, is kept as the player's choice and shows on the Mods
+       page; a mod watching gets one OPTION event at the next frame's start. A value the option has already: LUMA_OK and
+       no event. It works whatever the option's enabled_when and visible_when say. A layer chosen by the option follows
+       at the next start, as when the player changes it. LUMA_OK. Mistakes, each reported and nothing changed: a null
+       key or value: LUMA_E_ARGUMENT (Service.Argument); a key that is not one of this mod's options: LUMA_E_NOT_FOUND
+       (Mods.OptionUnknown); another mod's ("<mod id>/<key>"): LUMA_E_DENIED (Mods.OptionNotOwn); a button, which has no
+       value, or a key option, which is the player's binding: LUMA_E_DENIED (Mods.OptionNotSettable); a value the option
+       does not take: LUMA_E_ARGUMENT (Mods.OptionValueRefused). An empty text sets a text option to its default. */
+    int32_t (*set_option)(const LumaMod* mod, const char* key, const char* value);
 } LumaModsService;
 
 /* The largest kit file kit_read gives: 4 MiB. */

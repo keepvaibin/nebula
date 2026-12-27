@@ -222,12 +222,17 @@ void MR::setTextBoxArgNumberRecursive(LayoutActor* pActor, const char* pPaneName
     executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetArgNumber(number, argIndex));
 }
 
+void MR::fitReplacedTextRecursive(LayoutActor* pActor, const char* pPaneName) {
+    executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveFitReplaced());
+}
+
 void MR::setTextBoxArgStringRecursive(LayoutActor* pActor, const char* pPaneName, const TextRuns& rText, s32 argIndex) {
     executeTextBoxRecursive(pActor, pPaneName, TextBoxRecursiveSetArgString(rText, argIndex));
 }
 
 void MR::setTextBoxArgGameMessageRecursive(LayoutActor* pActor, const char* pPaneName, const char* pMessageId, s32 argIndex) {
     setTextBoxArgStringRecursive(pActor, pPaneName, getGameMessageDirect(pMessageId), argIndex);
+    fitReplacedTextRecursive(pActor, pPaneName);
 }
 
 void setTextBoxVerticalPositionRecursive(LayoutActor* pActor, const char* pPaneName, u8 position) {

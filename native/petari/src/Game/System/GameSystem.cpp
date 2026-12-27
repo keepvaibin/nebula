@@ -47,6 +47,8 @@
 #include <nebula_math.h>
 #include "Game/Screen/NebulaMenuFocus.hpp"
 #include "Game/Screen/NebulaPrepare.hpp"
+#include "Game/NPC/NebulaMiiIcons.hpp"
+#include "Game/System/LumaMii.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Screen/NebulaDeviceSign.hpp"
 #include "Game/Screen/NebulaFrameCounter.hpp"
@@ -237,6 +239,8 @@ void GameSystem::drawFrame() {
 }
 
 void GameSystem::draw() {
+    // The Mii faces asked for, drawn before anything that shows one.
+    NebulaMiiIcons::draw();
     mSceneController->drawScene();
     drawOwn(Own_Sequence);
     mSequenceDirector->draw();
@@ -306,6 +310,7 @@ void GameSystem::update() {
     luma::frame();             // replaced hook lists and taken-out mods no call holds; nothing when there are none
     luma::services::frameStart();  // the services' events, then time's frame handlers; one load when nothing waits
     luma::content::fx::frame();    // the mods' open effects: their actors' ends and clipping; one load when none is open
+    luma::mii::frame();    // the mods' Mii heads and library watches; one load when there are none
     luma::content::model::frame(); // the mods' attached models: their actors' ends; one load when none is attached
     luma::anim::frame();           // the mods' plays: ends, marks (animation.md 7); one load when none is going
     luma::ui::frame();    // the mods' open screens' facts (harness); one load when none is open

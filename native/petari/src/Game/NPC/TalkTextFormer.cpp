@@ -8,6 +8,7 @@
 #include "Game/Util/StringUtil.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaText.hpp"
+#include "Game/System/NebulaTextReplace.hpp"
 #include "Game/Screen/CustomTagProcessor.hpp"
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/Language.hpp"
@@ -209,9 +210,16 @@ void TalkTextFormer::formPage() {
     page.addRuns(mText, mPage, end);
     if (mScale > 0.0f) {
         scaleBoxes();
-        if (mScale > 1.0f && isTooWide(page.view())) {
-            // The message's lines were broken for the boxes' own letters: larger ones are broken again by the writer, at
-            // the boxes' width.
+    }
+    // A mod's replacement can be longer than the word the line was broken for.
+    const bool replaced = NebulaTextReplace::isActive();
+    if (replaced && mBoxNum == 0) {
+        collectBoxes(mPaneName);
+    }
+    if (mScale > 1.0f || replaced) {
+        if (isTooWide(page.view())) {
+            // The message's lines were broken for the boxes' own letters: larger letters and longer words are broken
+            // again by the writer, at the boxes' width.
             TextRunBuffer joined;
             ::joinLines(&joined, page.view(), named ? ownLine : 0);
             page.assign(joined);

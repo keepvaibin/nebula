@@ -189,6 +189,10 @@ public:
     const char* getJointName(u32 index) const {
         return name(entry< NebulaModelJoint >(mView.joints_at, mView.joint_stride, index).name_at);
     }
+    // The joint it hangs on; past the joint count: none.
+    u32 getJointParent(u32 index) const {
+        return entry< NebulaModelJoint >(mView.joints_at, mView.joint_stride, index).parent;
+    }
     const char* getMaterialName(u32 index) const {
         return name(getMaterialFile(index)->name_at);
     }

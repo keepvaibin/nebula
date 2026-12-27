@@ -5,6 +5,7 @@
 // the Mii face material (runtime/src/render/materials/mii_face.hlsl).
 
 #include "Game/Mii/Mii.hpp"
+#include "Game/Mii/MiiFaceMath.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include <NebulaGpuTypes.h>
 #include <nebula_math.h>
@@ -38,6 +39,9 @@ namespace Mii {
         NebulaColor8 material;
         u32 alphaTest;  // 0 above 0, 1 not 255
         bool reverseCulling;
+        // A picture's: hair takes its light in its own colour, without the white highlight of the enhanced looks, which
+        // a light from straight ahead lays over the whole fringe.
+        bool ownHair;
     };
 
     class Head {
@@ -47,11 +51,15 @@ namespace Mii {
 
         // Builds the head of `rMii` with the face textures of `expressions` (expressionBit), laid out `faceSize` units
         // square (FaceLevels::side texels).
-        // False when the parts are not set. The first expression built is the one shown.
-        bool build(const Character& rMii, u32 expressions, u32 faceSize);
+        // False when the parts are not set. The first expression built is the one shown. `pParts`: kept parts for a head
+        // that is not a scene's (NebulaMiiIcons::parts).
+        bool build(const Character& rMii, u32 expressions, u32 faceSize, const Parts* pParts = nullptr);
         bool isBuilt() const { return mBuilt; }
         bool hasExpression(Expression expression) const { return (mExpressions & expressionBit(expression)) != 0; }
         void setExpression(Expression expression);
+        // A face texture of the caller's shown in place of the expression's (null: the expression's). The caller keeps
+        // it while the head draws it.
+        void setFaceTexture(const GameTexture* pFace) { mOwnFace = pFace; }
 
         // The head's place in eye space.
         void setMatrix(const Mtx viewMtx);
@@ -78,6 +86,7 @@ namespace Mii {
         Part mParts[PartCount];
         // The face texture of each expression built, with its levels: a target of its own, with its id and sampler (P-155).
         GameTexture* mFaceTextures[ExpressionCount];
+        const GameTexture* mOwnFace = nullptr;
         Mtx mPosMtx;
         u32 mExpressions;
         Expression mExpression;
@@ -86,11 +95,17 @@ namespace Mii {
 
     // `rMii`'s face of `expression`, laid out `size` units square, with its levels in one picture (MiiFaceLevels.hpp): the
     // caller's. Null when the parts are not set.
-    GameTexture* makeFaceTexture(const Character& rMii, Expression expression, u32 size);
+    GameTexture* makeFaceTexture(const Character& rMii, u32 face, u32 size, const Parts* pParts = nullptr);
 
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.
-    void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground);
+    // `face`: an Expression or one of the faces past them.
+    // Frees a face's texture and forgets its target: the next image at the same address is not taken for it. The
+    // renderer keeps the target until the list after the next is walked, so a list that names it may still be in flight.
+    void freeFaceTexture(GameTexture* pTexture);
+
+    void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
+                  const Parts* pParts = nullptr, u32 face = ExpressionNormal, bool ownHair = false);
     // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.
     void initIconLight();
 }  // namespace Mii

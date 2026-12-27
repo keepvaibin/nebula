@@ -1,0 +1,133 @@
+{
+  "harness": 1,
+  "name": "7219-text-save-bytes",
+  "about": "a mod renames the player; file 1 is played from the file select (which hands the player's name to the user file) and the game saved: the save is byte for byte the one of the same play without a mod (saves/, made without one)",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/text-first"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 300,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 600,
+      "pointer": [
+        0.3,
+        0.7
+      ],
+      "frames": 160
+    },
+    {
+      "at": 740,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 761,
+      "pointer": [
+        0.5,
+        0.55
+      ],
+      "frames": 150
+    },
+    {
+      "at": 900,
+      "picture": "panel"
+    },
+    {
+      "at": 920,
+      "pointer": [
+        0.78,
+        0.89
+      ],
+      "frames": 120
+    },
+    {
+      "at": 980,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 1500,
+      "picture": "loaded"
+    },
+    {
+      "at": 1600,
+      "call": "GameSequenceFunction::startGameDataSaveSequence",
+      "signature": "void(bool, bool)",
+      "args": [
+        false,
+        false
+      ]
+    },
+    {
+      "at": 1900,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 1960,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2300,
+      "picture": "saved"
+    },
+    {
+      "at": 2320,
+      "pointer": [
+        0.5,
+        0.8
+      ],
+      "frames": 100
+    },
+    {
+      "at": 2360,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.text-first.name",
+      "is": 0
+    },
+    {
+      "save_file": "RMGE/Nebula.sav",
+      "is": "same"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

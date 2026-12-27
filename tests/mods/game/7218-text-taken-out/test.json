@@ -1,0 +1,134 @@
+{
+  "harness": 1,
+  "name": "7218-text-taken-out",
+  "about": "two mods rename the player, the first of the list stands; it is taken out while the game runs and the second stands; with both out the game's own name shows",
+  "proves": [
+    "services.game",
+    "kernel.reload.take_out"
+  ],
+  "mods": [
+    "../mods/text-first",
+    "../mods/text-second",
+    "../mods/text-see"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        1,
+        7217
+      ]
+    },
+    {
+      "at": 150,
+      "take_out": "text-first",
+      "wait": true
+    },
+    {
+      "after": {
+        "fact": "takeout.text-first",
+        "exists": true
+      },
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        2,
+        7217
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.text-see.shown2_0",
+        "exists": true
+      },
+      "take_out": "text-second",
+      "wait": true
+    },
+    {
+      "after": {
+        "fact": "takeout.text-second",
+        "exists": true
+      },
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        3,
+        7217
+      ]
+    },
+    {
+      "after": {
+        "fact": "mod.text-see.shown3_0",
+        "exists": true
+      },
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.text-first.name",
+      "is": 0
+    },
+    {
+      "fact": "mod.text-second.name",
+      "is": 0
+    },
+    {
+      "fact": "mod.text-see.shown1_0",
+      "is": 80
+    },
+    {
+      "fact": "mod.text-see.shown1_1",
+      "is": 105
+    },
+    {
+      "fact": "mod.text-see.shown1_2",
+      "is": 99
+    },
+    {
+      "fact": "mod.text-see.shown1_3",
+      "is": 111
+    },
+    {
+      "fact": "mod.text-see.shown2_0",
+      "is": 66
+    },
+    {
+      "fact": "mod.text-see.shown2_1",
+      "is": 105
+    },
+    {
+      "fact": "mod.text-see.shown2_2",
+      "is": 120
+    },
+    {
+      "fact": "mod.text-see.shown2_3",
+      "is": 0
+    },
+    {
+      "fact": "mod.text-see.shown3_0",
+      "is": 77
+    },
+    {
+      "fact": "mod.text-see.shown3_1",
+      "is": 97
+    },
+    {
+      "fact": "mod.text-see.shown3_2",
+      "is": 114
+    },
+    {
+      "fact": "mod.text-see.shown3_3",
+      "is": 105
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

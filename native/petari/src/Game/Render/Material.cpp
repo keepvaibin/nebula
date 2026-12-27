@@ -282,6 +282,21 @@ void Material::calc() {
     mSources.calcMatrices();
 }
 
+bool Material::readsSource(u32 source, u32 index) const {
+    const NebulaModelView& rView = mData->mView;
+    for (u32 i = 0; i < mFile->form_count; i++) {
+        const NebulaModelFormEntry& rForm = mData->getForm(mFile->first_form + i);
+        for (u32 k = 0; k < rForm.vertex_row_count + rForm.pixel_row_count; k++) {
+            const u32 at = k < rForm.vertex_row_count ? rForm.first_vertex_row + k : rForm.first_pixel_row + (k - rForm.vertex_row_count);
+            const NebulaModelRowSource& rRow = mData->entry< NebulaModelRowSource >(rView.sources_at, rView.source_stride, at);
+            if (rRow.source == source && rRow.index == index) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 s32 Material::findForm(const FormKey& rKey) const {
     const u8 flags = static_cast< u8 >((rKey.mNormalCoord ? NEBULA_FORM_NORMAL_COORD : 0) | (rKey.mLit ? NEBULA_FORM_LIT : 0) |
                                        (rKey.mFogLinear ? NEBULA_FORM_FOG_LINEAR : 0));
@@ -693,13 +708,14 @@ u32 MaterialDraw::tableOf(s32 formIndex, const NebulaModelFormEntry& rForm) {
     Material* pMaterial = getMaterial();
     Material::FormState* pState = pMaterial->formState(formIndex);
     ModelData* pData = pMaterial->mData;
-    if (mImageEdits == nullptr && pState->mTable != NEBULA_NONE32 && pState->mTableStamp == pMaterial->mSources.getTextureStamp() &&
+    const Material::TextureSwap* const pOwnSwap = pMaterial->mSwap;
+    if (mImageEdits == nullptr && pOwnSwap == nullptr && pState->mTable != NEBULA_NONE32 && pState->mTableStamp == pMaterial->mSources.getTextureStamp() &&
         pState->mTableDataStamp == pData->getTextureStamp()) {
         return pState->mTable;
     }
     // A draw that swaps one map's image (PlayerModel, overrideCoordinate): the form keeps that swap's table, its list
     // built and registered once.
-    const ImageEdit* pSwap = mImageEdits != nullptr && mImageEdits->mNext == nullptr ? mImageEdits : nullptr;
+    const ImageEdit* pSwap = pOwnSwap == nullptr && mImageEdits != nullptr && mImageEdits->mNext == nullptr ? mImageEdits : nullptr;
     if (pSwap != nullptr) {
         const u32 kept = pState->mSwaps.find(pSwap->mMap, pSwap->mTexture, mCoordinateTexture, pMaterial->mSources.getTextureStamp(),
                                              pData->getTextureStamp());
@@ -719,6 +735,9 @@ u32 MaterialDraw::tableOf(s32 formIndex, const NebulaModelFormEntry& rForm) {
             rOut.texture = pData->getTextureId(number);
             setFrameSampler(rOut, pData->getTexture(number)->mSampler);
         }
+        if (pOwnSwap != nullptr && map < 8 && pOwnSwap->mTexture[map] != nullptr && number == pOwnSwap->mFileIndex[map]) {
+            rOut.texture = pOwnSwap->mTexture[map]->frameTexture().texture;  // with the material's own sampler
+        }
         const ImageEdit* pImage = findImage(map);
         if (pImage != nullptr) {
             rOut.texture = pImage->mTexture;
@@ -733,7 +752,10 @@ u32 MaterialDraw::tableOf(s32 formIndex, const NebulaModelFormEntry& rForm) {
         }
     }
     const u32 table = Frame::textureTable(list, rForm.texture_count);
-    if (mImageEdits == nullptr) {
+    if (pOwnSwap != nullptr) {
+        // Built each draw: the texture's number is the renderer's, which may change.
+        pState->mTable = NEBULA_NONE32;
+    } else if (mImageEdits == nullptr) {
         pState->mTable = table;
         pState->mTableStamp = pMaterial->mSources.getTextureStamp();
         pState->mTableDataStamp = pData->getTextureStamp();

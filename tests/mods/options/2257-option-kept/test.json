@@ -1,0 +1,37 @@
+{
+  "harness": 1,
+  "name": "2257-option-kept",
+  "about": "what 2256 set, the second set included (the game ended one frame after it), is the next start's value",
+  "proves": [
+    "services.mods"
+  ],
+  "continue_from": "2256-option-set",
+  "mods": [
+    "../mods/opt-set"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4404
+      ]
+    },
+    {
+      "at": 20,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.opt-set.kept_speed",
+      "is": 1
+    },
+    {
+      "fact": "mod.opt-set.kept_color",
+      "is": 1
+    }
+  ]
+}

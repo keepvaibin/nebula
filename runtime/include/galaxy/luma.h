@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -42,13 +43,29 @@ struct KeyOption {
     std::string pad;
 };
 
+// A rule of an option's `enabled_when` or `visible_when` (format 1.2): a comparison of one option's value, or all or any
+// of several rules. The values are in the form mods.option reads them (option_value).
+struct OptionRule {
+    enum class Op : std::uint8_t { Equals, NotEquals, NotEmpty, In, All, Any };
+    Op op = Op::All;  // no rules: holds
+    std::string option;
+    std::vector<std::string> values;  // Equals and NotEquals: one; In: any number
+    std::vector<OptionRule> rules;    // All and Any
+};
+
+// Whether a rule holds; `value` gives an option's value by its key. An option that is not there has none, and a
+// comparison with it does not hold.
+[[nodiscard]] bool rule_holds(const OptionRule& rule,
+                              const std::function<std::optional<std::string>(std::string_view key)>& value);
+
 struct Option {
     std::string id;
     Text name;
     Text description;
-    std::string kind = "choice";  // luma-format: choice, number, toggle, text or key
+    std::string kind = "choice";  // luma-format: choice, number, toggle, text, key, color, mii or button
     // choice, toggle: the choice it starts on; number: its default as number_text writes it; text: the default text;
-    // key: the default control's id (input_bindings kTargetIds).
+    // key: the default control's id (input_bindings kTargetIds); color: #RRGGBB or #RRGGBBAA in capitals; mii: empty;
+    // button: empty, it has no value.
     std::string fallback;
     std::vector<Choice> choices;  // choice and toggle only
     std::uint32_t max_length = 0;  // text: at most this many code points (1 to 256)
@@ -56,7 +73,24 @@ struct Option {
     double min = 0.0;
     double max = 0.0;
     double step = 1.0;
+    // Format 1.2. The section's title and the help line on the Mods page; the rules that show and enable it; why it is
+    // disabled, shown then.
+    Text section;
+    Text help;
+    Text disabled_reason;
+    std::optional<OptionRule> enabled_when;
+    std::optional<OptionRule> visible_when;
+    bool alpha = false;                                            // color: with an alpha channel
+    bool slider = false;                                           // number: a slider
+    std::string unit;                                              // number: shown after the value
+    std::vector<std::pair<std::string, std::string>> value_images;  // choice: value and picture (media/...)
+    std::string preview_mii;                                       // choice: the mii option its body cards draw
 };
+
+// `text` as a value of `option`, in the form mods.option reads it (the validator's table of cases:
+// crates/luma-validate/tests/data/option-values.tsv); nothing when the option does not take it. A button has no value,
+// and a key option's is the player's binding.
+[[nodiscard]] std::optional<std::string> option_value(const Option& option, std::string_view text);
 
 // A number as the Mods page shows it and a mod reads it: the shortest decimal that reads back as the same double.
 [[nodiscard]] std::string number_text(double value);
@@ -335,7 +369,7 @@ inline constexpr std::string_view kTraceGrant = "renderer.trace";
 // The luma.json format this game reads: "1.1" (and 1.0, which it extends). A newer one is read no further than its
 // format and id (the validator's L205 refuses it).
 inline constexpr std::uint32_t kFormat = 1;
-inline constexpr std::uint32_t kFormatMinor = 1;
+inline constexpr std::uint32_t kFormatMinor = 2;
 // Most pictures a mod page shows besides the icon; extra ones are ignored.
 inline constexpr std::size_t kMaxPictures = 16;
 // Most achievements one mod can add; extra ones are ignored.
