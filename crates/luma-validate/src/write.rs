@@ -288,9 +288,10 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) -> io::Resul
 }
 
 /// The Dolphin files the game set aside in a placed layer's `textures/.dolphin` (`notes`) because the player's game has
-/// no such texture (another region's, say): as (entry name, path), each at the place under `textures` it came from. The
-/// folder holds them nowhere else, and on another player's game they may stand for a texture. The files it did match are
-/// not given: `textures` holds them under the game's names. One that `textures` holds again is not given either.
+/// no such texture (another region's, say): as (entry name, path), each at the place it came from under `textures`, the
+/// entry name of the folder `notes` is in (empty for a pack that is no `.luma`). The folder holds them nowhere else, and
+/// on another player's game they may stand for a texture. The files it did match are not given: `textures` holds them
+/// under the game's names. One that `textures` holds again is not given either.
 pub fn set_aside(notes: &Path, textures: &str) -> Vec<(String, PathBuf)> {
     let Some(folder) = notes.parent() else { return Vec::new() };
     let list = fs::read_to_string(notes.join("unmatched.txt")).unwrap_or_default();
@@ -300,7 +301,7 @@ pub fn set_aside(notes: &Path, textures: &str) -> Vec<(String, PathBuf)> {
     let is_file = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
     names
         .into_iter()
-        .map(|relative| (format!("{textures}/{relative}"), relative))
+        .map(|relative| (if textures.is_empty() { relative.to_string() } else { format!("{textures}/{relative}") }, relative))
         .filter(|(name, _)| name_problem(name).is_none())
         .map(|(name, relative)| (name, notes.join(relative), folder.join(relative)))
         .filter(|(_, kept, again)| is_file(kept) && !again.exists())
