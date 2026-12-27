@@ -5,6 +5,7 @@
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
 #endif
+#include "galaxy/atomic_file.h"
 #include "galaxy/path_text.h"
 
 #include "galaxy/mod_import.h"
@@ -305,8 +306,10 @@ bool note_file(const fs::path& file) {
     return false;
 }
 
-// An archive's single top folder (with only notes beside it) becomes the mod's folder; twice at most.
-void lift_top_folder(const fs::path& staging) {
+// An archive's single top folder (with only notes beside it) becomes the mod's folder; twice at most. False: a file of it could not
+// be moved, and the staging folder is no whole mod any more.
+bool lift_top_folder(const fs::path& staging) {
+    io::Patience patience;
     for (int pass = 0; pass < 2; ++pass) {
         std::error_code error;
         std::error_code walk_error;
@@ -329,20 +332,23 @@ void lift_top_folder(const fs::path& staging) {
             }
         }
         // An unread folder is not known to hold one folder only.
-        if (walk_error || !lift || only.empty()) return;
+        if (walk_error || !lift || only.empty()) return true;
         // The folder's contents up; a note whose name the folder also has stays the folder's.
         const fs::path moved = staging / from_utf8(".lifting");
-        fs::rename(only, moved, error);
-        if (error) return;
+        io::move_path(only, moved, error, patience);
+        if (error) return true;  // as it was unpacked
         walk_error.clear();
         for (auto it = fs::directory_iterator(moved, walk_error); !walk_error && it != fs::directory_iterator();
              it.increment(walk_error)) {
             const fs::path target = staging / it->path().filename();
             if (fs::exists(target, error)) fs::remove_all(target, error);
-            fs::rename(it->path(), target, error);
+            io::move_path(it->path(), target, error, patience);
+            if (error) return false;
         }
+        if (walk_error) return false;
         fs::remove_all(moved, error);
     }
+    return true;
 }
 
 // A file's path inside its mod folder, '/'-separated UTF-8.
@@ -740,7 +746,7 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
             result.findings = std::move(inner.findings);
             return fail("NOT IMPORTED: " + result.title);
         }
-        lift_top_folder(unpack.staging);
+        if (!lift_top_folder(unpack.staging)) return fail("CANNOT MOVE THE MOD INTO PLACE");
         const std::optional<galaxy::luma::Manifest> manifest = galaxy::luma::read_manifest(unpack.staging);
         if (!manifest || manifest->id != member.id) return fail("THIS DOWNLOAD IS DAMAGED. DOWNLOAD IT AGAIN");
     }
@@ -767,25 +773,26 @@ ImportResult import_pack(const fs::path& source, const fs::path& mods_folder, co
         fs::path previous;
         if (!in_play) {
             previous = staging_folder(packs, facts.id + "-previous");
-            fs::rename(final_folder, previous, error);
+            io::Patience soon{std::chrono::milliseconds(500)};  // in use for longer: the update waits for the next start
+            io::move_path(final_folder, previous, error, soon);
         }
         if (in_play || error) {
             const fs::path waiting = pending_folder(packs, facts.id);
             std::error_code pending_error;
             fs::remove_all(waiting, pending_error);
-            fs::rename(writer.staging, waiting, pending_error);
+            io::move_path(writer.staging, waiting, pending_error);
             if (pending_error) return fail("IN USE: " + facts.id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN");
             result.pending = true;
         } else {
-            fs::rename(writer.staging, final_folder, error);
+            io::move_path(writer.staging, final_folder, error);
             if (error) {
-                fs::rename(previous, final_folder, error);
+                io::move_path(previous, final_folder, error);
                 return fail("CANNOT MOVE THE MOD INTO PLACE");
             }
             fs::remove_all(previous, error);
         }
     } else {
-        fs::rename(writer.staging, final_folder, error);
+        io::move_path(writer.staging, final_folder, error);
         if (error) return fail("CANNOT MOVE THE MOD INTO PLACE");
     }
     names_on_the_disk(packs);
@@ -894,7 +901,12 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         result.ok = false;
         return result;
     }
-    if (!folder) lift_top_folder(writer.staging);
+    if (!folder && !lift_top_folder(writer.staging)) {
+        fs::remove_all(writer.staging, error);
+        result.ok = false;
+        result.message = "CANNOT MOVE THE MOD INTO PLACE";
+        return result;
+    }
     if (result.skipped != 0u && (luma_file || fs::is_regular_file(writer.staging / "luma.json", error))) {
         // A package is placed whole or not at all.
         refuse_skipped(result, utf8(source.filename()));
@@ -1000,14 +1012,15 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         const bool in_play = std::find(active.begin(), active.end(), result.id) != active.end();
         if (!in_play) {
             previous = staging_folder(mods_folder, result.id + "-previous");
-            fs::rename(final_folder, previous, error);
+            io::Patience soon{std::chrono::milliseconds(500)};  // in use for longer: the update waits for the next start
+            io::move_path(final_folder, previous, error, soon);
         }
         if (in_play || error) {
             // In use (Windows: a program has a file of it open): the update waits beside it for the next start.
             const fs::path waiting = pending_folder(mods_folder, result.id);
             std::error_code pending_error;
             fs::remove_all(waiting, pending_error);
-            fs::rename(writer.staging, waiting, pending_error);
+            io::move_path(writer.staging, waiting, pending_error);
             if (pending_error) {
                 fs::remove_all(writer.staging, error);
                 result.message = "IN USE: " + result.id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN";
@@ -1019,9 +1032,9 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         }
         result.replaced = true;
     }
-    if (!result.pending) fs::rename(writer.staging, final_folder, error);
+    if (!result.pending) io::move_path(writer.staging, final_folder, error);
     if (error) {
-        if (!previous.empty()) fs::rename(previous, final_folder, error);
+        if (!previous.empty()) io::move_path(previous, final_folder, error);
         fs::remove_all(writer.staging, error);
         result.message = "CANNOT MOVE THE MOD INTO PLACE";
         result.replaced = false;
@@ -1193,7 +1206,8 @@ bool remove_mod(const fs::path& mods_folder, const std::string& id, std::string*
 #endif
     // Moved aside first, so a folder whose files are open is left whole rather than half removed.
     const fs::path aside = staging_folder(mods_folder, id + "-removed");
-    fs::rename(folder, aside, error);
+    io::Patience soon{std::chrono::milliseconds(500)};  // the player waits for the answer
+    io::move_path(folder, aside, error, soon);
     if (error) {
         if (message != nullptr) *message = "IN USE: " + id + ". CLOSE ANY PROGRAM USING ITS FILES AND TRY AGAIN";
         return false;
@@ -1255,13 +1269,20 @@ void apply_pending_in(const fs::path& mods_folder) {
             leftovers.push_back(it->path());
         }
     }
+    io::Patience patience{std::chrono::milliseconds(2000)};  // for the whole start
     for (const auto& [aside, id] : set_aside) {
+        // The player's only copy while no folder has the mod's name: one that cannot be moved now stays for the next start.
         std::error_code move_error;
-        if (!fs::exists(mods_folder / from_utf8(id), move_error) && !move_error) {
-            fs::rename(aside, mods_folder / from_utf8(id), move_error);
-            if (!move_error) continue;
+        const fs::path folder = mods_folder / from_utf8(id);
+        if (fs::exists(folder, move_error)) {
+            leftovers.push_back(aside);
+        } else if (!move_error) {
+            io::move_path(aside, folder, move_error, patience);
+            if (move_error) {
+                std::fprintf(stderr, "[mods] %s could not go back into its folder after an update that was cut off (%s): it goes back at the next start\n",
+                             id.c_str(), move_error.message().c_str());
+            }
         }
-        leftovers.push_back(aside);
     }
     for (const fs::path& leftover : leftovers) {
         std::error_code remove_error;
@@ -1272,12 +1293,12 @@ void apply_pending_in(const fs::path& mods_folder) {
         const fs::path previous = staging_folder(mods_folder, id + "-previous");
         std::error_code move_error;
         if (fs::exists(folder, move_error)) {
-            fs::rename(folder, previous, move_error);
+            io::move_path(folder, previous, move_error, patience);
             if (move_error) continue;  // still in use: the next start
         }
-        fs::rename(update, folder, move_error);
+        io::move_path(update, folder, move_error, patience);
         if (move_error) {
-            fs::rename(previous, folder, move_error);
+            io::move_path(previous, folder, move_error);
             continue;
         }
         fs::remove_all(previous, move_error);

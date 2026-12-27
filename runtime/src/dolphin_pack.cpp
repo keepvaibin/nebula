@@ -228,16 +228,17 @@ std::string names_mark(std::span<const TextureName> names) {
 constexpr const char* kMark = "names";
 
 // The converted file made whole or not at all: a link, else a copy under another name that takes its own when it is done.
-bool link_or_copy(const fs::path& from, const fs::path& to) {
+bool link_or_copy(const fs::path& from, const fs::path& to, io::Patience& patience) {
     std::error_code error;
     fs::create_directories(to.parent_path(), error);
-    error.clear();
-    fs::create_hard_link(from, to, error);
-    if (!error) return true;
     const fs::path making = to.parent_path() / (to.filename().native() + fs::path(".copying").native());
-    error.clear();
-    fs::copy_file(from, making, fs::copy_options::overwrite_existing, error);
-    if (!error) fs::rename(making, to, error);
+    io::patiently(patience, error, [&](std::error_code& said) {
+        fs::create_hard_link(from, to, said);
+        if (!said) return;
+        said.clear();
+        fs::copy_file(from, making, fs::copy_options::overwrite_existing, said);
+        if (!said) fs::rename(making, to, said);
+    });
     if (!error) return true;
     std::error_code ignored;
     fs::remove(making, ignored);
@@ -307,6 +308,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
     std::sort(by_image.begin(), by_image.end(), [](const TextureName* a, const TextureName* b) { return a->image < b->image; });
 
     std::vector<fs::path> emptied;
+    io::Patience patience;  // a pack just unpacked: a virus scanner may still read its files
     for (const Source& source : sources) {
         std::error_code error;
         const fs::path inside = source.path.lexically_relative(source.moved ? kept : folder);  // in the pack
@@ -349,7 +351,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
                         continue;
                     }
                 }
-                if (link_or_copy(source.path, target)) {
+                if (link_or_copy(source.path, target, patience)) {
                     ++out.textures;
                 } else {
                     whole = false;
@@ -359,8 +361,7 @@ DolphinConversion convert_dolphin_pack(const fs::path& folder, std::span<const T
         }
         if (whole && !source.moved) {
             fs::create_directories(moved.parent_path(), error);
-            error.clear();
-            fs::rename(source.path, moved, error);
+            io::move_path(source.path, moved, error, patience);
             if (error) {
                 whole = false;
                 out.failed.push_back(source.relative);

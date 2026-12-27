@@ -8,6 +8,7 @@
 #include <sstream>
 
 #if defined(_WIN32)
+#include "galaxy/atomic_file.h"
 #include "galaxy/platform_paths.h"
 #include "galaxy/render/display_modes.h"
 
@@ -263,9 +264,13 @@ void write_list_file(const std::filesystem::path& file, const plan::List& list) 
         out << plan::list_text(list);
         if (!out) return;
     }
-    if (!MoveFileExW(part.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        std::filesystem::remove(part, error);
-    }
+    io::Patience patience{std::chrono::milliseconds(1000)};
+    io::patiently(patience, error, [&](std::error_code& said) {
+        if (!MoveFileExW(part.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            said.assign(static_cast<int>(GetLastError()), std::system_category());
+        }
+    });
+    if (error) std::filesystem::remove(part, error);
 }
 
 bool process_running(unsigned long id) {

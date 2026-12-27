@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <chrono>
 #include <new>
 #include <string>
@@ -331,6 +332,53 @@ bool test_file_states(const std::filesystem::path& root) {
 
 }  // namespace
 
+#if defined(_WIN32)
+// What was just written is held for a moment by a virus scanner: a move waits for it, for as long as it was given in all.
+bool test_moves_wait(const std::filesystem::path& root) {
+    using galaxy::io::Patience;
+    using std::chrono::milliseconds;
+    bool passed = true;
+    std::error_code error;
+    const std::filesystem::path pack = root / "moved" / "pack";
+    std::filesystem::create_directories(pack);
+    galaxy::test::put_bytes(pack / "a.dds", "first");
+    galaxy::test::put_bytes(pack / "b.dds", "second");
+    for (const bool folder : {false, true}) {
+        const std::filesystem::path from = folder ? pack : pack / "a.dds";
+        const std::filesystem::path to = folder ? root / "moved" / "placed" : pack / "c.dds";
+        const std::filesystem::path scanned = folder ? pack / "b.dds" : from;
+        const std::string what = folder ? "a folder with a held file" : "a held file";
+        {
+            galaxy::test::Held held(scanned);
+            Patience little{milliseconds(200)};
+            galaxy::io::move_path(from, to, error, little);
+            passed &= expect(held.ok() && error && little.left == milliseconds(0) && std::filesystem::exists(from) && !std::filesystem::exists(to),
+                             (what + " that stays held is left where it is").c_str());
+            galaxy::io::move_path(from, to, error, little);
+            passed &= expect(static_cast<bool>(error), (what + ": with the patience used up nothing more is waited for").c_str());
+        }
+        // Let go only once the first try was refused: no clock decides.
+        auto held = std::make_unique<galaxy::test::Held>(scanned);
+        Patience patience;
+        unsigned tries = 0u;
+        galaxy::io::patiently(patience, error, [&](std::error_code& said) {
+            std::filesystem::rename(from, to, said);
+            if (++tries == 2u) held.reset();
+        });
+        passed &= expect(!error && tries == 3u && patience.left == Patience{}.left - milliseconds(150) && !std::filesystem::exists(from) &&
+                             std::filesystem::exists(to),
+                         (what + " is moved once it is let go").c_str());
+    }
+    passed &= expect(galaxy::test::bytes_of(root / "moved" / "placed" / "c.dds") == "first" &&
+                         galaxy::test::bytes_of(root / "moved" / "placed" / "b.dds") == "second",
+                     "and whole");
+    Patience unused;
+    galaxy::io::move_path(root / "moved" / "nothing", root / "moved" / "there", error, unused);
+    passed &= expect(error && unused.left == Patience{}.left, "a file that is not there is not waited for");
+    return passed;
+}
+#endif
+
 int main() {
     bool passed = true;
     const std::filesystem::path root = galaxy::test_temp_path("galaxy_atomic_file_tests");
@@ -349,6 +397,7 @@ int main() {
     passed &= test_transient_lock_retries(root);
     passed &= test_held_lock_gives_up(root);
     passed &= test_no_temporary_attribute(root);
+    passed &= test_moves_wait(root);
 #endif
 
     passed &= expect(

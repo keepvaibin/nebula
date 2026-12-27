@@ -1506,7 +1506,7 @@ bool move_whole(const fs::path& from_path, const fs::path& to_path) {
     if (error) {
         return false;
     }
-    fs::rename(from, to, error);
+    io::move_path(from, to, error);
     if (error != std::errc::cross_device_link) {
         return !error;
     }
@@ -1709,17 +1709,17 @@ bool copy_folder_whole(const fs::path& from, const fs::path& to, const fs::path&
         }
         if (there) {
             fs::remove_all(before, error);
-            fs::rename(to, before, error);
+            io::move_path(to, before, error);
             if (error) {
                 fs::remove_all(making, error);
                 return false;
             }
         }
-        fs::rename(making, to, error);
+        io::move_path(making, to, error);
         if (error) {
             std::error_code ignored;
             if (there) {
-                fs::rename(before, to, ignored);
+                io::move_path(before, to, ignored);
             }
             fs::remove_all(making, ignored);
             return false;
@@ -2224,7 +2224,7 @@ ExportResult export_saves(const std::filesystem::path& save_root, const std::fil
             result.error = Error::kIo;
             return result;
         }
-        fs::rename(partial, file, error);
+        io::move_path(partial, file, error);
         if (error) {
             fs::remove(partial, error);
             result.error = Error::kIo;

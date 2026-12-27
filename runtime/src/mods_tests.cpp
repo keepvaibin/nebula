@@ -14,6 +14,7 @@
 #include "galaxy/mod_import.h"
 #include "galaxy/luma.h"
 #include "galaxy/test_files.h"
+#include "galaxy/test_wait.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/mod_xml.h"
 #include "galaxy/mod_crash.h"
@@ -732,6 +733,21 @@ bool luma_import() {
                          !fs::exists(tidy / ".importing-cut-4000000000-1") && !fs::exists(tidy / ".importing-kept-previous-4000000000-2") &&
                          fs::exists(tidy / "kept" / "luma.json") && fs::exists(tidy / ".importing-odd" / "a.txt"),
                      "a cut-off update's mod goes back and its staging goes");
+#if defined(_WIN32)
+        // The same with a file of the moved-aside mod held by another program: it is the player's only copy, and waits whole.
+        const fs::path aside = tidy / ".importing-only-previous-4000000000-3";
+        write(aside / "a.txt", "a");
+        write(aside / "luma.json", "{}");
+        {
+            galaxy::test::Held held(aside / "luma.json");  // a deletion would have taken a.txt before it stops here
+            galaxy::mods::apply_pending_updates(tidy);
+            ok &= expect(held.ok() && fs::exists(aside / "a.txt") && fs::exists(aside / "luma.json") && !fs::exists(tidy / "only"),
+                         "a cut-off update's mod that is held stays whole");
+        }
+        galaxy::mods::apply_pending_updates(tidy);
+        ok &= expect(fs::exists(tidy / "only" / "a.txt") && fs::exists(tidy / "only" / "luma.json") && !fs::exists(aside),
+                     "and goes back at the next start");
+#endif
     }
     const auto version_in = [](const fs::path& folder) {
         std::ifstream in(folder / "layers" / "layer" / "files" / "a.txt");
@@ -1395,6 +1411,26 @@ bool texture_names() {
                      read_all(pack / ".dolphin" / "unmatched.txt").find("tex1_64x64_0000000000009999_6.png") != std::string::npos,
                  "originals kept in .dolphin/, emptied folders gone, the unmatched listed");
     ok &= expect(!has_dolphin_files(pack) && convert_dolphin_pack(pack, names()).files == 0u, "converted once");
+#if defined(_WIN32)
+    // A pack just unpacked: a virus scanner holds one of its files for a moment, and the pack is whole all the same.
+    {
+        const fs::path fresh = galaxy::test_temp_path("nebula_tex1_scanned");
+        fs::remove_all(fresh, ec);
+        write(fresh / "RMGE01" / "tex1_16x16_0000000000002222_000000000000aaaa_9.png", "icon a");
+        std::optional<galaxy::test::Held> held(std::in_place, fresh / "RMGE01" / "tex1_16x16_0000000000002222_000000000000aaaa_9.png");
+        ok &= expect(held->ok(), "a file of the new pack is held");
+        std::thread scanner([&held] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            held.reset();
+        });
+        const DolphinConversion scanned = convert_dolphin_pack(fresh, names());
+        scanner.join();
+        ok &= expect(scanned.files == 1u && scanned.textures == 1u && scanned.failed.empty() && !dolphin_pack_waits(fresh, names()) &&
+                         read_all(fresh / "RMGE01" / "IconA.png") == "icon a",
+                     "a file held for a moment is converted with the rest");
+        fs::remove_all(fresh, ec);
+    }
+#endif
 
     // C-10: whatever stops a conversion, the next start ends with every picture usable.
     {
@@ -1768,33 +1804,37 @@ bool crash_record_files() {
     ok &= expect(!fs::exists(root / "mods" / ".crashed_at_start"), "a start done clears its mods");
     ok &= expect(galaxy::mods::take_safe_start(true) == galaxy::mods::SafeStart::kNo, "taken once a process");
 
-    // A file another program holds for a moment is waited for, not read as empty.
-    const auto let_go_soon = [](std::optional<galaxy::test::Held>& held) {
-        return std::thread([&held] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(120));
-            held.reset();
+    // A file another program holds for a moment is waited for, not read as empty. The thread that lets it go can come later than
+    // the reader's whole patience on a busy machine: such a try says nothing, and the next one is made.
+    const auto waited_for = [](const fs::path& file, const std::string& words, const auto& read) {
+        return galaxy::test_wait([&] {
+            write(file, words);
+            std::optional<galaxy::test::Held> held(std::in_place, file);
+            if (!held->ok()) return false;
+            std::thread release([&held] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                held.reset();
+            });
+            const bool whole = read();
+            release.join();
+            return whole;
         });
     };
     const fs::path listed = root / "mods" / ".crashed_at_start";
-    write(listed, "m.two\n");
-    {
-        std::optional<galaxy::test::Held> held(std::in_place, listed);
-        ok &= expect(held->ok(), "the list of mods that crashed is held");
-        std::thread release = let_go_soon(held);
-        const std::string done[] = {"m.two"};
-        galaxy::mods::note_start_done(done);
-        release.join();
-    }
-    ok &= expect(!fs::exists(listed), "a held list of crashed mods is waited for");
-    write(root / "mods" / ".crash", "nebula crash 1\nphase start\ncode 0\nmod m.one\n");
-    {
-        std::optional<galaxy::test::Held> held(std::in_place, root / "mods" / ".crash");
-        ok &= expect(held->ok(), "the crash record is held");
-        std::thread release = let_go_soon(held);
-        const std::optional<Record> late = mc::take(root / "mods" / ".crash");
-        release.join();
-        ok &= expect(late && late->mod == "m.one", "a held crash record is waited for");
-    }
+    ok &= expect(waited_for(listed, "m.two\n",
+                            [&listed] {
+                                const std::string done[] = {"m.two"};
+                                galaxy::mods::note_start_done(done);
+                                std::error_code error;
+                                return !fs::exists(listed, error) && !error;
+                            }),
+                 "a held list of crashed mods is waited for");
+    ok &= expect(waited_for(root / "mods" / ".crash", "nebula crash 1\nphase start\ncode 0\nmod m.one\n",
+                            [&root] {
+                                const std::optional<Record> late = mc::take(root / "mods" / ".crash");
+                                return late && late->mod == "m.one";
+                            }),
+                 "a held crash record is waited for");
     // Still held: what could not be read is not written over.
     const fs::path layers = root / "mods" / ".cooked" / "code-layers";
     write(layers, "m.one\that\n");

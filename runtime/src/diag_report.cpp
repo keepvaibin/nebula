@@ -3,6 +3,7 @@
 // diag_report.h: the report's schema, the log tail's stripping, the one HTTPS POST and the host modes.
 #include "galaxy/diag_report.h"
 
+#include "galaxy/atomic_file.h"
 #include "galaxy/benchmark_stats.h"
 #include "galaxy/diag_endpoint.h"
 #include "galaxy/strict_json.h"
@@ -397,7 +398,7 @@ bool write_file(const std::filesystem::path& path, const void* data, std::size_t
         if (!file) return false;
     }
     std::error_code error;
-    std::filesystem::rename(part, path, error);
+    io::move_path(part, path, error);
     if (error) std::filesystem::remove(part, error);
     return !error;
 }

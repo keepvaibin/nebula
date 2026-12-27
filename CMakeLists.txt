@@ -1446,4 +1446,9 @@ if(Python3_EXECUTABLE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_path_text.py")
     add_test(NAME galaxy_path_text_check_tests
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_path_text_test.py")
+    # A finished file is put in place by one function, which waits while another program holds it (atomic_file.h).
+    add_test(NAME galaxy_file_moves_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_moves.py")
+    add_test(NAME galaxy_file_moves_check_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_file_moves_test.py")
 endif()
