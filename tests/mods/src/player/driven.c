@@ -68,10 +68,10 @@ static int32_t make_at(float side_by, LumaActor* out) {
 static void first(void) {
     lt_fact("made", (make_at(200.0f, &a) == LUMA_OK) + (make_at(-200.0f, &b) == LUMA_OK));
     static const LumaPlayerConstant high[2] = {{"mJumpHeight", 0, 40.0f}, {"mJumpHeight", 1, 40.0f}};
-    LumaPlayerTuning tuning = {(uint32_t)sizeof(tuning), 2u, high};
+    LumaPlayerTuning tuning = {(uint32_t)sizeof(tuning), high, 2u};
     lt_fact("tune", player->set_tuning(lt_mod, b, &tuning));
     static const LumaPlayerConstant wrong[1] = {{"mNoSuchNumber", 0, 1.0f}};
-    LumaPlayerTuning bad = {(uint32_t)sizeof(bad), 1u, wrong};
+    LumaPlayerTuning bad = {(uint32_t)sizeof(bad), wrong, 1u};
     lt_fact("unknown", player->set_tuning(lt_mod, a, &bad));
     bad.count = LUMA_PLAYER_TUNING_MOST + 1u;
     lt_fact("many", player->set_tuning(lt_mod, a, &bad));

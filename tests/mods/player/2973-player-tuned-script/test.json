@@ -1,0 +1,52 @@
+{
+  "harness": 1,
+  "name": "2973-player-tuned-script",
+  "about": "player 1.2 from LumaScript: a list of the player's numbers reaches set_tuning, and the tuned extra player jumps higher than the other",
+  "proves": [
+    "services.player"
+  ],
+  "mods": [
+    "../mods/pl-script"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.pl-script.shot",
+        "is": true
+      },
+      "picture": "jump",
+      "timeout": 3600
+    },
+    {
+      "after": {
+        "fact": "mod.pl-script.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 3600
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.pl-script.tuned",
+      "is": true
+    },
+    {
+      "fact": "mod.pl-script.jumped",
+      "is": true
+    },
+    {
+      "fact": "mod.pl-script.higher",
+      "is": true
+    },
+    {
+      "fact": "mod.pl-script.done",
+      "is": true
+    }
+  ]
+}
