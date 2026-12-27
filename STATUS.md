@@ -1,6 +1,6 @@
 # Nebula native plan: status
 
-Written 2026-12-26 22:58. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
+Written 2026-12-27 11:15. If this time is more than three hours old, the work has stopped: open the session and send the word continue.
 
 Steps landed: 167 of 173 (97%).
 
@@ -46,7 +46,7 @@ None yet.
 
 | Id | State | Kind | Check | Renderer | Traced to | Seen |
 | --- | --- | --- | --- | --- | --- | --- |
-| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 2 |
+| R-001 | open | fail | tour/d3d12 | d3d12 | step S1.1 commit abc | 1 |
 
 ## For the owner to check by hand
 
@@ -548,7 +548,7 @@ No tool was mended.
 - 2026-12-17 D-28: Compressed shader programs (locked decision 6.1, miniz in runtime/src/render) are waived for v2: shader programs ship as they are built (because the owner's sign-off of 2026-12-17 (UNIFIED-DIRECTIVE-2026-12-17, item 4) waives the optional extra)
 - 2026-12-17 D-28: BC6H sky transcoding (locked decision 6.3) is waived for v2 (because the owner's sign-off of 2026-12-17 waives it; Agent 2's retirement of the dead sky (A-002, C-02) takes its place)
 
-## Checks changed during the run (504)
+## Checks changed during the run (507)
 
 - 2026-11-22 S0.1.3 tools/verify/console_census.py: the open group gx_sections counts the four section names GXMT, GXTG, GXTM and GXWP with a ceiling of 31, and the closed group fifo excludes only those four whole words (allowed by docs/engine/FRAME-MODEL.md section 2.9)
 - 2026-11-22 U-unattended tools/gate/main_push_guard.py: the guard also refuses a push of a branch named plant/... (allowed by docs/plan/native/TOOL-MEND-PLANTS.md, how a plant is kept from ever landing)
@@ -1054,6 +1054,9 @@ No tool was mended.
 - 2026-12-26 v2.0.1 tools/gate/tests/pinned_downloads_test.py: the plant that dropped a digest check drops the LLVM source's, the one still fetched in a workflow's own step; kept downloads, tools/pinned_download.sh, tools/fetch_commit.sh and the kept LLVM's digests are held too (allowed by the order of 2026-12-26, item 14)
 - 2026-12-26 v2.0.1 tools/gate/tests/pinned_tools_test.py: new: the scripts behind the workflows' caches, each shown a damaged, a foreign and a missing copy (allowed by the order of 2026-12-26, item 14)
 - 2026-12-26 v2.0.1 .github/workflows/release-join.yml: new: a run by hand that joins the signed Android app from the unsigned one on the draft and its signature, holds it against the release PC's SHA-256 and apksigner, and adds it to the draft through tools/release_upload.sh (allowed by the order of 2026-12-26, item 14)
+- 2026-12-27 v2.0.1 tests/mods/world/{2454-mesh,2471-view,2481-post,2491-native}/refs, tests/mods/modlog/3124-notices/refs, tests/mods/materials/{3301-material-spheres,3302-material-stripes}, tests/mods/ui/3814-ui-position: reference pictures renewed on Direct3D 12, Vulkan and Direct3D 11; the limits stay (allowed by the order of 2026-12-27)
+- 2026-12-27 v2.0.1 tests/mods/mods/{2265-stack-long,2265b-stack-long-phone}/refs: reference pictures renewed on Direct3D 12, Vulkan and Direct3D 11; the limits stay (allowed by the order of 2026-12-27 on the wording)
+- 2026-12-27 v2.0.1 tests/mods/consent/{6410-why-french,6411-why-fallback}/test.json: the expected French and Spanish sentence of the internet permission is the new wording (allowed by the order of 2026-12-27 on the wording)
 
 ## Tool faults
 
