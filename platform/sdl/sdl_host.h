@@ -11,7 +11,9 @@
 #include "galaxy/menu_pads.h"
 #include "galaxy/render/variable_refresh.h"
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace galaxy::sdl {
@@ -145,6 +147,23 @@ struct PadHardware {
     bool light = false;     // a light whose colour can be set
     bool motors = false;
     bool wireless = false;
+    std::array<char, 64> name{};  // as the system tells it: UTF-8, ended by a 0
+
+    // Past the room it is cut between two characters.
+    void call(const char* text) noexcept {
+        name = {};
+        std::size_t length = 0;
+        while (text != nullptr && text[length] != '\0' && length < name.size()) {
+            ++length;
+        }
+        if (length == name.size()) {
+            --length;
+            while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0u) == 0x80u) {
+                --length;
+            }
+        }
+        std::copy_n(text, length, name.begin());
+    }
 };
 
 struct InputState {

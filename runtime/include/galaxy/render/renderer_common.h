@@ -208,6 +208,8 @@ inline constexpr unsigned kSceneConversionConstantCount = 7u;
 // A test's run (GALAXY_TEST_WIDE_SCENE under the harness) keeps the scene in the wide targets HDR output uses, on a
 // display with no HDR: D3D12 and Vulkan, read once.
 [[nodiscard]] bool test_wide_scene() noexcept;
+// A test run's extension asks for them (NebulaHostExtension.wide_scene); set before the renderer starts.
+void set_test_wide_scene(bool wide) noexcept;
 
 [[nodiscard]] SceneConversionShaderConstants make_scene_conversion_constants(std::uint8_t channels, float src_x, float src_y,
                                                                              float step_x, float step_y, float limit_x = 0.0f,

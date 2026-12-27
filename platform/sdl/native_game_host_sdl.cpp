@@ -29,6 +29,7 @@
 #include "galaxy/runtime_settings.h"
 #include "galaxy/tilt.h"
 
+#include <luma_input.h>
 #if !defined(NEBULA_HOST_NATIVE_APPLE)
 #include <SDL3/SDL.h>
 #endif
@@ -725,7 +726,9 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         if (galaxy::luma_input::hardware_wanted() && !given.given) {
             const std::size_t infos = galaxy::host::connected_controllers(s_infos);
             for (std::size_t i = 0; i < infos; ++i) {
-                if (state.hardware[s_infos[i].slot].wireless) s_infos[i].link = in::ControllerLink::Wireless;
+                const sdl::PadHardware& hardware = state.hardware[s_infos[i].slot];
+                if (hardware.wireless) s_infos[i].link = in::ControllerLink::Wireless;
+                if (hardware.name[0] != '\0') s_infos[i].model = hardware.name.data();
             }
             publish.infos = std::span<const in::ControllerInfo>(s_infos.data(), infos);
         }

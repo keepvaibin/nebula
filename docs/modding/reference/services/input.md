@@ -346,7 +346,7 @@ Its size in version 1.1 is 24 bytes.
 | `int32_t battery` | Percent, 0 to 100; -1: it does not say. |
 | `uint32_t charging` | 1: on its cable and charging. |
 | `uint32_t wireless` | 1: Bluetooth or a radio receiver. |
-| `char model[LUMA_INPUT_MODEL_MOST]` | UTF-8, ends in 0. |
+| `char model[LUMA_INPUT_MODEL_MOST]` | The name the system gives it, to show; its kind is `icons`. UTF-8, ends in 0. |
 
 ### `LumaInputKey`
 

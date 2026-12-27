@@ -54,6 +54,8 @@ std::uint32_t g_worker_threads = 0u;
 std::uint32_t g_state_budget_mb = 0u;
 std::uint32_t g_device_rebuild_delay_ms = 0u;
 std::uint32_t g_run_all = 0u;
+bool g_wide_scene = false;
+std::string g_xr_runtime;
 
 void* load_library(const std::filesystem::path& file, std::string& error) {
 #if defined(_WIN32)
@@ -159,6 +161,8 @@ bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExt
         }
         g_device_rebuild_delay_ms = std::max(g_device_rebuild_delay_ms, kept.device_rebuild_delay_ms);
         g_run_all = g_run_all != 0u || kept.run_all != 0u ? 1u : 0u;
+        g_wide_scene = g_wide_scene || kept.wide_scene != 0u;
+        if (g_xr_runtime.empty() && kept.xr_runtime != nullptr) g_xr_runtime = kept.xr_runtime;
     }
     return true;
 }
@@ -181,6 +185,14 @@ std::uint32_t disc_read_delay_us() noexcept {
 
 std::uint32_t read_ahead_delay_steps() noexcept {
     return g_read_ahead_delay_steps;
+}
+
+bool wide_scene() noexcept {
+    return g_wide_scene;
+}
+
+const char* xr_runtime() noexcept {
+    return g_xr_runtime.c_str();
 }
 
 bool unreadable(const char* name) noexcept {

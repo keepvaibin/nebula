@@ -436,6 +436,9 @@ NEBULA_EXTENSION_EXPORT const NebulaHostExtension* nebula_extension_attach(const
     e.vram_budget_mb = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_VRAM_BUDGET_MB", 0u));
     e.disc_read_delay_us = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_DISC_DELAY_US", 0u));
     e.read_ahead_delay_steps = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_READ_DELAY_STEPS", 0u));
+    e.wide_scene = env("GALAXY_TEST_WIDE_SCENE").has_value() ? 1u : 0u;
+    static const std::string xr_runtime = env("GALAXY_TEST_XR_RUNTIME").value_or(std::string());
+    e.xr_runtime = xr_runtime.empty() ? nullptr : xr_runtime.c_str();
     e.save_write_delay_us = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_SAVE_DELAY_US", 0u));
     e.device_rebuild_delay_ms = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_REBUILD_DELAY_MS", 0u));
     e.state_budget_mb = static_cast<std::uint32_t>(env_u64("GALAXY_TEST_STATE_BUDGET_MB", 0u));

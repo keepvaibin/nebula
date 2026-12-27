@@ -59,6 +59,8 @@ Measured on a desktop PC (RTX 5090) in Good Egg Galaxy with no frame limit, the 
 | 8 | 2.0 ms | 1.4 MB |
 | 15 | 2.8 ms | 1.5 MB |
 
+A phone has far less to give. On a Samsung Galaxy M32 the game keeps 60 frames a second with 4 extra players, and runs at about a third of its speed with 8.
+
 ## Limits and constants
 
 | Name | Value | Description |

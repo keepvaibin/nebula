@@ -5,6 +5,8 @@
 #include "pad_hardware_sdl.h"
 
 #include <cstdio>
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -73,6 +75,14 @@ int main() {
     check(sdl::pad_hardware_of(lit).light && sdl::pad_hardware_of(lit).motors, "one with a light and motors says so");
     check(!sdl::pad_hardware_of(plain).light && sdl::pad_hardware_of(plain).motors, "one without a light says so");
     check(!sdl::pad_hardware_of(lit).wireless, "a controller in the machine is not wireless");
+    check(std::string_view(sdl::pad_hardware_of(lit).name.data()) == "Nebula test pad", "its name is the system's");
+    sdl::PadHardware named;
+    named.call(nullptr);
+    check(named.name[0] == '\0', "a controller without a name");
+    named.call((std::string(62, 'a') + "\xC3\xA9").c_str());
+    check(std::string_view(named.name.data()) == std::string(62, 'a'), "a long name is cut between two characters");
+    named.call(std::string(63, 'a').c_str());
+    check(std::string_view(named.name.data()) == std::string(63, 'a'), "a name that just fits is whole");
 
     // Two players on one controller: each motor at the strongest; the other controller is nobody's.
     const sdl::Motors motors{{{lit_id, 65535u, 0u}, {lit_id, 100u, 2000u}, {0u, 0u, 0u}, {0u, 0u, 0u}}};

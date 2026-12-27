@@ -56,6 +56,9 @@
  ],
  "expect": [
   {
+   "log": "reading a mod's imports"
+  },
+  {
    "fact": "mod.w7-refuse.started",
    "is": true
   },
