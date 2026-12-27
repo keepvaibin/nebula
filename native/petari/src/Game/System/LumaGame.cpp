@@ -259,7 +259,7 @@ namespace luma {
                 if (pBecomes != nullptr && !textIn(pMod, pBecomes, becomes, sizeof(becomes))) {
                     return badArgument(pMod, pWhere, "becomes");
                 }
-                return NebulaMods::setObjectChange(static_cast< int32_t >(where), object, orNull(becomes)) == 0
+                return NebulaMods::setObjectChange(static_cast< int32_t >(where), object, orNull(becomes), pMod) == 0
                            ? LUMA_OK
                            : badArgument(pMod, pWhere, "object");
             }

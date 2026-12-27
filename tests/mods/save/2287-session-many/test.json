@@ -1,0 +1,39 @@
+{
+  "harness": 1,
+  "name": "2287-session-many",
+  "about": "sixty session saves in a row, each a reset of the game: the memory of the scenes before them goes back",
+  "proves": [
+    "services.save.session"
+  ],
+  "mods": [
+    "../mods/jm-session-many"
+  ],
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "memory": 1,
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-session-many.resets",
+        "is": 60
+      },
+      "timeout": 30000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-session-many.resets",
+      "is": 60
+    },
+    {
+      "fact": "process.memory",
+      "field": "bytes",
+      "rises_at_most": 1200000000
+    }
+  ]
+}

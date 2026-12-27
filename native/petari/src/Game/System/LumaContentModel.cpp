@@ -2112,6 +2112,18 @@ namespace luma {
                                                                           : nullptr;
             }
 
+            const char* inStore(const LumaMod* pMod, const char* pName, const char* pOwn) {
+                if (MR::isEqualString(pName, pOwn) || MR::isExistModelArchive(pName)) {
+                    return pName;
+                }
+                if (pMod != nullptr && sKernel != nullptr) {
+                    sayContent(pMod, cMissingModelCode, "Content.MissingModel", MR::getHashCode(pName), "found", pName, nullptr, nullptr);
+                } else {
+                    nebula_log("mods: there is no model %s to show for %s; the placeholder is drawn\n", pName, pOwn);
+                }
+                return MR::isExistModelArchive(cPlaceholder) ? cPlaceholder : pOwn;
+            }
+
             const LumaServiceProvider* provider() { return &cProvider; }
         }
     }

@@ -12,6 +12,7 @@
 #include "Game/System/NebulaMods.hpp"
 #include <cstring>
 #include <nebula_geometry.hpp>
+#include "Game/System/LumaContentModel.hpp"
 #include "Game/System/LumaCore.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/NebulaArena.hpp"
@@ -101,10 +102,13 @@ namespace {
             return nullptr;
         }
 
-        const char* pShown = NebulaMods::objectBecomes(NEBULA_OBJECTS_DISPLAY_MODEL, cDummyDisplayModelInfoTable[modelId].mName);
+        const LumaMod* pMod = nullptr;
+        const char* const pOwn = cDummyDisplayModelInfoTable[modelId].mName;
+        const char* pShown = NebulaMods::objectBecomes(NEBULA_OBJECTS_DISPLAY_MODEL, pOwn, &pMod);
         if (pShown == nullptr) {
             return nullptr;
         }
+        pShown = luma::content::model::inStore(pMod, pShown, pOwn);  // a mod's name of no model never ends the game
         modelId = ::findOrAddRow(pShown, modelId);
 
         const DummyDisplayModelInfo* pInfo = &::getRow(modelId);
@@ -137,11 +141,12 @@ DummyDisplayModel::DummyDisplayModel(LiveActor* pHost, const DummyDisplayModelIn
 void DummyDisplayModel::init(const TableIter& rIter) {
     PartsModel::init(rIter);
 
-    if (mModelInfo->mAnim != nullptr) {
+    // A mod's model has the row's place, not always its animations.
+    if (mModelInfo->mAnim != nullptr && MR::isBckExist(this, mModelInfo->mAnim)) {
         MR::startBck(this, mModelInfo->mAnim);
     }
 
-    if (mModelInfo->mHasColorChange) {
+    if (mModelInfo->mHasColorChange && MR::isBrkExist(this, "ColorChange")) {
         MR::startBrk(this, "ColorChange");
         MR::setBrkFrameAndStop(this, mBrkFrame);
     }

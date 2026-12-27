@@ -1,0 +1,44 @@
+{
+  "harness": 1,
+  "name": "7227-shown-names",
+  "about": "every still model of a stage changed to a name of no model, of a layout and of a model without its animations, the stage loaded after each: a placeholder, a line in the mod log, and the game goes on",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/jm-shown-names"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-shown-names.done",
+        "is": 1
+      },
+      "timeout": 12000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-shown-names.done",
+      "is": 1
+    },
+    {
+      "fact": "mod.jm-shown-names.refused",
+      "absent": true
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "jm-shown-names",
+        "code": 621
+      },
+      "when": "any"
+    }
+  ]
+}

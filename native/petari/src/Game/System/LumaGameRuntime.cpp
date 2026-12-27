@@ -701,11 +701,14 @@ namespace luma {
 
         void setKernel(const LumaServiceKernel* pKernel) { more::sKernel = pKernel; }
 
-        bool runtimeObjectChange(s32 where, const char* pName, const char** ppBecomes) {
+        bool runtimeObjectChange(s32 where, const char* pName, const char** ppBecomes, const LumaMod** ppOwner) {
             using namespace more;
             for (u32 i = sObjectNum; i > 0; i--) {
                 const ObjectChange& rChange = sObjects[i - 1];
                 if (static_cast< s32 >(rChange.mWhere) == where && MR::isEqualStringCase(rChange.mObject, pName)) {
+                    if (ppOwner != nullptr) {
+                        *ppOwner = rChange.mOwner;
+                    }
                     // A name changed to itself shows the original.
                     *ppBecomes = rChange.mBecomes[0] == 0 ? nullptr
                                  : MR::isEqualStringCase(rChange.mBecomes, pName) ? pName

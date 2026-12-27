@@ -20,7 +20,8 @@ namespace luma {
 
         // game.change_object's word for NebulaMods::objectBecomes: true when a running change covers `pName` there,
         // *ppBecomes the name to make (null: nothing).
-        bool runtimeObjectChange(s32 where, const char* pName, const char** ppBecomes);
+        // *ppOwner (when asked) the mod whose change it is.
+        bool runtimeObjectChange(s32 where, const char* pName, const char** ppBecomes, const LumaMod** ppOwner = nullptr);
 
         namespace more {
             extern const LumaServiceKernel* sKernel;

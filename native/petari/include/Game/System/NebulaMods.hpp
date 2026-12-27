@@ -6,6 +6,7 @@
 #include "Game/Util/TextRuns.hpp"
 
 class LiveActor;
+struct LumaMod;
 
 // The game's side of the mods' rows (nebula_mod_api.h). An event nothing waits for is one load and one branch.
 namespace NebulaMods {
@@ -64,7 +65,8 @@ namespace NebulaMods {
     bool mapSpot(const char* pGalaxy, f32* pX, f32* pY, s32* pDome);
 
     // What a mod has made of an object of the game's, where `where` (NEBULA_OBJECTS_*) is: its own name unchanged, another's, or null: gone.
-    const char* objectBecomes(s32 where, const char* pName);
+    // *ppOwner (when asked): the mod that says so, null when it is not known (a mod of the old API) or none does.
+    const char* objectBecomes(s32 where, const char* pName, const LumaMod** ppOwner = nullptr);
     // Steps of play, from what mods say of a comet mission; 0: they say nothing.
     u32 cometTimeLimit(const char* pGalaxy, s32 mission);
     // The old mod API's set_comet_schedule and set_comet_time_limit, for the game service (LumaGame.cpp): the same
@@ -77,7 +79,7 @@ namespace NebulaMods {
     int32_t addGalaxy(const NebulaGalaxy* pGalaxy);
     int32_t addHungryLuma(const char* pGalaxy, int32_t slot, int32_t starBits);
     int32_t setEventFlag(const char* pName, int32_t kind, int32_t a, int32_t b, const char* pFirst, const char* pSecond);
-    int32_t setObjectChange(int32_t where, const char* pObject, const char* pBecomes);
+    int32_t setObjectChange(int32_t where, const char* pObject, const char* pBecomes, const LumaMod* pOwner);
     // The journey, if a mod says: the stage named, or the game's own.
     const char* firstStage();
     s32 firstMission();

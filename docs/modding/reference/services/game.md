@@ -399,7 +399,7 @@ game.set_object_change(where: u32, object: text, becomes: text) -> bool
 int32_t set_object_change(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
 ```
 
-In the mod's start. Where `where` (a `LumaGameObjectsIn`) names `object`, the game makes `becomes` instead, or nothing for a null or "" becomes. The mod highest on the list wins. `LUMA_OK`; after the mod's start: `LUMA_E_STATE` (reported); a where out of range, a null or "" object: `LUMA_E_ARGUMENT` (reported).
+In the mod's start. Where `where` (a `LumaGameObjectsIn`) names `object`, the game makes `becomes` instead, or nothing for a null or "" becomes. The mod highest on the list wins. A becomes the game does not know: nothing is placed; a still model shows the placeholder (`Content.MissingModel` in the mod log); a treasure box holds what it held. `LUMA_OK`; after the mod's start: `LUMA_E_STATE` (reported); a where out of range, a null or "" object: `LUMA_E_ARGUMENT` (reported).
 
 ### `set_comet_schedule`
 

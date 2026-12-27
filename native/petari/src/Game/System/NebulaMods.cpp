@@ -329,16 +329,21 @@ namespace {
         s32 mWhere;
         const char* mObject;
         const char* mBecomes;
+        const LumaMod* mOwner;  // null: a mod of the old API
     };
     List< ObjectChange > sObjectChanges;
 
-    int32_t apiSetObjectChange(int32_t where, const char* pObject, const char* pBecomes) {
+    int32_t addObjectChange(int32_t where, const char* pObject, const char* pBecomes, const LumaMod* pOwner) {
         if (where < 0 || where >= NEBULA_OBJECTS_IN_COUNT || pObject == nullptr || pObject[0] == '\0') {
             return -1;
         }
-        const ObjectChange change = {where, copyText(pObject), pBecomes != nullptr ? copyText(pBecomes) : nullptr};
+        const ObjectChange change = {where, copyText(pObject), pBecomes != nullptr ? copyText(pBecomes) : nullptr, pOwner};
         sObjectChanges.add(change);
         return 0;
+    }
+
+    int32_t apiSetObjectChange(int32_t where, const char* pObject, const char* pBecomes) {
+        return addObjectChange(where, pObject, pBecomes, nullptr);
     }
 
     struct CometLimit {
@@ -656,15 +661,21 @@ namespace NebulaMods {
         luma::player::stageFrame();
     }
 
-    const char* objectBecomes(s32 where, const char* pName) {
+    const char* objectBecomes(s32 where, const char* pName, const LumaMod** ppOwner) {
+        if (ppOwner != nullptr) {
+            *ppOwner = nullptr;
+        }
         // A change made during play (svc.game 1.2) covers one made at the start.
-        if (const char* pBecomes = nullptr; luma::game::runtimeObjectChange(where, pName, &pBecomes)) {
+        if (const char* pBecomes = nullptr; luma::game::runtimeObjectChange(where, pName, &pBecomes, ppOwner)) {
             return pBecomes;
         }
         // The last said is the mod highest on the list's.
         for (int i = sObjectChanges.mCount - 1; i >= 0; i--) {
             const ObjectChange& rChange = sObjectChanges.mItems[i];
             if (rChange.mWhere == where && MR::isEqualStringCase(rChange.mObject, pName)) {
+                if (ppOwner != nullptr) {
+                    *ppOwner = rChange.mOwner;
+                }
                 return rChange.mBecomes;
             }
         }
@@ -691,8 +702,8 @@ namespace NebulaMods {
         return apiSetEventFlag(pName, kind, a, b, pFirst, pSecond);
     }
 
-    int32_t setObjectChange(int32_t where, const char* pObject, const char* pBecomes) {
-        return apiSetObjectChange(where, pObject, pBecomes);
+    int32_t setObjectChange(int32_t where, const char* pObject, const char* pBecomes, const LumaMod* pOwner) {
+        return addObjectChange(where, pObject, pBecomes, pOwner);
     }
 
     u32 cometTimeLimit(const char* pGalaxy, s32 mission) {

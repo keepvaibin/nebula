@@ -33,6 +33,9 @@ namespace luma {
             // anim's play_on_model (animation.md 7): the part that draws the mod's open model `handle`, null while
             // nothing shows; *pOpen: the handle is one of the mod's open ones. Game thread.
             LiveActor* partOf(const LumaMod* pMod, LumaHandle handle, bool* pOpen);
+            // A model a mod names in place of the game's `pOwn` (game.set_object_change, change_object): its name, or for one in
+            // no store the placeholder's (Content.MissingModel in the mod log, the mod's when `pMod` is known). Game thread.
+            const char* inStore(const LumaMod* pMod, const char* pName, const char* pOwn);
             // The service's provider, registered by luma::services::provideOwn.
             const LumaServiceProvider* provider();
         }

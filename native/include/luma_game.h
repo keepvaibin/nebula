@@ -160,8 +160,10 @@ typedef struct LumaGameService {
        LUMA_E_ARGUMENT, reported. */
     int32_t (*set_event_flag)(const LumaMod* mod, const LumaGameFlag* flag);
     /* 1.0. In the mod's start. Where `where` (a LumaGameObjectsIn) names `object`, the game makes `becomes` instead,
-       or nothing for a null or "" becomes. The mod highest on the list wins. LUMA_OK; after the mod's start:
-       LUMA_E_STATE, reported; a where out of range, a null or "" object: LUMA_E_ARGUMENT, reported. */
+       or nothing for a null or "" becomes. The mod highest on the list wins. A becomes the game does not know: nothing
+       is placed; a still model shows the placeholder (Content.MissingModel in the mod log); a treasure box holds what it
+       held. LUMA_OK; after the mod's start: LUMA_E_STATE, reported; a where out of range, a null or "" object:
+       LUMA_E_ARGUMENT, reported. */
     int32_t (*set_object_change)(const LumaMod* mod, uint32_t where, const char* object, const char* becomes);
     /* 1.0. In the mod's start. Dome `dome`'s comets, in the order they come, for the session: domes 1 to 6 are the
        game's (their own schedule is replaced), and a mod adds dome 7 and up, each after the one before it. The last

@@ -404,7 +404,8 @@ void GameSystem::updateSceneController() {
     // After the scene: what it asked for this frame starts now, not a frame later.
     mObjHolder->updateAudioSystem();
 
-    NebulaHost::gameContext(NEBULA_CONTEXT_SCREEN_COVERED, MR::isScreenCoveredByWipe() ? 1 : 0);
+    // A reset's own black covers the screen as a closed wipe does: the host lets go of what the scene before it drew into.
+    NebulaHost::gameContext(NEBULA_CONTEXT_SCREEN_COVERED, MR::isScreenCoveredByWipe() || GameSystemFunction::isResetScreenBlack() ? 1 : 0);
     NebulaHost::gameContext(NEBULA_CONTEXT_SCENE_LOADING, mSceneController->isNerveNormal() ? 0 : 1);
 }
 
