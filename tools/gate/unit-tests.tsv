@@ -94,6 +94,7 @@ unit/windows	galaxy_live_controls_engine_tests
 unit/windows	galaxy_live_pause_tests
 unit/windows	galaxy_log_groups_tests
 unit/windows	galaxy_luma_capture_tests
+unit/windows	galaxy_luma_input_tests
 unit/windows	galaxy_luma_fs_tests
 unit/windows	galaxy_luma_guard_walk_tests
 unit/windows	galaxy_luma_guard_words_tests

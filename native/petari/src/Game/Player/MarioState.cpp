@@ -75,7 +75,7 @@ void Mario::changeStatus(MarioState* pState) {
     }
 
     if (!mActor->isExtraPlayer()) {
-        NebulaMods::fire(NEBULA_MOD_EVENT_PLAYER_ACTION, static_cast< s32 >(pState->mStatusId));
+        NebulaMods::fire(NEBULA_MOD_EVENT_PLAYER_ACTION, static_cast< s32 >(pState->mStatusId), mActor);
     }
 
     mNoticedState = pState;

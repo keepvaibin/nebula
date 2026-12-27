@@ -87,6 +87,23 @@ typedef enum NebulaModEvent {
     /* The player started an action: swimming, hanging, sliding, falling (numbers in docs/modding/reference/events.md).
        value: the action. */
     NEBULA_MOD_EVENT_PLAYER_ACTION,
+    /* A purple coin was collected. value: the purple coins the stage has given now. */
+    NEBULA_MOD_EVENT_PURPLE_COIN,
+    /* A star chip (yellow or blue) was collected. value: the chips of its set collected now. */
+    NEBULA_MOD_EVENT_STAR_CHIP,
+    /* The place the player comes back to after a death moved (a checkpoint, the middle of a level). value: the start's
+       number; flags of the area's zone are not told. */
+    NEBULA_MOD_EVENT_CHECKPOINT,
+    /* A launch star (or a sling star) shot the player. actor: the star; name: its name. */
+    NEBULA_MOD_EVENT_LAUNCH_STAR,
+    /* A Grand Star was collected: its cutscene began. */
+    NEBULA_MOD_EVENT_GRAND_STAR,
+    /* A hungry Luma was given Star Bits. actor: the Luma; value: the Star Bits it still wants (0: full). */
+    NEBULA_MOD_EVENT_HUNGRY_LUMA,
+    /* A save file was chosen and is being loaded. value: its number, 1 to 6. */
+    NEBULA_MOD_EVENT_FILE_LOAD,
+    /* A new save file is being made. value: its number, 1 to 6. */
+    NEBULA_MOD_EVENT_FILE_NEW,
     NEBULA_MOD_EVENT_COUNT
 } NebulaModEvent;
 

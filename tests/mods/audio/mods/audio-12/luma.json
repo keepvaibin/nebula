@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "audio-12",
+  "name": "audio-12",
+  "summary": "audio-12 (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

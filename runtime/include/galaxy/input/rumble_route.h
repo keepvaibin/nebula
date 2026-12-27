@@ -16,10 +16,14 @@ struct PlayerMotor {
     RumbleTarget target{};
     std::uint8_t level = 0;
     std::uint8_t strength = 0;
+    std::uint8_t low = 0, high = 0;  // RumbleRequest's split
+    float low_hz = 0.0f, high_hz = 0.0f;
 };
 struct MotorRun {
     std::uint8_t level = 0;
     std::uint8_t strength = 0;
+    std::uint8_t low = 0, high = 0;
+    float low_hz = 0.0f, high_hz = 0.0f;
     friend bool operator==(MotorRun, MotorRun) = default;
 };
 // What an XInput slot's motors, or a HID controller's, run at: the player's whose controller it is; where both players

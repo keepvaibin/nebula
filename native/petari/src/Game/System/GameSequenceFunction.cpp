@@ -201,10 +201,12 @@ namespace GameSequenceFunction {
 
 
     void startGameDataLoadSequence(int userFileIndex, bool isPlayerMario) {
+        NebulaMods::fire(NEBULA_MOD_EVENT_FILE_LOAD, userFileIndex);
         ::getSaveDataHandleSequence()->startLoad(userFileIndex, isPlayerMario);
     }
 
     void startCreateUserFileSequence(int userFileIndex) {
+        NebulaMods::fire(NEBULA_MOD_EVENT_FILE_NEW, userFileIndex);
         ::getSaveDataHandleSequence()->startCreateUserFile(userFileIndex);
     }
 

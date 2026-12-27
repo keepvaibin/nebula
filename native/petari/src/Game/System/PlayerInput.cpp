@@ -41,6 +41,16 @@ void PlayerInput::update() {
     mStick->update();
 }
 
+void PlayerInput::updateVirtual() {
+    mIsConnected = mHasMoveStick = true;
+    mButton->update();
+    mMainTilt->update();
+    mMainSwing->update();
+    mSubTilt->update();
+    mSubSwing->update();
+    mStick->update();
+}
+
 // The device as the host reports it this step (PlayerInputReader::mDevice): connected or not, and whether it has a move
 // stick. A change starts or ends what a connection does (the speaker).
 void PlayerInput::updateConnection() {

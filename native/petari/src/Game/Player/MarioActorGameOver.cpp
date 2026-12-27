@@ -93,7 +93,7 @@ void MarioActor::forceKill(u32 type) {
         return;
     }
 
-    NebulaMods::fire(NEBULA_MOD_EVENT_PLAYER_MISS, static_cast< s32 >(type));
+    NebulaMods::fire(NEBULA_MOD_EVENT_PLAYER_MISS, static_cast< s32 >(type), this);
 
     mBlurState = 0;
 

@@ -8,10 +8,10 @@
                        ENDED LIMIT, reported Audio.Dropped; 32 stopped after.
    audio-stream   (3) 2603: a 48 kHz stereo stream: NEED at once with the ring's room (24000), a push of 30000 takes
                        24000, a push into a full ring takes 0; NEED again after the mix played it down; a push with 3
-                       NaN and 1 infinity takes them as silence, reported Audio.NotANumber; 4 more streams: the 5th
+                       NaN and 1 infinity takes them as silence, reported Audio.NotANumber; 16 more streams: the 17th
                        LIMIT; close with drain; a push after close HANDLE.
    audio-mistakes (4) 2604: null and empty names, a LumaAudioPlay of 8 bytes, pitch 5, bus 7, loop 2, a null out,
-                       bus_volume bus 4 and volume 2, a stream of 4 kHz and of 3 channels: ARGUMENT, each reported.
+                       bus_volume bus 5 and volume 2, a stream of 4 kHz and of 3 channels: ARGUMENT, each reported.
    audio-tap      (5) 2605: a tap of the mods' mix and one of the output while its own stream plays a tone: SAMPLES of
                        1024 frames with sound in the mods' tap; a 3rd tap LIMIT, a tap with no fn ARGUMENT; its sound
                        as the game's music, restored; taps closed.
@@ -205,21 +205,21 @@ static void step(int32_t k) {
         broken[6] = 0.2f;
         broken[7] = 0.2f;
         lt_fact("push_broken", (long long)audio->stream_push(lt_mod, stream, broken, 4));
-        LumaHandle more[5];
+        LumaHandle more[16];
         const LumaAudioStreamDesc mono = desc_of(22050, 1);
         int32_t opened = 0;
-        for (int32_t i = 0; i < 3; i++) {
+        for (int32_t i = 0; i < 15; i++) {
             if (audio->stream_open(lt_mod, &mono, 0, 0, &more[i]) == LUMA_OK) opened++;
         }
-        lt_fact("opened_3", opened);
-        lt_fact("open_5th", audio->stream_open(lt_mod, &mono, 0, 0, &more[3]));
+        lt_fact("opened_15", opened);
+        lt_fact("open_17th", audio->stream_open(lt_mod, &mono, 0, 0, &more[15]));
         lt_fact("close_drain", audio->stream_close(lt_mod, stream, 1));
         lt_fact("push_closed", (long long)audio->stream_push(lt_mod, stream, wave, 10));
         int32_t closed = 0;
-        for (int32_t i = 0; i < 3; i++) {
+        for (int32_t i = 0; i < 15; i++) {
             if (audio->stream_close(lt_mod, more[i], 0) == LUMA_OK) closed++;
         }
-        lt_fact("closed_3", closed);
+        lt_fact("closed_15", closed);
         lt_fact("others", others);
     }
 #elif CASE == 5
@@ -269,7 +269,7 @@ static void step(int32_t k) {
         LumaAudioPlay loop = how_of(1.0f, 1.0f, LUMA_AUDIO_BUS_SOUND, 2);
         lt_fact("loop_2", audio->play(lt_mod, "beep", &loop, 0, 0, &h));
         lt_fact("null_out", audio->play(lt_mod, "beep", 0, 0, 0, 0));
-        lt_fact("bus_4", audio->bus_volume(lt_mod, 4, 0.5f));
+        lt_fact("bus_4", audio->bus_volume(lt_mod, 5, 0.5f));
         lt_fact("volume_2", audio->bus_volume(lt_mod, LUMA_AUDIO_BUS_MUSIC, 2.0f));
         const LumaAudioStreamDesc slow = desc_of(4000, 1);
         lt_fact("rate_4k", audio->stream_open(lt_mod, &slow, 0, 0, &h));

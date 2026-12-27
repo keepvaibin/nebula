@@ -1,0 +1,66 @@
+{
+  "harness": 1,
+  "name": "2971-player-stage-change",
+  "about": "fifteen driven players standing when the stage is loaded again: they go with the scene, the old handle is refused, fifteen stand again",
+  "proves": [
+    "services.player"
+  ],
+  "mods": [
+    "../mods/pl-stage"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4410
+      ]
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4411
+      ]
+    },
+    {
+      "at": 900,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4412
+      ]
+    },
+    {
+      "at": 960,
+      "picture": "again"
+    },
+    {
+      "at": 1000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.pl-stage.made",
+      "is": 15
+    },
+    {
+      "fact": "mod.pl-stage.old",
+      "is": -3
+    },
+    {
+      "fact": "mod.pl-stage.again",
+      "is": 15
+    }
+  ]
+}

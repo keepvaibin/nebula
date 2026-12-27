@@ -6,6 +6,12 @@
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioHolder.hpp"
+#include "Game/Player/Mario.hpp"
+#include "Game/Player/MarioConst.hpp"
+#include "Game/System/PlayerInput.hpp"
+#include "Game/System/PlayerInputs.hpp"
+#include "Game/Util/ActorSensorUtil.hpp"
+#include "Game/Util/CameraUtil.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/System/Arenas.hpp"
 #include "Game/System/GameSystem.hpp"
@@ -37,6 +43,11 @@
 //
 // No cost with no mod: released() is a few loads while no extra player stands or waits.
 
+// MarioConst.cpp: a player's own two tables.
+void copyMarioTables(MarioConstTable* pFirst, MarioConstTable* pSecond);
+void tuneMarioTables(MarioConstTable* pFirst, MarioConstTable* pSecond, const char* pName, s32 index, f32 value);
+bool hasMarioConstant(const char* pName, s32 index);
+
 namespace luma {
     namespace player {
         namespace {
@@ -65,6 +76,68 @@ namespace luma {
             };
             Drawn sDrawn[1 + LUMA_PLAYER_MOST_EXTRA];
             u32 sDrawnLive = 0;
+
+            // set_input: the controller of the extra in the same slot of sExtras. Made in the scene's arena at the first
+            // set_input of the slot's player in this scene (released forgets it), its channel cVirtualChannel + slot.
+            struct Pad {
+                PlayerInput* input;          // null: none made in this scene
+                PlayerInputReader* reader;
+                bool driven;                 // its extra takes it
+                u32 buttons;                 // as the mod last said, LUMA_PLAYER_BUTTON_*
+                u32 spins;                   // presses of SPIN not yet given
+                f32 stick[2];
+                f32 direction[3];
+                bool world;
+            };
+            Pad sPads[LUMA_PLAYER_MOST_EXTRA];
+            u32 sDriven = 0;
+
+            // set_tuning: a player's own tables, the game's player among them.
+            struct Tuned {
+                const LumaMod* mod;  // null: a free slot
+                MarioActor* actor;
+                MarioConstTable first;
+                MarioConstTable second;
+            };
+            Tuned sTuned[1 + LUMA_PLAYER_MOST_EXTRA];
+            u32 sTunedLive = 0;
+
+            // set_pvp: what each mod asks; sPvp is all of it.
+            struct Pvp {
+                const LumaMod* mod;
+                u32 flags;
+            };
+            const u32 cPvpMods = 16;
+            Pvp sPvpAsks[cPvpMods];
+            u32 sPvp = 0;
+            // The players a spin in progress has hit already (bits by place in gather's list), by the spinner's place.
+            u32 sHit[1 + LUMA_PLAYER_MOST_EXTRA];
+
+            void pvpChanged() {
+                sPvp = 0;
+                for (const Pvp& rAsk : sPvpAsks) {
+                    if (rAsk.mod != nullptr) {
+                        sPvp |= rAsk.flags;
+                    }
+                }
+            }
+
+            void dropPad(u32 slot) {
+                if (sPads[slot].driven) {
+                    sPads[slot].driven = false;
+                    sDriven--;
+                }
+            }
+
+            // The tables given back; `alive`: the player is still there to take the game's.
+            void dropTuned(Tuned& rTuned, bool alive) {
+                if (alive) {
+                    rTuned.actor->mConst->useTables(nullptr, nullptr);
+                }
+                rTuned.mod = nullptr;
+                rTuned.actor = nullptr;
+                sTunedLive--;
+            }
 
             void report(const LumaMod* pMod, const char* pWhere, u32 code, const char* pArg0, const char* pArg1,
                         const char* pArg2) {
@@ -138,6 +211,12 @@ namespace luma {
                     if (rDrawn.mod != nullptr && rDrawn.actor == rExtra.actor) {
                         rDrawn = Drawn{};
                         sDrawnLive--;
+                    }
+                }
+                dropPad(static_cast< u32 >(&rExtra - sExtras));
+                for (Tuned& rTuned : sTuned) {
+                    if (rTuned.mod != nullptr && rTuned.actor == rExtra.actor) {
+                        dropTuned(rTuned, ended);
                     }
                 }
                 if (ended) {
@@ -336,11 +415,223 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // The mod's extra player and its slot; reported when it is none.
+            Extra* ownExtra(const LumaMod* pMod, LumaActor player, const char* pWhere) {
+                Extra* const pExtra = player != nullptr ? extraOf(pMod, player) : nullptr;
+                if (pExtra == nullptr) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr, nullptr);
+                }
+                return pExtra;
+            }
+
+            // A struct of the mod's of at least *pOut's size, copied.
+            template < typename T >
+            bool takeStruct(const LumaMod* pMod, const T* pGiven, T* pOut) {
+                u32 size = 0;
+                return luma_struct_size(sKernel, pMod, pGiven, &size) == LUMA_OK && size >= sizeof(T) &&
+                       luma_struct_in(sKernel, pMod, pGiven, sizeof(T), pOut) == LUMA_OK;
+            }
+
+            int32_t refuse(const LumaMod* pMod, const char* pWhere, const char* pArgument) {
+                report(pMod, pWhere, 101u, pArgument, nullptr, nullptr);
+                return LUMA_E_ARGUMENT;
+            }
+
+            int32_t svcSetInput(const LumaMod* pMod, LumaActor player, const LumaPlayerInputState* pGiven) {
+                const char* const pWhere = "player.set_input";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                Extra* const pExtra = ownExtra(pMod, player, pWhere);
+                if (pExtra == nullptr) {
+                    return LUMA_E_HANDLE;
+                }
+                if (pExtra->pad) {
+                    return refuse(pMod, pWhere, "player");
+                }
+                LumaPlayerInputState state{};
+                if (pGiven != nullptr) {
+                    if (!takeStruct(pMod, pGiven, &state)) {
+                        return refuse(pMod, pWhere, "state");
+                    }
+                    if ((state.buttons & ~static_cast< u32 >(LUMA_PLAYER_BUTTON_ALL)) != 0) {
+                        return refuse(pMod, pWhere, "buttons");
+                    }
+                    if ((state.flags & ~LUMA_PLAYER_STICK_WORLD) != 0) {
+                        return refuse(pMod, pWhere, "flags");
+                    }
+                    if (!std::isfinite(state.stick[0]) || !std::isfinite(state.stick[1])) {
+                        return refuse(pMod, pWhere, "stick");
+                    }
+                    if (!finite3(state.direction)) {
+                        return refuse(pMod, pWhere, "direction");
+                    }
+                }
+                const u32 slot = static_cast< u32 >(pExtra - sExtras);
+                Pad& rPad = sPads[slot];
+                if (rPad.input == nullptr) {
+                    if (pGiven == nullptr) {
+                        return LUMA_OK;
+                    }
+                    const NebulaArena::CurrentScope scope(Arenas::scene());
+                    rPad.reader = new PlayerInputReader();
+                    rPad.input = new PlayerInput(cVirtualChannel + static_cast< s32 >(slot), rPad.reader);
+                }
+                if (!rPad.driven) {
+                    rPad.driven = true;
+                    sDriven++;
+                    rPad.buttons = 0;
+                    rPad.spins = 0;
+                    pExtra->actor->mInputChannel = cVirtualChannel + static_cast< s32 >(slot);
+                }
+                if ((state.buttons & ~rPad.buttons & LUMA_PLAYER_BUTTON_SPIN) != 0) {
+                    rPad.spins++;
+                }
+                rPad.buttons = state.buttons;
+                rPad.world = (state.flags & LUMA_PLAYER_STICK_WORLD) != 0;
+                for (u32 i = 0; i < 2; i++) {
+                    rPad.stick[i] = state.stick[i] < -1.0f ? -1.0f : state.stick[i] > 1.0f ? 1.0f : state.stick[i];
+                }
+                for (u32 i = 0; i < 3; i++) {
+                    rPad.direction[i] = state.direction[i];
+                }
+                return LUMA_OK;
+            }
+
+            int32_t svcSetRespawn(const LumaMod* pMod, LumaActor player, const LumaPlayerRespawn* pGiven) {
+                const char* const pWhere = "player.set_respawn";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                Extra* const pExtra = ownExtra(pMod, player, pWhere);
+                if (pExtra == nullptr) {
+                    return LUMA_E_HANDLE;
+                }
+                LumaPlayerRespawn at;
+                if (!takeStruct(pMod, pGiven, &at) || !finite3(at.pos) || !finite3(at.rot)) {
+                    return refuse(pMod, pWhere, "at");
+                }
+                pExtra->actor->mExtraHome.set(at.pos[0], at.pos[1], at.pos[2]);
+                pExtra->actor->mExtraHomeRotate.set(MR::repeat(at.rot[0], 0.0f, 360.0f), MR::repeat(at.rot[1], 0.0f, 360.0f),
+                                                    MR::repeat(at.rot[2], 0.0f, 360.0f));
+                return LUMA_OK;
+            }
+
+            int32_t svcSetTuning(const LumaMod* pMod, LumaActor player, const LumaPlayerTuning* pGiven) {
+                const char* const pWhere = "player.set_tuning";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                MarioActor* const pActor = standingPlayer(player);
+                if (pActor == nullptr) {
+                    return refuse(pMod, pWhere, "player");
+                }
+                LumaPlayerTuning tuning{};
+                if (pGiven != nullptr && !takeStruct(pMod, pGiven, &tuning)) {
+                    return refuse(pMod, pWhere, "tuning");
+                }
+                if (tuning.count > LUMA_PLAYER_TUNING_MOST) {
+                    char most[16];
+                    nebula_snprintf(most, sizeof(most), "%u", static_cast< u32 >(LUMA_PLAYER_TUNING_MOST));
+                    report(pMod, pWhere, 104u, most, nullptr, nullptr);
+                    return LUMA_E_LIMIT;
+                }
+                Tuned* pSlot = nullptr;
+                for (Tuned& rTuned : sTuned) {
+                    if (rTuned.mod != nullptr && rTuned.actor == pActor) {
+                        if (rTuned.mod != pMod) {
+                            return LUMA_E_BUSY;
+                        }
+                        pSlot = &rTuned;
+                    }
+                }
+                if (tuning.count == 0) {
+                    if (pSlot != nullptr) {
+                        dropTuned(*pSlot, true);
+                    }
+                    return LUMA_OK;
+                }
+                // Every number checked before any is changed. File scope, not on the stack.
+                static LumaPlayerConstant sConstants[LUMA_PLAYER_TUNING_MOST];
+                static char sNames[LUMA_PLAYER_TUNING_MOST][64];
+                if (tuning.constants == nullptr ||
+                    sKernel->copy_in(pMod, sConstants, tuning.constants, tuning.count * sizeof(LumaPlayerConstant)) != LUMA_OK) {
+                    return refuse(pMod, pWhere, "constants");
+                }
+                for (u32 i = 0; i < tuning.count; i++) {
+                    uint64_t length = 0;
+                    if (sConstants[i].name == nullptr ||
+                        sKernel->copy_text(pMod, sConstants[i].name, sNames[i], sizeof(sNames[i]), &length) != LUMA_OK ||
+                        length >= sizeof(sNames[i])) {
+                        return refuse(pMod, pWhere, "name");
+                    }
+                    if (!std::isfinite(sConstants[i].value)) {
+                        return refuse(pMod, pWhere, "value");
+                    }
+                    if (!::hasMarioConstant(sNames[i], static_cast< s32 >(sConstants[i].index))) {
+                        report(pMod, pWhere, 101u, sNames[i], nullptr, nullptr);
+                        return LUMA_E_NOT_FOUND;
+                    }
+                }
+                if (pSlot == nullptr) {
+                    for (Tuned& rTuned : sTuned) {
+                        if (rTuned.mod == nullptr) {
+                            pSlot = &rTuned;
+                            sTunedLive++;
+                            break;
+                        }
+                    }
+                }
+                if (pSlot == nullptr) {  // one slot a player, and no more players than slots
+                    return LUMA_E_LIMIT;
+                }
+                pSlot->mod = pMod;
+                pSlot->actor = pActor;
+                ::copyMarioTables(&pSlot->first, &pSlot->second);
+                for (u32 i = 0; i < tuning.count; i++) {
+                    ::tuneMarioTables(&pSlot->first, &pSlot->second, sNames[i], static_cast< s32 >(sConstants[i].index),
+                                      sConstants[i].value);
+                }
+                pActor->mConst->useTables(&pSlot->first, &pSlot->second);
+                return LUMA_OK;
+            }
+
+            int32_t svcSetPvp(const LumaMod* pMod, uint32_t flags) {
+                const char* const pWhere = "player.set_pvp";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if ((flags & ~static_cast< u32 >(LUMA_PLAYER_PVP_ALL)) != 0) {
+                    return refuse(pMod, pWhere, "flags");
+                }
+                Pvp* pSlot = nullptr;
+                for (Pvp& rAsk : sPvpAsks) {
+                    if (rAsk.mod == pMod) {
+                        pSlot = &rAsk;
+                        break;
+                    }
+                    if (rAsk.mod == nullptr && pSlot == nullptr) {
+                        pSlot = &rAsk;
+                    }
+                }
+                if (pSlot == nullptr) {
+                    return LUMA_E_LIMIT;
+                }
+                pSlot->mod = flags != 0 ? pMod : nullptr;
+                pSlot->flags = flags;
+                pvpChanged();
+                return LUMA_OK;
+            }
+
             const LumaPlayerService cTable = {
                 {sizeof(LumaPlayerService), LUMA_PLAYER_MAJOR, LUMA_PLAYER_MINOR},
                 svcMake,
                 svcRemove,
                 svcSetDrawn,
+                svcSetInput,
+                svcSetRespawn,
+                svcSetTuning,
+                svcSetPvp,
             };
 
             // ---- The provider ----
@@ -364,6 +655,17 @@ namespace luma {
                         forget(rExtra, true);
                     }
                 }
+                for (Tuned& rTuned : sTuned) {
+                    if (rTuned.mod == pMod) {
+                        dropTuned(rTuned, standingPlayer(rTuned.actor) != nullptr);
+                    }
+                }
+                for (Pvp& rAsk : sPvpAsks) {
+                    if (rAsk.mod == pMod) {
+                        rAsk = Pvp{};
+                    }
+                }
+                pvpChanged();
             }
 
             void registered(void* pUser, const LumaServiceKernel* pKernel) {
@@ -401,6 +703,21 @@ namespace luma {
                 const char* const pAt = static_cast< const char* >(static_cast< const void* >(pActor));
                 return pAt >= static_cast< const char* >(pStart) && pAt < static_cast< const char* >(pEnd);
             };
+            // Tuned players and mods' controllers whose memory goes.
+            if (sTunedLive != 0) {
+                for (Tuned& rTuned : sTuned) {
+                    if (rTuned.mod != nullptr && inside(rTuned.actor)) {
+                        dropTuned(rTuned, false);
+                    }
+                }
+            }
+            for (u32 i = 0; i < LUMA_PLAYER_MOST_EXTRA; i++) {
+                const char* const pAt = static_cast< const char* >(static_cast< const void* >(sPads[i].input));
+                if (pAt != nullptr && pAt >= static_cast< const char* >(pStart) && pAt < static_cast< const char* >(pEnd)) {
+                    dropPad(i);
+                    sPads[i] = Pad{};
+                }
+            }
             // The ended players go with their scene's memory.
             for (u32 i = 0; i < sEndedCount;) {
                 if (inside(sEnded[i])) {
@@ -420,6 +737,128 @@ namespace luma {
         }
 
         u32 count() { return sLive; }
+
+        PlayerInput* virtualInput(s32 channel) {
+            const u32 slot = static_cast< u32 >(channel - cVirtualChannel);
+            return slot < LUMA_PLAYER_MOST_EXTRA ? sPads[slot].input : nullptr;
+        }
+
+        void updateInputs() {
+            if (sDriven == 0) {
+                return;
+            }
+            for (Pad& rPad : sPads) {
+                if (!rPad.driven) {
+                    continue;
+                }
+                const u32 asked = rPad.buttons;
+                const u32 hold = ((asked & LUMA_PLAYER_BUTTON_JUMP) != 0 ? NEBULA_BUTTON_A : 0u) |
+                                 ((asked & LUMA_PLAYER_BUTTON_CROUCH) != 0 ? NEBULA_BUTTON_Z : 0u) |
+                                 ((asked & LUMA_PLAYER_BUTTON_FIRE) != 0 ? NEBULA_BUTTON_B : 0u) |
+                                 ((asked & LUMA_PLAYER_BUTTON_CAMERA) != 0 ? NEBULA_BUTTON_C : 0u);
+                f32 x = rPad.stick[0];
+                f32 y = rPad.stick[1];
+                const s32 slot = static_cast< s32 >(&rPad - sPads);
+                if (rPad.world) {
+                    // The stick that goes there, as the camera sees it on the player's own ground.
+                    x = y = 0.0f;
+                    if (sExtras[slot].mod != nullptr && MR::isExistSceneObj(SceneObj_CameraContext)) {
+                        const Vec3f up = -sExtras[slot].actor->mGravity;
+                        Vec3f right = MR::getCamXdir();
+                        right -= up * right.dot(up);
+                        if (!MR::isNearZero(right)) {
+                            MR::normalize(&right);
+                            Vec3f forward;
+                            forward = Vec3f(up.y * right.z - up.z * right.y, up.z * right.x - up.x * right.z, up.x * right.y - up.y * right.x);
+                            Vec3f direction(rPad.direction[0], rPad.direction[1], rPad.direction[2]);
+                            direction -= up * direction.dot(up);
+                            const f32 length = std::sqrt(direction.dot(direction));
+                            if (length > 1.0f) {
+                                direction *= 1.0f / length;
+                            }
+                            x = direction.dot(right);
+                            y = direction.dot(forward);
+                        }
+                    }
+                }
+                rPad.reader->inject(hold, x, y, rPad.spins);
+                rPad.spins = 0;
+                rPad.input->updateVirtual();
+            }
+        }
+
+        namespace {
+            // The players standing and seen: the game's own first, then the extras.
+            u32 gather(MarioActor** ppOut) {
+                u32 count = 0;
+                if (MR::isExistSceneObj(SceneObj_MarioHolder)) {
+                    if (MarioActor* const pPlayer = MarioAccess::getScenePlayerActor()) {
+                        ppOut[count++] = pPlayer;
+                    }
+                }
+                for (const Extra& rExtra : sExtras) {
+                    if (rExtra.mod != nullptr && !MR::isDead(rExtra.actor)) {
+                        ppOut[count++] = rExtra.actor;
+                    }
+                }
+                return count;
+            }
+
+            const f32 cBodyRadius = 60.0f;   // the player's own (MarioConstTable::mBinderRadius)
+            const f32 cBodyHeight = 160.0f;
+            const f32 cSpinReach = 180.0f;
+            const f32 cBounceSpeed = 30.0f;
+        }  // namespace
+
+        void stageFrame() {
+            if (sPvp == 0) {
+                return;
+            }
+            MarioActor* players[1 + LUMA_PLAYER_MOST_EXTRA];
+            const u32 count = gather(players);
+            const MarioActor* const pOwn = count != 0 ? MarioAccess::getScenePlayerActor() : nullptr;
+            for (u32 i = 0; i < count; i++) {
+                MarioActor* const pA = players[i];
+                if (!pA->isPunching()) {
+                    sHit[i] = 0;
+                }
+                for (u32 j = 0; j < count; j++) {
+                    MarioActor* const pB = players[j];
+                    // A player an object carries (a ride, a launch star) is that object's.
+                    if (i == j || pA->mInRush || pB->mInRush) {
+                        continue;
+                    }
+                    const Vec3f up = -pB->mGravity;
+                    Vec3f apart = pA->mPosition - pB->mPosition;
+                    const f32 height = apart.dot(up);
+                    apart -= up * height;
+                    const f32 distance = std::sqrt(apart.dot(apart));
+                    if ((sPvp & LUMA_PLAYER_PVP_FRIENDLY_FIRE) != 0 && pA->isPunching() && (sHit[i] & 1u << j) == 0 &&
+                        distance < cSpinReach && height > -cBodyHeight && height < cBodyHeight) {
+                        sHit[i] |= 1u << j;
+                        const MarioAccess::ActingPlayer acting(pB != pOwn ? pB : nullptr);
+                        MR::sendMsgEnemyAttack(pB->getSensor("body"), pA->getSensor("body"));
+                    }
+                    if ((sPvp & LUMA_PLAYER_PVP_BOUNCE) != 0 && distance < cBodyRadius * 1.5f && height > cBodyHeight * 0.5f &&
+                        height < cBodyHeight * 1.25f && pA->mVelocity.dot(up) < -1.0f) {
+                        const MarioAccess::ActingPlayer acting(pA != pOwn ? pA : nullptr);
+                        MarioAccess::forceJump(up * cBounceSpeed, 0);
+                        continue;
+                    }
+                    // Half the overlap each: the other takes its half when it is A.
+                    if ((sPvp & LUMA_PLAYER_PVP_PUSH) != 0 && distance < cBodyRadius * 2.0f && height > -cBodyHeight * 0.75f &&
+                        height < cBodyHeight * 0.75f) {
+                        Vec3f away = apart;
+                        if (distance < 1.0f) {
+                            // In one spot: along the camera's side, one each way.
+                            away = MR::getCamXdir() * (i < j ? -1.0f : 1.0f);
+                        }
+                        MR::normalize(&away);
+                        pA->getMario()->push(away * ((cBodyRadius * 2.0f - distance) * 0.5f));
+                    }
+                }
+            }
+        }
 
         MarioActor* at(u32 index) {
             for (const Extra& rExtra : sExtras) {

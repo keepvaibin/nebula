@@ -15,7 +15,7 @@ namespace {
 void take(MotorRun& run, const PlayerMotor& player) noexcept {
     if (player.level == 0u || player.strength == 0u) return;
     if (player.level > run.level || (player.level == run.level && player.strength > run.strength)) {
-        run = {player.level, player.strength};
+        run = {player.level, player.strength, player.low, player.high, player.low_hz, player.high_hz};
     }
 }
 }  // namespace

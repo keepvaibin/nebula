@@ -20,8 +20,10 @@
 
 static_assert(static_cast< u32 >(LUMA_EVENTS_EVENT_STAGE_FRAME) == NEBULA_MOD_EVENT_STAGE_FRAME, "the kinds are the game's events");
 static_assert(static_cast< u32 >(LUMA_EVENTS_EVENT_PLAYER_ACTION) == NEBULA_MOD_EVENT_PLAYER_ACTION, "the kinds are the game's events");
-static_assert(NEBULA_MOD_EVENT_COUNT == 29, "LUMA_EVENTS_ALL names every event but FRAME");
-static_assert(LUMA_EVENTS_ALL == (((1u << NEBULA_MOD_EVENT_COUNT) - 1u) & ~1u), "LUMA_EVENTS_ALL names every event but FRAME");
+static_assert(static_cast< u32 >(LUMA_EVENTS_EVENT_FILE_NEW) == NEBULA_MOD_EVENT_FILE_NEW, "the kinds are the game's events");
+static_assert(NEBULA_MOD_EVENT_COUNT == 37, "LUMA_EVENTS_ALL_KINDS names every event but FRAME");
+static_assert(LUMA_EVENTS_ALL_KINDS == (((1ull << NEBULA_MOD_EVENT_COUNT) - 1u) & ~1ull), "LUMA_EVENTS_ALL_KINDS names every event but FRAME");
+static_assert(LUMA_EVENTS_ALL == (((1u << (NEBULA_MOD_EVENT_PLAYER_ACTION + 1)) - 1u) & ~1u), "watch's kinds are 1.0's");
 static_assert(sizeof(((LumaEventsGame*)nullptr)->name) == LUMA_EVENTS_NAME_MOST, "the name's room is LUMA_EVENTS_NAME_MOST");
 
 namespace luma {
@@ -51,7 +53,7 @@ namespace luma {
             struct Watch {
                 LumaEventNode node;
                 const LumaMod* mod;  // null: a free slot
-                u32 kinds;           // 0: not watching
+                u64 kinds;           // 0: not watching
                 LumaEventFn fn;
                 void* user;
                 List kept;       // raised since the last delivery (sLock)
@@ -75,7 +77,7 @@ namespace luma {
 
             // Game thread: NebulaMods' flag of each event, from the watches (an event no mod watches costs one load).
             void kindsChanged() {
-                u32 any = 0;
+                u64 any = 0;
                 for (u32 i = 0; i < sWatchHigh; i++) {
                     if (sWatches.at(i).mod != nullptr) {
                         any |= sWatches.at(i).kinds;
@@ -181,8 +183,7 @@ namespace luma {
 
             void drop(LumaEventNode* pNode) { (void)pNode; }  // the node is the watch's
 
-            s32 watch(const LumaMod* pMod, u32 kinds, LumaEventFn fn, void* pUser) {
-                const char* const cWhere = "events.watch";
+            s32 watchKinds(const char* cWhere, const LumaMod* pMod, u64 kinds, u64 allowed, LumaEventFn fn, void* pUser) {
                 if (sKernel == nullptr || pMod == nullptr || sKernel->mod_id(pMod) == nullptr) {
                     if (sKernel != nullptr) {
                         sKernel->unknown_mod(cWhere);
@@ -196,7 +197,7 @@ namespace luma {
                     sKernel->report(pMod, cWhere, 100u, nullptr, 0u);  // Service.Thread
                     return LUMA_E_THREAD;
                 }
-                if ((kinds & ~static_cast< u32 >(LUMA_EVENTS_ALL)) != 0) {
+                if ((kinds & ~allowed) != 0) {
                     const char* args[1] = {"kinds"};
                     sKernel->report(pMod, cWhere, 101u, args, 1u);  // Service.Argument
                     return LUMA_E_ARGUMENT;
@@ -252,9 +253,18 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            s32 watch(const LumaMod* pMod, u32 kinds, LumaEventFn fn, void* pUser) {
+                return watchKinds("events.watch", pMod, kinds, LUMA_EVENTS_ALL, fn, pUser);
+            }
+
+            s32 watchAll(const LumaMod* pMod, uint64_t kinds, LumaEventFn fn, void* pUser) {
+                return watchKinds("events.watch_kinds", pMod, kinds, LUMA_EVENTS_ALL_KINDS, fn, pUser);
+            }
+
             const LumaEventsService cTable = {
                 {sizeof(LumaEventsService), LUMA_EVENTS_MAJOR, LUMA_EVENTS_MINOR},
                 watch,
+                watchAll,
             };
 
             void modGone(void* pUser, const LumaMod* pMod) {

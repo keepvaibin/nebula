@@ -66,6 +66,11 @@ struct HidPadState {
     // low-passed (SwitchMotion), valid once the IMU has streamed.
     std::array<float, 3> gravity{0.0f, 1.0f, 0.0f};
     bool gravity_valid = false;
+    // input 1.6 (mods): the last report's motion sample and where the finger is.
+    bool imu_sampled = false;
+    input::switch_hid::ImuSample imu_sample{};
+    float touch_x = 0.0f;
+    float touch_y = 0.0f;
     // Worker slot of this controller.
     std::uint32_t slot = 0;
 };
@@ -120,7 +125,13 @@ struct RumbleRequest {
     RumbleTarget target{};
     bool focused = false;
     bool paused = false;
+    // input 1.6 rumble_ex: the two motors apart (both 0: `level` drives them as the game's does) and HD rumble's
+    // frequencies (0: the actuator's own).
+    std::uint8_t low = 0, high = 0;
+    float low_hz = 0.0f, high_hz = 0.0f;
 };
+// Players 3 and 4 (input.seats), as player 1's and the co-star's; `player` 2 or 3.
+void publish_seat_rumble_request(std::uint32_t player, const RumbleRequest& request) noexcept;
 void publish_rumble_request(const RumbleRequest& request) noexcept;
 // Every motor off (exit, crash handler); idempotent, bounded waits.
 void stop_all_rumble() noexcept;

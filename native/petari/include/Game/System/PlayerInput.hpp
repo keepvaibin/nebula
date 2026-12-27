@@ -18,6 +18,8 @@ public:
     PlayerInput(s32, PlayerInputReader* pReadInfo);
 
     void update();
+    // A controller a mod fills (player.set_input): its buttons, stick and swings only; no device, speaker or motor.
+    void updateVirtual();
     // The rumble in use: the game's, or the menu's while a menu holds the pad (GameSystemFunction).
     InputRumble* getRumbleInstance() const;
     s32 getBattery() const;

@@ -64,6 +64,8 @@
 #include <media/NdkImage.h>
 #include <media/NdkImageReader.h>
 #include <SDL3/SDL_system.h>  // the system's question to the player for a device (the Android host is the SDL host)
+#include <jni.h>
+#include <cstdlib>
 #elif defined(NEBULA_CAPTURE_SDL)
 // Linux: SDL3's recording and camera (the Linux host is the SDL host).
 #include <SDL3/SDL_audio.h>
@@ -104,6 +106,7 @@ struct Item {
     LumaEventFn fn = nullptr;
     void* user = nullptr;
     bool camera = false;
+    std::string device;  // the microphone open_device asked for; "" the default. Set before its thread starts
     std::atomic<bool> stop{false};  // closed, or its mod gone: the thread ends at its next look
     bool open = false;              // g_lock: its thread has the device
     bool closed = false;            // g_lock: no event from now on
@@ -143,6 +146,7 @@ const Item* g_delivering = nullptr;          // g_lock
 std::atomic<bool> g_hold_devices{false};
 std::condition_variable& g_shown = *new std::condition_variable;
 std::int32_t (*g_test_device)(const TestDevice&) = nullptr;
+const std::vector<ListedDevice>* g_test_list = nullptr;
 
 // A device's thread, at each look: it lets its device go.
 bool leave(const Item& item) noexcept {
@@ -351,7 +355,80 @@ void let_go(T*& p) noexcept {
     }
 }
 
-// The default capture endpoint until stop: ABSENT when there is none (or it is refused), IO when it goes.
+std::string utf8_of(const wchar_t* wide) {
+    if (wide == nullptr) return {};
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 1) return {};
+    std::string out(static_cast<std::size_t>(bytes), '\0');
+    (void)WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), bytes, nullptr, nullptr);
+    out.resize(static_cast<std::size_t>(bytes) - 1u);
+    return out;
+}
+
+std::wstring wide_of(const std::string& utf8) {
+    const int units = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+    if (units <= 1) return {};
+    std::wstring out(static_cast<std::size_t>(units), L'\0');
+    (void)MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, out.data(), units);
+    out.resize(static_cast<std::size_t>(units) - 1u);
+    return out;
+}
+
+// The active capture endpoints, the default marked. False: the system did not answer.
+bool list_microphones(std::vector<ListedDevice>& out) {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IMMDeviceEnumerator* devices = nullptr;
+    IMMDeviceCollection* all = nullptr;
+    const AtEnd close([&] {
+        let_go(all);
+        let_go(devices);
+        if (SUCCEEDED(com)) CoUninitialize();
+    });
+    UINT count = 0;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                reinterpret_cast<void**>(&devices))) ||
+        FAILED(devices->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &all)) || FAILED(all->GetCount(&count))) {
+        return false;
+    }
+    std::string usual;
+    {
+        IMMDevice* device = nullptr;
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eCapture, eConsole, &device)) && SUCCEEDED(device->GetId(&id))) {
+            usual = utf8_of(id);
+            CoTaskMemFree(id);
+        }
+        let_go(device);
+    }
+    // PKEY_Device_FriendlyName, written out: the header that defines it would define every other key here too.
+    const PROPERTYKEY friendly = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+    for (UINT i = 0; i < count && out.size() < LUMA_AUDIO_MICROPHONE_DEVICES_MOST; ++i) {
+        IMMDevice* device = nullptr;
+        IPropertyStore* store = nullptr;
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(all->Item(i, &device)) && SUCCEEDED(device->GetId(&id))) {
+            ListedDevice one;
+            one.id = utf8_of(id);
+            one.is_default = one.id == usual;
+            PROPVARIANT name;
+            PropVariantInit(&name);
+            if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store)) && SUCCEEDED(store->GetValue(friendly, &name)) &&
+                name.vt == VT_LPWSTR) {
+                one.name = utf8_of(name.pwszVal);
+            }
+            (void)PropVariantClear(&name);
+            out.push_back(std::move(one));
+        }
+        if (id != nullptr) CoTaskMemFree(id);
+        let_go(store);
+        let_go(device);
+    }
+    return true;
+}
+constexpr bool kListsMicrophones = true;
+
+// The asked capture endpoint (the default for "") until stop: ABSENT when there is none (or it is refused), IO when it
+// goes.
 std::int32_t run_microphone(Item& item) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IMMDeviceEnumerator* devices = nullptr;
@@ -381,7 +458,8 @@ std::int32_t run_microphone(Item& item) {
     do {
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                     reinterpret_cast<void**>(&devices))) ||
-            FAILED(devices->GetDefaultAudioEndpoint(eCapture, eConsole, &device)) ||
+            FAILED(item.device.empty() ? devices->GetDefaultAudioEndpoint(eCapture, eConsole, &device)
+                                       : devices->GetDevice(wide_of(item.device).c_str(), &device)) ||
             FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) ||
             FAILED(client->GetMixFormat(&format))) {
             break;  // none, or the system's privacy setting refuses it: ABSENT
@@ -622,8 +700,60 @@ bool may_use(const Item& item, const char* permission) {
     return asked->answer.load(std::memory_order_acquire) == 1;
 }
 
-// The default input until stop: ABSENT when there is none or the app may not record (the player refused
-// RECORD_AUDIO), IO when it goes (unplugged, taken by a call).
+// The inputs AudioManager knows (AudioDeviceInfo): the id is its number, which AAudio takes.
+bool list_microphones(std::vector<ListedDevice>& out) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (env == nullptr || activity == nullptr || env->PushLocalFrame(64) != 0) return false;
+    const AtEnd close([&] {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        (void)env->PopLocalFrame(nullptr);
+    });
+    const jclass context = env->GetObjectClass(activity);
+    const jmethodID service = env->GetMethodID(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    if (service == nullptr) return false;
+    const jobject manager = env->CallObjectMethod(activity, service, env->NewStringUTF("audio"));
+    if (manager == nullptr || env->ExceptionCheck()) return false;
+    const jmethodID get = env->GetMethodID(env->GetObjectClass(manager), "getDevices", "(I)[Landroid/media/AudioDeviceInfo;");
+    if (get == nullptr) return false;
+    const auto devices = static_cast<jobjectArray>(env->CallObjectMethod(manager, get, 1));  // GET_DEVICES_INPUTS
+    if (devices == nullptr || env->ExceptionCheck()) return false;
+    const jsize count = env->GetArrayLength(devices);
+    for (jsize i = 0; i < count && out.size() < LUMA_AUDIO_MICROPHONE_DEVICES_MOST; ++i) {
+        const jobject device = env->GetObjectArrayElement(devices, i);
+        const jclass kind_of = env->GetObjectClass(device);
+        const jint id = env->CallIntMethod(device, env->GetMethodID(kind_of, "getId", "()I"));
+        const jint type = env->CallIntMethod(device, env->GetMethodID(kind_of, "getType", "()I"));
+        ListedDevice one;
+        // AudioDeviceInfo's types. The others (telephony, the FM tuner, the echo reference) are no microphone.
+        switch (type) {
+            case 15: one.kind = LUMA_AUDIO_MICROPHONE_KIND_BUILT_IN; break;
+            case 3: one.kind = LUMA_AUDIO_MICROPHONE_KIND_WIRED; break;
+            case 11: case 12: case 22: one.kind = LUMA_AUDIO_MICROPHONE_KIND_USB; break;
+            case 7: case 26: one.kind = LUMA_AUDIO_MICROPHONE_KIND_BLUETOOTH; break;
+            default: continue;
+        }
+        one.id = std::to_string(id);
+        const jobject product = env->CallObjectMethod(device, env->GetMethodID(kind_of, "getProductName", "()Ljava/lang/CharSequence;"));
+        if (product != nullptr) {
+            const auto text = static_cast<jstring>(env->CallObjectMethod(
+                product, env->GetMethodID(env->GetObjectClass(product), "toString", "()Ljava/lang/String;")));
+            if (text != nullptr) {
+                if (const char* chars = env->GetStringUTFChars(text, nullptr)) {
+                    one.name = chars;
+                    env->ReleaseStringUTFChars(text, chars);
+                }
+            }
+        }
+        out.push_back(std::move(one));
+        env->DeleteLocalRef(device);
+    }
+    return true;
+}
+constexpr bool kListsMicrophones = true;
+
+// The asked input (the default for "") until stop: ABSENT when there is none or the app may not record (the player
+// refused RECORD_AUDIO), IO when it goes (unplugged, taken by a call).
 std::int32_t run_microphone(Item& item) {
     AAudioStreamBuilder* builder = nullptr;
     AAudioStream* stream = nullptr;
@@ -649,6 +779,11 @@ std::int32_t run_microphone(Item& item) {
         AAudioStreamBuilder_setChannelCount(builder, static_cast<std::int32_t>(item.channels));
         AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
         AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
+        if (!item.device.empty()) {
+            const int id = std::atoi(item.device.c_str());
+            if (id <= 0) break;
+            AAudioStreamBuilder_setDeviceId(builder, id);
+        }
         if (AAudioStreamBuilder_openStream(builder, &stream) != AAUDIO_OK || stream == nullptr) {
             break;
         }
@@ -884,6 +1019,36 @@ constexpr auto kPollWait = std::chrono::milliseconds(4);
 
 // The default recording device until stop, as float at the mod's rate and channels (SDL converts). One opened as the
 // default follows the system's default; one unplugged with nothing to follow gives silence until closed.
+// SDL numbers a device anew each time it is plugged in: the id a mod keeps is its name.
+bool list_microphones(std::vector<ListedDevice>& out) {
+    if (SDL_WasInit(SDL_INIT_AUDIO) == 0u) return false;
+    int count = 0;
+    SDL_AudioDeviceID* ids = SDL_GetAudioRecordingDevices(&count);
+    if (ids == nullptr) return false;
+    for (int i = 0; i < count && out.size() < LUMA_AUDIO_MICROPHONE_DEVICES_MOST; ++i) {
+        const char* name = SDL_GetAudioDeviceName(ids[i]);
+        if (name == nullptr || name[0] == '\0') continue;
+        out.push_back(ListedDevice{name, name, false, LUMA_AUDIO_MICROPHONE_KIND_UNKNOWN});
+    }
+    SDL_free(ids);
+    return true;
+}
+constexpr bool kListsMicrophones = true;
+
+// The device of that name, 0 with none.
+SDL_AudioDeviceID recording_named(const std::string& wanted) {
+    int count = 0;
+    SDL_AudioDeviceID found = 0;
+    if (SDL_AudioDeviceID* ids = SDL_GetAudioRecordingDevices(&count)) {
+        for (int i = 0; i < count && found == 0; ++i) {
+            const char* name = SDL_GetAudioDeviceName(ids[i]);
+            if (name != nullptr && wanted == name) found = ids[i];
+        }
+        SDL_free(ids);
+    }
+    return found;
+}
+
 std::int32_t run_microphone(Item& item) {
     std::int32_t status = LUMA_E_ABSENT;
     SDL_AudioStream* stream = nullptr;
@@ -902,7 +1067,10 @@ std::int32_t run_microphone(Item& item) {
         spec.format = SDL_AUDIO_F32;
         spec.channels = static_cast<int>(item.channels);
         spec.freq = static_cast<int>(item.rate);
-        stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_RECORDING, &spec, nullptr, nullptr);
+        const SDL_AudioDeviceID asked =
+            item.device.empty() ? SDL_AUDIO_DEVICE_DEFAULT_RECORDING : recording_named(item.device);
+        if (asked == 0) break;
+        stream = SDL_OpenAudioDeviceStream(asked, &spec, nullptr, nullptr);
         if (stream == nullptr || !SDL_ResumeAudioStreamDevice(stream)) {
             break;  // none, or the system refuses it: ABSENT
         }
@@ -1157,6 +1325,9 @@ bool apple_stopped(void* user) {
     return leave(*run->item) || run->failed.load(std::memory_order_acquire) != LUMA_OK;
 }
 
+bool list_microphones(std::vector<ListedDevice>&) { return false; }
+constexpr bool kListsMicrophones = false;
+
 std::int32_t run_microphone(Item& item) {
     AppleRun run{&item};
     return run.ended(apple::run_microphone(
@@ -1188,6 +1359,8 @@ std::int32_t run_camera(Item& item) {
 constexpr bool kHasDevices = true;
 #else
 constexpr bool kHasDevices = false;
+constexpr bool kListsMicrophones = false;
+bool list_microphones(std::vector<ListedDevice>&) { return false; }
 std::int32_t run_microphone(Item&) { return LUMA_E_ABSENT; }
 std::int32_t run_camera(Item&) { return LUMA_E_ABSENT; }
 #endif
@@ -1366,12 +1539,8 @@ std::int32_t close_item(const LumaMod* mod, const char* where, bool camera, Luma
     return LUMA_E_HANDLE;
 }
 
-std::int32_t microphone_open(const LumaMod* mod, const LumaAudioMicrophoneDesc* desc_given, LumaEventFn fn, void* user,
-                             LumaHandle* out) noexcept {
-    static constexpr const char* where = "audio.microphone.open";
-    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
-        return status;
-    }
+std::int32_t open_microphone(const LumaMod* mod, const char* where, std::string device,
+                             const LumaAudioMicrophoneDesc* desc_given, LumaEventFn fn, void* user, LumaHandle* out) {
     // The mod's desc, function and out through the kernel (M-029).
     LumaAudioMicrophoneDesc desc_copy{};
     const LumaAudioMicrophoneDesc* const desc = &desc_copy;
@@ -1396,11 +1565,95 @@ std::int32_t microphone_open(const LumaMod* mod, const LumaAudioMicrophoneDesc* 
     }
     try {
         auto item = std::make_shared<Item>();
+        item->device = std::move(device);
         item->rate = rate;
         item->channels = desc->channels;
         item->blocks.assign(kBlocks * LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES * desc->channels, 0.0f);
         item->handing.assign(LUMA_AUDIO_MICROPHONE_BLOCK_FRAMES * desc->channels, 0.0f);
         return open_item(mod, where, false, fn, user, out, item);
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+}
+
+std::int32_t microphone_open(const LumaMod* mod, const LumaAudioMicrophoneDesc* desc_given, LumaEventFn fn, void* user,
+                             LumaHandle* out) noexcept {
+    static constexpr const char* where = "audio.microphone.open";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    return open_microphone(mod, where, {}, desc_given, fn, user, out);
+}
+
+std::int32_t microphone_open_device(const LumaMod* mod, const char* id, const LumaAudioMicrophoneDesc* desc_given,
+                                    LumaEventFn fn, void* user, LumaHandle* out) noexcept {
+    static constexpr const char* where = "audio.microphone.open_device";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    try {
+        std::string device;
+        if (id != nullptr && galaxy::mod_memory::text(mod_kernel(), mod, id, sizeof(LumaAudioMicrophoneDevice::id) - 1u,
+                                                      &device) != LUMA_OK) {
+            return argument(mod, where, "id");
+        }
+        if (!device.empty() && !kListsMicrophones && g_test_device == nullptr) {
+            return LUMA_E_ABSENT;
+        }
+        return open_microphone(mod, where, std::move(device), desc_given, fn, user, out);
+    } catch (...) {
+        return LUMA_E_MEMORY;
+    }
+}
+
+std::int32_t microphone_devices(const LumaMod* mod, LumaAudioMicrophoneDevice* out, std::uint32_t capacity,
+                                std::uint32_t* found) noexcept {
+    static constexpr const char* where = "audio.microphone.devices";
+    if (const std::int32_t status = enter(mod, where); status != LUMA_OK) {
+        return status;
+    }
+    if (luma_out_ready(mod_kernel(), mod, found) != LUMA_OK) {
+        return argument(mod, where, "found");
+    }
+    (void)luma_value_out(mod_kernel(), mod, found, std::uint32_t{0});
+    if (out == nullptr && capacity > 0u) {
+        return argument(mod, where, "out");
+    }
+    try {
+        // Each entry's size through the kernel (M-029) before the system is asked.
+        std::uint32_t sizes[LUMA_AUDIO_MICROPHONE_DEVICES_MOST] = {};
+        const std::uint32_t room = std::min(capacity, LUMA_AUDIO_MICROPHONE_DEVICES_MOST);
+        for (std::uint32_t i = 0; i < room; ++i) {
+            if (luma_struct_size(mod_kernel(), mod, &out[i], &sizes[i]) != LUMA_OK) {
+                return argument(mod, where, "out");
+            }
+            if (sizes[i] < sizeof(LumaAudioMicrophoneDevice)) {
+                return struct_size(mod, where, "LumaAudioMicrophoneDevice", sizes[i], sizeof(LumaAudioMicrophoneDevice));
+            }
+        }
+        std::vector<ListedDevice> list;
+        if (g_test_list != nullptr) {
+            list = *g_test_list;
+        } else if (!list_microphones(list)) {
+            return LUMA_E_ABSENT;
+        }
+        const auto count = static_cast<std::uint32_t>(std::min<std::size_t>(list.size(), LUMA_AUDIO_MICROPHONE_DEVICES_MOST));
+        for (std::uint32_t i = 0; i < std::min(count, room); ++i) {
+            LumaAudioMicrophoneDevice one{};
+            one.size = sizeof(one);
+            one.is_default = list[i].is_default ? 1u : 0u;
+            one.kind = list[i].kind;
+            // An id that does not fit would open nothing: left empty. A name is cut at a whole character.
+            if (list[i].id.size() < sizeof(one.id)) list[i].id.copy(one.id, sizeof(one.id) - 1u);
+            std::size_t cut = std::min(list[i].name.size(), sizeof(one.name) - 1u);
+            while (cut > 0u && cut < list[i].name.size() && (static_cast<unsigned char>(list[i].name[cut]) & 0xC0u) == 0x80u) --cut;
+            list[i].name.copy(one.name, cut);
+            if (luma_struct_out(mod_kernel(), mod, &out[i], sizes[i], one) != LUMA_OK) {
+                return argument(mod, where, "out");
+            }
+        }
+        (void)luma_value_out(mod_kernel(), mod, found, count);
+        return LUMA_OK;
     } catch (...) {
         return LUMA_E_MEMORY;
     }
@@ -1489,6 +1742,8 @@ const LumaAudioMicrophoneService kMicrophone = {
     {sizeof(LumaAudioMicrophoneService), LUMA_AUDIO_MICROPHONE_MAJOR, LUMA_AUDIO_MICROPHONE_MINOR},
     microphone_open,
     microphone_close,
+    microphone_devices,
+    microphone_open_device,
 };
 const LumaCaptureCameraService kCamera = {
     {sizeof(LumaCaptureCameraService), LUMA_CAPTURE_CAMERA_MAJOR, LUMA_CAPTURE_CAMERA_MINOR},
@@ -1541,5 +1796,7 @@ void TestDevice::heard(const float* samples, std::size_t frames, std::uint32_t c
 }
 
 void set_test_device(std::int32_t (*run)(const TestDevice& device)) noexcept { g_test_device = run; }
+void set_test_device_list(const std::vector<ListedDevice>* list) noexcept { g_test_list = list; }
+const char* TestDevice::id() const noexcept { return static_cast<const Item*>(item)->device.c_str(); }
 
 }  // namespace galaxy::luma_capture

@@ -38,6 +38,10 @@ Speaker& game_speaker() noexcept {
     static Speaker speaker;
     return speaker;
 }
+Speaker& mod_speaker() noexcept {
+    static Speaker speaker;
+    return speaker;
+}
 void Speaker::mix(std::span<float>, std::uint32_t, float) noexcept {}
 }  // namespace input::speaker
 }  // namespace galaxy

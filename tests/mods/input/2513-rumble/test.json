@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2513-rumble",
-  "about": "in-rumble on a controller: the device is a PAD; strength past 1, seconds below 0 or past 10 and player 2 refused; the co-star has no motor (ABSENT); 0.5 for a second drives the motor at 128 and stops it a second on; 1.0 drives it at 255 until strength 0 stops it",
+  "about": "in-rumble on a controller: the device is a PAD; strength past 1, seconds below 0 or past 10 and a fifth player refused; the co-star has no motor (ABSENT); 0.5 for a second drives the motor at 128 and stops it a second on; 1.0 drives it at 255 until strength 0 stops it",
   "proves": [
     "services.input"
   ],

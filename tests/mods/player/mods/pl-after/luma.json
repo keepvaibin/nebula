@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "pl-after",
+  "name": "pl-after",
+  "summary": "pl-after (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}

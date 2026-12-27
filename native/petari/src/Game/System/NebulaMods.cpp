@@ -1,4 +1,5 @@
 #include "Game/System/NebulaMods.hpp"
+#include "Game/System/LumaPlayer.hpp"
 #include "nebula_text_tags.h"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaEvents.hpp"
@@ -635,20 +636,22 @@ namespace NebulaMods {
             const bool swing = player && MR::isPlayerSwingAction();
             const bool ground = player && MR::isOnGroundPlayer();
             const bool rising = player && MR::isPlayerJumpRising();
+            void* const pPlayer = player ? MarioAccess::getPlayerActor() : nullptr;
             if (swing && !sSwingBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_SPIN);
+                fire(NEBULA_MOD_EVENT_PLAYER_SPIN, 0, pPlayer);
             }
             if (rising && !sRisingBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_JUMP);
+                fire(NEBULA_MOD_EVENT_PLAYER_JUMP, 0, pPlayer);
             }
             if (ground && !sGroundBefore) {
-                fire(NEBULA_MOD_EVENT_PLAYER_LAND);
+                fire(NEBULA_MOD_EVENT_PLAYER_LAND, 0, pPlayer);
             }
             sSwingBefore = swing;
             sGroundBefore = ground;
             sRisingBefore = rising;
         }
         fire(NEBULA_MOD_EVENT_STAGE_FRAME);
+        luma::player::stageFrame();
     }
 
     const char* objectBecomes(s32 where, const char* pName) {
