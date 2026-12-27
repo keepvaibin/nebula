@@ -72,8 +72,9 @@ BOOL CALLBACK snapshot_callback(PVOID, const PMINIDUMP_CALLBACK_INPUT input, PMI
 // breaks away from the game's job when the job allows it: PSS_CREATE_BREAKAWAY_OPTIONAL is taken only with
 // PSS_CREATE_BREAKAWAY (alone, the system refuses every snapshot with ERROR_INVALID_PARAMETER: until intm10 no dump
 // read one, p0482 3206's driver fault among them). No snapshot: the live process, and *snapshot_error says why.
+// A process that dumps itself (live_too false) reads a snapshot or nothing: write_own_dump says why.
 BOOL write_dump(decltype(&MiniDumpWriteDump) write, HANDLE game, DWORD pid, HANDLE file, MINIDUMP_TYPE type,
-                MINIDUMP_EXCEPTION_INFORMATION* exception, DWORD* snapshot_error) {
+                MINIDUMP_EXCEPTION_INFORMATION* exception, DWORD* snapshot_error, bool live_too = true) {
     HPSS snapshot = nullptr;
     const auto flags = static_cast<PSS_CAPTURE_FLAGS>(
         PSS_CAPTURE_VA_CLONE | PSS_CAPTURE_HANDLES | PSS_CAPTURE_HANDLE_NAME_INFORMATION | PSS_CAPTURE_HANDLE_BASIC_INFORMATION |
@@ -82,6 +83,10 @@ BOOL write_dump(decltype(&MiniDumpWriteDump) write, HANDLE game, DWORD pid, HAND
         PSS_CREATE_RELEASE_SECTION);
     *snapshot_error = ::galaxy::win::pss_capture_snapshot(game, flags, CONTEXT_ALL, &snapshot);
     if (*snapshot_error != ERROR_SUCCESS) {
+        if (!live_too) {
+            SetLastError(*snapshot_error);
+            return FALSE;
+        }
         return write(game, pid, file, type, exception, nullptr, nullptr);
     }
     MINIDUMP_CALLBACK_INFORMATION callback{snapshot_callback, nullptr};
@@ -282,11 +287,22 @@ Result write_dump(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, wch
     *error = 0;
     *snapshot = ERROR_NOT_READY;
     if (size != 0) path[0] = 0;
-    if (g_process == nullptr || g_block == nullptr || WaitForSingleObject(g_process, 0) != WAIT_TIMEOUT ||
-        WaitForSingleObject(g_ready, 0) != WAIT_OBJECT_0) {
+    if (g_process == nullptr || g_block == nullptr) {
         return Result::kNoWatcher;
     }
     const ULONGLONG asked = GetTickCount64();
+    // Still starting: below the game until it is ready (start), so on a full PC it may not have had its turn yet. Now
+    // it is what the player waits for.
+    if (WaitForSingleObject(g_ready, 0) != WAIT_OBJECT_0) {
+        SetPriorityClass(g_process, ABOVE_NORMAL_PRIORITY_CLASS);
+        const HANDLE up[2] = {g_ready, g_process};
+        if (WaitForMultipleObjects(2, up, FALSE, wait_ms / 2u) != WAIT_OBJECT_0) {
+            return Result::kNoWatcher;
+        }
+    }
+    if (WaitForSingleObject(g_process, 0) != WAIT_TIMEOUT) {
+        return Result::kNoWatcher;
+    }
     while (InterlockedCompareExchange(&g_asking, 1, 0) != 0) {
         const ULONGLONG waited = GetTickCount64() - asked;
         if (waited >= wait_ms) {
@@ -300,6 +316,32 @@ Result write_dump(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, wch
     const Result result = ask(thread, pointers, type, path, size, error, snapshot, wait_ms, kind);
     InterlockedExchange(&g_asking, 0);
     return result;
+}
+
+Result write_own_dump(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, const wchar_t* path, DWORD* error) noexcept {
+    const HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
+    using WriteFn = decltype(&MiniDumpWriteDump);
+    const auto write = dbghelp != nullptr ? reinterpret_cast<WriteFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump")) : nullptr;
+    if (write == nullptr) {
+        *error = GetLastError();
+        return Result::kFailed;
+    }
+    const HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        *error = GetLastError();
+        return Result::kFailed;
+    }
+    // Its pointers are read in the snapshot, another address space than the caller's.
+    MINIDUMP_EXCEPTION_INFORMATION exception{thread, pointers, TRUE};
+    DWORD snapshot = ERROR_NOT_READY;
+    const BOOL ok = write_dump(write, GetCurrentProcess(), GetCurrentProcessId(), file, static_cast<MINIDUMP_TYPE>(type),
+                               pointers != nullptr ? &exception : nullptr, &snapshot, false);
+    *error = ok ? 0u : GetLastError();
+    CloseHandle(file);
+    if (!ok) {
+        DeleteFileW(path);
+    }
+    return ok ? Result::kWritten : Result::kFailed;
 }
 
 static Result ask(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, wchar_t* path, std::size_t size, DWORD* error,
