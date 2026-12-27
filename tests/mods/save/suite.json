@@ -17,6 +17,12 @@
     "2270c-export-undeclared",
     "2270d-export-crowd",
     "2271-offer",
-    "2272-export-at-boot"
+    "2272-export-at-boot",
+    "2280-session-cycle",
+    "2281-session-crash-starting",
+    "2282-session-crash-on",
+    "2283-session-crash-ending",
+    "2284-session-stage-change",
+    "2285-session-taken-out"
   ]
 }

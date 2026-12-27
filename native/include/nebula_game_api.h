@@ -582,6 +582,9 @@ enum {
     NEBULA_SAVE_NO_FILE = -1,   /* read or delete of a file that is not there */
     NEBULA_SAVE_TOO_LARGE = -2, /* read: the file is longer than the buffer */
     NEBULA_SAVE_FAILED = -3,    /* the file system refused */
+    NEBULA_SAVE_SESSION_OFF = 0,       /* save_session: the player's files */
+    NEBULA_SAVE_SESSION_MEMORY = 1,    /* a session's files, in memory only */
+    NEBULA_SAVE_SESSION_RESTORING = 2, /* the player's files read again; none written */
     NEBULA_SAVE_HELD = -4,      /* read: the file is there and cannot be read now; not damaged and not missing */
 };
 typedef struct NebulaSaveRequest {
@@ -1358,6 +1361,17 @@ typedef struct NebulaHostServices {
        "MouseMiddle", "Minus+Plus"). Written with its 0 into `text`; returns its length, 0 when the mod has no such
        action, it has nothing on that controller, or it does not fit in `capacity` bytes. Game thread. */
     uint32_t (*mod_action_keys)(void* user, const char* mod_id, const char* action, char* text, uint32_t capacity);
+    /* save.session (galaxy/session_saves.h), game thread: where the save requests that follow go. No request may be
+       pending. NEBULA_SAVE_SESSION_MEMORY starts from no files. 0, nothing changed: a benchmark runs on its own files. */
+    uint32_t (*save_session)(void* user, uint32_t mode);
+    /* svc.achievements, game thread. achievement_register: a mod's achievement ("mod:<mod_id>/<id>") from now to the
+       run's end, listed with the manifests' (mod_achievement); a key already listed takes the new words. 0: the host
+       keeps none, or the mod has its most. achievement_mod_unlock: 1 newly unlocked (its pop-up follows,
+       mod_achievement_unlocked), 0 already, -1 no such achievement. achievement_by: who gave an unlocked one. */
+    uint32_t (*achievement_register)(void* user, const char* mod_id, const char* id, const char* name,
+                                     const char* description, uint32_t hidden);
+    int32_t (*achievement_mod_unlock)(void* user, const char* key);
+    void (*achievement_by)(void* user, const char* id, const char* by);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

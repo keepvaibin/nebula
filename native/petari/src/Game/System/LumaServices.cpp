@@ -21,6 +21,8 @@
 #include "Game/System/LumaEvents.hpp"
 #include "Game/System/LumaLoader.hpp"
 #include "Game/System/LumaSave.hpp"
+// achievements
+#include "Game/System/LumaAchievements.hpp"
 #include "Game/System/LumaTime.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include <luma.h>
@@ -76,6 +78,10 @@ namespace luma {
                 {"save", 1, 1, nullptr, "services-save"},
                 {"save.global", 1, 0, nullptr, "services-save"},
                 {"save.game", 1, 0, LUMA_SAVE_GAME_PERMISSION, "services-save"},
+                // save.session
+                {"save.session", 1, 0, nullptr, "services-save"},
+                // achievements
+                {"achievements", 1, 0, nullptr, "services-achievements"},
                 {"fs", 1, 0, nullptr, "services-fs"},
                 {"fs.exchange", 1, 0, LUMA_FS_EXCHANGE_PERMISSION, "services-fs"},
                 {"net.local", 1, 4, LUMA_NET_LOCAL_PERMISSION, "services-net"},
@@ -922,6 +928,10 @@ namespace luma {
             (void)provide(luma::save::provider());
             (void)provide(luma::save::globalProvider());
             (void)provide(luma::save::gameProvider());
+            // save.session
+            (void)provide(luma::save::sessionProvider());
+            // achievements
+            (void)provide(luma::achievements::provider());
         }
 
         const void* find(const char* pName, u32 major, u32 minor, const char** ppPermission) {

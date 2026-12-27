@@ -445,7 +445,9 @@ void SaveDataHandleSequence::exePreLoad() {
                 return;
             }
             // Dev Mode's preset first: its folder is its own, never the player's, so no import is meant for it.
-            if (!mSaveDamaged && (NebulaPresetSave::start(mSaveDataHandler) || mSaveDataHandler->acceptStartImport())) {
+            // Neither is a session's (save.session): the start's console save is the player's.
+            if (!mSaveDamaged && !luma::save::sessionOn() &&
+                (NebulaPresetSave::start(mSaveDataHandler) || mSaveDataHandler->acceptStartImport())) {
                 mSucceeded = true;
                 mPreLoadState = 1;
                 if (!mIsNoSaveMode && !mIsCorrupted) {

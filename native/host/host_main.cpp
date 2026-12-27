@@ -43,6 +43,7 @@
 #include "galaxy/asset_store.h"
 #include "galaxy/async_read.h"
 #include "galaxy/save_files.h"
+#include "galaxy/session_saves.h"
 #include "galaxy/crash_folder.h"
 #include "galaxy/crash_report.h"
 #include "galaxy/game_module.h"
@@ -3036,6 +3037,9 @@ void svc_presence(void*, const uint16_t* galaxy, const uint16_t* star, int32_t p
     galaxy::discord::set_activity(activity);
 }
 
+// A mod's session save (save.session, galaxy/session_saves.h): svc_save_request's first answer while one is on.
+galaxy::SessionSaves gSessionSaves;
+
 // An achievement the save data meets: unlocked once (achievements.ini), with its English name. The game names it in
 // the played language itself (NebulaText). The headless host keeps no achievements.
 int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
@@ -3043,8 +3047,8 @@ int svc_achievement(void*, const char* id, uint16_t* name, uint32_t capacity) {
     (void)id, (void)name, (void)capacity;
     return 0;
 #else
-    // A benchmark unlocks nothing.
-    if (galaxy::bench::running()) return 0;
+    // A benchmark unlocks nothing, nor does a mod's session save: neither is the player's game.
+    if (galaxy::bench::running() || gSessionSaves.mode() != NEBULA_SAVE_SESSION_OFF) return 0;
     const galaxy::achievements::Info* info = id != nullptr ? galaxy::achievements::find(id) : nullptr;
     if (info == nullptr || !galaxy::achievements::unlock(id)) return 0;
     uint32_t i = 0;
@@ -3102,11 +3106,43 @@ int32_t svc_mod_achievement_unlocked(void*) {
 #endif
 }
 
+// svc.achievements' half (nebula_game_api.h). The headless host keeps no achievements.
+uint32_t svc_achievement_register(void*, const char* mod_id, const char* id, const char* name, const char* description,
+                                  uint32_t hidden) {
+#if !defined(NEBULA_HOST_RENDERER)
+    (void)mod_id, (void)id, (void)name, (void)description, (void)hidden;
+    return 0;
+#else
+    return galaxy::mods::register_mod_achievement(mod_id, id, name, description, hidden != 0) ? 1u : 0u;
+#endif
+}
+
+int32_t svc_achievement_mod_unlock(void*, const char* key) {
+#if !defined(NEBULA_HOST_RENDERER)
+    (void)key;
+    return -1;
+#else
+    if (galaxy::bench::running()) return 0;
+    return key != nullptr ? galaxy::mods::unlock_mod_achievement(key) : -1;
+#endif
+}
+
+void svc_achievement_by(void*, const char* id, const char* by) {
+#if defined(NEBULA_HOST_RENDERER)
+    if (id != nullptr && by != nullptr) galaxy::achievements::set_unlocked_by(id, by);
+#else
+    (void)id, (void)by;
+#endif
+}
+
 // The all-time counters the achievement board shows (stats.ini). The headless host keeps none.
 void svc_stat_add(void*, const char* name, uint64_t delta) {
 #if defined(NEBULA_HOST_RENDERER)
     // A benchmark counts nothing.
-    if (name != nullptr && !galaxy::bench::running()) galaxy::stats::add(name, delta);
+    // Nor is a session save's play the player's (save.session).
+    if (name != nullptr && !galaxy::bench::running() && gSessionSaves.mode() == NEBULA_SAVE_SESSION_OFF) {
+        galaxy::stats::add(name, delta);
+    }
 #else
     (void)name, (void)delta;
 #endif
@@ -4833,6 +4869,14 @@ bool saves_half_imported() {
 
 // gFs stays one worker taking its queue in order (FIFO): the game's save, save.global's luma/<id>.bin writes and a
 // broken file's luma/<id>.bin.broken copy rely on a later request never passing an earlier one.
+uint32_t svc_save_session(void*, uint32_t mode) {
+#if defined(NEBULA_HOST_RENDERER)
+    if (galaxy::bench::running()) return 0;
+#endif
+    gSessionSaves.set_mode(mode);
+    return 1;
+}
+
 void svc_save_request(void*, const NebulaSaveRequest* request) {
     gSaveOps.fetch_add(1, std::memory_order_relaxed);
 #if defined(NEBULA_HOST_RENDERER)
@@ -4842,6 +4886,12 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
         return;
     }
 #endif
+    // A mod's session save (save.session): in memory, answered before anything is queued for the disk.
+    if (std::int32_t done = 0; gSessionSaves.take(static_cast<int>(request->op), request->name != nullptr ? request->name : "",
+                                                   request->buffer, request->size, request->length, &done)) {
+        *request->status = done;
+        return;
+    }
     *request->status = NEBULA_SAVE_PENDING;
     gSavesPending.fetch_add(1, std::memory_order_acq_rel);
     const NebulaSaveRequest r = *request;
@@ -8746,6 +8796,10 @@ int main(int argc, char** argv) {
     services.frame_wait = svc_frame_wait;
     services.frame_begun = svc_frame_begun;
     services.save_request = svc_save_request;
+    services.save_session = svc_save_session;
+    services.achievement_register = svc_achievement_register;
+    services.achievement_mod_unlock = svc_achievement_mod_unlock;
+    services.achievement_by = svc_achievement_by;
     services.picture_interval_ns = svc_picture_interval_ns;
     services.load_cost = svc_load_cost;
     services.asset_read_ahead = svc_asset_read_ahead;

@@ -31,6 +31,18 @@ extern "C" {
 #define LUMA_SAVE_MOD_MOST 262144u      /* one mod's entries in one file, keys and values with their lengths */
 #define LUMA_SAVE_GLOBAL_MOST 1048576u  /* one mod's global file */
 
+#define LUMA_SAVE_SESSION_NAME "save.session"
+#define LUMA_SAVE_SESSION_MAJOR 1u
+#define LUMA_SAVE_SESSION_MINOR 0u
+#define LUMA_SAVE_SESSION_SEED_MOST 33554432u /* bytes of a seed */
+
+typedef enum LumaSaveSessionState {
+    LUMA_SAVE_SESSION_OFF = 0,      /* the game plays on the player's save */
+    LUMA_SAVE_SESSION_STARTING = 1, /* asked for, or its save is being read: the game is on its way to the title */
+    LUMA_SAVE_SESSION_ON = 2,       /* the game plays on the session's save */
+    LUMA_SAVE_SESSION_ENDING = 3    /* the player's save is being read again */
+} LumaSaveSessionState;
+
 typedef enum LumaSaveCharacter {
     LUMA_SAVE_MARIO = 0,
     LUMA_SAVE_LUIGI = 1
@@ -114,6 +126,36 @@ typedef struct LumaSaveGameService {
        request: LUMA_E_HANDLE, reported. */
     int32_t (*cancel)(const LumaMod* mod, LumaHandle handle);
 } LumaSaveGameService;
+
+/* A session save: a save kept in memory only. While it is on the game reads and writes that, and Nebula.sav on the
+   drive is neither written nor removed, however the game ends. One mod holds it at a time. Entering it, leaving it and
+   replacing its save each reset the game to the title screen; progress not saved yet is lost, as at End Game. The mod's
+   stop ends its session. No vanilla achievement unlocks while one is on. */
+typedef struct LumaSaveSessionService {
+    LumaServiceTable base;
+    /* 1.0. Game thread. Starts a session on an empty save. LUMA_OK (state STARTING until the game has reset);
+       LUMA_E_BUSY when a session is this or another mod's already, or a benchmark runs: answers, not reported. */
+    int32_t (*begin)(const LumaMod* mod);
+    /* 1.0. Game thread. The session's save replaced by these bytes: a Nebula.sav (export_save's), a Wii or console
+       GameData.bin, or one user file as save.game exports it (it becomes file 1). size 0: an empty save. LUMA_OK (the
+       game resets to the title); LUMA_E_ABSENT when the mod holds no session, not reported; LUMA_E_FORMAT when the
+       bytes are none of these, not reported; past LUMA_SAVE_SESSION_SEED_MOST: LUMA_E_LIMIT, reported; a null buf with
+       size above 0: LUMA_E_ARGUMENT, reported; LUMA_E_BUSY while a session is being entered or left, or before the
+       game has read the player's save; LUMA_E_MEMORY. */
+    int32_t (*seed)(const LumaMod* mod, const void* buf, uint64_t size);
+    /* 1.0. Game thread. The session's save as the game last wrote it, as a Nebula.sav: copies min(length, size) bytes
+       into buf and returns the whole length. LUMA_E_ABSENT unless the mod's session is ON, not reported; a null buf
+       with size above 0: LUMA_E_ARGUMENT, reported; LUMA_E_MEMORY. */
+    int64_t (*export_save)(const LumaMod* mod, void* buf, uint64_t size);
+    /* 1.0. Game thread. The session's save made empty (the game resets to the title). Returns as seed. */
+    int32_t (*clear)(const LumaMod* mod);
+    /* 1.0. Game thread. Ends the session: the game resets to the title and reads the player's save again. LUMA_OK;
+       LUMA_E_ABSENT when the mod holds no session, not reported. */
+    int32_t (*end)(const LumaMod* mod);
+    /* 1.0. Game thread. A LumaSaveSessionState, of the mod's own session: LUMA_SAVE_SESSION_OFF also while another mod
+       holds one. */
+    int32_t (*state)(const LumaMod* mod);
+} LumaSaveSessionService;
 
 #ifdef __cplusplus
 }

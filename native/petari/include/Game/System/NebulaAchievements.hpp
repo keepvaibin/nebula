@@ -71,6 +71,14 @@ namespace NebulaAchievements {
     // What earns a mod's achievement, in the played language (its card shows it, locked or not); empty for the game's.
     void getModDescription(MR::Text16& rText, s32 index);
     const char* getId(s32 index);
+    // One of the game's achievements (not a mod's).
+    bool isVanillaId(const char* pId);
+    // What earns it, in the played language.
+    void getDescription(MR::Text16& rText, s32 index);
+    // A mod unlocks one of the game's (achievements.unlock): true when newly, its pop-up waiting.
+    bool unlockNow(const char* pId);
+    // The goals are checked again at the next update (a hold ended).
+    void recheck();
     // Its name in the played language: Achievement.<id>, or Achievement.<id>.Luigi on a Luigi file when there is one.
     s32 getName(MR::Text16& rText, const char* pId);
     s32 getGroup(s32 index);

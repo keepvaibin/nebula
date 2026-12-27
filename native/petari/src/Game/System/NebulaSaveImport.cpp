@@ -1,6 +1,7 @@
 #include "Game/System/NebulaSaveImport.hpp"
 #include "Game/System/GameSequenceDirector.hpp"
 #include "Game/System/GameSystem.hpp"
+#include "Game/System/LumaSaveSession.hpp"
 #include "Game/System/SaveDataHandleSequence.hpp"
 #include "Game/System/SaveDataHandler.hpp"
 #include "Game/System/SaveFileId.hpp"
@@ -77,6 +78,9 @@ namespace NebulaSaveImport {
         if (pHandler == nullptr) {
             return;
         }
+        if (luma::save::sessionChanging()) {
+            return;  // a mod's session save is in memory: the import waits for the player's (nebula_save_import_read)
+        }
 
         // The request is taken whole and freed first: the answer may ask the next read.
         const uint8_t* const pBytes = sBytes;
@@ -131,6 +135,10 @@ extern "C" NEBULA_GAME_API int32_t nebula_save_import_read(const uint8_t* bytes,
                                                            void* context) {
     if (bytes == nullptr || length == 0 || done == nullptr) {
         return NEBULA_SAVE_IMPORT_ARGUMENT;
+    }
+    // A session save (save.session) is in memory instead of the player's, which the import would be merged with.
+    if (luma::save::sessionChanging()) {
+        return NEBULA_SAVE_IMPORT_BUSY;
     }
     u32 idle = Request_None;
     if (!__atomic_compare_exchange_n(&sRequest, &idle, Request_Setting, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {

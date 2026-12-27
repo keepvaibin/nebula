@@ -1,0 +1,119 @@
+{
+  "harness": 1,
+  "name": "2282-session-crash-on",
+  "about": "the game ends by a fault with a session save on, after the game saved into it: the player's save is as it was",
+  "proves": [
+    "services.save.session"
+  ],
+  "mods": [
+    "../mods/session-a"
+  ],
+  "saves": "saves",
+  "stage": {
+    "name": "FileSelect",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 400,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6001
+      ]
+    },
+    {
+      "at": 660,
+      "new_file": 1
+    },
+    {
+      "at": 1060,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6009
+      ]
+    },
+    {
+      "at": 1090,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6011
+      ]
+    },
+    {
+      "at": 1390,
+      "pointer": [
+        0.64,
+        0.8
+      ],
+      "frames": 300
+    },
+    {
+      "at": 1450,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 1790,
+      "pointer": [
+        0.5,
+        0.8
+      ],
+      "frames": 100
+    },
+    {
+      "at": 1830,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2070,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6022
+      ]
+    },
+    {
+      "at": 2670,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "crash: "
+    },
+    {
+      "fact": "mod.session-a.begin",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.session-a.crashing",
+      "is": 2
+    },
+    {
+      "save_file": "RMGE/Nebula.sav",
+      "is": "same"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ],
+  "ends": "crash"
+}

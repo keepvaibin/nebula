@@ -1,7 +1,7 @@
 ---
-title: save, save.global and save.game services
+title: save, save.global, save.game and save.session services
 shortTitle: save
-intro: The save services keep your mod's values with the player's game file or across all files, and read or offer the game's own save files.
+intro: The save services keep your mod's values with the player's game file or across all files, read or offer the game's own save files, and run the game on a save that is never written to disk.
 contentType: reference
 ---
 
@@ -37,6 +37,10 @@ A file holds the values of every mod. When your mod is removed, its values stay 
 ### The game's own files
 
 `save.game` gives your mod a user file as the game would write it now, and offers a file in your mod's data folder to replace one of the player's files. A replacement always goes through Nebula's offer screen, where the player picks a file and confirms. The old file is kept in the save folder first.
+
+### Session saves
+
+`save.session` has its own page section, [save.session](#savesession).
 
 ## Keys
 
@@ -260,6 +264,141 @@ game.cancel(handle: game.Request)
 ```
 
 Returns `LUMA_OK`. A handle that is not your mod's open request is `LUMA_E_HANDLE`, reported.
+
+## save.session
+
+`save.session` 1.0 runs the game on a save kept in memory only. Use it for a race, a randomizer or a shared game that must not touch the player's own files.
+
+| Header | `luma_save.h` |
+|---|---|
+| Permission | None |
+| C import | `LUMA_SERVICE(slot, "save.session", "1.0")` |
+| LumaScript | `use svc.save.session` |
+
+While a session is on:
+
+* The game reads and writes the session's save. `Nebula.sav` is not written or removed, however the game ends: a crash, a power cut and your mod's fault all leave it as it was.
+* None of the game's achievements unlock, and nothing is counted toward them or toward the statistics.
+* The player cannot import a save in Settings, and `save.game.offer` is `LUMA_E_BUSY`.
+* `save.global` values and your mod's own files are still written to disk. They are not part of the game's save.
+
+Entering a session, replacing its save and leaving it each reset the game to the title screen. Progress that the game has not saved yet is lost, as with **End Game**, so ask the player first. One mod holds a session at a time. When your mod stops, its session ends and the player's save is read again.
+
+### begin
+
+Starts a session on an empty save.
+
+```c
+int32_t (*begin)(const LumaMod* mod);
+```
+
+```lumascript
+session.begin() -> status
+```
+
+Game thread. Returns `LUMA_OK`, and `state` is `LUMA_SAVE_SESSION_STARTING` until the game has reset. `LUMA_E_BUSY`, not reported: a session is on or ending, or a benchmark runs.
+
+### seed
+
+Replaces the session's save.
+
+```c
+int32_t (*seed)(const LumaMod* mod, const void* buf, uint64_t size);
+```
+
+```lumascript
+session.seed(buf: bytes) -> status
+```
+
+Game thread. `buf` is one of:
+
+* A `Nebula.sav`, such as `export_save` gives.
+* A Wii or console `GameData.bin`.
+* One user file as `save.game` exports it. It becomes file 1.
+
+A `size` of 0 gives an empty save. `size` is at most `LUMA_SAVE_SESSION_SEED_MOST`, 32 MiB.
+
+| Returns | When |
+|---|---|
+| `LUMA_OK` | The game resets to the title with this save. |
+| `LUMA_E_ABSENT` | Your mod holds no session. |
+| `LUMA_E_FORMAT` | The bytes are none of the three forms. |
+| `LUMA_E_BUSY` | The game is resetting, or has not read the player's save yet. |
+| `LUMA_E_LIMIT` (reported) | Over the limit. |
+| `LUMA_E_ARGUMENT` (reported) | A null `buf` with a `size` above 0. |
+| `LUMA_E_MEMORY` | No memory for the copy. |
+
+### export_save
+
+Gives the session's save as the game last wrote it, as a `Nebula.sav`.
+
+```c
+int64_t (*export_save)(const LumaMod* mod, void* buf, uint64_t size);
+```
+
+```lumascript
+session.export_save() -> bytes?
+```
+
+Game thread. In C, `export_save` copies `min(length, size)` bytes into `buf` and returns the whole length. Returns `LUMA_E_ABSENT` unless your mod's session is `LUMA_SAVE_SESSION_ON`.
+
+### clear
+
+Empties the session's save. The game resets to the title. Returns as `seed` does.
+
+```c
+int32_t (*clear)(const LumaMod* mod);
+```
+
+```lumascript
+session.clear() -> status
+```
+
+### end
+
+Ends the session. The game resets to the title and reads the player's save again.
+
+```c
+int32_t (*end)(const LumaMod* mod);
+```
+
+```lumascript
+session.end() -> status
+```
+
+Game thread. Returns `LUMA_OK`, or `LUMA_E_ABSENT` when your mod holds no session.
+
+### state
+
+```c
+int32_t (*state)(const LumaMod* mod);
+```
+
+```lumascript
+session.state() -> i32
+```
+
+Game thread. Returns a `LumaSaveSessionState` for your mod's session:
+
+| C | Value | Meaning |
+|---|---|---|
+| `LUMA_SAVE_SESSION_OFF` | 0 | The game plays on the player's save, or another mod holds a session. |
+| `LUMA_SAVE_SESSION_STARTING` | 1 | Asked for, or the session's save is being read. |
+| `LUMA_SAVE_SESSION_ON` | 2 | The game plays on the session's save. |
+| `LUMA_SAVE_SESSION_ENDING` | 3 | The player's save is being read again. |
+
+### Session example
+
+```lumascript
+use svc.save.session
+
+on stage "EggStarGalaxy" {
+    if session.state() == 0 {
+        let result = session.begin()
+        log "session asked: {result}"
+    }
+}
+```
 
 ## Events
 
