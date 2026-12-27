@@ -234,6 +234,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/luma_fs.cpp
     runtime/src/luma_net.cpp
     runtime/src/luma_net_reach.cpp
+    runtime/src/luma_presence.cpp
     runtime/src/luma_assets.cpp
     runtime/src/luma_audio.cpp
     runtime/src/luma_capture.cpp

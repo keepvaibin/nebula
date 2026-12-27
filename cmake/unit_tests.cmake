@@ -296,7 +296,8 @@ if(WIN32)
         "${galaxy_root}/native/host/crash_watch_tests.cpp")
     target_link_libraries(galaxy_settings_benchmark_page_tests PRIVATE shell32)
 endif()
-galaxy_test(galaxy_discord_presence_tests SOURCES ${rt}/discord_presence_tests.cpp ${rt}/discord_presence.cpp)
+galaxy_test(galaxy_discord_presence_tests SOURCES ${rt}/discord_presence_tests.cpp ${rt}/discord_presence.cpp ${rt}/strict_json.cpp ${rt}/luma_presence.cpp)
+target_include_directories(galaxy_discord_presence_tests PRIVATE "${galaxy_root}/native/include")
 
 # The renderer's parts that need no device.
 galaxy_test(galaxy_frame_interpolation_tests SOURCES ${render_src}/frame_interpolation_tests.cpp
