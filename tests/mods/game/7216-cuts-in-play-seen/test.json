@@ -1,0 +1,235 @@
+{
+  "harness": 1,
+  "name": "7216-cuts-in-play-seen",
+  "about": "Where a camera's cut never costs a picture. First the game's camera is cut while the player has Mario: the step of the cut (red in the corner) and the one after it (blue) are both on the screen. Then the mod takes the main camera and Major Burrows' first cutscene starts below it: the step that asks for its camera (red) and the camera's first (blue) are on the screen too, for the game's cut is not. With the game's own camera those two have no picture (7215).",
+  "proves": [
+    "kernel.hook.after",
+    "draw.point",
+    "draw.shapes",
+    "draw.view"
+  ],
+  "mods": [
+    "../mods/cut-held"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "CosmosGardenGalaxy",
+    "scenario": 2
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 301,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7650
+      ]
+    },
+    {
+      "at": 310,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7653
+      ]
+    },
+    {
+      "at": 310,
+      "picture": "f310"
+    },
+    {
+      "at": 311,
+      "picture": "f311"
+    },
+    {
+      "at": 312,
+      "picture": "f312"
+    },
+    {
+      "at": 313,
+      "picture": "f313"
+    },
+    {
+      "at": 330,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7652
+      ]
+    },
+    {
+      "at": 340,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        7651
+      ]
+    },
+    {
+      "at": 341,
+      "picture": "f341"
+    },
+    {
+      "at": 342,
+      "picture": "f342"
+    },
+    {
+      "at": 343,
+      "picture": "f343"
+    },
+    {
+      "at": 344,
+      "picture": "f344"
+    },
+    {
+      "at": 360,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.cut-held.at",
+      "is": 0
+    },
+    {
+      "fact": "mod.cut-held.eye",
+      "is": 0
+    },
+    {
+      "fact": "mod.cut-held.asked",
+      "is": 2,
+      "when": "last"
+    },
+    {
+      "picture": "f310",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f311",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        224,
+        0,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f312",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        224
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f313",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f341",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f342",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        224,
+        0,
+        0
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f343",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        224
+      ],
+      "within": 12
+    },
+    {
+      "picture": "f344",
+      "box": [
+        20,
+        20,
+        80,
+        60
+      ],
+      "mean_rgb": [
+        0,
+        224,
+        0
+      ],
+      "within": 12
+    }
+  ]
+}
