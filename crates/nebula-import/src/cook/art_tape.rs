@@ -93,13 +93,22 @@ impl Tape {
         w.tape
     }
 
-    /// A point's values to write into.
-    pub(super) fn values(&self) -> Vec<f64> {
-        self.start.clone()
+    /// The values of `N` points side by side, to write into.
+    pub(super) fn values<const N: usize>(&self) -> Vec<[f64; N]> {
+        self.start.iter().map(|&v| [v; N]).collect()
     }
 
-    /// The art at a point (Art::sample): `values` as `values()` gave them or an earlier point left them.
-    pub(super) fn run(&self, values: &mut [f64], maps: impl Fn(usize, Fetch) -> [f64; 4], vertex: [[f64; 4]; 2]) -> ([f64; 4], [f64; 3]) {
+    /// The art at `N` points (Art::sample), each as it is alone: a step's numbers stand side by side, so the processor
+    /// takes some at once. `values` as `values()` gave them or earlier points left them; `maps` gives a read map's
+    /// channels and `vertex` a vertex colour's channel, at each point.
+    #[inline(always)]
+    pub(super) fn run<const N: usize>(
+        &self,
+        values: &mut [[f64; N]],
+        maps: impl Fn(usize, Fetch) -> [[f64; N]; 4],
+        vertex: impl Fn(usize, usize) -> [f64; N],
+    ) -> [([f64; 4], [f64; 3]); N] {
+        use std::array::from_fn;
         for (n, &(fetch, places)) in self.reads.iter().enumerate() {
             let texel = maps(n, fetch);
             for (place, v) in places.into_iter().zip(texel) {
@@ -109,25 +118,32 @@ impl Tape {
             }
         }
         for &((n, c), place) in &self.vertex {
-            values[place as usize] = vertex[usize::from(n & 1)][usize::from(c & 3)];
+            values[place as usize] = vertex(usize::from(n & 1), usize::from(c & 3));
         }
         for &(step, to) in &self.steps {
             let of = |place: Place| values[place as usize];
             values[to as usize] = match step {
-                Step::Add(a, b) => of(a) + of(b),
-                Step::Mul(a, b) => of(a) * of(b),
-                Step::Clamp(a) => of(a).clamp(0.0, 1.0),
-                Step::Wrap(a) => super::art_split::wrapped(of(a)),
-                Step::Greater(a, b, v) => if a.map(of) > b.map(of) { of(v) } else { 0.0 },
-                Step::Equal(a, b, v) => if a.map(of) == b.map(of) { of(v) } else { 0.0 },
-                Step::NotUnder(a) => of(a).max(0.0),
-                Step::Open { factors: [a, b], open, held } => if of(a) >= 0.0 && of(b) >= 0.0 { of(open[0]) * of(open[1]) } else { of(held) },
+                Step::Add(a, b) => { let (a, b) = (of(a), of(b)); from_fn(|n| a[n] + b[n]) }
+                Step::Mul(a, b) => { let (a, b) = (of(a), of(b)); from_fn(|n| a[n] * b[n]) }
+                Step::Clamp(a) => of(a).map(|v| v.clamp(0.0, 1.0)),
+                Step::Wrap(a) => of(a).map(super::art_split::wrapped),
+                Step::Greater(a, b, v) => { let (a, b, v) = (a.map(of), b.map(of), of(v)); from_fn(|n| if a.map(|a| a[n]) > b.map(|b| b[n]) { v[n] } else { 0.0 }) }
+                Step::Equal(a, b, v) => { let (a, b, v) = (a.map(of), b.map(of), of(v)); from_fn(|n| if a.map(|a| a[n]) == b.map(|b| b[n]) { v[n] } else { 0.0 }) }
+                Step::NotUnder(a) => of(a).map(|v| v.max(0.0)),
+                Step::Open { factors: [a, b], open, held } => {
+                    let (a, b, open, held) = (of(a), of(b), open.map(of), of(held));
+                    from_fn(|n| if a[n] >= 0.0 && b[n] >= 0.0 { open[0][n] * open[1][n] } else { held[n] })
+                }
             };
         }
-        let of = |place: Place| values[place as usize];
+        from_fn(|n| self.shown(&|place| values[place as usize][n]))
+    }
+
+    /// The art's colour and alpha, and its colour before the last clamp, from a point's values.
+    fn shown(&self, of: &dyn Fn(Place) -> f64) -> ([f64; 4], [f64; 3]) {
         let (mut held, mut open) = (self.held.map(of), self.open.map(of));
         if let Some(taken) = &self.taken {
-            let sum = |terms: &Terms| self.sum(terms, values);
+            let sum = |terms: &Terms| self.sum(terms, of);
             let less = [0, 1, 2].map(|c: usize| sum(&taken.dark[c]).min(0.0));
             let alike = less[0].max(less[1]).max(less[2]);
             let taken = [0, 1, 2].map(|c: usize| Split::taken_of(less[c], alike, sum(&taken.glow[c])));
@@ -140,18 +156,18 @@ impl Tape {
         (held, open)
     }
 
-    fn sum(&self, terms: &Terms, values: &[f64]) -> f64 {
+    fn sum(&self, terms: &Terms, of: &dyn Fn(Place) -> f64) -> f64 {
         let factor = |f: &Factor| match *f {
             Factor::One => 1.0,
-            Factor::Place(place) => values[place as usize],
+            Factor::Place(place) => of(place),
             Factor::Gate(n) => {
                 let gate = &self.gates[n];
-                let side = |all: &[Terms]| all.iter().map(|x| self.sum(x, values)).collect::<Vec<f64>>();
+                let side = |all: &[Terms]| all.iter().map(|x| self.sum(x, of)).collect::<Vec<f64>>();
                 let (l, r) = (side(&gate.left), side(&gate.right));
                 f64::from(u8::from(if gate.equal { l == r } else { l > r }))
             }
         };
-        terms.iter().map(|(factors, surface)| factors.iter().map(factor).product::<f64>() * values[*surface as usize]).sum()
+        terms.iter().map(|(factors, surface)| factors.iter().map(factor).product::<f64>() * of(*surface)).sum()
     }
 }
 
@@ -420,21 +436,34 @@ mod tests {
             let mut leaves = Leaves { maps: [[[0.0; 4]; 4]; 4], ramps: [[0.0; 4]; 4], rows: [[0.0; 4]; 4], vertex: [[0.0; 4]; 2] };
             leaves.ramps.iter_mut().chain(&mut leaves.rows).flatten().for_each(|v| *v = random.share());
             let tape = Tape::new(&split, &leaves);
-            let mut values = tape.values();
+            let (mut values, mut together) = (tape.values(), tape.values());
             // One point after another in the same values: nothing of the last stays.
-            for _ in 0..4 {
-                leaves.maps.iter_mut().flatten().chain(&mut leaves.vertex).flatten().for_each(|v| *v = random.share());
-                let (mut held, mut open) = (split.art.map(|id| split.full.run(id, &leaves)), [0, 1, 2].map(|c: usize| split.full.run_open(split.art[c], &leaves)));
-                let less = split.taken(&leaves);
-                for c in 0..3 {
-                    if less[c] != 0.0 {
-                        taken += 1;
-                        (held[c], open[c]) = ((held[c] + less[c]).max(0.0), (open[c] + less[c]).max(0.0));
-                    }
-                }
-                let (own_held, own_open) = tape.run(&mut values, |_, f| leaves.maps[f.map as usize][f.coord as usize], leaves.vertex);
+            for _ in 0..2 {
+                let points: [([[[f64; 4]; 4]; 4], [[f64; 4]; 2]); 8] = std::array::from_fn(|_| {
+                    leaves.maps.iter_mut().flatten().chain(&mut leaves.vertex).flatten().for_each(|v| *v = random.share());
+                    (leaves.maps, leaves.vertex)
+                });
                 let bits = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
-                assert_eq!((held.map(bits), open.map(bits)), (own_held.map(bits), own_open.map(bits)), "round {round}: {:?} {:?} {:?}", split.full.nodes, split.arena.nodes, split.glow);
+                let bits = |(held, open): ([f64; 4], [f64; 3])| (held.map(bits), open.map(bits));
+                let side_by_side = tape.run(
+                    &mut together,
+                    |_, f| [0, 1, 2, 3].map(|c: usize| points.map(|p| p.0[f.map as usize][f.coord as usize][c])),
+                    |n, c| points.map(|p| p.1[n][c]),
+                );
+                for (point, among) in points.into_iter().zip(side_by_side) {
+                    (leaves.maps, leaves.vertex) = point;
+                    let (mut held, mut open) = (split.art.map(|id| split.full.run(id, &leaves)), [0, 1, 2].map(|c: usize| split.full.run_open(split.art[c], &leaves)));
+                    let less = split.taken(&leaves);
+                    for c in 0..3 {
+                        if less[c] != 0.0 {
+                            taken += 1;
+                            (held[c], open[c]) = ((held[c] + less[c]).max(0.0), (open[c] + less[c]).max(0.0));
+                        }
+                    }
+                    let [alone] = tape.run(&mut values, |_, f| leaves.maps[f.map as usize][f.coord as usize].map(|v| [v]), |n, c| [leaves.vertex[n][c]]);
+                    assert_eq!(bits((held, open)), bits(alone), "round {round}: {:?} {:?} {:?}", split.full.nodes, split.arena.nodes, split.glow);
+                    assert_eq!(bits(alone), bits(among), "round {round}: side by side");
+                }
             }
         }
         assert!(taken > 300 && gated > 300, "{taken} and {gated} say little");

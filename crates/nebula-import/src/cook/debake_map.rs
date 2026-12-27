@@ -325,25 +325,49 @@ impl Picture {
     }
     /// The texel at a coordinate, wrapped as the texture is (0 clamp, 1 repeat, 2 mirror).
     pub fn at(&self, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
-        let place = |v: f64, n: usize, mode: u8| -> usize {
-            let i = (v * n as f64).floor().clamp(-1e9, 1e9) as i64;
-            let n = n as i64;
-            (match mode {
-                1 if n & (n - 1) == 0 => i & (n - 1),
-                1 => i.rem_euclid(n),
-                2 => {
-                    let k = i.rem_euclid(2 * n);
-                    if k < n { k } else { 2 * n - 1 - k }
-                }
-                _ => i.clamp(0, n - 1),
-            }) as usize
-        };
-        match self.texels.get(place(uv[1], self.height, wrap[1]) * self.width + place(uv[0], self.width, wrap[0])) {
-            Some(t) => t.map(|v| f64::from(v) / 255.0),
-            None => [1.0; 4],
-        }
+        let (Places([x]), Places([y])) = (Places::of(&[uv[0]], self.width, wrap[0]), Places::of(&[uv[1]], self.height, wrap[1]));
+        self.texel(x, y).map(|v| SHARE_OF_255[usize::from(v)])
+    }
+
+    #[inline(always)]
+    fn texel(&self, x: usize, y: usize) -> [u8; 4] {
+        self.texels.get(y * self.width + x).copied().unwrap_or([255; 4])
     }
 }
+
+/// n / 255.
+static SHARE_OF_255: [f64; 256] = {
+    let mut out = [0.0; 256];
+    let mut n = 0;
+    while n < 256 {
+        out[n] = n as f64 / 255.0;
+        n += 1;
+    }
+    out
+};
+
+/// Which texel along a side of `n` some coordinates fall on.
+struct Places<const N: usize>([usize; N]);
+
+impl<const N: usize> Places<N> {
+    #[inline(always)]
+    fn of(at: &[f64; N], n: usize, wrap: u8) -> Self {
+        let i = at.map(|v| (v * n as f64).floor().clamp(-1e9, 1e9) as i64);
+        let n = n as i64;
+        Places(match wrap {
+            1 if n & (n - 1) == 0 => i.map(|i| (i & (n - 1)) as usize),
+            1 => i.map(|i| i.rem_euclid(n) as usize),
+            2 => i.map(|i| {
+                let k = i.rem_euclid(2 * n);
+                (if k < n { k } else { 2 * n - 1 - k }) as usize
+            }),
+            _ => i.map(|i| i.clamp(0, n - 1) as usize),
+        })
+    }
+}
+
+/// How many points of a triangle the art is read at together (`Art::shown_together`).
+pub const TOGETHER: usize = 8;
 
 /// A model read for cleaning: its pictures, its meshes and their rest pose.
 pub struct Laid<'a> {
@@ -433,8 +457,9 @@ struct Ready {
     by: Vec<usize>,
     /// Whether a read map is light laid by the place, and no colour (place_light.rs `is_no_colour`).
     no_colour: OnceCell<Vec<bool>>,
-    /// One point's values, to write the next one's into.
-    values: Cell<Vec<f64>>,
+    /// One point's values, to write the next one's into; and those of `TOGETHER` points.
+    values: Cell<Vec<[f64; 1]>>,
+    many: Cell<Vec<[f64; TOGETHER]>>,
 }
 
 /// Where a coordinate stands: whose numbers it takes, and the matrix over them.
@@ -510,9 +535,19 @@ impl Coordinate {
             Corners::One(uv) => *uv,
             Corners::Of(uv) => uv.iter().zip(share).fold([0.0; 2], |out, (uv, s)| [out[0] + uv[0] * s, out[1] + uv[1] * s]),
         };
-        let Some(x) = &self.matrix else { return uv };
-        let q = [(uv[0] - x.center[0]) * x.scale[0], (uv[1] - x.center[1]) * x.scale[1]];
-        [x.cos * q[0] - x.sin * q[1] + x.center[0] + x.translation[0], x.sin * q[0] + x.cos * q[1] + x.center[1] + x.translation[1]]
+        let [[u], [v]] = self.moved([uv[0]], [uv[1]]);
+        [u, v]
+    }
+
+    /// Places through the matrix, where there is one.
+    #[inline(always)]
+    fn moved<const N: usize>(&self, u: [f64; N], v: [f64; N]) -> [[f64; N]; 2] {
+        let Some(x) = &self.matrix else { return [u, v] };
+        let q = [u.map(|u| (u - x.center[0]) * x.scale[0]), v.map(|v| (v - x.center[1]) * x.scale[1])];
+        [
+            std::array::from_fn(|n| x.cos * q[0][n] - x.sin * q[1][n] + x.center[0] + x.translation[0]),
+            std::array::from_fn(|n| x.sin * q[0][n] + x.cos * q[1][n] + x.center[1] + x.translation[1]),
+        ]
     }
 }
 
@@ -547,7 +582,13 @@ impl<'a> Art<'a> {
                     })
                 })
                 .collect();
-            Ready { values: Cell::new(tape.values()), tape, coords, by, no_colour: OnceCell::new() }
+            Ready { values: Cell::new(tape.values()), many: Cell::default(), tape, coords, by, no_colour: OnceCell::new() }
+        })
+    }
+
+    fn no_colour<'r>(&self, ready: &'r Ready) -> &'r [bool] {
+        ready.no_colour.get_or_init(|| {
+            ready.tape.reads.iter().map(|&(f, _)| self.laid.picture(self.m, f.map).is_some_and(|(p, _)| super::place_light::is_no_colour(self, p, f))).collect()
         })
     }
 
@@ -605,9 +646,7 @@ impl<'a> Art<'a> {
             }
         }
         let ready = self.ready();
-        let no_colour = ready.no_colour.get_or_init(|| {
-            ready.tape.reads.iter().map(|&(f, _)| self.laid.picture(self.m, f.map).is_some_and(|(p, _)| super::place_light::is_no_colour(self, p, f))).collect()
-        });
+        let no_colour = self.no_colour(ready);
         self.run(vertex, |n, f| match self.laid.picture(self.m, f.map) {
             Some((p, _)) if no_colour[n] => [0.0, 0.0, 0.0, p.mean[3]],
             Some((p, _)) if neutral => {
@@ -635,8 +674,41 @@ impl<'a> Art<'a> {
         if values.is_empty() {
             values = ready.tape.values();
         }
-        let out = ready.tape.run(&mut values, maps, vertex);
+        let [out] = ready.tape.run(&mut values, |n, f| maps(n, f).map(|v| [v]), |n, c| [vertex[n][c]]);
         ready.values.set(values);
+        out
+    }
+
+    /// `shown_on` of `TOGETHER` points of a triangle, the first corner's shares, then the second's and the third's: the
+    /// same numbers by the same operations.
+    #[inline(always)]
+    pub fn shown_together(&self, triangle: &Triangle, shares: &[[f64; TOGETHER]; 3]) -> [([f64; 4], [f64; 3]); TOGETHER] {
+        use std::array::from_fn;
+        let ready = self.ready();
+        let no_colour = self.no_colour(ready);
+        let sum = |of: [f64; 3]| -> [f64; TOGETHER] { from_fn(|n| 0.0 + of[0] * shares[0][n] + of[1] * shares[1][n] + of[2] * shares[2][n]) };
+        let maps = |read: usize, f: Fetch| -> [[f64; TOGETHER]; 4] {
+            let (p, wrap) = match self.laid.picture(self.m, f.map) {
+                Some((p, _)) if no_colour[read] => return [0.0, 0.0, 0.0, p.mean[3]].map(|v| [v; TOGETHER]),
+                Some(picture) => picture,
+                None => return [[1.0; TOGETHER]; 4],
+            };
+            let of = ready.by[read];
+            let [u, v] = match &triangle.coords[of] {
+                Corners::One(uv) => uv.map(|v| [v; TOGETHER]),
+                Corners::Of(uv) => [0, 1].map(|k: usize| sum(uv.map(|uv| uv[k]))),
+            };
+            let places = ready.coords[of].moved(u, v);
+            let (x, y) = (Places::of(&places[0], p.width, wrap[0]), Places::of(&places[1], p.height, wrap[1]));
+            let texels: [[u8; 4]; TOGETHER] = from_fn(|n| p.texel(x.0[n], y.0[n]));
+            [0, 1, 2, 3].map(|c: usize| texels.map(|t| SHARE_OF_255[usize::from(t[c])]))
+        };
+        let mut values = ready.many.take();
+        if values.is_empty() {
+            values = ready.tape.values();
+        }
+        let out = ready.tape.run(&mut values, maps, |n, c| sum(triangle.vertex.map(|v| v[n][c])));
+        ready.many.set(values);
         out
     }
 
@@ -949,7 +1021,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::model_ir::{ArraysIr, CoordIr, Corner, GroupIr, MaterialIr, ModelIr, ShapeIr, StageIr, ATTR_COLOR0, ATTR_NORMAL};
     use super::super::texture::{cook, Format, Image};
     use super::*;
@@ -978,7 +1050,7 @@ mod tests {
 
     /// A ball of radius 100 as a model has it, unwrapped over one tile (u round, v from pole to pole) that its material
     /// draws and nothing else. `paint`: a vertex colour by the normal, which the material then reads as its light.
-    fn ball(rings: usize, segments: usize, map: &dyn Fn(f64) -> f64, paint: Option<&dyn Fn([f64; 3]) -> f64>) -> ModelIr {
+    pub fn ball(rings: usize, segments: usize, map: &dyn Fn(f64) -> f64, paint: Option<&dyn Fn([f64; 3]) -> f64>) -> ModelIr {
         let byte = |v: f64| (255.0 * v).round() as u8;
         let mut m = MaterialIr { name: "Ground_m".into(), channel_count: 1, textures: vec![0], pixel_stage_count: 1, swaps: [[0, 1, 2, 3]; 4], alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         m.channels[0].material_source = u8::from(paint.is_some());

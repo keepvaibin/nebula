@@ -1997,10 +1997,13 @@ fn skies_of(stages: &[Stage]) -> BTreeMap<Shared, Vec<&Stage>> {
     groups
 }
 
-/// Every sky's cube and every stage's record.
-/// The share of the skies' time their models' reading takes, before the first sky (one timed import, row 588).
-const SKY_PREPARATION: f64 = 0.2;
+/// The share of the skies' time their models' reading takes, before the first sky.
+const SKY_PREPARATION: f64 = 0.02;
 
+/// How many of the skies' models are read between two words to the bar, and two looks for the player's cancel.
+const READ_AT_ONCE: usize = 16;
+
+/// Every sky's cube and every stage's record.
 #[allow(clippy::too_many_arguments)]
 fn skies(
     pack: &mut Pack,
@@ -2012,19 +2015,23 @@ fn skies(
     tell: &mut Tell,
     report: &mut Report,
 ) -> Result<()> {
-    let read = |(name, bytes): (&String, &Vec<u8>)| -> Result<(String, ModelIr)> {
-        Ok((name.clone(), model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.clone())?))
-    };
     let steps = (2 * files.len()).max(1) as f64;
-    let mut models: BTreeMap<String, ModelIr> = BTreeMap::new();
-    for file in files {
-        let (name, ir) = read(file)?;
-        models.insert(name, ir);
+    let mut models: BTreeMap<&str, ModelIr> = BTreeMap::new();
+    for some in files.iter().collect::<Vec<_>>().chunks(READ_AT_ONCE) {
+        let read = super::workers::map(some, |(name, bytes)| {
+            let _work = super::memory::borrow(20 * bytes.len() as u64);
+            model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.to_string())
+        });
+        for ((name, _), ir) in some.iter().zip(read) {
+            models.insert(name, ir?);
+        }
         tell(SKY_PREPARATION * models.len() as f64 / steps)?;
     }
     let mut laid: BTreeMap<&str, Laid> = BTreeMap::new();
-    for (n, ir) in &models {
-        laid.insert(n.as_str(), Laid::new(ir).with_context(|| n.clone())?);
+    for some in models.iter().collect::<Vec<_>>().chunks(READ_AT_ONCE) {
+        for (&(name, _), one) in some.iter().zip(super::workers::map(some, |(name, ir)| Laid::new(ir).with_context(|| name.to_string()))) {
+            laid.insert(name, one?);
+        }
         tell(SKY_PREPARATION * (models.len() + laid.len()) as f64 / steps)?;
     }
     let model = |name: &str| laid.get(name).with_context(|| format!("the disc has no sky {name}"));
