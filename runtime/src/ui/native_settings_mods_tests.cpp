@@ -1193,6 +1193,22 @@ void shown_on_the_page() {
 }
 }  // namespace devices
 
+// A set option waits while mods.ini cannot be written (a folder in its place) and is in the file once it can.
+void a_held_mods_ini_keeps_what_a_mod_set(const std::filesystem::path& ini) {
+    std::error_code ec;
+    std::filesystem::remove_all(ini, ec);
+    std::filesystem::create_directories(ini / "held", ec);
+    galaxy::luma_mods::queue_option_write({"Card", "show", "0"});
+    galaxy::render::save_mod_option_writes();
+    std::filesystem::remove_all(ini, ec);
+    galaxy::render::save_mod_option_writes();
+    std::ifstream in(ini, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::size_t card = text.find("[Card]");
+    expect(card != std::string::npos && text.find("option.show=0", card) != std::string::npos,
+           "what a mod set while mods.ini was held is written once it is free");
+}
+
 int main(int argc, char** argv) {
     // The menu asks which renderers start by starting this program again: no answer here, and no second test.
     if (argc > 1 && std::strcmp(argv[1], galaxy::render::kRendererCheckSwitch) == 0) return 1;
@@ -1330,6 +1346,7 @@ int main(int argc, char** argv) {
     code_question(root);
     safe_start_leaves_packs_off(root);
     galaxy::render::native_settings_input(NativeSettingsInput::CloseUnseen, 0);
+    a_held_mods_ini_keeps_what_a_mod_set(galaxy::mods::mods_settings_file());
     galaxy::ui::finish_settings_threads(5000);
     galaxy::mods::set_mandatory_mods({});
     galaxy::mods::set_shipped_mods({});

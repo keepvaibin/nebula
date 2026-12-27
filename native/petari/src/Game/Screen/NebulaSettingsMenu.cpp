@@ -1,4 +1,6 @@
 #include "Game/Util/TextString.hpp"
+#include "Game/NPC/NebulaMiiIcons.hpp"
+#include "Game/Render/GameTexture.hpp"
 #include "Game/Screen/NebulaSettingsMenu.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Screen/ScreenCounts.hpp"
@@ -587,6 +589,10 @@ namespace {
         u32 mVersion;
         f32 mInkX;  // an arrow's ink from its middle (NebulaUi::inkOffset)
         f32 mInkY;
+        Picture* mThumb;      // a Mii's face (NebulaMiiIcons) or a card's picture, made when the button first shows one
+        Ui::TexMap mThumbMap;
+        Picture* mOver;  // the face over a card's picture
+        Ui::TexMap mOverMap;
     };
 
     // A key or a controller's buttons, as what the player last used shows it: the keyboard's key in words (Enter), the
@@ -1376,7 +1382,7 @@ namespace {
             units += textUnits(rFrom.pages[i]);
         }
         for (u32 i = 0; i < rowCount; i++) {
-            units += textUnits(rFrom.rows[i].label) + textUnits(rFrom.rows[i].value);
+            units += textUnits(rFrom.rows[i].label) + textUnits(rFrom.rows[i].value) + textUnits(rFrom.rows[i].mii);
         }
         char* pAt = mTextStore.room(units);
         NebulaSettingsRow* const pRows = mRowStore.room(rowCount);
@@ -1395,6 +1401,10 @@ namespace {
             pRows[i].flags = rFrom.rows[i].flags;
             pRows[i].slider_steps = rFrom.rows[i].slider_steps;
             pRows[i].slider_at = rFrom.rows[i].slider_at;
+            pRows[i].mii = putText(&pAt, rFrom.rows[i].mii);
+            pRows[i].thumb = rFrom.rows[i].thumb;  // the host's, kept for as long as the game
+            pRows[i].thumb_width = rFrom.rows[i].thumb_width;
+            pRows[i].thumb_height = rFrom.rows[i].thumb_height;
         }
         help = putText(&pAt, rFrom.help);
         status_text = putText(&pAt, rFrom.status_text);
@@ -1450,7 +1460,8 @@ namespace {
     // Two rows of the host's view that look alike.
     bool isSameRow(const NebulaSettingsRow& rA, const NebulaSettingsRow& rB) {
         return rA.flags == rB.flags && rA.slider_steps == rB.slider_steps && rA.slider_at == rB.slider_at &&
-               MR::isEqualString(rA.label, rB.label) && MR::isEqualString(rA.value, rB.value);
+               MR::isEqualString(rA.label, rB.label) && MR::isEqualString(rA.value, rB.value) &&
+               isSameText(rA.mii, rB.mii) && rA.thumb == rB.thumb;
     }
 
     // The page's row `row` (counted from its first), or null past its last.
@@ -1619,6 +1630,7 @@ private:
     void takeModPicture(const NebulaSettingsView& rView);
     void placeModPicture(bool shown, f32 width, f32 top, f32 bottom);
     const u8* colorPicture(const NebulaSettingsView& rView);
+    void placeColorHint(const NebulaSettingsView& rView, bool shown, f32 room, f32 y);
     void pressColorPicture(const NebulaSettingsView& rView, f32 x, f32 y);
     nebula_color::Pick mColorPick;
     u8* mColorPictures[2] = {nullptr, nullptr};
@@ -1646,6 +1658,10 @@ private:
     bool rowChipWanted(const NebulaSettingsView& rView, const RowChip& rPooled) const;
     void placeChip(Chip& rChip, f32 x, f32 y, f32 width, f32 height, bool focused);
     void placeRowBox(RowChip& rPooled, f32 x, f32 y, f32 width, f32 height, f32 radius, bool focused, bool off);
+    void placeThumb(RowChip& rPooled, const GameTexture* pTexture, f32 side);
+    // An RGBA8 picture within width x height on the pooled box, its middle `up` above the box's; hidden for none.
+    void placePicture(RowChip& rPooled, Picture*& rpPicture, Ui::TexMap& rMap, const u8* pImage, u32 wide, u32 tall,
+                      f32 width, f32 height, f32 up);
     void placeButton(Button& rButton, f32 x, f32 y, f32 width);
     void placeRowButtons(const NebulaSettingsView& rView);
     void placeRows(const NebulaSettingsView& rView);
@@ -1770,6 +1786,17 @@ private:
     f32 mTabMoreX[2];
     s32 mHoverTabMore;  // the pointer on one: -1 before, 1 after
     bool mTouchRows;  // arranged for fingers
+    bool mCardRows;   // arranged for a page of cards: rows three times as high
+    // The cards' pictures as textures, by the host's pointer (which holds one picture for as long as the game runs);
+    // a choice has at most 64 values.
+    struct CardRecord {
+        const u8* mFrom;
+        u8* mRecord;
+        u32 mRoom;
+    };
+    CardRecord mCards[64];
+    u32 mCardNext;
+    const u8* cardRecord(const u8* pFrom, u32 width, u32 height);
     f32 mRowHeight;
     f32 mRowButton;  // a row's button's height
     f32 mKnob;       // a row's slider's
@@ -1877,6 +1904,8 @@ private:
     TextBox* mHdrTitle;
     TextBox* mHdrValue;
     KeyCap mHdrKey;
+    KeyCap mColorKey;     // the colour picker's hint: the key or buttons that move to its next part
+    TextBox* mColorHint;  // and the word beside them
     Window* mHdrKnobEdge;
     Window* mHdrKnobFace;
     f32 mHdrWidth;
@@ -2035,6 +2064,9 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     mTabMoreX[0] = mTabMoreX[1] = 0.0f;
     mHoverTabMore = 0;
     mTouchRows = false;
+    mCardRows = false;
+    memset(mCards, 0, sizeof(mCards));
+    mCardNext = 0;
     mRowHeight = NebulaSettingsLayout::cRowLeast;
     mRowButton = cRowButtonMost;
     mKnob = cKnobSize;
@@ -2110,6 +2142,8 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     mHdrTitle = nullptr;
     mHdrValue = nullptr;
     memset(&mHdrKey, 0, sizeof(mHdrKey));
+    memset(&mColorKey, 0, sizeof(mColorKey));
+    mColorHint = nullptr;
     mHdrKnobEdge = nullptr;
     mHdrKnobFace = nullptr;
     mHdrWidth = 0.0f;
@@ -2571,6 +2605,10 @@ bool NebulaSettingsScreen::build() {
         !makeKeyCap(mKits, mQuestionBody, &mHdrKey, "NsHdrKey", cTextSize)) {
         return false;
     }
+    mColorHint = makeText(mKits, mQuestionBody, "NsClrHint", 48);
+    if (mColorHint == nullptr || !makeKeyCap(mKits, mQuestionBody, &mColorKey, "NsClrKey", cFooterSize)) {
+        return false;
+    }
     // Made after the window's body, so drawn over it.
     mHdrShade = makeWindow(mKits, mQuestion, "NsHdrShade");
     if (mHdrShade == nullptr) {
@@ -2765,6 +2803,11 @@ void NebulaSettingsScreen::arrange(bool narrowest) {
     mTouchRows = mShown.input == NEBULA_SETTINGS_INPUT_TOUCH;
     mRowHeight = NebulaSettingsLayout::rows(room, NebulaSettingsLayout::leastRow(mTouchRows, dpUnit, room)).mHeight;
     mRowButton = NebulaSettingsLayout::rowButton(mRowHeight, cRowButtonLeast, cRowButtonMost);
+    if (mCardRows) {
+        // Whole rows still, two of them at least.
+        const s32 whole = static_cast< s32 >(room / (mRowHeight * 3.0f));
+        mRowHeight = room / static_cast< f32 >(whole < 2 ? 2 : whole);
+    }
     mKnob = NebulaSettingsLayout::rowButton(mRowHeight, cRowButtonLeast, cKnobSize);
     mValueRight = mRight - 16.0f;
 
@@ -5754,7 +5797,9 @@ bool NebulaSettingsScreen::rowChipWanted(const NebulaSettingsView& rView, const 
         return rRow.mSliderRight > rRow.mSliderLeft;
     }
     if (rPooled.mButton == ChipSwatch) {
-        return (rView.rows[rPooled.mRow].flags & NEBULA_SETTINGS_ROW_SWATCH) != 0 && rRow.mButtonCount > 0;
+        const NebulaSettingsRow& rData = rView.rows[rPooled.mRow];
+        const bool face = rData.mii != nullptr && rData.mii[0] != 0;
+        return ((rData.flags & NEBULA_SETTINGS_ROW_SWATCH) != 0 || face || rData.thumb != nullptr) && rRow.mButtonCount > 0;
     }
     return rPooled.mButton >= 0 && rPooled.mButton < rRow.mButtonCount;
 }
@@ -5806,6 +5851,12 @@ RowChip* NebulaSettingsScreen::useRowChip(s32 row, s32 button, u32 version, cons
         }
     }
     rChip.mRoot->SetVisible(true);
+    if (mRowChips[index].mThumb != nullptr) {
+        mRowChips[index].mThumb->SetVisible(false);
+    }
+    if (mRowChips[index].mOver != nullptr) {
+        mRowChips[index].mOver->SetVisible(false);
+    }
     return &rPooled;
 }
 
@@ -5899,7 +5950,90 @@ void NebulaSettingsScreen::placeRowButtons(const NebulaSettingsView& rView) {
             paint(pSwatch->mFace, color, cFrameRing);
             pSwatch->mEdge->SetVisible(false);
         }
+        // A Mii's face beside its button, on the same kind of box as a colour.
+        // A card: its picture there, larger, and over its head the Mii's face.
+        const bool face = rData.mii != nullptr && rData.mii[0] != 0;
+        RowChip* pFace = (face || rData.thumb != nullptr) && rRow.mButtonCount > 0 ? useRowChip(i, ChipSwatch, 0, u"") : nullptr;
+        if (pFace != nullptr) {
+            const f32 side = mRowHeight - 4.0f;
+            placeRowBox(*pFace, x - side * 0.5f, y, side, side, cRowButtonRadius, false, false);
+            paint(pFace->mFace, cRowButtonOff, cFrameRing);
+            pFace->mEdge->SetVisible(false);
+            const GameTexture* pMii = face ? NebulaMiiIcons::find(rData.mii) : nullptr;
+            if (rData.thumb == nullptr) {
+                placeThumb(*pFace, pMii, side);
+                placePicture(*pFace, pFace->mOver, pFace->mOverMap, nullptr, 0, 0, 0.0f, 0.0f, 0.0f);
+            } else {
+                const f32 inner = side - cRowGap;
+                placePicture(*pFace, pFace->mThumb, pFace->mThumbMap,
+                             cardRecord(rData.thumb, rData.thumb_width, rData.thumb_height), rData.thumb_width, rData.thumb_height,
+                             inner, inner, 0.0f);
+                placePicture(*pFace, pFace->mOver, pFace->mOverMap, pMii != nullptr ? pMii->image() : nullptr,
+                             NebulaMiiIcons::cSide * 2, NebulaMiiIcons::cSide * 2, inner * 0.45f, inner * 0.45f, inner * 0.27f);
+            }
+        }
     }
+}
+
+// A card's picture as a texture record; null without memory.
+const u8* NebulaSettingsScreen::cardRecord(const u8* pFrom, u32 width, u32 height) {
+    for (u32 i = 0; i < 64; i++) {
+        if (mCards[i].mFrom == pFrom) {
+            return mCards[i].mRecord;
+        }
+    }
+    CardRecord& rCard = mCards[mCardNext++ % 64];
+    const u32 room = NEBULA_TEXTURE_HEADER + width * height * 4;
+    if (rCard.mRecord != nullptr) {
+        RenderTexture::forget(reinterpret_cast< uintptr_t >(rCard.mRecord), reinterpret_cast< uintptr_t >(rCard.mRecord) + rCard.mRoom);
+        NebulaArena::free(rCard.mRecord, NebulaArena::root());
+    }
+    rCard.mRecord = static_cast< u8* >(NebulaArena::alloc(room, 16, NebulaArena::root()));
+    rCard.mRoom = room;
+    rCard.mFrom = rCard.mRecord != nullptr ? pFrom : nullptr;
+    if (rCard.mRecord != nullptr) {
+        nebula_texture_init(rCard.mRecord, width, height, 1, NEBULA_TEXTURE_RGBA8, 0);
+        memcpy(rCard.mRecord + NEBULA_TEXTURE_HEADER, pFrom, static_cast< size_t >(width) * height * 4);
+        RenderTexture::rewritten(rCard.mRecord, room);
+    }
+    return rCard.mRecord;
+}
+
+// The Mii's face on a row's box; hidden until it is drawn (NebulaMiiIcons draws a few a frame).
+void NebulaSettingsScreen::placeThumb(RowChip& rPooled, const GameTexture* pTexture, f32 side) {
+    placePicture(rPooled, rPooled.mThumb, rPooled.mThumbMap, pTexture != nullptr ? pTexture->image() : nullptr,
+                 NebulaMiiIcons::cSide * 2, NebulaMiiIcons::cSide * 2, side, side, 0.0f);
+}
+
+void NebulaSettingsScreen::placePicture(RowChip& rPooled, Picture*& rpPicture, Ui::TexMap& rMap, const u8* pImage, u32 wide,
+                                        u32 tall, f32 width, f32 height, f32 up) {
+    if (pImage == nullptr || wide == 0 || tall == 0) {
+        if (rpPicture != nullptr) {
+            rpPicture->SetVisible(false);
+        }
+        return;
+    }
+    rMap.SetImage(const_cast< u8* >(pImage));
+    rMap.SetSize(wide, tall);
+    rMap.SetTexelFormat(Ui::TexMap::TEXEL_RGBA8);
+    rMap.SetWrapMode(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP);
+    rMap.SetMipMap(false);
+    rMap.SetFilter(NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+    rMap.SetLOD(0.0f, 0.0f);
+    if (rpPicture == nullptr) {
+        rpPicture = makePicture(rPooled.mChip.mRoot, "NsRowFace", &rMap);
+        if (rpPicture == nullptr) {
+            return;
+        }
+        rpPicture->mBasePosition = 4;
+    } else {
+        rpPicture->GetMaterial()->SetTexture(0, rMap);
+    }
+    // Its shape kept, within the box given.
+    const f32 fit = width / wide < height / tall ? width / wide : height / tall;
+    rpPicture->mSize = Ui::Size(wide * fit, tall * fit);
+    rpPicture->mTranslate = Vec3f(0.0f, up, 0.0f);
+    rpPicture->SetVisible(true);
 }
 
 // The page's rows, scrolled so that the selection keeps a row of room above and below it (a row the pointer picked is
@@ -6245,12 +6379,15 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         if (joycon) {
             placeJoyCon(top);
         }
+        // The colour picker's hint over its answers: keys or buttons and a word, none on a touch screen.
+        const f32 hint = color && rView.input != NEBULA_SETTINGS_INPUT_TOUCH ? cFooterSize + gap : 0.0f;
+        placeColorHint(rView, hint > 0.0f, panelWidth - cQuestionMargin * 2.0f, answersY + cButtonHeight * 0.5f + gap + cFooterSize * 0.5f);
         // Between the page's text and the answers; a header over the text.
         if (header) {
             placeModPicture(true, panelWidth - cQuestionMargin * 2.0f, top, top - headerRoom + cLicenseTextSize * NebulaRichPage::cLineGap);
         } else if (!results && !hdr) {
             placeModPicture(about || color, panelWidth - cQuestionMargin * 2.0f, top - mQuestionInk - gap,
-                            answersY + cButtonHeight * 0.5f + gap);
+                            answersY + cButtonHeight * 0.5f + gap + hint);
         }
         if (bar) {
             const f32 barWidth = panelWidth - cQuestionMargin * 2.0f;
@@ -6333,6 +6470,33 @@ void NebulaSettingsScreen::takeModPicture(const NebulaSettingsView& rView) {
     mModPictureMap.SetLOD(0.0f, 0.0f);
     mModPictureReady = true;
     mModPictureNew = true;
+}
+
+// The hint of the colour picker, centred at height `y`: hidden when not shown.
+void NebulaSettingsScreen::placeColorHint(const NebulaSettingsView& rView, bool shown, f32 room, f32 y) {
+    if (shown) {
+        fillKeyCap(mColorKey, KeyPage, rView.input);
+        MR::Text16 word;
+        getText(word, "SettingsColorNext");
+        setTextStyle(mColorHint, cFooterSize, ink().mButtonText, ink().mButtonText, 3);
+        setText(mColorHint, word.c_str());
+        f32 width = 0.0f;
+        f32 height = 0.0f;
+        measure(mColorHint, 4000.0f, &width, &height);
+        const f32 squeeze = scaleOf(width, room - mColorKey.mWidth - cKeyGap);
+        const f32 line = mColorKey.mWidth + cKeyGap + width * squeeze;
+        placeKeyCap(mColorKey, -line * 0.5f, y);
+        mColorHint->mScale = uniform(squeeze);
+        mColorHint->mTranslate = Vec3f(-line * 0.5f + mColorKey.mWidth + cKeyGap, textCentre(y, cFooterSize), 0.0f);
+    }
+    mColorHint->SetVisible(shown);
+    if (!shown) {
+        mColorKey.mWord->SetVisible(false);
+        for (s32 i = 0; i < 2; i++) {
+            mColorKey.mBadges[i]->SetVisible(false);
+            mColorKey.mLabels[i]->SetVisible(false);
+        }
+    }
 }
 
 // The colour picker's picture for the view's pick, drawn when the pick changes; one of two places in turn, so that
@@ -6648,7 +6812,13 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
     f32 width;
     f32 height;
     readScreen(&width, &height);
-    if (__builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
+    bool cards = false;
+    for (u32 i = 0; rView.open && i < rView.total_rows; i++) {
+        cards = cards || rView.rows[i].thumb != nullptr;
+    }
+    const bool cardsChanged = rView.open && cards != mCardRows;
+    mCardRows = rView.open ? cards : mCardRows;
+    if (cardsChanged || __builtin_fabsf(width - mScreenWidth) > 0.5f || __builtin_fabsf(height - mScreenHeight) > 0.5f ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_MENU_TEXT_SIZE)) != mTextSizeChosen ||
         static_cast< s32 >(NebulaHost::option(NEBULA_OPTION_WINDOW_WIDTH_DP)) != mWindowDp ||
         (!mHome && rView.open && (rView.input == NEBULA_SETTINGS_INPUT_TOUCH) != mTouchRows)) {

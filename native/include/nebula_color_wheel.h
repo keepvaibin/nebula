@@ -22,12 +22,12 @@ enum Area { kWheel = 0, kValue = 1, kAlpha = 2, kPalette = 3, kAreas = 4 };
 
 /* The picture, in its own pixels. The bars and the palette stand right of the wheel; without opacity the brightness bar
  * stands between the two bars' places. */
-inline constexpr int kWidth = 760;
+inline constexpr int kWidth = 746;
 inline constexpr int kHeight = 420;
 inline constexpr int kWheelX = 200, kWheelY = 210, kRadius = 188;
 inline constexpr int kBarTop = 22, kBarBottom = 398, kBarWidth = 44;
 inline constexpr int kValueLeft = 424, kValueAloneLeft = 456, kAlphaLeft = 492;
-inline constexpr int kSwatchLeft = 572, kSwatchTop = 22, kSwatchSize = 150;
+inline constexpr int kSwatchLeft = 578, kSwatchTop = 22, kSwatchSize = 156;
 inline constexpr int kPaletteLeft = 572, kPaletteTop = 186, kCell = 56, kColumns = 3, kRows = 4, kChip = 44;
 
 /* The palette: the twelve colours a Mii can have as its favourite, in the maker's order. */
@@ -252,6 +252,13 @@ inline void draw(const Pick& pick, uint32_t ring, uint32_t ink, uint8_t* rgba, i
                 if (pick.area == (bar == 0 ? kValue : kAlpha)) blend(at, focus[0], focus[1], focus[2], 2.5f - fabsf(d - 6.0f) + 0.5f);
                 const float level = kBarBottom - (bar == 0 ? pick.v : pick.a) * (kBarBottom - kBarTop);
                 const float m = box_distance(px, py, cx, level, kBarWidth * 0.5f + 5, 8.0f, 8.0f);
+                // The handle's inside is the colour as it stands (the opacity bar's over the checks), not the bar behind.
+                if (bar == 0) {
+                    blend(at, now[0], now[1], now[2], -m - 3.0f);
+                } else {
+                    blend(at, check, check, check, -m - 3.0f);
+                    blend(at, now[0], now[1], now[2], (-m - 3.0f > 1.0f ? 1.0f : -m - 3.0f) * opacity);
+                }
                 blend(at, dark[0], dark[1], dark[2], 2.0f - fabsf(m) + 0.5f);
                 blend(at, 1.0f, 1.0f, 1.0f, 2.0f - fabsf(m + 3.0f) + 0.5f);
             }
