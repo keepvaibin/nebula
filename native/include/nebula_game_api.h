@@ -520,9 +520,9 @@ enum {
        tracer that could not start draws the enhanced look, 1). Draw code that only stands in for what the enhanced or
        traced picture does itself (the player's wall shade) reads it; game steps never do. */
     NEBULA_OPTION_LOOK,
-    /* 1 when an actor may show its distance model ("<name>Low", LodCtrl) where its view group says far: the far scenery
-       governor is on Auto and at its last level (the console's picture, detail_governor.h). 0: every actor keeps its full
-       model at every distance (nebula_view_policy.h). Read each step. */
+    /* 1 when an actor may show its distance model ("<name>Low", LodCtrl) where its view group says far: only in a
+       run of --diagnostics distance-models. 0 in play: every actor keeps its full model at every distance, for the
+       models save the GPU nothing (detail_governor.h, nebula_view_policy.h). Read each step. */
     NEBULA_OPTION_DISTANCE_MODELS,
     /* 1 where the system has on-screen controls (phones and tablets): a tap on the screen there turns a lost controller's
        Controller or Wii Remote mode into the touch controls (galaxy::host::touch_controls_present). 0 elsewhere. */

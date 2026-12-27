@@ -1501,8 +1501,8 @@ bool RenderCore::item_culled(const NebulaFrameItem& item, const NebulaFramePass&
 
 // G10.15: far scenery by the span of its bound on the picture shown (the bound item_culled tests, from its nearest point)
 // against the eased level's thresholds (eased_detail_share: none under the level's pixels, all from twice them, a fade
-// between): all of it at level 0, none at the last (the console's picture). One the walk cannot size (no bound, an
-// orthographic view, the eye inside its bound) is drawn at every level but the last.
+// between): all of it at level 0, all but the smallest at the last. One the walk cannot size (no bound, an orthographic
+// view, the eye inside its bound) is drawn at every level.
 unsigned RenderCore::far_fade(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                               const core::GpuMesh* mesh, const WalkView& view) const noexcept {
     // A solid the game fades: its own share, whatever the detail level.

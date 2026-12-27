@@ -2601,7 +2601,7 @@ void test_governors_sustained_load() {
 }
 
 // The detail Nebula adds past the console's picture (detail_governor.h): spent a level at a time while the GPU's time stays
-// over its budget, down to the console's picture and no further; back a level at a time once the time, with what the level
+// over its budget, down to the last level and no further; back a level at a time once the time, with what the level
 // above was measured to cost, leaves room, and only where the resolution is whole.
 void test_detail_governor() {
     constexpr double kBudget = 16.6, kPicture = 16.6;
@@ -2620,8 +2620,8 @@ void test_detail_governor() {
     check(run(governor, 4u, 20.0, true) == 1u, "detail: over 90 % for 3 pictures and 50 ms: one level down");
     check(run(governor, 12u, 20.0, true) == 1u, "detail: a level waits for its measurement before the next");
     check(run(governor, 2000u, 20.0, true) == kDetailLevelCount - 1u && governor.lowest(),
-          "detail: held over budget, down to the console's picture");
-    check(run(governor, 2000u, 30.0, true) == kDetailLevelCount - 1u, "detail: never past the console's picture");
+          "detail: held over budget, down to the last level");
+    check(run(governor, 2000u, 30.0, true) == kDetailLevelCount - 1u, "detail: never past the last level");
     check(run(governor, 2000u, 4.0, false) == kDetailLevelCount - 1u, "detail: no level back while the resolution is not whole");
     const unsigned rose = run(governor, 2000u, 4.0, true);
     check(rose == 0u, "detail: room for long enough, back level by level to all of it");
@@ -2650,8 +2650,20 @@ void test_detail_governor() {
     constexpr float kUnmeasured = std::numeric_limits<float>::infinity();
     check(detail_share(kDetailFarPixels, 0.01f, 0u) == 1.0f && detail_share(kDetailRefinePixels, 0.0f, 0u) == 1.0f,
           "fade: level 0 draws every far object and refines every curve");
-    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 0.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 0.0f,
-          "fade: the last level leaves far scenery out");
+    // However busy the GPU, nothing larger than 16 pixels goes: 2.0.0's last level left all far scenery out, and a slow GPU
+    // showed a world that ended at 100 metres.
+    bool stays = true;
+    for (unsigned level = 0u; level < kDetailLevelCount; ++level) {
+        for (float span = 16.05f; span < 4000.0f; span *= 1.05f) {
+            stays = stays && detail_fade(detail_share(kDetailFarPixels, span, level)) > 0u &&
+                    detail_fade(eased_detail_share(kDetailFarPixels, span, static_cast<float>(level) + 0.5f)) > 0u;
+        }
+        stays = stays && detail_fade(detail_share(kDetailFarPixels, 32.0f, level)) == kFadeSteps;
+    }
+    check(stays, "far scenery: at the last level a thing of more than 16 pixels is still drawn, one of 32 whole");
+    check(detail_share(kDetailFarPixels, 1.0e6f, kLast) == 1.0f && detail_share(kDetailFarPixels, kUnmeasured, kLast) == 1.0f &&
+              detail_share(kDetailFarPixels, 15.0f, kLast) == 0.0f,
+          "fade: the last level leaves out only what is small");
     // Audit 02 2.7: no level drops a curved surface's refined triangles (detail_governor.h detail_keeps_shape): the tracer
     // and the raster read one mesh, so a coarser one at a low level would put a facet where the other sees a curve.
     bool keeps_shape = true;
@@ -2660,14 +2672,14 @@ void test_detail_governor() {
                       detail_share(kDetailRefinePixels, 0.0f, level) == 1.0f && detail_share(kDetailRefinePixels, 1.0e6f, level) == 1.0f;
     }
     check(keeps_shape, "fade: every level refines every curve");
-    check(detail_share(kDetailFarPixels, kUnmeasured, 1u) == 1.0f && detail_share(kDetailRefinePixels, kUnmeasured, kLast - 1u) == 1.0f,
-          "fade: what cannot be sized is drawn at every level but the last");
+    check(detail_share(kDetailFarPixels, kUnmeasured, 1u) == 1.0f && detail_share(kDetailRefinePixels, kUnmeasured, kLast) == 1.0f,
+          "fade: what cannot be sized is drawn at every level");
     check(detail_share(kDetailFarPixels, 4.0f, 1u) == 0.0f && detail_share(kDetailFarPixels, 6.0f, 1u) == 0.5f &&
               detail_share(kDetailFarPixels, 8.0f, 1u) == 1.0f && detail_share(kDetailFarPixels, 100.0f, 1u) == 1.0f,
           "fade: a band from the level's pixels to twice them, linear between");
     check(detail_share(kDetailFarPixels, std::numeric_limits<float>::quiet_NaN(), 1u) == 0.0f, "fade: no measure, no share");
     bool continuous = true;  // no step bigger than the size's own change: no pop as an object nears or recedes
-    for (unsigned level = 1u; level < kLast; ++level) {
+    for (unsigned level = 1u; level <= kLast; ++level) {
         float before = detail_share(kDetailFarPixels, 0.0f, level);
         for (float span = 0.05f; span < 200.0f; span += 0.05f) {
             const float share = detail_share(kDetailFarPixels, span, level);
@@ -2679,8 +2691,8 @@ void test_detail_governor() {
     check(eased_detail_share(kDetailFarPixels, 6.0f, 1.5f) == 0.25f && eased_detail_share(kDetailFarPixels, 6.0f, 1.0f) == 0.5f &&
               eased_detail_share(kDetailFarPixels, 6.0f, 2.0f) == 0.0f,
           "fade: between two levels, between their shares");
-    check(eased_detail_share(kDetailFarPixels, 1.0e6f, static_cast<float>(kLast) - 0.25f) == 0.25f &&
-              eased_detail_share(kDetailFarPixels, 1.0e6f, 99.0f) == 0.0f && eased_detail_share(kDetailFarPixels, 1.0f, -3.0f) == 1.0f,
+    check(eased_detail_share(kDetailFarPixels, 16.0f, static_cast<float>(kLast) - 0.25f) == 0.25f &&
+              eased_detail_share(kDetailFarPixels, 16.0f, 99.0f) == 0.0f && eased_detail_share(kDetailFarPixels, 1.0f, -3.0f) == 1.0f,
           "fade: into the last level over the time too; outside the levels, the end's");
     check(detail_fade(0.0f) == 0u && detail_fade(1.0f) == kFadeSteps && detail_fade(0.5f) == 8u && detail_fade(2.0f) == kFadeSteps &&
               detail_fade(-1.0f) == 0u && detail_fade(0.001f) == 1u && detail_fade(0.999f) == kFadeSteps - 1u,
@@ -2698,11 +2710,10 @@ void test_detail_governor() {
               ease_detail_level(1.0f, 4u, -5.0) == 1.0f,
           "fade: the ease stops at the level and never runs backwards");
     check(DetailGovernor::kSettleMs >= kDetailFadeMs, "fade: a level holds until its fade has ended");
-    // The far scenery governor's switch: distance models only on Auto at the console's level.
-    check(!detail_allows_distance_models(false, static_cast<float>(kLast)) && !detail_allows_distance_models(true, 0.0f) &&
-              !detail_allows_distance_models(true, static_cast<float>(kLast) - 0.5f) &&
-              detail_allows_distance_models(true, static_cast<float>(kLast)),
-          "far scenery: distance models only on Auto at the last level");
+    // An actor keeps its full model whatever the setting and the level.
+    check(!detail_allows_distance_models(true, static_cast<float>(kLast)) && !detail_allows_distance_models(true, 0.0f) &&
+              !detail_allows_distance_models(false, static_cast<float>(kLast)),
+          "far scenery: no level and no setting shows an actor's distance model");
 }
 
 // A load that ends just as a level is measured (a door, a scene's first seconds) is not that level's saving: 2.0.0 took it for
@@ -2739,7 +2750,6 @@ void test_far_scenery_comes_back() {
     std::snprintf(line, sizeof line, "far scenery: a level that is worth it goes and comes back for a try six times in twenty minutes at most (%u changes)", changes);
     check(changes >= 3u && changes <= 13u, line);
 }
-
 
 // The stipple is spatiotemporal blue noise (core/fade_stencil.h kFadeNoise, materials/fade_pattern.hlsl): the tile's ranks
 // are each of 0-255 once; every threshold's pixels (a fade of f steps) spread with no strong frequency (a 4x4 ordered

@@ -4,8 +4,10 @@
 
 // What Nebula draws past the console's picture, held to the GPU's budget (G10.15): what the camera sees past its actor's
 // distance in the level (NEBULA_ITEM_FAR: past its running distance; the console drew none of it). Level 0 draws it all;
-// each level after leaves out the far scenery that stands smaller on the picture; the last level draws the game's lists
-// as the console did. The game's own lists are never cut, and no level changes a surface's shape: the curved surfaces'
+// each level after leaves out the far scenery that stands smaller on the picture, and the last nothing larger than 16
+// pixels: a player must never see a house, a flower bed or a planet's trees go because the GPU is busy. (Until 2.0.0 the
+// levels went on to 32 and 64 pixels and then all of it, so a slow GPU showed a world that ended at 100 metres.) The
+// game's own lists are never cut, and no level changes a surface's shape: the curved surfaces'
 // refined triangles are the mesh at every level (audit 02 2.7), in the raster and the tracer alike, so the two always
 // stand on one surface and the budget is met by the resolution and by what draws no shape. Pure: the renderer feeds it once a picture with the scene's GPU
 // time, the picture's budget and the time since the picture before (DynamicResolution, which spends this first and the
@@ -21,12 +23,23 @@ namespace galaxy::render {
 // By level: far scenery is drawn where its bound spans this many pixels or more on the picture shown. Level 0 draws
 // everything (0: every far object): a budget that affords it shows the picture as before the levels (G10.15's proof: the
 // PC's approved pictures bit for bit).
-inline constexpr float kDetailFarPixels[] = {0.0f, 4.0f, 8.0f, 16.0f, 32.0f, 64.0f, std::numeric_limits<float>::infinity()};
+// What the GPU lacks past the last level, the resolution gives (DynamicResolution).
+inline constexpr float kDetailFarPixels[] = {0.0f, 4.0f, 8.0f, 16.0f};
 inline constexpr unsigned kDetailLevelCount = sizeof(kDetailFarPixels) / sizeof(kDetailFarPixels[0]);
+inline constexpr float kDetailLargestLeftOut = 16.0f;
+[[nodiscard]] constexpr bool detail_keeps_what_is_seen() noexcept {
+    for (const float t : kDetailFarPixels) {
+        if (!(t <= kDetailLargestLeftOut)) {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert(detail_keeps_what_is_seen(), "no detail level may leave out far scenery of more than 16 pixels");
 // The curved surfaces' refinement by level: 0 at every one (detail_share's "all"), so every level refines every curved
 // mesh whole. A level that dropped refined triangles would draw plain facets where the tracer's structures and the
 // visibility buffer hold the round shape (the black diamonds, hexagons and neon grass of audit 02 1.2-1.3).
-inline constexpr float kDetailRefinePixels[] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+inline constexpr float kDetailRefinePixels[] = {0.0f, 0.0f, 0.0f, 0.0f};
 static_assert(sizeof(kDetailRefinePixels) == sizeof(kDetailFarPixels), "one refine threshold a level");
 [[nodiscard]] constexpr bool detail_keeps_shape() noexcept {
     for (const float t : kDetailRefinePixels) {
@@ -95,11 +108,11 @@ inline constexpr unsigned kDetailDeepestTraced = 0u;
 }
 
 // The far scenery governor's two settings (RenderConfig::far_scenery_governor): Off holds level 0 (every far object drawn,
-// whatever the GPU's time); Auto follows the budget. An actor shows its distance model ("<name>Low", NEBULA_OPTION_DISTANCE_MODELS)
-// only on Auto at the last level, the console's picture: on a computer with room every actor keeps its full model.
-[[nodiscard]] constexpr bool detail_allows_distance_models(bool governor_auto, float eased) noexcept {
-    return governor_auto && eased >= static_cast<float>(kDetailLevelCount - 1u);
-}
+// whatever the GPU's time); Auto follows the budget. Neither lets an actor show its distance model ("<name>Low",
+// NEBULA_OPTION_DISTANCE_MODELS; most are whole planets): 2.0.0 did at its last level, a change the player sees, for
+// almost nothing (12-26, three stages: 1.6 % of the GPU's time at most on an RTX 5090, 0.3 % of the frame rate on a
+// Mali-G52). They stand in for --diagnostics distance-models alone (host_main.cpp).
+[[nodiscard]] constexpr bool detail_allows_distance_models(bool /*governor_auto*/, float /*eased*/) noexcept { return false; }
 
 // The eased level after `ms` towards `level`, at one level each kDetailFadeMs.
 [[nodiscard]] inline float ease_detail_level(float eased, unsigned level, double ms) noexcept {
