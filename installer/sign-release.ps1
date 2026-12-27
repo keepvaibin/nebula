@@ -20,7 +20,8 @@ Everything else stays: the release check, each manifest against its file, the ap
 
 1. The Android app (Nebula-Android-unsigned.apk) is signed with the key signing.properties names (the file
    platform/android/app/build.gradle.kts reads: storeFile, storePassword, keyAlias, keyPassword), checked with
-   apksigner, and uploaded as Nebula-Android.apk. The unsigned file is removed from the release.
+   apksigner, and is Nebula-Android.apk on the release: its signature alone is sent, and GitHub puts it to the unsigned file
+   (tools/release_apk.py; -WholeApp sends the whole app). The unsigned file is removed from the release.
 With -AuthenticodeCert (the SHA-1 thumbprint of a code-signing certificate in this PC's store, installer\authenticode.ps1)
 the Windows Setup is first given its Authenticode signature, so Windows Smart App Control runs it (it refuses unsigned
 programs it does not know: error 4551). Setup is downloaded, signed (time-stamped with -TimestampServer), uploaded
@@ -57,7 +58,9 @@ param(
     [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml'),
     # A code-signing certificate's SHA-1 thumbprint, and its authority's RFC 3161 time-stamp server.
     [string]$AuthenticodeCert = '',
-    [string]$TimestampServer = ''
+    [string]$TimestampServer = '',
+    # Sends the whole signed app from here (some 200 MB) instead of its signature alone.
+    [switch]$WholeApp
 )
 $ErrorActionPreference = 'Stop'
 if ([bool]$Evidence -eq [bool]$SkipEvidence) { throw 'Pass -Evidence <the folder of the packages'' tests>, or -SkipEvidence to sign without them.' }
@@ -208,7 +211,12 @@ try {
         if (-not $AndroidSigning) { throw "$unsignedApk needs the app signing key: pass -AndroidSigning <signing.properties>" }
         if ($assets -contains $apk) { Write-Host "$unsignedApk is newer than $apk (the workflow ran again): it replaces it." }
         Sign-Apk (Join-Path $folder $unsignedApk) (Join-Path $folder $apk) (Read-Properties $AndroidSigning)
-        Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', (Join-Path $folder $apk))
+        if ($WholeApp) { Invoke-Checked gh @('release', 'upload', $Tag, '--repo', $Repository, '--clobber', (Join-Path $folder $apk)) }
+        else {
+            # It throws, and the unsigned app stays, unless the draft then holds the app with the SHA-256 it has here.
+            Invoke-Checked python @('-X', 'utf8', '-I', (Join-Path (Split-Path -Parent $installer) 'tools\release_apk.py'), 'put', $Tag, (Join-Path $folder $apk),
+                                    '--unsigned', (Join-Path $folder $unsignedApk), '--repo', $Repository)
+        }
         Invoke-Checked gh @('release', 'delete-asset', $Tag, $unsignedApk, '--repo', $Repository, '--yes')
         $assets = @($assets | Where-Object { $_ -ne $unsignedApk -and $_ -ne $apk }) + $apk
     } elseif ($assets -contains $apk) {
