@@ -73,9 +73,11 @@ inline bool benchmark_running() {
     return galaxy::bench::running();
 }
 
-inline void install() {
+// `watched`: what wakes the loop that calls poll_settings when a mod opens a watch (null: it wakes by itself).
+inline void install(void (*watched)() = nullptr) {
     galaxy::luma_system::HostHooks hooks;
     hooks.settings = settings;
+    hooks.watched = watched;
     hooks.screenshot = galaxy::render::screenshot::kOffered ? screenshot : nullptr;
     hooks.benchmark_running = benchmark_running;
     hooks.online = [] { return galaxy::system_online(); };

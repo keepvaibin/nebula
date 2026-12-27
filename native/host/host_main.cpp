@@ -8711,7 +8711,14 @@ int main(int argc, char** argv) {
     services.mod_achievement = svc_mod_achievement;
     services.mod_achievement_unlocked = svc_mod_achievement_unlocked;
 #if defined(NEBULA_HOST_RENDERER)
-    nebula_host_system::install();  // system 1.3: the settings and screenshots mods may read
+    // system 1.3: the settings and screenshots mods may read
+    nebula_host_system::install([] {
+#if defined(_WIN32) && defined(NEBULA_HOST_RENDERER) && !defined(NEBULA_HOST_SDL)
+        if (gHostWake != nullptr) {
+            SetEvent(gHostWake);  // the window's loop looks at the settings for the new watch
+        }
+#endif
+    });
 #endif
     services.stat_add = svc_stat_add;
     services.stat_get = svc_stat_get;
@@ -9083,7 +9090,9 @@ int main(int argc, char** argv) {
         // Until a message, a change of the window or the game's end (gHostWake), or the once-a-second report.
         {
             const auto until = std::chrono::duration_cast<std::chrono::milliseconds>(next_report - Clock::now()).count();
-            const DWORD wait = first_frame ? static_cast<DWORD>(std::clamp<long long>(until + 1, 0, 1000)) : 5u;
+            // A mod's settings watch is looked at from this loop: ten times a second while one is open.
+            const long long most = galaxy::luma_system::watching_settings() ? 100 : 1000;
+            const DWORD wait = first_frame ? static_cast<DWORD>(std::clamp<long long>(until + 1, 0, most)) : 5u;
             MsgWaitForMultipleObjects(1, &gHostWake, FALSE, wait, QS_ALLINPUT);
         }
         // Minimised: the game and its sound stop, as on the platforms that suspend, and the renderer presents nothing of its
