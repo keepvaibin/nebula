@@ -1005,6 +1005,21 @@ namespace luma {
             drawPass(style, false);
         }
 
+        // ---- svc.state (LumaState.cpp) ----
+
+        u64 stateMark() {
+            return sNextHandle;
+        }
+
+        // Before the game's memory is put back: heads put on since `mark` come off.
+        void stateRewinding(u64 mark) {
+            for (u32 i = 0; i < sHigh; i++) {
+                if (sHeads[i].handle > mark) {
+                    end(sHeads[i], "restore", true);
+                }
+            }
+        }
+
         void released(const void* pStart, const void* pEnd) {
             ::Mii::faceTexturesReleased(pStart, pEnd);
             // A new scene's arena holds other things: the first idle time is counted anew.

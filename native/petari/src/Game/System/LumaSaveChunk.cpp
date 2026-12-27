@@ -1,3 +1,4 @@
+#include "Game/System/NebulaArena.hpp"
 #include "Game/System/LumaSaveChunk.hpp"
 
 #include "Game/System/GameDataHolder.hpp"
@@ -332,6 +333,7 @@ bool LumaSaveChunk::splice(u32 at, u32 removed, u32 inserted) {
         while (room < size) {
             room *= 2;
         }
+        const NebulaArena::CurrentScope kept(NebulaArena::kept());  // svc.state
         u8* const pData = new u8[room];
         if (pData == nullptr) {
             return false;

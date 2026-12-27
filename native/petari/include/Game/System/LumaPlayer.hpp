@@ -13,6 +13,12 @@ class PlayerInput;
 
 namespace luma {
     namespace player {
+        // svc.state (LumaState.cpp): the extra players now, and the number of the newest make; before a restore end those made
+        // since (a removed player's actor stands again for a later make, so the actor alone does not say which); after it
+        // end again those removed since.
+        void stateMark(void** pActors, u32* pCount, u64* pMade);
+        void stateRewinding(u64 made);
+        void stateRewound(void* const* pActors, u32 count);
         // NebulaArena::destroy, before its memory goes: extra players in [pStart, pEnd) are forgotten (their scene
         // went), and the second controller is the co-star's again. One load while no extra player stands.
         void released(const void* pStart, const void* pEnd);

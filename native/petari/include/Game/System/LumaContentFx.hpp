@@ -14,6 +14,10 @@ namespace luma {
             // end; clipped: theirs stop making particles as the game's do), the matrices a turn composes, the check of
             // section 2 and the harness's fx.alive facts. One load while no mod has an effect open.
             void frame();
+            // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
+            u64 stateMark();
+            void stateRewinding(u64 mark);
+            void stateRewound();
             // NebulaArena::destroy, before its memory goes: effects on actors in [pStart, pEnd) end ("scene"), never
             // touched again; all of them when the effect system itself goes. One load while no effect was ever made.
             void released(const void* pStart, const void* pEnd);

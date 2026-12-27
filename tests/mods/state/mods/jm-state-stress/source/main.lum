@@ -1,0 +1,71 @@
+// svc.state 1.0, ROUNDS rounds: restore every SPAN steps, and every other round first take the slot again, while the
+// test keeps the player running through the stage.
+use svc.state
+
+let ROUNDS = 100
+let SPAN = 25
+
+var ready = 0
+var saved: state.State? = none
+var steps = 0
+var restores = 0
+var captures = 0
+var refusals = 0
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => {
+            if status == none {
+                captures += 1
+            } else {
+                refusals += 1
+                log fact "refused_capture" value
+            }
+        }
+        state.Event.Restored(status, value) => {
+            if status == none {
+                restores += 1
+                if restores % 10 == 0 {
+                    log fact "restores" restores
+                }
+            } else {
+                refusals += 1
+                log fact "refused_restore" value
+            }
+        }
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let s = saved else {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready == 90 {
+            saved = state.capture(0, told)
+        }
+        return
+    }
+    if restores >= ROUNDS {
+        if restores == ROUNDS and steps >= 0 {
+            log fact "captures" captures
+            log fact "refusals" refusals
+            log fact "done" true
+            steps = -1000000
+        }
+        return
+    }
+    steps += 1
+    if steps < SPAN {
+        return
+    }
+    steps = 0
+    if restores % 2 == 1 and captures <= restores / 2 + 1 {
+        // A new state from here: the slot's old content goes.
+        state.capture(0, told)
+    } else {
+        state.restore(s, told)
+    }
+}

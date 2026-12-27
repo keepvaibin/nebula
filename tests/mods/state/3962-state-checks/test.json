@@ -1,0 +1,80 @@
+{
+  "harness": 1,
+  "name": "3962-state-checks",
+  "about": "svc.state 1.0: refused during the stage's opening; export, a changed byte refused, import; a restore takes a miss back; a checkpoint moves the player; after the stage loads again an old state is refused.",
+  "proves": [
+    "state.checkpoint",
+    "state.refuse"
+  ],
+  "mods": [
+    "../mods/jm-state-checks"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 600,
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.jm-state-checks.restored",
+        "is": true
+      },
+      "picture": "back",
+      "timeout": 12000
+    },
+    {
+      "after": {
+        "fact": "mod.jm-state-checks.done",
+        "is": true
+      },
+      "end": true,
+      "timeout": 12000
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.jm-state-checks.cutscene_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.slot_past_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.captured",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.export_size",
+      "is": 160
+    },
+    {
+      "fact": "mod.jm-state-checks.changed_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.imported",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.miss_restore",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.checkpoint_restore",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.scene_restore_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.jm-state-checks.done",
+      "is": true
+    }
+  ]
+}

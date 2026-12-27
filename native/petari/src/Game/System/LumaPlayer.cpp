@@ -55,11 +55,13 @@ namespace luma {
                 const LumaMod* mod;  // null: a free slot
                 MarioActor* actor;
                 bool pad;            // driven by the second controller (holds the co-star's reads)
+                u64 made;            // the number of the make that gave it (svc.state)
             };
 
             const LumaServiceKernel* sKernel = nullptr;
             Extra sExtras[LUMA_PLAYER_MOST_EXTRA];
             u32 sLive = 0;  // extra players standing
+            u64 sMade = 0;  // makes so far
 
             // Extra players this scene made that no mod holds now (removed, or their mod gone): dead and hidden, each
             // made to stand again by a later make in place of a new one, so a scene holds at most
@@ -326,7 +328,7 @@ namespace luma {
                 if (pad) {
                     MR::takeCoStar(true);
                 }
-                *pSlot = Extra{pMod, pActor, pad};
+                *pSlot = Extra{pMod, pActor, pad, ++sMade};
                 sLive++;
                 (void)luma_value_out(sKernel, pMod, pOut, LumaActor(pActor));
                 return LUMA_OK;
@@ -687,6 +689,45 @@ namespace luma {
                 registered,
             };
         }  // namespace
+
+        // ---- svc.state (LumaState.cpp) ----
+
+        void stateMark(void** pActors, u32* pCount, u64* pMade) {
+            *pMade = sMade;
+            u32 count = 0;
+            for (const Extra& rExtra : sExtras) {
+                if (rExtra.mod != nullptr) {
+                    pActors[count++] = rExtra.actor;
+                }
+            }
+            *pCount = count;
+        }
+
+        // Before the game's memory is put back: extra players made since the mark leave.
+        void stateRewinding(u64 made) {
+            for (Extra& rExtra : sExtras) {
+                if (rExtra.mod != nullptr && rExtra.made > made) {
+                    rExtra.actor->endExtra();
+                    forget(rExtra, true);
+                }
+            }
+        }
+
+        // After: a player removed since stands in the memory again; it is ended again.
+        void stateRewound(void* const* pActors, u32 count) {
+            for (u32 i = 0; i < count; i++) {
+                bool now = false;
+                for (const Extra& rExtra : sExtras) {
+                    now = now || (rExtra.mod != nullptr && rExtra.actor == pActors[i]);
+                }
+                for (u32 k = 0; !now && k < sEndedCount; k++) {
+                    if (sEnded[k] == pActors[i]) {
+                        sEnded[k]->endExtra();
+                        now = true;
+                    }
+                }
+            }
+        }
 
         void released(const void* pStart, const void* pEnd) {
             if (sDrawnLive != 0) {

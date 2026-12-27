@@ -41,6 +41,11 @@ public:
         NebulaArena* mPrevious;
     };
 
+    // The arena of what the mods' kernel keeps for as long as a mod runs (its tables, its saved values, its textures):
+    // a child of the root, made at first use, which no save state puts back (NebulaState). What the kernel makes for one
+    // scene stays in that scene's arenas. Game thread.
+    static NebulaArena* kept();
+
     // A new arena under `pParent`, which destroys it when it goes. The root (null parent) becomes the current arena.
     static NebulaArena* create(NebulaArena* pParent);
     static void destroy(NebulaArena* pArena);
@@ -104,6 +109,29 @@ public:
     };
 
     enum { cClasses = 160 };
+
+    // For the world snapshot (svc.state, NebulaState.cpp). Every arena, in the order of their addresses, up to `max` of
+    // them; returns how many there are. Game thread, as the functions below.
+    static s32 list(NebulaArena** pArenas, s32 max);
+    // The name setName gave it; null when unnamed.
+    const char* name() const {
+        return mName;
+    }
+    // The bytes handed out: [getStartAddr(), getStartAddr() + handedOut()).
+    u64 handedOut() const {
+        return static_cast< u64 >(mNext - mStart);
+    }
+    // Its bookkeeping (free lists, counts, the objects it owns), recordBytes() of it.
+    static u32 recordBytes();
+    void record(void* pRecord) const;
+    // The arena as it was when `pRecord` was taken: pBytes (the record's handedOut() of them) and its bookkeeping back,
+    // and what was handed out since as new memory again. The mods' handles on what was handed out since end first. The
+    // record must be of this arena.
+    void rewind(const void* pRecord, const void* pBytes);
+    // The bytes `pRecord` says were handed out.
+    u64 recordedHandedOut(const void* pRecord) const;
+    // Every holder of pointers into [pStart, pEnd) outside the arenas forgets them: the memory is about to go.
+    static void releaseRange(const void* pStart, const void* pEnd);
 
     // Each arena's use, in the order of their addresses, up to `max` of them; returns how many arenas there are. Game thread.
     static s32 getUses(Use* pUses, s32 max);

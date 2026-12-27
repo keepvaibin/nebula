@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-state-checks",
+  "name": "jm-state-checks",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.state 1.0 (jm-state-checks).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

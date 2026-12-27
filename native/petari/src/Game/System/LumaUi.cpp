@@ -2215,6 +2215,39 @@ namespace luma {
             }
         }
 
+        // ---- svc.state (LumaState.cpp) ----
+
+        u64 stateMark() {
+            return sNextHandle;
+        }
+
+        // Before the game's memory is put back: screens opened since `mark` close.
+        void stateRewinding(u64 mark) {
+            for (u32 i = 0; i < sHigh; i++) {
+                Screen& rScreen = sScreens.at(i);
+                if (rScreen.handle > mark) {
+                    end(rScreen, "restore", true);
+                }
+            }
+        }
+
+        // After: each made screen is up exactly while an open handle uses it.
+        void stateRewound() {
+            for (Made* pMade = sMade; pMade != nullptr; pMade = pMade->next) {
+                bool used = false;
+                for (u32 i = 0; i < sHigh; i++) {
+                    used = used || (sScreens.at(i).handle != 0 && sScreens.at(i).made == pMade);
+                }
+                pMade->busy = used;
+                if (used && MR::isDead(pMade->actor)) {
+                    pMade->actor->appear();
+                } else if (!used && !MR::isDead(pMade->actor)) {
+                    pMade->actor->kill();
+                    MR::showLayout(pMade->actor);
+                }
+            }
+        }
+
         void released(const void* pStart, const void* pEnd) {
             if (sMade == nullptr) {
                 return;

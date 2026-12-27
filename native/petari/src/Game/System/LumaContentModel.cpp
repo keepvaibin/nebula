@@ -1558,6 +1558,51 @@ namespace luma {
                 }
             }
 
+            // ---- svc.state (LumaState.cpp): a restore puts the game back, not what the mods made ----
+
+            u64 stateMark() {
+                return sNextHandle;
+            }
+
+            // Before the game's memory is put back: what was attached since `mark` comes off, and the textures mods set go.
+            void stateRewinding(u64 mark) {
+                for (u32 i = 0; i < sHigh; i++) {
+                    Attached& rAttached = sAttached[i];
+                    if (rAttached.handle > mark) {
+                        end(rAttached, "restore", true);
+                    } else if (rAttached.handle != 0 && rAttached.part != nullptr) {
+                        dropSwaps(rAttached.part);
+                        if (rAttached.part->low != nullptr) {
+                            dropSwaps(rAttached.part->low);
+                        }
+                    }
+                }
+            }
+
+            // After: each part is as the table has it now, whatever it was when the state was taken.
+            void stateRewound() {
+                for (Part* pPart = sParts; pPart != nullptr; pPart = pPart->next) {
+                    bool used = false;
+                    for (u32 i = 0; i < sHigh; i++) {
+                        used = used || (sAttached[i].handle != 0 && sAttached[i].part == pPart);
+                    }
+                    pPart->busy = used;
+                    for (Part* p = pPart; p != nullptr; p = p == pPart ? pPart->low : nullptr) {
+                        memset(p->swaps, 0, sizeof(p->swaps));  // let go before the memory was put back
+                    }
+                    if (used && MR::isDead(pPart->actor)) {
+                        pPart->actor->makeActorAppeared();
+                    } else if (!used) {
+                        if (!MR::isDead(pPart->actor)) {
+                            pPart->actor->makeActorDead();
+                        }
+                        if (pPart->low != nullptr && !MR::isDead(pPart->low->actor)) {
+                            pPart->low->actor->makeActorDead();
+                        }
+                    }
+                }
+            }
+
             void released(const void* pStart, const void* pEnd) {
                 if (sParts == nullptr && sLive == 0) {
                     return;

@@ -1,0 +1,99 @@
+// svc.state 1.0 across what a player collects, loses and switches: a state taken, then coins and star bits gained, damage
+// taken and a stage switch flipped, then the state put back; each is as it was.
+use svc.state
+
+var at = 0
+var pause = 0
+var ready = 0
+var saved: state.State? = none
+var coins = 0
+var bits = 0
+var life = 0
+var was_on = false
+var thing: ref<LiveActor>? = none
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => log fact "captured" status == none
+        state.Event.Restored(status, value) => log fact "restored" status == none
+    }
+}
+
+hook after LiveActor::movement() {
+    if thing == none {
+        if holds("stage") and MR::isValidSwitchA(self) {
+            thing = ref(self)
+        }
+    }
+}
+
+hook after MarioActor::movement() {
+    guard let mario = MarioAccess::getPlayerActor() else { return }
+    if not same(self, mario) {
+        return
+    }
+    if at == 0 {
+        if state.check_capture() == 0 {
+            ready += 1
+        } else {
+            ready = 0
+        }
+        if ready == 240 {
+            saved = state.capture(0, told)
+            at = 1
+            pause = 0
+        }
+        return
+    }
+    pause += 1
+    if at == 1 and pause == 30 {
+        coins = MR::getCoinNum()
+        bits = MR::getStarPieceNum()
+        life = mario.mHealth as i32
+        if holds("stage") {
+            if let h = thing {
+                if let actor = h.get() {
+                    was_on = MR::isOnSwitchA(actor)
+                }
+            }
+        }
+        MR::incCoin(7)
+        MR::addStarPiece(12)
+        mario.decLifeSmall()
+        if holds("stage") {
+            if let h = thing {
+                if let actor = h.get() {
+                    if was_on {
+                        MR::offSwitchA(actor)
+                    } else {
+                        MR::onSwitchA(actor)
+                    }
+                    log fact "switch_flipped" MR::isOnSwitchA(actor) != was_on
+                }
+            }
+        }
+        at = 2
+        pause = 0
+    } else if at == 2 and pause == 150 {
+        log fact "coins_gained" MR::getCoinNum() > coins
+        log fact "bits_gained" MR::getStarPieceNum() > bits
+        log fact "hurt" (mario.mHealth as i32) < life
+        guard let s = saved else { return }
+        state.restore(s, told)
+        at = 3
+        pause = 0
+    } else if at == 3 and pause == 30 {
+        log fact "coins_back" MR::getCoinNum() == coins
+        log fact "bits_back" MR::getStarPieceNum() == bits
+        log fact "life_back" (mario.mHealth as i32) == life
+        if holds("stage") {
+            if let h = thing {
+                if let actor = h.get() {
+                    log fact "switch_back" MR::isOnSwitchA(actor) == was_on
+                }
+            }
+        }
+        log fact "done" true
+        at = 4
+    }
+}

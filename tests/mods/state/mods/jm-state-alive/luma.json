@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "jm-state-alive",
+  "name": "jm-state-alive",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.state 1.0 with other services things alive.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

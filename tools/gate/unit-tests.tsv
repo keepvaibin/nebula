@@ -404,6 +404,7 @@ unit/game	native_sound_send_tests
 unit/game	native_star_ball_tilt_tests
 unit/game	native_star_pointer_rules_tests
 unit/game	native_star_pointer_touch_ids_tests
+unit/game	native_state_tests
 unit/game	native_stencil_volume_tests
 unit/game	native_story_event_tests
 unit/game	native_stream_clock_tests

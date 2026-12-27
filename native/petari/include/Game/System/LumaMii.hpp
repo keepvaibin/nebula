@@ -13,6 +13,9 @@ namespace luma {
         void prepare();
         // SceneExecutor's opaque list, with the game's own Mii heads: the mods' heads.
         void draw();
+        // svc.state (LumaState.cpp): the newest handle so far; before a restore end what is newer; after it match the game to the table.
+        u64 stateMark();
+        void stateRewinding(u64 mark);
         // NebulaArena::destroy: the heads of actors in [pStart, pEnd) end.
         void released(const void* pStart, const void* pEnd);
         const LumaServiceProvider* provider();

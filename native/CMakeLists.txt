@@ -599,6 +599,29 @@ if(CMAKE_CROSSCOMPILING AND NOT (CMAKE_SYSTEM_NAME STREQUAL CMAKE_HOST_SYSTEM_NA
                                  AND CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR))
     set(nebula_runs_its_programs OFF)
 endif()
+# svc.state (NebulaState.cpp): the writable globals of the game's sources go into named sections, so a snapshot of the world can keep
+# them (NebulaStateSections.h says which kind). The mods' kernel, the sound engine and the arenas' own file have none.
+foreach(source IN LISTS game_sources)
+    if(NOT source MATCHES "\\.cpp$" OR source MATCHES "/(AudioLib|GameAudio|Sound|Speaker|RhythmLib|generated)/"
+       OR source MATCHES "/Luma[^/]*\\.cpp$" OR source MATCHES "/System/Nebula(Arena|State|HostHandles)\\.cpp$")
+        continue()
+    endif()
+    if(source MATCHES "/(Render|Ui|Mii)/" OR source MATCHES "/Nebula[^/]*\\.cpp$" OR source MATCHES "/System/(GameAssets|GameFrame|Arenas)\\.cpp$"
+       OR source MATCHES "/Util/MotionSignal\\.cpp$")
+        set(state_section 2)
+    else()
+        set(state_section 1)
+    endif()
+    set(state_files "${source}")
+    list(FIND luma_copied_sources "${source}" state_at)
+    if(NOT state_at EQUAL -1)
+        list(GET luma_copied_copies ${state_at} state_copy)
+        list(APPEND state_files "${state_copy}")
+    endif()
+    set_property(SOURCE ${state_files} APPEND PROPERTY COMPILE_OPTIONS "-include${petari}/include/Game/System/NebulaStateSections.h")
+    set_property(SOURCE ${state_files} APPEND PROPERTY COMPILE_DEFINITIONS "NEBULA_STATE_SECTION=${state_section}")
+endforeach()
+
 if(NEBULA_NATIVE_TESTS AND NOT ANDROID AND NOT IOS AND nebula_runs_its_programs)
     include(tests/CMakeLists.txt)
 endif()
