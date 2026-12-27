@@ -2,6 +2,7 @@
 #include "Game/Mii/MiiParts.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include <ModelFileNumbers.h>
 #include <string.h>
@@ -79,7 +80,7 @@ namespace Mii {
         return sParts.isReady() ? &sParts : nullptr;
     }
 
-    Head::Head() : mExpressions(0), mExpression(ExpressionNormal), mBuilt(false) {
+    Head::Head() : mMore(new More()), mExpressions(0), mExpression(ExpressionNormal), mBuilt(false) {
         memset(mParts, 0, sizeof(mParts));
         memset(mFaceTextures, 0, sizeof(mFaceTextures));
         NebulaMtxIdentity(mPosMtx);
@@ -87,6 +88,7 @@ namespace Mii {
 
     Head::~Head() {
         release();
+        delete mMore;
     }
 
     void Head::release() {
@@ -94,8 +96,8 @@ namespace Mii {
             delete mParts[i].mesh;
             mParts[i].mesh = nullptr;
             mParts[i].present = false;
-            freeFaceTexture(mFinished[i]);
-            mFinished[i] = nullptr;
+            freeFaceTexture(mMore->finished[i]);
+            mMore->finished[i] = nullptr;
         }
         for (u32 e = 0; e < ExpressionCount; e++) {
             freeFaceTexture(mFaceTextures[e]);
@@ -157,7 +159,7 @@ namespace Mii {
         for (u32 i = 0; i < PartCount; i++) {
             Part& rPart = mParts[i];
             const Plan& rPlan = plans[i];
-            rPart.mesh = placeShape(pParts->shape(rPlan.kind, rPlan.file), rPlan.scale, rPlan.place, rPlan.flip, mInWorld);
+            rPart.mesh = placeShape(pParts->shape(rPlan.kind, rPlan.file), rPlan.scale, rPlan.place, rPlan.flip, mMore->inWorld);
             rPart.present = rPart.mesh != nullptr;
             rPart.form = rPlan.form;
             rPart.cull = rPlan.cull;
@@ -185,8 +187,8 @@ namespace Mii {
             } else if (skins[i].part == PartCap || skins[i].part == PartNoseLine) {
                 rPart.present = rPart.present && pTexture != nullptr;
             }
-            if (mInWorld && rPart.present && pTexture != nullptr && skins[i].part != PartCap) {
-                mFinished[skins[i].part] = makePartPicture(*pTexture, rPart.form, rPart.color);
+            if (mMore->inWorld && rPart.present && pTexture != nullptr && skins[i].part != PartCap) {
+                mMore->finished[skins[i].part] = makePartPicture(*pTexture, rPart.form, rPart.color);
             }
         }
 
@@ -197,17 +199,39 @@ namespace Mii {
             }
             mFaceTextures[e] = makeFaceTexture(rMii, static_cast< Expression >(e), faceSize, pParts);
             if (mExpressions == 0) {
-                mExpression = static_cast< Expression >(e);
+                mExpression = static_cast< u8 >(e);
             }
-            mExpressions |= 1u << e;
+            mExpressions |= static_cast< u8 >(1u << e);
         }
+        mMore->mii = rMii;
+        mMore->parts = pParts;
+        mMore->faceSize = faceSize;
+        mMore->device = NebulaHost::option(NEBULA_OPTION_DEVICES_REMADE);
         mBuilt = true;
         return true;
     }
 
+    void Head::refreshPictures() {
+        const u32 device = NebulaHost::option(NEBULA_OPTION_DEVICES_REMADE);
+        if (!mBuilt || device == mMore->device) {
+            return;
+        }
+        mMore->device = device;
+        for (u32 i = 0; i < PartCount; i++) {
+            if (mMore->finished[i] != nullptr) {
+                redrawPartPicture(*mMore->finished[i], *mParts[i].texture, mParts[i].form, mParts[i].color);
+            }
+        }
+        for (u32 e = 0; e < ExpressionCount; e++) {
+            if (mFaceTextures[e] != nullptr) {
+                redrawFaceTexture(*mFaceTextures[e], mMore->mii, e, mMore->faceSize, mMore->parts);
+            }
+        }
+    }
+
     void Head::setExpression(Expression expression) {
         if (hasExpression(expression)) {
-            mExpression = expression;
+            mExpression = static_cast< u8 >(expression);
         }
     }
 
@@ -242,15 +266,15 @@ namespace Mii {
         material.constants[16] = static_cast< f32 >(rStyle.lightMask);
         material.constants[17] = static_cast< f32 >(diffuse);
         material.constants[18] = static_cast< f32 >(atten);
-        material.constants[19] = mInWorld ? 1.0f : 0.0f;  // the tracer's scene has it
+        material.constants[19] = mMore->inWorld ? 1.0f : 0.0f;  // the tracer's scene has it
         if (pTexture != nullptr) {
             material.setTexture(0, pTexture);
         }
-        if (const GameTexture* const pFinished = mFinished[&rPart - mParts]) {
+        if (const GameTexture* const pFinished = mMore->finished[&rPart - mParts]) {
             material.setTexture(1, pFinished);
         }
 
-        TypedDraw site = mInWorld ? TypedDraw(material, mPosMtx) : TypedDraw::eyeSpace(material, mPosMtx);
+        TypedDraw site = mMore->inWorld ? TypedDraw(material, mPosMtx) : TypedDraw::eyeSpace(material, mPosMtx);
         site.setNormalsScaled();
         rPart.mesh->draw(site);
     }
@@ -273,7 +297,7 @@ namespace Mii {
         }
         const u32 first = Frame::nextPart();
         Frame::setPart(first + PartMask);
-        const GameTexture* const pFace = mOwnFace != nullptr ? mOwnFace : hasExpression(mExpression) ? mFaceTextures[mExpression] : nullptr;
+        const GameTexture* const pFace = mMore->ownFace != nullptr ? mMore->ownFace : hasExpression(static_cast< Expression >(mExpression)) ? mFaceTextures[mExpression] : nullptr;
         drawPart(mParts[PartMask], rStyle, pFace);
         Frame::setPart(first + PartNoseLine);
         drawPart(mParts[PartNoseLine], rStyle, mParts[PartNoseLine].texture);

@@ -15,6 +15,7 @@
 #include "Game/System/LumaDraw.hpp"
 #include "Game/System/LumaModLog.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/Util/JointUtil.hpp"
 #include "Game/Util/LightUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -241,6 +242,8 @@ namespace luma {
                 }
                 return face;
             }
+
+            u32 sDevice = 0;  // the graphics device the pictures are on (NEBULA_OPTION_DEVICES_REMADE)
 
             void dropPicture(GameTexture* pTexture) {
                 if (pTexture == nullptr) {
@@ -1060,6 +1063,9 @@ namespace luma {
         }
 
         void prepare() {
+            const u32 device = NebulaHost::option(NEBULA_OPTION_DEVICES_REMADE);
+            const bool gone = device != sDevice;
+            sDevice = device;
             if (sLive == 0) {
                 return;
             }
@@ -1073,6 +1079,15 @@ namespace luma {
                 }
                 if (rEntry.head == nullptr || !rEntry.head->isBuilt()) {
                     continue;
+                }
+                // The pictures went with the graphics device: the head's own are drawn again, the kept faces made again.
+                if (gone) {
+                    const NebulaArena::CurrentScope scope(NebulaArena::findFromRoot(rEntry.host));
+                    rEntry.head->refreshPictures();
+                    for (Face& rFace : rEntry.faces) {
+                        dropPicture(rFace.texture);
+                        rFace = Face{};
+                    }
                 }
                 const ::Mii::Character face = shownFace(rEntry, rEntry.blinkLeft != 0);
                 rEntry.head->setFaceTexture(faceKey(face) == rEntry.ownKey ? nullptr : textureOfFace(rEntry, face));

@@ -69,6 +69,7 @@ namespace SnowFields {
         Stamp mStamps[cStampsKept];
         u32 mCount = 0;
         bool mStarted = false;  // the field holds a pass (else the next starts from the floor's)
+        u8 mDevice = 0;         // the graphics device it is on (NEBULA_OPTION_DEVICES_REMADE, its low byte)
         u32 mCurrent = 0;       // the target that holds it
 
         // Another stamp. Past cStampsKept the field starts again from the floor's (which holds every dig) at its next draw.

@@ -59,13 +59,15 @@ namespace Mii {
         void setExpression(Expression expression);
         // A face texture of the caller's shown in place of the expression's (null: the expression's). The caller keeps
         // it while the head draws it.
-        void setFaceTexture(const GameTexture* pFace) { mOwnFace = pFace; }
+        void setFaceTexture(const GameTexture* pFace) { mMore->ownFace = pFace; }
+        // Its pictures drawn again when the graphics device they were on is gone (draw time: target passes).
+        void refreshPictures();
 
         // The head's place in eye space; of a head placed in the world, in the world.
         void setMatrix(const Mtx viewMtx);
         // A head that stands in the game's world (svc.mii's), told before it is built: drawn from the scene's camera, its
         // parts kept as the tracer's meshes, each with its finished picture, so rays meet it as they meet a model.
-        void placeInWorld() { mInWorld = true; }
+        void placeInWorld() { mMore->inWorld = true; }
         void drawOpa(const Style& rStyle) const;
         void drawXlu(const Style& rStyle) const;
 
@@ -89,27 +91,38 @@ namespace Mii {
         Part mParts[PartCount];
         // The face texture of each expression built, with its levels: a target of its own, with its id and sampler (P-155).
         GameTexture* mFaceTextures[ExpressionCount];
-        const GameTexture* mOwnFace = nullptr;
         Mtx mPosMtx;
-        u32 mExpressions;
-        Expression mExpression;
+        struct More {
+            const GameTexture* ownFace = nullptr;
+            // Of a head in the world: the pictures of the face, the nose line and the glasses in their finished colours,
+            // by PartFace, PartNoseLine and PartGlasses.
+            GameTexture* finished[PartCount] = {};
+            // What the pictures were made of, and the graphics device they are on (NEBULA_OPTION_DEVICES_REMADE).
+            Character mii = {};
+            const Parts* parts = nullptr;
+            u32 faceSize = 0;
+            u32 device = 0;
+            bool inWorld = false;
+        };
+        More* mMore;
+        u8 mExpressions;  // expressionBit
+        u8 mExpression;   // Expression
         bool mBuilt;
-        bool mInWorld = false;
-        // Of a head in the world: the pictures of the face, the nose line and the glasses in their finished colours, by
-        // PartFace, PartNoseLine and PartGlasses.
-        GameTexture* mFinished[PartCount] = {};
     };
+    // MiiFaceParts holds a head by value and a mod may have been built with 2.0.0's: its size stays.
+    static_assert(sizeof(Head) == 336 && ExpressionCount <= 8);
 
     // `rMii`'s face of `expression`, laid out `size` units square, with its levels in one picture (MiiFaceLevels.hpp): the
     // caller's. Null when the parts are not set.
     GameTexture* makeFaceTexture(const Character& rMii, u32 face, u32 size, const Parts* pParts = nullptr);
 
-    // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
-    // (alpha 0), or over its favourite colour when `pBackground` is null.
+    // The same face drawn again into the texture made for it, when its picture went with the graphics device.
+    void redrawFaceTexture(const GameTexture& rTexture, const Character& rMii, u32 face, u32 size, const Parts* pParts);
+
     // The finished picture of a part whose colour is mixed from its texture and `color` (mii_face.hlsl's `form` 2, 4 or 5),
     // over two whole coordinates each way: what a ray reads. Freed as a face's texture is.
     GameTexture* makePartPicture(const GameTexture& rTexture, u32 form, const NebulaColor8& rColor);
-    // `face`: an Expression or one of the faces past them.
+    void redrawPartPicture(const GameTexture& rPicture, const GameTexture& rTexture, u32 form, const NebulaColor8& rColor);
     // Frees a face's texture and forgets its target: the next image at the same address is not taken for it. The
     // renderer keeps the target until the list after the next is walked, so a list that names it may still be in flight.
     void freeFaceTexture(GameTexture* pTexture);
@@ -118,6 +131,8 @@ namespace Mii {
     // Those in the memory from `pStart` up to `pEnd` go with it (an arena's end).
     void faceTexturesReleased(const void* pStart, const void* pEnd);
 
+    // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
+    // (alpha 0), or over its favourite colour when `pBackground` is null. `face`: an Expression or one of the faces past them.
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
                   const Parts* pParts = nullptr, u32 face = ExpressionNormal, bool ownHair = false);
     // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.

@@ -66,6 +66,7 @@ void MiiFaceParts::changeFaceModel(const MiiFaceRecipe& rRecipe) {
 
 void MiiFaceParts::buildIfWaiting() {
     if (!mWaiting) {
+        mHead.refreshPictures();
         return;
     }
     mWaiting = false;

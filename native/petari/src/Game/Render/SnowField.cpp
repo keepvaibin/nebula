@@ -3,6 +3,7 @@
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
+#include "Game/System/NebulaHost.hpp"
 
 namespace SnowFields {
     void Field::init() {
@@ -24,6 +25,11 @@ namespace SnowFields {
         NebulaMtxOrtho(projection, 0.0f, static_cast< f32 >(cSide), 0.0f, static_cast< f32 >(cSide), 0.0f, 1.0f);
         Frame::View whole = Frame::View::whole();
         whole.orthographic(projection);
+        // The field went with the graphics device: it starts from the floor's again, which holds every dig.
+        if (const u8 device = static_cast< u8 >(NebulaHost::option(NEBULA_OPTION_DEVICES_REMADE)); device != mWaiting.mDevice) {
+            mWaiting.mDevice = device;
+            mWaiting.mStarted = false;
+        }
         const u32 passes = mWaiting.passes();
         for (u32 pass = 0; pass < passes; pass++) {
             const bool starts = pass == 0 && !mWaiting.mStarted;

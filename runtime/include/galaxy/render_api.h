@@ -251,6 +251,8 @@ void native_settings_display_mode_changed(unsigned mode);
 void lose_gpu_device() noexcept;
 // True while the renderer makes a new graphics device after a loss (a test run's stall watchdog leaves that time out).
 [[nodiscard]] bool device_rebuilding() noexcept;
+// The graphics devices made after a loss since the start: what was drawn once and kept (a Mii's face) went with the last one.
+[[nodiscard]] std::uint32_t devices_remade() noexcept;
 // The pipelines made while a preparation waited for them (the stall watchdog takes each as progress).
 [[nodiscard]] std::uint64_t pipelines_prepared() noexcept;
 // Delivers an overlay key to the window thread (controller navigation).

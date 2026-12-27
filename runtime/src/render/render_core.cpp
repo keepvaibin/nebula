@@ -155,6 +155,7 @@ std::atomic<unsigned> s_layer_2d_lines{0u};
 std::atomic<bool> g_lose_device{false};
 // RenderCore::restart_device runs: a new graphics device is being made (device_rebuilding).
 std::atomic<bool> g_device_rebuilding{false};
+std::atomic<std::uint32_t> g_devices_remade{0u};
 
 // Render thread: the game frame of the newest list drawn (NebulaFrameList.game_frame).
 std::uint32_t g_drawn_game_frame = 0u;
@@ -209,6 +210,10 @@ void lose_gpu_device() noexcept {
 
 bool device_rebuilding() noexcept {
     return g_device_rebuilding.load(std::memory_order_acquire);
+}
+
+std::uint32_t devices_remade() noexcept {
+    return g_devices_remade.load(std::memory_order_acquire);
 }
 
 void RenderCore::reset_session_state() {
@@ -1785,6 +1790,8 @@ bool RenderCore::restart_device() {
         lap(steps.starts);
         device_gate_.end_rebuild(rebuilding);
         lifted = restore_threads.end();
+        // A list the game records from here on is drawn on this device.
+        g_devices_remade.fetch_add(1u, std::memory_order_acq_rel);
     } catch (...) {
         device_gate_.give_up();
         const std::lock_guard<std::mutex> lock(queue_mutex_);

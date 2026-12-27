@@ -176,6 +176,15 @@ namespace Mii {
         if (pParts == nullptr) {
             return nullptr;
         }
+        const u32 side = FaceLevels::side(size);
+        GameTexture* const pLevels = GameTexture::createPixelTarget(FaceLevels::width(side), FaceLevels::height(side));
+        made(pLevels);
+        pLevels->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
+        redrawFaceTexture(*pLevels, rMii, face, size, pParts);
+        return pLevels;
+    }
+
+    void redrawFaceTexture(const GameTexture& rTexture, const Character& rMii, u32 face, u32 size, const Parts* pParts) {
         const Character m = faceOf(rMii, face, FaceChange());
         const FaceLayout places = layout(m, *pParts, size);
         const u32 side = FaceLevels::side(size);
@@ -193,29 +202,29 @@ namespace Mii {
         Frame::targetEnd(pDrawn->image());
 
         const u32 width = FaceLevels::width(side), height = FaceLevels::height(side);
-        GameTexture* const pLevels = GameTexture::createPixelTarget(width, height);
-        made(pLevels);
-        pLevels->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
-        beginLayout(pLevels->image(), width, height, static_cast< f32 >(width), static_cast< f32 >(height));
+        beginLayout(rTexture.image(), width, height, static_cast< f32 >(width), static_cast< f32 >(height));
         drawLevels(pDrawn, side);
-        Frame::targetEnd(pLevels->image());
+        Frame::targetEnd(rTexture.image());
         freeFaceTexture(pDrawn);
 
         Frame::useViewId(before);
-        return pLevels;
     }
 
     GameTexture* makePartPicture(const GameTexture& rTexture, u32 form, const NebulaColor8& rColor) {
         // Two texels for one of the texture's, which is read between its texels: the picture's edges stay round.
-        const u32 width = rTexture.getWidth() * 4u, height = rTexture.getHeight() * 4u;
-        const u32 before = Frame::viewId();
-        GameTexture* const pPicture = GameTexture::createPixelTarget(width, height);
+        GameTexture* const pPicture = GameTexture::createPixelTarget(rTexture.getWidth() * 4u, rTexture.getHeight() * 4u);
         made(pPicture);
         // How a ray goes on past it: over and over, or its edge, as the texture goes on.
         const SiteTexture& rSite = rTexture.site();
         pPicture->setSampling(rSite.mWrapS == NEBULA_WRAP_CLAMP ? NEBULA_WRAP_CLAMP : NEBULA_WRAP_REPEAT,
                               rSite.mWrapT == NEBULA_WRAP_CLAMP ? NEBULA_WRAP_CLAMP : NEBULA_WRAP_REPEAT, NEBULA_FILTER_LINEAR, NEBULA_FILTER_LINEAR);
-        beginLayout(pPicture->image(), width, height, 1.0f, 1.0f);
+        redrawPartPicture(*pPicture, rTexture, form, rColor);
+        return pPicture;
+    }
+
+    void redrawPartPicture(const GameTexture& rPicture, const GameTexture& rTexture, u32 form, const NebulaColor8& rColor) {
+        const u32 before = Frame::viewId();
+        beginLayout(rPicture.image(), rTexture.getWidth() * 4u, rTexture.getHeight() * 4u, 1.0f, 1.0f);
         SiteMaterial material;
         material.init(NEBULA_SHADER_MII_TEXTURE, SiteMaterial::BLEND_OPAQUE, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
         material.takeState(PassStates::use(NEBULA_FACTOR_ONE, NEBULA_FACTOR_ZERO, 0, NEBULA_COMPARE_ALWAYS, 0, NEBULA_CULL_NONE, 1, 1));
@@ -227,9 +236,8 @@ namespace Mii {
         ScreenQuads::place(place, nullptr, 0.0f, 0.0f, 1.0f, 1.0f);
         TypedDraw site = TypedDraw::eyeSpace(material, cIdentityMtx);
         ScreenQuads::drawPCT(site, 0xFFFFFFFFu, false, place);
-        Frame::targetEnd(pPicture->image());
+        Frame::targetEnd(rPicture.image());
         Frame::useViewId(before);
-        return pPicture;
     }
 
     u32 faceTexturesAlive() {

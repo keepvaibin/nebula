@@ -527,6 +527,9 @@ enum {
     /* 1 where the system has on-screen controls (phones and tablets): a tap on the screen there turns a lost controller's
        Controller or Wii Remote mode into the touch controls (galaxy::host::touch_controls_present). 0 elsewhere. */
     NEBULA_OPTION_TOUCH_CONTROLS,
+    /* The graphics devices made after a loss since the start. Another number than the last read: every target drawn once
+       and kept is empty, and whoever keeps one draws it again in this frame. Draw code reads it; game steps never do. */
+    NEBULA_OPTION_DEVICES_REMADE,
 };
 
 /* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */

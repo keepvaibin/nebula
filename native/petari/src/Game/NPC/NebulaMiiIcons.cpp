@@ -5,6 +5,7 @@
 #include "Game/System/Arenas.hpp"
 #include "Game/System/GameAssets.hpp"
 #include "Game/System/NebulaArena.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include <string.h>
 
 namespace {
@@ -29,6 +30,7 @@ namespace {
     u32 sCount = 0;
     u32 sFrame = 0;
     u32 sGeneration = 0;
+    u32 sDevice = 0;  // the graphics device the faces are on (NEBULA_OPTION_DEVICES_REMADE)
     u32 sWaiting = 0;
 
     Mii::Parts sParts;
@@ -261,6 +263,16 @@ namespace NebulaMiiIcons {
         }
         sFrame++;
         follow();
+        // The pictures drawn before went with the graphics device: each one shown is drawn again.
+        if (const u32 device = NebulaHost::option(NEBULA_OPTION_DEVICES_REMADE); device != sDevice) {
+            sDevice = device;
+            for (u32 i = 0; i < sCount; i++) {
+                if (sFaces[i].drawn && !sFaces[i].waiting) {
+                    sFaces[i].waiting = true;
+                    sWaiting++;
+                }
+            }
+        }
         if (sWaiting == 0) {
             return;
         }

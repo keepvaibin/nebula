@@ -4925,6 +4925,12 @@ uint32_t svc_option(void*, uint32_t what) {
         return dev_preset_saves() ? 1u : 0u;
     case NEBULA_OPTION_DEV_TEXT_RELOAD:
         return static_cast<uint32_t>(galaxy::mods::text_reload_asked());
+    case NEBULA_OPTION_DEVICES_REMADE:
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::render::devices_remade();
+#else
+        return 0u;
+#endif
     case NEBULA_OPTION_LOOK:
 #if defined(NEBULA_HOST_RENDERER)
     {
