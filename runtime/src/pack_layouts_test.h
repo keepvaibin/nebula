@@ -77,6 +77,7 @@ inline std::vector<PackLayout> read_pack_layouts(const std::filesystem::path& li
     std::vector<PackLayout> out;
     std::string line;
     while (std::getline(in, line)) {
+        if (line.ends_with('\r')) line.pop_back();  // git may write the list with Windows' line ends
         if (line.empty() || line.front() == '#' || line.starts_with("mod\t")) continue;
         const std::size_t one = line.find('\t');
         const std::size_t two = line.rfind('\t');
