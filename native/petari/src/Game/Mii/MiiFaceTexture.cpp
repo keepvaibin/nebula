@@ -203,7 +203,7 @@ namespace Mii {
     }
 
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
-                  const Parts* pParts, u32 face) {
+                  const Parts* pParts, u32 face, bool ownHair) {
         const u32 faceSize = width > 128 || height > 128 ? 256 : width > 64 || height > 64 ? 128 : 64;
         Head head;
         if (!head.build(rMii, face < ExpressionCount ? expressionBit(static_cast< Expression >(face)) : 0u, faceSize, pParts)) {
@@ -235,6 +235,7 @@ namespace Mii {
         head.setMatrix(view);
 
         Style style = {};
+        style.ownHair = ownHair;
         style.chain = ChainLight;
         style.lightMask = MODEL_FILE_LIGHT0;
         style.diffuse = MODEL_FILE_DIFFUSE_CLAMP;

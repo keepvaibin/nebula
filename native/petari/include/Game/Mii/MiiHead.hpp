@@ -39,6 +39,9 @@ namespace Mii {
         NebulaColor8 material;
         u32 alphaTest;  // 0 above 0, 1 not 255
         bool reverseCulling;
+        // A picture's: hair takes its light in its own colour, without the white highlight of the enhanced looks, which
+        // a light from straight ahead lays over the whole fringe.
+        bool ownHair;
     };
 
     class Head {
@@ -98,7 +101,7 @@ namespace Mii {
     // (alpha 0), or over its favourite colour when `pBackground` is null.
     // `face`: an Expression or one of the faces past them.
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
-                  const Parts* pParts = nullptr, u32 face = ExpressionNormal);
+                  const Parts* pParts = nullptr, u32 face = ExpressionNormal, bool ownHair = false);
     // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.
     void initIconLight();
 }  // namespace Mii
