@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "fp-passes",
+  "name": "fp-passes",
+  "version": "1.0.0",
+  "summary": "A test mod of draw.post 1.1: four ordered passes and their pictures.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ],
+  "nebula": ">=2.0.1"
+}

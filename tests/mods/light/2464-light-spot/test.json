@@ -1,0 +1,102 @@
+{
+  "harness": 1,
+  "name": "2464-light-spot",
+  "about": "draw.light 1.1: a lamp all round (round), as a spotlight of 15 degrees straight down (spot), aimed 45 degrees aside (aimed), removed (gone)",
+  "proves": [
+    "draw.light.scene"
+  ],
+  "mods": [
+    "../mods/fl-spot"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 50,
+      "picture": "bare"
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2461
+      ]
+    },
+    {
+      "at": 120,
+      "picture": "round"
+    },
+    {
+      "at": 130,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2462
+      ]
+    },
+    {
+      "at": 190,
+      "picture": "spot"
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2463
+      ]
+    },
+    {
+      "at": 260,
+      "picture": "aimed"
+    },
+    {
+      "at": 270,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2464
+      ]
+    },
+    {
+      "at": 340,
+      "picture": "gone"
+    },
+    {
+      "at": 350,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fl-spot.add",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-spot.set",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-spot.aim",
+      "is": 0
+    },
+    {
+      "fact": "mod.fl-spot.remove",
+      "is": 0
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

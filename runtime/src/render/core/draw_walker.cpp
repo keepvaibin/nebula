@@ -3713,7 +3713,20 @@ void RenderCore::walk_post(const NebulaFrameList& list, const NebulaFramePass& p
     if (!picture) {
         return;
     }
-    renderer_.record_mod_post(*program, constants, picture, depth);
+    // The pass's pictures (draw.post 1.1): four texture ids in the row after the params.
+    TextureHandle images[kModPostImages]{};
+    if (pass.item_count >= 5u && list.instance_row_count - pass.first_item >= 5u) {
+        std::uint32_t ids[kModPostImages];
+        static_assert(sizeof(ids) == sizeof(*list.instance_rows));
+        std::memcpy(ids, list.instance_rows + pass.first_item + 4u, sizeof(ids));
+        for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+            if (ids[i] != 0u && !TextureStore::is_target(ids[i])) {
+                images[i] = texture_store_.handle(drawn_picture(ids[i]));
+                texture_store_.touch(drawn_picture(ids[i]));
+            }
+        }
+    }
+    renderer_.record_mod_post(*program, constants, picture, depth, images, texture_store_);
     display_pictures_.release_texture(std::move(picture), width, height);
 }
 

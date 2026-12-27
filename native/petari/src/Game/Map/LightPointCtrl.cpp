@@ -48,6 +48,8 @@ void PointLightFade::clear(PointLightInfo* pInfo) {
     pInfo->mRefBrightness = 0.001f;
     pInfo->mRefDistance = ::sDefaultDistRef;
     pInfo->mDistAttnFn = LIGHT_FALLOFF_STEEP;
+    pInfo->mAxis[0] = pInfo->mAxis[1] = pInfo->mAxis[2] = 0.0f;
+    pInfo->mCone = 0.0f;
     mBlendTime = ::sDefaultBlendTime;
 }
 
@@ -100,6 +102,13 @@ void PointLightFade::blend(f32 t) {
     mCurrent.mRefBrightness = MR::getLinerValue(t, start, end, 1.0f);
     MR::blendColor(&mCurrent.mColor, mPrevious.mColor, mTarget.mColor, t);
     mCurrent.mRefDistance = MR::getLinerValue(t, mPrevious.mRefDistance, mTarget.mRefDistance, 1.0f);
+    // A cone does not blend: a light going out keeps the one it had.
+    if (mOn) {
+        for (u32 i = 0; i < 3; i++) {
+            mCurrent.mAxis[i] = mTarget.mAxis[i];
+        }
+        mCurrent.mCone = mTarget.mCone;
+    }
 }
 
 LightPointCtrl::LightPointCtrl() : mFades(), mLoaded(), mFadeCount(1), mFadeRoom(::sFirstFadeRoom) {
@@ -155,7 +164,8 @@ void LightPointCtrl::requestPointLight(const LiveActor* pActor, Vec3f pos, Color
     requestPointLightBy(pActor, MR::calcDistanceToPlayer(pActor), pos, color, intensity, duration);
 }
 
-void LightPointCtrl::requestPointLightBy(const void* pKey, f32 distance, Vec3f pos, Color8 color, f32 intensity, s32 duration) {
+void LightPointCtrl::requestPointLightBy(const void* pKey, f32 distance, Vec3f pos, Color8 color, f32 intensity, s32 duration,
+                                         const f32* pAxis, f32 cone) {
     if (pKey == nullptr) {
         return;  // no owner: nothing to fade out when it stops asking
     }
@@ -190,6 +200,10 @@ void LightPointCtrl::requestPointLightBy(const void* pKey, f32 distance, Vec3f p
         pFade->mTarget.mRefBrightness = MR::clamp(intensity, 0.95f, 0.999999f);
         pFade->mTarget.mRefDistance = ::sDefaultDistRef;
         pFade->mTarget.mDistAttnFn = LIGHT_FALLOFF_STEEP;
+        for (u32 i = 0; i < 3; i++) {
+            pFade->mTarget.mAxis[i] = pAxis != nullptr ? pAxis[i] : 0.0f;
+        }
+        pFade->mTarget.mCone = pAxis != nullptr ? cone : 0.0f;
         pFade->mBlendTime = duration >= 0 ? duration : ::sDefaultBlendTime;
     }
 }

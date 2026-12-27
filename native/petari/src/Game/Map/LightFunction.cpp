@@ -158,11 +158,24 @@ void LightFunction::recordActorLightInfo(const ActorLightInfo* pInfo) {
     Frame::setLightRecord(&pInfo->mRecords[2], ::diffuseLight(alpha, Vec3f(0.0f, 0.0f, 0.0f)), true);
 }
 
+namespace {
+    // draw.light set_sun's: set at the frame's start, read by every load.
+    const LightFunction::ModSun* sModSun = nullptr;
+};  // namespace
+
+void LightFunction::setModSun(const ModSun* pSun) {
+    ::sModSun = pSun;
+}
+
 void LightFunction::loadActorLightInfo(const ActorLightInfo* pInfo) {
     for (u32 i = 0; i < 3; i++) {
         Frame::useLight(i, pInfo->mRecords[i]);
     }
     Frame::useAmbient(0, NebulaColor8(pInfo->mColor));
+    if (::sModSun != nullptr) {
+        Frame::useLight(0, *::sModSun->light);
+        Frame::useAmbient(0, ::sModSun->ambient);
+    }
 }
 
 void LightFunction::recordLightInfoCoin(const LightInfoCoin* pInfo) {
@@ -185,7 +198,18 @@ void LightFunction::recordPointLight(Frame::LightRecord* pRecord, const PointLig
     NebulaLight obj = {};
     LightValues::pos(&obj, rInfo.mPos.x, rInfo.mPos.y, rInfo.mPos.z);
     LightValues::distAttn(&obj, rInfo.mRefDistance, rInfo.mRefBrightness, rInfo.mDistAttnFn);
-    LightValues::noSpot(&obj);
+    if (rInfo.mCone == 0.0f) {
+        LightValues::noSpot(&obj);
+    } else {
+        // GX's sharp spot: 1 on the axis, 0 from the edge out, flat in the middle and soft at the edge. The cosine the
+        // shaders take is between the direction to the light and the stored direction, which `dir` turns about.
+        const f32 edge = MR::cosDegree(rInfo.mCone);
+        const f32 d = (1.0f - edge) * (1.0f - edge);
+        obj.angle[0] = edge * (edge - 2.0f) / d;
+        obj.angle[1] = 2.0f / d;
+        obj.angle[2] = -1.0f / d;
+        LightValues::dir(&obj, rInfo.mAxis[0], rInfo.mAxis[1], rInfo.mAxis[2]);
+    }
     LightValues::color(&obj, rInfo.mColor);
     Frame::setLightRecord(pRecord, obj, false);
 }

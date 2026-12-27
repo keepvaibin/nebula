@@ -342,7 +342,7 @@ namespace Frame {
     // row, the channel and the ring's radius per unit.
     void bloom(u32 kind, const f32* pValues, u32 channel, f32 ring);
     // draw.post: the host's program `program` over the frame, its params four rows of four.
-    void post(u32 program, const f32 (*pRows)[4]);
+    void post(u32 program, const f32 (*pRows)[4], const u32* pTextures = nullptr);
     // draw.native: `fn(pUser, frame)` called by the host at draw point `point`.
     void native(u32 point, void (*fn)(void*, const NebulaFrame*), void* pUser);
     void cameraCut(u32 cuts);

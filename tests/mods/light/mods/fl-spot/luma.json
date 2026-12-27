@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "fl-spot",
+  "name": "fl-spot",
+  "version": "1.0.0",
+  "summary": "FB's test mod fl-spot.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.0.1"
+}

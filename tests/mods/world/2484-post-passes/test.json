@@ -1,0 +1,378 @@
+{
+  "harness": 1,
+  "name": "2484-post-passes",
+  "about": "fp-passes (draw.post 1.1): WORLD pass 1 set before pass 0 still runs after it (f70: red left, green right); pass 2 reads its own picture (f110: blue top; pass 0's params by params_pass turn green/red below); the picture is kept past texture_free and pass 3 reads depth in the right quarter (f150); taken back, the top is black (f190); the refusals; all four passes emptied (f250 the game's picture)",
+  "proves": [
+    "draw.post"
+  ],
+  "mods": [
+    "../mods/fp-passes"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2491
+      ]
+    },
+    {
+      "at": 70,
+      "picture": "f70"
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2492
+      ]
+    },
+    {
+      "at": 110,
+      "picture": "f110"
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2493
+      ]
+    },
+    {
+      "at": 150,
+      "picture": "f150"
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2494
+      ]
+    },
+    {
+      "at": 190,
+      "picture": "f190"
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2495
+      ]
+    },
+    {
+      "at": 220,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2496
+      ]
+    },
+    {
+      "at": 250,
+      "picture": "f250"
+    },
+    {
+      "at": 260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fp-passes.tint",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.swap",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.lut",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.deep",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.set1",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.set0",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.set2",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.pic",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.give",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.params0",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.free",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.set3",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.back",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.make_view",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.drop_view",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.clear",
+      "is": 0
+    },
+    {
+      "fact": "mod.fp-passes.pass4",
+      "is": -1
+    },
+    {
+      "fact": "mod.fp-passes.slot4",
+      "is": -1
+    },
+    {
+      "fact": "mod.fp-passes.stage2",
+      "is": -1
+    },
+    {
+      "fact": "mod.fp-passes.handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.fp-passes.view",
+      "is": -1
+    },
+    {
+      "fact": "mod.fp-passes.empty_params",
+      "is": -18
+    },
+    {
+      "fact": "mod.fp-passes.empty_tex",
+      "is": -18
+    },
+    {
+      "fact": "mod.fp-passes.pparams4",
+      "is": -1
+    },
+    {
+      "picture": "f70",
+      "box": [
+        64,
+        200,
+        500,
+        300
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f70",
+      "box": [
+        716,
+        200,
+        500,
+        300
+      ],
+      "mean_rgb": [
+        0,
+        255,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f110",
+      "box": [
+        240,
+        64,
+        640,
+        200
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        255
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f110",
+      "box": [
+        240,
+        460,
+        360,
+        200
+      ],
+      "mean_rgb": [
+        0,
+        255,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f110",
+      "box": [
+        700,
+        460,
+        200,
+        200
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f150",
+      "box": [
+        240,
+        64,
+        640,
+        200
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        255
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f150",
+      "box": [
+        240,
+        460,
+        360,
+        200
+      ],
+      "mean_rgb": [
+        0,
+        255,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f150",
+      "box": [
+        700,
+        460,
+        200,
+        200
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f190",
+      "box": [
+        240,
+        64,
+        640,
+        200
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "picture": "f190",
+      "box": [
+        240,
+        460,
+        360,
+        200
+      ],
+      "mean_rgb": [
+        0,
+        255,
+        0
+      ],
+      "within": 3
+    },
+    {
+      "fact": "draw.post.texture.0.2.0",
+      "has": {
+        "held": 1
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fp-passes",
+        "code": 101
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fp-passes",
+        "code": 102
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "has": {
+        "mod": "fp-passes",
+        "code": 543
+      },
+      "when": "any"
+    }
+  ]
+}

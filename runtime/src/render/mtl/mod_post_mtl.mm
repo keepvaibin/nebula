@@ -8,6 +8,7 @@
 #include "renderer_mtl_internal.h"
 
 #include "galaxy/render/mod_post.h"
+#include "galaxy/render/texture_store.h"
 #include "galaxy/render/mtl/shader_msl.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@ namespace {
 // constants) at buffer 8 * 3.
 constexpr NSUInteger kFrameTexture = 0u, kDepthTexture = 1u, kMotionTexture = 2u;
 constexpr NSUInteger kLinearSampler = 3u, kPointSampler = 4u;
+constexpr NSUInteger kImageTexture = 5u;  // the pass's pictures (bindings 5 to 8)
 constexpr NSUInteger kBlockBuffer = 24u;
 
 [[nodiscard]] id<MTLFunction> mod_post_function(const std::vector<std::uint8_t>& text, std::uint32_t program, bool pixel) {
@@ -108,7 +110,7 @@ mtl::Object RendererMtl::mod_post_pipeline(const ModPostProgram& program, mtl::F
 }
 
 void RendererMtl::record_mod_post(const ModPostProgram& program, ModPostConstants constants, const gpu::TextureRef& picture,
-                                  bool depth_known) {
+                                  bool depth_known, const TextureHandle* images, const TextureStore& store) {
     if (!picture || !live_->color) {
         return;
     }
@@ -186,6 +188,11 @@ void RendererMtl::record_mod_post(const ModPostProgram& program, ModPostConstant
     if (motion != nullptr) {
         constants.flags |= kModPostHasMotion;
     }
+    for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+        if (images[i].resource != nullptr) {
+            constants.flags |= kModPostHasImage << i;
+        }
+    }
 
     @autoreleasepool {
         // Every pixel is drawn (no load). Multisampled, every sample is drawn and resolved into the scene target's
@@ -216,6 +223,12 @@ void RendererMtl::record_mod_post(const ModPostProgram& program, ModPostConstant
             [pass setFragmentTexture:frame atIndex:kFrameTexture];
             [pass setFragmentTexture:depth != nullptr ? (__bridge id<MTLTexture>)depth->texture : frame atIndex:kDepthTexture];
             [pass setFragmentTexture:motion != nullptr ? (__bridge id<MTLTexture>)motion->texture : frame atIndex:kMotionTexture];
+            for (std::uint32_t i = 0; i < kModPostImages; ++i) {
+                id<MTLTexture> const image = images[i].resource != nullptr
+                                                 ? (__bridge id<MTLTexture>)images[i].resource->view()
+                                                 : frame;
+                [pass setFragmentTexture:image atIndex:kImageTexture + i];
+            }
             [pass setFragmentSamplerState:(__bridge id<MTLSamplerState>)linear_clamp_ atIndex:kLinearSampler];
             [pass setFragmentSamplerState:(__bridge id<MTLSamplerState>)mod_post_point_ atIndex:kPointSampler];
             [pass setFragmentBytes:&constants length:sizeof(constants) atIndex:kBlockBuffer];

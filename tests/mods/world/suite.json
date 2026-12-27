@@ -21,6 +21,7 @@
     "2493-native-late-take-out",
     "2495-native-trace",
     "2475-mirror-main",
-    "2483-post-in-a-pack"
+    "2483-post-in-a-pack",
+    "2484-post-passes"
   ]
 }
