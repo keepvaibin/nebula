@@ -6,6 +6,7 @@
 //! texels are stored in the smallest layout that holds them exactly; the renderer widens them to RGBA8 as it uploads.
 
 use super::block_forms::{self, BlockForm, Source};
+use super::known::{self, Key, Made};
 use anyhow::{bail, Context, Result};
 
 /// The disc's texel formats.
@@ -407,7 +408,31 @@ fn texel_count(width: u32, height: u32) -> Result<usize> {
 
 /// The texture record of a disc image.
 pub fn cook(image: &Image) -> Result<Vec<u8>> {
-    cook_with(image, LAYOUT_L8, true)
+    let cook = || cook_with(image, LAYOUT_L8, true);
+    if !known::importing() {
+        return cook();
+    }
+    match known::of(Key::Cooked(source_hash(image)), || Ok(Made::Cooked(cook()?.into())))? {
+        Made::Cooked(record) => Ok(record.to_vec()),
+        _ => cook(),
+    }
+}
+
+/// The hash of all that an image's record is made from.
+fn source_hash(image: &Image) -> u64 {
+    let mut hash = Xxh64::default();
+    for n in [image.format as u32, image.width, image.height, image.levels] {
+        hash.add(&n.to_le_bytes());
+    }
+    let levels: usize = (0..held_levels(image)).map(|l| image.format.level_bytes((image.width >> l).max(1), (image.height >> l).max(1))).sum();
+    // What it lacks says as much as what it has: the colours past a palette's end are clear, and a level cut off is none.
+    let (palette, format) = image.palette.map_or((&[][..], 0), |(bytes, format)| (bytes, 1 + format as u32));
+    for part in [&image.data[..levels.min(image.data.len())], palette] {
+        hash.add(&(part.len() as u64).to_le_bytes());
+        hash.add(part);
+    }
+    hash.add(&format.to_le_bytes());
+    hash.finish()
 }
 
 /// A texture the game's normal-mapped objects (NormalMapBase) read as a normal map whose channels they swap: named with
@@ -494,6 +519,17 @@ pub fn surface_hash(image: &Image, record: &[u8]) -> Result<u64> {
         let (width, height, texels) = record_level0(record).context("a texture record without its first level")?;
         return Ok(texels_hash(width, height, &texels));
     }
+    if !known::importing() {
+        return shown_hash(image);
+    }
+    match known::of(Key::Surface(source_hash(image)), || Ok(Made::Surface(shown_hash(image)?)))? {
+        Made::Surface(hash) => Ok(hash),
+        _ => shown_hash(image),
+    }
+}
+
+/// `surface_hash` of a CMPR image.
+fn shown_hash(image: &Image) -> Result<u64> {
     let (levels, filtered) = source_levels(image)?;
     if let Some(blocks) = opaque_blocks(image, filtered) {
         let first: Vec<u8> = blocks[..record_level_bytes(image.width, image.height, LAYOUT_BC1)].chunks_exact(block_forms::BC1_BLOCK).flat_map(block_forms::to_bc1).collect();

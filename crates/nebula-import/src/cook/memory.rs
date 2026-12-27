@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! How much memory an import holds at once: by the machine's memory, and never by the number of its processors.
 //!
-//! An import holds three things: what it keeps to its end (the animations' table, the finished pictures), the files that are
-//! read, worked on and in line for their turn (`files`, which in_turn.rs keeps to), and what the work on a file needs beside
-//! it, which can be a hundred times the file's size (`borrow`). The last two have a share each; a worker whose work needs
-//! more than is left of it waits until another gives its part back.
+//! An import holds four things: what it keeps to its end (the animations' table, the finished pictures), the pictures that
+//! many files carry (`pictures`, known.rs), the files that are read, worked on and in line for their turn (`files`, which
+//! in_turn.rs keeps to), and what the work on a file needs beside it, which can be a hundred times the file's size
+//! (`borrow`). The last three have a share each; a worker whose work needs more than is left of it waits until another gives
+//! its part back.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +15,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 const MB: u64 = 1 << 20;
 
 /// What an import keeps to its end and what its threads take whatever they work on.
-const KEPT: u64 = 112 * MB;
+const KEPT: u64 = 96 * MB;
 
 /// A machine's memory that stands for the real one; 0: none does.
 static PRETENDED: AtomicU64 = AtomicU64::new(0);
@@ -37,14 +38,23 @@ pub fn allowed() -> u64 {
     }
 }
 
+/// The share of the pictures made last.
+pub(super) fn pictures() -> u64 {
+    allowed() / 8
+}
+
+fn rest() -> u64 {
+    allowed() - KEPT - pictures()
+}
+
 /// The share of the files in work and in line.
 pub(super) fn files() -> u64 {
-    (allowed() - KEPT) * 3 / 5
+    rest() * 3 / 5
 }
 
 /// The share of what the work on them needs.
 fn work() -> u64 {
-    (allowed() - KEPT) * 2 / 5
+    rest() * 2 / 5
 }
 
 /// Memory that is lent out in parts.

@@ -316,27 +316,6 @@ fn by_rows_and_texel_by_texel_give_the_same_numbers() {
     assert!(moved > 100_000, "{moved} texels moved: the pictures say little");
 }
 
-/// However many pictures are asked for, KNOWN_BYTES of them are held, and what was asked for last is among them.
-#[test]
-fn the_pictures_held_are_bounded() {
-    let picture = |hash: u64, side: usize| Some(Arc::new(Clean { record: vec![0; side * side], hash, picture: Picture::new(side, side, vec![[hash as u8; 4]; side * side]) }));
-    let mut known = Known::default();
-    let first = (0, [true; 2]);
-    known.put(first, picture(0, 64));
-    for n in 1..400u64 {
-        let made = if n % 5 == 0 { None } else { picture(n, [64, 128, 256][n as usize % 3]) };
-        known.put((n, [false; 2]), made);
-        assert!(known.bytes <= KNOWN_BYTES, "{} bytes held", known.bytes);
-        assert_eq!(known.bytes, known.made.values().map(|e| e.1).sum::<usize>());
-        assert_eq!(known.get(&(n, [false; 2])).expect("the last is held").map(|c| c.hash), (n % 5 != 0).then_some(n));
-        assert_eq!(known.get(&first).expect("asked for again and again, it stays").map(|c| c.hash), Some(0));
-    }
-    assert!(known.get(&(1, [false; 2])).is_none() && known.made.len() > 20);
-    // One that is larger than the store by itself is not held, and holds nothing up.
-    known.put((1000, [false; 2]), picture(1000, 2048));
-    assert!(known.bytes <= KNOWN_BYTES);
-}
-
 #[test]
 fn the_same_on_every_machine() {
     let of = |t: Vec<[u8; 4]>| texture::xxh64(cleaned(&t, [true, false]).as_flattened());
@@ -400,7 +379,7 @@ fn the_games_pictures() {
     let next = std::sync::atomic::AtomicUsize::new(0);
     // A picture's name and model; its size, format, how many texels moved, the most, and its record's bytes.
     type Told = std::collections::BTreeMap<u64, (String, u32, u32, u8, f64, u8, usize)>;
-    let told = Mutex::new((Told::new(), std::collections::BTreeMap::new()));
+    let told = std::sync::Mutex::new((Told::new(), std::collections::BTreeMap::new()));
     let start = std::time::Instant::now();
     let spent = std::sync::atomic::AtomicU64::new(0);
     std::thread::scope(|scope| {

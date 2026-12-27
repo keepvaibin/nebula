@@ -96,6 +96,7 @@ pub mod texture;
 pub mod thp;
 pub mod undither;
 mod in_turn;
+mod known;
 pub mod memory;
 #[cfg(test)]
 mod made_disc_tests;
@@ -601,14 +602,20 @@ impl std::fmt::Display for Cancelled {
 impl std::error::Error for Cancelled {}
 
 /// The import's parts on its progress bar by the time each takes, in thousandths: the first reading of the models, the
-/// files, the stages' water; the skies take the rest. From one timed import kept to 12 threads (row 588, 2026-12-22).
-const PARTS: [u64; 3] = [240, 590, 5];
+/// files, the stages' water; the skies take the rest. From timed imports of 2026-12-26, with 4 threads and with 16. A
+/// phone's skies are smaller and its blocks take longer.
+fn parts(form: block_forms::BlockForm) -> [u64; 3] {
+    match form {
+        block_forms::BlockForm::Astc => [35, 870, 25],
+        _ => [40, 740, 25],
+    }
+}
 
-/// What a file's cook is worth on the bar, in bytes: a film or a sound is all but written as it is, in about 1/170 of
-/// the time a byte of a model archive takes (the same timed import).
+/// What a file's cook is worth on the bar, in bytes: a film or a sound is all but written as it is, in about 1/60 of
+/// the time a byte of a model archive takes (the same timed imports).
 fn work(file: &PakFile) -> u64 {
     match extension(&file.path).as_str() {
-        "thp" | "ast" | "aw" => file.length / 170,
+        "thp" | "ast" | "aw" => file.length / 60,
         _ => file.length,
     }
 }
@@ -628,9 +635,9 @@ impl Bar {
         let bytes: u64 = files.iter().map(|f| f.length).sum();
         let total = bytes + bytes / 8 + bytes / 2;
         let part = |thousandths: u64| (u128::from(total) * u128::from(thousandths) / 1000) as u64;
-        let first = part(PARTS[0]);
-        let cooked = first + part(PARTS[1]);
-        Self { first, files: cooked, water: cooked + part(PARTS[2]), total, work: files.iter().map(work).sum::<u64>().max(1) }
+        let [first, cooked, water] = parts(block_forms::device_form()).map(part);
+        let cooked = first + cooked;
+        Self { first, files: cooked, water: cooked + water, total, work: files.iter().map(work).sum::<u64>().max(1) }
     }
 
     /// Where the bar stands with `done` of the files' work done.
@@ -836,11 +843,12 @@ pub fn write_cooked_pak(
         fn drop(&mut self) {
             *texture::NAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;
             hit_record::twins_clear();
-            undither::forget();
+            known::forget();
             *SURFACE_TABLES.write().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
     let _collecting = Collecting;
+    known::begin(memory::pictures());
     let tables = census_invariants::shipped()?;
     #[cfg(test)]
     let tables = made_disc_tests::with_hills(tables);
@@ -894,7 +902,7 @@ pub fn write_cooked_pak(
     };
     let mut cook = DiscCook { order: &order, open, pak: &mut pak, at: &mut at, stats, count: &mut count, placed: Vec::with_capacity(files.len()), rows: Vec::with_capacity(files.len() + 1) };
     in_turn::run(order.len(), room, &mut cook, cook_job)?;
-    undither::forget();
+    known::forget();
     let DiscCook { mut placed, rows: mut disc_rows, .. } = cook;
     // A folder lists its files in the file table's order, whatever order their bytes are in.
     placed.sort_by_key(|(node, _)| *node);
@@ -919,7 +927,7 @@ pub fn write_cooked_pak(
     let item = StoreItem { path: String::new(), order: 0, bytes: Some(texture::names_table(&mut rows)) };
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
-    // The stages' fluids, some 100 s on one thread: stopped between stages when the player stops the import (C-03).
+    // The stages' fluids, some seconds on one thread: stopped between stages when the player stops the import (C-03).
     placed.extend(fluid_pack::embed::place_fluid_paks_told(&mut pak, &mut at, &files, &mut |file| whole(open, file), stats, &mut |share| {
         progress(bar.files + (share.clamp(0.0, 1.0) * (bar.water - bar.files) as f64) as u64, total)
     })?);
@@ -1077,10 +1085,10 @@ mod bar_tests {
     fn the_bar_only_grows_and_ends_at_the_total() {
         let file = |path: &str, length: u64| PakFile { node: 0, path: path.to_string(), offset: 0, length };
         // A film and a sound far larger than the models, as on the disc.
-        let files = [file("MovieData/A.thp", 1 << 30), file("ObjectData/B.arc", 4 << 20), file("AudioRes/C.ast", 200 << 20),
-                     file("ObjectData/D.arc", 9 << 20), file("Music/E.aw", 1 << 20), file("opening.bnr", 6 << 10)];
+        let files = [file("MovieData/A.thp", 1 << 30), file("ObjectData/B.arc", 14 << 20), file("AudioRes/C.ast", 200 << 20),
+                     file("ObjectData/D.arc", 19 << 20), file("Music/E.aw", 1 << 20), file("opening.bnr", 6 << 10)];
         assert_eq!(work(&files[1]), files[1].length);
-        assert!(work(&files[0]) < files[0].length / 100 && work(&files[0]) > 0);
+        assert!(work(&files[0]) < files[0].length / 50 && work(&files[0]) > 0);
         let bar = Bar::of(&files);
         let bytes: u64 = files.iter().map(|f| f.length).sum();
         assert_eq!(bar.total, bytes + bytes / 8 + bytes / 2);
@@ -1093,7 +1101,7 @@ mod bar_tests {
             at = bar.in_files(done);
         }
         assert_eq!(at, bar.files);
-        // The models, a hundredth of the disc here, take most of the files' part: not the films that are only copied.
+        // The models, a thirtieth of the disc here, take most of the files' part: not the films that are only copied.
         assert!(bar.in_files(work(&files[1]) + work(&files[3])) - bar.first > (bar.files - bar.first) / 2);
     }
 }

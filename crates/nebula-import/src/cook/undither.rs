@@ -28,9 +28,9 @@
 //! Only additions, products, quotients, roots and comparisons of f32 and f64: the same bytes on every machine.
 
 use super::debake_map::Picture;
+use super::known::{self, Key, Made};
 use super::texture::{self, Format};
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 type C3 = [f32; 3];
 
@@ -159,64 +159,12 @@ fn clean(record: &[u8], wrap: [u8; 2]) -> Option<Clean> {
     Some(Clean { record, hash, picture: Picture::new(w as usize, h as usize, texels) })
 }
 
-/// The pictures asked for last, KNOWN_BYTES of them: the disc's models that share one lie near one another, so nearly all
-/// are made once. One that was let go is made again, the same.
-#[derive(Default)]
-struct Known {
-    made: HashMap<Key, Entry>,
-    bytes: usize,
-    asked: u64,
-}
-
-/// A record's hash, and which ways the picture is repeated.
-type Key = (u64, [bool; 2]);
-
-/// When it was asked for last, its bytes, and the picture: None where it has no dither.
-type Entry = (u64, usize, Option<Arc<Clean>>);
-
-const KNOWN_BYTES: usize = 16 << 20;
-
-impl Known {
-    fn get(&mut self, key: &Key) -> Option<Option<Arc<Clean>>> {
-        self.asked += 1;
-        let entry = self.made.get_mut(key)?;
-        entry.0 = self.asked;
-        Some(entry.2.clone())
-    }
-
-    fn put(&mut self, key: Key, made: Option<Arc<Clean>>) {
-        let held = made.as_ref().map_or(0, |c| c.record.capacity() + c.picture.texels.capacity() * 4);
-        let bytes = held + std::mem::size_of::<(Key, Entry)>();
-        self.bytes += bytes;
-        self.bytes -= self.made.insert(key, (self.asked, bytes, made)).map_or(0, |was| was.1);
-        while self.bytes > KNOWN_BYTES {
-            let Some(oldest) = self.made.iter().min_by_key(|(_, entry)| entry.0).map(|(key, _)| *key) else { break };
-            self.bytes -= self.made.remove(&oldest).map_or(0, |entry| entry.1);
-        }
-    }
-}
-
-static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-
-fn known() -> std::sync::MutexGuard<'static, Option<Known>> {
-    KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Lets the pictures go: the models are read.
-pub fn forget() {
-    *known() = None;
-}
-
-/// `clean`, worked out once for all the models that carry the picture.
+/// `clean`, worked out once for all the models that carry the picture (known.rs).
 pub fn of(record: &[u8], wrap: [u8; 2]) -> Option<Arc<Clean>> {
-    let key = (texture::xxh64(record), wrap.map(|w| w == 1));
-    if let Some(found) = known().get_or_insert_with(Known::default).get(&key) {
-        return found;
+    match known::of(Key::Clean(texture::xxh64(record), wrap.map(|w| w == 1)), || Ok(Made::Clean(clean(record, wrap).map(Arc::new)))) {
+        Ok(Made::Clean(clean)) => clean,
+        _ => None,
     }
-    // Not under the lock: two threads may both work it out, and get the same.
-    let made = clean(record, wrap).map(Arc::new);
-    known().get_or_insert_with(Known::default).put(key, made.clone());
-    made
 }
 
 #[cfg(test)]
