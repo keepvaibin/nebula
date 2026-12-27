@@ -8,10 +8,10 @@
 
    Each eye gets the whole picture of the game drawn for it, as a viewport view is (luma_viewport.h; the same things are
    off while a session runs), from the game's camera moved and turned by the head, with that eye's own off-centre field of
-   view. The game's 2D (HUD and screens) is a flat panel before the head, in both eyes. The window shows the left eye's
-   picture in its left half and the right eye's in its right half. Lengths the runtime gives are metres; meters_per_unit
-   turns them into the game's units. The game's frame rate and VSync settings still pace it: set the frame rate to the
-   headset's or higher and turn VSync off.
+   view. The game's 2D (HUD and screens) is a panel in the room before the player, seen by both eyes (set_hud).
+   The window shows the left eye's picture in its left half and the right eye's in its right half. Lengths the runtime
+   gives are metres; meters_per_unit turns them into the game's units. The game's frame rate and VSync settings still
+   pace it: set the frame rate to the headset's or higher and turn VSync off.
 
    Positions and directions are the game world's. Every function is for the game thread (off it: LUMA_E_THREAD, reported);
    while the game takes the mod out: LUMA_E_CANCELLED. The session is one mod's and ends with it. */
@@ -40,12 +40,10 @@ extern "C" {
 #define LUMA_XR_SCALE_LEAST 0.001f /* the least meters per game unit */
 #define LUMA_XR_SCALE_MOST 1.0f    /* the most meters per game unit */
 #define LUMA_XR_SCALE_FIRST 0.01f  /* the meters per game unit a session starts with */
-/* Where set_hud's panel hangs: in the room, following the head only when it turns far away, or on the head. */
-#define LUMA_XR_HUD_WORLD 0u
-#define LUMA_XR_HUD_HEAD 1u
+#define LUMA_XR_HUD_WORLD 0u /* set_hud's panel stands in the room and follows the head when it turns far */
+#define LUMA_XR_HUD_HEAD 1u  /* set_hud's panel is fixed to the head */
 #define LUMA_XR_HUD_FOLLOW_LEAST 10.0f /* the least follow_angle, in degrees; 180 is never */
-/* The longest haptic pulse, in seconds. */
-#define LUMA_XR_HAPTIC_MOST 5.0f
+#define LUMA_XR_HAPTIC_MOST 5.0f /* the longest haptic pulse, in seconds */
 
 /* Where a thing is and how it is turned, in the world. */
 typedef struct LumaXrPose {
@@ -81,8 +79,9 @@ typedef struct LumaXrService {
     LumaServiceTable base;
     /* 1.0. Game thread. LUMA_OK when a runtime can be started here; LUMA_E_ABSENT, not reported, when there is none. */
     int32_t (*available)(const LumaMod* mod);
-    /* 1.0. Starts the session (LUMA_OK; already this mod's: LUMA_OK). No runtime: LUMA_E_ABSENT, not reported; another
-       mod's session, or viewport views open: LUMA_E_STATE, not reported. */
+    /* 1.0. Starts the session (LUMA_OK; already this mod's: LUMA_OK). No runtime, or one that cannot use Nebula's
+       graphics device: LUMA_E_ABSENT, not reported; another mod's session, or viewport views open: LUMA_E_STATE, not
+       reported. */
     int32_t (*start)(const LumaMod* mod);
     /* 1.0. Ends this mod's session: the window shows the game's own picture again. LUMA_OK, also with none. */
     int32_t (*stop)(const LumaMod* mod);

@@ -72,10 +72,10 @@ The header is `native/include/luma_xr.h`. In LumaScript, a service is called by 
 | `LUMA_XR_SCALE_LEAST` | `0.001f` | The least meters per game unit. |
 | `LUMA_XR_SCALE_MOST` | `1.0f` | The most meters per game unit. |
 | `LUMA_XR_SCALE_FIRST` | `0.01f` | The meters per game unit a session starts with. |
+| `LUMA_XR_HUD_WORLD` | `0` | `set_hud`'s panel stands in the room and follows the head when it turns far. |
+| `LUMA_XR_HUD_HEAD` | `1` | `set_hud`'s panel is fixed to the head. |
+| `LUMA_XR_HUD_FOLLOW_LEAST` | `10.0f` | The least follow_angle, in degrees; 180 is never. |
 | `LUMA_XR_HAPTIC_MOST` | `5.0f` | The longest haptic pulse, in seconds. |
-| `LUMA_XR_HUD_WORLD` | `0` | The panel stands in the room and follows the head when it turns far. |
-| `LUMA_XR_HUD_HEAD` | `1` | The panel is fixed to the head. |
-| `LUMA_XR_HUD_FOLLOW_LEAST` | `10.0f` | The least follow angle, in degrees. |
 
 ## Structures
 
@@ -180,7 +180,7 @@ xr.recenter() -> bool
 int32_t recenter(const LumaMod* mod);
 ```
 
-The head's place and heading now become the game camera's, and the panel is put before the player. `LUMA_OK`; no session: `LUMA_E_STATE`, not reported.
+The head's place and heading now become the game camera's, and the panel comes before them. `LUMA_OK`; no session: `LUMA_E_STATE`, not reported.
 
 ### `set_world_scale`
 
@@ -216,7 +216,7 @@ xr.set_hud(distance: f32, width: f32, curve: f32, anchor: u32, follow_angle: f32
 int32_t set_hud(const LumaMod* mod, float distance, float width, float curve, uint32_t anchor, float follow_angle);
 ```
 
-The HUD's panel: `distance` meters away (0.5 to 10), `width` meters wide (0.2 to 10) along its curve, `curve` 0 (flat) to 1 (a cylinder around the player), `anchor` `LUMA_XR_HUD_WORLD` or `LUMA_XR_HUD_HEAD`, and `follow_angle` in degrees (`LUMA_XR_HUD_FOLLOW_LEAST` to 180; 180: it never follows). It starts 2, 1.6, 0.5, world and 40. `LUMA_OK`; out of range: `LUMA_E_ARGUMENT` (reported); no session: `LUMA_E_STATE`.
+The panel that shows the game's 2D (HUD, menus, maps, loading screens, movies) in the headset: `distance` meters away (0.5 to 10) and `width` meters wide (0.2 to 10), bent by `curve` (0 flat, 1 a cylinder around the player), hung in the room (`LUMA_XR_HUD_WORLD`) or on the head (`LUMA_XR_HUD_HEAD`). In the room it follows smoothly once the head turns more than `follow_angle` degrees from it (`LUMA_XR_HUD_FOLLOW_LEAST` to 180, which is never) or moves half a meter. A session starts with 2, 1.6, 0.5, world, 40. `LUMA_OK`; out of range: `LUMA_E_ARGUMENT` (reported); no session: `LUMA_E_STATE`.
 
 ### `head`
 
