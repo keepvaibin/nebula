@@ -1,0 +1,158 @@
+// svc.mii 1.0 and content.model.joint_pose over the two Miis of the test's library (saves/nebula-miis.txt).
+use svc.mii
+use svc.content.model as cm
+
+let testa = "80000001aabbccdd"
+let bruno = "80000002aabbccdd"
+
+var frames = 0
+var going = false // the steps start when A is first pressed
+var on_player: mii.Head? = none
+var on_npc: mii.Head? = none
+var npc: ref<LiveActor>? = none
+var changes = 0
+
+// The first NPC of the stage that the game animates alive.
+hook after LiveActor::calcAnim() {
+    if npc == none {
+        if let n = as_class<NPCActor>(self) {
+            npc = ref(self)
+        }
+    }
+}
+
+// A new scene: every handle of the last one has ended, and the steps start again.
+hook after MarioActor::init2(pos, rot, anim) {
+    frames = 0
+    going = false
+    npc = none
+    on_player = none
+    on_npc = none
+}
+
+// One step of the game (not of loading screens, where frames pass far faster).
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if MR::testSystemTriggerA() {
+        going = true
+    }
+    if not going {
+        return
+    }
+    frames += 1
+    if frames == 30 {
+        log fact "count" mii.count()
+        if let a = mii.at(0) {
+            log fact "at0_id" a.id
+            log fact "at0_name" a.name
+            log fact "at0_color" a.favorite_color_hex
+            log fact "at0_height" a.height
+            log fact "at0_build" a.build
+            log fact "at0_female" a.is_female
+        }
+        if let b = mii.find(bruno) {
+            log fact "bruno_name" b.name
+            log fact "bruno_female" b.is_female
+        }
+        log fact "find_unknown" mii.find("0123456789abcdef") == none
+        log fact "at_past_end" mii.at(2) == none
+        log fact "attach_unknown" mii.attach_head(player, "0123456789abcdef", "", none) == none
+        log fact "attach_no_joint" mii.attach_head(player, testa, "JmNoJoint", none) == none
+    }
+    if frames == 60 {
+        on_player = mii.attach_head(player, testa, "Head", mii.Place { offset: vec3(0.0, 160.0, 0.0), turn: vec3(0.0, 0.0, 0.0) })
+        log fact "player_head" on_player != none
+        if let r = npc, let n = r.get() {
+            on_npc = mii.attach_head(n, bruno, "", mii.Place { offset: vec3(0.0, 180.0, 0.0), turn: vec3(0.0, 0.0, 0.0) })
+        }
+        log fact "npc_head" on_npc != none
+        if let p = cm.joint_pose(player, "HandR") {
+            let dx = p.pos.x - player.mPosition.x
+            let dy = p.pos.y - player.mPosition.y
+            let dz = p.pos.z - player.mPosition.z
+            log "jm-mii: HandR from the player {dx} {dy} {dz}, pose {p.pos.x} {p.pos.y} {p.pos.z}"
+            log fact "pose_near" dx * dx + dy * dy + dz * dz < 250.0 * 250.0
+            log fact "pose_scale_one" p.scale.x > 0.9 and p.scale.x < 1.1
+        }
+        log fact "pose_unknown" cm.joint_pose(player, "JmNoJoint") == none
+        if let h = on_player {
+            mii.set_scale(h, 2.0)
+        }
+        if let h = on_npc {
+            mii.set_scale(h, 2.0)
+        }
+    }
+    if frames == 120 {
+        if let t = mii.icon(testa) {
+            log fact "icon" true
+        } else {
+            log fact "icon" false
+        }
+    }
+    if frames == 150 {
+        log fact "icon_later" mii.icon(testa) != none
+        let first = mii.icon_of(testa, mii.Expression.Excited)
+        log fact "icon_excited_first" first == none
+    }
+    if frames == 200 {
+        log fact "icon_excited" mii.icon_of(testa, mii.Expression.Excited) != none
+    }
+    // Every expression, 30 steps each, from step 210; "shot" says it has stood for 20 steps.
+    let names = ["normal", "smile", "anger", "sorrow", "surprise", "blink", "openmouth", "excited", "shocked", "hurt",
+        "sleep", "determined"]
+    if frames >= 210 and frames < 570 {
+        let i = (frames - 210) / 30
+        let e = [mii.Expression.Normal, mii.Expression.Smile, mii.Expression.Anger, mii.Expression.Sorrow,
+            mii.Expression.Surprise, mii.Expression.Blink, mii.Expression.OpenMouth, mii.Expression.Excited,
+            mii.Expression.Shocked, mii.Expression.Hurt, mii.Expression.Sleep, mii.Expression.Determined]
+        if let h = on_player, (frames - 210) % 30 == 0 {
+            mii.set_expression(h, e[i])
+        }
+        if (frames - 210) % 30 == 20 {
+            log fact "shot" names[i]
+        }
+    }
+    if frames == 200 {
+        log fact "shot" "heads"
+    }
+    if frames == 630 {
+        log fact "shot" "override"
+    }
+    if frames == 680 {
+        log fact "shot" "hidden"
+    }
+    if frames == 730 {
+        log fact "shot" "placed"
+    }
+    if frames == 600 {
+        if let h = on_player {
+            mii.set_expression(h, mii.Expression.Normal)
+            mii.set_face_override(h, mii.FaceOverride { eye_type: 47, eye_rotate_delta: 0, eyebrow_type: -1, eyebrow_y_delta: 0,
+                eyebrow_rotate_delta: 0, mouth_type: 24, mouth_scale_delta: 2 })
+            // Refused: a mouth the game has no picture for.
+            mii.set_face_override(h, mii.FaceOverride { eye_type: -1, eye_rotate_delta: 0, eyebrow_type: -1, eyebrow_y_delta: 0,
+                eyebrow_rotate_delta: 0, mouth_type: 25, mouth_scale_delta: 0 })
+        }
+    }
+    if frames == 660 {
+        if let h = on_player {
+            mii.set_face_override(h, none)
+            mii.set_auto_blink(h, false)
+            mii.show(h, false)
+        }
+    }
+    if frames == 700 {
+        if let h = on_player {
+            mii.show(h, true)
+            mii.set_place(h, mii.Place { offset: vec3(0.0, 250.0, 0.0), turn: vec3(0.0, 90.0, 0.0) })
+        }
+        if let h = on_npc {
+            mii.detach_head(h)
+            // Refused: the handle has ended.
+            mii.detach_head(h)
+        }
+    }
+    if frames == 740 {
+        log fact "done" true
+    }
+}

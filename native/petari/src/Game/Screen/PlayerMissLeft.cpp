@@ -45,6 +45,7 @@ void PlayerMissLeft::appear() {
 }
 
 void PlayerMissLeft::control() {
+    luma::draw::lifeIcon(this, mLifeIcon);
     mLayoutAppearer->update();
     mPaneRumbler->update();
 }

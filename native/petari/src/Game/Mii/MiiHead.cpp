@@ -92,7 +92,7 @@ namespace Mii {
             mParts[i].present = false;
         }
         for (u32 e = 0; e < ExpressionCount; e++) {
-            delete mFaceTextures[e];
+            freeFaceTexture(mFaceTextures[e]);
             mFaceTextures[e] = nullptr;
         }
         mBuilt = false;
@@ -227,7 +227,7 @@ namespace Mii {
         material.constants[4] = static_cast< f32 >(rPart.form);
         material.constants[5] = static_cast< f32 >(rStyle.chain);
         material.constants[6] = static_cast< f32 >(rStyle.alphaTest);
-        material.constants[7] = static_cast< f32 >(rPart.substance);
+        material.constants[7] = static_cast< f32 >(rStyle.ownHair && rPart.substance == SubstanceHair ? SubstanceCloth : rPart.substance);
         material.setColor(8, rStyle.material.r, rStyle.material.g, rStyle.material.b, rStyle.material.a);
         material.setColor(12, rStyle.ambient.r, rStyle.ambient.g, rStyle.ambient.b, rStyle.ambient.a);
         material.constants[16] = static_cast< f32 >(rStyle.lightMask);

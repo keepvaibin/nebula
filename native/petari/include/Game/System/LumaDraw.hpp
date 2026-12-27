@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Game/Ui/UiCommon.hpp"
+
 // LumaCore's `draw` service (docs/modding/reference/services/draw.md): a mod draws at the frame's named points: in 2-D over the
 // game (rectangles, lines, triangles, images, text in the game's fonts and the mod's own), clipped and transformed, and
 // in 3-D in the world. Textures by content name or from the mod's pixels. Nothing a mod draws
@@ -11,7 +13,12 @@
 #include <nebula_types.h>
 
 class GameTexture;
+class LayoutActor;
 struct TextRuns;
+namespace Ui {
+    class Picture;
+    class TexMap;
+}
 
 namespace luma {
     namespace draw {
@@ -42,6 +49,26 @@ namespace luma {
         GameTexture* targetOf(const LumaMod* pMod, LumaHandle handle);
         // The target freed (after this frame, as a texture from pixels); nothing for a handle that is not one.
         void dropTarget(const LumaMod* pMod, LumaHandle handle);
+        // A picture the game keeps (a Mii's face) as a texture of the mod's: the same handle while the mod holds one for
+        // it; texture_free lets the handle go, never the picture. LUMA_OK and *pOut, or LUMA_E_LIMIT, reported.
+        s32 borrowTexture(const LumaMod* pMod, const char* pWhere, const GameTexture* pTexture, u32 w, u32 h, LumaHandle* pOut);
+        // The mod's texture of that handle, kept alive until letGo even when the mod frees it (content.model
+        // set_texture); null: no such texture of the mod's, or no memory.
+        const GameTexture* hold(const LumaMod* pMod, LumaHandle handle);
+        void letGo(const GameTexture* pTexture);
+        // The life counter's portrait pane ("PicMario") of one layout: what a mod's portrait replaced.
+        struct LifeIconPane {
+            Ui::TexMap* own = nullptr;     // the layout's picture
+            Ui::TexMap* shadow = nullptr;  // and its drop shadow's (the pane above it)
+            Ui::TexMap* mine = nullptr;    // the mod's, as a layout takes it
+            const GameTexture* shown = nullptr;
+            // A Mii's face only: the ink line the game's own portraits are drawn with, as black copies behind it.
+            Ui::Picture* line[8] = {};
+            Vec2f scale;  // the drop shadow pane's own
+        };
+        // PlayerLeft's and PlayerMissLeft's control: the newest set_life_icon in their portrait pane, or their own
+        // picture again. One load while no mod set one.
+        void lifeIcon(LayoutActor* pLayout, LifeIconPane& rPane);
         // draw.view's staged views (1.3): draw.mesh's model of that name made ready in the scene. LUMA_OK; no scene:
         // LUMA_E_STATE, reported; none in the store: LUMA_E_NOT_FOUND (Content.MissingModel once a scene); no memory
         // for one more: LUMA_E_MEMORY.

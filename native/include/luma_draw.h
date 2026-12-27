@@ -22,7 +22,7 @@ extern "C" {
 
 #define LUMA_DRAW_NAME "draw"
 #define LUMA_DRAW_MAJOR 1u
-#define LUMA_DRAW_MINOR 0u
+#define LUMA_DRAW_MINOR 1u
 
 /* Per mod. Primitives a frame (a rect, line, triangle, image, glyph or 3-D primitive each counts 1; a mesh its
    triangles): past it the call draws nothing and returns LUMA_E_LIMIT (reported once a frame, Service.Limit). */
@@ -201,6 +201,13 @@ typedef struct LumaDrawService {
        placeholder, LUMA_E_HANDLE, reported. */
     int32_t (*billboard)(const LumaMod* mod, LumaDrawTexture texture, const LumaDrawVec3* pos, float w, float h,
                          LumaColor colour);
+    /* 1.1. Game thread. The HUD's life counter shows `texture` as the player's portrait until clear_life_icon, in the
+       pane's own box. `texture` may be another mod's (a library shows the icon its caller gave); it is kept alive while
+       shown, also past texture_free. The newest call of all mods holds; a mod's end takes its own away. LUMA_OK; a
+       handle that is no texture: LUMA_E_HANDLE, reported. */
+    int32_t (*set_life_icon)(const LumaMod* mod, LumaDrawTexture texture);
+    /* 1.1. Game thread. This mod's portrait goes: the newest other mod's shows, or the game's own. LUMA_OK. */
+    int32_t (*clear_life_icon)(const LumaMod* mod);
 } LumaDrawService;
 
 #ifdef __cplusplus

@@ -1,0 +1,224 @@
+{
+ "harness": 1,
+ "name": "3900-mii-head",
+ "about": "svc.mii 1.0 over the test's two Miis: count, at, find, heads on the player and on an NPC, all twelve expressions, a face override, hide, place, detach, icons, refusals.",
+ "proves": [
+  "mii.head"
+ ],
+ "mods": [
+  "../mods/jm-mii"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "limit_seconds": 300,
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "heads"
+   },
+   "picture": "heads",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "normal"
+   },
+   "picture": "normal",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "smile"
+   },
+   "picture": "smile",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "anger"
+   },
+   "picture": "anger",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "sorrow"
+   },
+   "picture": "sorrow",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "surprise"
+   },
+   "picture": "surprise",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "blink"
+   },
+   "picture": "blink",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "openmouth"
+   },
+   "picture": "openmouth",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "excited"
+   },
+   "picture": "excited",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "shocked"
+   },
+   "picture": "shocked",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "hurt"
+   },
+   "picture": "hurt",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "sleep"
+   },
+   "picture": "sleep",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "determined"
+   },
+   "picture": "determined",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "override"
+   },
+   "picture": "override",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "hidden"
+   },
+   "picture": "hidden",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.shot",
+    "is": "placed"
+   },
+   "picture": "placed",
+   "timeout": 3600
+  },
+  {
+   "after": {
+    "fact": "mod.jm-mii.done",
+    "is": true
+   },
+   "end": true,
+   "timeout": 3600
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.jm-mii.count",
+   "is": 2
+  },
+  {
+   "fact": "mod.jm-mii.at0_id",
+   "is": "80000001aabbccdd"
+  },
+  {
+   "fact": "mod.jm-mii.at0_name",
+   "is": "Testa"
+  },
+  {
+   "fact": "mod.jm-mii.bruno_name",
+   "is": "Bruno"
+  },
+  {
+   "fact": "mod.jm-mii.bruno_female",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.find_unknown",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.at_past_end",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.attach_unknown",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.attach_no_joint",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.player_head",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.npc_head",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.pose_near",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.pose_unknown",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.icon_excited",
+   "is": true
+  },
+  {
+   "fact": "mod.jm-mii.done",
+   "is": true
+  }
+ ],
+ "saves": "saves"
+}

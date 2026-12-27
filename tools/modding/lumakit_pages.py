@@ -54,7 +54,10 @@ def page_name(module):
 def header(lines, module):
     """The module's leading comment as one paragraph, without its `kit.<module>:` start."""
     words = []
-    for line in lines:
+    start = 0
+    while start < len(lines) and (lines[start].startswith("// SPDX-") or (start and not lines[start])):
+        start += 1
+    for line in lines[start:]:
         if not line.startswith("//"):
             break
         words.append(line[2:].strip())

@@ -5,6 +5,7 @@
 // the Mii face material (runtime/src/render/materials/mii_face.hlsl).
 
 #include "Game/Mii/Mii.hpp"
+#include "Game/Mii/MiiFaceMath.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include <NebulaGpuTypes.h>
 #include <nebula_math.h>
@@ -38,19 +39,10 @@ namespace Mii {
         NebulaColor8 material;
         u32 alphaTest;  // 0 above 0, 1 not 255
         bool reverseCulling;
+        // A picture's: hair takes its light in its own colour, without the white highlight of the enhanced looks, which
+        // a light from straight ahead lays over the whole fringe.
+        bool ownHair;
     };
-
-    // The faces past the Wii's seven (Mii::Expression), made of its parts: a face is an Expression or one of these.
-    enum { FaceExcited = ExpressionCount, FaceShocked, FaceHurt, FaceSleep, FaceDetermined, FaceCount };
-
-    // Parts in place of a face's own: a type of -1 keeps it, a delta of 0 changes nothing.
-    struct FaceChange {
-        s8 eyeType = -1, eyebrowType = -1, mouthType = -1;
-        s8 eyeRotate = 0, eyebrowY = 0, eyebrowRotate = 0, mouthScale = 0;
-    };
-
-    // `rMii` as the face `face` shows it, then `rChange`'s parts.
-    Character faceOf(const Character& rMii, u32 face, const FaceChange& rChange);
 
     class Head {
     public:
@@ -108,8 +100,12 @@ namespace Mii {
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.
     // `face`: an Expression or one of the faces past them.
+    // Frees a face's texture and forgets its target: the next image at the same address is not taken for it. The
+    // renderer keeps the target until the list after the next is walked, so a list that names it may still be in flight.
+    void freeFaceTexture(GameTexture* pTexture);
+
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
-                  const Parts* pParts = nullptr, u32 face = ExpressionNormal);
+                  const Parts* pParts = nullptr, u32 face = ExpressionNormal, bool ownHair = false);
     // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.
     void initIconLight();
 }  // namespace Mii

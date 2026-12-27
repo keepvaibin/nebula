@@ -5,6 +5,7 @@
 #include "Game/Mii/MiiParts.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Render/GameTexture.hpp"
+#include "Game/Render/RenderTexture.hpp"
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Util/DrawUtil.hpp"
 #include <ModelFileNumbers.h>
@@ -22,28 +23,6 @@ namespace {
 }  // namespace
 
 namespace {
-    // The layout's units: a 64-unit face, its parts' sizes and offsets in those units.
-    const f32 cScaleX = 0.88961464f;
-    const f32 cScaleY = 0.9276675f;
-    const f32 cStepY = 1.16f * cScaleY;
-
-    f32 unit(f32 x) {
-        return x / 64.0f;
-    }
-
-    f32 dimension(u32 scale) {
-        return 1.0f + 0.4f * static_cast< f32 >(scale);
-    }
-
-    f32 angle(u32 rotate) {
-        return (360.0f / 32.0f) * static_cast< f32 >(rotate % 32);
-    }
-
-    // Each eye and eyebrow type's own tilt, added to the Mii's.
-    const u8 cEyeTilt[50] = {29, 28, 28, 28, 29, 28, 28, 28, 29, 28, 28, 28, 28, 29, 29, 28, 28, 28, 29, 29, 28, 29, 28, 29, 29,
-                             28, 29, 28, 28, 29, 28, 28, 28, 29, 29, 29, 28, 28, 29, 29, 29, 28, 28, 29, 29, 29, 29, 29, 28, 28};
-    const u8 cEyebrowTilt[24] = {26, 26, 27, 25, 26, 25, 26, 25, 28, 25, 26, 24, 27, 27, 26, 26, 25, 25, 26, 26, 27, 26, 25, 27};
-
     const NebulaColor8 cMoleColor = {18, 15, 15, 255};
     const NebulaColor8 cEyeColors[6] = {{0, 0, 0, 255},     {124, 128, 128, 255}, {112, 80, 64, 255},
                                         {112, 110, 64, 255}, {88, 104, 184, 255},  {72, 128, 104, 255}};
@@ -55,12 +34,9 @@ namespace {
     // The texture shader's forms: a solid colour, a mouth (lips and edge), an eye (white and iris).
     enum { TextureFormSolid = 0, TextureFormMouth = 1, TextureFormEye = 2 };
 
-    // Where a quad hangs from its point: its middle, its right edge, its left edge.
-    enum Origin { OriginCenter, OriginRight, OriginLeft };
+    using namespace Mii::FaceMath;
 
-    struct Quad {
-        f32 x, y, width, height, angle;
-        Origin origin;
+    struct Quad : Box {
         const GameTexture* pTexture;
     };
 
@@ -68,52 +44,15 @@ namespace {
         Quad mustacheR, mustacheL, mouth, eyebrowR, eyebrowL, eyeR, eyeL, mole;
     };
 
-    u32 clampedTilt(s32 value, s32 most) {
-        return static_cast< u32 >(value < 0 ? 0 : value > most ? most : value);
-    }
-
     FaceLayout layout(const Mii::Character& m, const Mii::Parts& rParts, u32 size) {
-        const f32 eyeX = cScaleX * m.eye_x;
-        const f32 eyeY = 18.451525f + cStepY * m.eye_y;
-        const f32 eyeW = unit(342) * dimension(m.eye_scale);
-        const f32 eyeH = unit(288) * dimension(m.eye_scale);
-        const f32 eyeA = angle(m.eye_rotate + cEyeTilt[m.eye_type]);
-
-        const f32 eyebrowX = cScaleX * m.eyebrow_x;
-        const f32 eyebrowY = 16.549807f + cStepY * m.eyebrow_y;
-        const f32 eyebrowW = unit(324) * dimension(m.eyebrow_scale);
-        const f32 eyebrowH = unit(288) * dimension(m.eyebrow_scale);
-        const f32 eyebrowA = angle(m.eyebrow_rotate + cEyebrowTilt[m.eyebrow_type]);
-
-        const f32 mouthY = 29.25885f + cStepY * m.mouth_y;
-        const f32 mouthW = unit(396) * dimension(m.mouth_scale);
-        const f32 mouthH = unit(288) * dimension(m.mouth_scale);
-
-        const f32 mustacheY = 31.763554f + cStepY * m.beard_y;
-        const f32 mustacheW = unit(288) * dimension(m.beard_scale);
-        const f32 mustacheH = unit(576) * dimension(m.beard_scale);
-
-        const f32 moleX = 17.766165f + 2.0f * cScaleX * m.mole_x;
-        const f32 moleY = 17.95986f + cStepY * m.mole_y;
-        const f32 moleSize = dimension(m.mole_scale);
-
-        const f32 r = unit(static_cast< f32 >(size));
-        const GameTexture* pEye = rParts.texture(Mii::TextureEye, m.eye_type);
-        const GameTexture* pEyebrow = rParts.texture(Mii::TextureEyebrow, m.eyebrow_type);
-        const GameTexture* pMouth = rParts.texture(Mii::TextureMouth, m.mouth_type);
-        const GameTexture* pMustache = rParts.texture(Mii::TextureMustache, m.mustache);
-        const GameTexture* pMole = rParts.texture(Mii::TextureMole, m.mole_type);
-
-        FaceLayout f;
-        f.eyeR = {r * (32.0f - eyeX), r * eyeY, r * eyeW, r * eyeH, eyeA, OriginRight, pEye};
-        f.eyeL = {r * (32.0f + eyeX), r * eyeY, r * eyeW, r * eyeH, 360.0f - eyeA, OriginLeft, pEye};
-        f.eyebrowR = {r * (32.0f - eyebrowX), r * eyebrowY, r * eyebrowW, r * eyebrowH, eyebrowA, OriginRight, pEyebrow};
-        f.eyebrowL = {r * (32.0f + eyebrowX), r * eyebrowY, r * eyebrowW, r * eyebrowH, 360.0f - eyebrowA, OriginLeft, pEyebrow};
-        f.mouth = {r * 32.0f, r * mouthY, r * mouthW, r * mouthH, 0.0f, OriginCenter, pMouth};
-        f.mustacheR = {r * 32.0f, r * mustacheY, r * mustacheW, r * mustacheH, 0.0f, OriginRight, pMustache};
-        f.mustacheL = {r * 32.0f, r * mustacheY, r * mustacheW, r * mustacheH, 0.0f, OriginLeft, pMustache};
-        f.mole = {r * moleX, r * moleY, r * moleSize, r * moleSize, 0.0f, OriginCenter, pMole};
-        return f;
+        const Boxes b = boxes(m, size);
+        const GameTexture* const pEye = rParts.texture(Mii::TextureEye, m.eye_type);
+        const GameTexture* const pEyebrow = rParts.texture(Mii::TextureEyebrow, m.eyebrow_type);
+        const GameTexture* const pMouth = rParts.texture(Mii::TextureMouth, m.mouth_type);
+        const GameTexture* const pMustache = rParts.texture(Mii::TextureMustache, m.mustache);
+        const GameTexture* const pMole = rParts.texture(Mii::TextureMole, m.mole_type);
+        return {{b.mustacheR, pMustache}, {b.mustacheL, pMustache}, {b.mouth, pMouth}, {b.eyebrowR, pEyebrow},
+                {b.eyebrowL, pEyebrow}, {b.eyeR, pEye}, {b.eyeL, pEye}, {b.mole, pMole}};
     }
 
     struct Ink {
@@ -218,95 +157,6 @@ namespace {
 }  // namespace
 
 namespace Mii {
-    Character faceOf(const Character& rMii, u32 face, const FaceChange& rChange) {
-        Character m = rMii;
-        // Other eyes and eyebrows keep the angle the face had: each type has a tilt of its own.
-        const auto eyes = [&m](u8 type) {
-            m.eye_rotate = static_cast< u8 >(clampedTilt(cEyeTilt[m.eye_type] - cEyeTilt[type] + m.eye_rotate, 7));
-            m.eye_type = type;
-        };
-        const auto brows = [&m](u8 type) {
-            m.eyebrow_rotate = static_cast< u8 >(clampedTilt(cEyebrowTilt[m.eyebrow_type] - cEyebrowTilt[type] + m.eyebrow_rotate, 11));
-            m.eyebrow_type = type;
-        };
-        const auto tiltEyes = [&m](s32 by) { m.eye_rotate = static_cast< u8 >(clampedTilt(m.eye_rotate + by, 7)); };
-        const auto tiltBrows = [&m](s32 by) { m.eyebrow_rotate = static_cast< u8 >(clampedTilt(m.eyebrow_rotate + by, 11)); };
-        const auto moveBrows = [&m](s32 by) {
-            const s32 y = m.eyebrow_y + by;
-            m.eyebrow_y = static_cast< u8 >(y < 3 ? 3 : y > 18 ? 18 : y);
-        };
-        // The part numbers are those of the game's own parts (docs/modding/reference/services/mii.md).
-        switch (face) {
-        case ExpressionSmile:
-            eyes(48);
-            break;
-        case ExpressionAnger:
-            tiltBrows(2);
-            tiltEyes(2);
-            m.mouth_type = 10;
-            break;
-        case ExpressionSorrow:
-            tiltBrows(-2);
-            tiltEyes(-2);
-            m.mouth_type = 12;
-            break;
-        case ExpressionSurprise:
-            m.eyebrow_y = static_cast< u8 >(m.eyebrow_y - 2);
-            eyes(49);
-            break;
-        case ExpressionBlink:
-            eyes(26);
-            break;
-        case ExpressionOpenMouth:
-            m.mouth_type = 24;
-            break;
-        case FaceExcited:
-            eyes(48);
-            m.mouth_type = 14;
-            break;
-        case FaceShocked:
-            moveBrows(-3);
-            eyes(49);
-            m.mouth_type = 24;
-            break;
-        case FaceHurt:
-            tiltBrows(-2);
-            eyes(47);
-            m.mouth_type = 16;
-            break;
-        case FaceSleep:
-            eyes(26);
-            m.mouth_type = 19;
-            break;
-        case FaceDetermined:
-            tiltBrows(3);
-            moveBrows(1);
-            m.mouth_type = 15;
-            break;
-        default:
-            break;
-        }
-        if (rChange.eyeType >= 0) {
-            eyes(static_cast< u8 >(rChange.eyeType));
-        }
-        tiltEyes(rChange.eyeRotate);
-        if (rChange.eyebrowType >= 0) {
-            brows(static_cast< u8 >(rChange.eyebrowType));
-        }
-        if (rChange.eyebrowY != 0) {
-            moveBrows(rChange.eyebrowY);
-        }
-        tiltBrows(rChange.eyebrowRotate);
-        if (rChange.mouthType >= 0) {
-            m.mouth_type = static_cast< u8 >(rChange.mouthType);
-        }
-        if (rChange.mouthScale != 0) {
-            const s32 scale = m.mouth_scale + rChange.mouthScale;
-            m.mouth_scale = static_cast< u8 >(scale < 0 ? 0 : scale > 8 ? 8 : scale);
-        }
-        return m;
-    }
-
     GameTexture* makeFaceTexture(const Character& rMii, u32 face, u32 size, const Parts* pParts) {
         if (pParts == nullptr) {
             pParts = parts();
@@ -335,10 +185,19 @@ namespace Mii {
         beginLayout(pLevels->image(), width, height, static_cast< f32 >(width), static_cast< f32 >(height));
         drawLevels(pDrawn, side);
         Frame::targetEnd(pLevels->image());
-        delete pDrawn;
+        freeFaceTexture(pDrawn);
 
         Frame::useViewId(before);
         return pLevels;
+    }
+
+    void freeFaceTexture(GameTexture* pTexture) {
+        if (pTexture == nullptr) {
+            return;
+        }
+        const uintptr_t start = reinterpret_cast< uintptr_t >(pTexture->image());
+        RenderTexture::forget(start, start + RenderTexture::linearSize(NEBULA_TEXTURE_LINEAR_L8, 4, 4, 1));
+        delete pTexture;
     }
 
     void initIconLight() {
@@ -354,7 +213,7 @@ namespace Mii {
     }
 
     void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
-                  const Parts* pParts, u32 face) {
+                  const Parts* pParts, u32 face, bool ownHair) {
         const u32 faceSize = width > 128 || height > 128 ? 256 : width > 64 || height > 64 ? 128 : 64;
         Head head;
         if (!head.build(rMii, face < ExpressionCount ? expressionBit(static_cast< Expression >(face)) : 0u, faceSize, pParts)) {
@@ -386,6 +245,7 @@ namespace Mii {
         head.setMatrix(view);
 
         Style style = {};
+        style.ownHair = ownHair;
         style.chain = ChainLight;
         style.lightMask = MODEL_FILE_LIGHT0;
         style.diffuse = MODEL_FILE_DIFFUSE_CLAMP;

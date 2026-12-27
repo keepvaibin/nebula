@@ -155,6 +155,9 @@ namespace lumacore {
     }
 }  // namespace lumacore
 namespace luma {
+    namespace mii {
+        void released(const void*, const void*) {}
+    }  // namespace mii
     namespace content {
         namespace fx {
             void released(const void* pStart, const void* pEnd) {

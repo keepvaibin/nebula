@@ -226,7 +226,7 @@ namespace NebulaMiiIcons {
                 pNext->texture = GameTexture::createPixelTarget(cSide * 2, cSide * 2);
             }
             // The picture is named by its image (makeIcon opens the target pass of that name, at twice the size).
-            Mii::makeIcon(pNext->texture->image(), pNext->mii, cSide, cSide, &clear, pParts, pNext->face);
+            Mii::makeIcon(pNext->texture->image(), pNext->mii, cSide, cSide, &clear, pParts, pNext->face, true);
             pNext->waiting = false;
             pNext->drawn = true;
             sWaiting--;

@@ -1,3 +1,4 @@
+#include "Game/System/LumaMii.hpp"
 #include "Game/Map/Air.hpp"
 #include "Game/Render/FrameList.hpp"
 #include "Game/Util/MotionSignal.hpp"
@@ -238,6 +239,7 @@ void SceneFunction::executeDrawListOpa() {
     CategoryList::execute(MR::DrawType_WaterPlant);
     CategoryList::execute(MR::DrawType_BigBubbleGoal);
     CategoryList::execute(MR::DrawType_MiiFacePartsHolder);
+    luma::mii::draw();  // the mods' Mii heads, lit as these
     CategoryList::execute(MR::DrawType_AstroDomeOrbit);
     MR::loadLightPlayer();
     CategoryList::execute(MR::DrawType_Player);
