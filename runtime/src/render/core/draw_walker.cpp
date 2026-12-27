@@ -3276,19 +3276,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
         now.plan_dropped = core::plan_frame(list, now.plan_runs, get_render_config().bloom == 0u);
         core::plan_depth_needs(list, now.plan_runs, now.scene_depth);
         now.color_fresh = core::written_whole_first(list, NEBULA_KEY_FRAME_COLOR);
-        now.copies_unmade.clear();
-        for (std::uint32_t p = 0; p < list.pass_count; ++p) {
-            if (!core::list_only_copy(list.passes[p])) {
-                continue;
-            }
-            bool drawn = false;
-            for (const core::PlannedRun& run : now.plan_runs) {
-                drawn = drawn || (p >= run.first && p < run.end);
-            }
-            if (!drawn) {
-                now.copies_unmade.push_back(p);
-            }
-        }
+        core::owed_copies(list, now.plan_runs, now.copies_unmade);
         now.records_parallel = false;
         for (const core::PlannedRun& run : now.plan_runs) {
             for (std::uint32_t p = run.first; p < run.end && !now.records_parallel; ++p) {
@@ -3533,6 +3521,7 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
         if (!target_open_) {
             fill_unmade_copies(list, pass);
         }
+        core::owed_written(list, pass, unmade_copies_[walk_.between ? 1u : 0u]);
         switch (pass.kind) {
         case NEBULA_PASS_DRAW:
             if (pass.layer == NEBULA_LAYER_TARGET && pass.load != 0u) {
@@ -3591,9 +3580,6 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             if ((pass.arg0 & NEBULA_COPY_XR_EYE) != 0u && !walk_.between) {
                 renderer_.xr_eye(pass.target, (pass.arg0 >> NEBULA_COPY_XR_EYE_SHIFT) & 1u, pass.arg1);
             }
-            auto& unmade = unmade_copies_[walk_.between ? 1u : 0u];
-            unmade.erase(std::remove_if(unmade.begin(), unmade.end(), [&](const auto& u) { return u.first == pass.target; }),
-                         unmade.end());
             break;
         }
         case NEBULA_PASS_COPY_DEPTH: {

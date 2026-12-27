@@ -152,6 +152,48 @@ Planned plan_of(List& l, bool bloom_off = false) {
 
 using Firsts = std::vector<std::uint32_t>;
 
+// The copies the next list owes (owed_copies, owed_written): two split views in a stage with a mirror. The mirror draws into the
+// capture's target; each view's scene reads it and then copies the frame into the same target.
+void test_owed_copies() {
+    const auto view = [](List& l, bool mirror) {
+        if (mirror) {
+            l.target(kTargetA, {{0u, 0u}});
+        }
+        l.draw({{0u, mirror ? 1u : 0u}});
+        NebulaFramePass& copy = l.pass(NEBULA_PASS_COPY_FRAME);
+        copy.target = kTargetA;
+        copy.arg0 = NEBULA_COPY_LIST_ONLY;
+    };
+    std::vector<std::uint32_t> owed;
+    {
+        List l;
+        view(l, true);  // 0 the mirror, 1 the scene, 2 the copy
+        view(l, true);  // 3, 4, 5
+        const Planned plan = plan_of(l);
+        check(plan.dropped == 1u, "two views with a mirror: the first one's copy is dropped, the second mirror writes over it");
+        owed_copies(l.list, plan.runs, owed);
+        check(owed.empty(), "and nobody owes it: made in the next list it would lie over that list's first mirror");
+    }
+    {
+        List l;
+        view(l, false);  // 0 the scene, 1 the copy no pass reads
+        const Planned plan = plan_of(l);
+        owed_copies(l.list, plan.runs, owed);
+        check(plan.dropped == 1u && owed == std::vector<std::uint32_t>{1u}, "a copy that is the list's last picture is owed");
+        // The next list reaches a mirror: its mirror's picture takes the owed one's place before the scene reads it.
+        List next;
+        view(next, true);
+        keyed(next);
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> left{{kTargetA, 0u}, {kTargetB, 0u}};
+        owed_written(next.list, next.list.passes[1], left);
+        check(left.size() == 2u, "a pass that reads the key leaves the owed copy");
+        owed_written(next.list, next.list.passes[0], left);
+        check(left.size() == 1u && left[0].first == kTargetB, "a target drawn anew ends what was owed of its key, no other's");
+        owed_written(next.list, next.list.passes[2], left);
+        check(left.size() == 1u, "a copy ends its own key's alone");
+    }
+}
+
 void test_frame_plan() {
     {
         List l;
@@ -1096,6 +1138,7 @@ void test_undrawn() {
 int main() {
     test_undrawn();
     test_frame_plan();
+    test_owed_copies();
     test_random_plans();
     test_sort_order();
     test_depth_needs();

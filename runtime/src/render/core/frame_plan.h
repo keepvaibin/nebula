@@ -39,6 +39,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace galaxy::render::core {
@@ -480,6 +481,42 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
         out.push_back(run);
     }
     return dropped;
+}
+
+// The list-only copies the next list owes (draw_walker.cpp makes each where that list reads it before its own): those not drawn
+// that were the list's last picture of their key. One left out because a later pass writes the key whole, a second split view's
+// mirror say, is owed by none: made again, it would lie over the picture the next list has drawn by then.
+inline void owed_copies(const NebulaFrameList& list, const std::vector<PlannedRun>& runs, std::vector<std::uint32_t>& out) {
+    out.clear();
+    std::vector<std::uint8_t> drawn(list.pass_count, 0u);
+    for (const PlannedRun& run : runs) {
+        std::fill(drawn.begin() + run.first, drawn.begin() + run.end, std::uint8_t{1});
+    }
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        if (drawn[p] != 0u || !list_only_copy(list.passes[p])) {
+            continue;
+        }
+        bool last = true;
+        for (std::uint32_t q = p + 1u; q < list.pass_count && last; ++q) {
+            const NebulaFramePass& pass = list.passes[q];
+            const std::uint32_t* const writes = list.pass_keys + pass.first_key + pass.read_count;
+            last = drawn[q] == 0u || std::find(writes, writes + pass.write_count, list.passes[p].target) == writes + pass.write_count;
+        }
+        if (last) {
+            out.push_back(p);
+        }
+    }
+}
+
+// The owed copies {key, channels} that `pass` leaves nothing of: it writes their key whole.
+inline void owed_written(const NebulaFrameList& list, const NebulaFramePass& pass,
+                         std::vector<std::pair<std::uint32_t, std::uint32_t>>& owed) {
+    const std::uint32_t* const writes = list.pass_keys + pass.first_key + pass.read_count;
+    for (std::uint32_t k = 0; k < pass.write_count && !owed.empty(); ++k) {
+        if (writes_whole(pass, writes[k])) {
+            owed.erase(std::remove_if(owed.begin(), owed.end(), [&](const auto& o) { return o.first == writes[k]; }), owed.end());
+        }
+    }
 }
 
 // What the frame's depth and stencil are to a pass (plan_depth_needs): one store, kept or dropped together.
