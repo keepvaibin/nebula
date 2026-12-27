@@ -171,8 +171,8 @@ Its size in version 1.2 is 28 bytes.
 | Name | Description |
 |---|---|
 | `uint32_t size` | `sizeof(LumaPlayerTuning)`. |
-| `uint32_t count` | 0 to `LUMA_PLAYER_TUNING_MOST`. |
 | `const LumaPlayerConstant* constants` | Count of them (null with 0). |
+| `uint32_t count` | 0 to `LUMA_PLAYER_TUNING_MOST`. |
 
 ## `player` functions
 

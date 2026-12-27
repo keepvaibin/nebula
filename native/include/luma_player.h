@@ -93,8 +93,8 @@ typedef struct LumaPlayerConstant {
 /* 1.2. A player's own movement numbers. */
 typedef struct LumaPlayerTuning {
     uint32_t size;                       /* sizeof(LumaPlayerTuning) */
-    uint32_t count;                      /* 0 to LUMA_PLAYER_TUNING_MOST */
     const LumaPlayerConstant* constants; /* count of them (null with 0) */
+    uint32_t count;                      /* 0 to LUMA_PLAYER_TUNING_MOST */
 } LumaPlayerTuning;
 
 /* 1.2. How players touch each other (bits of set_pvp). */
