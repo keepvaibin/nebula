@@ -130,7 +130,7 @@ fn give_first_star() {
     if let progress = game.progress() {
         log "{progress.power_stars} Power Stars, {progress.open_domes} domes"
         if progress.protected_save == 0 {
-            if game.power_star("EggStarGalaxy", 1) == some(0) {
+            if (game.power_star("EggStarGalaxy", 1) ?? 1) == 0 {
                 game.set_power_star("EggStarGalaxy", 1, 1)
             }
         }
@@ -142,7 +142,7 @@ fn give_first_star() {
 }
 
 fn story() {
-    if game.story_flag("RosettaTalkAfterNormalEnding") == some(0) {
+    if (game.story_flag("RosettaTalkAfterNormalEnding") ?? 1) == 0 {
         game.set_story_flag("RosettaTalkAfterNormalEnding", 1)
     }
 }
