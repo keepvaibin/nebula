@@ -1,0 +1,110 @@
+{
+  "harness": 1,
+  "name": "2256-option-set",
+  "about": "set_option: the value read at once, each refusal's status, one OPTION event an option changed; the game ends right after a second set",
+  "proves": [
+    "services.mods"
+  ],
+  "mods": [
+    "../mods/opt-set"
+  ],
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4401
+      ]
+    },
+    {
+      "at": 25,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4403
+      ]
+    },
+    {
+      "at": 40,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4402
+      ]
+    },
+    {
+      "at": 41,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.opt-set.watch",
+      "is": 0
+    },
+    {
+      "fact": "mod.opt-set.set_first",
+      "is": 0
+    },
+    {
+      "fact": "mod.opt-set.set_same",
+      "is": 0
+    },
+    {
+      "fact": "mod.opt-set.first_read",
+      "is": 1
+    },
+    {
+      "fact": "mod.opt-set.set_color",
+      "is": 0
+    },
+    {
+      "fact": "mod.opt-set.color_read",
+      "is": 1
+    },
+    {
+      "fact": "mod.opt-set.unknown",
+      "is": -7
+    },
+    {
+      "fact": "mod.opt-set.button",
+      "is": -5
+    },
+    {
+      "fact": "mod.opt-set.bad_value",
+      "is": -1
+    },
+    {
+      "fact": "mod.opt-set.bad_number",
+      "is": -1
+    },
+    {
+      "fact": "mod.opt-set.not_own",
+      "is": -5
+    },
+    {
+      "fact": "mod.opt-set.null_value",
+      "is": -1
+    },
+    {
+      "fact": "mod.opt-set.unchanged",
+      "is": 1
+    },
+    {
+      "fact": "mod.opt-set.events",
+      "is": 2
+    },
+    {
+      "fact": "mod.opt-set.set_second",
+      "is": 0
+    },
+    {
+      "fact": "mod.opt-set.second_read",
+      "is": 1
+    }
+  ]
+}

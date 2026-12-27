@@ -2221,6 +2221,9 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             galaxy::render::host_window::quit_request.store(true, std::memory_order_release);
             break;
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+            galaxy::render::save_mod_option_writes();  // the system may end a backgrounded app
+            break;
         case SDL_EVENT_LOW_MEMORY:
             g_low_memory.store(true, std::memory_order_release);
             break;

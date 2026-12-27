@@ -50,6 +50,7 @@
 #endif
 #include "galaxy/render/texture_pack.h"
 #include "galaxy/render_api.h"
+#include "nebula_color_wheel.h"
 #include "galaxy/mii_import.h"
 #include "galaxy/guarded_steps.h"
 #include "galaxy/ui/background_read.h"
@@ -2783,6 +2784,14 @@ std::string s_mod_held;     // a mod picked up to move with the arrows (empty: n
 std::string s_mod_options;  // the mod whose page shows instead of the lists (empty: none)
 bool s_mod_settings_only = false;  // that page is its Settings page: its options alone (the SETTINGS button)
 std::string s_mod_reset_ask;       // RESET TO DEFAULTS asks of this mod
+// The colour picker up: the option, the pick, the value it had (Back puts it), and whether the running mod has not
+// yet been told of the last change (told once a frame).
+struct ModColor {
+    std::string mod, key, name, old;
+    nebula_color::Pick pick;
+    bool untold = false;
+};
+std::optional<ModColor> s_mod_color;
 // The pages a modpack's CONTENTS went on from, the last on top: DONE on a member's page opened there goes back to the
 // page it was opened from. Emptied when a page is opened from the lists.
 std::vector<std::string> s_mod_options_back;
@@ -3046,35 +3055,6 @@ void tell_options_applied(const std::vector<galaxy::mods::ModInfo>& now, const s
     for (const galaxy::mods::ModInfo* mod : changed) galaxy::luma_mods::options_applied(*mod);
 }
 
-// What running mods set with set_option (mods 1.3): in the page's draft and in what mods.ini has, and written there at
-// most twice a second (a mod may set every frame).
-std::atomic<bool> s_mods_set_unsaved{false};
-std::chrono::steady_clock::time_point s_mods_set_saved_at{};
-
-void take_mod_option_writes(bool now) {
-    if (!galaxy::luma_mods::option_writes_waiting() && !s_mods_set_unsaved.load(std::memory_order_acquire)) return;
-    const std::lock_guard<std::mutex> lock(s_mods_mutex);
-    if (galaxy::luma_mods::option_writes_waiting()) {
-        mods_list();
-        std::vector<galaxy::luma_mods::OptionWrite> writes;
-        galaxy::luma_mods::take_option_writes(writes);
-        for (const galaxy::luma_mods::OptionWrite& write : writes) {
-            for (std::vector<galaxy::mods::ModInfo>* list : {&s_mods, &s_mods_saved}) {
-                for (galaxy::mods::ModInfo& mod : *list) {
-                    if (mod.id == write.mod) (void)galaxy::mods::set_mod_option(mod, write.key, write.value);
-                }
-            }
-        }
-        s_mods_set_unsaved.store(true, std::memory_order_release);
-    }
-    const auto time = std::chrono::steady_clock::now();
-    if (s_mods_set_unsaved.load(std::memory_order_acquire) && (now || time - s_mods_set_saved_at >= std::chrono::milliseconds(500))) {
-        galaxy::luma_mods::keep_mod_options(s_mods_saved);
-        s_mods_set_saved_at = time;
-        s_mods_set_unsaved.store(false, std::memory_order_release);
-    }
-}
-
 bool mods_restart_pending() {
     const std::lock_guard<std::mutex> lock(s_mods_mutex);
     return s_mods_scanned && galaxy::mods::mods_differ_from_session(s_mods_saved);
@@ -3084,6 +3064,75 @@ void refresh_overlaps_locked();
 
 // With s_mods_mutex held: the mods folder as `read` has it (mods.ini's state), the draft's choices kept for the mods still
 // there in the draft's order; mods new to the list as the read has them, the ones on at the top.
+// What running mods set with set_option (mods 1.3) goes into the page's lists and mods.ini on a thread of its own, so no
+// frame waits for the mods folder or the disk: into the lists as it comes, into mods.ini at most twice a second, and at
+// once by save_native_settings_now (the game's end, a restart, a phone's going to the background). Sets not yet in
+// mods.ini (under s_mods_mutex) are put into lists read again from disk too.
+std::vector<galaxy::luma_mods::OptionWrite> s_mods_unsaved;
+std::atomic<bool> s_mods_unsaved_any{false};
+
+void apply_option_writes(std::vector<galaxy::mods::ModInfo>& list) {
+    for (const galaxy::luma_mods::OptionWrite& write : s_mods_unsaved) {
+        for (galaxy::mods::ModInfo& mod : list) {
+            if (mod.id == write.mod) (void)galaxy::mods::set_mod_option(mod, write.key, write.value);
+        }
+    }
+}
+
+// mods.ini is written under s_mods_mutex, as the page's own writes are: a list taken before an Apply or a button press
+// can never be written over it. The game's thread takes that lock only while the menu is open.
+void persist_mod_option_writes(bool save) {
+    static std::mutex& one = *new std::mutex;  // one writer at a time; never destroyed
+    const std::lock_guard<std::mutex> writer(one);
+    std::vector<galaxy::mods::ModInfo> scanned;
+    {
+        std::unique_lock<std::mutex> lock(s_mods_mutex);
+        // Taken with the lists locked: an Apply's options_applied sees a set either still waiting (and leaves it) or
+        // already in the lists it compares.
+        std::vector<galaxy::luma_mods::OptionWrite> writes;
+        galaxy::luma_mods::take_option_writes(writes);
+        for (galaxy::luma_mods::OptionWrite& write : writes) {
+            std::erase_if(s_mods_unsaved, [&](const galaxy::luma_mods::OptionWrite& w) { return w.mod == write.mod && w.key == write.key; });
+            s_mods_unsaved.push_back(std::move(write));
+        }
+        if (s_mods_unsaved.empty()) return;
+        s_mods_unsaved_any.store(true, std::memory_order_release);
+        apply_option_writes(s_mods);
+        apply_option_writes(s_mods_saved);
+        if (s_mods_staged) apply_option_writes(s_mods_staged->list);
+        if (s_mods_at_start) apply_option_writes(*s_mods_at_start);
+        // While the player's Apply writes the files, its write is the last: these follow it.
+        if (!save || s_mods_staged) return;
+        if (!s_mods_scanned && !s_mods_at_start) {
+            lock.unlock();
+            scanned = galaxy::mods::scan_mods_beside();  // the folder, outside the lists' lock
+            lock.lock();
+            if (s_mods_staged) return;
+            apply_option_writes(scanned);
+        }
+        galaxy::luma_mods::keep_mod_options(s_mods_scanned ? s_mods_saved : s_mods_at_start ? *s_mods_at_start : scanned);
+    }
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    s_mods_unsaved.clear();  // added to only here, under the writer's lock
+    s_mods_unsaved_any.store(false, std::memory_order_release);
+}
+
+void start_mod_option_writer() {
+    static std::atomic<bool> started{false};
+    if (started.exchange(true)) return;
+    std::thread([] {
+        std::chrono::steady_clock::time_point saved{};
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (!galaxy::luma_mods::option_writes_waiting() && !s_mods_unsaved_any.load(std::memory_order_acquire)) continue;
+            const auto time = std::chrono::steady_clock::now();
+            const bool due = time - saved >= std::chrono::milliseconds(500);
+            persist_mod_option_writes(due);
+            if (due) saved = time;
+        }
+    }).detach();
+}
+
 void take_mods_locked(ModsRead&& read) {
     const unsigned drafted = mods_draft_changes_locked();
     if (!s_mods_scanned || (std::exchange(s_mods_replace, false) && drafted == 0u)) {
@@ -3132,6 +3181,8 @@ void take_mods_locked(ModsRead&& read) {
     s_mods_kept_read = false;  // a folder that came back, or went
     refresh_overlaps_locked();
     apply_live_mods();
+    apply_option_writes(s_mods);
+    apply_option_writes(s_mods_saved);
 }
 
 // With s_mods_mutex held: the mods whose state or choices differ from mods.ini's, and one more when the order of the
@@ -4613,8 +4664,7 @@ bool mod_has_settings(const galaxy::mods::ModInfo& mod) {
 
 // A button option pressed: what the page shows of this mod is its own at once (as Apply would make it, for this mod's
 // options alone), so the mod's handler reads it, then its OPTION event.
-void press_mod_button(const std::string& id, const std::string& key) {
-    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+void commit_mod_options_locked(const std::string& id, bool save) {
     const galaxy::mods::ModInfo* const draft = mod_by_id_locked(id);
     if (draft == nullptr) return;
     for (galaxy::mods::ModInfo& saved : s_mods_saved) {
@@ -4628,12 +4678,84 @@ void press_mod_button(const std::string& id, const std::string& key) {
                 differs = true;
             }
         }
-        if (differs) {
-            galaxy::luma_mods::keep_mod_options(s_mods_saved);
-            galaxy::luma_mods::options_applied(saved);
-        }
+        if (differs) galaxy::luma_mods::options_applied(saved);
     }
+    if (save) galaxy::luma_mods::keep_mod_options(s_mods_saved);
+}
+
+void press_mod_button(const std::string& id, const std::string& key) {
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    commit_mod_options_locked(id, true);
     galaxy::luma_mods::option_pressed(id, key);
+}
+
+// The colour row's button: the picker, on the value the option has. With s_mods_mutex not held.
+void open_mod_color(const std::string& id, const std::string& key, const std::string& name, bool alpha) {
+    const std::lock_guard<std::mutex> lock(s_mods_mutex);
+    const galaxy::mods::ModInfo* const mod = mod_by_id_locked(id);
+    if (mod == nullptr) return;
+    for (const galaxy::mods::ModOption& option : mod->options) {
+        if (option.key != key) continue;
+        ModColor color{id, key, name, option.text, {}, false};
+        color.pick.alpha = alpha;
+        (void)nebula_color::read_text(color.pick, option.text.c_str());
+        s_mod_color = std::move(color);
+    }
+}
+
+// The picked colour written into the option (the page shows it at once; the mod is told once a frame).
+void take_mod_color_locked() {
+    char text[10];
+    nebula_color::write_text(s_mod_color->pick, text);
+    if (galaxy::mods::ModInfo* const mod = mod_by_id_locked(s_mod_color->mod)) {
+        (void)galaxy::mods::set_mod_option(*mod, s_mod_color->key, text);
+    }
+    s_mod_color->untold = true;
+}
+
+// The picker closed: `keep` the colour it shows, else the one it opened on; either is committed and written to
+// mods.ini.
+void close_mod_color_locked(bool keep) {
+    if (galaxy::mods::ModInfo* const mod = mod_by_id_locked(s_mod_color->mod); mod != nullptr && !keep) {
+        (void)galaxy::mods::set_mod_option(*mod, s_mod_color->key, s_mod_color->old);
+    }
+    commit_mod_options_locked(s_mod_color->mod, true);
+    s_mod_color.reset();
+}
+
+// A mii option's row: the name of the Mii it holds; "NONE" for none, "NOT FOUND" for one no longer in the library
+// (the words are translated; `named` for a name, shown as it is).
+std::string mii_option_word(const std::string& id, bool& named) {
+    named = false;
+    if (id.empty()) return "NONE";
+    const unsigned count = galaxy::host::mii_library_count();
+    for (unsigned place = 0u; place < count; ++place) {
+        const std::optional<galaxy::host::MiiFields> mii = galaxy::host::mii_library_mii(place);
+        if (!mii) continue;
+        char hex[17];
+        for (std::size_t i = 0; i < 8u; ++i) {
+            hex[i * 2u] = "0123456789abcdef"[mii->create_id[i] >> 4];
+            hex[i * 2u + 1u] = "0123456789abcdef"[mii->create_id[i] & 15];
+        }
+        if (id != std::string_view(hex, 16u)) continue;
+        std::string name;
+        for (const std::uint16_t unit : mii->name) {
+            if (unit == 0u) break;
+            if (unit < 0x80u) {
+                name += static_cast<char>(unit);
+            } else if (unit < 0x800u) {
+                name += static_cast<char>(0xC0u | unit >> 6);
+                name += static_cast<char>(0x80u | (unit & 63u));
+            } else if (unit < 0xD800u || unit > 0xDFFFu) {
+                name += static_cast<char>(0xE0u | unit >> 12);
+                name += static_cast<char>(0x80u | (unit >> 6 & 63u));
+                name += static_cast<char>(0x80u | (unit & 63u));
+            }
+        }
+        named = true;
+        return mods_ui_text(name, 24u);
+    }
+    return "NOT FOUND";
 }
 
 // A number option as a slider: its steps from min, at most as many as a row holds.
@@ -4701,10 +4823,25 @@ void add_option_row(std::vector<SettingsRow>& rows, const galaxy::mods::ModInfo&
         rows.push_back(std::move(button));
         return;
     }
-    if (option.kind == "color" || option.kind == "mii") {
-        SettingsRow picked{mods_ui_text(option.name, 24u), option.text, nullptr, mods_ui_text(option.section, 30u)};
+    if (option.kind == "color") {
+        const bool alpha = entry != nullptr && entry->alpha;
+        SettingsRow color = button_row(mods_ui_text(option.name, 24u), {option.text},
+                                       [id, key = option.key, name = option.name, alpha](RenderConfig&, unsigned) {
+                                           open_mod_color(id, key, name, alpha);
+                                       },
+                                       mods_ui_text(option.section, 30u));
+        color.key = "option:" + option.key;
+        color.names = 1u | 4u;
+        color.swatch = true;
+        rows.push_back(std::move(color));
+        return;
+    }
+    if (option.kind == "mii") {
+        bool named = false;
+        SettingsRow picked{mods_ui_text(option.name, 24u), mii_option_word(option.text, named), nullptr,
+                           mods_ui_text(option.section, 30u)};
         picked.key = "option:" + option.key;
-        picked.names = 1u | 2u | 4u;
+        picked.names = 1u | (named ? 2u : 0u) | 4u;
         rows.push_back(std::move(picked));
         return;
     }
@@ -4872,15 +5009,15 @@ void add_key_rows(std::vector<SettingsRow>& rows, const std::string& id) {
 std::vector<SettingsRow> mod_page(std::size_t i) {
     std::vector<SettingsRow> rows;
     const galaxy::mods::ModInfo& mod = s_mods[i];
-    SettingsRow title{mod_title(mod), {}, nullptr, {}, true};
-    title.names = 1u;
-    rows.push_back(std::move(title));
     if (s_mod_settings_only) {
         add_option_rows(rows, mod);
         add_key_rows(rows, mod.id);
         modscreen_facts_locked(mod.id, "settings", rows.data(), rows.size());
         return rows;
     }
+    SettingsRow title{mod_title(mod), {}, nullptr, {}, true};
+    title.names = 1u;
+    rows.push_back(std::move(title));
     // A line of what it is: its value its maker's words, as they are.
     const auto fact = [&rows](const char* label, std::string value, std::string help) {
         SettingsRow row{label, std::move(value), nullptr, std::move(help)};
@@ -5377,7 +5514,7 @@ SettingsRow mods_buttons_row() {
     // A phone picks files (its picker has no folders); an iPhone's or iPad's picker takes both.
     offer("IMPORT FOLDER", Button::ImportFolder);
 #endif
-    if (settings) offer("SETTINGS", Button::Settings);
+    offer(settings ? "SETTINGS" : "-SETTINGS", Button::Settings);
     offer(details ? "DETAILS" : "-DETAILS", Button::Details);
 #if !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
     offer("OPEN FOLDER", Button::OpenFolder);
@@ -5784,6 +5921,15 @@ void fill_screen_view(NativeSettingsView& view) {
     }
     view.crumbs.push_back(std::move(name));
     view.crumb_last_name = true;
+    // The mod's Settings page says so after its name ("Mods » Name » Settings"), apart from its Details page.
+    if (flow.screen == ui::SettingsScreen::ModPage) {
+        const std::lock_guard<std::mutex> lock(s_mods_mutex);
+        if (s_mod_settings_only) {
+            view.crumbs.push_back("SETTINGS");
+            view.crumb_last_name = false;
+            view.crumb_name_middle = true;
+        }
+    }
 }
 
 // The menu on MODS over the paused game, on `row` of the request's page.
@@ -7852,9 +7998,10 @@ bool mod_question_up() {
         s_mod_forget_ask.clear();
         s_mod_reset_ask.clear();
         s_profile_delete_ask.reset();
+        if (s_mod_color) close_mod_color_locked(false);
     }
     return s_mod_about.has_value() || !s_mod_remove_ask.empty() || !s_mod_forget_ask.empty() || s_profile_delete_ask.has_value() ||
-           !s_mod_reset_ask.empty();
+           !s_mod_reset_ask.empty() || s_mod_color.has_value();
 }
 
 // The ABOUT window's keys: Enter, Space or Y the next page, Backspace or X the one before, Escape, B or F1 back to the
@@ -7895,6 +8042,24 @@ bool mod_question_key(std::uintptr_t key, bool was_down) {
             if (next != after.end()) select_mods_row(s_settings_draft, next->key);
         } else if (key == VK_ESCAPE || key == VK_BACK) {
             s_mod_forget_ask.clear();
+        }
+        return true;
+    }
+    if (s_mod_color) {
+        // The colour picker: the arrows move the part the focus is on (held, they go on), Tab or the shoulders the
+        // focus, Enter, Space or A keeps the colour, Escape, Backspace or B puts the old one back.
+        nebula_color::Pick& pick = s_mod_color->pick;
+        const int dx = key == VK_RIGHT ? 1 : key == VK_LEFT ? -1 : 0;
+        const int dy = key == VK_UP ? 1 : key == VK_DOWN ? -1 : 0;
+        if (dx != 0 || dy != 0) {
+            nebula_color::step(pick, dx, dy);
+            take_mod_color_locked();
+        } else if (!was_down && (key == VK_TAB || key == VK_NEXT || key == VK_PRIOR)) {
+            nebula_color::next_area(pick, key == VK_PRIOR ? -1 : 1);
+        } else if (!was_down && (key == VK_RETURN || key == VK_SPACE || key == galaxy::input::settings_pad::kKeyAccept)) {
+            close_mod_color_locked(true);
+        } else if (!was_down && (key == VK_ESCAPE || key == VK_BACK)) {
+            close_mod_color_locked(false);
         }
         return true;
     }
@@ -7967,6 +8132,20 @@ bool fill_mod_question_view(NativeSettingsView& view) {
     if (!s_mod_forget_ask.empty()) {
         view.status = NativeSettingsStatus::ModForgetAsk;
         view.status_text = s_mod_forget_ask;  // its folder is gone: its id is what names it
+        return true;
+    }
+    if (s_mod_color) {
+        if (s_mod_color->untold) {
+            commit_mod_options_locked(s_mod_color->mod, false);
+            s_mod_color->untold = false;
+        }
+        char text[10];
+        char state[64];
+        nebula_color::write_text(s_mod_color->pick, text);
+        nebula_color::write_state(s_mod_color->pick, state);
+        view.status = NativeSettingsStatus::ModColor;
+        view.status_text = s_mod_color->name + "\n" + text;
+        view.long_text = state;
         return true;
     }
     if (!s_mod_reset_ask.empty()) {
@@ -8077,6 +8256,7 @@ SceneExtents scene_extents(const RenderConfig& render, Extent output, unsigned l
 
 // Exit paths: the save asked of the model's thread and waited for, at most 5 s; nothing is written beside it (P-306).
 void save_native_settings_now() {
+    persist_mod_option_writes(true);
     if (s_settings_save.save_now(std::chrono::seconds(5)) == ui::SettingsSaveModel::SaveNow::Late) {
         std::cerr << "[settings] the settings' save still runs after 5 s: it ends on its own thread\n";
     }
@@ -8289,6 +8469,7 @@ NativeSettingsView build_native_settings_view() {
             shown.held = page[row].held;
             shown.shared = page[row].fault;
             shown.off = page[row].off;
+            shown.swatch = page[row].swatch;
             shown.buttons = !page[row].buttons.empty();
             if (row == view.selected) {
                 view.help = page[row].help;
@@ -8899,7 +9080,7 @@ void native_settings_display_mode_changed(unsigned mode) {
 
 NativeSettingsView native_settings_view() {
     s_settings_drawn_by_game.store(true, std::memory_order_release);
-    take_mod_option_writes(false);
+    if (galaxy::luma_mods::option_writes_waiting()) start_mod_option_writer();
     return host_window::build_native_settings_view();
 }
 
@@ -8910,6 +9091,10 @@ static bool native_settings_asking() {
     return s_settings_leave_asking || s_joycon_pairing || galaxy::host::touch_arranging() || settings_display_confirming() ||
            restart_asking() || vendor_prompting() || mod_question_up() || pending_settings_changes() != 0u ||
            saves_import_asking() || screens_screen_up() || ui::benchmark_menu::up();
+}
+
+void save_mod_option_writes() {
+    persist_mod_option_writes(true);
 }
 
 void native_settings_reopen_held() {
@@ -8979,6 +9164,15 @@ void native_settings_input(NativeSettingsInput input, int arg) {
     }
     // The HDR calibration's slider.
     if (visible && ui::hdr_calibration::input(input, arg)) {
+        return;
+    }
+    // A press or a drag on the colour picker's picture.
+    if (input == NativeSettingsInput::Pick) {
+        const std::lock_guard<std::mutex> mods_lock(s_mods_mutex);
+        if (visible && s_mod_color) {
+            nebula_color::press(s_mod_color->pick, arg >> 24 & 15, static_cast<float>(arg >> 12 & 4095), static_cast<float>(arg & 4095));
+            take_mod_color_locked();
+        }
         return;
     }
     // The leave question's list: the wheel, a click or a tap on it turns its pages, round from the last to the first.

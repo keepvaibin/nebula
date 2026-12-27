@@ -2,6 +2,8 @@
   "harness": 1,
   "tests": [
     "2253-option-read",
-    "2255-option-mistakes"
+    "2255-option-mistakes",
+    "2256-option-set",
+    "2257-option-kept"
   ]
 }

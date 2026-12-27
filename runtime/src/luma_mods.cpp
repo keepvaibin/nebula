@@ -2016,6 +2016,11 @@ void options_applied(const galaxy::mods::ModInfo& mod) {
             if (options.values[place].first != now[place].first || options.values[place].second == now[place].second) {
                 continue;  // the same key in the same place; an update that moved options waits for the next start
             }
+            // What the mod set and the lists have not yet taken stays: the list given here is from before it.
+            if (std::any_of(g_option_writes.begin(), g_option_writes.end(),
+                            [&](const OptionWrite& w) { return w.mod == mod.id && w.key == now[place].first; })) {
+                continue;
+            }
             options.values[place].second = std::move(now[place].second);
             tell_locked(options, place);
         }
