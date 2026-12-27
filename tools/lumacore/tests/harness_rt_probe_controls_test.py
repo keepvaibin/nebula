@@ -105,7 +105,11 @@ for part in ("the setting is turned on again (the tracer gave up)", "could not a
     check(no_answer(probe.materials, whole + "[rt] ray tracing is off" * ("gave up" in part) + "[rt] " * (not line.startswith("[rt]") and "gave up" not in part) + line.rstrip("\n") + "\n"),
           "the game's words %r" % part)
 
-for path in sys.argv[1:]:
+given = sys.argv[1:]
+if "--work" in given:     # the gate gives every self-test a folder; this one writes nothing
+    at = given.index("--work")
+    del given[at:at + 2]
+for path in given:
     log = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
     items = probe.materials(probe.checked(log))["items"]
     missed = [n for n in range(len(items)) if not no_answer(probe.materials, without(log, n))]
