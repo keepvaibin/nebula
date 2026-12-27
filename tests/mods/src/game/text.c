@@ -1,4 +1,4 @@
-/* 7216-text-replacements. game-text: in its start, the player's names and two words replaced, a third replacement added
+/* 7217-text-replacements. game-text: in its start, the player's names and two words replaced, a third replacement added
    and taken away, and each planted mistake answered: a null or "" target, a replacement with a control character or past
    LUMA_GAME_TEXT_BYTES_MOST, a flag that is none, an old options size, a null out, a handle taken twice or never given,
    and the mod's 65th replacement. */

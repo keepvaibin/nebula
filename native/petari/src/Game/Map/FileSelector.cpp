@@ -1337,7 +1337,7 @@ void FileSelector::exeDemo() {
 
     getIconId(&iconId, mSelectedItem->mFileNo);
 
-    // The name goes into the save: the game's own, whatever a mod shows it as.
+    // The user file takes the name (kept in memory; Nebula.sav holds none): the game's own, whatever a mod shows it as.
     const NebulaTextReplace::Original original;
     if (iconId.isMii()) {
         FileSelectFunc::copyMiiName(reinterpret_cast< u16* >(name), iconId);

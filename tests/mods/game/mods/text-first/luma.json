@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "text-first",
+  "name": "text-first",
+  "version": "1.0.0",
+  "summary": "text-first (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

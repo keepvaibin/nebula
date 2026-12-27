@@ -1,6 +1,6 @@
 {
   "harness": 1,
-  "name": "7216-text-replacements",
+  "name": "7217-text-replacements",
   "about": "game 1.1: the player's names and two words replaced in the mod's start, one taken back, and each planted mistake answered and reported; a galaxy's stage runs with the replacements standing",
   "proves": [
     "services.game"
