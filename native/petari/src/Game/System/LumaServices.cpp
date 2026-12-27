@@ -56,7 +56,7 @@ namespace luma {
             const CatalogRow cCatalog[] = {
                 {"time", 1, 0, nullptr, "services-time"},
                 {"events", 1, 1, nullptr, "services-events"},
-                {"system", 1, 2, nullptr, "services-system"},
+                {"system", 1, 3, nullptr, "services-system"},
                 {"system.clipboard", 1, 0, LUMA_SYSTEM_CLIPBOARD_PERMISSION, "services-system"},
                 {"system.links", 1, 0, LUMA_SYSTEM_LINKS_PERMISSION, "services-system"},
                 {"mods", 1, 4, nullptr, "services-mods"},
@@ -65,7 +65,7 @@ namespace luma {
                 {"content.fx", 1, 0, nullptr, "effects"},
                 {"content.model", 1, 2, nullptr, "models"},
                 {"mii", 1, 0, nullptr, "services-mii"},
-                {"ui", 1, 4, nullptr, "ui"},
+                {"ui", 1, 5, nullptr, "ui"},
                 {"draw.light", 1, 0, nullptr, "draw"},
                 {"draw", 1, 1, nullptr, "draw"},
                 {"movie", 1, 0, nullptr, "movies"},
@@ -94,8 +94,8 @@ namespace luma {
                 {"audio", 1, 2, nullptr, "services-audio"},
                 {"audio.microphone", 1, 1, LUMA_AUDIO_MICROPHONE_PERMISSION, "services-audio"},
                 {"capture.camera", 1, 0, LUMA_CAPTURE_CAMERA_PERMISSION, "services-audio"},
-                {"inspect", 1, 0, nullptr, "services-inspect"},
-                {"game", 1, 1, nullptr, "services-game"},
+                {"inspect", 1, 1, nullptr, "services-inspect"},
+                {"game", 1, 2, nullptr, "services-game"},
                 {nullptr, 0, 0, nullptr, nullptr},
             };
 

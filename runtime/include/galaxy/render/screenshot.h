@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -78,6 +79,12 @@ inline constexpr unsigned kMost = 4u;
 
 // The key was pressed. Any thread. False: refused.
 bool request();
+
+// A mod's picture (system.screenshot): the next picture taken, as RGBA rows with no gap, alpha opaque, given to `done`
+// on the screenshot thread; width and height 0 when none could be copied. `save`: also written and said as a press's.
+// Any thread. False: refused.
+using Captured = std::function<void(std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t> rgba)>;
+bool request(Captured done, bool save);
 
 // Render thread: the pictures presented from here on are in-between ones (interpolation), left for the next real one.
 void set_in_between(bool in_between) noexcept;

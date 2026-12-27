@@ -1,3 +1,4 @@
+#include "Game/System/LumaUi.hpp"
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/System/NebulaMods.hpp"
 #include "Game/Util/MotionSignal.hpp"
@@ -39,9 +40,10 @@ void LayoutActor::calcAnim() {
 }
 
 void LayoutActor::draw() const {
-    if (MR::isExecuteDrawLayout(this)) {
+    if (MR::isExecuteDrawLayout(this) && !luma::ui::hudHidden(this)) {
         MotionSignal::drawObject(mDrawSlot, mMotionEpoch);
         mLayoutManager->setDrawGeneration(mMotionEpoch);
+        luma::ui::paintHeld();
         mLayoutManager->draw();
     }
 }

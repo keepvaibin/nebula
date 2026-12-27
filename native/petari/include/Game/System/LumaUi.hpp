@@ -9,6 +9,9 @@
 #include <luma_ui.h>
 #include <nebula_types.h>
 
+class GameTexture;
+class LayoutActor;
+
 namespace luma {
     namespace ui {
         // GameSystem::update, right after the services' frame start: the harness's ui.screen facts. One load while no
@@ -60,5 +63,32 @@ namespace luma {
             u32 badgeRevision();
             bool badge(char16_t* pOut, u32 room, u32* pColour);
         }
+
+        // ui 1.5's toasts (NebulaModToast draws them). Game thread.
+        namespace toasts {
+            const s32 cShown = 3;
+            struct Toast {
+                const LumaMod* mod;  // null: a free place on screen
+                u32 serial;          // changes with each toast
+                char16_t title[LUMA_UI_TOAST_TITLE_MOST + 1];
+                char16_t body[LUMA_UI_TOAST_BODY_MOST + 1];
+                const GameTexture* icon;
+                f32 ms;    // its time on screen so far
+                f32 hold;  // and how long it stays
+                bool held;  // no room for it under the HUD yet: not drawn, its time stands
+            };
+            const f32 cInMs = 200.0f;
+            const f32 cOutMs = 250.0f;
+            // Takes the clock a step: ended toasts leave, waiting ones take free places. How many places are in use.
+            s32 step();
+            const Toast& at(s32 i);
+            void hold(s32 i, bool held);
+        }
+
+        // Whether a mod hides the HUD layout pActor (ui.set_vanilla_hud_visible): one load while none does.
+        bool hudHidden(const LayoutActor* pActor);
+        // A picture pane set_pane_texture holds is given its texture again before a layout draws: a layout's own
+        // texture animation (the HUD coin's spin) would else put its picture back.
+        void paintHeld();
     }
 }

@@ -1,0 +1,124 @@
+{
+  "harness": 1,
+  "name": "7223-game-taken-out",
+  "about": "game 1.2: a mod taken out in play: its object, row and comet changes are given back and its collider leaves the stage",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-takeout",
+    "../mods/game-after"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4240
+      ]
+    },
+    {
+      "at": 70,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 90,
+      "take_out": "game-takeout"
+    },
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4243
+      ]
+    },
+    {
+      "at": 130,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-takeout.change",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-takeout.flag_change",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-takeout.comet_change",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-takeout.add",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.kuribo_before",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.row_before",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.comets_before",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.kuribo_changed",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-after.row_changed",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-after.comets_changed",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-after.tris_changed",
+      "is": 12
+    },
+    {
+      "fact": "mod.game-after.kuribo_after",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.row_after",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.comets_after",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-after.tris_after",
+      "is": 0
+    }
+  ]
+}

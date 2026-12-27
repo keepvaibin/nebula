@@ -1,0 +1,210 @@
+{
+  "harness": 1,
+  "name": "7222-game-colliders",
+  "about": "game 1.2: colliders added, moved and removed between frames (box, sphere, mesh), read back through the collision queries; refusals and the 128 limit; a box under Mario's feet lifts them and its removal drops them",
+  "proves": [
+    "services.game"
+  ],
+  "mods": [
+    "../mods/game-colliders"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4241
+      ]
+    },
+    {
+      "at": 70,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4242
+      ]
+    },
+    {
+      "at": 80,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4243
+      ]
+    },
+    {
+      "at": 90,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4244
+      ]
+    },
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4245
+      ]
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4246
+      ]
+    },
+    {
+      "at": 220,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4247
+      ]
+    },
+    {
+      "at": 260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.game-colliders.mario",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-colliders.air_before",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.add",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.add_sphere",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.add_mesh",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.mesh_index",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.mesh_line",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.mesh_empty",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.mesh_many",
+      "is": -4
+    },
+    {
+      "fact": "mod.game-colliders.sphere_with_points",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.sphere_zero",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.sphere_nan",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.bad_shape",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.null_desc",
+      "is": -1
+    },
+    {
+      "fact": "mod.game-colliders.bad_handle",
+      "is": -3
+    },
+    {
+      "fact": "mod.game-colliders.box_tris",
+      "is": 12
+    },
+    {
+      "fact": "mod.game-colliders.sphere_tris",
+      "is": 128
+    },
+    {
+      "fact": "mod.game-colliders.mesh_tris",
+      "is": 4
+    },
+    {
+      "fact": "mod.game-colliders.move",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.moved_from",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.remove",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.remove_again",
+      "is": -3
+    },
+    {
+      "fact": "mod.game-colliders.remove_sphere",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.remove_mesh",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.sphere_gone",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.most",
+      "is": 128
+    },
+    {
+      "fact": "mod.game-colliders.one_more",
+      "is": -4
+    },
+    {
+      "fact": "mod.game-colliders.add_floor",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.lifted",
+      "is": 1
+    },
+    {
+      "fact": "mod.game-colliders.remove_floor",
+      "is": 0
+    },
+    {
+      "fact": "mod.game-colliders.fell",
+      "is": 1
+    }
+  ]
+}

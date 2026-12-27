@@ -1,5 +1,8 @@
 #include "Game/System/LumaInspect.hpp"
 
+#include "Game/AreaObj/AreaForm.hpp"
+#include "Game/AreaObj/AreaObj.hpp"
+#include "Game/AreaObj/AreaObjContainer.hpp"
 #include "Game/Gravity/ConeGravity.hpp"
 #include "Game/Gravity/CubeGravity.hpp"
 #include "Game/Gravity/DiskGravity.hpp"
@@ -13,6 +16,9 @@
 #include "Game/Gravity/WireGravity.hpp"
 #include "Game/LiveActor/AllLiveActorGroup.hpp"
 #include "Game/LiveActor/HitSensor.hpp"
+#include "Game/LiveActor/HitSensorInfo.hpp"
+#include "Game/LiveActor/HitSensorKeeper.hpp"
+#include "Game/LiveActor/RailRider.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
 #include "Game/LiveActor/Nerve.hpp"
 #include "Game/LiveActor/Spine.hpp"
@@ -22,6 +28,7 @@
 #include "Game/Map/CollisionParts.hpp"
 #include "Game/Map/HitInfo.hpp"
 #include "Game/Map/KCollision.hpp"
+#include "Game/Map/StageSwitch.hpp"
 #include "Game/Scene/SceneFactory.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Scene/StageDataHolder.hpp"
@@ -1174,6 +1181,347 @@ namespace luma {
                 return LUMA_OK;
             }
 
+            // ---- 1.1 ----
+
+            // The scene's actor with this handle, or null: a handle is only ever compared, never followed.
+            const LiveActor* actorOf(u64 handle) {
+                const AllLiveActorGroup* const pGroup = MR::getAllLiveActorGroup();
+                const s32 total = pGroup->getObjNum();
+                for (s32 i = 0; i < total; i++) {
+                    const LiveActor* const pActor = pGroup->getActor(i);
+                    if (pActor != nullptr && static_cast< u64 >(reinterpret_cast< uintptr_t >(pActor)) == handle) {
+                        return pActor;
+                    }
+                }
+                return nullptr;
+            }
+
+            template < typename T >
+            s32 structSize(const LumaMod* pMod, const char* pWhere, const char* pStruct, T* pOut, u32* pSize) {
+                if (pOut == nullptr) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                return arraySize(pMod, pWhere, pStruct, pOut, 1u, pSize);
+            }
+
+            // The entry checks, the count and the array's stride every list of 1.1 starts with.
+            template < typename T >
+            s32 listStart(const LumaMod* pMod, const char* pWhere, const char* pStruct, T* pOut, u32 capacity, u32* pCount, u32* pSize) {
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (luma_out_ready(sKernel, pMod, pCount) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "count");
+                }
+                if (const s32 status = arraySize(pMod, pWhere, pStruct, pOut, capacity, pSize); status != LUMA_OK) {
+                    return status;
+                }
+                return inStage() ? LUMA_OK : LUMA_E_STATE;
+            }
+
+            void describeArea(const AreaObj* pArea, LumaInspectArea& rOut) {
+                rOut.shape = LUMA_INSPECT_AREA_OTHER;
+                rOut.valid = pArea->isValid() ? 1u : 0u;
+                rOut.switches = (pArea->isValidSwitchA() && pArea->isOnSwitchA() ? LUMA_INSPECT_AREA_SWITCH_A : 0u) |
+                                (pArea->isValidSwitchB() && pArea->isOnSwitchB() ? LUMA_INSPECT_AREA_SWITCH_B : 0u);
+                copyText(rOut.name, sizeof(rOut.name), pArea->getManagerName());
+                const s32 args[8] = {pArea->mObjArg0, pArea->mObjArg1, pArea->mObjArg2, pArea->mObjArg3,
+                                     pArea->mObjArg4, pArea->mObjArg5, pArea->mObjArg6, pArea->mObjArg7};
+                int32_t* const pOut[8] = {&rOut.arg0, &rOut.arg1, &rOut.arg2, &rOut.arg3, &rOut.arg4, &rOut.arg5, &rOut.arg6, &rOut.arg7};
+                for (u32 i = 0; i < 8; i++) {
+                    *pOut[i] = args[i];
+                }
+                Vec3f pos(0.0f, 0.0f, 0.0f);
+                Vec3f up(0.0f, 0.0f, 0.0f);
+                switch (pArea->mFormType) {
+                case AreaForm::Type_Cube1:
+                case AreaForm::Type_Cube2: {
+                    const AreaFormCube* const pForm = pArea->getForm< AreaFormCube >();
+                    rOut.shape = LUMA_INSPECT_AREA_BOX;
+                    pForm->calcWorldPos(&pos);
+                    Vec3f rotation(0.0f, 0.0f, 0.0f);
+                    pForm->calcWorldRotate(&rotation);
+                    copy3(rOut.rot, rotation);
+                    copy3(rOut.box_min, pForm->mBounding.i);
+                    copy3(rOut.box_max, pForm->mBounding.f);
+                    break;
+                }
+                case AreaForm::Type_Sphere: {
+                    const AreaFormSphere* const pForm = pArea->getForm< AreaFormSphere >();
+                    rOut.shape = LUMA_INSPECT_AREA_SPHERE;
+                    pForm->calcPos(&pos);
+                    pForm->calcUpVec(&up);
+                    rOut.radius = pForm->mRadius;
+                    break;
+                }
+                case AreaForm::Type_Cylinder: {
+                    const AreaFormCylinder* const pForm = pArea->getForm< AreaFormCylinder >();
+                    rOut.shape = LUMA_INSPECT_AREA_CYLINDER;
+                    pForm->calcPos(&pos);
+                    pForm->calcUpVec(&up);
+                    rOut.radius = pForm->mRadius;
+                    rOut.height = pForm->mHeight;
+                    break;
+                }
+                case AreaForm::Type_Bowl: {
+                    const AreaFormBowl* const pForm = pArea->getForm< AreaFormBowl >();
+                    rOut.shape = LUMA_INSPECT_AREA_BOWL;
+                    pos = pForm->mTranslation;
+                    up = pForm->mUp;
+                    rOut.radius = pForm->mRadius;
+                    break;
+                }
+                }
+                copy3(rOut.pos, pos);
+                copy3(rOut.up, up);
+            }
+
+            int32_t svcAreas(const LumaMod* pMod, LumaInspectArea* pOut, uint32_t capacity, uint32_t* pCount) {
+                const char* const pWhere = "inspect.areas";
+                u32 size = 0;
+                if (const s32 status = listStart(pMod, pWhere, "LumaInspectArea", pOut, capacity, pCount, &size); status != LUMA_OK) {
+                    return status;
+                }
+                u32 count = 0;
+                if (MR::isExistSceneObj(SceneObj_AreaObjContainer)) {
+                    const AreaObjContainer* const pContainer = MR::getAreaObjContainer();
+                    for (u32 kind = 0; kind < AreaObjContainer::getKindNum(); kind++) {
+                        AreaObjMgr* const pManager = pContainer->getManager(AreaObjContainer::getKindName(kind));
+                        // Two kinds of one name share a manager: its areas are given once.
+                        bool seen = false;
+                        for (u32 before = 0; before < kind && !seen; before++) {
+                            seen = pContainer->getManager(AreaObjContainer::getKindName(before)) == pManager;
+                        }
+                        if (pManager == nullptr || seen) {
+                            continue;
+                        }
+                        for (s32 i = 0; i < pManager->getNumAreaObj(); i++) {
+                            const AreaObj* const pArea = pManager->getAreaObj(i);
+                            if (pArea == nullptr || pArea->mForm == nullptr) {
+                                continue;
+                            }
+                            if (count < capacity) {
+                                LumaInspectArea area = {};
+                                describeArea(pArea, area);
+                                if (entryOut(pMod, pOut, size, count, area) != LUMA_OK) {
+                                    return badArgument(pMod, pWhere, "out");
+                                }
+                            }
+                            count++;
+                        }
+                    }
+                }
+                (void)luma_value_out(sKernel, pMod, pCount, static_cast< uint32_t >(count));
+                return LUMA_OK;
+            }
+
+            int32_t svcHitSensors(const LumaMod* pMod, uint64_t handle, LumaInspectSensor* pOut, uint32_t capacity, uint32_t* pCount) {
+                const char* const pWhere = "inspect.hit_sensors";
+                u32 size = 0;
+                if (const s32 status = listStart(pMod, pWhere, "LumaInspectSensor", pOut, capacity, pCount, &size); status != LUMA_OK) {
+                    return status;
+                }
+                const LiveActor* const pActor = actorOf(handle);
+                if (pActor == nullptr) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                u32 count = 0;
+                const HitSensorKeeper* const pKeeper = pActor->mSensorKeeper;
+                for (s32 i = 0; pKeeper != nullptr && i < pKeeper->mSensorInfosSize; i++) {
+                    const HitSensorInfo* const pInfo = pKeeper->getNthSensorInfo(i);
+                    if (pInfo == nullptr || pInfo->mSensor == nullptr) {
+                        continue;
+                    }
+                    if (count < capacity) {
+                        const HitSensor* const pSensor = pInfo->mSensor;
+                        LumaInspectSensor sensor = {};
+                        sensor.type = pSensor->mType;
+                        sensor.valid = pSensor->isValid() ? 1u : 0u;
+                        sensor.radius = pSensor->getRadius();
+                        copy3(sensor.pos, pSensor->getPosition());
+                        copyText(sensor.name, sizeof(sensor.name), pInfo->mName);
+                        if (entryOut(pMod, pOut, size, count, sensor) != LUMA_OK) {
+                            return badArgument(pMod, pWhere, "out");
+                        }
+                    }
+                    count++;
+                }
+                (void)luma_value_out(sKernel, pMod, pCount, static_cast< uint32_t >(count));
+                return LUMA_OK;
+            }
+
+            const RailRider* riderOf(u64 handle) {
+                const LiveActor* const pActor = actorOf(handle);
+                return pActor != nullptr ? pActor->mRailRider : nullptr;
+            }
+
+            int32_t svcRail(const LumaMod* pMod, uint64_t handle, LumaInspectRail* pOut) {
+                const char* const pWhere = "inspect.rail";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                u32 size = 0;
+                if (const s32 status = structSize(pMod, pWhere, "LumaInspectRail", pOut, &size); status != LUMA_OK) {
+                    return status;
+                }
+                if (!inStage()) {
+                    return LUMA_E_STATE;
+                }
+                const RailRider* const pRider = riderOf(handle);
+                if (pRider == nullptr) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                LumaInspectRail rail = {};
+                rail.points = static_cast< u32 >(pRider->getPointNum());
+                rail.loop = pRider->isLoop() ? 1u : 0u;
+                rail.length = pRider->getTotalLength();
+                rail.coord = pRider->mCoord;
+                rail.speed = pRider->mSpeed;
+                return luma_struct_out(sKernel, pMod, pOut, size, rail) == LUMA_OK ? LUMA_OK : badArgument(pMod, pWhere, "out");
+            }
+
+            int32_t svcRailPoints(const LumaMod* pMod, uint64_t handle, LumaInspectPoint* pOut, uint32_t capacity, uint32_t* pCount) {
+                const char* const pWhere = "inspect.rail_points";
+                u32 size = 0;
+                if (const s32 status = listStart(pMod, pWhere, "LumaInspectPoint", pOut, capacity, pCount, &size); status != LUMA_OK) {
+                    return status;
+                }
+                const RailRider* const pRider = riderOf(handle);
+                if (pRider == nullptr) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                const u32 count = static_cast< u32 >(pRider->getPointNum());
+                for (u32 i = 0; i < count && i < capacity; i++) {
+                    Vec3f at;
+                    pRider->copyPointPos(&at, static_cast< s32 >(i));
+                    LumaInspectPoint point = {};
+                    copy3(point.pos, at);
+                    if (entryOut(pMod, pOut, size, i, point) != LUMA_OK) {
+                        return badArgument(pMod, pWhere, "out");
+                    }
+                }
+                (void)luma_value_out(sKernel, pMod, pCount, static_cast< uint32_t >(count));
+                return LUMA_OK;
+            }
+
+            int32_t svcRailPosition(const LumaMod* pMod, uint64_t handle, float coord, LumaInspectPoint* pOut) {
+                const char* const pWhere = "inspect.rail_position";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                u32 size = 0;
+                if (const s32 status = structSize(pMod, pWhere, "LumaInspectPoint", pOut, &size); status != LUMA_OK) {
+                    return status;
+                }
+                if (!inStage()) {
+                    return LUMA_E_STATE;
+                }
+                const RailRider* const pRider = riderOf(handle);
+                if (pRider == nullptr) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                if (!(coord >= 0.0f && coord <= pRider->getTotalLength())) {
+                    return badArgument(pMod, pWhere, "coord");
+                }
+                Vec3f at;
+                pRider->calcPosAtCoord(&at, coord);
+                LumaInspectPoint point = {};
+                copy3(point.pos, at);
+                return luma_struct_out(sKernel, pMod, pOut, size, point) == LUMA_OK ? LUMA_OK : badArgument(pMod, pWhere, "out");
+            }
+
+            int32_t svcSwitchOn(const LumaMod* pMod, int32_t zone, uint32_t number, uint32_t* pOn) {
+                const char* const pWhere = "inspect.switch_on";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (luma_out_ready(sKernel, pMod, pOn) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "on");
+                }
+                if (zone < -1) {
+                    return badArgument(pMod, pWhere, "zone");
+                }
+                if (!inStage()) {
+                    return LUMA_E_STATE;
+                }
+                uint32_t on = 0;
+                if (MR::isExistSceneObj(SceneObj_StageSwitchContainer) && number < (1u << 20)) {
+                    const StageSwitchContainer* const pContainer = MR::getSceneObj< StageSwitchContainer >(SceneObj_StageSwitchContainer);
+                    const ZoneSwitch* const pSwitches = pContainer->findZone(zone);
+                    on = pSwitches != nullptr && pSwitches->get(static_cast< int >(number)) ? 1u : 0u;
+                }
+                return luma_value_out(sKernel, pMod, pOn, on) == LUMA_OK ? LUMA_OK : badArgument(pMod, pWhere, "on");
+            }
+
+            int32_t svcSwitches(const LumaMod* pMod, LumaInspectSwitch* pOut, uint32_t capacity, uint32_t* pCount) {
+                const char* const pWhere = "inspect.switches";
+                u32 size = 0;
+                if (const s32 status = listStart(pMod, pWhere, "LumaInspectSwitch", pOut, capacity, pCount, &size); status != LUMA_OK) {
+                    return status;
+                }
+                u32 count = 0;
+                if (MR::isExistSceneObj(SceneObj_StageSwitchContainer)) {
+                    const StageSwitchContainer* const pContainer = MR::getSceneObj< StageSwitchContainer >(SceneObj_StageSwitchContainer);
+                    for (s32 i = -1; i < pContainer->getZoneNum(); i++) {
+                        const s32 zone = i < 0 ? -1 : pContainer->getZoneId(i);
+                        const ZoneSwitch* const pSwitches = pContainer->findZone(zone);
+                        for (s32 n = pSwitches != nullptr ? pSwitches->next(0) : -1; n >= 0; n = pSwitches->next(n + 1)) {
+                            if (count < capacity) {
+                                LumaInspectSwitch entry = {};
+                                entry.zone = zone;
+                                entry.number = static_cast< u32 >(n);
+                                if (entryOut(pMod, pOut, size, count, entry) != LUMA_OK) {
+                                    return badArgument(pMod, pWhere, "out");
+                                }
+                            }
+                            count++;
+                        }
+                    }
+                }
+                (void)luma_value_out(sKernel, pMod, pCount, static_cast< uint32_t >(count));
+                return LUMA_OK;
+            }
+
+            int32_t svcActorFromHandle(const LumaMod* pMod, uint64_t handle, LumaActor* pOut) {
+                const char* const pWhere = "inspect.actor_from_handle";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (luma_out_ready(sKernel, pMod, pOut) != LUMA_OK) {
+                    return badArgument(pMod, pWhere, "out");
+                }
+                if (!inStage()) {
+                    return LUMA_E_STATE;
+                }
+                const LiveActor* const pActor = actorOf(handle);
+                if (pActor == nullptr) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                const LumaActor actor = static_cast< LumaActor >(const_cast< LiveActor* >(pActor));
+                return luma_value_out(sKernel, pMod, pOut, actor) == LUMA_OK ? LUMA_OK : badArgument(pMod, pWhere, "out");
+            }
+
+            int32_t svcActor(const LumaMod* pMod, uint64_t handle, LumaInspectActor* pOut) {
+                const char* const pWhere = "inspect.actor";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                u32 size = 0;
+                if (const s32 status = structSize(pMod, pWhere, "LumaInspectActor", pOut, &size); status != LUMA_OK) {
+                    return status;
+                }
+                if (!inStage()) {
+                    return LUMA_E_STATE;
+                }
+                const LiveActor* const pActor = actorOf(handle);
+                if (pActor == nullptr) {
+                    return LUMA_E_NOT_FOUND;
+                }
+                makeNames();
+                return luma_struct_out(sKernel, pMod, pOut, size, describe(pActor)) == LUMA_OK ? LUMA_OK
+                                                                                             : badArgument(pMod, pWhere, "out");
+            }
+
             const LumaInspectService cTable = {
                 {sizeof(LumaInspectService), LUMA_INSPECT_MAJOR, LUMA_INSPECT_MINOR},
                 svcStageList,
@@ -1185,6 +1533,15 @@ namespace luma {
                 svcPickActor,
                 svcCollisionNear,
                 svcGravityFields,
+                svcAreas,
+                svcHitSensors,
+                svcRail,
+                svcRailPoints,
+                svcRailPosition,
+                svcSwitchOn,
+                svcSwitches,
+                svcActorFromHandle,
+                svcActor,
             };
 
             const LumaServiceRow cRows[] = {

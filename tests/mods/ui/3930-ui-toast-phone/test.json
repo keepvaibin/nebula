@@ -1,0 +1,160 @@
+{
+  "harness": 1,
+  "name": "3930-ui-toast-phone",
+  "about": "Toasts from two mods at once over the stage's HUD (phone): refusals, the limit of eight a mod, three places, the mods taking turns, a long title and body cut; a person looks at the pictures.",
+  "proves": [
+    "ui.open"
+  ],
+  "mods": [
+    "../mods/ju-toast",
+    "../mods/ju-toast-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3901
+      ]
+    },
+    {
+      "at": 200,
+      "picture": "first"
+    },
+    {
+      "at": 520,
+      "picture": "second"
+    },
+    {
+      "at": 1500,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ju-toast.null_title",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.empty_title",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.zero_seconds",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.long_seconds",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.nan_seconds",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.not_utf8",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.bad_icon",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-toast.ninth",
+      "is": -4
+    },
+    {
+      "fact": "mod.ju-toast.a1",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a2",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a3",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a4",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a5",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a6",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a7",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.a8",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.free_icon",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast-b.b1",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast-b.b2",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast-b.b3",
+      "is": 0
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast",
+        "title": "Lap saved",
+        "place": 0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast-b",
+        "title": "B1",
+        "place": 1
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast-b",
+        "title": "B2"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast",
+        "title": "A8"
+      },
+      "when": "any"
+    }
+  ],
+  "window": [
+    2340,
+    1080
+  ]
+}

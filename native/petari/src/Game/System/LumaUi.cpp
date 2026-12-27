@@ -1,4 +1,20 @@
 #include "Game/System/LumaUi.hpp"
+#include "Game/System/LumaDraw.hpp"
+#include "Game/Screen/CounterLayoutController.hpp"
+#include "Game/Screen/GameSceneLayoutHolder.hpp"
+#include "Game/Screen/MarioMeter.hpp"
+#include "Game/Screen/MarioSubMeter.hpp"
+#include "Game/Screen/CoinCounter.hpp"
+#include "Game/Screen/StarCounter.hpp"
+#include "Game/Screen/StarPieceCounter.hpp"
+#include "Game/Screen/PlayerLeft.hpp"
+#include "Game/Screen/PurpleCoinCounter.hpp"
+#include "Game/Screen/NoteCounter.hpp"
+#include "Game/Scene/SceneObjHolder.hpp"
+#include "Game/Render/GameTexture.hpp"
+#include "Game/Ui/Picture.hpp"
+#include "Game/Ui/TexMap.hpp"
+#include "Game/Ui/Material.hpp"
 #include "Game/System/LumaModEnum.hpp"
 #include "Game/System/LumaTextPoints.hpp"
 #include "Game/System/LumaGrowTable.hpp"
@@ -147,6 +163,10 @@ namespace luma {
                 bool loop;
                 LumaEventFn fn;
                 void* user;
+                // set_pane_texture: the layout's picture and the mod's (the scene's arena), and the texture held.
+                Ui::TexMap* own;
+                Ui::TexMap* mine;
+                const GameTexture* held;
             };
 
             const LumaServiceKernel* sKernel = nullptr;
@@ -455,6 +475,335 @@ namespace luma {
                 postEnd(rPane.mod, rPane.handle, status, rPane.fn, rPane.user);
             }
 
+            // ---- 1.5: toasts ----
+
+            struct Waiting {
+                const LumaMod* mod;  // null: a free entry
+                u64 order;           // when it was asked
+                toasts::Toast toast;
+            };
+            luma::GrowTable<Waiting> sWaiting;
+            u32 sWaitingHigh = 0;
+            u64 sToastOrder = 0;
+            u32 sToastSerial = 0;
+            toasts::Toast sOnScreen[toasts::cShown];
+            const LumaMod* sLastServed = nullptr;
+            s64 sToastNs = 0;
+
+            void freeToast(toasts::Toast& rToast) {
+                if (rToast.icon != nullptr) {
+                    luma::draw::letGo(rToast.icon);
+                    rToast.icon = nullptr;
+                }
+                rToast.mod = nullptr;
+            }
+
+            // How many of the mod's toasts wait or show.
+            u32 toastsOf(const LumaMod* pMod) {
+                u32 count = 0;
+                for (u32 i = 0; i < sWaitingHigh; i++) {
+                    count += sWaiting.at(i).mod == pMod ? 1u : 0u;
+                }
+                for (const toasts::Toast& rToast : sOnScreen) {
+                    count += rToast.mod == pMod ? 1u : 0u;
+                }
+                return count;
+            }
+
+            // The next to show: the mods take turns, in the order of their ids, and each one's come oldest first.
+            Waiting* nextToast() {
+                const char* const pAfter = sLastServed != nullptr ? sKernel->mod_id(sLastServed) : nullptr;
+                Waiting* pBest = nullptr;
+                bool bestAfter = false;
+                for (u32 i = 0; i < sWaitingHigh; i++) {
+                    Waiting& rEntry = sWaiting.at(i);
+                    if (rEntry.mod == nullptr) {
+                        continue;
+                    }
+                    const bool after = pAfter == nullptr || strcmp(sKernel->mod_id(rEntry.mod), pAfter) > 0;
+                    if (pBest == nullptr || (after && !bestAfter)) {
+                        pBest = &rEntry;
+                        bestAfter = after;
+                        continue;
+                    }
+                    if (after != bestAfter) {
+                        continue;
+                    }
+                    const s32 way = strcmp(sKernel->mod_id(rEntry.mod), sKernel->mod_id(pBest->mod));
+                    if (way < 0 || (way == 0 && rEntry.order < pBest->order)) {
+                        pBest = &rEntry;
+                    }
+                }
+                return pBest;
+            }
+
+            // pText (UTF-8, already checked) as UTF-16 into pOut, at most `most` units, cut with an ellipsis.
+            void toWide(const char* pText, char16_t* pOut, u32 most) {
+                const unsigned char* p = reinterpret_cast< const unsigned char* >(pText);
+                u32 at = 0;
+                while (*p != 0) {
+                    u32 point = *p++;
+                    const u32 more = point >= 0xF0u ? 3u : point >= 0xE0u ? 2u : point >= 0xC0u ? 1u : 0u;
+                    if (more != 0) {
+                        point &= 0x3Fu >> more;
+                        for (u32 i = 0; i < more && (*p & 0xC0u) == 0x80u; i++) {
+                            point = (point << 6u) | (*p++ & 0x3Fu);
+                        }
+                    }
+                    const u32 units = point >= 0x10000u ? 2u : 1u;
+                    if (at + units > most) {
+                        if (at == most) {
+                            at--;
+                        }
+                        // Never half a pair before the ellipsis.
+                        if (at > 0 && pOut[at - 1] >= 0xD800u && pOut[at - 1] < 0xDC00u) {
+                            at--;
+                        }
+                        pOut[at++] = 0x2026;
+                        break;
+                    }
+                    if (units == 2u) {
+                        pOut[at++] = static_cast< char16_t >(0xD800u + ((point - 0x10000u) >> 10u));
+                        pOut[at++] = static_cast< char16_t >(0xDC00u + ((point - 0x10000u) & 0x3FFu));
+                    } else {
+                        pOut[at++] = static_cast< char16_t >(point < 0x20u ? u' ' : point);
+                    }
+                }
+                pOut[at] = 0;
+            }
+
+            // A text of the mod's into pOut (cap bytes). False: unreadable, not UTF-8 or longer than the room.
+            bool toastText(const LumaMod* pMod, const char* pText, char* pOut, u32 cap) {
+                if (sKernel->copy_text(pMod, pText, pOut, cap, nullptr) != LUMA_OK) {
+                    return false;
+                }
+                const unsigned char* p = reinterpret_cast< const unsigned char* >(pOut);
+                while (*p != 0) {
+                    const u32 lead = *p++;
+                    const u32 more = lead < 0x80u ? 0u : (lead & 0xE0u) == 0xC0u ? 1u : (lead & 0xF0u) == 0xE0u ? 2u
+                                     : (lead & 0xF8u) == 0xF0u ? 3u : 4u;
+                    if (more == 4u) {
+                        return false;
+                    }
+                    for (u32 i = 0; i < more; i++) {
+                        if ((*p & 0xC0u) != 0x80u) {
+                            return false;
+                        }
+                        p++;
+                    }
+                }
+                return true;
+            }
+
+            int32_t svcToast(const LumaMod* pMod, const char* pTitle, const char* pBody, LumaDrawTexture icon, float seconds) {
+                const char* const pWhere = "ui.toast";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                static char title[1024];
+                static char body[2048];
+                if (pTitle == nullptr || !toastText(pMod, pTitle, title, sizeof(title)) || title[0] == 0) {
+                    report(pMod, pWhere, 101u, "title", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                body[0] = 0;
+                if (pBody != nullptr && !toastText(pMod, pBody, body, sizeof(body))) {
+                    report(pMod, pWhere, 101u, "body", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (!(seconds >= 1.0f && seconds <= 15.0f)) {
+                    report(pMod, pWhere, 101u, "seconds", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (toastsOf(pMod) >= LUMA_UI_TOASTS_MOST) {
+                    return LUMA_E_LIMIT;
+                }
+                Waiting* pEntry = nullptr;
+                for (u32 i = 0; i <= sWaiting.reserved() && pEntry == nullptr; i++) {
+                    Waiting* const p = i < sWaiting.reserved() ? &sWaiting.at(i) : sWaiting.reserve(i);
+                    if (p == nullptr) {
+                        break;
+                    }
+                    if (p->mod == nullptr) {
+                        pEntry = p;
+                        sWaitingHigh = i + 1 > sWaitingHigh ? i + 1 : sWaitingHigh;
+                    }
+                }
+                if (pEntry == nullptr) {
+                    return LUMA_E_LIMIT;
+                }
+                const GameTexture* pIcon = nullptr;
+                if (icon != 0) {
+                    pIcon = luma::draw::hold(pMod, icon);
+                    if (pIcon == nullptr) {
+                        report(pMod, pWhere, 102u, nullptr, nullptr);
+                        return LUMA_E_HANDLE;
+                    }
+                }
+                pEntry->mod = pMod;
+                pEntry->order = ++sToastOrder;
+                pEntry->toast = toasts::Toast();
+                pEntry->toast.mod = pMod;
+                toWide(title, pEntry->toast.title, LUMA_UI_TOAST_TITLE_MOST);
+                toWide(body, pEntry->toast.body, LUMA_UI_TOAST_BODY_MOST);
+                pEntry->toast.icon = pIcon;
+                pEntry->toast.hold = seconds * 1000.0f;
+                if (luma::modlog::facts()) {
+                    char mod[160];
+                    char text[1200];
+                    luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(pMod));
+                    luma::modlog::jsonString(text, sizeof(text), title);
+                    char json[1500];
+                    nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"title\":%s,\"waiting\":%u}", mod, text, toastsOf(pMod));
+                    luma::modlog::fact("ui.toast", json);
+                }
+                return LUMA_OK;
+            }
+
+            void dropToasts(const LumaMod* pMod) {
+                for (u32 i = 0; i < sWaitingHigh; i++) {
+                    Waiting& rEntry = sWaiting.at(i);
+                    if (rEntry.mod == pMod) {
+                        freeToast(rEntry.toast);
+                        rEntry.mod = nullptr;
+                    }
+                }
+                for (toasts::Toast& rToast : sOnScreen) {
+                    if (rToast.mod == pMod) {
+                        freeToast(rToast);
+                    }
+                }
+                if (sLastServed == pMod) {
+                    sLastServed = nullptr;
+                }
+            }
+
+            // ---- 1.5: the game's HUD parts ----
+
+            struct HudHide {
+                const LumaMod* mod;  // null: a free entry
+                u32 parts;           // bit per LumaUiHudPart
+            };
+            luma::GrowTable<HudHide> sHudHides;
+            u32 sHudHigh = 0;
+            u32 sHudHidden = 0;  // every mod's together
+
+            void gatherHud() {
+                u32 parts = 0;
+                for (u32 i = 0; i < sHudHigh; i++) {
+                    parts |= sHudHides.at(i).mod != nullptr ? sHudHides.at(i).parts : 0u;
+                }
+                if (parts != sHudHidden) {
+                    sHudHidden = parts;
+                    if (luma::modlog::facts()) {
+                        char json[32];
+                        nebula_snprintf(json, sizeof(json), "{\"hidden\":%u}", parts);
+                        luma::modlog::fact("ui.hud", json);
+                    }
+                }
+            }
+
+            int32_t svcSetVanillaHudVisible(const LumaMod* pMod, LumaUiHudPart part, bool on) {
+                const char* const pWhere = "ui.set_vanilla_hud_visible";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                if (part > LUMA_UI_HUD_ALL) {
+                    report(pMod, pWhere, 101u, "part", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                const u32 bits = part == LUMA_UI_HUD_ALL ? (1u << LUMA_UI_HUD_ALL) - 1u : 1u << part;
+                HudHide* pEntry = nullptr;
+                HudHide* pFree = nullptr;
+                for (u32 i = 0; i < sHudHigh; i++) {
+                    HudHide& rEntry = sHudHides.at(i);
+                    if (rEntry.mod == pMod) {
+                        pEntry = &rEntry;
+                    } else if (rEntry.mod == nullptr) {
+                        pFree = &rEntry;
+                    }
+                }
+                if (pEntry == nullptr) {
+                    if (on) {
+                        return LUMA_OK;
+                    }
+                    pEntry = pFree;
+                    if (pEntry == nullptr) {
+                        pEntry = sHudHigh < sHudHides.reserved() ? &sHudHides.at(sHudHigh) : sHudHides.reserve(sHudHigh);
+                        if (pEntry == nullptr) {
+                            return LUMA_E_LIMIT;
+                        }
+                        sHudHigh++;
+                    }
+                    pEntry->mod = pMod;
+                    pEntry->parts = 0;
+                }
+                pEntry->parts = on ? pEntry->parts & ~bits : pEntry->parts | bits;
+                gatherHud();
+                return LUMA_OK;
+            }
+
+            void dropHud(const LumaMod* pMod) {
+                for (u32 i = 0; i < sHudHigh; i++) {
+                    if (sHudHides.at(i).mod == pMod) {
+                        sHudHides.at(i).mod = nullptr;
+                    }
+                }
+                gatherHud();
+            }
+
+            // ---- 1.5: a picture pane's texture ----
+
+            // The pane's own picture back, and the mod's let go.
+            void restoreTexture(Pane& rPane, bool restore) {
+                if (rPane.held == nullptr) {
+                    return;
+                }
+                if (restore) {
+                    rPane.pane->GetMaterial()->SetTexture(0, *rPane.own);
+                }
+                luma::draw::letGo(rPane.held);
+                rPane.held = nullptr;
+            }
+
+            int32_t svcSetPaneTexture(const LumaMod* pMod, LumaUiPane pane, LumaDrawTexture texture) {
+                const char* const pWhere = "ui.set_pane_texture";
+                if (const s32 status = enter(pMod, pWhere); status != LUMA_OK) {
+                    return status;
+                }
+                Pane* const pPane = paneOf(pMod, pane);
+                if (pPane == nullptr) {
+                    report(pMod, pWhere, 102u, nullptr, nullptr);
+                    return LUMA_E_HANDLE;
+                }
+                Ui::Picture* const pPicture = Ui::PaneCast< Ui::Picture >(pPane->pane);
+                if (pPicture == nullptr || pPicture->GetMaterial() == nullptr || pPicture->GetMaterial()->GetTextureNum() == 0) {
+                    report(pMod, pWhere, 101u, "pane", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (texture == 0) {
+                    restoreTexture(*pPane, true);
+                    return LUMA_OK;
+                }
+                const GameTexture* const pTexture = luma::draw::hold(pMod, texture);
+                if (pTexture == nullptr) {
+                    report(pMod, pWhere, 101u, "texture", nullptr);
+                    return LUMA_E_ARGUMENT;
+                }
+                if (pPane->held == nullptr) {
+                    // In the scene's arena, with the screen whose pane this is.
+                    const NebulaArena::CurrentScope scope(Arenas::scene());
+                    pPane->own = new Ui::TexMap(pPicture->GetMaterial()->GetTexture(0));
+                    pPane->mine = new Ui::TexMap(pPicture->GetMaterial()->GetTexture(0));
+                } else {
+                    luma::draw::letGo(pPane->held);
+                }
+                pPane->held = pTexture;
+                pPane->mine->Set(pTexture->site());
+                pPicture->GetMaterial()->SetTexture(0, *pPane->mine);
+                return LUMA_OK;
+            }
+
             // ---- Ends ----
 
             void endPanes(LumaHandle screen, bool restore) {
@@ -467,6 +816,7 @@ namespace luma {
                     if (restore) {
                         rPane.pane->SetVisible(rPane.visible);
                     }
+                    restoreTexture(rPane, restore);
                     rPane = Pane();
                 }
                 while (sPaneHigh > 0 && sPanes.at(sPaneHigh - 1).handle == 0) {
@@ -1607,6 +1957,9 @@ namespace luma {
                 svcPanelVisible,
                 svcPanelClose,
                 svcSetTitleBadge,
+                svcToast,
+                svcSetVanillaHudVisible,
+                svcSetPaneTexture,
             };
 
             // The service's rows (services/registry.md 11: ui's block, 570-619).
@@ -1621,6 +1974,8 @@ namespace luma {
             // The mod's stop (or its taking out): its screens stop drawing.
             void modGone(void* pUser, const LumaMod* pMod) {
                 (void)pUser;
+                dropToasts(pMod);
+                dropHud(pMod);
                 // Its panels go; its badge gives the line back to the one before it.
                 for (u32 i = 0; i < sPanelHigh; i++) {
                     if (sPanelSlots.at(i).handle != 0 && sPanelSlots.at(i).mod == pMod) {
@@ -1883,6 +2238,113 @@ namespace luma {
                     ppLink = &pMade->next;
                 }
             }
+        }
+
+        namespace toasts {
+            const Toast& at(s32 i) {
+                return sOnScreen[i];
+            }
+
+            void hold(s32 i, bool held) {
+                sOnScreen[i].held = held;
+            }
+
+            s32 step() {
+                const s64 now = NebulaClock::nowNs();
+                // At most a tenth of a second a step: a toast waits out a load or a stall, it is not skipped.
+                f32 ms = sToastNs == 0 ? 0.0f : static_cast< f32 >(now - sToastNs) / 1000000.0f;
+                ms = ms < 0.0f ? 0.0f : ms > 100.0f ? 100.0f : ms;
+                sToastNs = now;
+                for (Toast& rToast : sOnScreen) {
+                    if (rToast.mod != nullptr && !rToast.held) {
+                        rToast.ms += ms;
+                        if (rToast.ms >= cInMs + rToast.hold + cOutMs) {
+                            freeToast(rToast);
+                        }
+                    }
+                }
+                // The places are kept packed from the top; a waiting toast takes the first free one.
+                s32 used = 0;
+                for (s32 i = 0; i < cShown; i++) {
+                    if (sOnScreen[i].mod != nullptr) {
+                        if (used != i) {
+                            sOnScreen[used] = sOnScreen[i];
+                            sOnScreen[i].mod = nullptr;
+                            sOnScreen[i].icon = nullptr;
+                        }
+                        used++;
+                    }
+                }
+                while (used < cShown) {
+                    Waiting* const pNext = nextToast();
+                    if (pNext == nullptr) {
+                        break;
+                    }
+                    sOnScreen[used] = pNext->toast;
+                    sOnScreen[used].held = false;
+                    sOnScreen[used].serial = ++sToastSerial;
+                    sLastServed = pNext->mod;
+                    pNext->mod = nullptr;
+                    if (luma::modlog::facts()) {
+                        char mod[160];
+                        char title[512];
+                        char utf8[400];
+                        luma::modlog::jsonString(mod, sizeof(mod), sKernel->mod_id(sOnScreen[used].mod));
+                        luma::modlog::toUtf8(utf8, sizeof(utf8), sOnScreen[used].title);
+                        luma::modlog::jsonString(title, sizeof(title), utf8);
+                        char json[720];
+                        nebula_snprintf(json, sizeof(json), "{\"mod\":%s,\"title\":%s,\"place\":%d}", mod, title, used);
+                        luma::modlog::fact("ui.toast_shown", json);
+                    }
+                    used++;
+                }
+                if (used == 0) {
+                    sToastNs = 0;
+                }
+                return used;
+            }
+        }
+
+        void paintHeld() {
+            for (u32 i = 0; i < sPaneHigh; i++) {
+                Pane& rPane = sPanes.at(i);
+                if (rPane.handle != 0 && rPane.held != nullptr) {
+                    rPane.pane->GetMaterial()->SetTexture(0, *rPane.mine);
+                }
+            }
+        }
+
+        bool hudHidden(const LayoutActor* pActor) {
+            const u32 parts = sHudHidden;
+            if (parts == 0 || !MR::isExistSceneObj(SceneObj_GameSceneLayoutHolder)) {
+                return false;
+            }
+            const GameSceneLayoutHolder* const pHolder = MR::getGameSceneLayoutHolder();
+            const CounterLayoutController* const pCounters = pHolder->mCounterLayoutCtrl;
+            const MarioMeter* const pHealth = pHolder->mMarioMeter;
+            const MarioSubMeter* const pSub = pHolder->mMarioSubMeter;
+            // Each part's layouts: the health wheel and the sub meter are made of more than one.
+            const struct {
+                u32 mPart;
+                const LayoutActor* mActor;
+            } cParts[] = {
+                {LUMA_UI_HUD_HEALTH, pHealth != nullptr ? reinterpret_cast< const LayoutActor* >(pHealth->mHitPointMeter) : nullptr},
+                {LUMA_UI_HUD_HEALTH, pHealth != nullptr ? reinterpret_cast< const LayoutActor* >(pHealth->mSuddenDeathMeter) : nullptr},
+                {LUMA_UI_HUD_AIR, pSub != nullptr ? reinterpret_cast< const LayoutActor* >(pSub->mFlyMeter) : nullptr},
+                {LUMA_UI_HUD_AIR, pSub != nullptr ? reinterpret_cast< const LayoutActor* >(pSub->mAirMeter) : nullptr},
+                {LUMA_UI_HUD_STAR_BITS, pCounters != nullptr ? pCounters->mStarPieceCounter : nullptr},
+                {LUMA_UI_HUD_COINS, pCounters != nullptr ? pCounters->mCoinCounter : nullptr},
+                {LUMA_UI_HUD_LIVES, pCounters != nullptr ? pCounters->mPlayerLeft : nullptr},
+                {LUMA_UI_HUD_STARS, pCounters != nullptr ? pCounters->mStarCounter : nullptr},
+                {LUMA_UI_HUD_PURPLE_COINS, pHolder->mPurpleCoinCounter},
+                {LUMA_UI_HUD_NOTES, pHolder->mNoteCounter},
+            };
+            for (const auto& rPart : cParts) {
+                if (rPart.mActor == pActor) {
+                    return (parts & (1u << rPart.mPart)) != 0;
+                }
+            }
+            return false;
         }
 
         const LumaServiceProvider* provider() { return &cProvider; }

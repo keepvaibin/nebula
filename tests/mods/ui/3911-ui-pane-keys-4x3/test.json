@@ -1,0 +1,180 @@
+{
+  "harness": 1,
+  "name": "3911-ui-pane-keys-4x3",
+  "about": "ui 1.5 on the HUD (4x3): every HUD part hidden and two shown again, a mod's picture in a layout's picture pane, pad inputs and chords in a corner panel; pictures.",
+  "proves": [
+    "ui.open"
+  ],
+  "mods": [
+    "../mods/ju-toast",
+    "../mods/ju-toast-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 90,
+      "picture": "hud"
+    },
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3902
+      ]
+    },
+    {
+      "at": 180,
+      "picture": "hidden"
+    },
+    {
+      "at": 200,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3903
+      ]
+    },
+    {
+      "at": 260,
+      "picture": "two"
+    },
+    {
+      "at": 280,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3904
+      ]
+    },
+    {
+      "at": 340,
+      "picture": "texture"
+    },
+    {
+      "at": 360,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3905
+      ]
+    },
+    {
+      "at": 380,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3906
+      ]
+    },
+    {
+      "at": 460,
+      "picture": "keys"
+    },
+    {
+      "at": 480,
+      "take_out": "ju-toast"
+    },
+    {
+      "at": 560,
+      "picture": "out"
+    },
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ju-toast.bad_part",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.hide_all",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.show_health",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.show_bits",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.open",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.set_texture",
+      "is": 1
+    },
+    {
+      "fact": "mod.ju-toast.on_text_pane",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.ended_pane",
+      "is": -3
+    },
+    {
+      "fact": "mod.ju-toast.bad_texture",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.unset_texture",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.set_again",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.panel",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.chord_rows",
+      "is": 0
+    },
+    {
+      "fact": "mod.ju-toast.five_parts",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast.bare_alone",
+      "is": -1
+    },
+    {
+      "fact": "mod.ju-toast-b.hide_lives",
+      "is": 0
+    },
+    {
+      "fact": "ui.hud",
+      "has": {
+        "hidden": 255
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.hud",
+      "has": {
+        "hidden": 16
+      },
+      "when": "last"
+    }
+  ],
+  "window": [
+    1440,
+    1080
+  ]
+}

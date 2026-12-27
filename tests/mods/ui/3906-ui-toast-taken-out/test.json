@@ -1,0 +1,75 @@
+{
+  "harness": 1,
+  "name": "3906-ui-toast-taken-out",
+  "about": "Toasts waiting and on screen as their mod is taken out: its own leave at once, the other mod's go on; the stage goes on.",
+  "proves": [
+    "ui.open"
+  ],
+  "mods": [
+    "../mods/ju-toast",
+    "../mods/ju-toast-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        3901
+      ]
+    },
+    {
+      "at": 180,
+      "picture": "before"
+    },
+    {
+      "at": 200,
+      "take_out": "ju-toast"
+    },
+    {
+      "at": 230,
+      "picture": "after"
+    },
+    {
+      "at": 900,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast",
+        "title": "Lap saved",
+        "place": 0
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast-b",
+        "title": "B3"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "has": {
+        "mod": "ju-toast-b",
+        "title": "B3"
+      },
+      "when": "last"
+    },
+    {
+      "fact": "ui.toast_shown",
+      "count": 5
+    }
+  ]
+}
