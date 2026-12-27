@@ -1,0 +1,124 @@
+{
+  "harness": 1,
+  "name": "4120-inspect-volumes",
+  "about": "inspect 1.1 in EggStarGalaxy: areas, hit sensors, rails, stage switches and handles, checked against each other; refusals.",
+  "proves": [
+    "services.inspect"
+  ],
+  "mods": [
+    "../mods/ji-more"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 300,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4101
+      ]
+    },
+    {
+      "at": 360,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ji-more.areas",
+      "is": 0
+    },
+    {
+      "fact": "mod.ji-more.areas_any",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.areas_named",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.areas_sane",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.actors",
+      "is": 0
+    },
+    {
+      "fact": "mod.ji-more.all_answer",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.with_sensor_any",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.same_actor",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.rails_any",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.rails_whole",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.rail_start_on_first_point",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.switch_unset",
+      "is": 0
+    },
+    {
+      "fact": "mod.ji-more.switches",
+      "is": 0
+    },
+    {
+      "fact": "mod.ji-more.switches_agree",
+      "is": 1
+    },
+    {
+      "fact": "mod.ji-more.areas_null_count",
+      "is": -1
+    },
+    {
+      "fact": "mod.ji-more.past_end",
+      "is": -1
+    },
+    {
+      "fact": "mod.ji-more.nan_coord",
+      "is": -1
+    },
+    {
+      "fact": "mod.ji-more.unknown_sensors",
+      "is": -7
+    },
+    {
+      "fact": "mod.ji-more.unknown_actor",
+      "is": -7
+    },
+    {
+      "fact": "mod.ji-more.null_actor_out",
+      "is": -1
+    },
+    {
+      "fact": "mod.ji-more.switch_unset_on",
+      "is": 0
+    },
+    {
+      "fact": "mod.ji-more.switch_bad_zone",
+      "is": -1
+    },
+    {
+      "fact": "mod.ji-more.switch_null",
+      "is": -1
+    }
+  ]
+}

@@ -2,6 +2,8 @@
   "harness": 1,
   "tests": [
     "7101-inspect-look",
-    "7102-inspect-grand-stars"
+    "7102-inspect-grand-stars",
+    "4120-inspect-volumes",
+    "4121-inspect-volumes-observatory"
   ]
 }
