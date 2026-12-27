@@ -3486,9 +3486,10 @@ void RenderCore::count_fade_pops() {
     fades_frame_[0] = fades_frame_[1];
 }
 
-void RenderCore::walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame) {
+void RenderCore::walk_copy_frame(std::uint32_t target, std::uint32_t channels, bool before_frame, bool wide) {
     FramePassRequest request{};
     request.key = target;
+    request.wide = wide;
     if (walk_.between) {
         request.key |= kGeneratedPicture;
         note_generated_written(target);
@@ -3586,7 +3587,7 @@ void RenderCore::walk_pass(ListData& now, std::uint32_t p, std::uint32_t& target
             for (std::uint32_t q = 0; q < p && before_frame; ++q) {
                 before_frame = list.passes[q].kind == NEBULA_PASS_COPY_FRAME;
             }
-            walk_copy_frame(pass.target, pass.channels, before_frame);
+            walk_copy_frame(pass.target, pass.channels, before_frame, (pass.arg0 & NEBULA_COPY_WIDE) != 0u);
             if ((pass.arg0 & NEBULA_COPY_XR_EYE) != 0u && !walk_.between) {
                 renderer_.xr_eye(pass.target, (pass.arg0 >> NEBULA_COPY_XR_EYE_SHIFT) & 1u, pass.arg1);
             }

@@ -330,7 +330,7 @@ void SceneFunction::executeDrawImageEffect() {
 void SceneFunction::executeDrawList2DNormal() {
     MR::drawInitFor2DModel();
     // The lens flare's models, the list's only ones, as much as the sight of their bright object lets them show.
-    // svc.viewport and svc.xr: the flare is one camera's, over one screen; with views it is not drawn.
+    // svc.viewport and svc.xr: each view draws its own over its picture (LensFlareDirector::drawViewFlare).
     if (!luma::viewport::on()) {
         const bool flare = MR::beginLensFlareDraw();
         CategoryList::drawOpa(MR::DrawBufferType_Model3DFor2D);

@@ -1,6 +1,9 @@
 {
   "harness": 1,
   "tests": [
-    "7110-xr-stereo"
+    "7110-xr-stereo",
+    "7111-xr-vk-extension",
+    "7112-xr-vk-missing",
+    "7113-xr-other-card"
   ]
 }

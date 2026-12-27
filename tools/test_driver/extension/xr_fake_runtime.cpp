@@ -8,9 +8,13 @@
 // headset). It draws nothing to anyone: its swapchain images are the program's own textures, and at frames 100 and 250 it
 // writes what each eye's holds as xr-eye-<frame>-<eye>.bmp beside the test's plan. Its own log lines start "[xr-fake]";
 // a call made out of order is a line with "violation".
+//
+// GALAXY_TEST_XR_FAKE makes it want what a device may not give: "vk-ext" a Vulkan extension every card has, "vk-missing"
+// one no card has, "other-card" another graphics card than the program draws on.
+
+// On Linux it takes Vulkan only (the program's one renderer there).
 
 #if defined(_WIN32)
-
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -19,17 +23,23 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <unknwn.h>
-#define VK_NO_PROTOTYPES
-#include <vulkan/vulkan.h>
 #define XR_USE_PLATFORM_WIN32
 #define XR_USE_GRAPHICS_API_D3D11
 #define XR_USE_GRAPHICS_API_D3D12
+#define FAKE_EXPORT __declspec(dllexport)
+#else
+#include <dlfcn.h>
+#define FAKE_EXPORT __attribute__((visibility("default")))
+#endif
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
 #define XR_USE_GRAPHICS_API_VULKAN
 #define XR_NO_PROTOTYPES
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <openxr/openxr_loader_negotiation.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -75,8 +85,10 @@ namespace {
         bool acquired = false, waited = false;
         std::uint32_t current = 0;
         std::uint32_t released = 0;
+#if defined(_WIN32)
         ID3D12Resource* d3d12[kImages] = {};
         ID3D11Texture2D* d3d11[kImages] = {};
+#endif
         VkImage vk[kImages] = {};
         VkDeviceMemory memory[kImages] = {};
     };
@@ -97,11 +109,14 @@ namespace {
         bool in_frame = false;
         bool waited = false;
         std::uint64_t frames = 0;
+        std::chrono::steady_clock::time_point ended{};  // the last xrEndFrame of this session
         std::deque<XrSessionState> states;
         std::vector<std::string> paths;  // XrPath is index + 1
+#if defined(_WIN32)
         ID3D12Device* device12 = nullptr;
         ID3D12CommandQueue* queue12 = nullptr;
         ID3D11Device* device11 = nullptr;
+#endif
         Vk vk;
         std::vector<Swapchain*> chains;
     } rt;
@@ -179,6 +194,7 @@ namespace {
 
     bool make_images(Swapchain& chain) {
         for (std::uint32_t i = 0; i < kImages; ++i) {
+#if defined(_WIN32)
             if (rt.device12 != nullptr) {
                 D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
                 D3D12_RESOURCE_DESC desc{};
@@ -206,7 +222,9 @@ namespace {
                 if (FAILED(rt.device11->CreateTexture2D(&desc, nullptr, &chain.d3d11[i]))) {
                     return false;
                 }
-            } else {
+            } else
+#endif
+            {
                 VK_DEVICE_FN(vkCreateImage);
                 VK_DEVICE_FN(vkGetImageMemoryRequirements);
                 VK_DEVICE_FN(vkAllocateMemory);
@@ -242,9 +260,14 @@ namespace {
 
     // Read from the system's block, not the C library's copy of it: a test sets these while the runtime is loaded.
     std::string environment(const char* name) {
+#if defined(_WIN32)
         char value[2048];
         const DWORD length = GetEnvironmentVariableA(name, value, sizeof(value));
         return length == 0u || length >= sizeof(value) ? std::string() : std::string(value, length);
+#else
+        const char* value = std::getenv(name);
+        return value == nullptr ? std::string() : std::string(value);
+#endif
     }
 
     std::string dump_folder() {
@@ -263,23 +286,29 @@ namespace {
 
     void write_bmp(const std::string& path, const std::uint8_t* rgba, std::uint32_t pitch, std::uint32_t width,
                    std::uint32_t height) {
+#if defined(_WIN32)
         FILE* file = nullptr;
         if (fopen_s(&file, path.c_str(), "wb") != 0 || file == nullptr) {
+#else
+        FILE* file = std::fopen(path.c_str(), "wb");
+        if (file == nullptr) {
+#endif
             return;
         }
         const std::uint32_t row = (width * 3u + 3u) & ~3u;
-        BITMAPFILEHEADER header{};
-        header.bfType = 0x4D42;
-        header.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
-        header.bfSize = header.bfOffBits + row * height;
-        BITMAPINFOHEADER info{};
-        info.biSize = sizeof(info);
-        info.biWidth = static_cast<LONG>(width);
-        info.biHeight = static_cast<LONG>(height);
-        info.biPlanes = 1;
-        info.biBitCount = 24;
-        std::fwrite(&header, sizeof(header), 1, file);
-        std::fwrite(&info, sizeof(info), 1, file);
+        std::uint8_t header[54] = {'B', 'M'};  // the file's header and the picture's, little-endian, 24 bits a pixel
+        const auto put = [&header](int at, std::uint32_t value) {
+            for (int i = 0; i < 4; ++i) {
+                header[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+            }
+        };
+        put(2, 54u + row * height);
+        put(10, 54u);
+        put(14, 40u);
+        put(18, width);
+        put(22, height);
+        put(26, 1u | (24u << 16));
+        std::fwrite(header, sizeof(header), 1, file);
         std::vector<std::uint8_t> line(row, 0);
         for (std::uint32_t y = height; y-- > 0u;) {
             const std::uint8_t* from = rgba + static_cast<std::size_t>(y) * pitch;
@@ -295,6 +324,7 @@ namespace {
 
     void dump(Swapchain& chain, const std::string& path) {
         const std::uint32_t image = chain.released;
+#if defined(_WIN32)
         if (rt.device12 != nullptr) {
             ID3D12Resource* source = chain.d3d12[image];
             const D3D12_RESOURCE_DESC desc = source->GetDesc();
@@ -369,7 +399,9 @@ namespace {
                 staging->Release();
             }
             context->Release();
-        } else {
+        } else
+#endif
+        {
             VK_DEVICE_FN(vkCreateBuffer);
             VK_DEVICE_FN(vkDestroyBuffer);
             VK_DEVICE_FN(vkGetBufferMemoryRequirements);
@@ -439,17 +471,21 @@ namespace {
 #define FAKE(name) XrResult XRAPI_CALL name
 
     FAKE(EnumerateInstanceExtensionProperties)(const char*, std::uint32_t room, std::uint32_t* count, XrExtensionProperties* out) {
-        const char* names[] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME, XR_KHR_D3D11_ENABLE_EXTENSION_NAME,
-                               XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
-        *count = 3u;
+        const char* names[] = {
+#if defined(_WIN32)
+            XR_KHR_D3D12_ENABLE_EXTENSION_NAME, XR_KHR_D3D11_ENABLE_EXTENSION_NAME,
+#endif
+            XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
+        const auto have = static_cast<std::uint32_t>(sizeof(names) / sizeof(names[0]));
+        *count = have;
         if (room == 0u) {
             return XR_SUCCESS;
         }
-        if (room < 3u) {
+        if (room < have) {
             return XR_ERROR_SIZE_INSUFFICIENT;
         }
-        for (std::uint32_t i = 0; i < 3u; ++i) {
-            strcpy_s(out[i].extensionName, names[i]);
+        for (std::uint32_t i = 0; i < have; ++i) {
+            std::snprintf(out[i].extensionName, sizeof(out[i].extensionName), "%s", names[i]);
             out[i].extensionVersion = 1u;
         }
         return XR_SUCCESS;
@@ -480,7 +516,7 @@ namespace {
 
     FAKE(GetInstanceProperties)(XrInstance, XrInstanceProperties* out) {
         out->runtimeVersion = XR_MAKE_VERSION(1, 0, 0);
-        strcpy_s(out->runtimeName, "Nebula test runtime");
+        std::snprintf(out->runtimeName, sizeof(out->runtimeName), "%s", "Nebula test runtime");
         return XR_SUCCESS;
     }
 
@@ -502,6 +538,7 @@ namespace {
         return XR_SUCCESS;
     }
 
+#if defined(_WIN32)
     FAKE(GetD3D12GraphicsRequirementsKHR)(XrInstance, XrSystemId, XrGraphicsRequirementsD3D12KHR* out) {
         // Whatever card the program draws on: its own adapter is asked of the device at the session.
         out->adapterLuid = {};
@@ -520,13 +557,45 @@ namespace {
             out->adapterLuid.LowPart = std::strtoul(warp.c_str(), nullptr, 10);
             out->adapterLuid.HighPart = 0;
         }
+        if (environment("GALAXY_TEST_XR_FAKE") == "other-card") {
+            out->adapterLuid.LowPart ^= 0x5A5A5A5Au;
+        }
         return XR_SUCCESS;
     }
 
     FAKE(GetD3D11GraphicsRequirementsKHR)(XrInstance, XrSystemId, XrGraphicsRequirementsD3D11KHR* out) {
         out->adapterLuid = {};
+        if (environment("GALAXY_TEST_XR_FAKE") == "other-card") {
+            out->adapterLuid.LowPart = 0x5A5A5A5Au;
+        }
         out->minFeatureLevel = D3D_FEATURE_LEVEL_11_0;
         return XR_SUCCESS;
+    }
+
+#endif
+
+    XrResult names(const std::string& text, std::uint32_t room, std::uint32_t* count, char* out) {
+        *count = static_cast<std::uint32_t>(text.size() + 1u);
+        if (room == 0u) {
+            return XR_SUCCESS;
+        }
+        if (room < *count) {
+            return XR_ERROR_SIZE_INSUFFICIENT;
+        }
+        std::memcpy(out, text.c_str(), *count);
+        return XR_SUCCESS;
+    }
+
+    FAKE(GetVulkanInstanceExtensionsKHR)(XrInstance, XrSystemId, std::uint32_t room, std::uint32_t* count, char* out) {
+        const std::string wanted = environment("GALAXY_TEST_XR_FAKE") == "vk-ext" ? "VK_KHR_external_memory_capabilities" : "";
+        return names(wanted, room, count, out);
+    }
+
+    FAKE(GetVulkanDeviceExtensionsKHR)(XrInstance, XrSystemId, std::uint32_t room, std::uint32_t* count, char* out) {
+        const std::string fake = environment("GALAXY_TEST_XR_FAKE");
+        const std::string wanted = fake == "vk-ext" ? "VK_KHR_shader_draw_parameters VK_KHR_external_memory"
+                                   : fake == "vk-missing" ? "VK_NEBULA_not_there" : "";
+        return names(wanted, room, count, out);
     }
 
     FAKE(GetVulkanGraphicsRequirementsKHR)(XrInstance, XrSystemId, XrGraphicsRequirementsVulkanKHR* out) {
@@ -536,10 +605,16 @@ namespace {
     }
 
     FAKE(GetVulkanGraphicsDeviceKHR)(XrInstance, XrSystemId, VkInstance instance, VkPhysicalDevice* out) {
+#if defined(_WIN32)
         const HMODULE library = LoadLibraryW(L"vulkan-1.dll");
         rt.vk.gipa = library == nullptr
             ? nullptr
             : reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(library, "vkGetInstanceProcAddr"));
+#else
+        void* const library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        rt.vk.gipa = library == nullptr ? nullptr
+                                        : reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
+#endif
         if (rt.vk.gipa == nullptr) {
             return XR_ERROR_RUNTIME_FAILURE;
         }
@@ -558,6 +633,9 @@ namespace {
                 break;
             }
         }
+        if (environment("GALAXY_TEST_XR_FAKE") == "other-card") {
+            *out = reinterpret_cast<VkPhysicalDevice>(static_cast<std::uintptr_t>(0x5A5Au));  // only ever compared
+        }
         return XR_SUCCESS;
     }
 
@@ -566,6 +644,7 @@ namespace {
             return violation("a session without a device or a second one");
         }
         const auto* head = static_cast<const XrBaseInStructure*>(info->next);
+#if defined(_WIN32)
         if (head->type == XR_TYPE_GRAPHICS_BINDING_D3D12_KHR) {
             const auto* binding = reinterpret_cast<const XrGraphicsBindingD3D12KHR*>(head);
             rt.device12 = binding->device;
@@ -574,7 +653,9 @@ namespace {
         } else if (head->type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR) {
             rt.device11 = reinterpret_cast<const XrGraphicsBindingD3D11KHR*>(head)->device;
             say("session on Direct3D 11");
-        } else if (head->type == XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR) {
+        } else
+#endif
+        if (head->type == XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR) {
             const auto* binding = reinterpret_cast<const XrGraphicsBindingVulkanKHR*>(head);
             rt.vk.device = binding->device;
             rt.vk.physical = binding->physicalDevice;
@@ -606,9 +687,12 @@ namespace {
             rt.vk.pool = VK_NULL_HANDLE;
         }
         rt.session = rt.begun = rt.in_frame = rt.waited = false;
+        rt.ended = {};
+#if defined(_WIN32)
         rt.device12 = nullptr;
         rt.queue12 = nullptr;
         rt.device11 = nullptr;
+#endif
         rt.states.clear();
         say("session destroyed");
         return XR_SUCCESS;
@@ -764,14 +848,13 @@ namespace {
     }
 
     FAKE(EnumerateSwapchainFormats)(XrSession, std::uint32_t room, std::uint32_t* count, std::int64_t* out) {
-        std::int64_t formats[2];
-        if (rt.vk.device != VK_NULL_HANDLE) {
-            formats[0] = VK_FORMAT_R8G8B8A8_SRGB;
-            formats[1] = VK_FORMAT_R8G8B8A8_UNORM;
-        } else {
+        std::int64_t formats[2] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM};
+#if defined(_WIN32)
+        if (rt.vk.device == VK_NULL_HANDLE) {
             formats[0] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
             formats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
         }
+#endif
         *count = 2u;
         if (room >= 2u) {
             out[0] = formats[0];
@@ -798,8 +881,10 @@ namespace {
     FAKE(DestroySwapchain)(XrSwapchain handle) {
         auto* chain = static_cast<Swapchain*>(pointer_of(handle));
         for (std::uint32_t i = 0; i < kImages; ++i) {
+#if defined(_WIN32)
             if (chain->d3d12[i] != nullptr) chain->d3d12[i]->Release();
             if (chain->d3d11[i] != nullptr) chain->d3d11[i]->Release();
+#endif
             if (chain->vk[i] != VK_NULL_HANDLE) {
                 VK_DEVICE_FN(vkDestroyImage);
                 VK_DEVICE_FN(vkFreeMemory);
@@ -826,11 +911,14 @@ namespace {
             return room == 0u ? XR_SUCCESS : XR_ERROR_SIZE_INSUFFICIENT;
         }
         for (std::uint32_t i = 0; i < kImages; ++i) {
+#if defined(_WIN32)
             if (out[0].type == XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR) {
                 reinterpret_cast<XrSwapchainImageD3D12KHR*>(out)[i].texture = chain->d3d12[i];
             } else if (out[0].type == XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR) {
                 reinterpret_cast<XrSwapchainImageD3D11KHR*>(out)[i].texture = chain->d3d11[i];
-            } else {
+            } else
+#endif
+            {
                 reinterpret_cast<XrSwapchainImageVulkanKHR*>(out)[i].image = chain->vk[i];
             }
         }
@@ -898,6 +986,15 @@ namespace {
             return violation("end frame without begin");
         }
         rt.in_frame = false;
+        // Frames go on while the program loads: a second without one is what a runtime takes for a program that hangs.
+        const auto now = std::chrono::steady_clock::now();
+        if (rt.ended != std::chrono::steady_clock::time_point{}) {
+            const auto gap = std::chrono::duration_cast<std::chrono::milliseconds>(now - rt.ended).count();
+            if (gap > 1000) {
+                say("long gap between frames, ms and frame", gap, static_cast<long long>(rt.frames));
+            }
+        }
+        rt.ended = now;
         const bool dumped = rt.frames == 100u || rt.frames == 250u;
         if (info->layerCount == 1u) {
             const auto* layer = reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[0]);
@@ -939,8 +1036,11 @@ namespace {
         static const Entry entries[] = {
             ENTRY(EnumerateInstanceExtensionProperties), ENTRY(CreateInstance), ENTRY(DestroyInstance),
             ENTRY(GetInstanceProperties), ENTRY(GetSystem), ENTRY(EnumerateViewConfigurationViews),
+#if defined(_WIN32)
             ENTRY(GetD3D12GraphicsRequirementsKHR), ENTRY(GetD3D11GraphicsRequirementsKHR),
+#endif
             ENTRY(GetVulkanGraphicsRequirementsKHR), ENTRY(GetVulkanGraphicsDeviceKHR), ENTRY(CreateSession),
+            ENTRY(GetVulkanInstanceExtensionsKHR), ENTRY(GetVulkanDeviceExtensionsKHR),
             ENTRY(DestroySession), ENTRY(PollEvent), ENTRY(BeginSession), ENTRY(EndSession), ENTRY(CreateReferenceSpace),
             ENTRY(DestroySpace), ENTRY(CreateActionSet), ENTRY(DestroyActionSet), ENTRY(CreateAction), ENTRY(StringToPath),
             ENTRY(SuggestInteractionProfileBindings), ENTRY(AttachSessionActionSets), ENTRY(CreateActionSpace),
@@ -962,7 +1062,7 @@ namespace {
 }  // namespace
 
 // The unit test's look at what was said: the lines holding `part`.
-extern "C" __declspec(dllexport) int nebula_xr_fake_count(const char* part) {
+extern "C" FAKE_EXPORT int nebula_xr_fake_count(const char* part) {
     int count = 0;
     for (std::size_t at = sLines.find(part); at != std::string::npos; at = sLines.find(part, at + 1u)) {
         ++count;
@@ -970,7 +1070,7 @@ extern "C" __declspec(dllexport) int nebula_xr_fake_count(const char* part) {
     return count;
 }
 
-extern "C" __declspec(dllexport) XrResult XRAPI_CALL xrNegotiateLoaderRuntimeInterface(const XrNegotiateLoaderInfo* loader,
+extern "C" FAKE_EXPORT XrResult XRAPI_CALL xrNegotiateLoaderRuntimeInterface(const XrNegotiateLoaderInfo* loader,
                                                                                        XrNegotiateRuntimeRequest* request) {
     if (loader == nullptr || request == nullptr || loader->structType != XR_LOADER_INTERFACE_STRUCT_LOADER_INFO ||
         request->structType != XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST) {
@@ -981,5 +1081,3 @@ extern "C" __declspec(dllexport) XrResult XRAPI_CALL xrNegotiateLoaderRuntimeInt
     request->getInstanceProcAddr = GetInstanceProcAddr;
     return XR_SUCCESS;
 }
-
-#endif

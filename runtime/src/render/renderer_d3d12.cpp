@@ -1797,7 +1797,7 @@ void RendererD3D12::apply_window_size() {
     }
     // HDR output keeps the scene's light past white: the scene's targets in the wide format (float_scene_), the post
     // chain's pictures with them.
-    const bool float_wanted = hdr_active_ && post_process_.ready();
+    const bool float_wanted = (hdr_active_ || test_wide_scene()) && post_process_.ready();
     const bool format_changes = float_wanted != float_scene_;
     // The 3D scene's target alone in that format for a denoiser that takes light; not where the scene is drawn in a wide
     // target of its own, whose camera writes ten bits (begin_wide_scene).
@@ -2506,6 +2506,13 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
         // Streamline tracks queues through its device proxy.
         d3d_check(streamline::queue_device(device_.Get())->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_)),
                   "CreateCommandQueue");
+        {
+            galaxy::xr::Graphics graphics;  // what svc.xr's start holds the headset's runtime against
+            graphics.api = galaxy::xr::Api::D3D12;
+            graphics.device = device_.Get();
+            graphics.queue = queue_.Get();
+            galaxy::xr::set_device(graphics);
+        }
         d3d_check(
             queue_->GetTimestampFrequency(&timestamp_frequency_),
             "GetTimestampFrequency");
@@ -7276,7 +7283,12 @@ bool RendererD3D12::draw_frame_pass(
     FramePassTarget& dest = frame_pass_targets_[dest_key];
     // The frame shown keeps the scene's light past white with HDR output (float_scene_); a texture the game reads is
     // levels, as its copies always were.
-    const DXGI_FORMAT dest_format = params.channels == kCopyLayoutDisplay ? scene_color_format() : kSceneColorFormat;
+    const DXGI_FORMAT dest_format =
+        params.channels == kCopyLayoutDisplay || params.wide ? scene_color_format() : kSceneColorFormat;
+    if (static bool said = false; !said && params.wide && dest_format != kSceneColorFormat) {
+        said = true;  // the tests' word that a view's copy keeps the light past white
+        std::fprintf(stderr, "[viewport] a view's picture keeps the light past white\n");
+    }
     const bool created =
         !dest.texture || dest.width != w || dest.height != h || dest.texture->GetDesc().Format != dest_format;
     if (created) {

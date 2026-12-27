@@ -7,6 +7,7 @@
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/xr_bridge.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/renderer_choice.h"
@@ -633,6 +634,18 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
             instance_extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
         }
         swapchain_colorspace_ = true;
+    }
+    // What the headset's runtime wants of the instance and the device (svc.xr), asked only when a mod that uses it is on
+    // at the start: a name this system does not have is left out, and xr's start says which.
+    std::vector<std::string> xr_instance;
+    std::vector<std::string> xr_device;
+    (void)galaxy::xr::vulkan_extensions(xr_instance, xr_device);
+    for (const std::string& name : xr_instance) {
+        if (has_instance_extension(name.c_str()) &&
+            std::none_of(instance_extensions.begin(), instance_extensions.end(),
+                         [&](const char* have) { return name == have; })) {
+            instance_extensions.push_back(name.c_str());
+        }
     }
     VkInstanceCreateInfo instance_info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     instance_info.pApplicationInfo = &app;
@@ -1678,6 +1691,12 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     device_info.enabledExtensionCount = static_cast<std::uint32_t>(device_extensions.size());
     device_info.ppEnabledExtensionNames = device_extensions.data();
     device_info.pEnabledFeatures = xess_upscaling_ ? nullptr : &enabled;
+    for (const std::string& name : xr_device) {
+        if (has_device_extension(physical_, name.c_str())) {
+            device_extensions.push_back(name.c_str());
+            std::fprintf(stderr, "[xr] vulkan extension %s taken for the headset's runtime\n", name.c_str());
+        }
+    }
     std::sort(device_extensions.begin(), device_extensions.end(), [](const char* a, const char* b) { return std::strcmp(a, b) < 0; });
     device_extensions.erase(std::unique(device_extensions.begin(), device_extensions.end(),
                                         [](const char* a, const char* b) { return std::strcmp(a, b) == 0; }),
@@ -1700,6 +1719,18 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     loss_was_simulated_ = false;
     pipeline_barrier2_ = sync2_core ? vkCmdPipelineBarrier2 : sync2_extension ? vkCmdPipelineBarrier2KHR : nullptr;
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+    {
+        // What svc.xr's start holds the headset's runtime against.
+        galaxy::xr::Graphics graphics;
+        graphics.api = galaxy::xr::Api::Vulkan;
+        graphics.vk_instance = instance_;
+        graphics.vk_physical_device = physical_;
+        graphics.vk_device = device_;
+        graphics.vk_queue_family = queue_family_;
+        std::vector<std::string> enabled(instance_extensions.begin(), instance_extensions.end());
+        enabled.insert(enabled.end(), device_extensions.begin(), device_extensions.end());
+        galaxy::xr::set_device(graphics, std::move(enabled));
+    }
     if (timeline_wanted) {
         timeline_value_ = core_12 ? vkGetSemaphoreCounterValue : vkGetSemaphoreCounterValueKHR;
         timeline_wait_ = core_12 ? vkWaitSemaphores : vkWaitSemaphoresKHR;

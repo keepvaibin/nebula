@@ -260,6 +260,18 @@ std::string_view layer_start_shader_source() noexcept {
     return std::string_view{kLayerStartPs, sizeof(kLayerStartPs) - 1u};
 }
 
+bool test_wide_scene() noexcept {
+    static const bool wide = [] {
+#if defined(_WIN32)
+        return GetEnvironmentVariableA("GALAXY_TEST_WIDE_SCENE", nullptr, 0) != 0 &&
+               GetEnvironmentVariableA("LUMA_HARNESS_PLAN", nullptr, 0) != 0;
+#else
+        return std::getenv("GALAXY_TEST_WIDE_SCENE") != nullptr && std::getenv("LUMA_HARNESS_PLAN") != nullptr;
+#endif
+    }();
+    return wide;
+}
+
 SceneConversionShaderConstants make_scene_conversion_constants(std::uint8_t channels, float src_x, float src_y,
                                                                float step_x, float step_y, float limit_x,
                                                                float limit_y) noexcept {

@@ -495,7 +495,7 @@ void RendererVk::apply_window_size() {
     const unsigned samples = wanted_msaa_samples();
     // HDR output keeps the scene's light past white: the scene's sets in RGBA16F (float_scene_), the post chain's pictures
     // with them.
-    const bool float_wanted = swapchain_.hdr && post_.ready();
+    const bool float_wanted = (swapchain_.hdr || test_wide_scene()) && post_.ready();
     const bool format_changes = float_wanted != float_scene_;
     // The 3D scene's set alone in that format for a denoiser that takes light (RendererD3D12::apply_window_size).
     const bool light_wanted = !float_wanted && denoiser_takes_light() && !scene_wide(config);
@@ -4152,8 +4152,13 @@ bool RendererVk::draw_frame_pass(const FramePassRequest& params, TextureStore& t
     }
     // The frame shown keeps the scene's light past white with HDR output (float_scene_); a texture the game reads is
     // levels, as its copies always were.
-    const VkFormat dest_format = params.channels == kCopyLayoutDisplay && float_scene_ ? VK_FORMAT_R16G16B16A16_SFLOAT
-                                                                                      : vk::kSceneColorFormat;
+    const VkFormat dest_format = (params.channels == kCopyLayoutDisplay || params.wide) && float_scene_
+                                     ? VK_FORMAT_R16G16B16A16_SFLOAT
+                                     : vk::kSceneColorFormat;
+    if (static bool said = false; !said && params.wide && float_scene_) {
+        said = true;  // the tests' word that a view's copy keeps the light past white
+        std::fprintf(stderr, "[viewport] a view's picture keeps the light past white\n");
+    }
     if (!dest.texture || dest.width != w || dest.height != h || dest.texture->format != dest_format) {
         if (dest.texture) {
             retire(std::move(dest.texture));

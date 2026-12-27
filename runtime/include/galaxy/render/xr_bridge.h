@@ -12,6 +12,8 @@
 // xrEndFrame), so a runtime's use of the graphics queue never meets the renderer's.
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 struct NebulaXrSample;
 
@@ -31,9 +33,24 @@ namespace galaxy::xr {
         std::uint32_t vk_queue_index = 0;
     };
 
+    // A mod that imports svc.xr is on as the program starts, said before the renderer makes its device: only then may
+    // vulkan_extensions load a runtime.
+    void expect();
+    // The Vulkan extensions the runtime wants on the instance and on the device (xrGetVulkanInstanceExtensionsKHR,
+    // xrGetVulkanDeviceExtensionsKHR); false: none asked for (no mod expects it, or no runtime or headset answers).
+    // Asked of the runtime once, and it is let go again.
+    [[nodiscard]] bool vulkan_extensions(std::vector<std::string>& instance, std::vector<std::string>& device);
+    // The renderer's device as it was made, with the Vulkan extensions enabled on its instance and device: start checks
+    // the runtime against it. release_graphics forgets it.
+    void set_device(const Graphics& graphics, std::vector<std::string> vk_extensions = {});
+    // Why the last start could not use this device, as a row of NebulaText for the player, for some seconds after it;
+    // else empty.
+    [[nodiscard]] std::string notice();
+
     // Whether a runtime is there to start: its manifest and library (loads nothing).
     [[nodiscard]] bool present();
-    // Loads the runtime and makes its instance and system; 0: started (already started: 0), else no runtime to use.
+    // Loads the runtime, makes its instance and system and holds it against the renderer's device (its graphics card,
+    // feature level and Vulkan extensions); 0: started (already started: 0), else no runtime to use here.
     [[nodiscard]] std::int32_t start();
     // The session's end: the render thread destroys it at its next frame.
     void stop();

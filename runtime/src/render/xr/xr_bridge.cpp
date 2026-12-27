@@ -42,6 +42,8 @@
 #include <openxr/openxr_loader_negotiation.h>
 
 #include <atomic>
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -260,6 +262,22 @@ namespace galaxy::xr {
 
         State state;
         std::atomic<bool> live{false};  // an instance stands
+
+        // What the renderer and the host said, whatever runtime stands.
+        struct Device {
+            std::mutex lock;
+            bool made = false;
+            Graphics graphics;
+            std::vector<std::string> vk_extensions;
+            bool expected = false;
+            bool asked = false;  // the runtime's Vulkan extensions were read
+            std::vector<std::string> wanted_instance;
+            std::vector<std::string> wanted_device;
+            const char* said = nullptr;  // the notice's row
+            std::chrono::steady_clock::time_point said_at{};
+        };
+
+        Device held;
 
         bool failure(const char* what, XrResult result) {
             if (XR_SUCCEEDED(result)) {
@@ -512,12 +530,140 @@ namespace galaxy::xr {
             return make_actions();
         }
 
-        // ---- The session (render thread) ----
+        // ---- What the runtime asks of the device ----
 
         template <typename T>
         bool extension(const char* name, T& out) {
             return load(name, out);
         }
+
+        // A runtime's list of extensions, given as one string with spaces between the names.
+        bool names_of(const char* function, std::vector<std::string>& out) {
+            PFN_xrGetVulkanInstanceExtensionsKHR get_names = nullptr;  // both functions have this shape
+            std::uint32_t count = 0;
+            if (!extension(function, get_names) || failure(function, get_names(state.instance, state.system, 0u, &count, nullptr)) ||
+                count > (1u << 16)) {
+                return false;
+            }
+            std::string text(count, '\0');
+            if (count != 0u && failure(function, get_names(state.instance, state.system, count, &count, text.data()))) {
+                return false;
+            }
+            out.clear();
+            std::size_t at = 0;
+            text.resize(std::strlen(text.c_str()));
+            while (at < text.size()) {
+                const std::size_t end = std::min(text.find(' ', at), text.size());
+                if (end != at) {
+                    out.push_back(text.substr(at, end - at));
+                }
+                at = end + 1u;
+            }
+            return true;
+        }
+
+        // Null: the device serves this runtime; else the notice's row, the log saying what in plain words.
+        const char* unfit(const Graphics& graphics, const std::vector<std::string>& enabled) {
+#if defined(_WIN32)
+            if (graphics.api == Api::D3D12 || graphics.api == Api::D3D11) {
+                const bool twelve = graphics.api == Api::D3D12;
+                LUID wanted{};
+                D3D_FEATURE_LEVEL least = D3D_FEATURE_LEVEL_11_0;
+                LUID luid{};
+                D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+                if (twelve) {
+                    PFN_xrGetD3D12GraphicsRequirementsKHR requirements = nullptr;
+                    XrGraphicsRequirementsD3D12KHR needs{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
+                    if (!state.has_d3d12 || !extension("xrGetD3D12GraphicsRequirementsKHR", requirements) ||
+                        failure("requirements", requirements(state.instance, state.system, &needs))) {
+                        std::fprintf(stderr, "[xr] the headset's runtime does not take Direct3D 12\n");
+                        return "Xr.NoFeature";
+                    }
+                    wanted = needs.adapterLuid;
+                    least = needs.minFeatureLevel;
+                    auto* one = static_cast<ID3D12Device*>(graphics.device);
+                    luid = one->GetAdapterLuid();
+                    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+                                                        D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_12_1};
+                    D3D12_FEATURE_DATA_FEATURE_LEVELS query{4u, levels, D3D_FEATURE_LEVEL_11_0};
+                    if (SUCCEEDED(one->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &query, sizeof(query)))) {
+                        level = query.MaxSupportedFeatureLevel;
+                    }
+                } else {
+                    PFN_xrGetD3D11GraphicsRequirementsKHR requirements = nullptr;
+                    XrGraphicsRequirementsD3D11KHR needs{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
+                    if (!state.has_d3d11 || !extension("xrGetD3D11GraphicsRequirementsKHR", requirements) ||
+                        failure("requirements", requirements(state.instance, state.system, &needs))) {
+                        std::fprintf(stderr, "[xr] the headset's runtime does not take Direct3D 11\n");
+                        return "Xr.NoFeature";
+                    }
+                    wanted = needs.adapterLuid;
+                    least = needs.minFeatureLevel;
+                    auto* one = static_cast<ID3D11Device*>(graphics.device);
+                    level = one->GetFeatureLevel();
+                    IDXGIDevice* dxgi = nullptr;
+                    IDXGIAdapter* adapter = nullptr;
+                    DXGI_ADAPTER_DESC card{};
+                    if (SUCCEEDED(one->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter))) {
+                        (void)adapter->GetDesc(&card);
+                    }
+                    if (adapter != nullptr) adapter->Release();
+                    if (dxgi != nullptr) dxgi->Release();
+                    luid = card.AdapterLuid;
+                }
+                const LUID none{};
+                if (std::memcmp(&wanted, &none, sizeof(LUID)) != 0 && std::memcmp(&wanted, &luid, sizeof(LUID)) != 0) {
+                    std::fprintf(stderr, "[xr] the headset is on another graphics card than Nebula draws with\n");
+                    return "Xr.OtherCard";
+                }
+                if (level < least) {
+                    std::fprintf(stderr, "[xr] the headset's runtime needs Direct3D feature level %x, this card has %x\n",
+                                 static_cast<unsigned>(least), static_cast<unsigned>(level));
+                    return "Xr.NoFeature";
+                }
+                return nullptr;
+            }
+#endif
+            if (graphics.api != Api::Vulkan) {
+                return "Xr.NoFeature";
+            }
+            PFN_xrGetVulkanGraphicsRequirementsKHR requirements = nullptr;
+            PFN_xrGetVulkanGraphicsDeviceKHR device_of = nullptr;
+            XrGraphicsRequirementsVulkanKHR needs{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR};
+            std::vector<std::string> instance_names;
+            std::vector<std::string> device_names;
+            if (!state.has_vulkan || !extension("xrGetVulkanGraphicsRequirementsKHR", requirements) ||
+                !extension("xrGetVulkanGraphicsDeviceKHR", device_of) ||
+                failure("requirements", requirements(state.instance, state.system, &needs)) ||
+                !names_of("xrGetVulkanInstanceExtensionsKHR", instance_names) ||
+                !names_of("xrGetVulkanDeviceExtensionsKHR", device_names)) {
+                std::fprintf(stderr, "[xr] the headset's runtime does not take Vulkan\n");
+                return "Xr.NoFeature";
+            }
+            VkPhysicalDevice wanted = VK_NULL_HANDLE;
+            if (failure("device", device_of(state.instance, state.system, static_cast<VkInstance>(graphics.vk_instance), &wanted)) ||
+                wanted != static_cast<VkPhysicalDevice>(graphics.vk_physical_device)) {
+                std::fprintf(stderr, "[xr] the headset is on another graphics card than Nebula draws with\n");
+                return "Xr.OtherCard";
+            }
+            instance_names.insert(instance_names.end(), device_names.begin(), device_names.end());
+            for (const std::string& name : instance_names) {
+                if (std::find(enabled.begin(), enabled.end(), name) == enabled.end()) {
+                    bool expected = false;
+                    {
+                        std::lock_guard<std::mutex> guard(held.lock);
+                        expected = held.asked;
+                    }
+                    std::fprintf(stderr, "[xr] the headset's runtime wants the Vulkan extension %s, which %s\n",
+                                 name.c_str(),
+                                 expected ? "this graphics device does not have" : "a restart with the mod on would ask for");
+                    return expected ? "Xr.NoFeature" : "Xr.Restart";
+                }
+            }
+            return nullptr;
+        }
+
+        // ---- The session (render thread) ----
 
         bool binding_and_session(const Graphics& graphics) {
             XrSessionCreateInfo info{XR_TYPE_SESSION_CREATE_INFO};
@@ -940,6 +1086,52 @@ namespace galaxy::xr {
         }
     }  // namespace
 
+    void expect() {
+        std::lock_guard<std::mutex> guard(held.lock);
+        held.expected = true;
+    }
+
+    bool vulkan_extensions(std::vector<std::string>& instance, std::vector<std::string>& wanted) {
+        {
+            std::lock_guard<std::mutex> guard(held.lock);
+            if (!held.expected || live.load(std::memory_order_acquire)) {
+                return false;
+            }
+            if (held.asked) {
+                instance = held.wanted_instance;
+                wanted = held.wanted_device;
+                return true;
+            }
+        }
+        // Before any device and any session: the runtime is loaded, asked and let go.
+        const bool read = make_instance() && state.has_vulkan &&
+                          names_of("xrGetVulkanInstanceExtensionsKHR", instance) &&
+                          names_of("xrGetVulkanDeviceExtensionsKHR", wanted);
+        destroy_instance();
+        if (read) {
+            std::lock_guard<std::mutex> guard(held.lock);
+            held.asked = true;
+            held.wanted_instance = instance;
+            held.wanted_device = wanted;
+        }
+        return read;
+    }
+
+    void set_device(const Graphics& graphics, std::vector<std::string> vk_extensions) {
+        std::lock_guard<std::mutex> guard(held.lock);
+        held.made = true;
+        held.graphics = graphics;
+        held.vk_extensions = std::move(vk_extensions);
+    }
+
+    std::string notice() {
+        std::lock_guard<std::mutex> guard(held.lock);
+        if (held.said == nullptr || std::chrono::steady_clock::now() - held.said_at > std::chrono::seconds(8)) {
+            return {};
+        }
+        return held.said;
+    }
+
     bool present() {
         if (live.load(std::memory_order_acquire)) {
             return true;
@@ -965,6 +1157,25 @@ namespace galaxy::xr {
             state.haptics.clear();
         }
         if (!make_instance()) {
+            destroy_instance();
+            return -1;
+        }
+        Graphics graphics;
+        std::vector<std::string> enabled;
+        bool made = false;
+        {
+            std::lock_guard<std::mutex> guard(held.lock);
+            made = held.made;
+            graphics = held.graphics;
+            enabled = held.vk_extensions;
+        }
+        const char* const fault = made ? unfit(graphics, enabled) : "Xr.NoFeature";
+        if (fault != nullptr) {
+            {
+                std::lock_guard<std::mutex> guard(held.lock);
+                held.said = fault;
+                held.said_at = std::chrono::steady_clock::now();
+            }
             destroy_instance();
             return -1;
         }
@@ -1060,6 +1271,10 @@ namespace galaxy::xr {
     }
 
     void release_graphics() {
+        {
+            std::lock_guard<std::mutex> guard(held.lock);
+            held.made = false;
+        }
         if (live.load(std::memory_order_acquire)) {
             destroy_session();
             lose("the renderer's device goes");
@@ -1070,6 +1285,10 @@ namespace galaxy::xr {
 #else  // no OpenXR here
 
 namespace galaxy::xr {
+    void expect() {}
+    bool vulkan_extensions(std::vector<std::string>&, std::vector<std::string>&) { return false; }
+    void set_device(const Graphics&, std::vector<std::string>) {}
+    std::string notice() { return {}; }
     bool present() { return false; }
     std::int32_t start() { return -1; }
     void stop() {}

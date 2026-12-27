@@ -1,0 +1,42 @@
+// Two views and then the stand-in headset opened and closed once, by the steps of play: run under each graphics setting,
+// the picture before and after each is the game's own.
+use svc.viewport
+use svc.xr
+
+var frames = 0
+var a: viewport.Region? = none
+var b: viewport.Region? = none
+
+hook after MarioActor::movement() {
+    frames += 1
+    if frames == 900 {
+        log fact "shot" "before"
+    }
+    if frames == 1200 {
+        a = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 })
+        b = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
+        log fact "added" a != none and b != none
+    }
+    if frames == 1800 {
+        log fact "shot" "two"
+    }
+    if frames == 2000 {
+        if let v = a { viewport.remove(v) }
+        if let v = b { viewport.remove(v) }
+    }
+    if frames == 2600 {
+        log fact "shot" "after"
+    }
+    if frames == 2800 {
+        log fact "started" xr.start()
+    }
+    if frames == 3400 {
+        log fact "shot" "stereo"
+    }
+    if frames == 3600 {
+        xr.stop()
+    }
+    if frames == 4200 {
+        log fact "shot" "after_xr"
+    }
+}

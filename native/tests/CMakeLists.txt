@@ -193,6 +193,8 @@ native_test(native_drawn_parts_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/drawn_pa
     "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"
     "${game_src}/LiveActor/ClippingActorInfo.cpp" "${game_src}/LiveActor/ClippingActorHolder.cpp"
     "${game_src}/LiveActor/ClippingGroupHolder.cpp" "${game_src}/LiveActor/Spine.cpp")
+# svc.viewport: every view's player counts in the view cubes (ViewGroupViews.hpp).
+native_test(native_view_group_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/view_group_tests.cpp")
 # svc.viewport: what only another view of the split screen sees runs and is drawn.
 native_test(native_view_clipping_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/view_clipping_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/clipping_world.cpp" "${game_src}/LiveActor/ClippingJudge.cpp"

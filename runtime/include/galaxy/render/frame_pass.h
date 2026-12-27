@@ -54,6 +54,7 @@ struct FramePassRequest {
     std::uint64_t key = 0;          // the texture (0: the frame shown)
     std::uint8_t channels = 0;      // NebulaTargetChannels
     bool display = false;           // the frame shown (frame_show), not a texture
+    bool wide = false;              // keep light past white, as the frame shown does with HDR output (NEBULA_COPY_WIDE)
 };
 struct DisplayTexture {
     gpu::TextureRef texture;  // RGBA8
