@@ -294,6 +294,7 @@
     "draw.inst.set_colour": "draw.inst.set_colour tints that one actor's drawing and no other of its kind",
     "draw.inst.set_scale": "draw.inst.set_scale scales that one actor's drawing without changing its collision",
     "draw.inst.set_visible": "draw.inst.set_visible hides and shows that one actor's drawing",
+    "draw.inst.set_texture": "draw.inst.set_texture (1.1) puts a texture of the mod's on a map of one actor's materials; release, the mod's end and the actor's end give the game's own back",
     "draw.inst.release": "draw.inst.release ends the handle and gives the actor its own look back",
     "draw.inst.refusals": "Every wrong argument of draw.inst (an ended handle, a value that is no number, a null actor) is refused and reported by name",
     "draw.light.add": "draw.light.add puts a point light of a colour, strength and reach in the scene",

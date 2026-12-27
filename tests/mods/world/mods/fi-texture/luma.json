@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "fi-texture",
+  "name": "fi-texture",
+  "version": "1.0.0",
+  "summary": "J's test mod fi-texture.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}
