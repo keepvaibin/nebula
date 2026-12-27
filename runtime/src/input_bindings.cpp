@@ -321,6 +321,8 @@ BindingTable generic_binding_table() {
 
 }  // namespace
 
+std::optional<std::uint8_t> key_from_name(std::string_view name) noexcept { return parse_key(name); }
+
 BindingTable legacy_binding_table(ControlScheme scheme) {
     if (is_gyro_pad_scheme(scheme)) return gyro_pad_binding_table();
     if (scheme == ControlScheme::Generic) return generic_binding_table();

@@ -130,7 +130,7 @@ static int32_t after(LumaCall* call, void* user) {
         LumaInputGame costar = {.size = sizeof(LumaInputGame)};
         lt_fact("costar_status", input->game(lt_mod, 1, &costar));
         LumaInputGame past = {.size = sizeof(LumaInputGame)};
-        lt_fact("player2_refused", input->game(lt_mod, 2, &past) == LUMA_E_ARGUMENT);
+        lt_fact("player2_refused", input->game(lt_mod, LUMA_INPUT_PLAYERS, &past) == LUMA_E_ARGUMENT);
         LumaInputGame small = {.size = 24};
         lt_fact("small_refused", input->game(lt_mod, 0, &small) == LUMA_E_ARGUMENT);
         uint32_t kind = 99;
@@ -142,7 +142,7 @@ static int32_t after(LumaCall* call, void* user) {
         lt_fact("rumble_status", input->rumble(lt_mod, 0, 0.5f, 1.0f));
         lt_fact("rumble_nan_refused", input->rumble(lt_mod, 0, __builtin_nanf(""), 1.0f) == LUMA_E_ARGUMENT);
         lt_fact("rumble_long_refused", input->rumble(lt_mod, 0, 0.5f, 11.0f) == LUMA_E_ARGUMENT);
-        lt_fact("rumble_player_refused", input->rumble(lt_mod, 2, 0.5f, 1.0f) == LUMA_E_ARGUMENT);
+        lt_fact("rumble_player_refused", input->rumble(lt_mod, LUMA_INPUT_PLAYERS, 0.5f, 1.0f) == LUMA_E_ARGUMENT);
         (void)input->rumble(lt_mod, 0, 0.0f, 0.0f);
     }
     if (status == LUMA_OK && (g.buttons & LUMA_INPUT_BUTTON_A) != 0) {
@@ -210,7 +210,7 @@ static int32_t every_frame(LumaCall* call, void* user) {
         LumaHandle again = 5;
         lt_fact("again_busy", inject->begin(lt_mod, 0, &again) == LUMA_E_BUSY && again == 0);
         LumaHandle past = 0;
-        lt_fact("player2_refused", inject->begin(lt_mod, 2, &past) == LUMA_E_ARGUMENT);
+        lt_fact("player2_refused", inject->begin(lt_mod, LUMA_INPUT_PLAYERS, &past) == LUMA_E_ARGUMENT);
         LumaInputGame small = {.size = 24};
         lt_fact("small_refused", inject->set(lt_mod, held, &small) == LUMA_E_ARGUMENT);
         lt_fact("zero_refused", inject->set(lt_mod, 0, &small) == LUMA_E_HANDLE);
@@ -417,7 +417,7 @@ static void begin(const LumaMod* mod) {
 LT_START(begin(mod))
 #elif CASE == 8
 /* in-rumble (input 1.1 rumble, on the harness's controller, test device pad): the steps call MR::getRandom(0, 2520 + k).
-   k 1: the device is a PAD; the refusals (strength past 1, seconds below 0 and past 10, player 2: ARGUMENT); player 1
+   k 1: the device is a PAD; the refusals (strength past 1, seconds below 0 and past 10, a fifth player: ARGUMENT); player 1
    (the co-star, no motor the host drives): ABSENT; then player 0 at 0.5 for 1 second. k 2: player 0 at 1.0 for 5
    seconds. k 3: strength 0 stops it. The harness's fact input.motor shows the motor: 128, 0 a second on, 255, 0. */
 static int32_t trigger(LumaCall* call, void* user) {
@@ -431,7 +431,7 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("strong_refused", input->rumble(lt_mod, 0, 1.5f, 1.0f) == LUMA_E_ARGUMENT);
         lt_fact("negative_refused", input->rumble(lt_mod, 0, 0.5f, -1.0f) == LUMA_E_ARGUMENT);
         lt_fact("long_refused", input->rumble(lt_mod, 0, 0.5f, 10.5f) == LUMA_E_ARGUMENT);
-        lt_fact("player2_refused", input->rumble(lt_mod, 2, 0.5f, 1.0f) == LUMA_E_ARGUMENT);
+        lt_fact("player2_refused", input->rumble(lt_mod, LUMA_INPUT_PLAYERS, 0.5f, 1.0f) == LUMA_E_ARGUMENT);
         lt_fact("costar_status", input->rumble(lt_mod, 1, 0.5f, 1.0f));
         lt_fact("half_status", input->rumble(lt_mod, 0, 0.5f, 1.0f));
     }

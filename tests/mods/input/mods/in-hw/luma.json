@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "in-hw",
+  "name": "in-hw",
+  "summary": "in-hw (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "permissions": [
+    {
+      "name": "input.inject",
+      "why": "The input test asks for it."
+    }
+  ]
+}

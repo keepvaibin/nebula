@@ -12,10 +12,11 @@
 
 namespace galaxy::input::haptics {
 
-inline constexpr std::uint32_t kPlayers = 2u;  // player 1 and the co-star (input/co_star.h)
+inline constexpr std::uint32_t kPlayers = 4u;  // player 1, the co-star and input.seats' two more (input/co_star.h)
 using Rgb = std::array<std::uint8_t, 3>;
 inline constexpr Rgb kNeutralLight{0x20, 0x20, 0x20};  // one player: a dim grey that never distracts
-inline constexpr Rgb kPlayerLights[kPlayers] = {{0x00, 0x40, 0xff}, {0xff, 0x10, 0x10}};  // blue, then red
+// Blue, red, green, pink.
+inline constexpr Rgb kPlayerLights[kPlayers] = {{0x00, 0x40, 0xff}, {0xff, 0x10, 0x10}, {0x10, 0xd0, 0x10}, {0xe0, 0x20, 0xa0}};
 
 struct Light {
     bool set = false;  // false: the player's colour or the neutral (light_of)
