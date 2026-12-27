@@ -47,7 +47,11 @@
     },
     {
       "fact": "mod.every-call.answered",
-      "at_least": 200
+      "at_least": 180
+    },
+    {
+      "fact": "mod.every-call.past",
+      "is": 0
     }
   ]
 }

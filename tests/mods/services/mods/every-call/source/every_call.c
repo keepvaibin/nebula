@@ -128,6 +128,39 @@ static void drawn(void* user, const LumaDrawScreen* screen) {
     draw_some();
 }
 static void note(unsigned which, long long status);
+/* What a service writes stays within what the call said it may: the room behind it is compared with how it was. */
+static _Alignas(64) unsigned char was[4][ROOM];
+static uint64_t past;
+static const char* label_of(unsigned which);
+static void before_call(unsigned n, const void* p) {
+    for (unsigned i = 0; p != 0 && i < ROOM / 8u; i++) ((uint64_t*)was[n])[i] = ((const uint64_t*)p)[i];
+}
+static uint64_t stride(unsigned n, uint64_t least) {
+    const uint32_t size = *(const uint32_t*)was[n];
+    return size > least ? size : least;
+}
+static void after_call(unsigned n, const void* p, uint64_t may, unsigned which) {
+    if (p == 0) return;
+    for (uint64_t i = may; i < ROOM; i++) {
+        if ((i & 7u) == 0) {
+            while (i + 8u <= ROOM && ((const uint64_t*)p)[i / 8u] == ((const uint64_t*)was[n])[i / 8u]) i += 8u;
+            if (i >= ROOM) return;
+        }
+        if (((const unsigned char*)p)[i] == was[n][i]) continue;
+        if (past++ < 20) {
+            char line[200];
+            char* at = lt_put(line, "wrote past: ");
+            at = lt_put(at, label_of(which));
+            at = lt_put(at, " may ");
+            at = lt_num(at, (long long)may);
+            at = lt_put(at, " wrote at ");
+            at = lt_num(at, (long long)i);
+            *at = 0;
+            lt_core->log(lt_mod, line);
+        }
+        return;
+    }
+}
 
 static uint64_t pool_LumaAnimPlay[16]; static unsigned pooled_LumaAnimPlay;
 static uint64_t any_LumaAnimPlay(void) { return any_handle(pool_LumaAnimPlay, pooled_LumaAnimPlay); }
@@ -296,9 +329,9 @@ static LumaAchievement* some_LumaAchievement(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAchievement(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAchievement(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -308,9 +341,9 @@ static LumaAnimHow* some_LumaAnimHow(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAnimHow(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAnimHow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -320,9 +353,9 @@ static LumaAssetInfo* some_LumaAssetInfo(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAssetInfo(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAssetInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -332,7 +365,7 @@ static LumaAssetFile* some_LumaAssetFile(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAssetFile(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAssetFile(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -342,9 +375,9 @@ static LumaAudioPlace* some_LumaAudioPlace(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioPlace(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAudioPlace(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -354,9 +387,9 @@ static LumaAudioPlay* some_LumaAudioPlay(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioPlay(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAudioPlay(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -366,9 +399,9 @@ static LumaAudioStreamDesc* some_LumaAudioStreamDesc(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioStreamDesc(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAudioStreamDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -378,9 +411,9 @@ static LumaAudioMicrophoneDevice* some_LumaAudioMicrophoneDevice(int in, int dee
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioMicrophoneDevice(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAudioMicrophoneDevice(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -390,9 +423,9 @@ static LumaAudioMicrophoneDesc* some_LumaAudioMicrophoneDesc(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioMicrophoneDesc(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaAudioMicrophoneDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -402,9 +435,9 @@ static LumaCaptureCameraDesc* some_LumaCaptureCameraDesc(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaCaptureCameraDesc(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaCaptureCameraDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -414,9 +447,9 @@ static LumaCaptureCameraFrame* some_LumaCaptureCameraFrame(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaCaptureCameraFrame(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaCaptureCameraFrame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -426,9 +459,9 @@ static LumaPlayerPart* some_LumaPlayerPart(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerPart(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerPart(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -438,9 +471,9 @@ static LumaContentModelPose* some_LumaContentModelPose(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaContentModelPose(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaContentModelPose(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -450,7 +483,7 @@ static LumaDrawVec2* some_LumaDrawVec2(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawVec2(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawVec2(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -460,7 +493,7 @@ static LumaDrawVec3* some_LumaDrawVec3(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawVec3(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawVec3(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -470,7 +503,7 @@ static LumaDrawRect* some_LumaDrawRect(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawRect(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawRect(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -480,9 +513,9 @@ static LumaDrawScreen* some_LumaDrawScreen(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawScreen(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawScreen(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -492,7 +525,7 @@ static LumaDrawRay* some_LumaDrawRay(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawRay(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawRay(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -502,9 +535,9 @@ static LumaDrawLightDesc* some_LumaDrawLightDesc(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawLightDesc(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawLightDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -514,9 +547,9 @@ static LumaDrawSun* some_LumaDrawSun(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawSun(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawSun(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -526,9 +559,9 @@ static LumaDrawFog* some_LumaDrawFog(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawFog(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawFog(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -538,7 +571,7 @@ static LumaDrawNativeD3D12* some_LumaDrawNativeD3D12(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeD3D12(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeD3D12(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -548,7 +581,7 @@ static LumaDrawNativeVulkan* some_LumaDrawNativeVulkan(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeVulkan(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeVulkan(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -558,7 +591,7 @@ static LumaDrawNativeD3D11* some_LumaDrawNativeD3D11(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeD3D11(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeD3D11(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -568,7 +601,7 @@ static LumaDrawNativeMetal* some_LumaDrawNativeMetal(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeMetal(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeMetal(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -578,9 +611,9 @@ static LumaDrawNativeFrame* some_LumaDrawNativeFrame(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeFrame(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeFrame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -590,7 +623,7 @@ static LumaDrawNativeVertex* some_LumaDrawNativeVertex(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeVertex(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeVertex(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -600,9 +633,9 @@ static LumaDrawNativeMesh* some_LumaDrawNativeMesh(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeMesh(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeMesh(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -612,7 +645,7 @@ static LumaDrawViewEye* some_LumaDrawViewEye(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewEye(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewEye(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -622,7 +655,7 @@ static LumaDrawViewCamera* some_LumaDrawViewCamera(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewCamera(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewCamera(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -632,7 +665,7 @@ static LumaDrawViewLook* some_LumaDrawViewLook(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewLook(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewLook(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -642,9 +675,9 @@ static LumaDrawViewStage* some_LumaDrawViewStage(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewStage(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewStage(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -654,9 +687,9 @@ static LumaEventsGame* some_LumaEventsGame(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaEventsGame(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaEventsGame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -666,9 +699,9 @@ static LumaGameTextOptions* some_LumaGameTextOptions(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameTextOptions(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaGameTextOptions(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -678,9 +711,9 @@ static LumaGameGalaxy* some_LumaGameGalaxy(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameGalaxy(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaGameGalaxy(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -690,9 +723,9 @@ static LumaGameFlag* some_LumaGameFlag(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameFlag(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaGameFlag(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -702,9 +735,9 @@ static LumaGameComet* some_LumaGameComet(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameComet(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaGameComet(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -714,9 +747,9 @@ static LumaGameColliderDesc* some_LumaGameColliderDesc(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameColliderDesc(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaGameColliderDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -726,9 +759,9 @@ static LumaGameProgress* some_LumaGameProgress(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameProgress(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaGameProgress(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -738,9 +771,9 @@ static LumaInputState* some_LumaInputState(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputState(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputState(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -750,9 +783,9 @@ static LumaInputGame* some_LumaInputGame(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputGame(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputGame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -762,9 +795,9 @@ static LumaInputLook* some_LumaInputLook(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputLook(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputLook(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -774,9 +807,9 @@ static LumaInputMouse* some_LumaInputMouse(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputMouse(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputMouse(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -786,9 +819,9 @@ static LumaInputTextRequest* some_LumaInputTextRequest(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputTextRequest(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputTextRequest(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -798,9 +831,9 @@ static LumaInputRumble* some_LumaInputRumble(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputRumble(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputRumble(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -810,9 +843,9 @@ static LumaInputMotion* some_LumaInputMotion(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputMotion(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputMotion(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -822,9 +855,9 @@ static LumaInputTouch* some_LumaInputTouch(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputTouch(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputTouch(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -834,9 +867,9 @@ static LumaInputController* some_LumaInputController(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputController(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputController(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -846,9 +879,9 @@ static LumaInputKey* some_LumaInputKey(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputKey(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputKey(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -858,9 +891,9 @@ static LumaInputDeviceInfo* some_LumaInputDeviceInfo(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputDeviceInfo(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInputDeviceInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -870,9 +903,9 @@ static LumaInspectStage* some_LumaInspectStage(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectStage(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectStage(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -882,9 +915,9 @@ static LumaInspectNow* some_LumaInspectNow(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectNow(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectNow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -894,9 +927,9 @@ static LumaInspectActor* some_LumaInspectActor(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectActor(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectActor(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -906,9 +939,9 @@ static LumaInspectTri* some_LumaInspectTri(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectTri(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectTri(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -918,9 +951,9 @@ static LumaInspectGravity* some_LumaInspectGravity(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectGravity(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectGravity(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -930,9 +963,9 @@ static LumaInspectArea* some_LumaInspectArea(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectArea(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectArea(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -942,9 +975,9 @@ static LumaInspectSensor* some_LumaInspectSensor(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectSensor(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectSensor(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -954,9 +987,9 @@ static LumaInspectRail* some_LumaInspectRail(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectRail(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectRail(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -966,9 +999,9 @@ static LumaInspectPoint* some_LumaInspectPoint(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectPoint(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectPoint(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -978,9 +1011,9 @@ static LumaInspectSwitch* some_LumaInspectSwitch(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectSwitch(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaInspectSwitch(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -990,9 +1023,9 @@ static LumaMiiFaceOverride* some_LumaMiiFaceOverride(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaMiiFaceOverride(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaMiiFaceOverride(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1002,9 +1035,9 @@ static LumaMiiInfo* some_LumaMiiInfo(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaMiiInfo(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaMiiInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1014,9 +1047,9 @@ static LumaModsInfo* some_LumaModsInfo(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaModsInfo(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaModsInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1026,9 +1059,9 @@ static LumaModsStats* some_LumaModsStats(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaModsStats(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaModsStats(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1038,7 +1071,7 @@ static LumaModsChoice* some_LumaModsChoice(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaModsChoice(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaModsChoice(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1048,7 +1081,7 @@ static LumaNetPeer* some_LumaNetPeer(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetPeer(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaNetPeer(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1058,7 +1091,7 @@ static LumaNetHeader* some_LumaNetHeader(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetHeader(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaNetHeader(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1068,9 +1101,9 @@ static LumaNetHttpRequest* some_LumaNetHttpRequest(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetHttpRequest(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaNetHttpRequest(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1080,9 +1113,9 @@ static LumaNetWsRequest* some_LumaNetWsRequest(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetWsRequest(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaNetWsRequest(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1092,9 +1125,9 @@ static LumaPlayerInit* some_LumaPlayerInit(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerInit(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerInit(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1104,9 +1137,9 @@ static LumaPlayerInputState* some_LumaPlayerInputState(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerInputState(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerInputState(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1116,9 +1149,9 @@ static LumaPlayerRespawn* some_LumaPlayerRespawn(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerRespawn(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerRespawn(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1128,7 +1161,7 @@ static LumaPlayerConstant* some_LumaPlayerConstant(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerConstant(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerConstant(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1138,9 +1171,9 @@ static LumaPlayerTuning* some_LumaPlayerTuning(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerTuning(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerTuning(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1150,9 +1183,9 @@ static LumaPresenceActivity* some_LumaPresenceActivity(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPresenceActivity(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPresenceActivity(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1162,9 +1195,9 @@ static LumaPresenceJoin* some_LumaPresenceJoin(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPresenceJoin(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaPresenceJoin(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1174,9 +1207,9 @@ static LumaServiceTable* some_LumaServiceTable(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaServiceTable(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaServiceTable(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1186,9 +1219,9 @@ static LumaEvent* some_LumaEvent(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaEvent(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaEvent(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1198,9 +1231,9 @@ static LumaStateInfo* some_LumaStateInfo(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaStateInfo(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaStateInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1210,9 +1243,9 @@ static LumaSystemSettings* some_LumaSystemSettings(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaSystemSettings(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaSystemSettings(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1222,9 +1255,9 @@ static LumaSystemFacts* some_LumaSystemFacts(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaSystemFacts(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaSystemFacts(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1234,9 +1267,9 @@ static LumaSystemDisplay* some_LumaSystemDisplay(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaSystemDisplay(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaSystemDisplay(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1246,9 +1279,9 @@ static LumaTimeNow* some_LumaTimeNow(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaTimeNow(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaTimeNow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1258,9 +1291,9 @@ static LumaTimeWall* some_LumaTimeWall(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaTimeWall(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaTimeWall(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1270,7 +1303,7 @@ static LumaUiMenuRow* some_LumaUiMenuRow(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaUiMenuRow(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaUiMenuRow(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1280,9 +1313,9 @@ static LumaUiPanelRow* some_LumaUiPanelRow(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaUiPanelRow(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaUiPanelRow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1292,7 +1325,7 @@ static LumaViewportRect* some_LumaViewportRect(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaViewportRect(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaViewportRect(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1302,7 +1335,7 @@ static LumaViewportArea* some_LumaViewportArea(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaViewportArea(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaViewportArea(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1312,9 +1345,9 @@ static LumaViewportStyle* some_LumaViewportStyle(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaViewportStyle(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaViewportStyle(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
-    if (rnd(16) == 0) p->size = any_int();
+    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();
     calm = before;
     return p;
 }
@@ -1324,7 +1357,7 @@ static LumaXrPose* some_LumaXrPose(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaXrPose(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaXrPose(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1334,7 +1367,7 @@ static LumaXrHand* some_LumaXrHand(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaXrHand(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaXrHand(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -1344,7 +1377,7 @@ static LumaXrEye* some_LumaXrEye(int in, int deep) {
     if (p == 0) return 0;
     const int before = calm;
     if (deep == 0) calm = rnd(3) == 0;
-    if (in) for (unsigned i = 0; i < 4; i++) fill_LumaXrEye(p + i, deep + 1);
+    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_LumaXrEye(p + i, deep + 1);
     calm = before;
     return p;
 }
@@ -2327,7 +2360,9 @@ static void one_call(unsigned which) {
     case 5: {
         void* a2 = (void*)(LumaAchievement*)some_LumaAchievement(0, 0);
         if (s_luma_achievements == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_achievements->at(lt_mod, (uint32_t)any_int(), (LumaAchievement*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaAchievement)) * (uint64_t)(1u), which);
         break;
     }
     case 6: {
@@ -2341,7 +2376,11 @@ static void one_call(unsigned which) {
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_anim == 0) { status = -1000; break; }
+        before_call(0, a5);
+        before_call(1, a6);
         status = (long long)s_luma_anim->play(lt_mod, any_actor(), (const char*)a2, (const LumaAnimHow*)a3, (LumaEventFn)(void*)called, (void*)a5, (LumaAnimPlay*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaAnimPlay) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaAnimPlay(*(uint64_t*)a6);
         break;
     }
@@ -2351,7 +2390,11 @@ static void one_call(unsigned which) {
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_anim == 0) { status = -1000; break; }
+        before_call(0, a5);
+        before_call(1, a6);
         status = (long long)s_luma_anim->play_on_model(lt_mod, any_LumaContentModel(), (const char*)a2, (const LumaAnimHow*)a3, (LumaEventFn)(void*)called, (void*)a5, (LumaAnimPlay*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaAnimPlay) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaAnimPlay(*(uint64_t*)a6);
         break;
     }
@@ -2364,7 +2407,11 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_anim == 0) { status = -1000; break; }
+        before_call(0, a2);
+        before_call(1, a3);
         status = (long long)s_luma_anim->frame(lt_mod, any_LumaAnimPlay(), (float*)a2, (float*)a3);
+        after_call(0, a2, (uint64_t)sizeof(float) * (uint64_t)(1u), which);
+        after_call(1, a3, (uint64_t)sizeof(float) * (uint64_t)(1u), which);
         break;
     }
     case 11: {
@@ -2381,7 +2428,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(LumaAssetInfo*)some_LumaAssetInfo(0, 0);
         if (s_luma_assets == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_assets->find(lt_mod, (const char*)a1, (uint32_t)any_int(), (LumaAssetInfo*)a3);
+        after_call(0, a3, (uint64_t)stride(0, sizeof(LumaAssetInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 14: {
@@ -2389,23 +2438,33 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_assets == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_assets->bytes(lt_mod, (const char*)a1, (uint32_t)any_int(), (const void**)a3, (uint64_t*)a4);
+        after_call(0, a4, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 15: {
         void* a1 = (void*)any_text();
         void* a4 = (void*)(char*)room(0);
+        const uint32_t n5 = (uint32_t)any_count(0);
         void* a6 = (void*)(void*)room(0);
         void* a7 = (void*)(LumaAssetInfo*)some_LumaAssetInfo(0, 0);
         if (s_luma_assets == 0) { status = -1000; break; }
-        status = (long long)s_luma_assets->entry(lt_mod, (const char*)a1, (uint32_t)any_int(), (uint32_t)any_int(), (char*)a4, (uint32_t)any_count(0), (uint32_t*)a6, (LumaAssetInfo*)a7);
+        before_call(0, a4);
+        before_call(1, a6);
+        before_call(2, a7);
+        status = (long long)s_luma_assets->entry(lt_mod, (const char*)a1, (uint32_t)any_int(), (uint32_t)any_int(), (char*)a4, n5, (uint32_t*)a6, (LumaAssetInfo*)a7);
+        after_call(0, a4, (uint64_t)1 * (uint64_t)(n5), which);
+        after_call(1, a6, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
+        after_call(2, a7, (uint64_t)stride(2, sizeof(LumaAssetInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 16: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaAssetFile*)some_LumaAssetFile(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_assets == 0) { status = -1000; break; }
-        status = (long long)s_luma_assets->provide(lt_mod, (const char*)a1, (const LumaAssetFile*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_assets->provide(lt_mod, (const char*)a1, (const LumaAssetFile*)a2, n3);
         break;
     }
     case 17: {
@@ -2417,10 +2476,15 @@ static void one_call(unsigned which) {
     case 18: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_assets == 0) { status = -1000; break; }
-        status = (long long)s_luma_assets->cook(lt_mod, (const char*)a1, (const void*)a2, (uint64_t)any_count(1), (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        before_call(0, a5);
+        before_call(1, a6);
+        status = (long long)s_luma_assets->cook(lt_mod, (const char*)a1, (const void*)a2, n3, (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaHandle(*(uint64_t*)a6);
         break;
     }
@@ -2430,7 +2494,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_audio == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_audio->play(lt_mod, (const char*)a1, (const LumaAudioPlay*)a2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -2454,14 +2522,19 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_audio == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_audio->stream_open(lt_mod, (const LumaAudioStreamDesc*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 24: {
         void* a2 = (void*)(const float*)floats();
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_audio == 0) { status = -1000; break; }
-        status = (long long)s_luma_audio->stream_push(lt_mod, any_LumaHandle(), (const float*)a2, (uint64_t)any_count(1));
+        status = (long long)s_luma_audio->stream_push(lt_mod, any_LumaHandle(), (const float*)a2, n3);
         break;
     }
     case 25: {
@@ -2484,7 +2557,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_audio == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_audio->tap_open(lt_mod, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -2500,7 +2577,11 @@ static void one_call(unsigned which) {
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_audio == 0) { status = -1000; break; }
+        before_call(0, a5);
+        before_call(1, a6);
         status = (long long)s_luma_audio->play_at(lt_mod, (const char*)a1, (const LumaAudioPlay*)a2, (const LumaAudioPlace*)a3, (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaHandle(*(uint64_t*)a6);
         break;
     }
@@ -2515,7 +2596,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(LumaAudioPlace*)some_LumaAudioPlace(1, 0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_audio == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_audio->game_play(lt_mod, (const char*)a1, (const LumaAudioPlace*)a2, (LumaHandle*)a3);
+        after_call(0, a3, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
@@ -2533,7 +2616,9 @@ static void one_call(unsigned which) {
     case 35: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_audio == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_audio->stream_channels(lt_mod, any_LumaHandle(), (uint32_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 36: {
@@ -2565,7 +2650,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_audio_microphone == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_audio_microphone->open(lt_mod, (const LumaAudioMicrophoneDesc*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -2575,10 +2664,15 @@ static void one_call(unsigned which) {
         break;
     }
     case 42: {
-        void* a1 = (void*)(LumaAudioMicrophoneDevice*)some_LumaAudioMicrophoneDevice(0, 0);
+        void* a1 = (void*)(LumaAudioMicrophoneDevice*)some_LumaAudioMicrophoneDevice(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_audio_microphone == 0) { status = -1000; break; }
-        status = (long long)s_luma_audio_microphone->devices(lt_mod, (LumaAudioMicrophoneDevice*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_audio_microphone->devices(lt_mod, (LumaAudioMicrophoneDevice*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaAudioMicrophoneDevice)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 43: {
@@ -2587,7 +2681,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_audio_microphone == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_audio_microphone->open_device(lt_mod, (const char*)a1, (const LumaAudioMicrophoneDesc*)a2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -2596,7 +2694,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_capture_camera == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_capture_camera->open(lt_mod, (const LumaCaptureCameraDesc*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -2610,7 +2712,9 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(1);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_content_fx == 0) { status = -1000; break; }
+        before_call(0, a6);
         status = (long long)s_luma_content_fx->start(lt_mod, any_actor(), any_text(), (const char*)a3, (const LumaPlace*)a4, (rnd(2) != 0), (LumaContentFxEffect*)a6);
+        after_call(0, a6, (uint64_t)sizeof(LumaContentFxEffect) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaContentFxEffect(*(uint64_t*)a6);
         break;
     }
@@ -2619,7 +2723,9 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(1);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_content_fx == 0) { status = -1000; break; }
+        before_call(0, a6);
         status = (long long)s_luma_content_fx->start_on_model(lt_mod, any_LumaContentModel(), any_text(), (const char*)a3, (const LumaPlace*)a4, (rnd(2) != 0), (LumaContentFxEffect*)a6);
+        after_call(0, a6, (uint64_t)sizeof(LumaContentFxEffect) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaContentFxEffect(*(uint64_t*)a6);
         break;
     }
@@ -2638,7 +2744,9 @@ static void one_call(unsigned which) {
         void* a5 = (void*)(void*)room(1);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_content_model == 0) { status = -1000; break; }
+        before_call(0, a6);
         status = (long long)s_luma_content_model->attach(lt_mod, any_actor(), any_text(), (LumaContentModelFollow)any_small(), (const char*)a4, (const LumaPlace*)a5, (LumaContentModel*)a6);
+        after_call(0, a6, (uint64_t)sizeof(LumaContentModel) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaContentModel(*(uint64_t*)a6);
         break;
     }
@@ -2653,10 +2761,15 @@ static void one_call(unsigned which) {
         break;
     }
     case 53: {
-        void* a1 = (void*)(LumaPlayerPart*)some_LumaPlayerPart(0, 0);
+        void* a1 = (void*)(LumaPlayerPart*)some_LumaPlayerPart(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_content_model == 0) { status = -1000; break; }
-        status = (long long)s_luma_content_model->player_parts(lt_mod, (LumaPlayerPart*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_content_model->player_parts(lt_mod, (LumaPlayerPart*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaPlayerPart)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 54: {
@@ -2689,7 +2802,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(LumaContentModelPose*)some_LumaContentModelPose(0, 0);
         if (s_luma_content_model == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_content_model->joint_pose(lt_mod, any_actor(), (const char*)a2, (LumaContentModelPose*)a3);
+        after_call(0, a3, (uint64_t)stride(0, sizeof(LumaContentModelPose)) * (uint64_t)(1u), which);
         break;
     }
     case 59: {
@@ -2707,13 +2822,17 @@ static void one_call(unsigned which) {
     case 61: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_draw->at(lt_mod, (LumaDrawPoint)any_small(), (LumaDrawFn)(void*)drawn, (void*)a3);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 62: {
         void* a1 = (void*)(LumaDrawScreen*)some_LumaDrawScreen(0, 0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_draw->screen(lt_mod, (LumaDrawScreen*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaDrawScreen)) * (uint64_t)(1u), which);
         break;
     }
     case 63: {
@@ -2753,14 +2872,19 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a9 = (void*)(void*)room(0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a9);
         status = (long long)s_luma_draw->text(lt_mod, any_LumaDrawFont(), (const char*)a2, any_float(), any_float(), any_float(), (uint32_t)next(), (LumaDrawAlign)any_small(), any_float(), (float*)a9);
+        after_call(0, a9, (uint64_t)sizeof(float) * (uint64_t)(1u), which);
         break;
     }
     case 69: {
         void* a2 = (void*)any_text();
+        const float n3 = (float)any_count(1);
         void* a5 = (void*)(LumaDrawVec2*)some_LumaDrawVec2(0, 0);
         if (s_luma_draw == 0) { status = -1000; break; }
-        status = (long long)s_luma_draw->text_measure(lt_mod, any_LumaDrawFont(), (const char*)a2, (float)any_count(1), any_float(), (LumaDrawVec2*)a5);
+        before_call(0, a5);
+        status = (long long)s_luma_draw->text_measure(lt_mod, any_LumaDrawFont(), (const char*)a2, n3, any_float(), (LumaDrawVec2*)a5);
+        after_call(0, a5, (uint64_t)sizeof(LumaDrawVec2) * (uint64_t)(1u), which);
         break;
     }
     case 70: {
@@ -2789,7 +2913,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw->font(lt_mod, (const char*)a1, (LumaDrawFont*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawFont) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawFont(*(uint64_t*)a2);
         break;
     }
@@ -2797,7 +2923,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw->texture(lt_mod, (const char*)a1, (LumaDrawTexture*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawTexture) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawTexture(*(uint64_t*)a2);
         break;
     }
@@ -2805,7 +2933,9 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(1);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a5);
         status = (long long)s_luma_draw->texture_from_pixels(lt_mod, (uint32_t)any_int(), (uint32_t)any_int(), (const void*)a3, (uint32_t)any_int(), (LumaDrawTexture*)a5);
+        after_call(0, a5, (uint64_t)sizeof(LumaDrawTexture) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaDrawTexture(*(uint64_t*)a5);
         break;
     }
@@ -2819,7 +2949,11 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a2);
+        before_call(1, a3);
         status = (long long)s_luma_draw->texture_size(lt_mod, any_LumaDrawTexture(), (uint32_t*)a2, (uint32_t*)a3);
+        after_call(0, a2, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 79: {
@@ -2868,19 +3002,25 @@ static void one_call(unsigned which) {
         void* a1 = (void*)(LumaDrawVec3*)some_LumaDrawVec3(1, 0);
         void* a2 = (void*)(LumaDrawVec3*)some_LumaDrawVec3(0, 0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw->world_to_screen(lt_mod, (const LumaDrawVec3*)a1, (LumaDrawVec3*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawVec3) * (uint64_t)(1u), which);
         break;
     }
     case 87: {
         void* a3 = (void*)(LumaDrawRay*)some_LumaDrawRay(0, 0);
         if (s_luma_draw == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_draw->screen_to_ray(lt_mod, any_float(), any_float(), (LumaDrawRay*)a3);
+        after_call(0, a3, (uint64_t)sizeof(LumaDrawRay) * (uint64_t)(1u), which);
         break;
     }
     case 88: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw_inst == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw_inst->of(lt_mod, any_actor(), (LumaDrawInst*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawInst) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawInst(*(uint64_t*)a2);
         break;
     }
@@ -2924,7 +3064,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)(LumaDrawLightDesc*)some_LumaDrawLightDesc(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw_light == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw_light->add(lt_mod, (const LumaDrawLightDesc*)a1, (LumaDrawLight*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawLight) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawLight(*(uint64_t*)a2);
         break;
     }
@@ -2960,20 +3102,26 @@ static void one_call(unsigned which) {
     case 101: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_draw_native == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_draw_native->at(lt_mod, (LumaDrawPoint)any_small(), (LumaDrawNativeFn)(void*)called, (void*)a3);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 102: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_draw_native == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_draw_native->backend(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 103: {
         void* a1 = (void*)(LumaDrawNativeMesh*)some_LumaDrawNativeMesh(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw_native == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw_native->trace(lt_mod, (const LumaDrawNativeMesh*)a1, (LumaDrawNativeTraced*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawNativeTraced) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawNativeTraced(*(uint64_t*)a2);
         break;
     }
@@ -2992,7 +3140,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw_post == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw_post->program(lt_mod, (const char*)a1, (LumaDrawPostProgram*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawPostProgram) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawPostProgram(*(uint64_t*)a2);
         break;
     }
@@ -3003,8 +3153,9 @@ static void one_call(unsigned which) {
     }
     case 108: {
         void* a2 = (void*)(const float*)floats();
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_draw_post == 0) { status = -1000; break; }
-        status = (long long)s_luma_draw_post->params(lt_mod, (LumaDrawPostStage)any_small(), (const float*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_draw_post->params(lt_mod, (LumaDrawPostStage)any_small(), (const float*)a2, n3);
         break;
     }
     case 109: {
@@ -3019,8 +3170,9 @@ static void one_call(unsigned which) {
     }
     case 111: {
         void* a3 = (void*)(const float*)floats();
+        const uint32_t n4 = (uint32_t)any_count(1);
         if (s_luma_draw_post == 0) { status = -1000; break; }
-        status = (long long)s_luma_draw_post->params_pass(lt_mod, (LumaDrawPostStage)any_small(), (uint32_t)any_int(), (const float*)a3, (uint32_t)any_count(1));
+        status = (long long)s_luma_draw_post->params_pass(lt_mod, (LumaDrawPostStage)any_small(), (uint32_t)any_int(), (const float*)a3, n4);
         break;
     }
     case 112: {
@@ -3031,7 +3183,9 @@ static void one_call(unsigned which) {
     case 113: {
         void* a4 = (void*)(void*)room(0);
         if (s_luma_draw_view == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_draw_view->create(lt_mod, (uint32_t)any_int(), (uint32_t)any_int(), (uint32_t)next(), (LumaDrawViewRegion*)a4);
+        after_call(0, a4, (uint64_t)sizeof(LumaDrawViewRegion) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaDrawViewRegion(*(uint64_t*)a4);
         break;
     }
@@ -3052,7 +3206,9 @@ static void one_call(unsigned which) {
     case 116: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_draw_view == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw_view->texture(lt_mod, any_LumaDrawViewRegion(), (LumaDrawTexture*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawTexture) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawTexture(*(uint64_t*)a2);
         break;
     }
@@ -3076,7 +3232,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)(LumaDrawViewCamera*)some_LumaDrawViewCamera(1, 0);
         void* a2 = (void*)(LumaDrawViewEye*)some_LumaDrawViewEye(0, 0);
         if (s_luma_draw_view == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_draw_view->eye_of(lt_mod, (const LumaDrawViewCamera*)a1, (LumaDrawViewEye*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawViewEye) * (uint64_t)(1u), which);
         break;
     }
     case 121: {
@@ -3106,13 +3264,17 @@ static void one_call(unsigned which) {
     case 125: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_events == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_events->watch(lt_mod, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a3);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 126: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_events == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_events->watch_kinds(lt_mod, (uint64_t)any_int(), (LumaEventFn)(void*)called, (void*)a3);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 127: {
@@ -3120,7 +3282,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_fs->read(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -3129,23 +3295,35 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_fs->read_package(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 129: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_fs == 0) { status = -1000; break; }
-        status = (long long)s_luma_fs->take_read(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_fs->take_read(lt_mod, any_LumaHandle(), (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 130: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
-        status = (long long)s_luma_fs->write(lt_mod, (const char*)a1, (const void*)a2, (uint64_t)any_count(1), (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        before_call(0, a5);
+        before_call(1, a6);
+        status = (long long)s_luma_fs->write(lt_mod, (const char*)a1, (const void*)a2, n3, (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaHandle(*(uint64_t*)a6);
         break;
     }
@@ -3154,7 +3332,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_fs->remove(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -3164,7 +3346,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_fs->move(lt_mod, (const char*)a1, (const char*)a2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -3173,7 +3359,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_fs->list(lt_mod, (const char*)a1, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -3182,14 +3372,21 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_fs == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_fs->list_package(lt_mod, (const char*)a1, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 135: {
         void* a2 = (void*)(char*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_fs == 0) { status = -1000; break; }
-        status = (long long)s_luma_fs->take_list(lt_mod, any_LumaHandle(), (char*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_fs->take_list(lt_mod, any_LumaHandle(), (char*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 136: {
@@ -3202,23 +3399,35 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_fs_exchange->read(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 138: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
-        status = (long long)s_luma_fs_exchange->take_read(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_fs_exchange->take_read(lt_mod, any_LumaHandle(), (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 139: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
-        status = (long long)s_luma_fs_exchange->write(lt_mod, (const char*)a1, (const void*)a2, (uint64_t)any_count(1), (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        before_call(0, a5);
+        before_call(1, a6);
+        status = (long long)s_luma_fs_exchange->write(lt_mod, (const char*)a1, (const void*)a2, n3, (LumaEventFn)(void*)called, (void*)a5, (LumaHandle*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaHandle(*(uint64_t*)a6);
         break;
     }
@@ -3227,7 +3436,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_fs_exchange->remove(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -3237,7 +3450,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_fs_exchange->move(lt_mod, (const char*)a1, (const char*)a2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -3246,14 +3463,21 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_fs_exchange->list(lt_mod, (const char*)a1, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 143: {
         void* a2 = (void*)(char*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_fs_exchange == 0) { status = -1000; break; }
-        status = (long long)s_luma_fs_exchange->take_list(lt_mod, any_LumaHandle(), (char*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_fs_exchange->take_list(lt_mod, any_LumaHandle(), (char*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 144: {
@@ -3282,8 +3506,9 @@ static void one_call(unsigned which) {
     }
     case 148: {
         void* a2 = (void*)(LumaGameComet*)some_LumaGameComet(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_game == 0) { status = -1000; break; }
-        status = (long long)s_luma_game->set_comet_schedule(lt_mod, (uint32_t)any_int(), (const LumaGameComet*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_game->set_comet_schedule(lt_mod, (uint32_t)any_int(), (const LumaGameComet*)a2, n3);
         break;
     }
     case 149: {
@@ -3302,7 +3527,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_game->player_constant(lt_mod, (uint32_t)any_int(), (const char*)a2, (uint32_t)any_int(), (float*)a4);
+        after_call(0, a4, (uint64_t)sizeof(float) * (uint64_t)(1u), which);
         break;
     }
     case 152: {
@@ -3311,7 +3538,9 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(LumaGameTextOptions*)some_LumaGameTextOptions(1, 0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_game->add_text_replacement(lt_mod, (const char*)a1, (const char*)a2, (const LumaGameTextOptions*)a3, (LumaGameTextReplacement*)a4);
+        after_call(0, a4, (uint64_t)sizeof(LumaGameTextReplacement) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaGameTextReplacement(*(uint64_t*)a4);
         break;
     }
@@ -3336,8 +3565,11 @@ static void one_call(unsigned which) {
     case 156: {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(char*)room(0);
+        const uint64_t n4 = (uint64_t)any_count(0);
         if (s_luma_game == 0) { status = -1000; break; }
-        status = (long long)s_luma_game->object_change(lt_mod, (uint32_t)any_int(), (const char*)a2, (char*)a3, (uint64_t)any_count(0));
+        before_call(0, a3);
+        status = (long long)s_luma_game->object_change(lt_mod, (uint32_t)any_int(), (const char*)a2, (char*)a3, n4);
+        after_call(0, a3, (uint64_t)1 * (uint64_t)(n4), which);
         break;
     }
     case 157: {
@@ -3350,33 +3582,45 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaGameFlag*)some_LumaGameFlag(0, 0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_game->event_flag(lt_mod, (const char*)a1, (LumaGameFlag*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaGameFlag)) * (uint64_t)(1u), which);
         break;
     }
     case 159: {
         void* a2 = (void*)(LumaGameComet*)some_LumaGameComet(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_game == 0) { status = -1000; break; }
-        status = (long long)s_luma_game->change_comet_schedule(lt_mod, (uint32_t)any_int(), (const LumaGameComet*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_game->change_comet_schedule(lt_mod, (uint32_t)any_int(), (const LumaGameComet*)a2, n3);
         break;
     }
     case 160: {
-        void* a2 = (void*)(LumaGameComet*)some_LumaGameComet(0, 0);
+        void* a2 = (void*)(LumaGameComet*)some_LumaGameComet(2, 0);
+        const uint32_t n3 = (uint32_t)any_count(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
-        status = (long long)s_luma_game->comet_schedule(lt_mod, (uint32_t)any_int(), (LumaGameComet*)a2, (uint32_t)any_count(0), (uint32_t*)a4);
+        before_call(0, a2);
+        before_call(1, a4);
+        status = (long long)s_luma_game->comet_schedule(lt_mod, (uint32_t)any_int(), (LumaGameComet*)a2, n3, (uint32_t*)a4);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaGameComet)) * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 161: {
         void* a1 = (void*)(LumaGameProgress*)some_LumaGameProgress(0, 0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_game->progress(lt_mod, (LumaGameProgress*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaGameProgress)) * (uint64_t)(1u), which);
         break;
     }
     case 162: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_game->power_star(lt_mod, (const char*)a1, (uint32_t)any_int(), (uint32_t*)a3);
+        after_call(0, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 163: {
@@ -3404,7 +3648,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_game->story_flag(lt_mod, (const char*)a1, (uint32_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 168: {
@@ -3432,14 +3678,18 @@ static void one_call(unsigned which) {
     case 172: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_game->random_state(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 173: {
         void* a1 = (void*)(LumaGameColliderDesc*)some_LumaGameColliderDesc(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_game == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_game->add_collider(lt_mod, (const LumaGameColliderDesc*)a1, (LumaGameCollider*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaGameCollider) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaGameCollider(*(uint64_t*)a2);
         break;
     }
@@ -3459,38 +3709,50 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->action(lt_mod, (const char*)a1, (LumaInputAction*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaInputAction) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaInputAction(*(uint64_t*)a2);
         break;
     }
     case 177: {
         void* a2 = (void*)(LumaInputState*)some_LumaInputState(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->read(lt_mod, any_LumaInputAction(), (LumaInputState*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputState)) * (uint64_t)(1u), which);
         break;
     }
     case 178: {
         void* a2 = (void*)(LumaInputGame*)some_LumaInputGame(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->game(lt_mod, (uint32_t)any_int(), (LumaInputGame*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputGame)) * (uint64_t)(1u), which);
         break;
     }
     case 179: {
         void* a2 = (void*)(LumaInputGame*)some_LumaInputGame(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->game_raw(lt_mod, (uint32_t)any_int(), (LumaInputGame*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputGame)) * (uint64_t)(1u), which);
         break;
     }
     case 180: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->device(lt_mod, (uint32_t)any_int(), (uint32_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 181: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->watch_device(lt_mod, (LumaEventFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 182: {
@@ -3498,16 +3760,27 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_input->text_request(lt_mod, (const LumaInputTextRequest*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 183: {
         void* a2 = (void*)(char*)room(0);
+        const uint32_t n3 = (uint32_t)any_count(0);
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
-        status = (long long)s_luma_input->text_peek(lt_mod, any_LumaHandle(), (char*)a2, (uint32_t)any_count(0), (uint32_t*)a4, (uint32_t*)a5);
+        before_call(0, a2);
+        before_call(1, a4);
+        before_call(2, a5);
+        status = (long long)s_luma_input->text_peek(lt_mod, any_LumaHandle(), (char*)a2, n3, (uint32_t*)a4, (uint32_t*)a5);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
+        after_call(2, a5, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 184: {
@@ -3529,7 +3802,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_input->user_action(lt_mod, (uint64_t)any_int(), (const char*)a2, (LumaInputAction*)a3);
+        after_call(0, a3, (uint64_t)sizeof(LumaInputAction) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaInputAction(*(uint64_t*)a3);
         break;
     }
@@ -3541,19 +3816,25 @@ static void one_call(unsigned which) {
     case 189: {
         void* a2 = (void*)(LumaInputLook*)some_LumaInputLook(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->look(lt_mod, (LumaInputPad)any_small(), (LumaInputLook*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputLook)) * (uint64_t)(1u), which);
         break;
     }
     case 190: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_input->mouse_wheel(lt_mod, (float*)a1);
+        after_call(0, a1, (uint64_t)sizeof(float) * (uint64_t)(1u), which);
         break;
     }
     case 191: {
         void* a1 = (void*)(LumaInputMouse*)some_LumaInputMouse(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_input->mouse_state(lt_mod, (LumaInputMouse*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInputMouse)) * (uint64_t)(1u), which);
         break;
     }
     case 192: {
@@ -3585,32 +3866,42 @@ static void one_call(unsigned which) {
     case 197: {
         void* a2 = (void*)(LumaInputMotion*)some_LumaInputMotion(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->motion(lt_mod, (uint32_t)any_int(), (LumaInputMotion*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputMotion)) * (uint64_t)(1u), which);
         break;
     }
     case 198: {
         void* a2 = (void*)(LumaInputTouch*)some_LumaInputTouch(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->touch(lt_mod, (uint32_t)any_int(), (LumaInputTouch*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputTouch)) * (uint64_t)(1u), which);
         break;
     }
     case 199: {
         void* a2 = (void*)(LumaInputController*)some_LumaInputController(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->controller_info(lt_mod, (uint32_t)any_int(), (LumaInputController*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputController)) * (uint64_t)(1u), which);
         break;
     }
     case 200: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaInputKey*)some_LumaInputKey(0, 0);
         if (s_luma_input == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input->key_state(lt_mod, (const char*)a1, (LumaInputKey*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInputKey)) * (uint64_t)(1u), which);
         break;
     }
     case 201: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_input_inject == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_input_inject->begin(lt_mod, (uint32_t)any_int(), (LumaInputInject*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaInputInject) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaInputInject(*(uint64_t*)a2);
         break;
     }
@@ -3626,10 +3917,15 @@ static void one_call(unsigned which) {
         break;
     }
     case 204: {
-        void* a1 = (void*)(LumaInputDeviceInfo*)some_LumaInputDeviceInfo(0, 0);
+        void* a1 = (void*)(LumaInputDeviceInfo*)some_LumaInputDeviceInfo(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_input_dev == 0) { status = -1000; break; }
-        status = (long long)s_luma_input_dev->list(lt_mod, (LumaInputDeviceInfo*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_input_dev->list(lt_mod, (LumaInputDeviceInfo*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInputDeviceInfo)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 205: {
@@ -3637,14 +3933,19 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_input_dev == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_input_dev->open(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 206: {
         void* a2 = (void*)(void*)room(1);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_input_dev == 0) { status = -1000; break; }
-        status = (long long)s_luma_input_dev->write(lt_mod, any_LumaHandle(), (const void*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_input_dev->write(lt_mod, any_LumaHandle(), (const void*)a2, n3);
         break;
     }
     case 207: {
@@ -3653,16 +3954,23 @@ static void one_call(unsigned which) {
         break;
     }
     case 208: {
-        void* a1 = (void*)(LumaInspectStage*)some_LumaInspectStage(0, 0);
+        void* a1 = (void*)(LumaInspectStage*)some_LumaInspectStage(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->stage_list(lt_mod, (LumaInspectStage*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_inspect->stage_list(lt_mod, (LumaInspectStage*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInspectStage)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 209: {
         void* a1 = (void*)(LumaInspectNow*)some_LumaInspectNow(0, 0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_inspect->stage_current(lt_mod, (LumaInspectNow*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInspectNow)) * (uint64_t)(1u), which);
         break;
     }
     case 210: {
@@ -3673,7 +3981,9 @@ static void one_call(unsigned which) {
     case 211: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_inspect->grand_stars(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 212: {
@@ -3682,10 +3992,15 @@ static void one_call(unsigned which) {
         break;
     }
     case 213: {
-        void* a1 = (void*)(LumaInspectActor*)some_LumaInspectActor(0, 0);
+        void* a1 = (void*)(LumaInspectActor*)some_LumaInspectActor(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->scene_actors(lt_mod, (LumaInspectActor*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_inspect->scene_actors(lt_mod, (LumaInspectActor*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInspectActor)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 214: {
@@ -3693,100 +4008,148 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(const float*)floats();
         void* a4 = (void*)(LumaInspectActor*)some_LumaInspectActor(0, 0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_inspect->pick_actor(lt_mod, (const float*)a1, (const float*)a2, any_float(), (LumaInspectActor*)a4);
+        after_call(0, a4, (uint64_t)stride(0, sizeof(LumaInspectActor)) * (uint64_t)(1u), which);
         break;
     }
     case 215: {
         void* a1 = (void*)(const float*)floats();
-        void* a3 = (void*)(LumaInspectTri*)some_LumaInspectTri(0, 0);
+        void* a3 = (void*)(LumaInspectTri*)some_LumaInspectTri(2, 0);
+        const uint32_t n4 = (uint32_t)any_count(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->collision_near(lt_mod, (const float*)a1, any_float(), (LumaInspectTri*)a3, (uint32_t)any_count(0), (uint32_t*)a5);
+        before_call(0, a3);
+        before_call(1, a5);
+        status = (long long)s_luma_inspect->collision_near(lt_mod, (const float*)a1, any_float(), (LumaInspectTri*)a3, n4, (uint32_t*)a5);
+        after_call(0, a3, (uint64_t)stride(0, sizeof(LumaInspectTri)) * (uint64_t)(n4), which);
+        after_call(1, a5, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 216: {
         void* a1 = (void*)(const float*)floats();
-        void* a3 = (void*)(LumaInspectGravity*)some_LumaInspectGravity(0, 0);
+        void* a3 = (void*)(LumaInspectGravity*)some_LumaInspectGravity(2, 0);
+        const uint32_t n4 = (uint32_t)any_count(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->gravity_fields(lt_mod, (const float*)a1, any_float(), (LumaInspectGravity*)a3, (uint32_t)any_count(0), (uint32_t*)a5);
+        before_call(0, a3);
+        before_call(1, a5);
+        status = (long long)s_luma_inspect->gravity_fields(lt_mod, (const float*)a1, any_float(), (LumaInspectGravity*)a3, n4, (uint32_t*)a5);
+        after_call(0, a3, (uint64_t)stride(0, sizeof(LumaInspectGravity)) * (uint64_t)(n4), which);
+        after_call(1, a5, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 217: {
-        void* a1 = (void*)(LumaInspectArea*)some_LumaInspectArea(0, 0);
+        void* a1 = (void*)(LumaInspectArea*)some_LumaInspectArea(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->areas(lt_mod, (LumaInspectArea*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_inspect->areas(lt_mod, (LumaInspectArea*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInspectArea)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 218: {
-        void* a2 = (void*)(LumaInspectSensor*)some_LumaInspectSensor(0, 0);
+        void* a2 = (void*)(LumaInspectSensor*)some_LumaInspectSensor(2, 0);
+        const uint32_t n3 = (uint32_t)any_count(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->hit_sensors(lt_mod, (uint64_t)any_int(), (LumaInspectSensor*)a2, (uint32_t)any_count(0), (uint32_t*)a4);
+        before_call(0, a2);
+        before_call(1, a4);
+        status = (long long)s_luma_inspect->hit_sensors(lt_mod, (uint64_t)any_int(), (LumaInspectSensor*)a2, n3, (uint32_t*)a4);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInspectSensor)) * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 219: {
         void* a2 = (void*)(LumaInspectRail*)some_LumaInspectRail(0, 0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_inspect->rail(lt_mod, (uint64_t)any_int(), (LumaInspectRail*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInspectRail)) * (uint64_t)(1u), which);
         break;
     }
     case 220: {
-        void* a2 = (void*)(LumaInspectPoint*)some_LumaInspectPoint(0, 0);
+        void* a2 = (void*)(LumaInspectPoint*)some_LumaInspectPoint(2, 0);
+        const uint32_t n3 = (uint32_t)any_count(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->rail_points(lt_mod, (uint64_t)any_int(), (LumaInspectPoint*)a2, (uint32_t)any_count(0), (uint32_t*)a4);
+        before_call(0, a2);
+        before_call(1, a4);
+        status = (long long)s_luma_inspect->rail_points(lt_mod, (uint64_t)any_int(), (LumaInspectPoint*)a2, n3, (uint32_t*)a4);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInspectPoint)) * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 221: {
         void* a3 = (void*)(LumaInspectPoint*)some_LumaInspectPoint(0, 0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_inspect->rail_position(lt_mod, (uint64_t)any_int(), any_float(), (LumaInspectPoint*)a3);
+        after_call(0, a3, (uint64_t)stride(0, sizeof(LumaInspectPoint)) * (uint64_t)(1u), which);
         break;
     }
     case 222: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_inspect->switch_on(lt_mod, (int32_t)any_int(), (uint32_t)any_int(), (uint32_t*)a3);
+        after_call(0, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 223: {
-        void* a1 = (void*)(LumaInspectSwitch*)some_LumaInspectSwitch(0, 0);
+        void* a1 = (void*)(LumaInspectSwitch*)some_LumaInspectSwitch(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
-        status = (long long)s_luma_inspect->switches(lt_mod, (LumaInspectSwitch*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_inspect->switches(lt_mod, (LumaInspectSwitch*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaInspectSwitch)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 224: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_inspect->actor_from_handle(lt_mod, (uint64_t)any_int(), (LumaActor*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaActor) * (uint64_t)(1u), which);
         break;
     }
     case 225: {
         void* a2 = (void*)(LumaInspectActor*)some_LumaInspectActor(0, 0);
         if (s_luma_inspect == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_inspect->actor(lt_mod, (uint64_t)any_int(), (LumaInspectActor*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaInspectActor)) * (uint64_t)(1u), which);
         break;
     }
     case 226: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_mii->count(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 227: {
         void* a2 = (void*)(LumaMiiInfo*)some_LumaMiiInfo(0, 0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mii->at(lt_mod, (uint32_t)any_int(), (LumaMiiInfo*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaMiiInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 228: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaMiiInfo*)some_LumaMiiInfo(0, 0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mii->find(lt_mod, (const char*)a1, (LumaMiiInfo*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaMiiInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 229: {
@@ -3795,7 +4158,9 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(1);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a5);
         status = (long long)s_luma_mii->attach_head(lt_mod, any_actor(), (const char*)a2, (const char*)a3, (const LumaPlace*)a4, (LumaMiiHead*)a5);
+        after_call(0, a5, (uint64_t)sizeof(LumaMiiHead) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaMiiHead(*(uint64_t*)a5);
         break;
     }
@@ -3840,7 +4205,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mii->icon(lt_mod, (const char*)a1, (LumaDrawTexture*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaDrawTexture) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaDrawTexture(*(uint64_t*)a2);
         break;
     }
@@ -3848,14 +4215,18 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_mii->icon_of(lt_mod, (const char*)a1, (LumaMiiExpression)any_small(), (LumaDrawTexture*)a3);
+        after_call(0, a3, (uint64_t)sizeof(LumaDrawTexture) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaDrawTexture(*(uint64_t*)a3);
         break;
     }
     case 239: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mii->watch(lt_mod, (LumaEventFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 240: {
@@ -3863,24 +4234,32 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_mii->export_bytes(lt_mod, (const char*)a1, (const void**)a2, (uint64_t*)a3);
+        after_call(0, a3, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 241: {
         void* a2 = (void*)(void*)room(1);
+        const uint32_t n3 = (uint32_t)any_count(1);
         void* a4 = (void*)any_text();
         void* a5 = (void*)(void*)room(1);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
-        status = (long long)s_luma_mii->attach_head_bytes(lt_mod, any_actor(), (const void*)a2, (uint32_t)any_count(1), (const char*)a4, (const LumaPlace*)a5, (LumaMiiHead*)a6);
+        before_call(0, a6);
+        status = (long long)s_luma_mii->attach_head_bytes(lt_mod, any_actor(), (const void*)a2, n3, (const char*)a4, (const LumaPlace*)a5, (LumaMiiHead*)a6);
+        after_call(0, a6, (uint64_t)sizeof(LumaMiiHead) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaMiiHead(*(uint64_t*)a6);
         break;
     }
     case 242: {
         void* a1 = (void*)(void*)room(1);
+        const uint32_t n2 = (uint32_t)any_count(1);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_mii == 0) { status = -1000; break; }
-        status = (long long)s_luma_mii->icon_bytes(lt_mod, (const void*)a1, (uint32_t)any_count(1), (LumaMiiExpression)any_small(), (LumaDrawTexture*)a4);
+        before_call(0, a4);
+        status = (long long)s_luma_mii->icon_bytes(lt_mod, (const void*)a1, n2, (LumaMiiExpression)any_small(), (LumaDrawTexture*)a4);
+        after_call(0, a4, (uint64_t)sizeof(LumaDrawTexture) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaDrawTexture(*(uint64_t*)a4);
         break;
     }
@@ -3892,82 +4271,120 @@ static void one_call(unsigned which) {
     case 244: {
         void* a2 = (void*)(LumaModsInfo*)some_LumaModsInfo(0, 0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mods->at(lt_mod, (uint32_t)any_int(), (LumaModsInfo*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaModsInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 245: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaModsInfo*)some_LumaModsInfo(0, 0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mods->find(lt_mod, (const char*)a1, (LumaModsInfo*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaModsInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 246: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(char*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->option(lt_mod, (const char*)a1, (char*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_mods->option(lt_mod, (const char*)a1, (char*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 247: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mods->watch_options(lt_mod, (LumaEventFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 248: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mods->watch_mods(lt_mod, (LumaEventFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 249: {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(char*)room(0);
+        const uint64_t n4 = (uint64_t)any_count(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->kit_names(lt_mod, (uint64_t)any_int(), (const char*)a2, (char*)a3, (uint64_t)any_count(0), (uint64_t*)a5);
+        before_call(0, a3);
+        before_call(1, a5);
+        status = (long long)s_luma_mods->kit_names(lt_mod, (uint64_t)any_int(), (const char*)a2, (char*)a3, n4, (uint64_t*)a5);
+        after_call(0, a3, (uint64_t)1 * (uint64_t)(n4), which);
+        after_call(1, a5, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 250: {
         void* a2 = (void*)any_text();
         void* a3 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
+        const uint64_t n5 = (uint64_t)any_count(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->kit_read(lt_mod, (uint64_t)any_int(), (const char*)a2, (const char*)a3, (void*)a4, (uint64_t)any_count(0), (uint64_t*)a6);
+        before_call(0, a4);
+        before_call(1, a6);
+        status = (long long)s_luma_mods->kit_read(lt_mod, (uint64_t)any_int(), (const char*)a2, (const char*)a3, (void*)a4, n5, (uint64_t*)a6);
+        after_call(0, a4, (uint64_t)1 * (uint64_t)(n5), which);
+        after_call(1, a6, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 251: {
         void* a1 = (void*)(void*)room(0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->needing(lt_mod, (uint64_t*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_mods->needing(lt_mod, (uint64_t*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)sizeof(uint64_t) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 252: {
         void* a2 = (void*)(LumaModsInfo*)some_LumaModsInfo(0, 0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mods->of_mod(lt_mod, (uint64_t)any_int(), (LumaModsInfo*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaModsInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 253: {
-        void* a1 = (void*)(LumaModsStats*)some_LumaModsStats(0, 0);
+        void* a1 = (void*)(LumaModsStats*)some_LumaModsStats(2, 0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->stats(lt_mod, (LumaModsStats*)a1, (uint32_t)any_count(0), (uint32_t*)a3);
+        before_call(0, a1);
+        before_call(1, a3);
+        status = (long long)s_luma_mods->stats(lt_mod, (LumaModsStats*)a1, n2, (uint32_t*)a3);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaModsStats)) * (uint64_t)(n2), which);
+        after_call(1, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 254: {
         void* a1 = (void*)(char*)room(0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->session_hash(lt_mod, (char*)a1, (uint32_t)any_count(0));
+        before_call(0, a1);
+        status = (long long)s_luma_mods->session_hash(lt_mod, (char*)a1, n2);
+        after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
     case 255: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_mods->watch_reload(lt_mod, (LumaEventFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 256: {
@@ -3980,22 +4397,26 @@ static void one_call(unsigned which) {
     case 257: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->emit(lt_mod, (const char*)a1, (const void*)a2, (uint64_t)any_count(1));
+        status = (long long)s_luma_mods->emit(lt_mod, (const char*)a1, (const void*)a2, n3);
         break;
     }
     case 258: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mods == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_mods->watch_topic(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 259: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(LumaModsChoice*)some_LumaModsChoice(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_mods == 0) { status = -1000; break; }
-        status = (long long)s_luma_mods->set_option_choices(lt_mod, (const char*)a1, (const LumaModsChoice*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_mods->set_option_choices(lt_mod, (const char*)a1, (const LumaModsChoice*)a2, n3);
         break;
     }
     case 260: {
@@ -4003,7 +4424,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_mods_ids == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_mods_ids->get(lt_mod, (const char*)a1, (const char*)a2, (uint32_t*)a3);
+        after_call(0, a3, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 261: {
@@ -4012,7 +4435,9 @@ static void one_call(unsigned which) {
         void* a3 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         if (s_luma_mods_ids == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_mods_ids->of(lt_mod, (const char*)a1, (const char*)a2, (const char*)a3, (uint32_t*)a4);
+        after_call(0, a4, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 262: {
@@ -4020,7 +4445,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_mods_install == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_mods_install->request(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         if (status >= 0 && a4 != 0) s_luma_mods_install->cancel(lt_mod, *(uint64_t*)a4);
         break;
@@ -4035,7 +4464,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_mods_install == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_mods_install->propose_stack(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         if (status >= 0 && a4 != 0) s_luma_mods_install->cancel(lt_mod, *(uint64_t*)a4);
         break;
@@ -4045,7 +4478,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_movie == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_movie->play(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaMovie*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaMovie) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaMovie(*(uint64_t*)a4);
         break;
     }
@@ -4058,7 +4495,11 @@ static void one_call(unsigned which) {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_movie == 0) { status = -1000; break; }
+        before_call(0, a2);
+        before_call(1, a3);
         status = (long long)s_luma_movie->position(lt_mod, any_LumaMovie(), (int32_t*)a2, (int32_t*)a3);
+        after_call(0, a2, (uint64_t)sizeof(int32_t) * (uint64_t)(1u), which);
+        after_call(1, a3, (uint64_t)sizeof(int32_t) * (uint64_t)(1u), which);
         break;
     }
     case 268: {
@@ -4066,7 +4507,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_local->tcp_connect(lt_mod, (const char*)a1, (uint16_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -4074,26 +4519,36 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_local->tcp_listen(lt_mod, (uint16_t)any_int(), (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 270: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_net_local->port(lt_mod, any_LumaHandle(), (uint16_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint16_t) * (uint64_t)(1u), which);
         break;
     }
     case 271: {
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_local == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_local->send(lt_mod, any_LumaHandle(), (const void*)a2, (uint64_t)any_count(1));
+        status = (long long)s_luma_net_local->send(lt_mod, any_LumaHandle(), (const void*)a2, n3);
         break;
     }
     case 272: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_local->take(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_net_local->take(lt_mod, any_LumaHandle(), (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 273: {
@@ -4105,7 +4560,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_local->udp_open(lt_mod, (uint16_t)any_int(), (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -4114,22 +4573,32 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_local->udp_connect(lt_mod, (const char*)a1, (uint16_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 276: {
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(1);
+        const uint64_t n5 = (uint64_t)any_count(1);
         if (s_luma_net_local == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_local->send_to(lt_mod, any_LumaHandle(), (const char*)a2, (uint16_t)any_int(), (const void*)a4, (uint64_t)any_count(1));
+        status = (long long)s_luma_net_local->send_to(lt_mod, any_LumaHandle(), (const char*)a2, (uint16_t)any_int(), (const void*)a4, n5);
         break;
     }
     case 277: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         void* a4 = (void*)(LumaNetPeer*)some_LumaNetPeer(0, 0);
         if (s_luma_net_local == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_local->take_datagram(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0), (LumaNetPeer*)a4);
+        before_call(0, a2);
+        before_call(1, a4);
+        status = (long long)s_luma_net_local->take_datagram(lt_mod, any_LumaHandle(), (void*)a2, n3, (LumaNetPeer*)a4);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaNetPeer) * (uint64_t)(1u), which);
         break;
     }
     case 278: {
@@ -4137,7 +4606,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_local->ipc_connect(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4146,7 +4619,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_local->ipc_listen(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4155,7 +4632,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_local->tls_connect(lt_mod, (const char*)a1, (uint16_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -4165,7 +4646,11 @@ static void one_call(unsigned which) {
         void* a6 = (void*)(void*)room(0);
         void* a7 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a6);
+        before_call(1, a7);
         status = (long long)s_luma_net_local->tls_listen(lt_mod, (uint16_t)any_int(), (uint32_t)any_int(), (const char*)a3, (const char*)a4, (LumaEventFn)(void*)called, (void*)a6, (LumaHandle*)a7);
+        after_call(0, a6, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a7, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a7 != 0) keep_LumaHandle(*(uint64_t*)a7);
         break;
     }
@@ -4174,7 +4659,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_local->http(lt_mod, (const LumaNetHttpRequest*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4184,20 +4673,28 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_local->ws_connect(lt_mod, (const char*)a1, (const char*)a2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 284: {
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_local == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_local->ws_send(lt_mod, any_LumaHandle(), (const void*)a2, (uint64_t)any_count(1), (uint32_t)any_int());
+        status = (long long)s_luma_net_local->ws_send(lt_mod, any_LumaHandle(), (const void*)a2, n3, (uint32_t)any_int());
         break;
     }
     case 285: {
         void* a1 = (void*)(char*)room(0);
+        const uint64_t n2 = (uint64_t)any_count(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_local->address(lt_mod, (char*)a1, (uint64_t)any_count(0));
+        before_call(0, a1);
+        status = (long long)s_luma_net_local->address(lt_mod, (char*)a1, n2);
+        after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
     case 286: {
@@ -4205,7 +4702,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_local == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_local->ws_connect_with(lt_mod, (const LumaNetWsRequest*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4220,7 +4721,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_internet->tcp_connect(lt_mod, (const char*)a1, (uint16_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -4228,26 +4733,36 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_internet->tcp_listen(lt_mod, (uint16_t)any_int(), (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 290: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_net_internet->port(lt_mod, any_LumaHandle(), (uint16_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint16_t) * (uint64_t)(1u), which);
         break;
     }
     case 291: {
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_internet == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_internet->send(lt_mod, any_LumaHandle(), (const void*)a2, (uint64_t)any_count(1));
+        status = (long long)s_luma_net_internet->send(lt_mod, any_LumaHandle(), (const void*)a2, n3);
         break;
     }
     case 292: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_internet->take(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_net_internet->take(lt_mod, any_LumaHandle(), (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 293: {
@@ -4259,7 +4774,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_internet->udp_open(lt_mod, (uint16_t)any_int(), (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -4268,22 +4787,32 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_internet->udp_connect(lt_mod, (const char*)a1, (uint16_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 296: {
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(1);
+        const uint64_t n5 = (uint64_t)any_count(1);
         if (s_luma_net_internet == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_internet->send_to(lt_mod, any_LumaHandle(), (const char*)a2, (uint16_t)any_int(), (const void*)a4, (uint64_t)any_count(1));
+        status = (long long)s_luma_net_internet->send_to(lt_mod, any_LumaHandle(), (const char*)a2, (uint16_t)any_int(), (const void*)a4, n5);
         break;
     }
     case 297: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         void* a4 = (void*)(LumaNetPeer*)some_LumaNetPeer(0, 0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_internet->take_datagram(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0), (LumaNetPeer*)a4);
+        before_call(0, a2);
+        before_call(1, a4);
+        status = (long long)s_luma_net_internet->take_datagram(lt_mod, any_LumaHandle(), (void*)a2, n3, (LumaNetPeer*)a4);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaNetPeer) * (uint64_t)(1u), which);
         break;
     }
     case 298: {
@@ -4291,7 +4820,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_internet->ipc_connect(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4300,7 +4833,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_internet->ipc_listen(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4309,7 +4846,11 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_internet->tls_connect(lt_mod, (const char*)a1, (uint16_t)any_int(), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
@@ -4319,7 +4860,11 @@ static void one_call(unsigned which) {
         void* a6 = (void*)(void*)room(0);
         void* a7 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a6);
+        before_call(1, a7);
         status = (long long)s_luma_net_internet->tls_listen(lt_mod, (uint16_t)any_int(), (uint32_t)any_int(), (const char*)a3, (const char*)a4, (LumaEventFn)(void*)called, (void*)a6, (LumaHandle*)a7);
+        after_call(0, a6, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a7, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a7 != 0) keep_LumaHandle(*(uint64_t*)a7);
         break;
     }
@@ -4328,7 +4873,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_internet->http(lt_mod, (const LumaNetHttpRequest*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4338,14 +4887,19 @@ static void one_call(unsigned which) {
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
+        before_call(1, a5);
         status = (long long)s_luma_net_internet->ws_connect(lt_mod, (const char*)a1, (const char*)a2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 304: {
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_net_internet == 0) { status = -1000; break; }
-        status = (long long)s_luma_net_internet->ws_send(lt_mod, any_LumaHandle(), (const void*)a2, (uint64_t)any_count(1), (uint32_t)any_int());
+        status = (long long)s_luma_net_internet->ws_send(lt_mod, any_LumaHandle(), (const void*)a2, n3, (uint32_t)any_int());
         break;
     }
     case 305: {
@@ -4353,7 +4907,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_net_internet->ws_connect_with(lt_mod, (const LumaNetWsRequest*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4362,14 +4920,18 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a4 = (void*)(void*)room(0);
         if (s_luma_net_internet == 0) { status = -1000; break; }
+        before_call(0, a4);
         status = (long long)s_luma_net_internet->request_host(lt_mod, (const char*)a1, (const char*)a2, (LumaEventFn)(void*)called, (void*)a4);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 307: {
         void* a1 = (void*)(LumaPlayerInit*)some_LumaPlayerInit(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_player == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_player->make(lt_mod, (const LumaPlayerInit*)a1, (LumaActor*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaActor) * (uint64_t)(1u), which);
         break;
     }
     case 308: {
@@ -4419,7 +4981,9 @@ static void one_call(unsigned which) {
     case 316: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_presence == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_presence->watch(lt_mod, (LumaEventFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 317: {
@@ -4431,21 +4995,27 @@ static void one_call(unsigned which) {
     case 318: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_presence == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_presence->status(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 319: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_save == 0) { status = -1000; break; }
-        status = (long long)s_luma_save->get(lt_mod, (const char*)a1, (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_save->get(lt_mod, (const char*)a1, (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 320: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_save == 0) { status = -1000; break; }
-        status = (long long)s_luma_save->set(lt_mod, (const char*)a1, (const void*)a2, (uint64_t)any_count(1));
+        status = (long long)s_luma_save->set(lt_mod, (const char*)a1, (const void*)a2, n3);
         break;
     }
     case 321: {
@@ -4458,21 +5028,29 @@ static void one_call(unsigned which) {
         void* a1 = (void*)(void*)room(0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_save == 0) { status = -1000; break; }
+        before_call(0, a1);
+        before_call(1, a2);
         status = (long long)s_luma_save->file(lt_mod, (uint32_t*)a1, (LumaSaveCharacter*)a2);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
+        after_call(1, a2, (uint64_t)sizeof(LumaSaveCharacter) * (uint64_t)(1u), which);
         break;
     }
     case 323: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_save_global == 0) { status = -1000; break; }
-        status = (long long)s_luma_save_global->get(lt_mod, (const char*)a1, (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_save_global->get(lt_mod, (const char*)a1, (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 324: {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         if (s_luma_save_global == 0) { status = -1000; break; }
-        status = (long long)s_luma_save_global->set(lt_mod, (const char*)a1, (const void*)a2, (uint64_t)any_count(1));
+        status = (long long)s_luma_save_global->set(lt_mod, (const char*)a1, (const void*)a2, n3);
         break;
     }
     case 325: {
@@ -4485,14 +5063,21 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_save_game == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_save_game->export_file(lt_mod, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 327: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_save_game == 0) { status = -1000; break; }
-        status = (long long)s_luma_save_game->take(lt_mod, any_LumaHandle(), (void*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_save_game->take(lt_mod, any_LumaHandle(), (void*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 328: {
@@ -4500,7 +5085,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_save_game == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_save_game->offer(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4516,14 +5105,18 @@ static void one_call(unsigned which) {
     }
     case 331: {
         void* a1 = (void*)(void*)room(1);
+        const uint64_t n2 = (uint64_t)any_count(1);
         if (s_luma_save_session == 0) { status = -1000; break; }
-        status = (long long)s_luma_save_session->seed(lt_mod, (const void*)a1, (uint64_t)any_count(1));
+        status = (long long)s_luma_save_session->seed(lt_mod, (const void*)a1, n2);
         break;
     }
     case 332: {
         void* a1 = (void*)(void*)room(0);
+        const uint64_t n2 = (uint64_t)any_count(0);
         if (s_luma_save_session == 0) { status = -1000; break; }
-        status = (long long)s_luma_save_session->export_save(lt_mod, (void*)a1, (uint64_t)any_count(0));
+        before_call(0, a1);
+        status = (long long)s_luma_save_session->export_save(lt_mod, (void*)a1, n2);
+        after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
     case 333: {
@@ -4545,14 +5138,20 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_state->capture(lt_mod, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a3, (LumaState*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaState) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaState(*(uint64_t*)a4);
         break;
     }
     case 337: {
         void* a3 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_state->restore(lt_mod, any_LumaState(), (LumaEventFn)(void*)called, (void*)a3);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 338: {
@@ -4563,46 +5162,64 @@ static void one_call(unsigned which) {
     case 339: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_state->check_capture(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 340: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_state->check_restore(lt_mod, any_LumaState(), (uint32_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 341: {
         void* a2 = (void*)(LumaStateInfo*)some_LumaStateInfo(0, 0);
         if (s_luma_state == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_state->info(lt_mod, any_LumaState(), (LumaStateInfo*)a2);
+        after_call(0, a2, (uint64_t)stride(0, sizeof(LumaStateInfo)) * (uint64_t)(1u), which);
         break;
     }
     case 342: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
-        status = (long long)s_luma_state->export_bytes(lt_mod, any_LumaState(), (void*)a2, (uint64_t)any_count(0), (uint64_t*)a4);
+        before_call(0, a2);
+        before_call(1, a4);
+        status = (long long)s_luma_state->export_bytes(lt_mod, any_LumaState(), (void*)a2, n3, (uint64_t*)a4);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
+        after_call(1, a4, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 343: {
         void* a2 = (void*)(void*)room(1);
+        const uint64_t n3 = (uint64_t)any_count(1);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_state == 0) { status = -1000; break; }
-        status = (long long)s_luma_state->import_bytes(lt_mod, (uint32_t)any_int(), (const void*)a2, (uint64_t)any_count(1), (LumaState*)a4);
+        before_call(0, a4);
+        status = (long long)s_luma_state->import_bytes(lt_mod, (uint32_t)any_int(), (const void*)a2, n3, (LumaState*)a4);
+        after_call(0, a4, (uint64_t)sizeof(LumaState) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaState(*(uint64_t*)a4);
         break;
     }
     case 344: {
         void* a1 = (void*)(LumaSystemFacts*)some_LumaSystemFacts(0, 0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_system->facts(lt_mod, (LumaSystemFacts*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaSystemFacts)) * (uint64_t)(1u), which);
         break;
     }
     case 345: {
         void* a1 = (void*)(LumaSystemDisplay*)some_LumaSystemDisplay(0, 0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_system->display(lt_mod, (LumaSystemDisplay*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaSystemDisplay)) * (uint64_t)(1u), which);
         break;
     }
     case 346: {
@@ -4613,33 +5230,46 @@ static void one_call(unsigned which) {
     case 347: {
         void* a1 = (void*)(LumaSystemSettings*)some_LumaSystemSettings(0, 0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_system->settings(lt_mod, (LumaSystemSettings*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaSystemSettings)) * (uint64_t)(1u), which);
         break;
     }
     case 348: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a2);
+        before_call(1, a3);
         status = (long long)s_luma_system->watch_settings(lt_mod, (LumaEventFn)(void*)called, (void*)a2, (LumaHandle*)a3);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a3, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
     case 349: {
         void* a1 = (void*)(void*)room(0);
+        const uint32_t n2 = (uint32_t)any_count(0);
         if (s_luma_system == 0) { status = -1000; break; }
-        status = (long long)s_luma_system->random_bytes(lt_mod, (uint8_t*)a1, (uint32_t)any_count(0));
+        before_call(0, a1);
+        status = (long long)s_luma_system->random_bytes(lt_mod, (uint8_t*)a1, n2);
+        after_call(0, a1, (uint64_t)sizeof(uint8_t) * (uint64_t)(n2), which);
         break;
     }
     case 350: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_system->random(lt_mod, (uint64_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 351: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_system->online(lt_mod, (uint32_t*)a1);
+        after_call(0, a1, (uint64_t)sizeof(uint32_t) * (uint64_t)(1u), which);
         break;
     }
     case 352: {
@@ -4652,21 +5282,30 @@ static void one_call(unsigned which) {
         void* a1 = (void*)any_text();
         void* a2 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_system->stats_get(lt_mod, (const char*)a1, (uint64_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(uint64_t) * (uint64_t)(1u), which);
         break;
     }
     case 354: {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_system == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_system->screenshot(lt_mod, (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
     case 355: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_system == 0) { status = -1000; break; }
-        status = (long long)s_luma_system->take_screenshot(lt_mod, any_LumaHandle(), (uint8_t*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_system->take_screenshot(lt_mod, any_LumaHandle(), (uint8_t*)a2, n3);
+        after_call(0, a2, (uint64_t)sizeof(uint8_t) * (uint64_t)(n3), which);
         break;
     }
     case 356: {
@@ -4676,53 +5315,80 @@ static void one_call(unsigned which) {
     }
     case 357: {
         void* a1 = (void*)(char*)room(0);
+        const uint64_t n2 = (uint64_t)any_count(0);
         if (s_luma_system == 0) { status = -1000; break; }
-        status = (long long)s_luma_system->take_launch_payload(lt_mod, (char*)a1, (uint64_t)any_count(0));
+        before_call(0, a1);
+        status = (long long)s_luma_system->take_launch_payload(lt_mod, (char*)a1, n2);
+        after_call(0, a1, (uint64_t)1 * (uint64_t)(n2), which);
         break;
     }
     case 358: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
+        before_call(0, a2);
+        before_call(1, a3);
         status = (long long)s_luma_system_clipboard->get_text(lt_mod, (LumaEventFn)(void*)called, (void*)a2, (LumaHandle*)a3);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a3, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
     case 359: {
         void* a2 = (void*)(char*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
-        status = (long long)s_luma_system_clipboard->take_text(lt_mod, any_LumaHandle(), (char*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_system_clipboard->take_text(lt_mod, any_LumaHandle(), (char*)a2, n3);
+        after_call(0, a2, (uint64_t)1 * (uint64_t)(n3), which);
         break;
     }
     case 360: {
         void* a2 = (void*)(void*)room(0);
         void* a3 = (void*)(void*)room(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
+        before_call(0, a2);
+        before_call(1, a3);
         status = (long long)s_luma_system_clipboard->get_image(lt_mod, (LumaEventFn)(void*)called, (void*)a2, (LumaHandle*)a3);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a3, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaHandle(*(uint64_t*)a3);
         break;
     }
     case 361: {
         void* a2 = (void*)(void*)room(0);
+        const uint64_t n3 = (uint64_t)any_count(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
-        status = (long long)s_luma_system_clipboard->take_image(lt_mod, any_LumaHandle(), (uint8_t*)a2, (uint64_t)any_count(0));
+        before_call(0, a2);
+        status = (long long)s_luma_system_clipboard->take_image(lt_mod, any_LumaHandle(), (uint8_t*)a2, n3);
+        after_call(0, a2, (uint64_t)sizeof(uint8_t) * (uint64_t)(n3), which);
         break;
     }
     case 362: {
         void* a1 = (void*)any_text();
+        const uint64_t n2 = (uint64_t)any_count(1);
         void* a4 = (void*)(void*)room(0);
         void* a5 = (void*)(void*)room(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
-        status = (long long)s_luma_system_clipboard->set_text(lt_mod, (const char*)a1, (uint64_t)any_count(1), (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        before_call(0, a4);
+        before_call(1, a5);
+        status = (long long)s_luma_system_clipboard->set_text(lt_mod, (const char*)a1, n2, (LumaEventFn)(void*)called, (void*)a4, (LumaHandle*)a5);
+        after_call(0, a4, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a5, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a5 != 0) keep_LumaHandle(*(uint64_t*)a5);
         break;
     }
     case 363: {
         void* a1 = (void*)(void*)room(1);
+        const uint64_t n2 = (uint64_t)any_count(1);
         void* a6 = (void*)(void*)room(0);
         void* a7 = (void*)(void*)room(0);
         if (s_luma_system_clipboard == 0) { status = -1000; break; }
-        status = (long long)s_luma_system_clipboard->set_image(lt_mod, (const uint8_t*)a1, (uint64_t)any_count(1), (uint32_t)any_int(), (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a6, (LumaHandle*)a7);
+        before_call(0, a6);
+        before_call(1, a7);
+        status = (long long)s_luma_system_clipboard->set_image(lt_mod, (const uint8_t*)a1, n2, (uint32_t)any_int(), (uint32_t)any_int(), (LumaEventFn)(void*)called, (void*)a6, (LumaHandle*)a7);
+        after_call(0, a6, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a7, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a7 != 0) keep_LumaHandle(*(uint64_t*)a7);
         break;
     }
@@ -4736,7 +5402,11 @@ static void one_call(unsigned which) {
         void* a3 = (void*)(void*)room(0);
         void* a4 = (void*)(void*)room(0);
         if (s_luma_system_links == 0) { status = -1000; break; }
+        before_call(0, a3);
+        before_call(1, a4);
         status = (long long)s_luma_system_links->open(lt_mod, (const char*)a1, (LumaEventFn)(void*)called, (void*)a3, (LumaHandle*)a4);
+        after_call(0, a3, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a4, (uint64_t)sizeof(LumaHandle) * (uint64_t)(1u), which);
         if (status >= 0 && a4 != 0) keep_LumaHandle(*(uint64_t*)a4);
         break;
     }
@@ -4748,7 +5418,9 @@ static void one_call(unsigned which) {
     case 367: {
         void* a1 = (void*)(LumaTimeNow*)some_LumaTimeNow(0, 0);
         if (s_luma_time == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_time->now(lt_mod, (LumaTimeNow*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaTimeNow)) * (uint64_t)(1u), which);
         break;
     }
     case 368: {
@@ -4759,7 +5431,9 @@ static void one_call(unsigned which) {
     case 369: {
         void* a1 = (void*)(LumaTimeWall*)some_LumaTimeWall(0, 0);
         if (s_luma_time == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_time->wall(lt_mod, (LumaTimeWall*)a1);
+        after_call(0, a1, (uint64_t)stride(0, sizeof(LumaTimeWall)) * (uint64_t)(1u), which);
         break;
     }
     case 370: {
@@ -4788,7 +5462,11 @@ static void one_call(unsigned which) {
         void* a5 = (void*)(void*)room(0);
         void* a6 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
+        before_call(0, a5);
+        before_call(1, a6);
         status = (long long)s_luma_time->timer(lt_mod, (LumaTimeClock)any_small(), (uint64_t)any_int(), (uint64_t)any_int(), (LumaEventFn)(void*)called, (void*)a5, (LumaTimeTimer*)a6);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
+        after_call(1, a6, (uint64_t)sizeof(LumaTimeTimer) * (uint64_t)(1u), which);
         if (status >= 0 && a6 != 0) keep_LumaTimeTimer(*(uint64_t*)a6);
         break;
     }
@@ -4800,21 +5478,27 @@ static void one_call(unsigned which) {
     case 376: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_time->on_frame(lt_mod, (LumaTimeFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         s_luma_time->on_frame(lt_mod, frame, 0);
         break;
     }
     case 377: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_time == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_time->on_step(lt_mod, (LumaTimeFn)(void*)called, (void*)a2);
+        after_call(0, a2, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 378: {
         void* a1 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_ui->open(lt_mod, (const char*)a1, (LumaUiLayer)any_small(), (LumaUiScreen*)a3);
+        after_call(0, a3, (uint64_t)sizeof(LumaUiScreen) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaUiScreen(*(uint64_t*)a3);
         break;
     }
@@ -4822,7 +5506,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a3 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a3);
         status = (long long)s_luma_ui->pane(lt_mod, any_LumaUiScreen(), (const char*)a2, (LumaUiPane*)a3);
+        after_call(0, a3, (uint64_t)sizeof(LumaUiPane) * (uint64_t)(1u), which);
         if (status >= 0 && a3 != 0) keep_LumaUiPane(*(uint64_t*)a3);
         break;
     }
@@ -4851,7 +5537,9 @@ static void one_call(unsigned which) {
         void* a2 = (void*)any_text();
         void* a5 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a5);
         status = (long long)s_luma_ui->play(lt_mod, any_LumaUiScreen(), (const char*)a2, (rnd(2) != 0), (LumaEventFn)(void*)called, (void*)a5);
+        after_call(0, a5, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 385: {
@@ -4862,7 +5550,9 @@ static void one_call(unsigned which) {
     case 386: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_ui->alive(lt_mod, any_LumaUiScreen(), (bool*)a2);
+        after_call(0, a2, (uint64_t)sizeof(bool) * (uint64_t)(1u), which);
         break;
     }
     case 387: {
@@ -4872,14 +5562,17 @@ static void one_call(unsigned which) {
     }
     case 388: {
         void* a2 = (void*)(LumaUiMenuRow*)some_LumaUiMenuRow(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_ui == 0) { status = -1000; break; }
-        status = (long long)s_luma_ui->menu_rows(lt_mod, any_LumaUiScreen(), (const LumaUiMenuRow*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_ui->menu_rows(lt_mod, any_LumaUiScreen(), (const LumaUiMenuRow*)a2, n3);
         break;
     }
     case 389: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_ui->menu_chosen(lt_mod, any_LumaUiScreen(), (int32_t*)a2);
+        after_call(0, a2, (uint64_t)sizeof(int32_t) * (uint64_t)(1u), which);
         break;
     }
     case 390: {
@@ -4889,15 +5582,20 @@ static void one_call(unsigned which) {
     }
     case 391: {
         void* a1 = (void*)(LumaUiMenuRow*)some_LumaUiMenuRow(1, 0);
+        const uint32_t n2 = (uint32_t)any_count(1);
         if (s_luma_ui == 0) { status = -1000; break; }
-        status = (long long)s_luma_ui->share_rows(lt_mod, (const LumaUiMenuRow*)a1, (uint32_t)any_count(1));
+        status = (long long)s_luma_ui->share_rows(lt_mod, (const LumaUiMenuRow*)a1, n2);
         break;
     }
     case 392: {
         void* a1 = (void*)(void*)room(0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a1);
+        before_call(1, a2);
         status = (long long)s_luma_ui->shared_focus(lt_mod, (LumaUiPane*)a1, (LumaUiPane*)a2);
+        after_call(0, a1, (uint64_t)sizeof(LumaUiPane) * (uint64_t)(1u), which);
+        after_call(1, a2, (uint64_t)sizeof(LumaUiPane) * (uint64_t)(1u), which);
         if (status >= 0 && a1 != 0) keep_LumaUiPane(*(uint64_t*)a1);
         if (status >= 0 && a2 != 0) keep_LumaUiPane(*(uint64_t*)a2);
         break;
@@ -4906,20 +5604,25 @@ static void one_call(unsigned which) {
         void* a3 = (void*)any_text();
         void* a6 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a6);
         status = (long long)s_luma_ui->play_pane(lt_mod, any_LumaUiScreen(), any_LumaUiPane(), (const char*)a3, (rnd(2) != 0), (LumaEventFn)(void*)called, (void*)a6);
+        after_call(0, a6, (uint64_t)sizeof(void*) * (uint64_t)(1u), which);
         break;
     }
     case 394: {
         void* a2 = (void*)(void*)room(0);
         if (s_luma_ui == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_ui->panel_open(lt_mod, (LumaUiCorner)any_small(), (LumaUiPanel*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaUiPanel) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaUiPanel(*(uint64_t*)a2);
         break;
     }
     case 395: {
         void* a2 = (void*)(LumaUiPanelRow*)some_LumaUiPanelRow(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_ui == 0) { status = -1000; break; }
-        status = (long long)s_luma_ui->panel_rows(lt_mod, any_LumaUiPanel(), (const LumaUiPanelRow*)a2, (uint32_t)any_count(1));
+        status = (long long)s_luma_ui->panel_rows(lt_mod, any_LumaUiPanel(), (const LumaUiPanelRow*)a2, n3);
         break;
     }
     case 396: {
@@ -4959,7 +5662,9 @@ static void one_call(unsigned which) {
         void* a1 = (void*)(LumaViewportRect*)some_LumaViewportRect(1, 0);
         void* a2 = (void*)(void*)room(0);
         if (s_luma_viewport == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_viewport->add(lt_mod, (const LumaViewportRect*)a1, (LumaViewportRegion*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaViewportRegion) * (uint64_t)(1u), which);
         if (status >= 0 && a2 != 0) keep_LumaViewportRegion(*(uint64_t*)a2);
         break;
     }
@@ -4994,13 +5699,17 @@ static void one_call(unsigned which) {
     case 408: {
         void* a2 = (void*)(LumaViewportArea*)some_LumaViewportArea(0, 0);
         if (s_luma_viewport == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_viewport->area(lt_mod, any_LumaViewportRegion(), (LumaViewportArea*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaViewportArea) * (uint64_t)(1u), which);
         break;
     }
     case 409: {
         void* a1 = (void*)(void*)room(0);
         if (s_luma_viewport == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_viewport->current(lt_mod, (LumaViewportRegion*)a1);
+        after_call(0, a1, (uint64_t)sizeof(LumaViewportRegion) * (uint64_t)(1u), which);
         if (status >= 0 && a1 != 0) keep_LumaViewportRegion(*(uint64_t*)a1);
         break;
     }
@@ -5011,8 +5720,9 @@ static void one_call(unsigned which) {
     }
     case 411: {
         void* a2 = (void*)(LumaDrawVec2*)some_LumaDrawVec2(1, 0);
+        const uint32_t n3 = (uint32_t)any_count(1);
         if (s_luma_viewport == 0) { status = -1000; break; }
-        status = (long long)s_luma_viewport->set_clip_polygon(lt_mod, any_LumaViewportRegion(), (const LumaDrawVec2*)a2, (uint32_t)any_count(1), any_float());
+        status = (long long)s_luma_viewport->set_clip_polygon(lt_mod, any_LumaViewportRegion(), (const LumaDrawVec2*)a2, n3, any_float());
         break;
     }
     case 412: {
@@ -5079,19 +5789,25 @@ static void one_call(unsigned which) {
     case 424: {
         void* a1 = (void*)(LumaXrPose*)some_LumaXrPose(0, 0);
         if (s_luma_xr == 0) { status = -1000; break; }
+        before_call(0, a1);
         status = (long long)s_luma_xr->head(lt_mod, (LumaXrPose*)a1);
+        after_call(0, a1, (uint64_t)sizeof(LumaXrPose) * (uint64_t)(1u), which);
         break;
     }
     case 425: {
         void* a2 = (void*)(LumaXrHand*)some_LumaXrHand(0, 0);
         if (s_luma_xr == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_xr->hand(lt_mod, (uint32_t)any_int(), (LumaXrHand*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaXrHand) * (uint64_t)(1u), which);
         break;
     }
     case 426: {
         void* a2 = (void*)(LumaXrEye*)some_LumaXrEye(0, 0);
         if (s_luma_xr == 0) { status = -1000; break; }
+        before_call(0, a2);
         status = (long long)s_luma_xr->eye(lt_mod, (uint32_t)any_int(), (LumaXrEye*)a2);
+        after_call(0, a2, (uint64_t)sizeof(LumaXrEye) * (uint64_t)(1u), which);
         break;
     }
     case 427: {
@@ -5113,6 +5829,7 @@ static const unsigned drawing[] = {61u, 62u, 63u, 64u, 65u, 66u, 67u, 68u, 69u, 
 #define CALLS_A_FRAME 8u
 #define FRAMES 6000u
 static uint32_t made[CALLS], good[CALLS], refused[CALLS];
+static const char* label_of(unsigned which) { return label[which]; }
 static uint64_t calls, frames;
 static void note(unsigned which, long long status) {
     if (status == -1000) return;
@@ -5218,6 +5935,7 @@ static void frame(void* user, const LumaTimeNow* now) {
         lt_fact("functions", functions);
         lt_fact("answered", answered);
         lt_fact("heard", (long long)heard);
+        lt_fact("past", (long long)past);
         lt_fact("done", 1);
     }
 }

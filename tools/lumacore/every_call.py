@@ -133,10 +133,11 @@ def main():
         put("    if (p == 0) return 0;")
         put("    const int before = calm;")
         put("    if (deep == 0) calm = rnd(3) == 0;")
-        put("    if (in) for (unsigned i = 0; i < 4; i++) fill_%s(p + i, deep + 1);" % s)
+        put("    if (in == 1) for (unsigned i = 0; i < 4; i++) fill_%s(p + i, deep + 1);" % s)
         if structs[s] and structs[s][0][1] == "size" and structs[s][0][0] == "uint32_t":
             put("    else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);")
-            put("    if (rnd(16) == 0) p->size = any_int();")
+            # The first entry's size is how far apart a list's entries are: a list of 64 must still fit the room.
+            put("    if (rnd(16) == 0) p->size = in == 2 ? (uint32_t)rnd(ROOM / 64u + 1u) : (uint32_t)any_int();")
         put("    calm = before;")
         put("    return p;")
         put("}")
@@ -203,7 +204,7 @@ def main():
     put("    switch (which) {")
     for i, (name, slot, macro, back, fn, params) in enumerate(calls):
         labels.append("%s.%s" % (names[macro], fn))
-        args, keep, before = [], [], ""
+        args, keep, before, outs = [], [], "", []
         put("    case %d: {" % i)
         for k, p in enumerate(params):
             m = re.match(r"(.*?)\b(\w+)\s*((?:\[\w*\])?)$", p)
@@ -217,7 +218,15 @@ def main():
             if kind.endswith("*"):
                 inner = kind[:-1]
                 t = inner.replace("const ", "")
-                put("        void* a%d = (void*)%s;" % (k, pointer(inner, "0")))
+                listed = k + 1 < len(params) and "*" not in params[k + 1] and COUNT.search(params[k + 1])
+                put("        void* a%d = (void*)%s;" % (k, pointer(inner, "0").replace("(0, 0)", "(2, 0)" if listed else "(0, 0)")))
+                if "const " not in inner:
+                    # What it may write there: one of its kind, or as many as the count after it says.
+                    outs.append([k, "1" if t in ("void", "char") or t.endswith("*") else "sizeof(%s)" % t, "1u"])
+                    if t in structs and structs[t] and tuple(structs[t][0][:2]) == ("uint32_t", "size"):
+                        outs[-1][1] = "stride(%d, sizeof(%s))" % (len(outs) - 1, t)
+                    if t.endswith("*") or (t == "void" and not (k + 1 < len(params) and COUNT.search(params[k + 1]))):
+                        outs[-1][1] = "sizeof(void*)"
                 args.append("(%s)a%d" % (kind, k))
                 if "const " not in inner and (t in handles or t == "LumaHandle"):
                     keep.append("if (status >= 0 && a%d != 0) keep_%s(*(uint64_t*)a%d);" % (k, t, k))
@@ -227,7 +236,10 @@ def main():
                 put("        %s a%d; fill_%s(&a%d, 0);" % (kind, k, kind, k))
                 args.append("a%d" % k)
             elif COUNT.search(pname) and before:
-                args.append("(%s)any_count(%d)" % (kind, 1 if before == "in" else 0))
+                put("        const %s n%d = (%s)any_count(%d);" % (kind, k, kind, 1 if before == "in" else 0))
+                args.append("n%d" % k)
+                if before == "out" and outs and outs[-1][0] == k - 1:
+                    outs[-1][2] = "n%d" % k
             else:
                 v = value(kind, pname)
                 if v is None:
@@ -235,8 +247,12 @@ def main():
                 args.append(v)
             before = ""
         put("        if (%s == 0) { status = -1000; break; }" % slot)
+        for n, (k, one, many) in enumerate(outs):
+            put("        before_call(%d, a%d);" % (n, k))
         call = "%s->%s(%s)" % (slot, fn, ", ".join(args))
         put("        %s%s;" % ("" if back == "void" else "status = (long long)" + ("(uintptr_t)" if back.endswith("*") else ""), call))
+        for n, (k, one, many) in enumerate(outs):
+            put("        after_call(%d, a%d, (uint64_t)%s * (uint64_t)(%s), which);" % (n, k, one, many))
         for line in keep:
             put("        " + line)
         if name == "LumaTimeService" and fn in AFTER:
@@ -365,12 +381,46 @@ static void drawn(void* user, const LumaDrawScreen* screen) {
     draw_some();
 }
 static void note(unsigned which, long long status);
+/* What a service writes stays within what the call said it may: the room behind it is compared with how it was. */
+static _Alignas(64) unsigned char was[4][ROOM];
+static uint64_t past;
+static const char* label_of(unsigned which);
+static void before_call(unsigned n, const void* p) {
+    for (unsigned i = 0; p != 0 && i < ROOM / 8u; i++) ((uint64_t*)was[n])[i] = ((const uint64_t*)p)[i];
+}
+static uint64_t stride(unsigned n, uint64_t least) {
+    const uint32_t size = *(const uint32_t*)was[n];
+    return size > least ? size : least;
+}
+static void after_call(unsigned n, const void* p, uint64_t may, unsigned which) {
+    if (p == 0) return;
+    for (uint64_t i = may; i < ROOM; i++) {
+        if ((i & 7u) == 0) {
+            while (i + 8u <= ROOM && ((const uint64_t*)p)[i / 8u] == ((const uint64_t*)was[n])[i / 8u]) i += 8u;
+            if (i >= ROOM) return;
+        }
+        if (((const unsigned char*)p)[i] == was[n][i]) continue;
+        if (past++ < 20) {
+            char line[200];
+            char* at = lt_put(line, "wrote past: ");
+            at = lt_put(at, label_of(which));
+            at = lt_put(at, " may ");
+            at = lt_num(at, (long long)may);
+            at = lt_put(at, " wrote at ");
+            at = lt_num(at, (long long)i);
+            *at = 0;
+            lt_core->log(lt_mod, line);
+        }
+        return;
+    }
+}
 '''
 
 DRIVE = r'''
 #define CALLS_A_FRAME 8u
 #define FRAMES 6000u
 static uint32_t made[CALLS], good[CALLS], refused[CALLS];
+static const char* label_of(unsigned which) { return label[which]; }
 static uint64_t calls, frames;
 static void note(unsigned which, long long status) {
     if (status == -1000) return;
@@ -476,6 +526,7 @@ static void frame(void* user, const LumaTimeNow* now) {
         lt_fact("functions", functions);
         lt_fact("answered", answered);
         lt_fact("heard", (long long)heard);
+        lt_fact("past", (long long)past);
         lt_fact("done", 1);
     }
 }
