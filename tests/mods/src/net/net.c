@@ -5,7 +5,7 @@
                       "pong:" + what it took; the client's DATA: compared (same=1); then the client closes and the
                       server gets CLOSED (status 0). Facts count each event.
    net-mistakes  (2) 2702: at k 1 a host outside the local network, port 0, a null fn, local_network 2, send on a
-                      listener, take outside a DATA call, close twice, 16 listeners then a 17th (LIMIT); a connect to a
+                      listener, take outside a DATA call, close twice, 64 sockets (LUMA_NET_SOCKETS_MOST) then one more (LIMIT); a connect to a
                       port nobody listens on: ERROR LUMA_E_UNREACHABLE.
    net-internet  (3) 2703: net.internet's rules without a public host (a test reaches none). luma.json names
                       localhost, 127.0.0.1, nothing.invalid and *.named.invalid. At k 1: a host it does not name, the
@@ -18,7 +18,7 @@
    net-udp       (4) 2704: UDP (1.1). At k 1 socket A by udp_open (port the system picks, this machine), B by
                       udp_connect to 127.0.0.1:A; the mistakes: send on A, send_to on B, take and take_datagram outside
                       a call: HANDLE; send_to a far host or a v6 one: ARGUMENT; 65508 bytes: TOO_LARGE; net.internet's
-                      udp_open and send_to: DENIED; its udp_connect to LOCALHOST (named): PENDING, then ERROR DENIED.
+                      udp_open: LUMA_OK (1.5), its send_to on net.local's socket: HANDLE; its udp_connect to LOCALHOST (named): PENDING, then ERROR DENIED.
                       B's CONNECTED: it sends "ping" and an empty datagram; A's DATAGRAM: it takes both (the sender
                       127.0.0.1), take inside it is HANDLE, and answers "pong:ping" with send_to to the sender; B's
                       DATAGRAM: "pong:ping" from A's port; B closes. k 2: counts, A closed.
@@ -747,14 +747,14 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("zone_on_v4", net->tcp_connect(lt_mod, "127.0.0.1%1", 9, on_event, 0, &h));
         lt_fact("link_local_zone", net->tcp_connect(lt_mod, "fe80::1%1", 9, on_event, 0, &h));
         lt_fact("link_local_close", net->close(lt_mod, h));
-        LumaHandle listeners[17];
+        LumaHandle listeners[LUMA_NET_SOCKETS_MOST + 1u];
         int32_t made = 0, last = 0;
-        for (int i = 0; i < 17; i++) {
+        for (int i = 0; i <= (int)LUMA_NET_SOCKETS_MOST; i++) {
             last = net->tcp_listen(lt_mod, 0, 0, on_event, 0, &listeners[i]);
             if (last == LUMA_OK) made++;
         }
         lt_fact("listeners_made", made);
-        lt_fact("listener_17", last);
+        lt_fact("listener_past", last);
         lt_fact("send_listener", net->send(lt_mod, listeners[0], "x", 1));
         char buf[4];
         lt_fact("take_outside", net->take(lt_mod, listeners[0], buf, sizeof(buf)));
@@ -763,7 +763,7 @@ static int32_t trigger(LumaCall* call, void* user) {
         net->port(lt_mod, listeners[0], &port);
         lt_fact("close_once", net->close(lt_mod, listeners[0]));
         lt_fact("close_twice", net->close(lt_mod, listeners[0]));
-        for (int i = 1; i < 16; i++) net->close(lt_mod, listeners[i]);
+        for (int i = 1; i < (int)LUMA_NET_SOCKETS_MOST; i++) net->close(lt_mod, listeners[i]);
         refused_port = port;
     }
     /* The connect waits for a later poke: close() gives the listener back to the I/O thread, which closes its system
@@ -782,9 +782,9 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("bad_letter", inet->tcp_connect(lt_mod, "bad_host.invalid", 443, on_event, 0, &h));
         lt_fact("port_zero", inet->tcp_connect(lt_mod, "localhost", 0, on_event, 0, &h));
         lt_fact("null_host", inet->tcp_connect(lt_mod, 0, 443, on_event, 0, &h));
-        LumaHandle listeners[16];
+        LumaHandle listeners[LUMA_NET_SOCKETS_MOST];
         int32_t made = 0;
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < (int)LUMA_NET_SOCKETS_MOST; i++) {
             if (net->tcp_listen(lt_mod, 0, 0, on_event, 0, &listeners[i]) == LUMA_OK) made++;
         }
         lt_fact("listeners_made", made);
@@ -795,7 +795,7 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("port_other_service", inet->port(lt_mod, listeners[0], &port));
         lt_fact("listen_internet", inet->tcp_listen(lt_mod, 0, 0, on_event, 0, &h));
         int32_t closed = 0;
-        for (int i = 0; i < 16; i++) {
+        for (int i = 0; i < (int)LUMA_NET_SOCKETS_MOST; i++) {
             if (net->close(lt_mod, listeners[i]) == LUMA_OK) closed++;
         }
         lt_fact("listeners_closed", closed);

@@ -11,7 +11,10 @@
    tls_connect checks the host's certificate against the root list shipped with the game plus the roots the mod's
    luma.json adds for itself (`roots` on its net permission), tls_listen (net.local) serves with the mod's own
    certificate; and HTTP/1.1 requests (http, https) whose answers come as events. Minor 4 adds WebSocket clients
-   (ws://, wss://; RFC 6455): whole messages in (MESSAGE) and out (ws_send), pings answered by the service. */
+   (ws://, wss://; RFC 6455): whole messages in (MESSAGE) and out (ws_send), pings answered by the service. Minor 5
+   adds: on net.internet, udp_open sockets for players to reach each other directly (they hear only addresses they have
+   sent to), and request_host, which asks the player to allow one more server; on net.local, broadcast and multicast
+   discovery (udp_join); WebSocket headers (ws_connect_with); 64 sockets. */
 #ifndef LUMA_NET_H
 #define LUMA_NET_H
 
@@ -23,14 +26,15 @@ extern "C" {
 
 #define LUMA_NET_LOCAL_NAME "net.local"
 #define LUMA_NET_LOCAL_MAJOR 1u
-#define LUMA_NET_LOCAL_MINOR 4u
+#define LUMA_NET_LOCAL_MINOR 5u
 #define LUMA_NET_LOCAL_PERMISSION "net.local"
 #define LUMA_NET_INTERNET_NAME "net.internet"
 #define LUMA_NET_INTERNET_MAJOR 1u
-#define LUMA_NET_INTERNET_MINOR 4u
+#define LUMA_NET_INTERNET_MINOR 5u
 #define LUMA_NET_INTERNET_PERMISSION "net.internet"
 
-#define LUMA_NET_SOCKETS_MOST 16u            /* sockets and listeners a mod holds at once, both services together */
+#define LUMA_NET_SOCKETS_MOST 64u            /* sockets and listeners a mod holds at once, both services together
+                                                (16 before 1.5) */
 #define LUMA_NET_SEND_QUEUED_MOST (4u << 20u) /* bytes a mod's sockets hold queued, not yet sent */
 #define LUMA_NET_RECEIVED_MOST (1u << 20u)    /* bytes a socket holds received and not taken; reading pauses past it */
 #define LUMA_NET_DATAGRAM_MOST 65507u        /* 1.1: bytes of one datagram (IPv4's most) */
@@ -48,6 +52,16 @@ extern "C" {
 #define LUMA_NET_PROTOCOL_MOST 256u          /* 1.4: bytes of ws_connect's protocol list */
 #define LUMA_NET_WS_TEXT 1u                  /* 1.4: MESSAGE's flags, ws_send's `binary` 0: UTF-8 text */
 #define LUMA_NET_WS_BINARY 2u                /* 1.4: MESSAGE's flags, ws_send's `binary` 1: bytes */
+#define LUMA_NET_PROBE_BYTES_MOST 512u       /* 1.5: bytes of a datagram to a peer that has not answered */
+#define LUMA_NET_PEER_PROBES_SECOND 10u      /* 1.5: datagrams a second to one peer that has not answered */
+#define LUMA_NET_PROBES_SECOND_MOST 40u      /* 1.5: datagrams a second to all peers that have not answered */
+#define LUMA_NET_NEW_PEERS_MINUTE_MOST 16u   /* 1.5: peers not answered yet that a mod first sends to in a minute */
+#define LUMA_NET_PEERS_MOST 256u             /* 1.5: peer addresses a mod sends to over its life */
+#define LUMA_NET_UDP_SECOND_BYTES_MOST (512u << 10u) /* 1.5: UDP bytes a mod sends a second through net.internet */
+#define LUMA_NET_PEER_NAMES_MOST 32u         /* 1.5: host names a mod sends datagrams to with send_to */
+#define LUMA_NET_HOSTS_ASKED_MOST 16u        /* 1.5: servers the player allows one mod through request_host */
+#define LUMA_NET_HOST_REFUSALS_MOST 3u       /* 1.5: a mod's requests the player refuses before it asks no more */
+#define LUMA_NET_WHY_MOST 200u               /* 1.5: bytes of request_host's reason */
 
 /* Events (LumaEvent.kind) to the fn given at connect or listen. `handle` is the socket's (ACCEPTED: the listener's). */
 typedef enum LumaNetEvent {
@@ -84,6 +98,8 @@ typedef enum LumaNetEvent {
                                      luma.json does not name or from https to http: reported), LUMA_E_FORMAT (not an
                                      HTTP answer, a broken gzip or chunk), LUMA_E_LIMIT (more than 5 redirects), or
                                      the connect's (LUMA_E_UNREACHABLE, LUMA_E_NOT_FOUND, LUMA_E_IO). */
+    LUMA_NET_EVENT_HOST = 11,     /* 1.5, request_host's answer: status LUMA_OK (the mod may connect to the host now) or
+                                     LUMA_E_DENIED (the player said no); data the host as text, as it is contacted */
     LUMA_NET_EVENT_MESSAGE = 10   /* 1.4, a WebSocket's: one whole message; status LUMA_OK; data its bytes (valid
                                      during the call), value their count; flags LUMA_NET_WS_TEXT (UTF-8, checked)
                                      or LUMA_NET_WS_BINARY. A WebSocket's ERROR before its CONNECTED: the connect's,
@@ -123,13 +139,24 @@ typedef struct LumaNetHttpRequest {
 #define LUMA_NET_HTTP_NO_REDIRECT 1u  /* a 3xx answer is the answer (HEADERS with its status), not followed */
 #define LUMA_NET_HTTP_RAW 2u          /* no Accept-Encoding sent and the body given as it came */
 
+/* 1.5: what ws_connect_with opens. Everything is copied before it returns. */
+typedef struct LumaNetWsRequest {
+    uint32_t size;                 /* sizeof(LumaNetWsRequest) */
+    uint32_t reserved;             /* 0 */
+    const char* url;               /* as ws_connect's */
+    const char* protocol;          /* as ws_connect's; null or "": none */
+    const LumaNetHeader* headers;  /* header_count of them (may be null with 0), sent with the upgrade request; also not
+                                      Host, Content-Length, Transfer-Encoding, Connection, Upgrade or Sec-* */
+    uint32_t header_count;
+} LumaNetWsRequest;
+
 typedef struct LumaNetLocalService {
     LumaServiceTable base;
     /* 1.0. Connects to `host`:`port` by TCP: "localhost", a loopback or local-network address in text (127.0.0.0/8,
        ::1, 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10; a link-local fe80:: address with its zone, the
        interface it is reached by: "fe80::1%12", or "%eth0" where the system names interfaces; without one, or a zone on
        another address: LUMA_E_ARGUMENT). LUMA_PENDING and *out: CONNECTED or ERROR
-       follows. A host outside those, port 0, a null host, fn or out: LUMA_E_ARGUMENT, reported; a 17th socket:
+       follows. A host outside those, port 0, a null host, fn or out: LUMA_E_ARGUMENT, reported; a 65th socket:
        LUMA_E_LIMIT (Service.Limit), reported. */
     /* events: CONNECTED(socket, data), ERROR(socket, status, value), DATA(socket, data), SENT(socket, value),
        CLOSED(socket, status, value, data) */
@@ -140,7 +167,7 @@ typedef struct LumaNetLocalService {
        outside this machine and the local network is closed with no event (the first one said once in the mod log,
        Net.PeerRefused). A port in use:
        LUMA_E_EXISTS (an answer, not reported); a local_network other than 0 or 1, a null fn or out: LUMA_E_ARGUMENT,
-       reported; a 17th socket: LUMA_E_LIMIT, reported. */
+       reported; a 65th socket: LUMA_E_LIMIT, reported. */
     /* events: ACCEPTED(socket), DATA(socket, data), SENT(socket, value), CLOSED(socket, status, value, data) */
     int32_t (*tcp_listen)(const LumaMod* mod, uint16_t port, uint32_t local_network, LumaEventFn fn, void* user,
                           LumaHandle* out);
@@ -164,8 +191,8 @@ typedef struct LumaNetLocalService {
        0) or the local network too (1), IPv4. LUMA_OK and *out at once; anyone there may send to it (DATAGRAM: a
        datagram from outside this machine and the local network is dropped, as tcp_listen's connections); it
        sends with send_to (`send` on it: LUMA_E_HANDLE, reported). A port in use: LUMA_E_EXISTS (an answer); a
-       local_network other than 0 or 1, a null fn or out: LUMA_E_ARGUMENT, reported; a 17th socket: LUMA_E_LIMIT,
-       reported. */
+       local_network other than 0 or 1, a null fn or out: LUMA_E_ARGUMENT, reported; a 65th socket: LUMA_E_LIMIT,
+       reported. 1.5: with local_network 1 it may send to 255.255.255.255 and the subnet's broadcast address. */
     /* events: DATAGRAM(socket, data, from), SENT(socket, value) */
     int32_t (*udp_open)(const LumaMod* mod, uint16_t port, uint32_t local_network, LumaEventFn fn, void* user,
                         LumaHandle* out);
@@ -179,7 +206,7 @@ typedef struct LumaNetLocalService {
     /* 1.1. Queues one datagram of `bytes` (copied) to `host`:`port` from a udp_open socket; a SENT event follows once
        all queued is sent. `host` as tcp_connect's, IPv4. LUMA_OK; more than LUMA_NET_DATAGRAM_MOST bytes:
        LUMA_E_TOO_LARGE (an answer); the 4 MiB queue full: LUMA_E_LIMIT, reported; a host outside this machine and the
-       local network, port 0, a null host, a null data with bytes: LUMA_E_ARGUMENT, reported; a handle not this mod's
+       local network (255.255.255.255 and multicast groups are inside it), port 0, a null host, a null data with bytes: LUMA_E_ARGUMENT, reported; a handle not this mod's
        UDP socket, or one made by udp_connect: LUMA_E_HANDLE, reported. On a udp_connect socket, `send` queues one
        datagram per call (LUMA_E_TOO_LARGE past the most). A datagram the network loses is not told: UDP. */
     int32_t (*send_to)(const LumaMod* mod, LumaHandle socket, const char* host, uint16_t port, const void* data,
@@ -196,13 +223,13 @@ typedef struct LumaNetLocalService {
        the same one). A mod's own endpoints are "nebula.<mod id>.<name>" (ipc_listen). LUMA_PENDING and *out: CONNECTED or ERROR (LUMA_E_NOT_FOUND:
        nothing listens there; LUMA_E_TIMEOUT: every pipe instance busy for 10 s; LUMA_E_DENIED: the system refused;
        LUMA_E_IO), then the stream calls and events of tcp_connect's sockets. A wrong name, a null fn or out:
-       LUMA_E_ARGUMENT, reported; a 17th socket: LUMA_E_LIMIT, reported. */
+       LUMA_E_ARGUMENT, reported; a 65th socket: LUMA_E_LIMIT, reported. */
     /* events: CONNECTED(socket, data), ERROR(socket, status, value), DATA(socket, data), SENT(socket, value),
        CLOSED(socket, status, value, data) */
     int32_t (*ipc_connect)(const LumaMod* mod, const char* name, LumaEventFn fn, void* user, LumaHandle* out);
     /* 1.2. Listens on this mod's endpoint "nebula.<mod id>.<name>" (`name` as ipc_connect's): only programs on this
        device reach it; each connection is an ACCEPTED, as tcp_listen's. LUMA_OK and *out at once; something already
-       listening there: LUMA_E_EXISTS (an answer); a wrong name, a null fn or out: LUMA_E_ARGUMENT, reported; a 17th
+       listening there: LUMA_E_EXISTS (an answer); a wrong name, a null fn or out: LUMA_E_ARGUMENT, reported; a 65th
        socket: LUMA_E_LIMIT, reported. `port` on it: LUMA_E_HANDLE. */
     /* events: ACCEPTED(socket), DATA(socket, data), SENT(socket, value), CLOSED(socket, status, value, data) */
     int32_t (*ipc_listen)(const LumaMod* mod, const char* name, LumaEventFn fn, void* user, LumaHandle* out);
@@ -228,7 +255,7 @@ typedef struct LumaNetLocalService {
        A request smaller than 1.3's, a url not http(s) or past LUMA_NET_URL_MOST, a host outside those, a method not
        listed, a header the service writes or of the wrong form, more than LUMA_NET_REQUEST_HEADERS_MOST, a timeout
        past LUMA_NET_TIMEOUT_MOST_MS, an unknown flag, a null request, url, fn or out: LUMA_E_ARGUMENT, reported; a
-       9th request or a 17th socket, a body above LUMA_NET_SEND_QUEUED_MOST: LUMA_E_LIMIT, reported. The service sends
+       9th request or a 65th socket, a body above LUMA_NET_SEND_QUEUED_MOST: LUMA_E_LIMIT, reported. The service sends
        Host, Content-Length (with a body),
        Accept-Encoding: gzip (without LUMA_NET_HTTP_RAW), Connection: close and User-Agent: Nebula/<version> <mod
        id> unless the mod names one. A redirect is followed up to LUMA_NET_REDIRECTS_MOST times, to a host the service
@@ -248,7 +275,7 @@ typedef struct LumaNetLocalService {
        earlier pong still waits to be sent (RFC 6455 5.5.3): a server's pings take at most one control frame of the
        send queue. `close` sends a close (1000) first, then the connection ends as a socket's; no event after. `send` and `take` on it: LUMA_E_HANDLE. A url
        not ws(s) or past LUMA_NET_URL_MOST, a host outside tcp_connect's, a protocol not tokens, a null url, fn or out:
-       LUMA_E_ARGUMENT, reported; a 17th socket: LUMA_E_LIMIT, reported. */
+       LUMA_E_ARGUMENT, reported; a 65th socket: LUMA_E_LIMIT, reported. */
     /* events: CONNECTED(socket, data), MESSAGE(socket, data, flags), SENT(socket, value), CLOSED(socket, status,
        value, data), ERROR(socket, status, value) */
     int32_t (*ws_connect)(const LumaMod* mod, const char* url, const char* protocol, LumaEventFn fn, void* user,
@@ -266,6 +293,19 @@ typedef struct LumaNetLocalService {
        network (only loopback, or a public address): LUMA_E_NOT_FOUND (an answer, not reported); a buf too short:
        LUMA_E_TOO_LARGE (an answer; nothing written); a null buf with size above 0: LUMA_E_ARGUMENT, reported. */
     int64_t (*address)(const LumaMod* mod, char* buf, uint64_t size);
+    /* 1.5. As ws_connect, with the request's own headers. A request smaller than 1.5's, a header of the wrong form or
+       one the service writes, more than LUMA_NET_REQUEST_HEADERS_MOST: LUMA_E_ARGUMENT, reported; the rest as
+       ws_connect's. */
+    /* events: CONNECTED(socket, data), MESSAGE(socket, data, flags), SENT(socket, value), CLOSED(socket, status,
+       value, data), ERROR(socket, status, value) */
+    int32_t (*ws_connect_with)(const LumaMod* mod, const LumaNetWsRequest* request, LumaEventFn fn, void* user,
+                               LumaHandle* out);
+    /* 1.5. Joins the IPv4 multicast group `group` ("239.1.2.3") on a udp_open socket of the local network
+       (local_network 1), which then receives what is sent to the group on its port. A datagram sent to a group or to
+       255.255.255.255 stays on the local network. LUMA_OK; LUMA_E_EXISTS: joined already; the system refused (no
+       network): LUMA_E_IO; not a multicast address: LUMA_E_ARGUMENT, reported; a handle not such a socket:
+       LUMA_E_HANDLE, reported. */
+    int32_t (*udp_join)(const LumaMod* mod, LumaHandle socket, const char* group);
 } LumaNetLocalService;
 
 /* A host name or address in text: at most this many bytes. */
@@ -278,9 +318,9 @@ typedef struct LumaNetInternetService {
        name under <name>, or "*" for every host. Only public addresses are reached (never this machine's or the local
        network's, whatever a name resolves to: that is net.local's). LUMA_PENDING and *out: CONNECTED or ERROR
        follows. A host luma.json does not name: LUMA_E_DENIED, reported (Net.HostNotNamed); a host not a name or an
-       address (or past LUMA_NET_HOST_MOST), port 0, a null host, fn or out: LUMA_E_ARGUMENT, reported; a 17th socket:
+       address (or past LUMA_NET_HOST_MOST), port 0, a null host, fn or out: LUMA_E_ARGUMENT, reported; a 65th socket:
        LUMA_E_LIMIT, reported. Names are looked up eight at a time for every mod together, the rest waiting their turn;
-       a socket closed while its name is looked up counts toward the 16 until the lookup ends. */
+       a socket closed while its name is looked up counts toward the 64 until the lookup ends. */
     /* events: CONNECTED(socket, data), ERROR(socket, status, value), DATA(socket, data), SENT(socket, value),
        CLOSED(socket, status, value, data) */
     int32_t (*tcp_connect)(const LumaMod* mod, const char* host, uint16_t port, LumaEventFn fn, void* user,
@@ -297,7 +337,11 @@ typedef struct LumaNetInternetService {
     int32_t (*send)(const LumaMod* mod, LumaHandle socket, const void* data, uint64_t bytes);
     int64_t (*take)(const LumaMod* mod, LumaHandle socket, void* buf, uint64_t size);
     int32_t (*close)(const LumaMod* mod, LumaHandle handle);
-    /* 1.1. LUMA_E_DENIED, an answer: a socket anyone on the internet may send to is a server (as tcp_listen). */
+    /* 1.5 (before: LUMA_E_DENIED, an answer). A UDP socket for players to reach each other directly, on `port` (0: one
+       the system picks; `port` gives it); `local_network` is 0. LUMA_OK and *out at once. It hears an address only
+       after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's
+       internet address is seen by every peer. A port in use: LUMA_E_EXISTS (an answer); a local_network not 0, a null
+       fn or out: LUMA_E_ARGUMENT, reported; a 65th socket: LUMA_E_LIMIT, reported. */
     /* events: DATAGRAM(socket, data, from), SENT(socket, value) */
     int32_t (*udp_open)(const LumaMod* mod, uint16_t port, uint32_t local_network, LumaEventFn fn, void* user,
                         LumaHandle* out);
@@ -307,7 +351,15 @@ typedef struct LumaNetInternetService {
        */
     int32_t (*udp_connect)(const LumaMod* mod, const char* host, uint16_t port, LumaEventFn fn, void* user,
                            LumaHandle* out);
-    /* 1.1. LUMA_E_DENIED, an answer (only udp_open's sockets send_to). */
+    /* 1.5 (before: LUMA_E_DENIED, an answer). Queues one datagram of `bytes` (copied) from a udp_open socket to
+       `host`:`port`: a public address in text, or a name luma.json or the player allows (looked up first; a name that
+       does not resolve drops the datagram). Until a peer has answered from that port: at most
+       LUMA_NET_PROBE_BYTES_MOST bytes a datagram (more: LUMA_E_TOO_LARGE), LUMA_NET_PEER_PROBES_SECOND a second to one
+       address and LUMA_NET_PROBES_SECOND_MOST to all, and LUMA_NET_NEW_PEERS_MINUTE_MOST new such addresses a minute;
+       every datagram counts toward LUMA_NET_UDP_SECOND_BYTES_MOST a second (also udp_connect's). Past a rate:
+       LUMA_E_BUSY (an answer: later). This machine's, the local network's, a multicast or the broadcast address:
+       LUMA_E_DENIED (an answer); a name not allowed: LUMA_E_DENIED, reported; more than LUMA_NET_PEERS_MOST addresses
+       or LUMA_NET_PEER_NAMES_MOST names: LUMA_E_LIMIT, reported; the rest as net.local's. */
     int32_t (*send_to)(const LumaMod* mod, LumaHandle socket, const char* host, uint16_t port, const void* data,
                        uint64_t bytes);
     /* 1.1. As net.local's. */
@@ -338,6 +390,21 @@ typedef struct LumaNetInternetService {
                           LumaHandle* out);
     /* 1.4. As net.local's. */
     int32_t (*ws_send)(const LumaMod* mod, LumaHandle socket, const void* data, uint64_t bytes, uint32_t binary);
+    /* 1.5. As net.local's, to the hosts luma.json names (tcp_connect's rules). */
+    /* events: CONNECTED(socket, data), MESSAGE(socket, data, flags), SENT(socket, value), CLOSED(socket, status,
+       value, data), ERROR(socket, status, value) */
+    int32_t (*ws_connect_with)(const LumaMod* mod, const LumaNetWsRequest* request, LumaEventFn fn, void* user,
+                               LumaHandle* out);
+    /* 1.5. Asks the player to let this mod reach `host` (a name or a public address the user typed, say), with `why` (1
+       to LUMA_NET_WHY_MOST bytes of UTF-8 without control characters) shown as the mod's words. The game pauses on the
+       question. LUMA_PENDING: a HOST event follows with the answer (at once for a host luma.json names or one the
+       player allowed before). An allowed host is remembered and taken back on the mod's page (from the next start).
+       LUMA_E_DENIED (an answer): the player said no to it this session, or to LUMA_NET_HOST_REFUSALS_MOST requests of
+       the mod, or it is this machine's or the local network's (net.local's); LUMA_E_BUSY: a question is up;
+       LUMA_E_ABSENT: no menu to ask in; a host not a name or an address, a wrong why or fn: LUMA_E_ARGUMENT, reported;
+       LUMA_NET_HOSTS_ASKED_MOST allowed already: LUMA_E_LIMIT, reported. */
+    /* events: HOST(status, data) */
+    int32_t (*request_host)(const LumaMod* mod, const char* host, const char* why, LumaEventFn fn, void* user);
 } LumaNetInternetService;
 
 #ifdef __cplusplus
