@@ -1,0 +1,67 @@
+{
+  "harness": 1,
+  "name": "2264-stack-restart",
+  "about": "mods.install 1.1: APPLY AND RESTART followed through: Left from NOT NOW and Space, the game closes and starts again by itself, and the second start has the proposed list on (the same ask is refused as the list there is)",
+  "proves": [
+    "services.mods.install"
+  ],
+  "mods": [
+    "../mods/stack-a",
+    {
+      "path": "../mods/stack-b",
+      "enabled": false
+    }
+  ],
+  "starts": 2,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        6203
+      ]
+    },
+    {
+      "at": 300,
+      "key": "left"
+    },
+    {
+      "at": 330,
+      "key": "space"
+    },
+    {
+      "at": 900,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.stack-a.wanted",
+      "is": 1,
+      "when": "any"
+    },
+    {
+      "fact": "mod.stack-a.wanted",
+      "is": -8
+    },
+    {
+      "log": "host: restart",
+      "times": 1
+    },
+    {
+      "log": "host: started again: the process before it handed over its files after [0-9]+ ms",
+      "times": 1,
+      "systems": [
+        "windows"
+      ]
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    },
+    {
+      "no_log": "crash: "
+    }
+  ]
+}

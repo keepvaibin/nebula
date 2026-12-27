@@ -1,7 +1,9 @@
 /* mods.install 1.1's propose_stack (docs/modding/reference/services/mods.md): the conformance mod. A test's step calls
    MR::getRandom(0, 6200 + k) and the hook answers 1.
      1 each mistake, the list as it is, then a change (the screen opens) and a second ask while it is up
-     2 ask again at once after the player's no */
+     2 ask again at once after the player's no
+     3 the list with stack-b on: a question in the first start, refused as the list there is once the player applied it and
+       the game started again */
 #include "../loader/lt.h"
 #include <luma_mods.h>
 
@@ -29,6 +31,8 @@ static int32_t trigger(LumaCall* call, void* user) {
         lt_fact("second", install->propose_stack(lt_mod, "+stack-b\n", done, 0, &request));
     } else if (k == 2) {
         lt_fact("after_no", install->propose_stack(lt_mod, "+luma-test\n+stack-b\n+stack-a\n", done, 0, &request));
+    } else if (k == 3) {
+        lt_fact("wanted", install->propose_stack(lt_mod, "+luma-test\n+stack-a\n+stack-b\n", done, 0, &request));
     }
     LUMA_RESULT(call, int32_t) = 1;
     return 0;

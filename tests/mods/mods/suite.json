@@ -17,6 +17,7 @@
     "2262-bus",
     "2263-stack",
     "2263b-stack-refuse",
+    "2264-stack-restart",
     "2254-watch-stopped",
     "2290-state-taken-out",
     "2291a-forget-write",
