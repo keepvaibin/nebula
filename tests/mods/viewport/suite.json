@@ -4,6 +4,12 @@
     "7100-viewport-split",
     "7101-viewport-cycle",
     "7102-viewport-stages",
-    "7103-viewport-side"
+    "7103-viewport-side",
+    "7104-viewport-lego-360",
+    "7105-viewport-pip",
+    "7106-viewport-mask",
+    "7107-viewport-cells",
+    "7108-viewport-refusals",
+    "7109-viewport-lego-page"
   ]
 }

@@ -1,0 +1,158 @@
+// svc.viewport 1.1: two pictures in picture over the whole view, a circle and a rounded rect: z_order swapped in play,
+// opacity 1, 0.5 and 0, a border, a feather (the harness presses B after each picture).
+use svc.viewport
+use svc.draw
+use svc.draw.view
+
+var full: viewport.Region? = none
+var circle: viewport.Region? = none
+var rounded: viewport.Region? = none
+// World points drawn for the circle's view while it is at opacity 0: none, for it is not drawn.
+var circle_drawn = 0
+
+var frames = 0
+var phase = 0
+var show = 0
+var at = vec3(0.0, 0.0, 0.0)
+var eye = vec3(0.0, 0.0, 0.0)
+
+fn fixed(view_of: viewport.Region?) {
+    if let v = view_of {
+        viewport.set_eye(v, view.Eye { eye: eye, at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+    }
+}
+
+fn unit(v: vec3) -> vec3 {
+    return v * (1.0 / length(v))
+}
+
+// A wall of one colour just before the fixed camera, over all of any shifted view.
+fn wall(colour: color) {
+    let forward = unit(at - eye)
+    let right = unit(cross(forward, vec3(0.0, 1.0, 0.0)))
+    let up = cross(right, forward)
+    let middle = eye + forward * 200.0
+    let p = middle - right * 900.0 - up * 600.0
+    let q = middle + right * 900.0 - up * 600.0
+    let r = middle + right * 900.0 + up * 600.0
+    let s = middle - right * 900.0 + up * 600.0
+    let colours = (colour, colour, colour)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: q.x, y: q.y, z: q.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }), colours)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }, draw.Vec3 { x: s.x, y: s.y, z: s.z }), colours)
+}
+
+// The next phase at the harness's B; the place the fixed cameras look at, taken once.
+fn step() {
+    if MR::testSystemTriggerB() {
+        phase += 1
+        frames = 0
+    }
+    frames += 1
+    if phase == 0 and frames == 900 {
+        if let head = MR::getPlayerPos() {
+            at = head + vec3(0.0, 600.0, 0.0)
+            eye = at + vec3(0.0, 150.0, -1400.0)
+        }
+    }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    draw.at(draw.Point.WorldAfter, world)
+}
+
+fn world(screen: draw.Screen) {
+    if show == 0 {
+        return
+    }
+    let now = viewport.current()
+    if same(now, full) {
+        wall(#00FF00)
+    }
+    if same(now, circle) {
+        circle_drawn += 1
+        wall(#FF0000)
+    }
+    if same(now, rounded) {
+        wall(#0000FF)
+    }
+}
+
+fn style(view_of: viewport.Region?, z: i32, opacity: f32, bar: f32) {
+    if let v = view_of {
+        viewport.set_style(v, viewport.Style { z_order: z, opacity: opacity, border_px: bar, border_color: #FFFFFF })
+    }
+}
+
+hook after MarioActor::movement() {
+    step()
+    if phase == 0 and frames == 930 {
+        full = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+        circle = viewport.add(viewport.Rect { x: 0.1, y: 0.3, w: 0.2, h: 0.35555556 })
+        rounded = viewport.add(viewport.Rect { x: 0.25, y: 0.4, w: 0.25, h: 0.3 })
+        fixed(full)
+        fixed(circle)
+        fixed(rounded)
+        if let v = circle {
+            viewport.set_clip_rounded(v, 10000.0, 0.0)
+        }
+        if let v = rounded {
+            viewport.set_clip_rounded(v, 60.0, 0.0)
+        }
+        style(circle, 2, 1.0, 9.0)
+        style(rounded, 1, 1.0, 0.0)
+        show = 1
+        log fact "shot" "circle_front"
+    }
+    if phase == 1 and frames == 30 {
+        style(circle, 1, 1.0, 9.0)
+        style(rounded, 2, 1.0, 0.0)
+    }
+    if phase == 1 and frames == 90 {
+        log fact "shot" "rounded_front"
+    }
+    if phase == 2 and frames == 30 {
+        style(circle, 3, 0.5, 0.0)
+        style(rounded, 2, 1.0, 0.0)
+    }
+    if phase == 2 and frames == 90 {
+        log fact "shot" "half"
+    }
+    if phase == 3 and frames == 30 {
+        style(circle, 3, 0.0, 9.0)
+        circle_drawn = 0
+    }
+    if phase == 3 and frames == 90 {
+        log fact "hidden_drawn" circle_drawn
+        log fact "shot" "gone"
+    }
+    if phase == 4 and frames == 30 {
+        style(circle, 3, 1.0, 0.0)
+        if let v = rounded {
+            viewport.set_clip_rounded(v, 0.0, 90.0)
+        }
+    }
+    if phase == 4 and frames == 90 {
+        log fact "shot" "soft"
+    }
+    // Real cameras, as a player would see them.
+    if phase == 5 and frames == 30 {
+        show = 0
+        if let v = full {
+            viewport.game_camera(v)
+        }
+        if let v = circle, let head = MR::getPlayerPos() {
+            viewport.set_eye(v, view.Eye { eye: head + vec3(900.0, 300.0, 0.0), at: head, up: vec3(0.0, 1.0, 0.0), fov_y: 40.0 })
+        }
+        if let v = rounded, let player = MarioAccess::getPlayerActor() {
+            viewport.set_clip_rounded(v, 40.0, 0.0)
+            let zero = vec3(0.0, 0.0, 0.0)
+            viewport.set_rig(v, view.Camera { rig: view.Rig.Follow, eye: zero, at: zero, up: zero, fov_y: 45.0, actor: player,
+                                              offset: vec3(0.0, 2500.0, -900.0), joint: "", near_z: 0.0 })
+        }
+        style(circle, 2, 1.0, 6.0)
+        style(rounded, 1, 1.0, 6.0)
+    }
+    if phase == 5 and frames == 90 {
+        log fact "shot" "real"
+    }
+}

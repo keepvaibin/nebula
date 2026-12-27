@@ -1,0 +1,313 @@
+{
+ "harness": 1,
+ "name": "7106-viewport-mask",
+ "about": "svc.viewport 1.1: a star mask from a PNG, a mask made of pixels (grey and clear parts), taken off, and its texture freed while in use.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w8-mask"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "star"
+   },
+   "picture": "star",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "star"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "pixels"
+   },
+   "picture": "pixels",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "pixels"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "cleared"
+   },
+   "picture": "cleared",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "cleared"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "freed"
+   },
+   "picture": "freed",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "freed"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "star_real"
+   },
+   "picture": "star_real",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-mask.shot",
+    "is": "star_real"
+   },
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w8-mask.star_loaded",
+   "is": true
+  },
+  {
+   "fact": "mod.w8-mask.made",
+   "is": true
+  },
+  {
+   "picture": "star",
+   "box": [
+    607,
+    359,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "star",
+   "box": [
+    607,
+    99,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "star",
+   "box": [
+    339,
+    91,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "star",
+   "box": [
+    607,
+    559,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "star",
+   "box": [
+    607,
+    439,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "pixels",
+   "box": [
+    399,
+    199,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "pixels",
+   "box": [
+    799,
+    199,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    128,
+    127,
+    0
+   ],
+   "within": 20
+  },
+  {
+   "picture": "pixels",
+   "box": [
+    399,
+    599,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "cleared",
+   "box": [
+    799,
+    599,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "cleared",
+   "box": [
+    339,
+    91,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "freed",
+   "box": [
+    799,
+    599,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "freed",
+   "box": [
+    339,
+    91,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  }
+ ]
+}

@@ -1,0 +1,68 @@
+{
+ "harness": 1,
+ "name": "7109-viewport-lego-page",
+ "about": "The LEGO split of svc.viewport's page: a second player walks away and back; one screen, then a turning split.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w8-lego-split"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "at": 330,
+   "picture": "at330"
+  },
+  {
+   "at": 430,
+   "picture": "at430"
+  },
+  {
+   "at": 530,
+   "picture": "at530"
+  },
+  {
+   "at": 630,
+   "picture": "at630"
+  },
+  {
+   "at": 730,
+   "picture": "at730"
+  },
+  {
+   "at": 800,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "no_log": "violation"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  }
+ ]
+}

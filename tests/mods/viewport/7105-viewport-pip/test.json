@@ -1,0 +1,432 @@
+{
+ "harness": 1,
+ "name": "7105-viewport-pip",
+ "about": "svc.viewport 1.1: a circle and a rounded rect over the whole view, z_order swapped in play, opacity 1, 0.5 and 0, a border, a feather, real cameras.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w8-pip"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "circle_front"
+   },
+   "picture": "circle_front",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "circle_front"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "rounded_front"
+   },
+   "picture": "rounded_front",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "rounded_front"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "half"
+   },
+   "picture": "half",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "half"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "gone"
+   },
+   "picture": "gone",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "gone"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "soft"
+   },
+   "picture": "soft",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "soft"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "real"
+   },
+   "picture": "real",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-pip.shot",
+    "is": "real"
+   },
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w8-pip.hidden_drawn",
+   "is": 0
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    339,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    255,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    499,
+    399,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 30
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    899,
+    359,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    130,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    255
+   ],
+   "within": 40
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    636,
+    500,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "circle_front",
+   "box": [
+    140,
+    228,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "rounded_front",
+   "box": [
+    339,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 30
+  },
+  {
+   "picture": "rounded_front",
+   "box": [
+    255,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "half",
+   "box": [
+    255,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    128,
+    128,
+    0
+   ],
+   "within": 20
+  },
+  {
+   "picture": "half",
+   "box": [
+    339,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    128,
+    0,
+    128
+   ],
+   "within": 20
+  },
+  {
+   "picture": "gone",
+   "box": [
+    255,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "gone",
+   "box": [
+    339,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 30
+  },
+  {
+   "picture": "gone",
+   "box": [
+    130,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "soft",
+   "box": [
+    629,
+    400,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    0,
+    208,
+    47
+   ],
+   "within": 20
+  },
+  {
+   "picture": "soft",
+   "box": [
+    609,
+    400,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    0,
+    123,
+    132
+   ],
+   "within": 20
+  },
+  {
+   "picture": "soft",
+   "box": [
+    589,
+    400,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    0,
+    38,
+    217
+   ],
+   "within": 20
+  },
+  {
+   "picture": "soft",
+   "box": [
+    560,
+    400,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 20
+  },
+  {
+   "picture": "real",
+   "box": [
+    129,
+    343,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    255
+   ],
+   "within": 40
+  }
+ ]
+}

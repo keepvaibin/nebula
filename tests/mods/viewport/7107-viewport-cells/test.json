@@ -1,0 +1,372 @@
+{
+ "harness": 1,
+ "name": "7107-viewport-cells",
+ "about": "svc.viewport 1.1: three and four views in Voronoi cells with their bars, real cameras with their lens shift, through a lost device and a change of stage.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w8-cells"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 600,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "three"
+   },
+   "picture": "three",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "three"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "four"
+   },
+   "picture": "four",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "four"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "real"
+   },
+   "picture": "real",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "real"
+   },
+   "lose_device": true
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "real"
+   },
+   "hold": [
+    "B"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "lost"
+   },
+   "picture": "lost",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "lost"
+   },
+   "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+   }
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "staged"
+   },
+   "picture": "staged",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-cells.shot",
+    "is": "staged"
+   },
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "picture": "three",
+   "box": [
+    319,
+    239,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "three",
+   "box": [
+    959,
+    199,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 30
+  },
+  {
+   "picture": "three",
+   "box": [
+    639,
+    559,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "three",
+   "box": [
+    639,
+    219,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "three",
+   "box": [
+    479,
+    399,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "three",
+   "box": [
+    799,
+    379,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "four",
+   "box": [
+    329,
+    199,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "four",
+   "box": [
+    929,
+    249,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    0,
+    255
+   ],
+   "within": 30
+  },
+  {
+   "picture": "four",
+   "box": [
+    349,
+    539,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    0,
+    255,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "four",
+   "box": [
+    899,
+    519,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    255
+   ],
+   "within": 30
+  },
+  {
+   "picture": "four",
+   "box": [
+    629,
+    224,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "four",
+   "box": [
+    339,
+    369,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "four",
+   "box": [
+    914,
+    384,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "four",
+   "box": [
+    624,
+    529,
+    1,
+    1
+   ],
+   "mean_rgb": [
+    255,
+    255,
+    0
+   ],
+   "within": 60
+  },
+  {
+   "picture": "three",
+   "box": [
+    0,
+    239,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  },
+  {
+   "picture": "four",
+   "box": [
+    0,
+    199,
+    3,
+    3
+   ],
+   "mean_rgb": [
+    255,
+    0,
+    0
+   ],
+   "within": 30
+  }
+ ]
+}

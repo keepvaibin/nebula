@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w8-lego",
+  "name": "w8-lego",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.viewport 1.1: a rotating split.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}
