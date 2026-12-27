@@ -1650,6 +1650,8 @@ void svc_frame_wait(void*) {
     }
 }
 
+void reads_due(uint64_t now);
+
 // Deterministic mode's frame: the game has nothing to run. The audio ticks of one frame's length (the audio clock's
 // period, without the device's correction) and the clock.
 void svc_test_frame_step(void*) {
@@ -1670,7 +1672,7 @@ void svc_test_frame_step(void*) {
     } else {
         due_ns = 0.0;
     }
-    gDeterministicFrames.fetch_add(1, std::memory_order_relaxed);
+    reads_due(gDeterministicFrames.fetch_add(1, std::memory_order_relaxed) + 1u);
 }
 
 void svc_log(void*, const char* text) {
@@ -4378,7 +4380,7 @@ int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size,
 }
 
 // The reads that do not wait (asset_read_async): one reader thread of the host's, made at the first, for the process's life.
-// The tests' drive delays are on that thread, where they belong; a step never waits for them: disc_read_delay_us, and
+// The tests' drive delays are on that thread, where they belong: disc_read_delay_us, which no step waits for, and
 // read_ahead_delay_steps, a read done that many game steps after the step it was asked on (the same latency on a fast
 // machine as on a slow one: the play's clock is the steps).
 galaxy::assets::AsyncReader& async_reader() {
@@ -4393,8 +4395,47 @@ galaxy::assets::AsyncReader& async_reader() {
     return reader;
 }
 
+// Fixed steps, a test's delay in steps: each read's due step, in the order asked, and how many were due so far.
+std::mutex gReadsDueLock;
+std::deque<uint64_t> gReadsDue;
+uint64_t gReadsWereDue = 0;
+
 int32_t svc_asset_read_async(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst, int32_t* status) {
-    return async_reader().submit(file, file_offset, size, dst, status, gDeterministicFrames.load(std::memory_order_acquire));
+    const uint64_t now = gDeterministicFrames.load(std::memory_order_acquire);
+    if (!deterministic_mode() || galaxy::extensions::disc_read_delay_us() != 0u) {
+        return async_reader().submit(file, file_offset, size, dst, status, now);
+    }
+    // Fixed steps: the step a read is done on is the test's, never the machine's (a busy one gave the title its music, and
+    // so its logo, some steps later: safestart/6604, 12-27). Without a delay it is done before the call returns, as every
+    // other read is; with read_ahead_delay_steps, at its step (reads_due).
+    if (const uint32_t steps = galaxy::extensions::read_ahead_delay_steps(); steps != 0u) {
+        const std::lock_guard<std::mutex> lock(gReadsDueLock);
+        const int32_t given = async_reader().submit(file, file_offset, size, dst, status, now);
+        if (given != NEBULA_READ_BUSY) {
+            gReadsDue.push_back(now + steps);
+        }
+        return given;
+    }
+    const int32_t done = read_asset(file, file_offset, size, dst, true);
+    std::atomic_thread_fence(std::memory_order_release);
+    *status = done < 0 ? NEBULA_READ_FAILED : done;  // as the reader stores it (async_read.cpp)
+    return NEBULA_READ_PENDING;
+}
+
+// Fixed steps: waits until the reads whose step has come are done.
+void reads_due(uint64_t now) {
+    uint64_t due = 0;
+    {
+        const std::lock_guard<std::mutex> lock(gReadsDueLock);
+        while (!gReadsDue.empty() && gReadsDue.front() <= now) {
+            gReadsDue.pop_front();
+            ++gReadsWereDue;
+        }
+        due = gReadsWereDue;
+    }
+    while (due != 0u && async_reader().done() < due) {
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
 }
 
 const char* svc_game_id(void*) {
