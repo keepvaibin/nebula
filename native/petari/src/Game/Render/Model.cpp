@@ -6,6 +6,7 @@
 #include "Game/Render/GameTexture.hpp"
 #include "Game/System/NebulaArena.hpp"
 #include "Game/System/NebulaHost.hpp"
+#include "Game/Util/CameraUtil.hpp"
 #include <nebula_cooked_texture.h>
 #include <nebula_geometry.hpp>
 #include <string.h>
@@ -801,7 +802,7 @@ void Model::viewCalc() {
 }
 
 u32 Model::poseBlock(ModelPose* pPose) {
-    if (ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR && pPose->mRole != NEBULA_CAMERA_SHADOW) {
+    if (ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_SHADOW) {
         // draw.view: a block under the view's camera, never kept (the scene's own is made when the scene draws); the
         // joints copied into the list being written once a list and stamp, as the scene's.
         if (pPose->mBlockList != Frame::listId() || pPose->mBlockStamp != pPose->mStamp) {
@@ -861,10 +862,15 @@ u32 Model::addPoseBlock(ModelPose* pPose, const f32* pNormalScale) {
     block.slot = pWriter->mSlot;
     block.generation = pWriter->mMotionEpoch;
     block.flags = NEBULA_BLOCK_WORLD_ROWS;
-    block.camera = ModelSys::mViewOverride != nullptr && pPose->mRole != NEBULA_CAMERA_MIRROR &&
-                           pPose->mRole != NEBULA_CAMERA_SHADOW
-                       ? Frame::camera(ModelSys::mViewOverride, ModelSys::mViewOverrideRole)
-                       : Frame::camera(pPose->mView, pPose->mRole);
+    // A picture from another camera (draw.view, a split view, an eye) turns the pose's billboard joints and places it by
+    // that camera; a mirrored pose by the mirror as that camera sees it (MirrorCamera::movement ran for the view).
+    if (ModelSys::mViewOverride == nullptr || pPose->mRole == NEBULA_CAMERA_SHADOW) {
+        block.camera = Frame::camera(pPose->mView, pPose->mRole);
+    } else if (pPose->mRole == NEBULA_CAMERA_MIRROR && MR::isExistMirrorCamera()) {
+        block.camera = Frame::camera(MR::getMirrorCameraViewMtx(), NEBULA_CAMERA_MIRROR);
+    } else {
+        block.camera = Frame::camera(ModelSys::mViewOverride, ModelSys::mViewOverrideRole);
+    }
     block.calc_mode = pPose->mCalcMode;
     block.normals_from = pPose->mNormalFrom != nullptr ? poseBlock(pPose->mNormalFrom) : NEBULA_NONE32;
     if (pWriter->checkFlag(ModelFlag_AtCamera) && pPose->mCalcMode == 0) {
