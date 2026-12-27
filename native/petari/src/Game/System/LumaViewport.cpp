@@ -863,19 +863,11 @@ namespace luma {
             for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
                 composed = composed || (sViews[i].handle != 0 && shaped(sViews[i]));
             }
-            if (composed) {
-                compose();
-                for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
-                    if (sViews[i].handle != 0 && luma::modlog::facts() && sViews[i].drawn <= 120) {
-                        fact(sViews[i], i);
-                    }
-                }
-                MR::setDefaultViewportAndScissor();
-                return;
-            }
+            // With a shape about, the rects are still put first and the composite goes over them: in play a program's first
+            // draw is left out until it is made, and that frame then shows the views rather than black.
             for (u32 i = 0; i < LUMA_VIEWPORTS_MOST; i++) {
                 const View& rView = sViews[i];
-                if (rView.handle == 0 || rView.picture == nullptr) {
+                if (rView.handle == 0 || rView.picture == nullptr || (composed && !seen(rView))) {
                     continue;
                 }
                 MR::setDefaultViewportAndScissor();
@@ -888,6 +880,9 @@ namespace luma {
                 if (luma::modlog::facts() && rView.drawn <= 120) {
                     fact(rView, i);
                 }
+            }
+            if (composed) {
+                compose();
             }
             MR::setDefaultViewportAndScissor();
         }

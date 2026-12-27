@@ -36,10 +36,6 @@ use svc.draw.view
 var left: viewport.Region? = none
 var right: viewport.Region? = none
 
-fn unit(v: vec3) -> vec3 {
-    return v * (1.0 / length(v))
-}
-
 fn split(player: LiveActor) {
     left = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 })
     right = viewport.add(viewport.Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 })
@@ -173,6 +169,10 @@ fn place(v: viewport.Region, focus: vec3, part: list<draw.Vec2>, apart: f32) {
     viewport.set_lens_shift(v, (middle.x - 0.5) * apart, (middle.y - 0.5) * apart)
 }
 
+fn unit(v: vec3) -> vec3 {
+    return v * (1.0 / length(v))
+}
+
 fn split(p1: vec3, p2: vec3) {
     guard let a = one, let b = two else { return }
     let between = p2 - p1
@@ -264,7 +264,7 @@ hook after MarioActor::movement() {
 
 ### Example: a star mask
 
-The second view shows where a picture is white and opaque. Here the picture is a diamond made from pixels; a PNG your mod has at `layers/base/assets/star.bin` (the PNG's bytes) works the same: take them with `assets.bytes("<id>:star.bin", 0)`, cook them with `assets.cook("Luma/<id>/star.png", ...)`, and read the texture with `draw.texture("Luma/<id>/star.bti")`.
+The second view shows where a picture is white and opaque. Here the picture is a diamond made from pixels; a PNG your mod has at `layers/base/assets/star.dat` (the PNG's bytes) works the same: take them with `assets.bytes("<id>:star.dat", 0)`, cook them with `assets.cook("Luma/<id>/star.png", ...)`, and read the texture with `draw.texture("Luma/<id>/star.bti")`.
 
 ```lumascript
 use svc.viewport

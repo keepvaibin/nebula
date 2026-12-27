@@ -102,9 +102,9 @@ hook after MarioActor::movement() {
         masked = viewport.add(viewport.Rect { x: 0.25, y: 0.1, w: 0.45, h: 0.8 })
         fixed(full)
         fixed(masked)
-        // The PNG the mod has at assets/star.bin, a PNG,, cooked as the game's textures are.
-        log fact "png" assets.bytes("w8-mask:star.bin", 0) != none
-        if let png = assets.bytes("w8-mask:star.bin", 0) {
+        // The PNG the mod has at assets/star.dat, a PNG,, cooked as the game's textures are.
+        log fact "png" assets.bytes("w8-mask:star.dat", 0) != none
+        if let png = assets.bytes("w8-mask:star.dat", 0) {
             assets.cook("Luma/w8-mask/star.png", png, fn(e: assets.CookedEvent) {
                 if e.status == none {
                     star = draw.texture("Luma/w8-mask/star.bti")
