@@ -8,7 +8,8 @@
    view axis, game units) and motion(uv) (where that surface was the frame before, minus uv). Its parameters are globals
    of their names, set from the stage's params (16 floats). With 1.1 it also reads the pictures given to its pass:
    post_image(slot, uv) (linear, held at the edges; repeat one with frac(uv)), post_image_texel(slot, texel) and
-   post_image_size(slot); a slot with no picture reads 0 and has size 0.
+   post_image_size(slot); a slot with no picture reads 0 and has size 0. A
+   program that declares one of these names itself compiles without them, as it did before 1.1.
 
    Stages: WORLD, after the 3-D scene and the game's bloom, before 2-D; FRAME, after the HUD, before the present point.
    A mod has LUMA_DRAW_POST_PASSES_MOST passes in each (1.1; set and params are pass 0), each a program with its own

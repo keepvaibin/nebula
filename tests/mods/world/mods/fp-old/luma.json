@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "id": "fp-old",
+  "name": "fp-old",
+  "version": "1.0.0",
+  "summary": "A 2.0.0 post program with functions of its own named as draw.post 1.1 names the pictures.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}
