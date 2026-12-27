@@ -165,6 +165,8 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
         }
         late_windows_ = 0u;
         play_windows_ = 0u;
+        unreached_ = false;
+        unreached_steps_ = 0u;
     } else {
         // In play (brief AD: the depth holds there): one step of a unit for a lasting spell, one reported event. Up after
         // kSpellLate of the last kSpellWindows windows had two or more late presents; down after kRecentWindows windows
@@ -182,8 +184,10 @@ void PresentDepth::observe(std::int64_t requested, std::int64_t earliest, std::i
             if (held > depth_ns_) {
                 depth_ns_ = held;
                 ++steps_in_play_;
+                unreached_steps_ += unreached_ ? 1u : 0u;
             }
-        } else if (late_windows_ == 0u && play_windows_ >= kRecentWindows) {
+            unreached_ = false;
+        } else if (late_windows_ == 0u && play_windows_ >= kRecentWindows && unreached_steps_ < 2u) {
             const std::int64_t wanted = target();
             if (wanted > 0 && wanted < depth_ns_) {
                 depth_ns_ -= unit;
@@ -261,6 +265,8 @@ void PresentDepth::to_play_target() noexcept {
     depth_ns_ = most_ > 0 ? std::min(to, most_) : to;
     late_windows_ = 0u;
     play_windows_ = 0u;
+    unreached_ = false;
+    unreached_steps_ = 0u;
 }
 
 unsigned PresentSlots::queued(const std::int64_t* slots, const std::uint32_t* ids, std::size_t count, std::uint32_t self,

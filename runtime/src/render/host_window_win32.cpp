@@ -744,31 +744,6 @@ bool present_grid(std::int64_t&, std::int64_t&, std::int64_t&, std::int64_t&) no
     return false;  // the presents pace themselves (present_pacer)
 }
 
-// The vblanks' own rate when they are timed (the mode reports whole hertz: 239 or 240 for 239.76).
-double display_refresh_hz(NativeWindow window) noexcept {
-    std::int64_t vblank = 0;
-    std::int64_t period = 0;
-    (void)window;
-    if (vblank_grid_known(vblank, period)) {
-        return std::round(static_cast<double>(galaxy::qpc_frequency()) / static_cast<double>(period) * 100.0) / 100.0;
-    }
-    return display_mode_hz(window);
-}
-
-// The mode's own rate (whole hertz), never the vblanks': a display whose refreshes follow the presents shows their rate.
-double display_mode_hz(NativeWindow window) noexcept {
-    const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-    MONITORINFOEXW info{};
-    info.cbSize = sizeof(info);
-    DEVMODEW mode{};
-    mode.dmSize = sizeof(mode);
-    if (monitor == nullptr || !GetMonitorInfoW(monitor, &info) ||
-        !EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1u) {
-        return 0.0;
-    }
-    return static_cast<double>(mode.dmDisplayFrequency);
-}
-
 // Windows says nothing of whether the display varies: the presents prove it (G2.3.5 point 5).
 RefreshKind system_refresh_kind(NativeWindow, double* shortest_s) noexcept {
     if (shortest_s != nullptr) {
@@ -909,6 +884,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DISPLAYCHANGE) {
         store_monitor_cache(enumerate_monitors());
         display_changed.store(true, std::memory_order_release);
+        display_mode_changed();
         monitor_changed.store(true, std::memory_order_release);
     }
     if (msg == WM_WINDOWPOSCHANGED || msg == WM_DPICHANGED) {

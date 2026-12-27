@@ -49,6 +49,7 @@ unit/windows	galaxy_dev_tools_tests
 unit/windows	galaxy_device_presence_tests
 unit/windows	galaxy_diag_report_tests
 unit/windows	galaxy_discord_presence_tests
+unit/windows	galaxy_display_rate_tests
 unit/windows	galaxy_fast_build_tests
 unit/windows	galaxy_ffx_memory_type_tests
 unit/windows	galaxy_first_start_note_tests
@@ -147,6 +148,7 @@ unit/windows	galaxy_power_policy_tests
 unit/windows	galaxy_precise_wait_tests
 unit/windows	galaxy_present_choice_tests
 unit/windows	galaxy_present_in_flight_tests
+unit/windows	galaxy_present_pacing_tests
 unit/windows	galaxy_present_reports_tests
 unit/windows	galaxy_present_slots_tests
 unit/windows	galaxy_raw_mouse_tests

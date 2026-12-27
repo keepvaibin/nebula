@@ -3,9 +3,12 @@
 // The display's vblanks on Windows (host_window::vblank_grid): a thread waits on each vblank of the monitor the game
 // window is on (IDXGIOutput::WaitForVBlank, any adapter's output) and keeps the grid on galaxy::qpc_now()'s clock.
 // The monitor's mode reports a whole number of Hz (239.76 Hz reads 240), so presents timed by it drift against the
-// display; the grid is the display's own.
+// display; the grid is the display's own. Vblanks that do not fit the mode (a variable refresh display shows a vblank
+// for each of the game's presents) are no grid and no rate: display_rate.h.
 
+#include "galaxy/render/display_rate.h"
 #include "galaxy/render/host_window.h"
+#include "galaxy/render/host_window_win32.h"
 #include "galaxy/windows_power.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/platform_time.h"
@@ -14,12 +17,12 @@
 #include <wrl/client.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <iostream>
 #include <mutex>
 #include <thread>
 
@@ -34,55 +37,9 @@ using Microsoft::WRL::ComPtr;
 std::mutex g_mutex;
 std::condition_variable g_asked;
 std::int64_t g_last_asked = 0;  // nobody for two seconds: the thread sleeps until someone asks
-std::int64_t g_vblank = 0;  // the latest vblank (its smoothed wake time)
-std::int64_t g_period = 0;  // the interval between vblanks; 0 while not known
-
-// The period from the wakes themselves: a least-squares line through the last kFitWakes (vblank number, wake time) pairs.
-// A wake's scheduling delay is noise around the line, which a fit over a second of vblanks averages to a ten-thousandth of
-// a period (a 240 Hz display reads 240.06, not 239.9 to 240.1 from one wake to the next); the phase follows the latest
-// wakes through its own filter. Under kFitLeast wakes the filter's period stands.
-constexpr std::size_t kFitWakes = 256u;
-constexpr std::size_t kFitLeast = 32u;
-struct FitWake {
-    std::int64_t number = 0;  // vblanks since the fit began
-    std::int64_t qpc = 0;
-};
-std::array<FitWake, kFitWakes> g_fit{};
-std::size_t g_fit_count = 0;
-std::size_t g_fit_next = 0;
-std::int64_t g_fit_number = 0;
-
-void fit_reset() noexcept {
-    g_fit_count = g_fit_next = 0;
-    g_fit_number = 0;
-}
-
-// The wake `periods` vblanks after the one before; the fitted period, or 0 while there are too few wakes.
-std::int64_t fit_add(std::int64_t periods, std::int64_t qpc) noexcept {
-    g_fit_number += periods;
-    g_fit[g_fit_next] = {g_fit_number, qpc};
-    g_fit_next = (g_fit_next + 1u) % kFitWakes;
-    g_fit_count = std::min(g_fit_count + 1u, kFitWakes);
-    if (g_fit_count < kFitLeast) {
-        return 0;
-    }
-    // Relative to the newest wake, in doubles: QPC values are too large to square.
-    const FitWake& base = g_fit[(g_fit_next + kFitWakes - 1u) % kFitWakes];
-    double sn = 0.0, st = 0.0;
-    for (std::size_t i = 0; i < g_fit_count; ++i) {
-        sn += static_cast<double>(g_fit[i].number - base.number);
-        st += static_cast<double>(g_fit[i].qpc - base.qpc);
-    }
-    const double n = static_cast<double>(g_fit_count);
-    const double mn = sn / n, mt = st / n;
-    double snn = 0.0, snt = 0.0;
-    for (std::size_t i = 0; i < g_fit_count; ++i) {
-        const double dn = static_cast<double>(g_fit[i].number - base.number) - mn;
-        snn += dn * dn;
-        snt += dn * (static_cast<double>(g_fit[i].qpc - base.qpc) - mt);
-    }
-    return snn > 0.0 ? static_cast<std::int64_t>(std::llround(snt / snn)) : 0;
-}
+VblankFit g_fit{galaxy::qpc_frequency()};  // the grid of the monitor timed (display_rate.h), its mode known from the start
+HMONITOR g_timed = nullptr;    // the monitor g_fit times
+std::atomic<bool> g_mode_changed{false};  // Windows said a display's mode changed: read it again (display_mode_changed)
 std::atomic<HMONITOR> g_monitor{nullptr};
 std::once_flag g_started;
 bool g_stop = false;  // under g_mutex: the program ends (VblankThread)
@@ -106,6 +63,19 @@ ComPtr<IDXGIOutput> find_output(HMONITOR monitor) {
     return {};
 }
 
+// The monitor's mode's own rate (whole hertz); 0 when Windows does not say.
+double monitor_mode_hz(HMONITOR monitor) noexcept {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (monitor == nullptr || !GetMonitorInfoW(monitor, &info) ||
+        !EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1u) {
+        return 0.0;
+    }
+    return static_cast<double>(mode.dmDisplayFrequency);
+}
+
 void vblank_thread() {
     (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
     ::galaxy::win::set_thread_description(GetCurrentThread(), L"Nebula Vblank");
@@ -113,8 +83,8 @@ void vblank_thread() {
     const std::int64_t frequency = galaxy::qpc_frequency();
     HMONITOR monitor = nullptr;
     ComPtr<IDXGIOutput> output;
-    std::int64_t last = 0;
-    unsigned off_grid = 0;
+    std::int64_t mode_read = 0;               // when the mode was read last
+    std::int64_t mode_pause = frequency / 4;  // the least time to the next read on a doubt, longer while the mode stays
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(g_mutex);
@@ -124,11 +94,12 @@ void vblank_thread() {
         if (const HMONITOR wanted = g_monitor.load(std::memory_order_relaxed); wanted != monitor || !output) {
             monitor = wanted;
             output = find_output(monitor);
-            last = 0;
+            const double mode_hz = monitor_mode_hz(monitor);
+            mode_read = galaxy::qpc_now();
+            mode_pause = frequency / 4;
             const std::lock_guard<std::mutex> lock(g_mutex);
-            g_vblank = 0;
-            g_period = 0;
-            fit_reset();
+            g_fit.restart(mode_hz);
+            g_timed = monitor;
         }
         if (!output || FAILED(output->WaitForVBlank())) {
             output.Reset();
@@ -137,41 +108,29 @@ void vblank_thread() {
             continue;
         }
         const std::int64_t now = galaxy::qpc_now();
-        const std::lock_guard<std::mutex> lock(g_mutex);
-        if (g_stop) return;
-        const std::int64_t delta = last != 0 ? now - last : 0;
-        last = now;
-        if (delta < frequency / 1000 || delta > frequency / 20) {
-            continue;  // the first wake, or a pause (display off, a mode change)
+        bool doubt = false;
+        {
+            const std::lock_guard<std::mutex> lock(g_mutex);
+            if (g_stop) return;
+            doubt = g_fit.wake(now);
+            // The wakes do not fit the mode: another mode since it was read (the query reaches the driver: seldom), or a
+            // display that follows the pictures, whose mode stays.
+            if (!g_mode_changed.load(std::memory_order_acquire) && (!doubt || now - mode_read < mode_pause)) continue;
         }
-        if (g_period == 0) {
-            g_period = delta;
-            g_vblank = now;
-            fit_reset();
-            fit_add(0, now);
-            continue;
+        g_mode_changed.store(false, std::memory_order_release);
+        const double mode_hz = monitor_mode_hz(monitor);
+        const bool another = mode_hz > 1.0 && mode_hz != g_fit.mode_hz();
+        if (doubt && !another && mode_pause == frequency / 4) {
+            // Once for a mode, so a player's log says why the pictures run on the pacer's clock.
+            std::cerr << "[display] the vblanks do not come at the mode's " << g_fit.mode_hz()
+                      << " Hz (a variable refresh display follows the pictures): the mode's rate stands, no vblank grid until they do\n";
         }
-        // Wakes come a scheduling delay after the vblank: the grid follows them through a filter, so one late
-        // wake moves it by an eighth of its lateness. A wake a whole period or more late (missed vblanks) counts
-        // them. A wake far off the grid is ignored; three in a row are a new refresh rate.
-        const std::int64_t periods = std::max<std::int64_t>(1, (now - g_vblank + g_period / 2) / g_period);
-        const std::int64_t error = now - (g_vblank + periods * g_period);
-        if (std::llabs(error) > g_period / 4) {
-            if (++off_grid >= 3) {
-                off_grid = 0;
-                g_period = delta;
-                g_vblank = now;
-                fit_reset();
-                fit_add(0, now);
-            }
-            continue;
-        }
-        off_grid = 0;
-        g_vblank += periods * g_period + error / 8;
-        if (const std::int64_t fitted = fit_add(periods, now); fitted > 0) {
-            g_period = fitted;
-        } else {
-            g_period += error / (64 * periods);
+        mode_read = now;
+        mode_pause = another ? frequency / 4 : doubt ? std::min(2 * mode_pause, 4 * frequency) : mode_pause;
+        if (another) {
+            const std::lock_guard<std::mutex> lock(g_mutex);
+            g_fit.restart(mode_hz);
+            monitor_changed.store(true, std::memory_order_release);  // the renderers read the display again
         }
     }
 }
@@ -194,8 +153,13 @@ VblankThread g_vblank_thread;
 
 }  // namespace
 
+void display_mode_changed() noexcept {
+    g_mode_changed.store(true, std::memory_order_release);
+}
+
 bool vblank_grid(NativeWindow window, std::int64_t& vblank, std::int64_t& period) noexcept {
-    g_monitor.store(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), std::memory_order_relaxed);
+    const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    g_monitor.store(monitor, std::memory_order_relaxed);
     try {
         std::call_once(g_started, [] { g_vblank_thread.thread = std::thread(vblank_thread); });
     } catch (...) {
@@ -207,9 +171,8 @@ bool vblank_grid(NativeWindow window, std::int64_t& vblank, std::int64_t& period
         g_last_asked = now;
         g_asked.notify_one();
     }
-    vblank = g_vblank;
-    period = g_period;
-    return period != 0;
+    // Another monitor's vblanks, just after a move to this one, are no grid here.
+    return g_fit.grid(vblank, period) && g_timed == monitor;
 }
 
 // The monitor's vblanks are timed here: a present's time adds nothing.
@@ -217,9 +180,28 @@ void note_present_shown(std::int64_t, bool) noexcept {}
 
 bool vblank_grid_known(std::int64_t& vblank, std::int64_t& period) noexcept {
     const std::lock_guard<std::mutex> lock(g_mutex);
-    vblank = g_vblank;
-    period = g_period;
-    return period != 0;
+    return g_fit.grid(vblank, period);
+}
+
+// The mode's own rate (whole hertz), never the vblanks': a display whose refreshes follow the presents shows their rate.
+double display_mode_hz(NativeWindow window) noexcept {
+    return monitor_mode_hz(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
+}
+
+// The mode's rate as the timed vblanks make it exact (239.76 for a mode that says 239), and never theirs alone
+// (display_rate.h). The mode is the one the vblanks are timed against; before they are, or after a move or a mode change
+// they have not followed yet, the window's own, read now.
+double display_refresh_hz(NativeWindow window) noexcept {
+    if (!g_mode_changed.load(std::memory_order_acquire)) {
+        const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        const std::lock_guard<std::mutex> lock(g_mutex);
+        std::int64_t vblank = 0, period = 0;
+        const bool timed = g_fit.grid(vblank, period);
+        if (g_timed == monitor && (g_fit.mode_hz() > 1.0 || timed)) {
+            return display_rate(g_fit.mode_hz(), timed ? timed_hz(period, galaxy::qpc_frequency()) : 0.0).hz;
+        }
+    }
+    return display_mode_hz(window);
 }
 
 }  // namespace galaxy::render::host_window

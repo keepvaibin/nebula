@@ -1139,12 +1139,15 @@ bool RendererVk::create_swapchain() {
     const VkPresentModeKHR mode = vk::choose_present_mode(modes, vsync);
 
     // The image count, one rule on every platform from the surface's own limits: MAILBOX and IMMEDIATE take 3 (clamped to the
-    // surface's minimum and maximum); FIFO the minimum plus one, so a picture can wait behind the one showing without the
-    // next acquire waiting for an image the display has not released (Direct3D's three buffers). The queue's depth is the
-    // pacing's (present_pacer_, the slot clock, the present wait), not this count. --diagnostics images-min (G10.7, the
-    // A/B of G10.5m): FIFO takes the minimum alone.
-    const std::uint32_t fifo_extra = ::galaxy::diagnosing(::galaxy::kDiagnoseImagesMin) ? 0u : 1u;
-    std::uint32_t images = mode == VK_PRESENT_MODE_FIFO_KHR ? caps.minImageCount + fifo_extra : 3u;
+    // surface's minimum and maximum); FIFO the minimum plus one, and enough for the presents in flight where a present wait
+    // bounds them (vk::fifo_images; not where display timing's slots count the images, Android, nor with frame generation,
+    // which takes no such wait). The queue's depth is the pacing's (present_pacer_, the slot clock, the present wait), not
+    // this count. --diagnostics images-min (G10.7, the A/B of G10.5m): FIFO takes the minimum alone.
+    const bool paced = (context.present_wait() || context.present_timing()) && !context.display_timing() &&
+                       get_render_config().frame_generation == 0u;
+    std::uint32_t images = mode != VK_PRESENT_MODE_FIFO_KHR                         ? 3u
+                           : ::galaxy::diagnosing(::galaxy::kDiagnoseImagesMin) ? caps.minImageCount
+                                                                                : vk::fifo_images(caps.minImageCount, paced);
     images = std::max(images, caps.minImageCount);
     if (caps.maxImageCount != 0u) {
         images = std::min(images, caps.maxImageCount);
@@ -1370,6 +1373,7 @@ bool RendererVk::create_swapchain() {
     present_id_two_before_ = 0u;
     last_present_call_qpc_ = 0;
     presents_in_flight_.reset();  // a new swap chain's pictures in flight are judged again
+    logged_pace_ = {};
     relaxed_present_id_ = 0u;
     swapchain_calls_.get_images(device, handle, &count, nullptr);
     swapchain_.images.resize(count);
@@ -2646,10 +2650,10 @@ std::uint64_t RendererVk::present_id_back(unsigned back) const noexcept {
     return back >= 3u ? present_id_two_before_ : back == 2u ? present_id_before_last_ : last_present_id_;
 }
 
-// A wait for the present as many back as are in flight returned with it shown (present_in_flight.h, P-363): the next
-// present comes no sooner than this, after the last one's call. Judged against the present period or the one the pacer
-// held the presents to (`held`, clock ticks), where longer.
-void RendererVk::judge_presents_in_flight(std::int64_t wait_start, std::int64_t wait_end, std::int64_t held) {
+// A wait for the present `back` back returned with it shown (present_in_flight.h, P-363): the next present comes no
+// sooner than this, after the last one's call. Judged against the present period or the one the pacer held the presents
+// to (`held`, clock ticks), where longer.
+void RendererVk::judge_presents_in_flight(std::int64_t wait_start, std::int64_t wait_end, std::int64_t held, unsigned back) {
     if (last_present_call_qpc_ == 0) {
         return;
     }
@@ -2657,7 +2661,8 @@ void RendererVk::judge_presents_in_flight(std::int64_t wait_start, std::int64_t 
     const std::int64_t period = std::max(present_step_ns(get_render_config(), display_refresh_hz_),
                                          held > 0 ? galaxy::qpc_to_ns(held) : std::int64_t{0});
     const std::int64_t interval = galaxy::qpc_to_ns(wait_end) - galaxy::qpc_to_ns(last_present_call_qpc_);
-    presents_in_flight_.waited(interval, period, wait_end - wait_start >= galaxy::qpc_frequency() / 10'000);
+    presents_in_flight_.waited(interval, period, wait_end - wait_start >= galaxy::qpc_frequency() / 10'000, back,
+                               static_cast<std::int64_t>(interpolation_gpu_cost_ms() * 1e6));
     if (presents_in_flight_.depth() != depth) {
         const unsigned now_depth = presents_in_flight_.depth();
         std::fprintf(stderr,
@@ -2665,6 +2670,28 @@ void RendererVk::judge_presents_in_flight(std::int64_t wait_start, std::int64_t 
                      "flight, each present queued once the one %u back is shown\n",
                      static_cast<double>(interval) / 1e6, static_cast<double>(period) / 1e6, now_depth, now_depth);
     }
+}
+
+void RendererVk::log_present_pace(bool waits) {
+    const RenderConfig cfg = get_render_config();
+    const PresentPace pace{refresh_probe_hz_ > 0.0 ? refresh_probe_hz_
+                                                   : present_frame_rate(presented_max_fps(cfg), cfg.vsync_interval, display_refresh_hz_),
+                           presents_in_flight_.depth(), refresh_probe_hz_ > 0.0, waits};
+    if (pace == logged_pace_) {
+        return;
+    }
+    logged_pace_ = pace;
+    char queue[96];
+    if (!waits) {
+        std::snprintf(queue, sizeof(queue), "no wait for a picture shown (the frame fences bound the queue)");
+    } else if (present_queue() != 0u) {
+        std::snprintf(queue, sizeof(queue), "%u in flight, paced by the display's reports", pace.depth);
+    } else {
+        std::snprintf(queue, sizeof(queue), "%u in flight, %u on the slot clock", pace.depth, presents_in_flight_.back(true, 0u));
+    }
+    std::fprintf(stderr, "[present] pictures at up to %.2f a second%s on a display of %.0f Hz (paced to %.2f%s): %s\n", pace.rate,
+                 pace.probe ? " while the display is asked whether it varies" : "", display_mode_hz_, display_refresh_hz_,
+                 variable_refresh_ ? ", variable refresh" : "", queue);
 }
 
 bool RendererVk::present_held_to_moment() const {
@@ -2750,8 +2777,8 @@ void RendererVk::present_swapchain_image() {
     const bool asked = timed_present && swapchain_.ask_time && moment != 0;
     // The pictures in flight: as many as the presents' time to the display asks (present_in_flight.h, P-363), and at
     // least two for a picture on the slot clock (above).
-    const unsigned depth = presents_in_flight_.depth();
-    const unsigned back = std::max(depth, moment != 0 && present_queue() == 0u ? 2u : 1u);
+    log_present_pace(ids);
+    const unsigned back = presents_in_flight_.back(moment != 0, present_queue());
     const std::uint64_t wait_id = present_id_back(back);
     if (ids && wait_id != 0u && !asked) {
         const std::int64_t wait_start = galaxy::qpc_now();
@@ -2765,9 +2792,8 @@ void RendererVk::present_swapchain_image() {
         // their place where the swap chain reports them. The wait is never left to another thread: present wait's
         // swap chain is externally synchronized with the present itself.
         const std::int64_t wait_end = galaxy::qpc_now();
-        // Judged at the depth held only: a picture on the slot clock waits deeper than it.
-        if (waited == VK_SUCCESS && back == depth && wait_id != relaxed_present_id_) {
-            judge_presents_in_flight(wait_start, wait_end, held);
+        if (waited == VK_SUCCESS) {
+            judge_presents_in_flight(wait_start, wait_end, held, back);
         }
         if (waited == VK_SUCCESS && !swapchain_.timed && wait_id != relaxed_present_id_ &&
             wait_end - wait_start >= galaxy::qpc_frequency() / 10'000) {
@@ -2992,7 +3018,8 @@ void RendererVk::present_swapchain_image() {
     if (this_present_id != 0u && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)) {
         refresh_answer_.presented(this_present_id, present_call, held);
         if (queued && refresh_probe_hz_ > 0.0 && !swapchain_.timed && window_shown_ && display_refresh_hz_ > 1.0) {
-            const std::uint64_t shown_id = present_id_back(presents_in_flight_.depth());
+            const unsigned back = presents_in_flight_.depth();
+            const std::uint64_t shown_id = present_id_back(back);
             const std::int64_t wait_start = galaxy::qpc_now();
             const VkResult shown =
                 shown_id == 0u
@@ -3003,7 +3030,7 @@ void RendererVk::present_swapchain_image() {
                 refresh_answer_.shown(shown_id, wait_end);
             }
             if (shown == VK_SUCCESS) {
-                judge_presents_in_flight(wait_start, wait_end, held);
+                judge_presents_in_flight(wait_start, wait_end, held, back);
             }
         }
     }

@@ -201,6 +201,13 @@ galaxy_test(galaxy_capture_handover_tests SOURCES ${rt}/capture_handover_tests.c
 galaxy_test(galaxy_vk_present_refresh_tests SOURCES ${rt}/render/vk/present_refresh_tests.cpp)
 # The pictures in flight on a FIFO swap chain held by present wait: more, up to three, while a wait costs a refresh.
 galaxy_test(galaxy_present_in_flight_tests SOURCES ${rt}/render/present_in_flight_tests.cpp)
+# The rate the pictures are paced to, from the display mode's and its timed vblanks, and the clock that times them: 75 Hz of
+# vblanks on a 165 Hz monitor are never the monitor's (galaxy/render/display_rate.h, header only).
+galaxy_test(galaxy_display_rate_tests SOURCES ${render_src}/display_rate_tests.cpp)
+# Whole launches on simulated monitors, fixed and variable, by every renderer's rules: they end at the monitor's rate or the
+# player's limit whatever the start ran at (the guard against a pacing loop that feeds on the game's own output).
+galaxy_test(galaxy_present_pacing_tests SOURCES ${render_src}/present_pacing_tests.cpp ${render_src}/frame_schedule.cpp
+            ${render_src}/present_slots.cpp ${rt}/frame_phase.cpp)
 # The desktop SDL host's displays and the window's choice and placement (galaxy/render/desktop_display.h).
 galaxy_test(galaxy_desktop_display_tests SOURCES ${render_src}/desktop_display_tests.cpp)
 # Mod support in a build, and the settings pages it takes away (galaxy/mod_support.h).

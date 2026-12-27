@@ -480,6 +480,7 @@ namespace {
 }  // namespace
 
 bool RefreshAnswer::update(double mode_hz, bool can_vary, bool ask, RefreshKind system, double shortest_s) {
+    g_display_mode_hz.store(mode_hz > 1.0 ? mode_hz : 0.0, std::memory_order_relaxed);
     question_.told(system, shortest_s);
     if (ask || std::abs(mode_hz - asked_mode_hz_) >= 0.5) {
         // A new question, and point 2's margin measured again on the display it is now on.

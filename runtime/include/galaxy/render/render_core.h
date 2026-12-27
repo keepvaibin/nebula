@@ -1029,9 +1029,9 @@ private:
     bool interp_stopping_ = false;        // render thread draining for a stop
     // A native overlay (the HOME Menu, the settings) up while no interpolated frames run, at a present rate above
     // 60 Hz (the interpolation's slots, or none at an unlimited rate): the latest frame presents again at each slot
-    // without a present of its own (overlay_idle_due_qpc_: the next; 0 outside).
+    // without a present in it (frame_schedule.h StillSlots).
     [[nodiscard]] bool overlay_idle_presents() const noexcept;
-    std::int64_t overlay_idle_due_qpc_ = 0;
+    StillSlots overlay_slots_;
     // Presents by the vblanks since the one before (0, 1, 2, 3 or more), against the display's vblank grid, and the
     // range of the time from a present's slot (the moment it shows) to the vblank that shows it.
     std::array<std::uint64_t, 4> interp_vblank_steps_{};

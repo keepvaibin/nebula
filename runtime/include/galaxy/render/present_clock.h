@@ -83,6 +83,9 @@ inline std::atomic<std::int64_t> g_pacing_quiet_qpc{0};
 // The display varies its refresh with the presents (render/variable_refresh.h: the system's answer, else the presents'
 // proof): any frame rate shows evenly, and the game's step is never locked to the display (galaxy/step_lock.h).
 inline std::atomic<bool> g_variable_refresh{false};
+// The display mode's own rate as the renderer last read it (RefreshAnswer::update), hertz; 0 not known. With the timed
+// vblanks through display_rate (render/display_rate.h) it is the display's rate.
+inline std::atomic<double> g_display_mode_hz{0.0};
 // What the display is, as far as it is known (a RefreshKind: the system's answer, else the presents' proof; 0 not known):
 // the first start's even frame rate reads it (render_config.h even_first_frame_rate).
 inline std::atomic<std::uint8_t> g_refresh_kind{0};

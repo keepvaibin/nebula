@@ -407,6 +407,11 @@ bool vsync_off_presents_at_once() {
     ok &= expect(vk::choose_present_mode(no_immediate, false) == VK_PRESENT_MODE_MAILBOX_KHR, "MAILBOX where there is no IMMEDIATE");
     ok &= expect(vk::choose_present_mode(fifo_only, false) == VK_PRESENT_MODE_FIFO_KHR, "waits for the display where the surface has neither");
     ok &= expect(vk::choose_present_mode(all, true) == VK_PRESENT_MODE_FIFO_KHR, "VSync on: waits for the display");
+    // A FIFO swap chain's images: a present wait's three in flight and the one on the screen; without one the least and one.
+    ok &= expect(vk::fifo_images(2u, true) == 4u && vk::fifo_images(3u, true) == 4u && vk::fifo_images(4u, true) == 5u,
+                 "FIFO with a present wait: four images at least, one more than the surface's least");
+    ok &= expect(vk::fifo_images(1u, false) == 2u && vk::fifo_images(2u, false) == 3u && vk::fifo_images(4u, false) == 5u,
+                 "FIFO bounded by its images: one more than the surface's least, as before");
     return ok;
 }
 
