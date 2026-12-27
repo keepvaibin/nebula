@@ -69,10 +69,13 @@ static uint64_t any_count(int in) {
     const unsigned pick = rnd(in ? 20 : 16);
     return pick < 12 ? pick % 5u : pick < 15 ? 16u : pick == 15 ? 64u : pick == 16 ? 0xFFFFFFFFull : pick == 17 ? ~0ull : pick == 18 ? 0x80000000ull : 100000000ull;
 }
+/* A struct in three holds calm numbers, or a service that wants several good ones at once would only ever refuse. */
+static int calm;
 static float any_float(void) {
     static const uint32_t odd[] = {0u, 0x80000000u, 0x3F800000u, 0xBF800000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFFC00000u, 0x00000001u,
         0x7F7FFFFFu, 0xFF7FFFFFu, 0x34000000u, 0x4B800000u, 0x501502F9u, 0x43340000u, 0x43B40000u};
     union { uint32_t u; float f; } v;
+    if (calm) return (float)(1 + rnd(127)) / 256.0f;
     if (rnd(3) != 0) return (float)((int)rnd(20001) - 10000) / (float)(1u << rnd(14));
     v.u = odd[rnd(sizeof(odd) / sizeof(odd[0]))];
     return v.f;
@@ -291,782 +294,1058 @@ static LumaAchievement* some_LumaAchievement(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAchievement* p = (LumaAchievement*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAchievement(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAnimHow* some_LumaAnimHow(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAnimHow* p = (LumaAnimHow*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAnimHow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAssetInfo* some_LumaAssetInfo(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAssetInfo* p = (LumaAssetInfo*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAssetInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAssetFile* some_LumaAssetFile(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAssetFile* p = (LumaAssetFile*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAssetFile(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaAudioPlace* some_LumaAudioPlace(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAudioPlace* p = (LumaAudioPlace*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioPlace(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAudioPlay* some_LumaAudioPlay(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAudioPlay* p = (LumaAudioPlay*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioPlay(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAudioStreamDesc* some_LumaAudioStreamDesc(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAudioStreamDesc* p = (LumaAudioStreamDesc*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioStreamDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAudioMicrophoneDevice* some_LumaAudioMicrophoneDevice(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAudioMicrophoneDevice* p = (LumaAudioMicrophoneDevice*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioMicrophoneDevice(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaAudioMicrophoneDesc* some_LumaAudioMicrophoneDesc(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaAudioMicrophoneDesc* p = (LumaAudioMicrophoneDesc*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaAudioMicrophoneDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaCaptureCameraDesc* some_LumaCaptureCameraDesc(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaCaptureCameraDesc* p = (LumaCaptureCameraDesc*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaCaptureCameraDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaCaptureCameraFrame* some_LumaCaptureCameraFrame(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaCaptureCameraFrame* p = (LumaCaptureCameraFrame*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaCaptureCameraFrame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPlayerPart* some_LumaPlayerPart(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPlayerPart* p = (LumaPlayerPart*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerPart(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaContentModelPose* some_LumaContentModelPose(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaContentModelPose* p = (LumaContentModelPose*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaContentModelPose(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawVec2* some_LumaDrawVec2(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawVec2* p = (LumaDrawVec2*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawVec2(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawVec3* some_LumaDrawVec3(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawVec3* p = (LumaDrawVec3*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawVec3(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawRect* some_LumaDrawRect(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawRect* p = (LumaDrawRect*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawRect(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawScreen* some_LumaDrawScreen(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawScreen* p = (LumaDrawScreen*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawScreen(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawRay* some_LumaDrawRay(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawRay* p = (LumaDrawRay*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawRay(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawLightDesc* some_LumaDrawLightDesc(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawLightDesc* p = (LumaDrawLightDesc*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawLightDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawSun* some_LumaDrawSun(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawSun* p = (LumaDrawSun*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawSun(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawFog* some_LumaDrawFog(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawFog* p = (LumaDrawFog*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawFog(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawNativeD3D12* some_LumaDrawNativeD3D12(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeD3D12* p = (LumaDrawNativeD3D12*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeD3D12(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawNativeVulkan* some_LumaDrawNativeVulkan(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeVulkan* p = (LumaDrawNativeVulkan*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeVulkan(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawNativeD3D11* some_LumaDrawNativeD3D11(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeD3D11* p = (LumaDrawNativeD3D11*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeD3D11(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawNativeMetal* some_LumaDrawNativeMetal(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeMetal* p = (LumaDrawNativeMetal*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeMetal(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawNativeFrame* some_LumaDrawNativeFrame(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeFrame* p = (LumaDrawNativeFrame*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeFrame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawNativeVertex* some_LumaDrawNativeVertex(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeVertex* p = (LumaDrawNativeVertex*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeVertex(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawNativeMesh* some_LumaDrawNativeMesh(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawNativeMesh* p = (LumaDrawNativeMesh*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawNativeMesh(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaDrawViewEye* some_LumaDrawViewEye(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawViewEye* p = (LumaDrawViewEye*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewEye(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawViewCamera* some_LumaDrawViewCamera(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawViewCamera* p = (LumaDrawViewCamera*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewCamera(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawViewLook* some_LumaDrawViewLook(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawViewLook* p = (LumaDrawViewLook*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewLook(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaDrawViewStage* some_LumaDrawViewStage(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaDrawViewStage* p = (LumaDrawViewStage*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaDrawViewStage(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaEventsGame* some_LumaEventsGame(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaEventsGame* p = (LumaEventsGame*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaEventsGame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaGameTextOptions* some_LumaGameTextOptions(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaGameTextOptions* p = (LumaGameTextOptions*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameTextOptions(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaGameGalaxy* some_LumaGameGalaxy(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaGameGalaxy* p = (LumaGameGalaxy*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameGalaxy(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaGameFlag* some_LumaGameFlag(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaGameFlag* p = (LumaGameFlag*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameFlag(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaGameComet* some_LumaGameComet(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaGameComet* p = (LumaGameComet*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameComet(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaGameColliderDesc* some_LumaGameColliderDesc(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaGameColliderDesc* p = (LumaGameColliderDesc*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameColliderDesc(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaGameProgress* some_LumaGameProgress(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaGameProgress* p = (LumaGameProgress*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaGameProgress(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputState* some_LumaInputState(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputState* p = (LumaInputState*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputState(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputGame* some_LumaInputGame(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputGame* p = (LumaInputGame*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputGame(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputLook* some_LumaInputLook(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputLook* p = (LumaInputLook*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputLook(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputMouse* some_LumaInputMouse(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputMouse* p = (LumaInputMouse*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputMouse(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputTextRequest* some_LumaInputTextRequest(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputTextRequest* p = (LumaInputTextRequest*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputTextRequest(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputRumble* some_LumaInputRumble(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputRumble* p = (LumaInputRumble*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputRumble(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputMotion* some_LumaInputMotion(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputMotion* p = (LumaInputMotion*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputMotion(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputTouch* some_LumaInputTouch(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputTouch* p = (LumaInputTouch*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputTouch(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputController* some_LumaInputController(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputController* p = (LumaInputController*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputController(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputKey* some_LumaInputKey(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputKey* p = (LumaInputKey*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputKey(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInputDeviceInfo* some_LumaInputDeviceInfo(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInputDeviceInfo* p = (LumaInputDeviceInfo*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInputDeviceInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectStage* some_LumaInspectStage(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectStage* p = (LumaInspectStage*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectStage(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectNow* some_LumaInspectNow(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectNow* p = (LumaInspectNow*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectNow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectActor* some_LumaInspectActor(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectActor* p = (LumaInspectActor*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectActor(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectTri* some_LumaInspectTri(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectTri* p = (LumaInspectTri*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectTri(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectGravity* some_LumaInspectGravity(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectGravity* p = (LumaInspectGravity*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectGravity(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectArea* some_LumaInspectArea(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectArea* p = (LumaInspectArea*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectArea(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectSensor* some_LumaInspectSensor(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectSensor* p = (LumaInspectSensor*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectSensor(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectRail* some_LumaInspectRail(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectRail* p = (LumaInspectRail*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectRail(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectPoint* some_LumaInspectPoint(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectPoint* p = (LumaInspectPoint*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectPoint(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaInspectSwitch* some_LumaInspectSwitch(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaInspectSwitch* p = (LumaInspectSwitch*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaInspectSwitch(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaMiiFaceOverride* some_LumaMiiFaceOverride(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaMiiFaceOverride* p = (LumaMiiFaceOverride*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaMiiFaceOverride(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaMiiInfo* some_LumaMiiInfo(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaMiiInfo* p = (LumaMiiInfo*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaMiiInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaModsInfo* some_LumaModsInfo(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaModsInfo* p = (LumaModsInfo*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaModsInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaModsStats* some_LumaModsStats(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaModsStats* p = (LumaModsStats*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaModsStats(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaModsChoice* some_LumaModsChoice(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaModsChoice* p = (LumaModsChoice*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaModsChoice(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaNetPeer* some_LumaNetPeer(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaNetPeer* p = (LumaNetPeer*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetPeer(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaNetHeader* some_LumaNetHeader(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaNetHeader* p = (LumaNetHeader*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetHeader(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaNetHttpRequest* some_LumaNetHttpRequest(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaNetHttpRequest* p = (LumaNetHttpRequest*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetHttpRequest(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaNetWsRequest* some_LumaNetWsRequest(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaNetWsRequest* p = (LumaNetWsRequest*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaNetWsRequest(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPlayerInit* some_LumaPlayerInit(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPlayerInit* p = (LumaPlayerInit*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerInit(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPlayerInputState* some_LumaPlayerInputState(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPlayerInputState* p = (LumaPlayerInputState*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerInputState(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPlayerRespawn* some_LumaPlayerRespawn(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPlayerRespawn* p = (LumaPlayerRespawn*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerRespawn(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPlayerConstant* some_LumaPlayerConstant(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPlayerConstant* p = (LumaPlayerConstant*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerConstant(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaPlayerTuning* some_LumaPlayerTuning(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPlayerTuning* p = (LumaPlayerTuning*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPlayerTuning(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPresenceActivity* some_LumaPresenceActivity(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPresenceActivity* p = (LumaPresenceActivity*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPresenceActivity(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaPresenceJoin* some_LumaPresenceJoin(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaPresenceJoin* p = (LumaPresenceJoin*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaPresenceJoin(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaServiceTable* some_LumaServiceTable(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaServiceTable* p = (LumaServiceTable*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaServiceTable(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaEvent* some_LumaEvent(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaEvent* p = (LumaEvent*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaEvent(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaStateInfo* some_LumaStateInfo(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaStateInfo* p = (LumaStateInfo*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaStateInfo(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaSystemSettings* some_LumaSystemSettings(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaSystemSettings* p = (LumaSystemSettings*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaSystemSettings(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaSystemFacts* some_LumaSystemFacts(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaSystemFacts* p = (LumaSystemFacts*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaSystemFacts(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaSystemDisplay* some_LumaSystemDisplay(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaSystemDisplay* p = (LumaSystemDisplay*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaSystemDisplay(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaTimeNow* some_LumaTimeNow(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaTimeNow* p = (LumaTimeNow*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaTimeNow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaTimeWall* some_LumaTimeWall(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaTimeWall* p = (LumaTimeWall*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaTimeWall(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaUiMenuRow* some_LumaUiMenuRow(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaUiMenuRow* p = (LumaUiMenuRow*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaUiMenuRow(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaUiPanelRow* some_LumaUiPanelRow(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaUiPanelRow* p = (LumaUiPanelRow*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaUiPanelRow(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaViewportRect* some_LumaViewportRect(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaViewportRect* p = (LumaViewportRect*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaViewportRect(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaViewportArea* some_LumaViewportArea(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaViewportArea* p = (LumaViewportArea*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaViewportArea(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaViewportStyle* some_LumaViewportStyle(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaViewportStyle* p = (LumaViewportStyle*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaViewportStyle(p + i, deep + 1);
     else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);
     if (rnd(16) == 0) p->size = any_int();
+    calm = before;
     return p;
 }
 static LumaXrPose* some_LumaXrPose(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaXrPose* p = (LumaXrPose*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaXrPose(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaXrHand* some_LumaXrHand(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaXrHand* p = (LumaXrHand*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaXrHand(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static LumaXrEye* some_LumaXrEye(int in, int deep) {
     if (rnd(24) == 0) return 0;
     LumaXrEye* p = (LumaXrEye*)room(0);
     if (p == 0) return 0;
+    const int before = calm;
+    if (deep == 0) calm = rnd(3) == 0;
     if (in) for (unsigned i = 0; i < 4; i++) fill_LumaXrEye(p + i, deep + 1);
+    calm = before;
     return p;
 }
 static void fill_LumaAchievement(LumaAchievement* p, int deep) {

@@ -36,6 +36,18 @@
     {
       "fact": "mod.every-call.done",
       "is": 1
+    },
+    {
+      "fact": "mod.every-call.calls",
+      "at_least": 200000
+    },
+    {
+      "fact": "mod.every-call.functions",
+      "at_least": 350
+    },
+    {
+      "fact": "mod.every-call.answered",
+      "at_least": 200
     }
   ]
 }

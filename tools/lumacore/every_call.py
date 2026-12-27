@@ -131,10 +131,13 @@ def main():
         put("    if (rnd(24) == 0) return 0;")
         put("    %s* p = (%s*)room(0);" % (s, s))
         put("    if (p == 0) return 0;")
+        put("    const int before = calm;")
+        put("    if (deep == 0) calm = rnd(3) == 0;")
         put("    if (in) for (unsigned i = 0; i < 4; i++) fill_%s(p + i, deep + 1);" % s)
         if structs[s] and structs[s][0][1] == "size" and structs[s][0][0] == "uint32_t":
             put("    else for (unsigned i = 0; i < ROOM / sizeof(*p); i++) p[i].size = sizeof(*p);")
             put("    if (rnd(16) == 0) p->size = any_int();")
+        put("    calm = before;")
         put("    return p;")
         put("}")
     for s, fields in structs.items():
@@ -303,10 +306,13 @@ static uint64_t any_count(int in) {
     const unsigned pick = rnd(in ? 20 : 16);
     return pick < 12 ? pick % 5u : pick < 15 ? 16u : pick == 15 ? 64u : pick == 16 ? 0xFFFFFFFFull : pick == 17 ? ~0ull : pick == 18 ? 0x80000000ull : 100000000ull;
 }
+/* A struct in three holds calm numbers, or a service that wants several good ones at once would only ever refuse. */
+static int calm;
 static float any_float(void) {
     static const uint32_t odd[] = {0u, 0x80000000u, 0x3F800000u, 0xBF800000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFFC00000u, 0x00000001u,
         0x7F7FFFFFu, 0xFF7FFFFFu, 0x34000000u, 0x4B800000u, 0x501502F9u, 0x43340000u, 0x43B40000u};
     union { uint32_t u; float f; } v;
+    if (calm) return (float)(1 + rnd(127)) / 256.0f;
     if (rnd(3) != 0) return (float)((int)rnd(20001) - 10000) / (float)(1u << rnd(14));
     v.u = odd[rnd(sizeof(odd) / sizeof(odd[0]))];
     return v.f;
