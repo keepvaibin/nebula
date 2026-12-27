@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The player's screenshots (F2 on a computer). The window's thread asks (request), the render thread takes the request
 // at a picture it presents and copies that picture out with the renderer's own capture path (take, deliver), and one
-// low-priority thread writes <data>/screenshots/nebula-YYYYMMDD-HHMMSS.png. The game draws the confirmation (notice),
+// thread of its own writes <data>/screenshots/nebula-YYYYMMDD-HHMMSS.png. The game draws the confirmation (notice),
 // which no screenshot contains. A player who never
 // presses the key pays a few atomic reads a present and a game frame: no lock, no allocation, no thread.
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -55,6 +56,12 @@ struct Size {
 // than the screen's.
 [[nodiscard]] Size picture_size(Size rendered, Size view) noexcept;
 
+// The size one frame is composed at for a screenshot: the internal resolution where it is larger than the picture on the
+// screen (`window`), else nothing (the frame as every other).
+[[nodiscard]] Size compose_size(Size window, Size internal) noexcept;
+// What a frame composed at that size takes on the card, for each of its pixels, at most (the targets and the copies).
+inline constexpr std::uint64_t kBytesPerPixel = 48u;
+
 // nebula-YYYYMMDD-HHMMSS.png in `folder` for `when` (local time), or -2, -3, ... when that one is there.
 [[nodiscard]] std::filesystem::path free_name(const std::filesystem::path& folder, const std::tm& when);
 
@@ -74,9 +81,14 @@ bool request();
 
 // Render thread: the pictures presented from here on are in-between ones (interpolation), left for the next real one.
 void set_in_between(bool in_between) noexcept;
+// Render thread, as a frame begins: true when the picture this frame makes is to be copied out, so that the whole frame
+// is composed for it. The renderer marks that picture (DisplayTexture::for_screenshot): a press that arrives later
+// waits for the next one, however many times the older one is still presented.
+[[nodiscard]] bool frame_begins() noexcept;
 // Render thread, once for each picture about to be presented: true when this picture is to be copied out, then exactly
 // one of deliver or abandon follows. `picture` is the game's picture's number (a repeated present has the same one).
-[[nodiscard]] bool take(std::uint64_t picture);
+// `composed`: the picture was made by a frame for which frame_begins said true.
+[[nodiscard]] bool take(std::uint64_t picture, bool composed);
 // A request is waiting (a renderer that draws nothing into a hidden window draws this once).
 [[nodiscard]] bool pending() noexcept;
 // The oldest picture taken, as RGBA rows `pitch` bytes apart (`bgra`: its red and blue swapped), copied here and written
@@ -86,8 +98,10 @@ void deliver(std::uint32_t width, std::uint32_t height, const std::uint8_t* rows
 void abandon();
 // The device is gone, and every copy under way with it.
 void abandon_all();
-// Returns once every delivered picture is written (the end of the game).
-void wait();
+// A picture is taken and its copy not yet handed over (deliver): the graphics card still holds it.
+[[nodiscard]] bool copying() noexcept;
+// The end of the game: the pictures already copied are written before this returns, at most `limit` (quitting). False: one is still being written.
+bool wait(std::chrono::milliseconds limit = std::chrono::seconds(10));
 
 struct Notice {
     bool saved = false;

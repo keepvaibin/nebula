@@ -515,6 +515,10 @@ public:
     // a scene point); the scene's state is set again after it.
     void record_native_call(const NebulaCall& call, LumaDrawNativeFrame& frame, bool scene_point);
     [[nodiscard]] bool output_scene_active() const noexcept { return output_scene_active_; }
+    // This frame is composed for a screenshot: its size is not the screen's.
+    [[nodiscard]] bool screenshot_frame() const noexcept { return !shot_output_.empty(); }
+    // The picture this frame makes is one a screenshot waits for, whatever its size.
+    [[nodiscard]] bool screenshot_due() const noexcept { return shot_due_; }
     // Whether the targets for `scale` fit the adapter's video-memory budget
     // next to everything already resident.
     // Whether the device's memory takes the picture's sizes (resolution_fit.h picture_fits): the scene, the internal
@@ -808,6 +812,10 @@ private:
     // spatial upscaler's internal resolution where one is chosen.
     [[nodiscard]] bool record_scene_finish(ID3D12Resource* source, const FrameMap& size);
     [[nodiscard]] bool ensure_output_scene(const FrameMap& map);
+    // A screenshot's frame (screenshot.h): composed as for a window of the internal size, its output in a set of its own
+    // (the usual output target is left as it is), which goes when the frame has been shown.
+    void begin_screenshot_frame();
+    void use_shot_set(bool use);
     void swap_scene_sets();
     // The open pass's attachments: the slot's set, or the scene's again.
     struct TargetSlot;
@@ -829,6 +837,9 @@ private:
     FrameMap upscale_output_{};
     // The output the pictures are made for: the window's content, as apply_window_size last saw it (an edge drag settles first).
     FrameMap content_output_{};
+    bool shot_due_ = false;
+    FrameMap shot_output_{};   // this frame's screenshot size; empty: none
+    bool shot_set_in_ = false;  // shot_scene_ stands in alt_scene_'s place
     Microsoft::WRL::ComPtr<ID3D12Resource> upscaled_;  // a colour target and unordered access, ColorWrite between uses
     std::uint64_t upscaled_used_step_ = 0u;            // idle_clock() when it was last asked for
     // Hands changed presentation settings (overlay or config) to the
@@ -1052,6 +1063,9 @@ private:
         std::size_t conv_ring = ~std::size_t{0};  // the conv_scene_tables_ entry its views are in after a swap_scene_color
     };
     SceneTargetSet alt_scene_;
+    SceneTargetSet shot_scene_;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> shot_rtv_heap_;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> shot_dsv_heap_;
     // The scene's own set: its targets, map and allocated size, views and conversion entry (conv_scene_tables_; an entry
     // a set holds is never free).
     SceneTargetSet scene_set_;

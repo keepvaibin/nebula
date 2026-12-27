@@ -1064,7 +1064,7 @@ typedef struct NebulaLoadCost {
 
 /* device_sign's index for the other line the host puts over the picture: that a screenshot was saved, or could not be
    (NebulaDeviceSign::drawNotice). 0 while there is none, and while a screenshot waits to be taken. */
-#define NEBULA_DEVICE_SIGN_SCREENSHOT 0x80000000u
+#define NEBULA_SIGN_SCREENSHOT 0x80000000u
 
 typedef struct NebulaHostServices {
     uint32_t version;

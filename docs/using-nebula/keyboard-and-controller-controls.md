@@ -357,7 +357,7 @@ When Nebula loads an older `controls_version`, it migrates entries that still ma
 
 On Windows, Linux and macOS, press <kbd>F2</kbd> to save a screenshot (on a Mac keyboard you may need <kbd>Fn</kbd>+<kbd>F2</kbd>). It works in play, in menus, while paused and over the Settings menu, and a short **Screenshot saved** line appears at the top of the screen. The line is never part of the picture.
 
-The picture is a PNG of the finished picture the game renders, never smaller than it is on screen: with an **Internal resolution** higher than the window, it has that larger size. (**Render scale** above 100% sharpens the picture but does not make it larger.) It is always in standard colour (SDR), even with HDR on, and has no black bars. It is saved as `screenshots/nebula-YYYYMMDD-HHMMSS.png` in Nebula's data folder (`%LOCALAPPDATA%\Nebula` on Windows, `~/.local/share/Nebula` on Linux, `~/Library/Application Support/Nebula` on macOS, or the `data` folder of a portable copy).
+The picture is a PNG at the size of the game's window (the whole screen when full screen), or at the **Internal resolution** where that is larger; its HUD and menus are drawn at that size too. It is always in standard colour (SDR), even with HDR on, and has no black bars. It is saved as `screenshots/nebula-YYYYMMDD-HHMMSS.png` in Nebula's data folder (`%LOCALAPPDATA%\Nebula` on Windows, `~/.local/share/Nebula` on Linux, `~/Library/Application Support/Nebula` on macOS, or the `data` folder of a portable copy).
 
 <kbd>F2</kbd> takes no screenshot while you are choosing a key for a control, while a benchmark runs, or if you have bound <kbd>F2</kbd> to a control or a mod you have turned on uses it: it then does what you bound it to.
 

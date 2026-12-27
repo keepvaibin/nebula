@@ -683,6 +683,7 @@ void RendererD3D11::begin_frame() {
     host_window::watch_render_config_file();
     follow_window_and_resize();
     apply_window_size();
+    begin_screenshot_frame();
     upscaler_report_.frame(get_render_config().upscaler, 0u, false, false, true);
     apply_dynamic_resolution();
     frame_slot_ = static_cast<unsigned>(frame_index_ % kFramesInFlight);
@@ -1732,7 +1733,7 @@ bool RendererD3D11::present(const DisplayTexture* source, bool capture_backbuffe
         }
     }
     // The player's screenshot (F2): into a target of its own, after everything the window is given.
-    if (!present_black_ && screenshot::take(source->picture_number)) {
+    if (!present_black_ && screenshot::take(source->picture_number, source->for_screenshot)) {
         record_screenshot(*source, content);
     }
     return captured;

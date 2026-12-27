@@ -3689,6 +3689,7 @@ void RendererD3D12::begin_frame() {
     host_window::watch_render_config_file();
     reconcile_display_state();
     apply_pending_resize();
+    begin_screenshot_frame();
     if (const bool fsr = fsr_generation_wanted(); fsr != fsr_swap_chain_ && !streamline_frame_open_) {
         recreate_swap_chain(fsr);
     }
@@ -6930,9 +6931,54 @@ void RendererD3D12::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     bound_rt_aux_ = 0xFFu;
 }
 
+void RendererD3D12::begin_screenshot_frame() {
+    use_shot_set(false);
+    shot_output_ = {};
+    shot_due_ = screenshot::frame_begins();
+    if (!shot_due_) {
+        return;
+    }
+    const screenshot::Size size = screenshot::compose_size({content_output_.width, content_output_.height},
+                                                           {upscale_output_.width, upscale_output_.height});
+    if (content_output_.empty() || size.width == 0u) {
+        return;
+    }
+    std::uint64_t usage = 0u;
+    std::uint64_t budget = 0u;
+    if (memory_.read_now(usage, budget)) {
+        if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+            budget = asked;
+        }
+        if (usage + std::uint64_t{size.width} * size.height * screenshot::kBytesPerPixel > budget) {
+            std::cerr << "[screenshot] no video memory for " << size.width << "x" << size.height << ": the window's size\n";
+            return;
+        }
+    }
+    shot_output_ = FrameMap(size.width, size.height);
+}
+
+void RendererD3D12::use_shot_set(bool use) {
+    if (use == shot_set_in_) {
+        return;
+    }
+    std::swap(alt_scene_, shot_scene_);
+    std::swap(alt_scene_rtv_heap_, shot_rtv_heap_);
+    std::swap(alt_scene_dsv_heap_, shot_dsv_heap_);
+    shot_set_in_ = use;
+    if (!use && shot_scene_.color) {
+        // Frames in flight and this frame's list may still name them.
+        retire_resource(std::move(shot_scene_.color));
+        retire_resource(std::move(shot_scene_.depth));
+        shot_scene_.color.Reset();
+        shot_scene_.depth.Reset();
+        shot_scene_.map = shot_scene_.extent = FrameMap{};
+        release_conv_table(shot_scene_.conv_ring);
+    }
+}
+
 bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     if (resolve_msaa_only && (output_scene_active_ || scene_temporal_ || live_->msaa.samples <= 1u ||
-                             output_frame_for_window() != live_->map)) {
+                             (shot_output_.empty() ? output_frame_for_window() : shot_output_) != live_->map)) {
         return false;
     }
     const bool temporal = scene_temporal_;
@@ -6944,17 +6990,32 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // output's size, whatever the step (the HUD never follows it).
     const bool rectangle = live_->map != live_->extent;
     const RenderConfig cfg = get_render_config();
-    const FrameMap output = resolve_msaa_only || content_output_.empty() ? output_frame_for_window() : content_output_;
+    const FrameMap output = !shot_output_.empty() ? shot_output_
+                              : resolve_msaa_only || content_output_.empty() ? output_frame_for_window()
+                                                                              : content_output_;
     const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
     const SceneExtents sizes{{target.width, target.height}, {live_->map.width, live_->map.height}};
     const bool full = resolve_msaa_only || temporal || rectangle ||
-                      render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
+                      render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested() ||
+                      (!shot_output_.empty() && output != live_->map);  // a screenshot's size, whatever the upscaler says
     if (output_scene_active_ || !full) {
         return false;
     }
-    if (output.empty() || (output == live_->map && !temporal && !resolve_msaa_only && !rectangle) ||
-        !ensure_output_scene(output)) {
-        temporal_history_valid_ = false;
+    const bool as_scene = output == live_->map && !temporal && !resolve_msaa_only && !rectangle;
+    if (!shot_output_.empty() && !as_scene) {
+        use_shot_set(true);
+        if (!ensure_output_scene(output)) {
+            std::cerr << "[screenshot] no target of " << output.width << "x" << output.height << ": the window's size\n";
+            use_shot_set(false);
+            shot_output_ = {};
+            scene_temporal_ = temporal;
+            return begin_output_scene(resolve_msaa_only);
+        }
+    }
+    if (output.empty() || as_scene || !ensure_output_scene(output)) {
+        if (!as_scene || shot_output_.empty()) {
+            temporal_history_valid_ = false;
+        }
         return false;
     }
     // The upscaler makes the internal resolution: in the output target itself where the two are one size, else in a picture
@@ -6962,7 +7023,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     bool upscaled = false;
     if (temporal) {
         const FrameMap made(temporal_output_w_, temporal_output_h_);
-        const bool direct = made == output;
+        const bool direct = made == (shot_output_.empty() ? output : content_output_);  // as every frame's
         scene_temporal_ = true;
         upscaled = (direct || ensure_upscaled(made)) &&
                    record_temporal_upscale(direct ? alt_scene_.color.Get() : upscaled_.Get(), made) &&
@@ -6971,7 +7032,7 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         temporal_history_valid_ = temporal_history_valid_ && upscaled;
     } else if (!rectangle && !resolve_msaa_only &&
                (output.width < live_->map.width || output.height < live_->map.height ||
-                (cfg.upscaler != 0u && target != output))) {
+                (cfg.upscaler != 0u && target != (shot_output_.empty() ? output : content_output_)))) {
         // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
         resolve_scene(false);
         upscaled = record_scene_finish(live_->color.Get(), live_->map);
@@ -6982,7 +7043,9 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
         command_list_->ClearDepthStencilView(
             live_->dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
             far_values.reversed_depth, 0u, 0u, nullptr);
-        take_fg_hudless_scene();
+        if (shot_output_.empty()) {  // that one picture without its in-between (another size than the chain's)
+            take_fg_hudless_scene();
+        }
         return true;
     }
     // The whole scene scene target, resampled into the output target with the display
@@ -7003,6 +7066,7 @@ void RendererD3D12::end_output_scene() {
     end_layer_2d();
     if (output_scene_active_) {
         swap_scene_sets();
+        use_shot_set(false);
     }
 }
 
@@ -7277,7 +7341,6 @@ void RendererD3D12::finish_pictures() {
     }
     debug_log_backbuffer_readback();
     wait_picture_files();
-    screenshot::wait();
 }
 
 void RendererD3D12::set_debug_capture_paths(std::string backbuffer_ppm_path) {
@@ -7453,7 +7516,7 @@ bool RendererD3D12::present(
     }
 
     // The player's screenshot (F2), after everything the window is given: it draws into a target of its own.
-    if (!black && screenshot::take(frame->picture_number)) {
+    if (!black && screenshot::take(frame->picture_number, frame->for_screenshot)) {
         record_screenshot(*source, content_viewport.width, content_viewport.height);
     }
 

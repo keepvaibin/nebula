@@ -115,7 +115,7 @@ namespace NebulaDeviceSign {
 
     void drawNotice() {
         const NebulaHostServices* const host = nebula_host();
-        if (host->device_sign(host->user, NEBULA_DEVICE_SIGN_SCREENSHOT, sLine, sizeof(sLine)) == 0u) {
+        if (host->device_sign(host->user, NEBULA_SIGN_SCREENSHOT, sLine, sizeof(sLine)) == 0u) {
             sNoticeTold = false;
             return;
         }

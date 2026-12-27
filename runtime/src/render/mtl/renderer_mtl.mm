@@ -761,6 +761,7 @@ void RendererMtl::begin_frame_in_pool() {
     host_window::watch_render_config_file();
     follow_window_and_resize();
     apply_window_size();
+    begin_screenshot_frame();
     grow_rings();
     prepare_temporal_upscaler();
     report_upscaler();
@@ -1532,7 +1533,7 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
     host_window::native_settings_present();
     reset_draw_bindings();
     // The player's screenshot (F2): into a texture of its own.
-    if (!present_black_ && screenshot::take(source->picture_number)) {
+    if (!present_black_ && screenshot::take(source->picture_number, source->for_screenshot)) {
         record_screenshot(shown, content);
     }
     // Test pictures: the same picture drawn again into a texture that can be read (a drawable is not).

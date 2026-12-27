@@ -4,6 +4,7 @@
 // written, how many may wait, that no picture holds the confirmation, and the key's way through the settings menu.
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/input_bindings.h"
+#include "galaxy/path_text.h"
 #include "galaxy/render/renderer_check.h"
 #include "galaxy/render/screenshot.h"
 #include "galaxy/render_api.h"
@@ -38,6 +39,12 @@ void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 namespace screenshot = galaxy::render::screenshot;
+
+// One frame and its present, as a renderer does them.
+bool take(std::uint64_t picture) {
+    const bool composed = screenshot::frame_begins();
+    return screenshot::take(picture, composed);
+}
 using screenshot::KeyPress;
 using screenshot::Size;
 
@@ -77,8 +84,8 @@ void never_pressed() {
     bool quiet = true;
     for (std::uint64_t picture = 0u; picture < 1000u; ++picture) {
         screenshot::set_in_between((picture & 1u) != 0u);
-        quiet = quiet && !screenshot::take(picture) && !screenshot::pending() && !screenshot::notice() &&
-                galaxy::ui::device_sign(NEBULA_DEVICE_SIGN_SCREENSHOT).empty();
+        quiet = quiet && !take(picture) && !screenshot::pending() && !screenshot::notice() &&
+                galaxy::ui::device_sign(NEBULA_SIGN_SCREENSHOT).empty();
         screenshot::abandon_all();
         screenshot::wait();
     }
@@ -117,7 +124,7 @@ void files(const std::filesystem::path& root) {
     std::vector<std::uint8_t> pixels(2u * 2u * 4u, 0x40u);
     expect(!std::filesystem::exists(folder), "no folder before the first picture");
     const std::filesystem::path first = screenshot::save(folder, when, 2u, 2u, pixels);
-    expect(first == folder / "nebula-20260102-030405.png", "the name is the local time: " + first.string());
+    expect(first == folder / "nebula-20260102-030405.png", "the name is the local time: " + galaxy::path_text(first));
     expect(pixels[3] == 0xffu && pixels[15] == 0xffu && pixels[0] == 0x40u, "opaque, the colours kept");
     char head[8]{};
     std::ifstream(first, std::ios::binary).read(head, 8);
@@ -125,7 +132,7 @@ void files(const std::filesystem::path& root) {
     const std::filesystem::path second = screenshot::save(folder, when, 2u, 2u, pixels);
     const std::filesystem::path third = screenshot::save(folder, when, 2u, 2u, pixels);
     expect(second.filename() == "nebula-20260102-030405-2.png" && third.filename() == "nebula-20260102-030405-3.png",
-           "two in one second: " + second.filename().string() + ' ' + third.filename().string());
+           "two in one second: " + galaxy::path_text(second.filename()) + ' ' + galaxy::path_text(third.filename()));
     // The temporary name cannot be written: nothing is left under the picture's name.
     std::filesystem::create_directory(folder / "nebula-20260102-030405-4.png.part");
     expect(screenshot::save(folder, when, 2u, 2u, pixels).empty(), "a write that fails says so");
@@ -138,42 +145,92 @@ void files(const std::filesystem::path& root) {
 void queue_and_notice(const std::filesystem::path& root) {
     screenshot::reset_for_test();
     screenshot::set_folder(root / "queue");
-    expect(!screenshot::take(1u), "nothing asked, nothing taken");
+    expect(!take(1u), "nothing asked, nothing taken");
+    // Where the internal resolution is larger than the window, the picture's frame is composed at it.
+    const screenshot::Size inner = screenshot::compose_size({1280u, 720u}, {3840u, 2160u});
+    expect(inner.width == 3840u && inner.height == 2160u, "a window of 720 lines, 4K inside: composed at 4K");
+    const screenshot::Size wide = screenshot::compose_size({2560u, 1080u}, {5120u, 2160u});
+    expect(wide.width == 5120u && wide.height == 2160u, "21:9 keeps its shape");
+    expect(screenshot::compose_size({3840u, 2160u}, {3840u, 2160u}).width == 0u &&
+               screenshot::compose_size({3840u, 2160u}, {1920u, 1080u}).width == 0u,
+           "no larger inside: the frame as every other");
+    // A press that arrives in the middle of a frame waits for the next one, which is composed for it.
+    screenshot::reset_for_test();
+    screenshot::set_folder(root / "queue");
+    const bool under_way = screenshot::frame_begins();
+    expect(screenshot::request() && !under_way && !screenshot::take(1u, under_way), "not the frame already under way");
+    // Nor that older picture presented again by a later frame that made none.
+    expect(screenshot::frame_begins() && !screenshot::take(1u, under_way), "not the older picture shown again");
+    expect(screenshot::take(2u, true), "the next one, composed for it");
+    screenshot::abandon();
+    screenshot::reset_for_test();
+    screenshot::set_folder(root / "queue");
     for (unsigned i = 0u; i < screenshot::kMost; ++i) expect(screenshot::request(), "a few quick presses are kept");
     expect(!screenshot::request(), "past the limit a press is refused");
-    for (unsigned i = 0u; i < screenshot::kMost; ++i) expect(screenshot::take(2u + i), "each press takes a picture");
+    for (unsigned i = 0u; i < screenshot::kMost; ++i) expect(take(2u + i), "each press takes a picture");
     expect(!screenshot::request(), "pictures being copied count against the limit");
     screenshot::abandon_all();
     expect(screenshot::notice() && !screenshot::notice()->saved, "a picture that could not be copied is said");
 
     screenshot::reset_for_test();
-    expect(screenshot::request() && screenshot::take(10u), "asked and taken");
+    expect(screenshot::request() && take(10u), "asked and taken");
     const std::vector<std::uint8_t> rows(3u * 16u, 0x22u);
     screenshot::deliver(2u, 3u, rows.data(), 16u);
     screenshot::wait();
     const auto saved = screenshot::notice();
     expect(saved && saved->saved && std::filesystem::is_regular_file(root / "queue" / saved->file), "saved and said");
 
+    // A folder that cannot be written (the same way a full disk ends): said, and nothing under the picture's name.
+    screenshot::reset_for_test();
+    std::ofstream(root / "not-a-folder") << "x";
+    screenshot::set_folder(root / "not-a-folder" / "screenshots");
+    expect(screenshot::request() && take(12u), "asked for a folder that cannot be");
+    screenshot::deliver(2u, 3u, rows.data(), 16u);
+    screenshot::wait();
+    const auto lost = screenshot::notice();
+    expect(lost && !lost->saved, "a picture that cannot be written is said");
+    screenshot::set_folder(root / "queue");
+
+    // Two presses in quick succession give two files, and quitting waits for a picture that is being written.
+    screenshot::reset_for_test();
+    screenshot::set_folder(root / "quit");
+    std::vector<std::uint8_t> large(3840u * 2160u * 4u);
+    for (std::size_t i = 0u; i < large.size(); ++i) large[i] = static_cast<std::uint8_t>((i * 2654435761u) >> 13u);
+    expect(screenshot::request() && screenshot::request() && take(14u) && take(15u), "pressed twice");
+    expect(screenshot::copying(), "taken, the card still holds them: quitting fetches them first");
+    screenshot::deliver(3840u, 2160u, large.data(), 3840u * 4u);
+    screenshot::deliver(3840u, 2160u, large.data(), 3840u * 4u);
+    expect(!screenshot::wait(std::chrono::milliseconds(0)), "a wait has its limit");
+    expect(!screenshot::copying(), "handed over");
+    expect(screenshot::wait(), "quitting waits for the writing");
+    std::size_t written = 0u;
+    for (const auto& file : std::filesystem::directory_iterator(root / "quit")) {
+        written += file.path().extension() == ".png" && file.file_size() > 1024u ? 1u : 0u;
+    }
+    expect(written == 2u, "two files, whole, once the wait is over: " + std::to_string(written));
+    screenshot::set_folder(root / "queue");
+    expect(screenshot::notice().has_value(), "and said on the screen");
+
     // The confirmation is on the screen: the next press waits for pictures that do not have it.
     expect(screenshot::request(), "pressed again");
     expect(!screenshot::notice(), "no confirmation while a picture waits");
-    expect(!screenshot::take(20u) && !screenshot::take(21u) && !screenshot::take(21u) && !screenshot::take(22u) &&
-               !screenshot::take(23u),
+    expect(!take(20u) && !take(21u) && !take(21u) && !take(22u) &&
+               !take(23u),
            "the pictures drawn with the confirmation are left");
-    expect(screenshot::take(24u), "the first picture without it is taken");
+    expect(take(24u), "the first picture without it is taken");
     screenshot::abandon();
 
     screenshot::reset_for_test();
     screenshot::set_in_between(true);
-    expect(screenshot::request() && !screenshot::take(30u), "an in-between picture is left");
+    expect(screenshot::request() && !take(30u), "an in-between picture is left");
     screenshot::set_in_between(false);
-    expect(screenshot::take(31u), "the next real one is taken");
+    expect(take(31u), "the next real one is taken");
     screenshot::abandon();
     screenshot::reset_for_test();
     screenshot::set_in_between(true);
     expect(screenshot::request(), "asked");
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
-    expect(screenshot::take(40u), "a display that shows nothing else gets its picture after a moment");
+    expect(take(40u), "a display that shows nothing else gets its picture after a moment");
     screenshot::abandon();
     screenshot::reset_for_test();
 }

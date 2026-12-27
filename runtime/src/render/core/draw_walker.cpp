@@ -2957,7 +2957,10 @@ void RenderCore::walk_scene_end() {
     }
     // HDR output: the HUD and menus from here in the scene's 10-bit format, ending at the paper white.
     renderer_.begin_layer_2d();
-    note_layer_2d_lines(renderer_.frame_map().height);
+    // The game lays out by the screen's lines, not by a screenshot's frame.
+    if (!renderer_.screenshot_frame()) {
+        note_layer_2d_lines(renderer_.frame_map().height);
+    }
     ++walk_view_stamp_;
 }
 
@@ -3804,6 +3807,7 @@ void RenderCore::walk_show() {
     ++walk_view_stamp_;
     picture->pointer_response = render_pointer_response_;
     picture->still_run = render_still_run_;
+    picture->for_screenshot = renderer_.screenshot_due();
     picture->prerecorded_movie = render_movie_content_;
     display_pictures_.mark_display_copied(*picture, frame_index_);
     if (real) {

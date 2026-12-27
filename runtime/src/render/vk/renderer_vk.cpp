@@ -2250,6 +2250,7 @@ void RendererVk::begin_frame() {
     }
     follow_window_and_resize();
     apply_window_size();
+    begin_screenshot_frame();
     grow_rings();
     prepare_temporal_upscaler();
     report_upscaler();
@@ -4329,7 +4330,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     };
 
     // The player's screenshot (F2): into a target of its own.
-    if (!present_black_ && screenshot::take(source->picture_number)) {
+    if (!present_black_ && screenshot::take(source->picture_number, source->for_screenshot)) {
         record_screenshot(commands, *shown, content, allocate);
     }
 

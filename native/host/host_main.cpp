@@ -20,6 +20,7 @@
 #include "galaxy/frame_phase.h"
 #include "galaxy/math/slot_phase.h"
 #include "galaxy/render/present_slots.h"
+#include "galaxy/render/screenshot.h"
 #include "galaxy/profiled_threads.h"
 #include "galaxy/signal_stack.h"
 #include "galaxy/whole_lines.h"
@@ -6389,7 +6390,9 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     galaxy::bench::at_exit();  // a benchmark that did not finish writes its result as aborted
     // The process ends without the renderer's shutdown: the pictures handed to an extension (a test's) are taken from
     // the GPU and written first, as that shutdown would.
-    if (galaxy::extensions::keeps_pictures() && !galaxy::render::finish_pictures(5000u)) {
+    // A player's screenshot goes the same way: copied from the card first where it is still there, then written.
+    if ((galaxy::extensions::keeps_pictures() || galaxy::render::screenshot::copying()) &&
+        !galaxy::render::finish_pictures(5000u)) {
         log_line("host:", "the pictures asked were not all written at exit");
 #if defined(_WIN32)
         // The render thread did not answer: every thread's stack, as the stall watch writes them, so the call that
@@ -6406,6 +6409,10 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
                       file_name_of(held), held_error, held_snapshot);
         log_line("host:", text);
 #endif
+    }
+    // Waited for here, not on the render thread (a large picture takes seconds to write, and that thread is watched).
+    if (!galaxy::render::screenshot::wait(std::chrono::seconds(30))) {
+        log_line("host:", "a screenshot was still being written when the game ended");
     }
     // What was made since the start's set joins the pipeline cache here, for no shutdown writes it: before a restart's
     // new process reads the file. A driver that holds it is not waited for past 3 s.

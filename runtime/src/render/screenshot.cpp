@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/render/screenshot.h"
 
+#include "galaxy/path_text.h"
 #include "galaxy/render/texture_pack.h"
 
 #include <algorithm>
@@ -18,19 +19,6 @@
 #include <system_error>
 #include <thread>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#elif defined(__APPLE__)
-#include <pthread/qos.h>
-#else
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#endif
-
 namespace galaxy::render::screenshot {
 namespace {
 
@@ -45,6 +33,7 @@ constexpr auto kLongestWait = std::chrono::milliseconds(500);
 
 struct Job {
     std::tm when{};
+    Clock::time_point asked{};  // the press
     std::uint32_t width = 0u;
     std::uint32_t height = 0u;
     std::vector<std::uint8_t> rgba;
@@ -95,25 +84,15 @@ std::tm local_time(std::time_t now) {
     return out;
 }
 
-void lower_priority() {
-#if defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#elif defined(__APPLE__)
-    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
-#else
-    setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
-#endif
-}
-
 void say(State& s, bool saved, const std::filesystem::path& file) {
-    const auto name = file.filename().u8string();
-    s.notice = Notice{saved, std::string(name.begin(), name.end())};
+    s.notice = Notice{saved, galaxy::path_text(file.filename())};
     s.notice_until = Clock::now() + kNoticeShown;
     g_notice.store(true, std::memory_order_release);
 }
 
+// One thread at the program's own priority: below it, the picture was on disk as late as 19 s after the press on a busy
+// computer, and a player who quit meanwhile had none. Encoding takes one processor for a fraction of a second.
 void write_jobs() {
-    lower_priority();
     State& s = state();
     for (;;) {
         Job job;
@@ -142,7 +121,9 @@ void write_jobs() {
         if (file.empty()) {
             std::cerr << "[screenshot] not saved\n";
         } else {
-            std::cerr << "[screenshot] saved " << s.notice.file << ' ' << job.width << 'x' << job.height << '\n';
+            std::cerr << "[screenshot] saved " << s.notice.file << ' ' << job.width << 'x' << job.height << ", "
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - job.asked).count()
+                      << " ms after the press\n";
         }
     }
 }
@@ -222,7 +203,27 @@ bool pending() noexcept { return g_waiting.load(std::memory_order_acquire) != 0u
 
 void set_in_between(bool in_between) noexcept { g_in_between.store(in_between, std::memory_order_relaxed); }
 
-bool take(std::uint64_t picture) {
+bool copying() noexcept {
+    if (!g_used.load(std::memory_order_acquire)) return false;
+    State& s = state();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    return !s.taken.empty();
+}
+
+Size compose_size(Size window, Size internal) noexcept {
+    return internal.width > window.width || internal.height > window.height ? internal : Size{};
+}
+
+bool frame_begins() noexcept {
+    if (!pending()) return false;
+    State& s = state();
+    const std::lock_guard<std::mutex> hold(s.lock);
+    if (s.asked.empty()) return false;
+    // (clean + 1: the picture this frame makes is counted when it is presented.)
+    return Clock::now() - s.asked.front().at >= kLongestWait || s.clean + 1u >= kCleanPictures;
+}
+
+bool take(std::uint64_t picture, bool composed) {
     const std::uint64_t drawn = g_drawn.load(std::memory_order_relaxed);
     if (drawn == 0u && !pending()) return false;
     State& s = state();
@@ -238,6 +239,7 @@ bool take(std::uint64_t picture) {
     }
     if (s.asked.empty()) return false;
     const bool long_waited = Clock::now() - s.asked.front().at >= kLongestWait;
+    if (!composed) return false;
     if (!long_waited && (g_in_between.load(std::memory_order_relaxed) || s.clean < kCleanPictures)) return false;
     s.taken.push_back(s.asked.front());
     s.asked.pop_front();
@@ -246,26 +248,32 @@ bool take(std::uint64_t picture) {
 }
 
 void deliver(std::uint32_t width, std::uint32_t height, const std::uint8_t* rows, std::size_t pitch, bool bgra) {
+    const Clock::time_point from = Clock::now();
     Job job;
     job.width = width;
     job.height = height;
+    const std::size_t row = static_cast<std::size_t>(width) * 4u;
     try {
-        job.rgba.resize(static_cast<std::size_t>(width) * height * 4u);
+        // Appended row by row: a 4K picture is 33 MB, and zeroing it first would double the render thread's work.
+        job.rgba.reserve(row * height);
     } catch (const std::bad_alloc&) {
         abandon();
         return;
     }
-    const std::size_t row = static_cast<std::size_t>(width) * 4u;
     for (std::uint32_t y = 0u; y < height; ++y) {
-        std::memcpy(job.rgba.data() + y * row, rows + y * pitch, row);
+        job.rgba.insert(job.rgba.end(), rows + y * pitch, rows + y * pitch + row);
     }
     if (bgra) {
         for (std::size_t i = 0u; i < job.rgba.size(); i += 4u) std::swap(job.rgba[i], job.rgba[i + 2u]);
     }
+    // The only work of a screenshot the render thread waits for.
+    std::cerr << "[screenshot] copied " << width << 'x' << height << " in "
+              << std::chrono::duration<double, std::milli>(Clock::now() - from).count() << " ms\n";
     State& s = state();
     std::unique_lock<std::mutex> hold(s.lock);
     if (s.taken.empty()) return;
     job.when = s.taken.front().when;
+    job.asked = s.taken.front().at;
     s.taken.pop_front();
     s.jobs.push_back(std::move(job));
     if (s.thread) return;
@@ -298,11 +306,13 @@ void abandon_all() {
     std::cerr << "[screenshot] the pictures under way went with the graphics device\n";
 }
 
-void wait() {
-    if (!g_used.load(std::memory_order_acquire)) return;
+bool wait(std::chrono::milliseconds limit) {
+    if (!g_used.load(std::memory_order_acquire)) return true;
     State& s = state();
     std::unique_lock<std::mutex> hold(s.lock);
-    s.idle.wait(hold, [&s] { return !s.thread; });
+    if (s.idle.wait_for(hold, limit, [&s] { return !s.thread; })) return true;
+    std::cerr << "[screenshot] still being written after " << limit.count() << " ms: not waited for\n";
+    return false;
 }
 
 std::optional<Notice> notice() {

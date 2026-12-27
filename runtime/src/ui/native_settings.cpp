@@ -8796,7 +8796,7 @@ std::int32_t take_pointer_wheel() noexcept {
 }  // namespace galaxy::render
 
 std::string galaxy::ui::device_sign(unsigned index) {
-    if (index == NEBULA_DEVICE_SIGN_SCREENSHOT) {
+    if (index == NEBULA_SIGN_SCREENSHOT) {
         const auto notice = galaxy::render::screenshot::notice();
         if (!notice) return {};
         return notice->saved ? galaxy::modlog::row_words("Screenshot.Saved", {}, {{"file", notice->file}})
