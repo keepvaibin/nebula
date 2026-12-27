@@ -59,7 +59,7 @@
       "paragraph_3": "Move the mod to the list on the right. When two mods change the same file, the higher one wins.",
       "label_4": "04",
       "subheading_4": "Apply",
-      "paragraph_4": "Choose the mod’s options, then Apply and restart Nebula."
+      "paragraph_4": "Choose Apply and restart Nebula. A mod with options has its own Settings button; many options also change while you play."
     },
     "packs": {
       "div_1": "TEXTURES & MOVIES",

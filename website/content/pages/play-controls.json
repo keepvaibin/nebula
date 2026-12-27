@@ -131,6 +131,12 @@
       "cell_68": "–",
       "cell_69": "–",
       "cell_70": "–",
+      "column_21": "Save a screenshot",
+      "cell_71": "F2",
+      "cell_72": "–",
+      "cell_73": "–",
+      "cell_74": "–",
+      "cell_75": "–",
       "paragraph_2": "On controllers, B / Circle is jump during play and Back in menus. Use LB / L / L1 to shoot Star Bits."
     },
     "motion": {
@@ -142,7 +148,8 @@
       "item_4": "Shake a controller with motion sensors to spin, or press a spin button.",
       "item_5": "Tilt the controller to steer the Star Ball and Ray Surfing. Keyboards and Xbox controllers steer with movement.",
       "item_6": "Pointer speed, gyro sensitivity, dead zones and vibration are on the CONTROLS page.",
-      "item_7": "PlayStation controllers also point with the touchpad, and Steam controllers with the right trackpad."
+      "item_7": "PlayStation controllers also point with the touchpad, and Steam controllers with the right trackpad.",
+      "item_8": "On Android handhelds with built-in controls, tilt the device up, down, left or right to point. When you play by touch, turn on Gyro pointer on the CONTROLS page."
     },
     "devices": {
       "div_1": "CONTROLLERS",
