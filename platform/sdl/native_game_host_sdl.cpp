@@ -29,9 +29,9 @@
 #include "galaxy/runtime_settings.h"
 #include "galaxy/tilt.h"
 
+#include <luma_input.h>
 #if !defined(NEBULA_HOST_NATIVE_APPLE)
 #include <SDL3/SDL.h>
-#include <luma_input.h>
 #endif
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
