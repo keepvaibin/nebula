@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/render/screenshot.h"
 
+#include "galaxy/atomic_file.h"
 #include "galaxy/path_text.h"
 #include "galaxy/render/texture_pack.h"
 
@@ -173,7 +174,7 @@ std::filesystem::path save(const std::filesystem::path& folder, const std::tm& w
     std::filesystem::path partial = file;
     partial += ".part";
     if (write_png(partial, width, height, rgba.data())) {
-        std::filesystem::rename(partial, file, error);
+        io::move_path(partial, file, error);
         if (!error) return file;
     }
     std::filesystem::remove(partial, error);

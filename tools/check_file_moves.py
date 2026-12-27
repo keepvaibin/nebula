@@ -32,7 +32,6 @@ ALLOWED = (
     ("runtime/src/mod_plugins.cpp", "rename(part, file, error)", "a reload's answer, on the game's thread: the tool waits for it by time"),
     ("runtime/src/render/texture_pack.cpp", "rename(partial, path, error)", "a texture dump's picture, made again when it is met again"),
     ("runtime/src/update/update.cpp", "fs::rename(", "the versions' folders, which only Linux has"),
-    ("runtime/src/vendor_download.cpp", "rename(unpacked, target, error)", "a download's part, asked for again"),
     ("runtime/src/render/os_hdr.cpp", "MoveFileExW(part.c_str(), file.c_str()", "inside io::patiently"),
     ("native/host/host_main.cpp", '"previous.log"', "a log kept aside"),
     ("platform/sdl/host_window_sdl.cpp", '"game.previous.log"', "a log kept aside"),

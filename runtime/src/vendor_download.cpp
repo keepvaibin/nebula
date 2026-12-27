@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // vendor_download.h.
 #include "galaxy/vendor_download.h"
+#include "galaxy/atomic_file.h"
 
 #if defined(_WIN32)
 #include "galaxy/windows_api.h"
@@ -667,7 +668,7 @@ bool unpack_part(const Part& part, unsigned method, const std::filesystem::path&
         good = good && wrote && unpack.whole() && written == part.size && hash.hex() == part.sha256;
     }
     if (good) {
-        std::filesystem::rename(unpacked, target, error);
+        io::move_path(unpacked, target, error);
         if (!error) return true;
         wrote = false;
     }

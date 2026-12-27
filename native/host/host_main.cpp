@@ -4625,8 +4625,8 @@ uint32_t svc_option(void*, uint32_t what) {
         return 0u;
 #endif
     case NEBULA_OPTION_DISTANCE_MODELS:
-        // An actor's distance model only at the far scenery governor's last level on Auto (detail_governor.h), or in a
-        // run of --diagnostics distance-models (the console's levels: the proof of a model's levels).
+        // An actor's distance model only in a run of --diagnostics distance-models (the console's levels: the proof of a
+        // model's levels): no level of the far scenery governor asks for one (detail_governor.h).
         if ((::galaxy::launch_args().diagnostics & ::galaxy::kDiagnoseDistanceModels) != 0u) {
             return 1u;
         }
