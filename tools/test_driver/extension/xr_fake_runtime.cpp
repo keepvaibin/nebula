@@ -1018,6 +1018,7 @@ namespace {
                     char name[64];
                     std::snprintf(name, sizeof(name), "/xr-eye-%llu-%u.bmp", static_cast<unsigned long long>(rt.frames), eye);
                     dump(*chain, folder + name);
+                    rt.ended = std::chrono::steady_clock::now();  // writing the picture is this runtime's time, not a gap of the program's
                 }
             }
         }
