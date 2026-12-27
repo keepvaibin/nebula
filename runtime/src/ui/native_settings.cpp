@@ -3672,7 +3672,7 @@ struct StackAsk {
     std::function<void(std::int32_t)> done;
     galaxy::mods::StackPlan plan;
     std::vector<galaxy::mods::ModInfo> now;  // the list the plan changes
-    bool restore = true;                     // the player's list comes back at the start after the next
+    bool restore = true;                     // the player's list comes back the next time they launch Nebula
     bool focus = false;                      // as HostAsk's: the focus goes to NOT NOW once the screen is open
 };
 std::optional<StackAsk> s_stack_ask;

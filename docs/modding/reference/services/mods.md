@@ -248,7 +248,7 @@ mods.set_option_choices(key: text, choices: list<mods.Choice>) -> bool
 
 Game thread. The list replaces the choices of `luma.json` and is kept for later starts, until your next call or until the player forgets the removed mod's data. An option whose `luma.json` choices include `off` keeps **Off** beside your list.
 
-The option's value does not change and no event follows. A value the new list does not hold is kept: `option` still reads it, and the page shows it with **The mod no longer offers this choice.** until the player picks another.
+The option's value does not change and no event follows. A value the new list does not hold is kept: `option` still reads it, and the page shows it with **This option is no longer available.** until the player picks another.
 
 | Returns | When |
 |---|---|
@@ -625,9 +625,9 @@ install.propose_stack(list: text, fn(e: install.DoneEvent)) -> install.Request?
 |---|---|---|
 | `list` | `text` | One mod a line from the top of the **Mods** list: `+` and the ID for on, `-` and the ID for off. At most 256 lines and `LUMA_MODS_STACK_BYTES_MOST` (18432) bytes. A mod the list does not name is turned off and stays below the named ones. |
 
-Game thread. A screen names your mod and shows every mod that would be turned on, turned off or moved, and every mod of the list the player does not have. It has a switch, **Bring my list back after** (on), and three choices: **Apply and restart**, **Not now**, and **Don't ask again**.
+Game thread. A screen names your mod and shows every mod that would be turned on, turned off or moved, and every mod of the list the player does not have. It has a switch, **Restore my mod list next launch** (on), and three choices: **Apply and restart**, **Not now**, and **Don't ask again**.
 
-**Apply and restart** keeps the player's current list as the profile **Your list**, writes the new one and starts Nebula again. With the switch on, the start after that one brings **Your list** back. Nothing is installed, and no answer about a mod's code or permissions changes: a mod turned on asks as it does at any first start.
+**Apply and restart** keeps the player's current list as the profile **Your list**, writes the new one and starts Nebula again. With the switch on, **Your list** is back the next time the player launches Nebula. Nothing is installed, and no answer about a mod's code or permissions changes: a mod turned on asks as it does at any first start.
 
 | Returns | When |
 |---|---|

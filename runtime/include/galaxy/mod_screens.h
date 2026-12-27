@@ -51,16 +51,16 @@ struct OfferFacts {
 [[nodiscard]] std::int32_t ask_offer(const OfferFacts& facts, std::string_view asker,
                                      std::function<void(std::int32_t status, std::uint32_t file)> done);
 
-// request_host's question (services/net.md): "{asker} asks to connect to this server:", `host` as it will be contacted,
+// request_host's question (services/net.md): "{asker} wants to connect to this server.", `host` as it will be contacted,
 // `why` marked as the mod's words, and ALLOW / NOT NOW. ALLOW is remembered per mod and host in mods.ini, taken back
 // on the mod's page. `done(status)`: LUMA_OK allowed, LUMA_E_DENIED for NOT NOW, Escape, B or the menu closed. Returns
 // as ask_install does. Game thread.
 [[nodiscard]] std::int32_t ask_host(std::string_view asker, std::string_view host, std::string_view why,
                                     std::function<void(std::int32_t status)> done);
 
-// mods.install 1.1's screen for a proposed mod list (galaxy/mod_stack.h parse_stack's text): "{asker} asks to change
-// your mods.", each mod turned on, off or moved and each the player does not have, "bring my list back at the next
-// start" (on), and APPLY AND RESTART, NOT NOW, DON'T ASK AGAIN. APPLY writes the list and starts Nebula again.
+// mods.install 1.1's screen for a proposed mod list (galaxy/mod_stack.h parse_stack's text): "{asker} wants to change
+// your active mods.", each mod turned on, off or moved and each the player does not have, "restore my mod list next
+// launch" (on), and APPLY AND RESTART, NOT NOW, DON'T ASK AGAIN. APPLY writes the list and starts Nebula again.
 // `done(status)`: LUMA_OK written (the restart follows), LUMA_E_DENIED the player said no, LUMA_E_IO not written.
 // Returns LUMA_PENDING, LUMA_E_BUSY, LUMA_E_EXISTS (the list is as proposed already: no screen), LUMA_E_ARGUMENT (not a
 // proposal) or LUMA_E_ABSENT (no menu, or a platform where Nebula cannot start itself again). Game thread.

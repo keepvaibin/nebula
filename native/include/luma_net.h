@@ -340,7 +340,7 @@ typedef struct LumaNetInternetService {
     /* 1.1. From 1.5 (before: LUMA_E_DENIED, an answer): a UDP socket for players to reach each other directly, on `port` (0: one
        the system picks; `port` gives it); `local_network` is 0. LUMA_OK and *out at once. It hears an address only
        after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's
-       internet address is seen by every peer. A port in use: LUMA_E_EXISTS (an answer); a local_network not 0, a null
+       IP address is seen by every peer. A port in use: LUMA_E_EXISTS (an answer); a local_network not 0, a null
        fn or out: LUMA_E_ARGUMENT, reported; a 65th socket: LUMA_E_LIMIT, reported. */
     /* events: DATAGRAM(socket, data, from), SENT(socket, value) */
     int32_t (*udp_open)(const LumaMod* mod, uint16_t port, uint32_t local_network, LumaEventFn fn, void* user,

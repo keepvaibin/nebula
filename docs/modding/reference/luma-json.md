@@ -263,7 +263,7 @@ Each entry in `permissions` is an object with `name` and `why` (maximum 12 entri
 | `input.inject` | **Controls:** "Sends simulated controller and keyboard inputs." |
 | `inspect.progress` | **Observatory progress:** "Temporarily overrides Observatory Grand Star progress for this session without modifying your save." |
 | `native` | **Native libraries:** Warns that the mod runs custom native libraries with full access to this device. |
-| `net.internet` | **Internet:** "Connects to the internet:" followed by the entries in `hosts`, and "Players and servers you connect to can see your internet address." |
+| `net.internet` | **Internet:** "Connects to the internet (…). Servers and other players can see your IP address.", with the entries of `hosts` in the brackets. |
 | `net.local` | **Local network:** "Connects to devices on your network and to programs on this device." |
 | `save.game` | **Game saves:** "Reads your save files and can propose replacements (with your confirmation)." |
 | `system.clipboard` | **Clipboard:** "Reads and modifies your clipboard (text and images)." |

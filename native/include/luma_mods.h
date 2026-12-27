@@ -270,7 +270,7 @@ typedef struct LumaModsInstallService {
        name is turned off and stays below the named ones. Nothing is installed, and no answer about a mod's code or
        permissions changes: a mod turned on asks as it always does at its first start. The screen shows every change and
        every mod the player does not have; the list as it was is kept as the player's own, and the player may have it
-       back at the start after the next. LUMA_PENDING and *out: a DONE event follows (to fn), never inside this call,
+       back the next time they launch Nebula. LUMA_PENDING and *out: a DONE event follows (to fn), never inside this call,
        unless the player applies and Nebula starts again first. LUMA_E_EXISTS: the list is as proposed already, no
        screen. LUMA_E_BUSY, LUMA_E_DENIED (don't ask again, as for request), LUMA_E_ABSENT (no menu, or a platform
        where Nebula cannot start itself again, such as iOS): answers, not reported. A null or longer text, a line of

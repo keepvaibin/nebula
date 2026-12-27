@@ -23,7 +23,7 @@ Each minor version adds to both services:
 
 `net.internet`'s `udp_open` gives a socket that hears only the addresses it has sent to. To connect two players, each one sends a datagram to a server that both mods name in `luma.json`, the server tells each the other's address and port, and both then send to each other. This opens most home routers. Where a router gives a different port to every destination on both sides, it does not, and your mod needs a relay.
 
-Every peer sees the player's internet address. Until a peer answers, datagrams to it are small and few: see `send_to`.
+Every peer sees the player's IP address. Until a peer answers, datagrams to it are small and few: see `send_to`.
 
 For a server that the player types in, ask with `request_host` instead of naming `"*"` in `luma.json`.
 
@@ -565,7 +565,7 @@ int32_t udp_open(const LumaMod* mod, uint16_t port, uint32_t local_network, Luma
 
 Needs `net.internet` 1.1 or later.
 
-From 1.5 (before: `LUMA_E_DENIED`, an answer): a UDP socket for players to reach each other directly, on `port` (0: one the system picks; `port` gives it); `local_network` is 0. `LUMA_OK` and `*out` at once. It hears an address only after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's internet address is seen by every peer. A port in use: `LUMA_E_EXISTS` (an answer); a local_network not 0, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 65th socket: `LUMA_E_LIMIT` (reported).
+From 1.5 (before: `LUMA_E_DENIED`, an answer): a UDP socket for players to reach each other directly, on `port` (0: one the system picks; `port` gives it); `local_network` is 0. `LUMA_OK` and `*out` at once. It hears an address only after it has sent to it (any port of that address); everything else is dropped, so it is no server. A player's IP address is seen by every peer. A port in use: `LUMA_E_EXISTS` (an answer); a local_network not 0, a null fn or out: `LUMA_E_ARGUMENT` (reported); a 65th socket: `LUMA_E_LIMIT` (reported).
 
 Events: `DATAGRAM(socket, data, from)`, `SENT(socket, value)`.
 
