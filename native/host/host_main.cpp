@@ -3187,6 +3187,9 @@ static_assert(static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::Prepar
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModAbout) == NEBULA_SETTINGS_STATUS_MOD_ABOUT &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModRemoveAsk) == NEBULA_SETTINGS_STATUS_MOD_REMOVE_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModForgetAsk) == NEBULA_SETTINGS_STATUS_MOD_FORGET_ASK &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModResetAsk) == NEBULA_SETTINGS_STATUS_MOD_RESET_ASK &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::ModColor) == NEBULA_SETTINGS_STATUS_MOD_COLOR &&
+              static_cast<uint32_t>(galaxy::render::NativeSettingsInput::Pick) == NEBULA_SETTINGS_PICK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::BenchmarkAsk) == NEBULA_SETTINGS_STATUS_BENCHMARK_ASK &&
               static_cast<uint32_t>(galaxy::render::NativeSettingsStatus::BenchmarkResults) ==
                   NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS &&
@@ -3276,7 +3279,9 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
                     (row.mod_list == 2u ? NEBULA_SETTINGS_ROW_MOD_ON : 0u) | (row.held ? NEBULA_SETTINGS_ROW_HELD : 0u) |
                     (row.slider_steps != 0u ? NEBULA_SETTINGS_ROW_SLIDER : 0u) |
                     (row.inputs ? NEBULA_SETTINGS_ROW_BINDING : 0u) |
-                    (row.shared ? NEBULA_SETTINGS_ROW_SHARED : 0u) | (row.changed ? NEBULA_SETTINGS_ROW_CHANGED : 0u);
+                    (row.shared ? NEBULA_SETTINGS_ROW_SHARED : 0u) | (row.changed ? NEBULA_SETTINGS_ROW_CHANGED : 0u) |
+                    (row.off ? NEBULA_SETTINGS_ROW_OFF : 0u) |
+                    (row.swatch ? NEBULA_SETTINGS_ROW_SWATCH : 0u);
         out.slider_steps = static_cast<uint16_t>(row.slider_steps);
         out.slider_at = static_cast<uint16_t>(row.slider_at);
         if (row.mod_list != 0u && row.mod_list <= 2u && !row.heading) ++next.mod_list_count[row.mod_list - 1u];
@@ -3297,7 +3302,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.pending = source.pending ? 1u : 0u;
     next.crumbs = source.crumbs;
     if (next.crumbs.size() > NEBULA_SETTINGS_CRUMBS_MAX) next.crumbs.resize(NEBULA_SETTINGS_CRUMBS_MAX);
-    next.crumb_last_name = source.crumb_last_name && !next.crumbs.empty() ? 1u : 0u;
+    next.crumb_last_name = next.crumbs.empty() ? 0u : source.crumb_name_middle ? 2u : source.crumb_last_name ? 1u : 0u;
     next.footer = static_cast<uint32_t>(source.footer);
     next.footer_word = source.footer_word;
 
@@ -3428,7 +3433,7 @@ void svc_settings_input(void*, uint32_t action, int32_t arg) {
         // 3D scene (svc_submit_frame). A close in a later frame is a press on the menu the game shows (its launcher, a
         // question it lets stand in the boot) and answers as Escape.
         galaxy::render::native_settings_input(galaxy::render::NativeSettingsInput::CloseUnseen, arg);
-    } else if (action >= NEBULA_SETTINGS_OPEN && action <= NEBULA_SETTINGS_SET_VALUE) {
+    } else if ((action >= NEBULA_SETTINGS_OPEN && action <= NEBULA_SETTINGS_SET_VALUE) || action == NEBULA_SETTINGS_PICK) {
         galaxy::render::native_settings_input(static_cast<galaxy::render::NativeSettingsInput>(action), arg);
     }
 #else
@@ -6486,6 +6491,7 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
     if (!galaxy::discord::stop(std::chrono::milliseconds(2500))) {
         log_line("host:", "the Discord status did not clear in 2.5 s: left to end by itself");
     }
+    galaxy::render::save_mod_option_writes();  // what a mod set of its options just before the end
     // The settings menu's threads: its save waited for (at most 5 s), its workers joined (P-306).
     galaxy::ui::finish_settings_threads(5000u);
 #endif

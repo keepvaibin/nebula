@@ -40,6 +40,18 @@ namespace Mii {
         bool reverseCulling;
     };
 
+    // The faces past the Wii's seven (Mii::Expression), made of its parts: a face is an Expression or one of these.
+    enum { FaceExcited = ExpressionCount, FaceShocked, FaceHurt, FaceSleep, FaceDetermined, FaceCount };
+
+    // Parts in place of a face's own: a type of -1 keeps it, a delta of 0 changes nothing.
+    struct FaceChange {
+        s8 eyeType = -1, eyebrowType = -1, mouthType = -1;
+        s8 eyeRotate = 0, eyebrowY = 0, eyebrowRotate = 0, mouthScale = 0;
+    };
+
+    // `rMii` as the face `face` shows it, then `rChange`'s parts.
+    Character faceOf(const Character& rMii, u32 face, const FaceChange& rChange);
+
     class Head {
     public:
         Head();
@@ -47,11 +59,15 @@ namespace Mii {
 
         // Builds the head of `rMii` with the face textures of `expressions` (expressionBit), laid out `faceSize` units
         // square (FaceLevels::side texels).
-        // False when the parts are not set. The first expression built is the one shown.
-        bool build(const Character& rMii, u32 expressions, u32 faceSize);
+        // False when the parts are not set. The first expression built is the one shown. `pParts`: kept parts for a head
+        // that is not a scene's (NebulaMiiIcons::parts).
+        bool build(const Character& rMii, u32 expressions, u32 faceSize, const Parts* pParts = nullptr);
         bool isBuilt() const { return mBuilt; }
         bool hasExpression(Expression expression) const { return (mExpressions & expressionBit(expression)) != 0; }
         void setExpression(Expression expression);
+        // A face texture of the caller's shown in place of the expression's (null: the expression's). The caller keeps
+        // it while the head draws it.
+        void setFaceTexture(const GameTexture* pFace) { mOwnFace = pFace; }
 
         // The head's place in eye space.
         void setMatrix(const Mtx viewMtx);
@@ -78,6 +94,7 @@ namespace Mii {
         Part mParts[PartCount];
         // The face texture of each expression built, with its levels: a target of its own, with its id and sampler (P-155).
         GameTexture* mFaceTextures[ExpressionCount];
+        const GameTexture* mOwnFace = nullptr;
         Mtx mPosMtx;
         u32 mExpressions;
         Expression mExpression;
@@ -86,11 +103,13 @@ namespace Mii {
 
     // `rMii`'s face of `expression`, laid out `size` units square, with its levels in one picture (MiiFaceLevels.hpp): the
     // caller's. Null when the parts are not set.
-    GameTexture* makeFaceTexture(const Character& rMii, Expression expression, u32 size);
+    GameTexture* makeFaceTexture(const Character& rMii, u32 face, u32 size, const Parts* pParts = nullptr);
 
     // An icon of `rMii` drawn into the target pass named by `pKey`: the head lit from the front over `background`
     // (alpha 0), or over its favourite colour when `pBackground` is null.
-    void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground);
+    // `face`: an Expression or one of the faces past them.
+    void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
+                  const Parts* pParts = nullptr, u32 face = ExpressionNormal);
     // The icon's light record, made once at the game's start (GameSystem::init): an icon's draw only takes it.
     void initIconLight();
 }  // namespace Mii

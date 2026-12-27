@@ -62,7 +62,7 @@ The manifest. For every key, see [luma.json](luma-json.md).
 | L219 | Note | {mod}: permission "{key}" is a test permission: only a test run provides it. |
 | L220 | Error | {mod}: luma.json line {line}: "{key}" is the previous engine's; write {expected}. |
 | L221 | Note | {mod}: luma.json line {line}: "{key}" is the previous engine's, read for now; a later game will not read it. Write it in the mod format's own keys. |
-| L222 | Error | {mod}: {file} line {line}: "{key}" is new in format 1.1; write "format": "1.1". |
+| L222 | Error | {mod}: {file} line {line}: "{key}" is new in format {version}; write "format": "{version}". |
 | L223 | Error | {mod}: {key} line {row}: {why} ("{found}"). |
 
 ## Layers and files (L300)
@@ -309,6 +309,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Expect.Bool` | true or false |
 | `Expect.Category` | one of Gameplay, Stages, Graphics, Textures, Audio, UI, Characters, Quality of Life, Library or Dev Tools |
 | `Expect.Count` | a list of {min} to {max} items |
+| `Expect.Display` | "slider" |
 | `Expect.Feature` | a graphics feature the game's renderer lists |
 | `Expect.FeatureName` | a feature name: up to 32 lowercase letters, digits and single _, starting with a letter and not ending in _ |
 | `Expect.FileOrExternal` | either file or external, not both |
@@ -327,8 +328,9 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Expect.Number` | a number |
 | `Expect.Object` | an object |
 | `Expect.Once` | a value that appears only once |
-| `Expect.OptionKind` | one of choice, number, toggle, text or key |
+| `Expect.OptionKind` | one of choice, number, toggle, text, key, color, mii or button |
 | `Expect.Platform` | one of windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64, macos-x64, android-arm64, android-x64 or ios-arm64 |
+| `Expect.Preview` | "mii_body" |
 | `Expect.Range` | a version range such as >=1.2.0 or ^1.0 |
 | `Expect.Region` | one of RMGE01, RMGP01, RMGJ01 or RMGK01 |
 | `Expect.RequiredIsOn` | true: a required mod is on by default |
@@ -375,16 +377,28 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 
 | Key | Words |
 |---|---|
+| `Option.DefaultColor` | its default must be a color written "#RRGGBB" |
+| `Option.DefaultColorAlpha` | its default must be a color written "#RRGGBBAA", as alpha is true |
+| `Option.DefaultMii` | the default of a mii option must be "" (no Mii) |
 | `Option.DefaultNotAValue` | its default "{value}" is not one of its values |
 | `Option.DefaultOffStep` | its default is not min plus a whole number of steps |
 | `Option.DefaultOutside` | its default is outside min to max |
 | `Option.DefaultTooLong` | its default is longer than max_length or is more than one line |
+| `Option.ImageOfNoValue` | value_images has a picture for "{value}", which is not one of its values |
 | `Option.KeyChordTwice` | its default "{value}" names a control twice |
 | `Option.KeyDefaultDevice` | its default "{value}" is not for that device (keyboard takes key: and mouse:, pad takes game controls) |
 | `Option.KeyDefaultEmpty` | its default names neither keyboard nor pad |
 | `Option.KeyDefaultUnknown` | its default "{value}" is not a control the game names (a, b, one, two, plus, minus, home, c, z, dpad_up, stick_up, shake, pointer_up and the like), a chord of them (minus+dpad_up), key:<key> or mouse:<button> |
 | `Option.MinNotBelowMax` | min must be less than max |
 | `Option.NameOfNoValue` | value_names names "{value}", which is not one of its values |
+| `Option.PreviewMii` | its preview names "{value}", which is not a mii option |
+| `Option.ReasonNoRule` | disabled_reason is shown only with enabled_when |
+| `Option.RuleCircle` | its rules go in a circle through "{value}" |
+| `Option.RuleNoOption` | a rule names "{value}", which is not an option |
+| `Option.RuleNoValue` | a rule names "{value}", a button or key option, which has no value to compare |
+| `Option.RuleSelf` | a rule names the option itself |
+| `Option.RuleShape` | a rule is "option" with one of equals, not_equals, not_empty or in, or "all" or "any" with 1 to 16 rules, at most 4 deep |
+| `Option.RuleValue` | a rule compares "{value}" with something it never holds |
 | `Option.StepNotPositive` | step must be more than 0 |
 | `Option.TextOfNoOption` | text gives words for it, but luma.json has no such option |
 | `Option.Twice` | two options have this key |
@@ -461,7 +475,7 @@ A finding's `{why}`, `{what}` or `{kind}` is one of these phrases, listed by its
 | `Layer.NoFolder` | it is listed in luma.json, but there is no layers/{layer}/ folder |
 | `Layer.NoSuchOption` | its when names "{value}", which is not an option of this mod |
 | `Layer.NotListed` | there is a folder for it, but luma.json does not list it |
-| `Layer.OptionNotChoosing` | its when names "{value}", a text or key option: the mod reads that itself, and it cannot choose a layer |
+| `Layer.OptionNotChoosing` | its when names "{value}", a text, key, color, mii or button option: the mod reads that itself, and it cannot choose a layer |
 | `Layer.RegionNotOfMod` | its when names the region {value}, which is not in game.regions |
 | `Layer.Twice` | it is listed twice |
 | `Layer.ValueNever` | its when asks the option "{value}" for a value it can never have |

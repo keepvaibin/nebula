@@ -1060,14 +1060,14 @@ fn text_and_key_options_are_whole_and_choose_no_layer() {
     assert!(got.iter().any(|(c, p, _)| *c == 204 && p == "/options/0/default"), "{got:?}");
     let got = said(r#"[{"key": "k", "kind": "key", "name": "K"}]"#, None);
     assert!(got.iter().any(|(c, p, m)| *c == 203 && p == "/options/0" && m.contains("default")), "{got:?}");
-    // A layer's when may not name a text or key option: its own message, not "a value it can never have".
+    // A layer's when may not name an option the mod reads itself: its own message, not "a value it can never have".
     let both = r#"[{"key": "t", "kind": "text", "name": "T", "default": "a", "max_length": 4}, {"key": "k", "kind": "key", "name": "K", "default": "two"}, {"key": "on", "kind": "toggle", "name": "On", "default": true}]"#;
     for (named, value) in [("t", r#""a""#), ("k", r#""two""#)] {
         let layers = format!(r#"[{{"name": "base", "when": {{"option": {{"{named}": {value}}}}}}}]"#);
         let got = said(both, Some(&layers));
         assert_eq!(got.len(), 1, "{named}: {got:?}");
         assert_eq!((got[0].0, got[0].1.as_str()), (301, format!("/layers/0/when/option/{named}").as_str()));
-        assert!(got[0].2.contains("a text or key option") && got[0].2.contains(&format!("\"{named}\"")), "{}", got[0].2);
+        assert!(got[0].2.contains("a text, key, color, mii or button option") && got[0].2.contains(&format!("\"{named}\"")), "{}", got[0].2);
     }
     assert!(said(both, Some(r#"[{"name": "base", "when": {"option": {"on": true}}}]"#)).is_empty());
 }

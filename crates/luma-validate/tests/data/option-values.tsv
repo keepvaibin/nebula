@@ -1,0 +1,47 @@
+# An option of luma.json, a value's text, and the text mods.option reads for it (refused: the option does not take it).
+# The validator (tests/format_1_2.rs), the game's reader and mods.set_option, and LumaLink are held to this table.
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"#ff8800"	"#FF8800"
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"#FF8800"	"#FF8800"
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"#ff880000"	refused
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"ff8800"	refused
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"#ff880"	refused
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"#ggg000"	refused
+{"key":"c","kind":"color","name":"C","default":"#000000"}	""	refused
+{"key":"c","kind":"color","name":"C","default":"#000000"}	"#FF8800 "	refused
+{"key":"a","kind":"color","name":"A","default":"#000000FF","alpha":true}	"#11223344"	"#11223344"
+{"key":"a","kind":"color","name":"A","default":"#000000FF","alpha":true}	"#aabbccdd"	"#AABBCCDD"
+{"key":"a","kind":"color","name":"A","default":"#000000FF","alpha":true}	"#112233"	refused
+{"key":"m","kind":"mii","name":"M","default":""}	""	""
+{"key":"m","kind":"mii","name":"M","default":""}	"0123456789abcdef"	"0123456789abcdef"
+{"key":"m","kind":"mii","name":"M","default":""}	"0123456789ABCDEF"	refused
+{"key":"m","kind":"mii","name":"M","default":""}	"0123456789abcde"	refused
+{"key":"m","kind":"mii","name":"M","default":""}	"0123456789abcdef0"	refused
+{"key":"m","kind":"mii","name":"M","default":""}	"Mario"	refused
+{"key":"t","kind":"toggle","name":"T","default":"0"}	"0"	"0"
+{"key":"t","kind":"toggle","name":"T","default":"0"}	"1"	"1"
+{"key":"t","kind":"toggle","name":"T","default":"0"}	"true"	refused
+{"key":"t","kind":"toggle","name":"T","default":"0"}	""	refused
+{"key":"h","kind":"choice","name":"H","default":"a","values":["a","b c"],"value_names":["A","B"]}	"a"	"a"
+{"key":"h","kind":"choice","name":"H","default":"a","values":["a","b c"],"value_names":["A","B"]}	"b c"	"b c"
+{"key":"h","kind":"choice","name":"H","default":"a","values":["a","b c"],"value_names":["A","B"]}	"A"	refused
+{"key":"h","kind":"choice","name":"H","default":"a","values":["a","b c"],"value_names":["A","B"]}	""	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"1"	"1"
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"-2"	"-2"
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"2.5"	"2.5"
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"2.50"	"2.5"
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"10"	"10"
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"10.5"	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"2.25"	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"+1"	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	" 1"	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"abc"	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	""	refused
+{"key":"n","kind":"number","name":"N","default":1,"min":-2,"max":10,"step":0.5}	"1e1"	"10"
+{"key":"x","kind":"text","name":"X","default":"","max_length":4}	""	""
+{"key":"x","kind":"text","name":"X","default":"","max_length":4}	"ab"	"ab"
+{"key":"x","kind":"text","name":"X","default":"","max_length":4}	"äöüß"	"äöüß"
+{"key":"x","kind":"text","name":"X","default":"","max_length":4}	"abcde"	refused
+{"key":"x","kind":"text","name":"X","default":"","max_length":4}	"a\tb"	refused
+{"key":"b","kind":"button","name":"B"}	""	refused
+{"key":"b","kind":"button","name":"B"}	"1"	refused
+{"key":"k","kind":"key","name":"K","default":"a"}	"a"	refused

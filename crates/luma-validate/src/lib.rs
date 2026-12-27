@@ -6,6 +6,7 @@ pub mod budget;
 pub mod cross;
 pub mod json;
 pub mod names;
+pub mod options;
 pub mod pack;
 pub mod rich;
 pub mod schema;
@@ -50,9 +51,9 @@ pub use saved::{About, Saved, FORM as KEPT_FORM};
 pub use source::is_the_games_notes;
 
 /// The validator's version: `<format major>.<rules minor>` (validator.md section 6).
-pub const VERSION: (u32, u32) = (1, 1);
+pub const VERSION: (u32, u32) = (1, 2);
 /// The highest format minor this validator reads (luma.md 8).
-pub const FORMAT: (u32, u32) = (1, 1);
+pub const FORMAT: (u32, u32) = (1, 2);
 
 /// The game's 14 languages, in the order of `localization/NebulaText.tsv`.
 pub const LANGUAGES: [&str; 14] = [

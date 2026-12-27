@@ -744,10 +744,11 @@ luma::Situation situation_of(const ModInfo& mod, const std::string& game_id, con
                          return plugin.binaries.count(std::string(luma::plugin_target())) != 0u;
                      });
     for (const ModOption& option : mod.options) {
-        if (option.kind == "number") {
+        if (option.kind == "number" || option.kind == "color" || option.kind == "mii") {
             situation.options[option.key] = option.text;  // number_text's, as a layer's `when` writes a number
             continue;
         }
+        if (option.kind == "button") continue;  // it has no value
         situation.options[option.key] =
             option.selected != 0u && option.selected <= option.choice_ids.size() ? option.choice_ids[option.selected - 1u] : std::string("off");
     }
@@ -947,7 +948,11 @@ std::string mods_signature(std::span<const ModInfo> mods) {
     for (const ModInfo* m : sorted) {
         if (!m->enabled || !changes_game_files(*m)) continue;
         out += m->id + (m->own_text ? "" : " text=game") + (m->code_allowed ? " code" : "") + '\n';
-        for (const ModOption& o : m->options) out += o.key + '=' + (o.kind == "number" ? o.text : std::to_string(o.selected)) + '\n';
+        for (const ModOption& o : m->options) {
+            // A color, mii or button option chooses no layer: the mod reads it, and it applies at once.
+            if (o.kind == "color" || o.kind == "mii" || o.kind == "button") continue;
+            out += o.key + '=' + (o.kind == "number" ? o.text : std::to_string(o.selected)) + '\n';
+        }
     }
     return out;
 }
@@ -1969,6 +1974,20 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
                         mod.options.push_back(std::move(option));
                         continue;
                     }
+                    if (entry.kind == "color" || entry.kind == "mii" || entry.kind == "button") {
+                        // Picked in their own screens, or pressed: the value in .text (mods.ini choice.<key>), a button's
+                        // none. A kept value the option no longer takes starts on the default.
+                        option.name = entry.name.in(words);
+                        option.section = entry.description.in(words);
+                        option.text = entry.fallback;
+                        if (s != nullptr && entry.kind != "button") {
+                            if (const auto it_id = s->choice_ids.find(entry.id); it_id != s->choice_ids.end()) {
+                                option.text = luma::option_value(entry, it_id->second).value_or(entry.fallback);
+                            }
+                        }
+                        mod.options.push_back(std::move(option));
+                        continue;
+                    }
                     if (entry.kind == "number") {
                         // A range, stepped on the Mods page: its value in .text (mods.ini choice.<key>), no choices.
                         option.name = entry.name.in(words);
@@ -2022,6 +2041,14 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
                         for (ModOption& option : mod.options) {
                             if (option.key == entry.id && option.kind == "text") option.text = typed->second;
                         }
+                    }
+                }
+                for (ModOption& option : mod.options) {
+                    for (const luma::Option& entry : manifest->options) {
+                        if (entry.id != option.key) continue;
+                        option.group = entry.section.in(words);
+                        option.help = entry.help.in(words);
+                        option.reason = entry.disabled_reason.in(words);
                     }
                 }
                 if (manifest->save_player_can_change && manifest->save_mode != luma::SaveMode::Shared) {
@@ -2748,6 +2775,67 @@ bool take_profile(ModSettings& settings, unsigned n) {
     return true;
 }
 
+namespace {
+
+const luma::Option* manifest_option(const ModInfo& mod, std::string_view key) {
+    if (!mod.luma) return nullptr;
+    for (const luma::Option& entry : mod.luma->options) {
+        if (entry.id == key) return &entry;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+std::optional<std::string> mod_option_value(const ModInfo& mod, std::string_view key) {
+    const luma::Option* const entry = manifest_option(mod, key);
+    if (entry == nullptr || entry->kind == "key" || entry->kind == "button") return std::nullopt;
+    for (const ModOption& option : mod.options) {
+        if (option.key != key) continue;
+        if (entry->kind == "choice" || entry->kind == "toggle") {
+            const std::string id = option.selected != 0u && option.selected <= option.choice_ids.size()
+                                       ? option.choice_ids[option.selected - 1u]
+                                       : std::string("off");
+            if (entry->kind == "toggle") return std::string(id == "on" ? "1" : "0");
+            return id;
+        }
+        if (entry->kind == "text" && option.text.empty()) return entry->fallback;
+        return option.text;
+    }
+    return std::nullopt;
+}
+
+bool set_mod_option(ModInfo& mod, std::string_view key, std::string_view value) {
+    const luma::Option* const entry = manifest_option(mod, key);
+    if (entry == nullptr) return false;
+    for (ModOption& option : mod.options) {
+        if (option.key != key) continue;
+        if (entry->kind == "choice" || entry->kind == "toggle") {
+            const std::string_view id = entry->kind == "toggle" ? std::string_view(value == "1" ? "on" : "off") : value;
+            const auto found = std::find(option.choice_ids.begin(), option.choice_ids.end(), id);
+            option.selected = found == option.choice_ids.end() ? 0u : static_cast<unsigned>(found - option.choice_ids.begin()) + 1u;
+        } else {
+            option.text = value;
+        }
+        return true;
+    }
+    return false;
+}
+
+void reset_mod_options(ModInfo& mod) {
+    if (!mod.luma) return;
+    for (const luma::Option& entry : mod.luma->options) {
+        if (entry.kind == "key" || entry.kind == "button") continue;
+        if (entry.kind == "text") {
+            (void)set_mod_option(mod, entry.id, {});
+        } else if (entry.kind == "toggle") {
+            (void)set_mod_option(mod, entry.id, entry.fallback == "on" ? "1" : "0");
+        } else {
+            (void)set_mod_option(mod, entry.id, entry.fallback);
+        }
+    }
+}
+
 void reset_pack(ModSettings& settings, std::string_view pack_id) {
     if (pack_id.empty()) return;
     const DraftFiles draft{settings_text(settings.list, pack_id), &settings.blocked};
@@ -2886,8 +2974,9 @@ void write_choices(std::ostream& out, const ModInfo& mod) {
             if (o.kind == "text" && !o.text.empty()) out << "text." << escape_key(o.key) << '=' << escape_key(o.text) << '\n';
             continue;
         }
-        if (o.kind == "number") {
-            // The value itself (a range has no choice to number).
+        if (o.kind == "button") continue;
+        if (o.kind == "number" || o.kind == "color" || o.kind == "mii") {
+            // The value itself (a range has no choice to number); no Mii is the default's.
             if (!o.text.empty()) out << "choice." << escape_key(o.key) << '=' << o.text << '\n';
             continue;
         }

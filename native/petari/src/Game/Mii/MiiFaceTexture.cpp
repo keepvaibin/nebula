@@ -72,43 +72,6 @@ namespace {
         return static_cast< u32 >(value < 0 ? 0 : value > most ? most : value);
     }
 
-    // The Mii as the expression shows it: other eyes or mouth, its tilts moved.
-    Mii::Character expressed(const Mii::Character& rMii, Mii::Expression expression) {
-        Mii::Character m = rMii;
-        const auto eyes = [&m, &rMii](u8 type) {
-            m.eye_type = type;
-            m.eye_rotate = static_cast< u8 >(clampedTilt(cEyeTilt[rMii.eye_type] - cEyeTilt[type] + m.eye_rotate, 7));
-        };
-        switch (expression) {
-        case Mii::ExpressionSmile:
-            eyes(48);
-            break;
-        case Mii::ExpressionAnger:
-            m.eyebrow_rotate = static_cast< u8 >(clampedTilt(m.eyebrow_rotate + 2, 11));
-            m.eye_rotate = static_cast< u8 >(clampedTilt(m.eye_rotate + 2, 7));
-            m.mouth_type = 10;
-            break;
-        case Mii::ExpressionSorrow:
-            m.eyebrow_rotate = static_cast< u8 >(clampedTilt(m.eyebrow_rotate - 2, 11));
-            m.eye_rotate = static_cast< u8 >(clampedTilt(m.eye_rotate - 2, 7));
-            m.mouth_type = 12;
-            break;
-        case Mii::ExpressionSurprise:
-            m.eyebrow_y = static_cast< u8 >(m.eyebrow_y - 2);
-            eyes(49);
-            break;
-        case Mii::ExpressionBlink:
-            eyes(26);
-            break;
-        case Mii::ExpressionOpenMouth:
-            m.mouth_type = 24;
-            break;
-        default:
-            break;
-        }
-        return m;
-    }
-
     FaceLayout layout(const Mii::Character& m, const Mii::Parts& rParts, u32 size) {
         const f32 eyeX = cScaleX * m.eye_x;
         const f32 eyeY = 18.451525f + cStepY * m.eye_y;
@@ -255,13 +218,104 @@ namespace {
 }  // namespace
 
 namespace Mii {
-    GameTexture* makeFaceTexture(const Character& rMii, Expression expression, u32 size) {
-        const Parts* pParts = parts();
+    Character faceOf(const Character& rMii, u32 face, const FaceChange& rChange) {
+        Character m = rMii;
+        // Other eyes and eyebrows keep the angle the face had: each type has a tilt of its own.
+        const auto eyes = [&m](u8 type) {
+            m.eye_rotate = static_cast< u8 >(clampedTilt(cEyeTilt[m.eye_type] - cEyeTilt[type] + m.eye_rotate, 7));
+            m.eye_type = type;
+        };
+        const auto brows = [&m](u8 type) {
+            m.eyebrow_rotate = static_cast< u8 >(clampedTilt(cEyebrowTilt[m.eyebrow_type] - cEyebrowTilt[type] + m.eyebrow_rotate, 11));
+            m.eyebrow_type = type;
+        };
+        const auto tiltEyes = [&m](s32 by) { m.eye_rotate = static_cast< u8 >(clampedTilt(m.eye_rotate + by, 7)); };
+        const auto tiltBrows = [&m](s32 by) { m.eyebrow_rotate = static_cast< u8 >(clampedTilt(m.eyebrow_rotate + by, 11)); };
+        const auto moveBrows = [&m](s32 by) {
+            const s32 y = m.eyebrow_y + by;
+            m.eyebrow_y = static_cast< u8 >(y < 3 ? 3 : y > 18 ? 18 : y);
+        };
+        // The part numbers are those of the game's own parts (docs/modding/reference/services/mii.md).
+        switch (face) {
+        case ExpressionSmile:
+            eyes(48);
+            break;
+        case ExpressionAnger:
+            tiltBrows(2);
+            tiltEyes(2);
+            m.mouth_type = 10;
+            break;
+        case ExpressionSorrow:
+            tiltBrows(-2);
+            tiltEyes(-2);
+            m.mouth_type = 12;
+            break;
+        case ExpressionSurprise:
+            m.eyebrow_y = static_cast< u8 >(m.eyebrow_y - 2);
+            eyes(49);
+            break;
+        case ExpressionBlink:
+            eyes(26);
+            break;
+        case ExpressionOpenMouth:
+            m.mouth_type = 24;
+            break;
+        case FaceExcited:
+            eyes(48);
+            m.mouth_type = 14;
+            break;
+        case FaceShocked:
+            moveBrows(-3);
+            eyes(49);
+            m.mouth_type = 24;
+            break;
+        case FaceHurt:
+            tiltBrows(-2);
+            eyes(47);
+            m.mouth_type = 16;
+            break;
+        case FaceSleep:
+            eyes(26);
+            m.mouth_type = 19;
+            break;
+        case FaceDetermined:
+            tiltBrows(3);
+            moveBrows(1);
+            m.mouth_type = 15;
+            break;
+        default:
+            break;
+        }
+        if (rChange.eyeType >= 0) {
+            eyes(static_cast< u8 >(rChange.eyeType));
+        }
+        tiltEyes(rChange.eyeRotate);
+        if (rChange.eyebrowType >= 0) {
+            brows(static_cast< u8 >(rChange.eyebrowType));
+        }
+        if (rChange.eyebrowY != 0) {
+            moveBrows(rChange.eyebrowY);
+        }
+        tiltBrows(rChange.eyebrowRotate);
+        if (rChange.mouthType >= 0) {
+            m.mouth_type = static_cast< u8 >(rChange.mouthType);
+        }
+        if (rChange.mouthScale != 0) {
+            const s32 scale = m.mouth_scale + rChange.mouthScale;
+            m.mouth_scale = static_cast< u8 >(scale < 0 ? 0 : scale > 8 ? 8 : scale);
+        }
+        return m;
+    }
+
+    GameTexture* makeFaceTexture(const Character& rMii, u32 face, u32 size, const Parts* pParts) {
+        if (pParts == nullptr) {
+            pParts = parts();
+        }
         if (pParts == nullptr) {
             return nullptr;
         }
-        const Character m = expressed(rMii, expression);
-        const FaceLayout face = layout(m, *pParts, size);
+        const Character m = faceOf(rMii, face, FaceChange());
+        const FaceLayout places = layout(m, *pParts, size);
         const u32 side = FaceLevels::side(size);
         const u32 before = Frame::viewId();
 
@@ -270,9 +324,9 @@ namespace Mii {
         pDrawn->setSampling(NEBULA_WRAP_CLAMP, NEBULA_WRAP_CLAMP, NEBULA_FILTER_NEAREST, NEBULA_FILTER_NEAREST);
         beginLayout(pDrawn->image(), side, side, static_cast< f32 >(size), static_cast< f32 >(size));
         // The parts' colours over each other, then their alpha again on an alpha channel set to none.
-        drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_DST_ALPHA, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 1, 1));
+        drawFace(m, places, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_DST_ALPHA, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 1, 1));
         clearAlpha(size);
-        drawFace(m, face, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_ONE, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 0, 1));
+        drawFace(m, places, PassStates::use(NEBULA_FACTOR_INV_DST_ALPHA, NEBULA_FACTOR_ONE, 0, NEBULA_COMPARE_LEQUAL, 0, NEBULA_CULL_BACK, 0, 1));
         Frame::targetEnd(pDrawn->image());
 
         const u32 width = FaceLevels::width(side), height = FaceLevels::height(side);
@@ -299,12 +353,16 @@ namespace Mii {
         Frame::setLightRecord(&::sIconLight, light, true);
     }
 
-    void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground) {
+    void makeIcon(const void* pKey, const Character& rMii, u32 width, u32 height, const NebulaColor8* pBackground,
+                  const Parts* pParts, u32 face) {
         const u32 faceSize = width > 128 || height > 128 ? 256 : width > 64 || height > 64 ? 128 : 64;
         Head head;
-        if (!head.build(rMii, expressionBit(ExpressionNormal), faceSize)) {
+        if (!head.build(rMii, face < ExpressionCount ? expressionBit(static_cast< Expression >(face)) : 0u, faceSize, pParts)) {
             return;
         }
+        // A face past the seven is a texture of its own, kept until this frame's draws are recorded.
+        GameTexture* const pOwnFace = face < ExpressionCount ? nullptr : makeFaceTexture(rMii, face, faceSize, pParts);
+        head.setFaceTexture(pOwnFace);
 
         NebulaColor8 back = pBackground != nullptr ? *pBackground : favoriteColor(rMii.favorite_color);
         back.a = 0;
@@ -344,5 +402,6 @@ namespace Mii {
 
         Frame::targetEnd(pKey);
         Frame::useViewId(before);
+        delete pOwnFace;
     }
 }  // namespace Mii

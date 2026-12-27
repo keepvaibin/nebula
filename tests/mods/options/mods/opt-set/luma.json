@@ -1,0 +1,36 @@
+{
+  "format": "1.2",
+  "id": "opt-set",
+  "name": "opt-set",
+  "summary": "opt-set (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "options": [
+    {
+      "key": "speed",
+      "kind": "number",
+      "name": "Speed",
+      "default": 1.5,
+      "min": 0,
+      "max": 2,
+      "step": 0.5,
+      "display": "slider"
+    },
+    {
+      "key": "shirt",
+      "kind": "color",
+      "name": "Shirt",
+      "default": "#3060C0"
+    },
+    {
+      "key": "go",
+      "kind": "button",
+      "name": "Go"
+    }
+  ]
+}

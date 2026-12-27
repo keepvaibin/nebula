@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 188u
+#define NEBULA_GAME_API_VERSION 189u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -618,6 +618,8 @@ enum {
     NEBULA_SETTINGS_ROW_SHARED = 2048,   /* shown red: a binding with an input another control is bound to as well, or
                                             (with MOD_OFF or MOD_ON) a mod with errors */
     NEBULA_SETTINGS_ROW_CHANGED = 4096,  /* the player changed it and has not applied it: marked */
+    NEBULA_SETTINGS_ROW_OFF = 8192,      /* disabled: dimmed */
+    NEBULA_SETTINGS_ROW_SWATCH = 16384,  /* its button's word is a colour (#RRGGBB or #RRGGBBAA), shown beside it */
 };
 
 /* The game's button icons (its picture font's A, B, C, Z, 1, 2, Plus, Minus, HOME and Control Pad, in this order):
@@ -809,6 +811,11 @@ enum {
     NEBULA_SETTINGS_STATUS_DENOISER_RESTART, /* it is installed: restart now? yes: APPLY, later: CLOSE */
     NEBULA_SETTINGS_STATUS_DENOISER_NOT_INSTALLED, /* it is not, and nothing was applied: `status_number` 1 without an
                                                 internet connection. OK: APPLY or CLOSE */
+    NEBULA_SETTINGS_STATUS_MOD_RESET_ASK, /* reset a mod's settings to their defaults? `status_text` the mod's name.
+                                                yes: APPLY, no: CLOSE */
+    NEBULA_SETTINGS_STATUS_MOD_COLOR,     /* a mod's colour picker: `status_text` the option's name and value,
+                                                `long_text` the pick (nebula_color_wheel.h). keep: APPLY, put back:
+                                                CLOSE; a press on its picture: PICK */
 };
 /* A line of the leave question's list: which of its words are shown as they are, not translated. */
 #define NEBULA_SETTINGS_LEAVE_LINES 8
@@ -957,7 +964,7 @@ typedef struct NebulaSettingsView {
     uint32_t pending;
     /* A screen of its own: where it is, `crumb_count` parts shown in order in the pages' buttons' place, which do not
        show ("MODS", "LOG"). Each part is a host text, translated as the rows' are; the last one is a name, shown as is,
-       when `crumb_last_name` is 1. With no parts the pages' buttons show. */
+       when `crumb_last_name` is 1, the one before it when 2. With no parts the pages' buttons show. */
     uint32_t crumb_count;
     const char* crumbs[NEBULA_SETTINGS_CRUMBS_MAX];
     uint32_t crumb_last_name;
@@ -1021,6 +1028,7 @@ enum {
     NEBULA_SETTINGS_PRESS,       /* arg: the selected row's button */
     NEBULA_SETTINGS_MOVE_MOD,    /* the selected mod dropped: arg >> 16 the list (1 off, 2 on), its low 16 bits the place */
     NEBULA_SETTINGS_SET_VALUE,   /* arg: the step the selected setting's slider is dragged to */
+    NEBULA_SETTINGS_PICK = 12,   /* arg: a press on the colour picker's picture (nebula_color::pack_press) */
 };
 
 /* A Mii as the game draws it (the Mii library's character info): every part, colour, scale and position as a number,

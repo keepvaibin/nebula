@@ -799,6 +799,59 @@ When read_form_when(const Value* value) {
     return when;
 }
 
+// A rule of `enabled_when` or `visible_when` as written; a comparison's value in the form mods.option reads it (a
+// toggle's "1" or "0", a colour in capitals). The validator checked its shape (L210); what does not read is left out.
+OptionRule read_rule(const Value& value, const Value& options, int depth) {
+    OptionRule rule;
+    if (value.object() == nullptr || depth > 4) return rule;
+    for (const auto& [group, op] : {std::pair{"all", OptionRule::Op::All}, std::pair{"any", OptionRule::Op::Any}}) {
+        const Value* list = value.get(group);
+        if (list == nullptr || list->array() == nullptr) continue;
+        rule.op = op;
+        for (const Value& one : *list->array()) rule.rules.push_back(read_rule(one, options, depth + 1));
+        return rule;
+    }
+    rule.option = text_field(value, "option");
+    bool toggle = false, color = false;
+    for (const Value& entry : *options.array()) {
+        if (text_field(entry, "key") != rule.option) continue;
+        toggle = text_field(entry, "kind") == "toggle";
+        color = text_field(entry, "kind") == "color";
+    }
+    const auto canonical = [toggle, color](const Value& one) {
+        if (const bool* flag = std::get_if<bool>(&one.data); flag != nullptr && toggle) return std::string(*flag ? "1" : "0");
+        std::string text = when_value(one);
+        if (color) {
+            for (char& c : text) c = c >= 'a' && c <= 'f' ? static_cast<char>(c - 'a' + 'A') : c;
+        }
+        return text;
+    };
+    if (const Value* one = value.get("equals")) {
+        rule.op = OptionRule::Op::Equals;
+        rule.values.push_back(canonical(*one));
+    } else if (const Value* other = value.get("not_equals")) {
+        rule.op = OptionRule::Op::NotEquals;
+        rule.values.push_back(canonical(*other));
+    } else if (value.get("not_empty") != nullptr) {
+        rule.op = OptionRule::Op::NotEmpty;
+    } else if (const Value* list = value.get("in"); list != nullptr && list->array() != nullptr) {
+        rule.op = OptionRule::Op::In;
+        for (const Value& item : *list->array()) rule.values.push_back(canonical(item));
+    }
+    return rule;
+}
+
+// What format 1.2 adds to any option: its section, help, rules and the reason it is disabled.
+void read_option_extras(const Value& entry, const Value* text, const Value& options, Option& option) {
+    if (const Value* section = entry.get("section"); section != nullptr && section->string() != nullptr) {
+        option.section = form_text(section, text, {"sections", *section->string()});
+    }
+    option.help = form_text(entry.get("help"), text, {"options", option.id, "help"});
+    option.disabled_reason = form_text(entry.get("disabled_reason"), text, {"options", option.id, "disabled_reason"});
+    if (const Value* rule = entry.get("enabled_when")) option.enabled_when = read_rule(*rule, options, 1);
+    if (const Value* rule = entry.get("visible_when")) option.visible_when = read_rule(*rule, options, 1);
+}
+
 // The form's options: choice (values, value_names) and toggle (on, off) have choices; number is a range (min, max,
 // step), however many values it holds, and nothing lists them; text (max_length, its default text) has no choices: the
 // player types it on the Mods page and a mod reads it as text. Key options are the mod's input actions
@@ -814,6 +867,7 @@ void read_options(const Value& root, Manifest& out) {
         const std::string kind = text_field(entry, "kind");
         option.kind = kind;
         option.name = form_text(entry.get("name"), text, {"options", option.id, "name"});
+        read_option_extras(entry, text, *options, option);
         const Value* start = entry.get("default");
         if (kind == "choice") {
             const Value* names = entry.get("value_names");
@@ -822,6 +876,12 @@ void read_options(const Value& root, Manifest& out) {
                 option.choices.push_back(std::move(choice));
             }
             option.fallback = start != nullptr ? when_value(*start) : std::string();
+            if (const Value* images = entry.get("value_images"); images != nullptr && images->object() != nullptr) {
+                for (const auto& [value, file] : *images->object()) {
+                    if (file.string() != nullptr) option.value_images.emplace_back(value, *file.string());
+                }
+            }
+            if (const Value* preview = entry.get("preview")) option.preview_mii = text_field(*preview, "mii_option");
         } else if (kind == "number") {
             const auto number = [&entry](const char* key, double missing) {
                 const Value* value = entry.get(key);
@@ -830,6 +890,8 @@ void read_options(const Value& root, Manifest& out) {
             option.min = number("min", 0.0);
             option.max = number("max", option.min);
             option.step = number("step", 1.0);
+            option.slider = text_field(entry, "display") == "slider";
+            option.unit = text_field(entry, "unit");
             // A range with no values (a step not above 0, max below min) is the validator's error: no option.
             if (option.id.empty() || !(option.step > 0.0) || !(option.max >= option.min) || !std::isfinite(option.max - option.min)) {
                 continue;
@@ -872,6 +934,17 @@ void read_options(const Value& root, Manifest& out) {
             const Value* most = entry.get("max_length");
             const double length = most != nullptr && most->number() != nullptr ? *most->number() : 256.0;
             option.max_length = length >= 1.0 && length <= 256.0 ? static_cast<std::uint32_t>(length) : 256u;
+            if (!option.id.empty()) out.options.push_back(std::move(option));
+            continue;
+        } else if (kind == "color") {
+            const Value* alpha = entry.get("alpha");
+            option.alpha = alpha != nullptr && std::get_if<bool>(&alpha->data) != nullptr && std::get<bool>(alpha->data);
+            // A default that is no colour (the validator's error) starts on black.
+            const std::optional<std::string> written = option_value(option, text_field(entry, "default"));
+            option.fallback = written ? *written : *option_value(option, option.alpha ? "#000000ff" : "#000000");
+            if (!option.id.empty()) out.options.push_back(std::move(option));
+            continue;
+        } else if (kind == "mii" || kind == "button") {
             if (!option.id.empty()) out.options.push_back(std::move(option));
             continue;
         } else {
@@ -967,6 +1040,58 @@ std::optional<double> step_of(const Option& option, double value) {
 }
 
 }  // namespace
+
+std::optional<std::string> option_value(const Option& option, std::string_view text) {
+    if (option.kind == "toggle") {
+        return text == "0" || text == "1" ? std::optional<std::string>(text) : std::nullopt;
+    }
+    if (option.kind == "choice") {
+        const bool known = std::any_of(option.choices.begin(), option.choices.end(), [text](const Choice& c) { return c.id == text; });
+        return known ? std::optional<std::string>(text) : std::nullopt;
+    }
+    if (option.kind == "number") return number_value(option, text);
+    if (option.kind == "text") {
+        // Code points, as max_length counts them; no control character, as the validator's L909.
+        std::uint32_t points = 0;
+        for (const char c : text) {
+            const auto byte = static_cast<unsigned char>(c);
+            if (byte < 0x20u || byte == 0x7Fu) return std::nullopt;
+            if ((byte & 0xC0u) != 0x80u) ++points;
+        }
+        return points <= option.max_length ? std::optional<std::string>(text) : std::nullopt;
+    }
+    if (option.kind == "color") {
+        if (text.size() != (option.alpha ? 9u : 7u) || text.front() != '#') return std::nullopt;
+        std::string out(text);
+        for (std::size_t i = 1; i < out.size(); ++i) {
+            char& c = out[i];
+            if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'))) return std::nullopt;
+        }
+        return out;
+    }
+    if (option.kind == "mii") {
+        const bool id = text.size() == 16u && std::all_of(text.begin(), text.end(), [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        });
+        return text.empty() || id ? std::optional<std::string>(text) : std::nullopt;
+    }
+    return std::nullopt;
+}
+
+bool rule_holds(const OptionRule& rule, const std::function<std::optional<std::string>(std::string_view key)>& value) {
+    if (rule.op == OptionRule::Op::All) {
+        return std::all_of(rule.rules.begin(), rule.rules.end(), [&value](const OptionRule& r) { return rule_holds(r, value); });
+    }
+    if (rule.op == OptionRule::Op::Any) {
+        return std::any_of(rule.rules.begin(), rule.rules.end(), [&value](const OptionRule& r) { return rule_holds(r, value); });
+    }
+    const std::optional<std::string> now = value(rule.option);
+    if (!now) return false;
+    if (rule.op == OptionRule::Op::NotEmpty) return !now->empty();
+    const bool among = std::find(rule.values.begin(), rule.values.end(), *now) != rule.values.end();
+    return rule.op == OptionRule::Op::NotEquals ? !among : among;
+}
 
 std::optional<std::string> number_value(const Option& option, std::string_view text) {
     // A decimal number as a person writes it: an optional minus, digits with at most one point, an optional exponent.
@@ -1218,16 +1343,8 @@ void apply_pack_options(Manifest& manifest, const std::vector<std::pair<std::str
             }
         } else if (option->kind == "number") {
             if (const std::optional<std::string> stepped = number_value(*option, value)) option->fallback = *stepped;
-        } else if (option->kind == "text") {
-            // Code points, as max_length counts them; no control character, as the validator's L909.
-            std::uint32_t points = 0;
-            bool control = false;
-            for (const char c : value) {
-                const auto byte = static_cast<unsigned char>(c);
-                if ((byte & 0xC0u) != 0x80u) ++points;
-                control = control || byte < 0x20u || byte == 0x7Fu;
-            }
-            if (!control && points <= option->max_length) option->fallback = value;
+        } else if (option->kind == "text" || option->kind == "color" || option->kind == "mii") {
+            if (const std::optional<std::string> kept = option_value(*option, value)) option->fallback = *kept;
         } else if (option->kind == "key" && !value.empty()) {
             // One device's default, the other's kept: a key: or mouse: name is the keyboard's, anything else the pad's.
             const auto key = std::find_if(manifest.keys.begin(), manifest.keys.end(), [&id](const KeyOption& k) { return k.id == id; });
