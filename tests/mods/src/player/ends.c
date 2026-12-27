@@ -41,7 +41,7 @@ static int32_t fill(void) {
         player->set_input(lt_mod, made[i], &state);
     }
     static const LumaPlayerConstant high[1] = {{"mJumpHeight", 0, 30.0f}};
-    LumaPlayerTuning tuning = {(uint32_t)sizeof(tuning), 1u, high};
+    LumaPlayerTuning tuning = {(uint32_t)sizeof(tuning), high, 1u};
     player->set_tuning(lt_mod, made[0], &tuning);
     player->set_pvp(lt_mod, LUMA_PLAYER_PVP_ALL);
     return count;

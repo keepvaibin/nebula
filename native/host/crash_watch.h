@@ -49,13 +49,22 @@ enum class Result { kNoWatcher, kWritten, kFailed };
 
 // The game's side, at a crash (any thread but the crashed one): the watcher writes the dump of this process with
 // `thread`'s exception `pointers` (null: no exception) of MINIDUMP_TYPE `type` and names it in `path` (`size`
-// characters with its NUL). kNoWatcher: none runs (the caller writes the dump itself); kFailed: *error says why
+// characters with its NUL). A watcher still starting (a crash in the game's first moments, a PC with no time to spare)
+// is waited for, half of `wait_ms` at most. kNoWatcher: none runs (write_own_dump is left); kFailed: *error says why
 // (a Windows error code), and `path` is still the file it tried. *snapshot: 0 when the dump read a snapshot of the
 // process (the game's threads ran on unseen), else why it read the live process (ERROR_NOT_READY: no dump was tried).
 // Waits for the watcher at most `wait_ms`. `kind` begins the file's name: nebula-native for a crash, nebula-hang for a
 // game that stopped making frames (a test run's stall).
 Result write_dump(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, wchar_t* path, std::size_t size, DWORD* error,
                   DWORD* snapshot, DWORD wait_ms, const wchar_t* kind = L"nebula-native") noexcept;
+
+// The dump of this process written by itself to `path`, for a crash without a watcher (kNoWatcher); any thread but the
+// crashed one. Read from a snapshot of the process, so no thread is stopped: a lock another thread holds is let go in
+// its time, and the crashed thread still ends the process when its wait is over. Read live, the dump stopped every
+// other thread first, and one stopped with the heap's lock in hand left an empty .dmp and a game that stood still for
+// good (6703 and 2283 on Direct3D 11, a full PC). So where no snapshot can be taken (before Windows 8.1) none is
+// written: kFailed, *error says why, no file is left.
+Result write_own_dump(DWORD thread, EXCEPTION_POINTERS* pointers, unsigned type, const wchar_t* path, DWORD* error) noexcept;
 
 }  // namespace galaxy::crash_watch
 #endif

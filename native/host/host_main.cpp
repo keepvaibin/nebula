@@ -1651,6 +1651,8 @@ void svc_frame_wait(void*) {
     }
 }
 
+void reads_due(uint64_t now);
+
 // Deterministic mode's frame: the game has nothing to run. The audio ticks of one frame's length (the audio clock's
 // period, without the device's correction) and the clock.
 void svc_test_frame_step(void*) {
@@ -1671,7 +1673,7 @@ void svc_test_frame_step(void*) {
     } else {
         due_ns = 0.0;
     }
-    gDeterministicFrames.fetch_add(1, std::memory_order_relaxed);
+    reads_due(gDeterministicFrames.fetch_add(1, std::memory_order_relaxed) + 1u);
 }
 
 void svc_log(void*, const char* text) {
@@ -1877,7 +1879,6 @@ unsigned dump_type_for(bool foreign) {
 // Crash reports. A fatal exception in the game module or the host, or the game's own fatal call, writes a minidump and
 // the report (report_crash_facts) to the crash folder from a thread kept for it (the failing thread's stack may be what
 // failed), logs where it happened and the game's threads, and ends the process.
-using MiniDumpWriteDumpFn = decltype(&MiniDumpWriteDump);  // loaded at the crash: dbghelp.dll is not linked
 
 HANDLE gCrashRequest;
 HANDLE gCrashDone;
@@ -1941,8 +1942,8 @@ void crash_writer() {
             log_line("crash:", text);
             finish_crash_report(watch == galaxy::crash_watch::Result::kWritten ? watched : nullptr);
         }
-        // No watcher (it could not start): written here, which can stop on a lock a suspended thread holds. The path in
-        // fixed buffers: the folder, then the kind, the time to the millisecond, the process and a count.
+        // No watcher (it could not start, or ended): written here, from a snapshot of this process (write_own_dump).
+        // The path in fixed buffers: the folder, then the kind, the time to the millisecond, the process and a count.
         static wchar_t path[galaxy::crash::kCrashPathChars];
         const wchar_t* folder = crash_folder_fixed();
         make_folders(folder);
@@ -1960,23 +1961,16 @@ void crash_writer() {
             log_line("crash:", "no minidump: the crash folder's path is longer than the dump's room");
             finish_crash_report(nullptr);
         }
-        const HMODULE dbghelp = LoadLibraryW(L"dbghelp.dll");
-        const auto write = dbghelp != nullptr
-                               ? reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"))
-                               : nullptr;
-        const HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        BOOL ok = FALSE;
-        if (write != nullptr && file != INVALID_HANDLE_VALUE) {
-            MINIDUMP_EXCEPTION_INFORMATION exception{gCrashThread, gCrashInfo, FALSE};
-            ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, static_cast<MINIDUMP_TYPE>(dump_type),
-                       gCrashInfo != nullptr ? &exception : nullptr, nullptr, nullptr);
-            (void)galaxy::crash::utf8_of_wide(dump_name, name, sizeof(name));
-            std::snprintf(text, sizeof(text), "%s %s", ok ? "minidump" : "minidump failed:", name);
-            log_line("crash:", text);
+        DWORD own_error = 0;
+        const bool ok = galaxy::crash_watch::write_own_dump(gCrashThread, gCrashInfo, dump_type, path, &own_error) ==
+                        galaxy::crash_watch::Result::kWritten;
+        (void)galaxy::crash::utf8_of_wide(dump_name, name, sizeof(name));
+        if (ok) {
+            std::snprintf(text, sizeof(text), "minidump %s", name);
+        } else {
+            std::snprintf(text, sizeof(text), "minidump failed (0x%08lX), and no crash watcher ran: %s", own_error, name);
         }
-        if (file != INVALID_HANDLE_VALUE) {
-            CloseHandle(file);
-        }
+        log_line("crash:", text);
         finish_crash_report(ok ? path : nullptr);
     }
 }
@@ -4387,7 +4381,7 @@ int32_t svc_asset_read(void*, int32_t file, uint64_t file_offset, uint32_t size,
 }
 
 // The reads that do not wait (asset_read_async): one reader thread of the host's, made at the first, for the process's life.
-// The tests' drive delays are on that thread, where they belong; a step never waits for them: disc_read_delay_us, and
+// The tests' drive delays are on that thread, where they belong: disc_read_delay_us, which no step waits for, and
 // read_ahead_delay_steps, a read done that many game steps after the step it was asked on (the same latency on a fast
 // machine as on a slow one: the play's clock is the steps).
 galaxy::assets::AsyncReader& async_reader() {
@@ -4402,8 +4396,47 @@ galaxy::assets::AsyncReader& async_reader() {
     return reader;
 }
 
+// Fixed steps, a test's delay in steps: each read's due step, in the order asked, and how many were due so far.
+std::mutex gReadsDueLock;
+std::deque<uint64_t> gReadsDue;
+uint64_t gReadsWereDue = 0;
+
 int32_t svc_asset_read_async(void*, int32_t file, uint64_t file_offset, uint32_t size, void* dst, int32_t* status) {
-    return async_reader().submit(file, file_offset, size, dst, status, gDeterministicFrames.load(std::memory_order_acquire));
+    const uint64_t now = gDeterministicFrames.load(std::memory_order_acquire);
+    if (!deterministic_mode() || galaxy::extensions::disc_read_delay_us() != 0u) {
+        return async_reader().submit(file, file_offset, size, dst, status, now);
+    }
+    // Fixed steps: the step a read is done on is the test's, never the machine's (a busy one gave the title its music, and
+    // so its logo, some steps later: safestart/6604, 12-27). Without a delay it is done before the call returns, as every
+    // other read is; with read_ahead_delay_steps, at its step (reads_due).
+    if (const uint32_t steps = galaxy::extensions::read_ahead_delay_steps(); steps != 0u) {
+        const std::lock_guard<std::mutex> lock(gReadsDueLock);
+        const int32_t given = async_reader().submit(file, file_offset, size, dst, status, now);
+        if (given != NEBULA_READ_BUSY) {
+            gReadsDue.push_back(now + steps);
+        }
+        return given;
+    }
+    const int32_t done = read_asset(file, file_offset, size, dst, true);
+    std::atomic_thread_fence(std::memory_order_release);
+    *status = done < 0 ? NEBULA_READ_FAILED : done;  // as the reader stores it (async_read.cpp)
+    return NEBULA_READ_PENDING;
+}
+
+// Fixed steps: waits until the reads whose step has come are done.
+void reads_due(uint64_t now) {
+    uint64_t due = 0;
+    {
+        const std::lock_guard<std::mutex> lock(gReadsDueLock);
+        while (!gReadsDue.empty() && gReadsDue.front() <= now) {
+            gReadsDue.pop_front();
+            ++gReadsWereDue;
+        }
+        due = gReadsWereDue;
+    }
+    while (due != 0u && async_reader().done() < due) {
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
 }
 
 const char* svc_game_id(void*) {
@@ -8924,7 +8957,14 @@ int main(int argc, char** argv) {
     services.mod_achievement = svc_mod_achievement;
     services.mod_achievement_unlocked = svc_mod_achievement_unlocked;
 #if defined(NEBULA_HOST_RENDERER)
-    nebula_host_system::install();  // system 1.3: the settings and screenshots mods may read
+    // system 1.3: the settings and screenshots mods may read
+    nebula_host_system::install([] {
+#if defined(_WIN32) && defined(NEBULA_HOST_RENDERER) && !defined(NEBULA_HOST_SDL)
+        if (gHostWake != nullptr) {
+            SetEvent(gHostWake);  // the window's loop looks at the settings for the new watch
+        }
+#endif
+    });
 #endif
     services.stat_add = svc_stat_add;
     services.stat_get = svc_stat_get;
@@ -9308,7 +9348,9 @@ int main(int argc, char** argv) {
         // Until a message, a change of the window or the game's end (gHostWake), or the once-a-second report.
         {
             const auto until = std::chrono::duration_cast<std::chrono::milliseconds>(next_report - Clock::now()).count();
-            const DWORD wait = first_frame ? static_cast<DWORD>(std::clamp<long long>(until + 1, 0, 1000)) : 5u;
+            // A mod's settings watch is looked at from this loop: ten times a second while one is open.
+            const long long most = galaxy::luma_system::watching_settings() ? 100 : 1000;
+            const DWORD wait = first_frame ? static_cast<DWORD>(std::clamp<long long>(until + 1, 0, most)) : 5u;
             MsgWaitForMultipleObjects(1, &gHostWake, FALSE, wait, QS_ALLINPUT);
         }
         // Minimised: the game and its sound stop, as on the platforms that suspend, and the renderer presents nothing of its

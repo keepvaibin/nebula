@@ -103,9 +103,13 @@ struct HostHooks {
     void (*stat_add)(std::string_view name, std::uint64_t delta) = nullptr;
     std::uint64_t (*stat_get)(std::string_view name) = nullptr;
     std::string (*stat_text)() = nullptr;
+    // A watch was opened: the loop that calls poll_settings may be asleep until the next second.
+    void (*watched)() = nullptr;
 };
 void set_host_hooks(const HostHooks& hooks) noexcept;
 // The host's loop, every turn: the watches' events. Costs one atomic read while nothing watches.
 void poll_settings() noexcept;
+// Whether any watch is open: the loop that calls poll_settings then wakes often enough for it.
+bool watching_settings() noexcept;
 
 }  // namespace galaxy::luma_system

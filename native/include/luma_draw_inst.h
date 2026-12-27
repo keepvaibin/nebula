@@ -62,7 +62,8 @@ typedef struct LumaDrawInstService {
        LUMA_E_ARGUMENT, reported; no material of that name: LUMA_E_NOT_FOUND, reported. Handle as set_colour. */
     int32_t (*set_material_param)(const LumaMod* mod, LumaDrawInst inst, const char* material, const char* name,
                                   const float value[4]);
-    /* 1.1. Game thread. The material named `material` (null: every material that reads the map) reads `texture` (a
+    /* 1.0. Game thread. From 1.1 (the slot is 1.0's, which answered LUMA_E_ABSENT): the material named `material`
+       (null: every material that reads the map) reads `texture` (a
        texture of the draw service that is this mod's; a draw.view picture too) in map `map`, 0 to 7 (0: the base
        colour of most materials), on this actor's model only; texture 0: the game's own again for that material and
        map. A clip that moves that map's picture wins while it plays another. The override keeps the texture alive,
