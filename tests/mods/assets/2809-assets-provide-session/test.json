@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "2809-assets-provide-session",
-  "about": "assets.provide over a session (M-086): 160 MiB provided, the mod reloaded, then 160 MiB more is past the 256 MiB a mod provides over the session: LUMA_E_LIMIT (a reload started the count again before, so every reload kept another 256 MiB for the process)",
+  "about": "assets.provide over a session (M-086, 1.2): 160 MiB provided and its address asked for, the mod reloaded (which withdraws it), then 160 MiB more is past the 256 MiB a mod holds: LUMA_E_LIMIT (bytes someone may hold stay counted)",
   "proves": [
     "services.assets.provide"
   ],
@@ -43,6 +43,10 @@
     },
     {
       "fact": "mod.assets-session.first_provide",
+      "is": 0
+    },
+    {
+      "fact": "mod.assets-session.seen",
       "is": 0
     },
     {

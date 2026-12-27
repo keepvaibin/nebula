@@ -155,11 +155,14 @@ std::int32_t begin(const LumaMod* mod, const char* where, const char* text, std:
 // ---- Layers 2 and 3: the files mods provide. ----
 //
 // A provide is built (its nodes and one block of its files side by side, in 32-byte steps as the cooker places them)
-// off the table's lock, then committed under it. The table only grows: an entry once given keeps its index, its name and
-// its bytes until the process ends, because the game may hold what it was told (an index, a name pointer, a view) on
-// any thread; a withdraw only takes the path's key away. One mod's provides are capped (LUMA_ASSETS_PROVIDE_MOST over
-// the session, counted by its id, so a reload or a take-out and a start again adds nothing to it: M-086), so what stays
-// is bounded.
+// off the table's lock, then committed under it. An entry once given keeps its index and its name until the process
+// ends, because the game may hold them on any thread. Its bytes stay as long as anyone may hold their address: once a
+// view of them was given (bytes, or the game's own view of a sound, movie, font or texture) they stay until the process
+// ends and stay counted against the mod. Bytes nobody holds (the game copies a model, an archive or a table it loads)
+// are given back when the path is withdrawn or provided again: the mod's count drops at once, and the memory is freed
+// cGrace later, past any load that had already opened the entry (sooner when more than LUMA_ASSETS_PROVIDE_MOST waits).
+// One mod's count is capped (LUMA_ASSETS_PROVIDE_MOST, counted by its id, so a reload or a take-out and a start again
+// adds nothing to it: M-086).
 
 constexpr std::uint64_t kStep = 32u;  // the cooker's file step (cook/mod.rs ALIGN)
 constexpr std::align_val_t kBlockAlign{64};
@@ -168,6 +171,17 @@ struct BlockFree {
     void operator()(std::uint8_t* p) const noexcept { ::operator delete[](p, kBlockAlign); }
 };
 using Block = std::unique_ptr<std::uint8_t[], BlockFree>;
+
+// A provide's block: its files' bytes until freed, and whether an address into them was given out.
+struct Held {
+    Block data;
+    std::uint64_t size = 0;
+    std::uint32_t nodes = 0;
+    std::atomic<bool> shared{false};
+};
+constexpr std::chrono::seconds cGrace{10};
+// What a provide given back still counts for each of its entries (their names and places stay).
+constexpr std::uint64_t kEntryCost = 128u;
 
 struct Node {
     std::string name;  // as the mod gave it (a top's: its path's last part)
@@ -178,7 +192,7 @@ struct Node {
     std::uint64_t position = 0;  // in its top's block; a folder's: its first file's
     std::uint64_t length = 0;    // a file's bytes; a folder's, from its first file to its last one's end
     std::vector<std::int32_t> children;
-    const std::uint8_t* block = nullptr;  // its top's block
+    Held* held = nullptr;  // its top's block
 };
 
 struct Top {
@@ -190,7 +204,14 @@ struct Top {
 struct Table {
     std::shared_mutex lock;
     std::deque<Node> nodes;  // index kProvidedFirst + i
-    std::deque<Block> blocks;
+    std::deque<Held> blocks;
+    struct Retired {
+        Held* held;
+        std::string mod;  // whose count it left
+        std::chrono::steady_clock::time_point at;
+    };
+    std::deque<Retired> retired;
+    std::uint64_t retired_bytes = 0;
     std::unordered_map<std::string, Top> tops;  // by key_of_normal
     std::unordered_map<std::string, std::uint64_t> spent;  // by mod id, for the session
 };
@@ -473,6 +494,42 @@ std::int32_t build(std::string_view top_name, const std::vector<Piece>& pieces, 
     return LUMA_OK;
 }
 
+// Under the table's lock: whether the bytes of the provide at `root` can be given back.
+Held* returnable(Table& t, std::int32_t root) noexcept {
+    Held* const held = t.nodes[static_cast<std::size_t>(root - kProvidedFirst)].held;
+    return held != nullptr && held->data != nullptr && !held->shared.load(std::memory_order_acquire) ? held : nullptr;
+}
+
+// Under the table's lock: the provide at `root` is no longer at its path; its bytes leave the mod's count when nobody
+// holds them.
+void retire(Table& t, const std::string& mod, std::int32_t root) {
+    Held* const held = returnable(t, root);
+    if (held == nullptr) {
+        return;
+    }
+    std::uint64_t& spent = t.spent[mod];
+    spent -= std::min(spent, held->size);
+    spent += std::uint64_t{held->nodes} * kEntryCost;
+    t.retired.push_back({held, mod, std::chrono::steady_clock::now()});
+    t.retired_bytes += held->size;
+}
+
+// Under the table's lock: the memory given back long enough ago (or over the most that waits) freed. One viewed since it
+// was given back stays, and is counted again.
+void collect(Table& t) {
+    const auto now = std::chrono::steady_clock::now();
+    while (!t.retired.empty() && (t.retired_bytes > LUMA_ASSETS_PROVIDE_MOST || now - t.retired.front().at >= cGrace)) {
+        const Table::Retired gone = t.retired.front();
+        t.retired.pop_front();
+        t.retired_bytes -= gone.held->size;
+        if (gone.held->shared.load(std::memory_order_acquire)) {
+            t.spent[gone.mod] += gone.held->size;
+        } else {
+            gone.held->data.reset();
+        }
+    }
+}
+
 // Under the table's lock: LUMA_OK and the provide in the table (the mod's own earlier provide at the key replaced), or
 // an answer: LUMA_E_EXISTS, LUMA_E_FORMAT, LUMA_E_LIMIT.
 std::int32_t commit(Table& t, const LumaMod* mod, const std::string& key, Built& built) {
@@ -516,20 +573,30 @@ std::int32_t commit(Table& t, const LumaMod* mod, const std::string& key, Built&
     if (same != t.tops.end() && same->second.mod != mod) {
         return LUMA_E_EXISTS;
     }
-    std::uint64_t& spent = t.spent[spent_key(mod)];
-    if (spent + built.size > LUMA_ASSETS_PROVIDE_MOST ||
+    collect(t);
+    const std::string id = spent_key(mod);
+    std::uint64_t& spent = t.spent[id];
+    // The mod's earlier provide at the path leaves its count, when nobody holds it.
+    const Held* const earlier = same != t.tops.end() ? returnable(t, same->second.root) : nullptr;
+    const std::uint64_t back = earlier != nullptr ? std::min(spent, earlier->size) : 0u;
+    if (spent - back + built.size > LUMA_ASSETS_PROVIDE_MOST ||
         t.nodes.size() + built.nodes.size() > static_cast<std::size_t>(INT32_MAX - kProvidedFirst)) {
         return LUMA_E_LIMIT;
     }
     const std::int32_t base = kProvidedFirst + static_cast<std::int32_t>(t.nodes.size());
-    const std::uint8_t* const block = built.block.get();
-    t.blocks.push_back(std::move(built.block));
+    if (same != t.tops.end()) {
+        retire(t, id, same->second.root);
+    }
+    Held& block = t.blocks.emplace_back();
+    block.data = std::move(built.block);
+    block.size = built.size;
+    block.nodes = static_cast<std::uint32_t>(built.nodes.size());
     for (Node& node : built.nodes) {
         node.parent = node.parent >= 0 ? base + node.parent : -1;
         for (std::int32_t& child : node.children) {
             child += base;
         }
-        node.block = block;
+        node.held = &block;
         t.nodes.push_back(std::move(node));
     }
     spent += built.size;
@@ -568,9 +635,16 @@ std::string spent_key(const LumaMod* mod) {
 void withdraw_all(const LumaMod* mod) {
     Table& t = table();
     const std::unique_lock lock(t.lock);
+    const std::string id = spent_key(mod);
     for (auto it = t.tops.begin(); it != t.tops.end();) {
-        it = it->second.mod == mod ? t.tops.erase(it) : std::next(it);
+        if (it->second.mod != mod) {
+            ++it;
+            continue;
+        }
+        retire(t, id, it->second.root);
+        it = t.tops.erase(it);
     }
+    collect(t);
 }
 
 std::optional<assets::Entry> provided_at(std::string_view path) {
@@ -922,6 +996,31 @@ void cook_one(const Cooker& cooker, CookJob& job) {
     cooker.free(cooked);
 }
 
+std::atomic<ShaderBuilder> g_shader_builder{nullptr};
+
+// The programs the cook's materials need and the game lacks come as "%shader/<file>" items: built here, then dropped.
+void build_shaders(CookJob& job) {
+    constexpr std::string_view prefix = "%shader/";
+    ShaderFiles files;
+    std::erase_if(job.items, [&](CookJob::Item& item) {
+        if (!std::string_view(item.path).starts_with(prefix)) {
+            return false;
+        }
+        files.emplace_back(item.path.substr(prefix.size()), std::move(item.bytes));
+        return true;
+    });
+    if (files.empty() || job.status != LUMA_OK) {
+        return;
+    }
+    const ShaderBuilder build = g_shader_builder.load(std::memory_order_acquire);
+    std::string why = build != nullptr ? build(files) : "this game cannot build a new shader while it runs";
+    if (!why.empty()) {
+        job.status = LUMA_E_FORMAT;
+        job.words = "its material needs a shader that could not be built (" + why + "); ship it in the mod's assets/";
+        job.items.clear();
+    }
+}
+
 void cook_loop() {
     Cooks& c = cooks();
     const Cooker& found = *cooker();
@@ -942,6 +1041,7 @@ void cook_loop() {
         }
         try {
             cook_one(found, *job);
+            build_shaders(*job);
         } catch (...) {
             job->status = LUMA_E_MEMORY;
             job->items.clear();
@@ -961,6 +1061,91 @@ void cook_loop() {
     }
 }
 
+// 1.2: a modern source (.glb, .gltf, .png, .wav): the cooker answers with whole game paths, one or several, instead of
+// paths inside the path given.
+bool modern_name(std::string_view name) noexcept {
+    const std::size_t dot = name.rfind('.');
+    if (dot == std::string_view::npos) {
+        return false;
+    }
+    const std::string ending = key_of_normal(name.substr(dot));
+    return ending == ".glb" || ending == ".gltf" || ending == ".png" || ending == ".wav";
+}
+
+// The mod's own archive already at `key`: its files that `fresh` does not name, so that a model and then its collision,
+// cooked one after the other, stand in one archive as an install makes it.
+void kept_of(const LumaMod* mod, const std::string& key, const std::vector<Piece>& fresh, std::deque<CookJob::Item>& out) {
+    Table& t = table();
+    const std::shared_lock lock(t.lock);
+    const auto top = t.tops.find(key);
+    if (top == t.tops.end() || top->second.mod != mod) {
+        return;
+    }
+    const auto walk = [&](const auto& self, std::int32_t index, const std::string& inside) -> void {
+        const Node& node = t.nodes[static_cast<std::size_t>(index - kProvidedFirst)];
+        for (const std::int32_t child : node.children) {
+            const Node& at = t.nodes[static_cast<std::size_t>(child - kProvidedFirst)];
+            const std::string path = inside.empty() ? at.name : inside + '/' + at.name;
+            if (at.folder) {
+                self(self, child, path);
+                continue;
+            }
+            const std::string lowered = key_of_normal(path);
+            const bool replaced = std::any_of(fresh.begin(), fresh.end(),
+                                              [&](const Piece& piece) { return key_of_normal(piece.path) == lowered; });
+            if (replaced || at.held == nullptr || at.held->data == nullptr) {
+                continue;
+            }
+            const std::uint8_t* const bytes = at.held->data.get() + at.position;
+            out.push_back(CookJob::Item{path, std::vector<std::uint8_t>(bytes, bytes + at.length), false});
+        }
+    };
+    const Node& root = t.nodes[static_cast<std::size_t>(top->second.root - kProvidedFirst)];
+    if (root.folder) {
+        walk(walk, top->second.root, std::string());
+    }
+}
+
+// A modern cook's files provided, each archive among them whole.
+std::int32_t provide_modern(const CookJob& job, std::uint64_t* held, const char** bad) {
+    std::vector<std::pair<std::string, std::vector<Piece>>> tops;
+    for (const CookJob::Item& item : job.items) {
+        if (item.folder) {
+            continue;
+        }
+        std::string_view path(item.path);
+        std::string_view inside;
+        const std::string lowered = key_of_normal(path);
+        if (const std::size_t at = lowered.find(".arc/"); at != std::string::npos) {
+            inside = path.substr(at + 5u);
+            path = path.substr(0, at + 4u);
+        }
+        const std::string top = normal_of(path);
+        auto found = std::find_if(tops.begin(), tops.end(), [&](const auto& t) { return t.first == top; });
+        if (found == tops.end()) {
+            tops.push_back({top, {}});
+            found = std::prev(tops.end());
+        }
+        found->second.push_back(Piece{inside, item.bytes.data(), item.bytes.size(), false});
+    }
+    if (tops.empty()) {
+        return LUMA_E_ARGUMENT;
+    }
+    for (auto& [top, pieces] : tops) {
+        std::deque<CookJob::Item> kept;
+        if (!pieces.front().path.empty()) {
+            kept_of(job.mod, key_of_normal(top), pieces, kept);
+            for (const CookJob::Item& item : kept) {
+                pieces.push_back(Piece{item.path, item.bytes.data(), item.bytes.size(), false});
+            }
+        }
+        if (const std::int32_t status = provide_pieces(job.mod, top, pieces, held, bad); status != LUMA_OK) {
+            return status;
+        }
+    }
+    return LUMA_OK;
+}
+
 // Game thread: the cook's answer, provided first when it cooked.
 void cook_deliver(LumaEventNode* node) {
     CookJob* const job = reinterpret_cast<CookLink*>(node)->job;
@@ -974,7 +1159,8 @@ void cook_deliver(LumaEventNode* node) {
         }
         const char* bad = nullptr;
         try {
-            status = provide_pieces(job->mod, job->normal, pieces, &held, &bad);
+            status = modern_name(job->name) ? provide_modern(*job, &held, &bad)
+                                            : provide_pieces(job->mod, job->normal, pieces, &held, &bad);
         } catch (...) {
             status = LUMA_E_MEMORY;
         }
@@ -1098,7 +1284,9 @@ std::int32_t assets_withdraw(const LumaMod* mod, const char* text) noexcept {
         if (top == t.tops.end() || top->second.mod != mod) {
             return LUMA_E_NOT_FOUND;
         }
+        retire(t, spent_key(mod), top->second.root);
         t.tops.erase(top);
+        collect(t);
     } catch (...) {
         return LUMA_E_MEMORY;
     }
@@ -1245,6 +1433,10 @@ const LumaServiceProvider* const kProviders[] = {&kAssetsProvider};
 
 }  // namespace
 
+void set_shader_builder(ShaderBuilder builder) noexcept {
+    g_shader_builder.store(builder, std::memory_order_release);
+}
+
 void set_store(const galaxy::assets::AssetStore* store) noexcept {
     g_store.store(store, std::memory_order_release);
 }
@@ -1293,7 +1485,11 @@ const std::uint8_t* provided_view(std::int32_t index) noexcept {
     Table& t = table();
     const std::shared_lock lock(t.lock);
     const Node* const node = node_at(t, index);
-    return node != nullptr ? node->block + node->position : nullptr;
+    if (node == nullptr || node->held == nullptr || node->held->data == nullptr) {
+        return nullptr;
+    }
+    node->held->shared.store(true, std::memory_order_release);
+    return node->held->data.get() + node->position;
 }
 
 bool provided_read(std::int32_t index, std::uint64_t offset, std::uint32_t size, void* dst) noexcept {
@@ -1303,11 +1499,12 @@ bool provided_read(std::int32_t index, std::uint64_t offset, std::uint32_t size,
     Table& t = table();
     const std::shared_lock lock(t.lock);
     const Node* const node = node_at(t, index);
-    if (node == nullptr || offset > node->length || node->length - offset < size) {
+    if (node == nullptr || node->held == nullptr || node->held->data == nullptr || offset > node->length ||
+        node->length - offset < size) {
         return false;
     }
     if (size != 0u) {
-        std::memcpy(dst, node->block + node->position + offset, size);
+        std::memcpy(dst, node->held->data.get() + node->position + offset, size);
     }
     return true;
 }

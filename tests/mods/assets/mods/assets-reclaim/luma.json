@@ -1,0 +1,14 @@
+{
+  "format": "1.0",
+  "id": "assets-reclaim",
+  "name": "assets-reclaim",
+  "summary": "assets-reclaim (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  },
+  "nebula": ">=2.0.1"
+}

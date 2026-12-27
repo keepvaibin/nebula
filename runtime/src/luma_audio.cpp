@@ -15,6 +15,7 @@
 #include "galaxy/luma_mod_memory.h"
 
 #include "galaxy/asset_store.h"
+#include "galaxy/luma_assets_service.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 
@@ -777,6 +778,22 @@ bool store_path(const char* id, std::string_view given, std::string& path) {
     return true;
 }
 
+// A sound's file: one a mod provided or cooked while the game runs (assets 1.1 and 1.2) before the store's, as the
+// game's own reads take it, and its bytes.
+std::optional<assets::Entry> find_file(const assets::AssetStore* store, const std::string& path) {
+    if (std::optional<assets::Entry> provided = luma_assets::provided_find(path)) {
+        return provided;
+    }
+    return store != nullptr ? store->find(path) : std::nullopt;
+}
+
+const std::uint8_t* file_bytes(const assets::AssetStore* store, const assets::Entry& entry) {
+    if (luma_assets::is_provided(entry.index)) {
+        return luma_assets::provided_view(entry.index);
+    }
+    return store->map(entry.position, static_cast<std::size_t>(entry.length));
+}
+
 // A sound name the store has no file for: the placeholder's file (nebula:placeholder/sound, references.md 4 and 5.1),
 // said in the mod log as Content.MissingSound (one CONTENT Error a name, counted on every call) and, the first time
 // the mod names it, as the harness's placeholder fact. None when the store lacks the placeholder too: a store older
@@ -1021,7 +1038,7 @@ std::int32_t play_sound(const LumaMod* mod, const char* where, const char* name_
             return argument(mod, where, "name");
         }
         // A name no file has: the placeholder chime plays in its place, with the call's place, bus and settings.
-        std::optional<assets::Entry> found = store != nullptr ? store->find(path) : std::nullopt;
+        std::optional<assets::Entry> found = find_file(store, path);
         if (!found) {
             found = placeholder_sound(store, kernel->mod_id(mod), std::string_view(name, length));
         }
@@ -1031,7 +1048,7 @@ std::int32_t play_sound(const LumaMod* mod, const char* where, const char* name_
         Sound sound;
         const std::uint8_t* bytes = nullptr;
         if (!found->folder && found->length >= kNsfxHeader) {
-            bytes = store->map(found->position, static_cast<std::size_t>(found->length));
+            bytes = file_bytes(store, *found);
             if (bytes == nullptr) {
                 return LUMA_E_IO;
             }
@@ -1566,13 +1583,13 @@ std::int32_t audio_music(const LumaMod* mod, const char* name_given, std::uint32
         if (!store_path(kernel->mod_id(mod), std::string_view(name, length), path)) {
             return argument(mod, where, "name");
         }
-        std::optional<assets::Entry> found = store != nullptr ? store->find(path) : std::nullopt;
+        std::optional<assets::Entry> found = find_file(store, path);
         // No cooked sound of the name: a cooked stream of it (sound.md 8; up to 20 minutes), its pages read from the
         // store as it plays.
         bool streamed = false;
         if (!found && store != nullptr) {
             path.replace(path.size() - 5u, 5u, ".ast");  // ".nsfx"
-            found = store->find(path);
+            found = find_file(store, path);
             streamed = found.has_value();
         }
         // A name no file has: the placeholder chime plays as the music, once (looped, it would ring on).
@@ -1586,7 +1603,7 @@ std::int32_t audio_music(const LumaMod* mod, const char* name_given, std::uint32
         Sound sound;
         const std::uint8_t* bytes = nullptr;
         if (!found->folder && found->length >= (streamed ? kNstrHeader : kNsfxHeader)) {
-            bytes = store->map(found->position, static_cast<std::size_t>(found->length));
+            bytes = file_bytes(store, *found);
             if (bytes == nullptr) {
                 return LUMA_E_IO;
             }

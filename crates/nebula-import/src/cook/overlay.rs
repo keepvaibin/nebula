@@ -451,6 +451,41 @@ pub fn cook_source(path: &str, source: &Path, bytes: &[u8], base: Option<&Path>,
     }
 }
 
+/// Whether the `assets` service's cook takes a file of this name as a modern source (assets 1.2).
+pub fn runtime_source(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".glb", ".gltf", ".png", ".wav"].iter().any(|e| lower.ends_with(e))
+}
+
+/// A modern source a mod cooks while the game runs, cooked as an install cooks it, alone: no file beside it (a .glb
+/// holds what it names) and no game store to fit it to (a model is a new one). The items' paths are whole game paths.
+/// A .wav is an effect played by its path without the ending, or under AudioRes/Stream/ one of the game's streams.
+pub fn cook_runtime(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Vec<StoreItem>> {
+    let change = Change { path: name.trim_start_matches('/').to_string(), source: PathBuf::new(), merge: false };
+    let lower = change.path.to_ascii_lowercase();
+    let cooked = if lower.ends_with(".wav") && !lower.starts_with("audiores/stream/") {
+        let stem = &change.path[..change.path.len() - ".wav".len()];
+        let file = |_: &str| -> Option<Vec<u8>> { Some(bytes.clone()) };
+        let none = |_: &str| -> Option<bool> { None };
+        let around = super::sound_effect::Around { file: &file, game_sound: &none, game_stream: &none, game_sequence: &none };
+        let (nsfx, _) = super::sound_effect::cook(br#"{"kind": "effect", "file": "sound.wav"}"#, &around)?;
+        vec![(format!("{stem}.nsfx"), vec![StoreItem { path: String::new(), order: 0, bytes: Some(nsfx) }])]
+    } else {
+        cook_one(&change, bytes, &BTreeMap::new(), None, stats)?
+    };
+    let mut out = Vec::new();
+    for (path, items) in cooked {
+        for item in items {
+            let path = if item.path.is_empty() { path.clone() } else { format!("{path}/{}", item.path) };
+            out.push(StoreItem { path, order: out.len(), bytes: item.bytes });
+        }
+    }
+    if out.is_empty() {
+        anyhow::bail!("{name}: the cooker makes nothing of it");
+    }
+    Ok(out)
+}
+
 /// Whether cooking the file at `path` reads the game's wave layout: a wave archive (`.aw`), as cook_change lays it out.
 fn reads_wave_layout(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".aw")

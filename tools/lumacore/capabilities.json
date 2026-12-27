@@ -242,6 +242,8 @@
     "services.assets": "The game's files by path as the game reads them, mods' over the game's or the game's own: find, bytes, a folder's entries",
     "services.assets.provide": "A mod's files given to the game at a path, a file or a whole archive, before the game's; withdrawn, refused inside an archive and over another mod's",
     "services.assets.cook": "A file as the disc has it cooked by the game's cooker on its own thread and provided, or refused with the cooker's words",
+    "services.assets.return": "assets 1.2: a provide that is withdrawn, or whose mod stops, gives its bytes back, unless their address may be held",
+    "services.assets.modern": "assets 1.2: cook takes .glb, .gltf, .png and .wav sources and provides what an install would cook from them",
     "services.input": "A mod's own actions (its luma.json key options), each following a game control until the player binds keys or buttons to it in Controls, read each game frame",
     "services.audio": "A mod's cooked sound effects played as voices (volume, pitch, bus, loop, 32 a mod, priority drops the 33rd, ENDED), and streams it fills with float frames at any rate (NEED, 4 a mod), mixed into the game's output on its effects, ui, voice and music buses",
     "audio.placeholder": "A sound name no file has, by play, play_at or music, plays the placeholder chime with LUMA_OK and a voice (as music once), with Content.MissingSound (624) one entry a name and one placeholder fact a name (references 4, 5.1)",

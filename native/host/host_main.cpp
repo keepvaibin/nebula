@@ -7022,6 +7022,38 @@ std::vector<std::string> gGameLanguages;
 // The mods' disc files, cooked once into a store the game reads over its own (cook/overlay.rs): by the cooker beside
 // this program, again when what they change has changed. A failure leaves the game as it is and says why in the log.
 void cook_mod_files(const galaxy::mods::ModPlan& plan, const fs::path& settings_folder, const std::string& game_id);
+#if defined(NEBULA_HOST_RENDERER)
+// Where a runtime cook's shaders are built (prepare_mod_files sets it, the assets cooking thread uses it).
+fs::path gRuntimeShaderWork;
+std::string build_runtime_shaders(const galaxy::luma_assets::ShaderFiles& files) {
+    std::error_code error;
+    fs::remove_all(gRuntimeShaderWork, error);
+    fs::create_directories(gRuntimeShaderWork, error);
+    std::string why = galaxy::render::mod_shader_compiler_missing(gRuntimeShaderWork);
+    for (const auto& [name, bytes] : files) {
+        if (why.empty() && fs::path(name).filename().string() == name) {
+            std::ofstream out(gRuntimeShaderWork / name, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            if (!out) {
+                why = "its file could not be written";
+            }
+        }
+    }
+    if (why.empty()) {
+        const fs::path programs = gRuntimeShaderWork / "built.shaders";
+        const galaxy::render::ModShaderBuild built = galaxy::render::build_missing_mod_shaders(gRuntimeShaderWork, {}, programs, {});
+        why = built.problem;
+        if (why.empty() && built.built != 0u && galaxy::render::load_mod_shaders(programs) != galaxy::render::ModShadersResult::Loaded) {
+            why = "it could not be read back";
+        }
+        if (why.empty()) {
+            galaxy::render::load_mod_program_flags(gRuntimeShaderWork / "flags.tsv");
+        }
+    }
+    fs::remove_all(gRuntimeShaderWork, error);
+    return why;
+}
+#endif
 // `mods`: the start's scan (scan_mods(game_id) with the played language set).
 void prepare_mod_files(const fs::path& settings_folder, const std::string& game_id, std::vector<galaxy::mods::ModInfo> mods) {
     const std::string language =
@@ -7159,6 +7191,9 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
     // draw.post's compiles write their scratch files beside the cooked mods (a test run keeps to its own folder).
     galaxy::render::set_mod_post_work_folder(settings_folder / "mods" / ".cooked");
     galaxy::render::set_mod_post_checker(&galaxy::modlog::check::check_post_text);
+    // assets 1.2: a model cooked while the game runs may need a program the game lacks.
+    gRuntimeShaderWork = settings_folder / "mods" / ".cooked" / "runtime-shaders";
+    galaxy::luma_assets::set_shader_builder(&build_runtime_shaders);
 #endif
     // What the .luma mods' materials need: what they brought, then what the game built for them.
     {

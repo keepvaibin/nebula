@@ -16,7 +16,7 @@ extern "C" {
 
 #define LUMA_ASSETS_NAME "assets"
 #define LUMA_ASSETS_MAJOR 1u
-#define LUMA_ASSETS_MINOR 1u
+#define LUMA_ASSETS_MINOR 2u
 
 /* A path (the game's, from the store's root): '/' between parts, letters in either case, "." and ".." steps; a disc
    path is taken as the game's (an archive "ObjectData/Kuribo.arc" is the folder "ObjectData/Kuribo", a file inside it
@@ -65,9 +65,11 @@ typedef struct LumaAssetFile {
     uint64_t bytes;
 } LumaAssetFile;
 
-/* 1.1. At most this many files in one provide, and this many bytes provided by one mod over a session (copies of what
-   it provided and withdrew included: the game may still hold them, so they stay until the game ends; counted by the
-   mod's id, so its reloads and starts again in the session share them). */
+/* 1.1. At most this many files in one provide, and this many bytes of one mod's provides held at once (counted by the
+   mod's id, so its reloads and starts again in the session share them). 1.2: withdraw, a second provide of the path and
+   the mod's stop give the bytes back, except where someone may still hold their address (bytes gave it to a mod, or the
+   game views the file in place, as it does a sound, a movie, a font or a texture): those stay, counted, until the game
+   ends. A provide given back still counts 128 bytes a file. */
 #define LUMA_ASSETS_PROVIDE_FILES_MOST 4096u
 #define LUMA_ASSETS_PROVIDE_MOST (256ull * 1024ull * 1024ull)
 /* 1.1. Cooks one mod may have waiting or running at once. */
@@ -126,7 +128,18 @@ typedef struct LumaAssetsService {
        game's cooker cannot cook at run time; LUMA_E_BUSY LUMA_ASSETS_COOKS_MOST cooks wait or run, or the bytes of the
        mod's waiting cooks and these pass LUMA_ASSETS_PROVIDE_MOST (every mod's: four times it). Reported:
        LUMA_E_ARGUMENT a null or too long path, null fn or request, null data or 0 bytes; LUMA_E_TOO_LARGE over
-       LUMA_ASSETS_PROVIDE_MOST bytes. A mod's stop cancels its cooks (no event). */
+       LUMA_ASSETS_PROVIDE_MOST bytes. A mod's stop cancels its cooks (no event).
+       1.2: a modern source, by the ending of `path`, cooked as an install cooks a mod's file, from these bytes alone:
+         <p>/<name>.glb or .gltf      a new model, provided as the archive <p>/<name> (draw.mesh "<p>/<name>");
+                                      a .gltf holds its data in data: URIs
+         <p>/<name>.kcl.glb           collision, <name>.kcl and <name>.pa in the archive <p>/<name>, beside its model
+         <p>/<name>.png               a texture, <p>/<name>.bti (under a layout archive's timg/: <name>.tpl)
+         <p>/<name>.wav               a sound effect, <p>/<name>.nsfx (under AudioRes/Stream/: a stream, <name>.ast)
+       A model whose material needs a shader program the game was not built with has it built first, which takes a
+       moment longer; where it cannot be built, LUMA_E_FORMAT. The texture is asked for by its file's name
+       (draw.texture "<p>/<name>.bti"), a sound effect by its name alone (audio.play "<name>").
+       A file the cooker refuses (cut, too large, not of its kind, naming a file outside itself) is LUMA_E_FORMAT with
+       its words; nothing is provided. */
     int32_t (*cook)(const LumaMod* mod, const char* path, const void* data, uint64_t bytes, LumaEventFn fn, void* user,
                     LumaHandle* request);
 } LumaAssetsService;

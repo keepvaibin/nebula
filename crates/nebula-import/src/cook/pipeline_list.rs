@@ -48,6 +48,17 @@ pub fn unshipped(records: &[Vec<u8>]) -> Vec<(u64, u64)> {
         .collect()
 }
 
+/// Whether the renderer was built with the program of the text file `name` (v<hash>.hlsl or p<hash>.hlsl).
+pub fn shipped(name: &str) -> bool {
+    let (stage, rest) = name.split_at(1.min(name.len()));
+    let Ok(id) = u64::from_str_radix(rest.trim_end_matches(".hlsl"), 16) else { return false };
+    written(id)
+        || include_str!("../../../../runtime/src/render/programs/table.tsv").lines().any(|line| {
+            let mut fields = line.split('\t');
+            fields.next() == Some(stage) && fields.next().and_then(|h| u64::from_str_radix(h, 16).ok()) == Some(id)
+        })
+}
+
 fn input(code: u8, program_number: u16, m: &MeshStreams) -> [u8; INPUT_BYTES] {
     let further = further_stride(m);
     let coords = (1..m.coordinates.len()).filter(|&n| m.has_coord(n)).count() as u32;
