@@ -11,6 +11,9 @@ namespace luma {
     namespace viewport {
         // Views open (0: the game draws as it always does). One load.
         bool on();
+        // A view with a lens shift is being drawn (never a headset's eye): what reads the projection's shape alone adds
+        // CameraContext::sViewShiftX and Y.
+        bool lensShifted();
         // The view being drawn, by its place among them (0 to 3); -1 outside a view's drawing.
         s32 currentSlot();
         // svc.xr's two eyes, drawn as two views side by side (LumaXr). False: views are open.

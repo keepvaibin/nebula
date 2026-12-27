@@ -424,6 +424,7 @@ unit/game	native_unit_list_check
 unit/game	native_unused_helpers_check
 unit/game	native_unused_helpers_self_test
 unit/game	native_view_policy_tests
+unit/game	native_view_shape_tests
 unit/game	native_widen_line_tests
 unit/game	native_win7_imports_check
 unit/game	native_window_coords_tests

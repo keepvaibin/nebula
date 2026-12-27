@@ -1,0 +1,214 @@
+{
+ "harness": 1,
+ "name": "7108-viewport-refusals",
+ "about": "svc.viewport 1.1: every wrong argument refused, another mod's and a freed texture as a mask, an ended view.",
+ "proves": [
+  "viewport.split"
+ ],
+ "mods": [
+  "../mods/w8-other",
+  "../mods/w8-bad"
+ ],
+ "stage": {
+  "name": "EggStarGalaxy",
+  "scenario": 1
+ },
+ "window": [
+  1280,
+  720
+ ],
+ "limit_seconds": 300,
+ "settings": [
+  "GALAXY_LOOK=enhanced",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_HDR=0"
+ ],
+ "steps": [
+  {
+   "at": 30,
+   "hold": [
+    "A"
+   ],
+   "frames": 4
+  },
+  {
+   "after": {
+    "fact": "mod.w8-bad.done",
+    "is": 0
+   },
+   "picture": "done",
+   "timeout": 7200
+  },
+  {
+   "after": {
+    "fact": "mod.w8-bad.done",
+    "is": 0
+   },
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "fact": "mod.w8-bad.add",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.add2",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.removed",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.good_polygon",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.concave",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.nine",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.one",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.two",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.nan_point",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.outside",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.null_points",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.feather_negative",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.feather_inf",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.radius_nan",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.radius_negative",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.round_feather_nan",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.good_style",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.style_null",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.style_small",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.opacity_over",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.opacity_nan",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.border_over",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.border_negative",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.shift_over",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.shift_nan",
+   "is": -1
+  },
+  {
+   "fact": "mod.w8-bad.good_shift",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.own_made",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.own_mask",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.freed",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.freed_mask",
+   "is": -3
+  },
+  {
+   "fact": "mod.w8-bad.no_mask",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.ended_polygon",
+   "is": -3
+  },
+  {
+   "fact": "mod.w8-bad.ended_rounded",
+   "is": -3
+  },
+  {
+   "fact": "mod.w8-bad.ended_mask",
+   "is": -3
+  },
+  {
+   "fact": "mod.w8-bad.ended_style",
+   "is": -3
+  },
+  {
+   "fact": "mod.w8-bad.ended_shift",
+   "is": -3
+  },
+  {
+   "fact": "mod.w8-bad.reset",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.done",
+   "is": 0
+  },
+  {
+   "fact": "mod.w8-bad.others_refused",
+   "is": 32
+  },
+  {
+   "fact": "mod.w8-other.made",
+   "is": true
+  }
+ ]
+}

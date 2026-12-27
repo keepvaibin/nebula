@@ -1,0 +1,230 @@
+// svc.viewport 1.1: three and four views in the Voronoi cells of fixed sites, each with its bar (the harness presses B after
+// each picture). The corners are the cells of the sites on a 16:9 screen.
+use svc.viewport
+use svc.draw
+use svc.draw.view
+
+var views: list<viewport.Region> = []
+var staged = 0
+
+var frames = 0
+var phase = 0
+var show = 0
+var at = vec3(0.0, 0.0, 0.0)
+var eye = vec3(0.0, 0.0, 0.0)
+
+fn fixed(view_of: viewport.Region?) {
+    if let v = view_of {
+        viewport.set_eye(v, view.Eye { eye: eye, at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+    }
+}
+
+fn unit(v: vec3) -> vec3 {
+    return v * (1.0 / length(v))
+}
+
+// A wall of one colour just before the fixed camera, over all of any shifted view.
+fn wall(colour: color) {
+    let forward = unit(at - eye)
+    let right = unit(cross(forward, vec3(0.0, 1.0, 0.0)))
+    let up = cross(right, forward)
+    let middle = eye + forward * 200.0
+    let p = middle - right * 900.0 - up * 600.0
+    let q = middle + right * 900.0 - up * 600.0
+    let r = middle + right * 900.0 + up * 600.0
+    let s = middle - right * 900.0 + up * 600.0
+    let colours = (colour, colour, colour)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: q.x, y: q.y, z: q.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }), colours)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }, draw.Vec3 { x: s.x, y: s.y, z: s.z }), colours)
+}
+
+// The next phase at the harness's B; the place the fixed cameras look at, taken once.
+fn step() {
+    if MR::testSystemTriggerB() {
+        phase += 1
+        frames = 0
+    }
+    frames += 1
+    if phase == 0 and frames == 900 {
+        if let head = MR::getPlayerPos() {
+            at = head + vec3(0.0, 600.0, 0.0)
+            eye = at + vec3(0.0, 150.0, -1400.0)
+        }
+    }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    draw.at(draw.Point.WorldAfter, world)
+    if phase == 3 {
+        staged = 1
+    }
+}
+
+// The stage has changed with the views and their shapes standing.
+on frame {
+    if staged > 0 {
+        staged += 1
+        if staged == 600 {
+            real(4)
+        }
+        if staged == 700 {
+            log fact "shot" "staged"
+        }
+    }
+}
+
+fn cell3(i: i32) -> list<draw.Vec2> {
+    var p: list<draw.Vec2> = []
+    if i == 0 {
+        p.push(draw.Vec2 { x: 0.000000, y: 0.000000 })
+        p.push(draw.Vec2 { x: 0.489258, y: 0.000000 })
+        p.push(draw.Vec2 { x: 0.500919, y: 0.331699 })
+        p.push(draw.Vec2 { x: 0.125000, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.000000, y: 1.000000 })
+    }
+    if i == 1 {
+        p.push(draw.Vec2 { x: 0.489258, y: 0.000000 })
+        p.push(draw.Vec2 { x: 1.000000, y: 0.000000 })
+        p.push(draw.Vec2 { x: 1.000000, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.923828, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.500919, y: 0.331699 })
+    }
+    if i == 2 {
+        p.push(draw.Vec2 { x: 0.923828, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.125000, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.500919, y: 0.331699 })
+    }
+    return p
+}
+
+fn cell4(i: i32) -> list<draw.Vec2> {
+    var p: list<draw.Vec2> = []
+    if i == 0 {
+        p.push(draw.Vec2 { x: 0.000000, y: 0.000000 })
+        p.push(draw.Vec2 { x: 0.506836, y: 0.000000 })
+        p.push(draw.Vec2 { x: 0.483909, y: 0.489106 })
+        p.push(draw.Vec2 { x: 0.483270, y: 0.491129 })
+        p.push(draw.Vec2 { x: 0.000000, y: 0.541667 })
+    }
+    if i == 1 {
+        p.push(draw.Vec2 { x: 0.506836, y: 0.000000 })
+        p.push(draw.Vec2 { x: 1.000000, y: 0.000000 })
+        p.push(draw.Vec2 { x: 1.000000, y: 0.591049 })
+        p.push(draw.Vec2 { x: 0.483909, y: 0.489106 })
+    }
+    if i == 2 {
+        p.push(draw.Vec2 { x: 0.493679, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.000000, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.000000, y: 0.541667 })
+        p.push(draw.Vec2 { x: 0.483270, y: 0.491129 })
+    }
+    if i == 3 {
+        p.push(draw.Vec2 { x: 1.000000, y: 0.591049 })
+        p.push(draw.Vec2 { x: 1.000000, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.493679, y: 1.000000 })
+        p.push(draw.Vec2 { x: 0.483270, y: 0.491129 })
+        p.push(draw.Vec2 { x: 0.483909, y: 0.489106 })
+    }
+    return p
+}
+
+fn shift3(i: i32) -> vec2 {
+    if i == 0 {
+        return vec2(-0.292923, -0.091252)
+    }
+    if i == 1 {
+        return vec2(0.291751, -0.111010)
+    }
+    if i == 2 {
+        return vec2(0.016582, 0.277233)
+    }
+    return vec2(0.0, 0.0)
+}
+
+fn shift4(i: i32) -> vec2 {
+    if i == 0 {
+        return vec2(-0.256434, -0.243704)
+    }
+    if i == 1 {
+        return vec2(0.255380, -0.226946)
+    }
+    if i == 2 {
+        return vec2(-0.251457, 0.258790)
+    }
+    if i == 3 {
+        return vec2(0.234845, 0.268373)
+    }
+    return vec2(0.0, 0.0)
+}
+
+fn world(screen: draw.Screen) {
+    if show == 0 {
+        return
+    }
+    let colours = [#FF0000, #0000FF, #00FF00, #FF00FF]
+    let now = viewport.current()
+    for i in 0..views.len() {
+        if same(now, views[i]) {
+            wall(colours[i])
+        }
+    }
+}
+
+fn open(count: i32) {
+    for i in 0..views.len() {
+        viewport.remove(views[i])
+    }
+    views = []
+    for i in 0..count {
+        if let v = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }) {
+            views.push(v)
+            viewport.set_clip_polygon(v, if count == 3 { cell3(i) } else { cell4(i) }, 0.0)
+            viewport.set_style(v, viewport.Style { z_order: 0, opacity: 1.0, border_px: 6.0, border_color: #FFFF00 })
+        }
+    }
+}
+
+// Real cameras round the player, each looking at him from its own side and shifted to the middle of its cell.
+fn real(count: i32) {
+    guard let head = MR::getPlayerPos() else { return }
+    for i in 0..views.len() {
+        let turn = i as f32 * 6.2831853 / count as f32
+        viewport.set_eye(views[i], view.Eye { eye: head + vec3(sin(turn) * 1600.0, 600.0, cos(turn) * 1600.0), at: head,
+                                              up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+        let shift = if count == 3 { shift3(i) } else { shift4(i) }
+        viewport.set_lens_shift(views[i], shift.x, shift.y)
+    }
+}
+
+hook after MarioActor::movement() {
+    step()
+    if phase == 0 and frames == 930 {
+        open(3)
+        for i in 0..views.len() {
+            fixed(views[i])
+        }
+        show = 1
+        log fact "shot" "three"
+    }
+    if phase == 1 and frames == 30 {
+        open(4)
+        for i in 0..views.len() {
+            fixed(views[i])
+        }
+    }
+    if phase == 1 and frames == 90 {
+        log fact "shot" "four"
+    }
+    if phase == 2 and frames == 30 {
+        show = 0
+        real(4)
+    }
+    if phase == 2 and frames == 90 {
+        log fact "shot" "real"
+    }
+    // The harness has lost the device and pressed B.
+    if phase == 3 and frames == 180 {
+        real(4)
+        log fact "shot" "lost"
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w8-lego-split",
+  "name": "w8-lego-split",
+  "version": "1.0.0",
+  "summary": "The LEGO split of svc.viewport's page, as printed there.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

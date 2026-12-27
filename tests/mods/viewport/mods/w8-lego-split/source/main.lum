@@ -1,0 +1,132 @@
+// Two players on one screen while they stand together; a split that turns with them, a bar between, when they part.
+use svc.viewport
+use svc.player
+use svc.draw
+use svc.draw.view
+
+let NEAR = 250.0   // closer than this: one screen
+let FAR = 550.0    // farther than this: split whole
+
+var other: ref<LiveActor>? = none
+var one: viewport.Region? = none
+var two: viewport.Region? = none
+var ticks = 0
+var opened = false
+
+// Where the cameras stand from what they look at, and the screen's right and up in the world from there.
+let FROM = vec3(0.0, 900.0, -1600.0)
+
+fn side_of(p: draw.Vec2, n: vec2, aspect: f32, side: f32) -> f32 {
+    return side * ((p.x - 0.5) * aspect * n.x + (p.y - 0.5) * n.y)
+}
+
+// The part of the screen on one side of the line through its middle whose normal is n (in pixels).
+fn half_screen(n: vec2, aspect: f32, side: f32) -> list<draw.Vec2> {
+    var corners: list<draw.Vec2> = []
+    corners.push(draw.Vec2 { x: 0.0, y: 0.0 })
+    corners.push(draw.Vec2 { x: 1.0, y: 0.0 })
+    corners.push(draw.Vec2 { x: 1.0, y: 1.0 })
+    corners.push(draw.Vec2 { x: 0.0, y: 1.0 })
+    var out: list<draw.Vec2> = []
+    for i in 0..4 {
+        let p = corners[i]
+        let q = corners[(i + 1) % 4]
+        let dp = side_of(p, n, aspect, side)
+        let dq = side_of(q, n, aspect, side)
+        if dp <= 0.0 {
+            out.push(p)
+        }
+        if (dp < 0.0 and dq > 0.0) or (dp > 0.0 and dq < 0.0) {
+            let t = dp / (dp - dq)
+            out.push(draw.Vec2 { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
+        }
+    }
+    return out
+}
+
+// The middle of a polygon's area.
+fn centroid(points: list<draw.Vec2>) -> vec2 {
+    var area = 0.0
+    var x = 0.0
+    var y = 0.0
+    for i in 0..points.len() {
+        let p = points[i]
+        let q = points[(i + 1) % points.len()]
+        let cross = p.x * q.y - q.x * p.y
+        area += cross
+        x += (p.x + q.x) * cross
+        y += (p.y + q.y) * cross
+    }
+    return vec2(x / (3.0 * area), y / (3.0 * area))
+}
+
+// One view: its camera on `focus`, its part of the screen, shifted so that the focus stands in that part's middle.
+fn place(v: viewport.Region, focus: vec3, part: list<draw.Vec2>, apart: f32) {
+    viewport.set_eye(v, view.Eye { eye: focus + FROM, at: focus, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+    viewport.set_clip_polygon(v, part, 0.0)
+    viewport.set_style(v, viewport.Style { z_order: 0, opacity: 1.0, border_px: 4.0 * apart, border_color: #101010 })
+    let middle = centroid(part)
+    viewport.set_lens_shift(v, (middle.x - 0.5) * apart, (middle.y - 0.5) * apart)
+}
+
+fn unit(v: vec3) -> vec3 {
+    return v * (1.0 / length(v))
+}
+
+fn split(p1: vec3, p2: vec3) {
+    guard let a = one, let b = two else { return }
+    let between = p2 - p1
+    // 0 together, 1 apart, smooth between.
+    var apart = (length(between) - NEAR) / (FAR - NEAR)
+    apart = if apart < 0.0 { 0.0 } else if apart > 1.0 { 1.0 } else { apart }
+    apart = apart * apart * (3.0 - 2.0 * apart)
+    let middle = (p1 + p2) * 0.5
+    if apart == 0.0 {
+        // One screen from one camera; the other view is not drawn and costs nothing.
+        viewport.set_eye(a, view.Eye { eye: middle + FROM, at: middle, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+        viewport.set_clip_polygon(a, [], 0.0)
+        viewport.set_style(a, viewport.Style { z_order: 0, opacity: 1.0, border_px: 0.0, border_color: #101010 })
+        viewport.set_lens_shift(a, 0.0, 0.0)
+        viewport.set_style(b, viewport.Style { z_order: 0, opacity: 0.0, border_px: 0.0, border_color: #101010 })
+        return
+    }
+    // Where each stands on the screen, seen from the cameras: the line between the parts crosses the line between them.
+    let forward = unit(FROM * -1.0)
+    let right = unit(cross(forward, vec3(0.0, 1.0, 0.0)))
+    let up = cross(right, forward)
+    let n = vec2(dot(between, right), -dot(between, up))
+    let screen = draw.screen()
+    let aspect = screen.w / screen.h
+    // Each camera moves from the middle to its own player as they part.
+    place(a, middle + (p1 - middle) * apart, half_screen(n, aspect, 1.0), apart)
+    place(b, middle + (p2 - middle) * apart, half_screen(n, aspect, -1.0), apart)
+}
+
+on frame {
+    guard holds("player"), holds("stage"), let p1 = MR::getPlayerPos() else { return }
+    // The second player goes with its scene, and is made again in the next one once the game has settled.
+    guard let handle = other, let second = handle.get() else {
+        // Five seconds on the ground, so that the game is past the stage's opening scenes.
+        ticks = if MR::isOnGroundPlayer() and not MR::isDemoActive() { ticks + 1 } else { 0 }
+        if ticks == 300 {
+            ticks = 0
+            let beside = p1 + vec3(200.0, 0.0, 0.0)
+            if let made = player.make(player.Init { input: player.Input.None, pad: 0, pos: beside, rot: vec3(0.0, 0.0, 0.0) }) {
+                other = ref(made)
+            }
+            if not opened {
+                opened = true
+                one = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+                two = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+            }
+        }
+        return
+    }
+    ticks += 1
+    // The second Mario walks away from the first, stands, walks back and stands. Give him the second controller instead
+    // (player.Input.Pad, pad 1) for two people.
+    let leg = (ticks / 80) % 4
+    let walking = if leg == 0 { vec3(0.4, 0.0, 0.0) } else if leg == 2 { vec3(-0.4, 0.0, 0.0) } else { vec3(0.0, 0.0, 0.0) }
+    player.set_input(second, player.InputState { buttons: 0, stick: vec2(0.0, 0.0), flags: player.STICK_WORLD, direction: walking })
+    split(p1, second.mPosition)
+}

@@ -1,0 +1,15 @@
+// Another mod with a texture of its own, which w8-bad must not be able to use as a mask.
+use svc.draw
+
+var made = false
+
+hook after MarioActor::movement() {
+    if not made {
+        made = true
+        var px = b""
+        for i in 0..16 {
+            px.push(255 as u8)
+        }
+        log fact "made" draw.texture_from_pixels(2, 2, px, 0) != none
+    }
+}

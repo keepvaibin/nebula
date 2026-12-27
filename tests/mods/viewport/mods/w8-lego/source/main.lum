@@ -1,0 +1,246 @@
+// svc.viewport 1.1: a two-player split that turns through 360 degrees, its bar, its lens shift and the one screen at the
+// end, by the steps of play (the harness presses B after each picture).
+use svc.viewport
+use svc.draw
+use svc.draw.view
+
+var frames = 0
+var phase = 0
+var a: viewport.Region? = none
+var b: viewport.Region? = none
+// What each view draws at its world point: 0 nothing, 1 one colour over the whole view, 2 white, 3 a marker.
+var show = 0
+// The marker's place, and the eye the fixed cameras look at it from.
+var at = vec3(0.0, 0.0, 0.0)
+var eye = vec3(0.0, 0.0, 0.0)
+
+fn side_of(p: draw.Vec2, nx: f32, ny: f32, aspect: f32, side: f32) -> f32 {
+    return side * ((p.x - 0.5) * aspect * nx + (p.y - 0.5) * ny)
+}
+
+// The screen on one side of a line through its middle: (nx, ny) the line's normal in screen pixels.
+fn half_screen(nx: f32, ny: f32, aspect: f32, side: f32) -> list<draw.Vec2> {
+    var corners: list<draw.Vec2> = []
+    corners.push(draw.Vec2 { x: 0.0, y: 0.0 })
+    corners.push(draw.Vec2 { x: 1.0, y: 0.0 })
+    corners.push(draw.Vec2 { x: 1.0, y: 1.0 })
+    corners.push(draw.Vec2 { x: 0.0, y: 1.0 })
+    var out: list<draw.Vec2> = []
+    for i in 0..4 {
+        let p = corners[i]
+        let q = corners[(i + 1) % 4]
+        let dp = side_of(p, nx, ny, aspect, side)
+        let dq = side_of(q, nx, ny, aspect, side)
+        if dp <= 0.0 {
+            out.push(p)
+        }
+        if (dp < 0.0 and dq > 0.0) or (dp > 0.0 and dq < 0.0) {
+            let t = dp / (dp - dq)
+            out.push(draw.Vec2 { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t })
+        }
+    }
+    return out
+}
+
+// The middle of a polygon's area.
+fn centroid(points: list<draw.Vec2>) -> vec2 {
+    var area = 0.0
+    var x = 0.0
+    var y = 0.0
+    for i in 0..points.len() {
+        let p = points[i]
+        let q = points[(i + 1) % points.len()]
+        let cross = p.x * q.y - q.x * p.y
+        area += cross
+        x += (p.x + q.x) * cross
+        y += (p.y + q.y) * cross
+    }
+    return vec2(x / (3.0 * area), y / (3.0 * area))
+}
+
+// The split at `degrees`, its bar `bar` px a side, soft over `feather` px; with `shift` each view's camera looks at the
+// middle of its own part.
+fn split(degrees: f32, bar: f32, feather: f32, shift: bool) {
+    let aspect = 16.0 / 9.0  // the test's window
+    let turn = degrees * 3.14159265 / 180.0
+    for i in 0..2 {
+        let side = if i == 0 { 1.0 } else { -1.0 }
+        let part = half_screen(cos(turn), sin(turn), aspect, side)
+        let middle = centroid(part)
+        let part_view = if i == 0 { a } else { b }
+        if let v = part_view {
+            viewport.set_clip_polygon(v, part, feather)
+            viewport.set_style(v, viewport.Style { z_order: 0, opacity: 1.0, border_px: bar, border_color: #FFFF00 })
+            if shift {
+                viewport.set_lens_shift(v, middle.x - 0.5, middle.y - 0.5)
+            } else {
+                viewport.set_lens_shift(v, 0.0, 0.0)
+            }
+        }
+    }
+}
+
+fn fixed_cameras() {
+    for i in 0..2 {
+        let part_view = if i == 0 { a } else { b }
+        if let v = part_view {
+            viewport.set_eye(v, view.Eye { eye: eye, at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+        }
+    }
+}
+
+fn unit(v: vec3) -> vec3 {
+    return v * (1.0 / length(v))
+}
+
+// A wall of one colour just before the fixed camera, over all of any shifted view.
+fn wall(colour: color) {
+    let forward = unit(at - eye)
+    let right = unit(cross(forward, vec3(0.0, 1.0, 0.0)))
+    let up = cross(right, forward)
+    let middle = eye + forward * 200.0
+    let p = middle - right * 900.0 - up * 600.0
+    let q = middle + right * 900.0 - up * 600.0
+    let r = middle + right * 900.0 + up * 600.0
+    let s = middle - right * 900.0 + up * 600.0
+    let colours = (colour, colour, colour)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: q.x, y: q.y, z: q.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }), colours)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }, draw.Vec3 { x: s.x, y: s.y, z: s.z }), colours)
+}
+
+fn world(screen: draw.Screen) {
+    let first = same(viewport.current(), a)
+    if show == 1 {
+        wall(if first { #FF0000 } else { #0000FF })
+    }
+    if show == 2 {
+        wall(#FFFFFF)
+    }
+    if show == 3 {
+        draw.line3(draw.Vec3 { x: at.x, y: at.y - 30.0, z: at.z }, draw.Vec3 { x: at.x, y: at.y + 30.0, z: at.z }, 60.0,
+                   if first { #FF00FF } else { #00FFFF })
+    }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    draw.at(draw.Point.WorldAfter, world)
+}
+
+fn open() {
+    a = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+    b = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+}
+
+hook after MarioActor::movement() {
+    guard let player = MarioAccess::getPlayerActor() else { return }
+    if MR::testSystemTriggerB() {
+        phase += 1
+        frames = 0
+    }
+    frames += 1
+    if phase == 0 and frames == 900 {
+        if let head = MR::getPlayerPos() {
+            at = head + vec3(0.0, 600.0, 0.0)
+            eye = at + vec3(0.0, 150.0, -1400.0)
+        }
+        log fact "shot" "none"
+    }
+    // Phases 1 to 8: the split every 45 degrees, the bar 0 to 12 and back.
+    if phase >= 1 and phase <= 8 {
+        if phase == 1 and frames == 30 {
+            open()
+            fixed_cameras()
+            show = 1
+        }
+        if frames == 60 {
+            let bars = [0.0, 4.0, 8.0, 12.0, 12.0, 8.0, 4.0, 0.0]
+            split((phase - 1) as f32 * 45.0, bars[phase - 1], 0.0, false)
+        }
+        if frames == 120 {
+            log fact "shot" "turn{phase}"
+        }
+    }
+    if phase == 9 {
+        if frames == 30 {
+            show = 2
+            split(37.0, 0.0, 0.0, false)
+        }
+        if frames == 90 {
+            log fact "shot" "seam"
+        }
+    }
+    if phase == 10 {
+        if frames == 30 {
+            show = 1
+            split(37.0, 0.0, 60.0, false)
+        }
+        if frames == 90 {
+            log fact "shot" "soft"
+        }
+    }
+    if phase == 11 {
+        if frames == 30 {
+            show = 2
+            split(0.0, 4.0, 0.0, false)
+        }
+        if frames == 90 {
+            log fact "shot" "frame"
+        }
+    }
+    if phase == 12 {
+        if frames == 30 {
+            show = 3
+            split(30.0, 4.0, 0.0, true)
+        }
+        if frames == 90 {
+            log fact "shot" "lens30"
+        }
+    }
+    if phase == 13 {
+        if frames == 30 {
+            split(250.0, 4.0, 0.0, true)
+        }
+        if frames == 90 {
+            log fact "shot" "lens250"
+        }
+    }
+    // Apart: two real cameras, the game's and one following the player from high behind.
+    if phase == 14 {
+        if frames == 30 {
+            show = 0
+            split(60.0, 4.0, 0.0, true)
+            if let v = a {
+                viewport.game_camera(v)
+            }
+            if let v = b {
+                let zero = vec3(0.0, 0.0, 0.0)
+                viewport.set_rig(v, view.Camera { rig: view.Rig.Follow, eye: zero, at: zero, up: zero, fov_y: 45.0, actor: player,
+                                                  offset: vec3(0.0, 1500.0, -900.0), joint: "", near_z: 0.0 })
+            }
+        }
+        if frames == 90 {
+            log fact "shot" "apart"
+        }
+    }
+    // Together again: both on the game's camera, no shift, no bar: one screen.
+    if phase == 15 {
+        if frames == 30 {
+            split(60.0, 0.0, 0.0, false)
+            if let v = b {
+                viewport.game_camera(v)
+            }
+        }
+        if frames == 90 {
+            log fact "shot" "merged"
+        }
+    }
+    if phase == 16 {
+        if frames == 30 {
+            if let v = a { viewport.remove(v) }
+            if let v = b { viewport.remove(v) }
+        }
+        if frames == 90 {
+            log fact "shot" "back"
+        }
+    }
+}

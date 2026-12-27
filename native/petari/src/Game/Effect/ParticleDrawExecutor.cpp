@@ -16,6 +16,8 @@
 #include "Game/Render/GameTexture.hpp"
 #include "Game/Screen/ImageEffectLocalUtil.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/Camera/CameraContext.hpp"
+#include "Game/System/LumaViewport.hpp"
 
 namespace {
     // The scene owns the adaptor.
@@ -81,6 +83,11 @@ void ParticleDrawExecutor::draw2D() const {
 
 void ParticleDrawExecutor::drawIndirect() const {
     ParticleCamera drawInfo(ModelSys::getViewMtx(), MR::getRenderFovy(), MR::getAspect());
+    if (luma::viewport::lensShifted()) {
+        // Where a world place lies on the screen, under a view's lens shift.
+        drawInfo.mPrjMtx[0][2] -= 0.5f * CameraContext::sViewShiftX;
+        drawInfo.mPrjMtx[1][2] += 0.5f * CameraContext::sViewShiftY;
+    }
     mHost->mEmitterManager->draw(&drawInfo, 2);
 }
 

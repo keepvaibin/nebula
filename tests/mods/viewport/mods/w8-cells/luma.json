@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "w8-cells",
+  "name": "w8-cells",
+  "version": "1.0.0",
+  "summary": "Test mod of svc.viewport 1.1.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

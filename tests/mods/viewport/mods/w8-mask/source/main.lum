@@ -1,0 +1,158 @@
+// svc.viewport 1.1: masks. A star from a PNG of the mod's and a picture made of pixels, taken off again, and freed while
+// in use (the harness presses B after each picture).
+use svc.viewport
+use svc.draw
+use svc.draw.view
+use svc.assets
+
+var full: viewport.Region? = none
+var masked: viewport.Region? = none
+var star: draw.Texture? = none
+var made: draw.Texture? = none
+var opened = false
+
+var frames = 0
+var phase = 0
+var show = 0
+var at = vec3(0.0, 0.0, 0.0)
+var eye = vec3(0.0, 0.0, 0.0)
+
+fn fixed(view_of: viewport.Region?) {
+    if let v = view_of {
+        viewport.set_eye(v, view.Eye { eye: eye, at: at, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 })
+    }
+}
+
+fn unit(v: vec3) -> vec3 {
+    return v * (1.0 / length(v))
+}
+
+// A wall of one colour just before the fixed camera, over all of any shifted view.
+fn wall(colour: color) {
+    let forward = unit(at - eye)
+    let right = unit(cross(forward, vec3(0.0, 1.0, 0.0)))
+    let up = cross(right, forward)
+    let middle = eye + forward * 200.0
+    let p = middle - right * 900.0 - up * 600.0
+    let q = middle + right * 900.0 - up * 600.0
+    let r = middle + right * 900.0 + up * 600.0
+    let s = middle - right * 900.0 + up * 600.0
+    let colours = (colour, colour, colour)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: q.x, y: q.y, z: q.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }), colours)
+    draw.tri3((draw.Vec3 { x: p.x, y: p.y, z: p.z }, draw.Vec3 { x: r.x, y: r.y, z: r.z }, draw.Vec3 { x: s.x, y: s.y, z: s.z }), colours)
+}
+
+// The next phase at the harness's B; the place the fixed cameras look at, taken once.
+fn step() {
+    if MR::testSystemTriggerB() {
+        phase += 1
+        frames = 0
+    }
+    frames += 1
+    if phase == 0 and frames == 900 {
+        if let head = MR::getPlayerPos() {
+            at = head + vec3(0.0, 600.0, 0.0)
+            eye = at + vec3(0.0, 150.0, -1400.0)
+        }
+    }
+}
+
+hook after MarioActor::init2(pos, rot, anim) {
+    draw.at(draw.Point.WorldAfter, world)
+}
+
+fn world(screen: draw.Screen) {
+    if show == 0 {
+        return
+    }
+    if same(viewport.current(), full) {
+        wall(#00FF00)
+    } else {
+        wall(#FF0000)
+    }
+}
+
+// 64 x 64: the left half white, the right half mid grey, the lowest quarter clear.
+fn pixels() -> draw.Texture? {
+    var px = b""
+    for y in 0..64 {
+        for x in 0..64 {
+            let light = if x < 32 { 255 } else { 128 }
+            let alpha = if y < 48 { 255 } else { 0 }
+            px.push(light as u8)
+            px.push(light as u8)
+            px.push(light as u8)
+            px.push(alpha as u8)
+        }
+    }
+    return draw.texture_from_pixels(64, 64, px, 0)
+}
+
+fn mask(texture: draw.Texture?) {
+    if let v = masked {
+        viewport.set_clip_mask(v, texture)
+    }
+}
+
+hook after MarioActor::movement() {
+    step()
+    if phase == 0 and frames == 930 and not opened {
+        opened = true
+        full = viewport.add(viewport.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 })
+        masked = viewport.add(viewport.Rect { x: 0.25, y: 0.1, w: 0.45, h: 0.8 })
+        fixed(full)
+        fixed(masked)
+        // The PNG the mod has at assets/star.dat, a PNG,, cooked as the game's textures are.
+        log fact "png" assets.bytes("w8-mask:star.dat", 0) != none
+        if let png = assets.bytes("w8-mask:star.dat", 0) {
+            assets.cook("Luma/w8-mask/star.png", png, fn(e: assets.CookedEvent) {
+                if e.status == none {
+                    star = draw.texture("Luma/w8-mask/star.bti")
+                    log fact "star_loaded" star != none
+                    mask(star)
+                    show = 1
+                    log fact "shot" "star"
+                }
+            })
+        }
+    }
+    if phase == 1 and frames == 30 {
+        made = pixels()
+        log fact "made" made != none
+        mask(made)
+    }
+    if phase == 1 and frames == 90 {
+        log fact "shot" "pixels"
+    }
+    if phase == 2 and frames == 30 {
+        mask(none)
+    }
+    if phase == 2 and frames == 90 {
+        log fact "shot" "cleared"
+    }
+    if phase == 3 and frames == 30 {
+        mask(made)
+    }
+    if phase == 3 and frames == 60 {
+        if let t = made {
+            draw.texture_free(t)
+        }
+    }
+    if phase == 3 and frames == 120 {
+        log fact "shot" "freed"
+    }
+    // The star over a real second camera, with the game's picture behind.
+    if phase == 4 and frames == 30 {
+        show = 0
+        if let v = full {
+            viewport.game_camera(v)
+        }
+        if let v = masked, let head = MR::getPlayerPos() {
+            viewport.set_eye(v, view.Eye { eye: head + vec3(1000.0, 500.0, 200.0), at: head, up: vec3(0.0, 1.0, 0.0), fov_y: 40.0 })
+        }
+        mask(star)
+    }
+    if phase == 4 and frames == 90 {
+        log fact "shot" "star_real"
+    }
+}
