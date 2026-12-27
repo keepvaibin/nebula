@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "7901-everything",
-  "about": "every service at work at once through 40 stages: 3 to 15 extra players, four viewports, views, lamps, sun, fog, a stream and placed sounds, colliders, a model on a joint, half a body's animation, lookups, timers, messages; nothing is refused, no script error, no lost device",
+  "about": "every service at work at once through 40 stages: 3 to 15 extra players, four viewports, views, lamps, sun, fog, a stream and placed sounds, colliders, a model on a joint, half a body's animation, lookups, timers, messages, and the stage saved and put back with all of it alive; nothing is refused, no script error, no lost device",
   "proves": [
     "services.together"
   ],
@@ -64,6 +64,14 @@
     {
       "fact": "mod.everything.timers",
       "is": true
+    },
+    {
+      "fact": "mod.everything.saved",
+      "at_least": 30
+    },
+    {
+      "fact": "mod.everything.lost",
+      "is": 0
     },
     {
       "no_log": "script error"

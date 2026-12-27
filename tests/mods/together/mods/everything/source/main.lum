@@ -1,6 +1,6 @@
 // Every service at work at once, through 40 stages: extra players, four viewports, drawing views, lamps, sun and fog,
 // texts, streams and placed sounds, music layers, models on joints, animations on half a body, colliders, lookups,
-// timers, messages, rumble and lights. Each stage makes it all anew; the game takes the old with the scene.
+// timers, messages, rumble and lights, and the stage saved and put back with all of it alive. Each stage makes it all anew; the game takes the old with the scene.
 use svc.achievements
 use svc.anim
 use svc.audio
@@ -17,6 +17,7 @@ use svc.inspect
 use svc.mods
 use svc.player
 use svc.presence
+use svc.state
 use svc.system
 use svc.time
 use svc.viewport
@@ -49,6 +50,9 @@ var ground: game.Collider? = none
 var coin: model.Model? = none
 var tinted: inst.Inst? = none
 var wave: anim.Play? = none
+var saved: state.State? = none
+var taken = 0
+var back = 0
 
 fn must(ok: bool, what: text) {
     if not ok {
@@ -62,6 +66,13 @@ on start {
     mods.watch_topic("everything/tick", fn(e: mods.Event) { heard += 1 })
     must(achievements.add("all", "Everything", "Every service at once", 0), "achievement")
     let _t = time.timer(time.Clock.Frames, 60, 60, fn(e: time.TimerEvent) { timers += 1 })
+}
+
+fn told(e: state.Event) {
+    match e {
+        state.Event.Captured(socket, status, value) => { taken += if status == none { 1 } else { 0 } }
+        state.Event.Restored(status, value) => { back += if status == none { 1 } else { 0 } }
+    }
 }
 
 fn rig_of(who: LiveActor, side: f32) -> view.Camera {
@@ -194,6 +205,13 @@ hook after MarioActor::movement() {
             let _sent = mods.emit("everything/tick", b"x")
         }
     }
+    // The stage as it is now, and 50 frames later back to it, with everything above alive.
+    if ticks == 100 {
+        saved = if state.check_capture() == 0 { state.capture(0, told) } else { none }
+    }
+    if ticks == 150 {
+        if let s = saved { state.restore(s, told) }
+    }
     if ticks == 180 {
         log fact "full" stages + 1
     }
@@ -219,6 +237,8 @@ hook after MarioActor::movement() {
             log fact "heard" heard > 0
             log fact "looked" looked > 0
             log fact "timers" timers > 0
+            log fact "saved" taken
+            log fact "lost" taken - back
             log fact "done" true
             return
         }
