@@ -8,6 +8,8 @@
 
 class GameTexture;
 
+#include "Game/Mii/Mii.hpp"
+
 namespace Mii {
     class Parts;
 }
@@ -41,6 +43,13 @@ namespace NebulaMiiIcons {
     // is kept for the rest of the game, the pointer good with it; a Mii that goes leaves its last face there.
     // `face`: a Mii::Expression or a face past them (MiiHead.hpp), Normal by default; each face is a picture of its own.
     const GameTexture* find(const char* pId, bool pinned = false, u32 face = 0);
+
+    // The face of a Mii that is not in the library (a mod's record), a picture of its owner's own: null until drawn (ask
+    // again the next frame) and when every picture is in use. Of an owner's, the one asked longest ago is drawn over
+    // past `most`. `pFull` says it was that no picture could be had.
+    const GameTexture* findOwned(const Mii::Character& rMii, u32 face, const void* pOwner, u32 most, bool* pFull);
+    // The owner's pictures may be drawn over from now on.
+    void release(const void* pOwner);
 
     // Rises with each change of the library (Miis imported while the game runs).
     u32 changes();

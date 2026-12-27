@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The mii service 1.0 (docs/modding/reference/services/mii.md): the player's Miis as a mod reads them, a Mii's head on
-   any actor with its expressions and face parts, and a Mii's face as a picture. Import: LUMA_SERVICE(slot, "mii", "1.0").
+/* The mii service 1.1 (docs/modding/reference/services/mii.md): the player's Miis as a mod reads them, a Mii's head on
+   any actor with its expressions and face parts, and a Mii's face as a picture. Import: LUMA_SERVICE(slot, "mii", "1.1").
 
    A Mii's ID is its create ID as 16 lower-case hex digits; "" is no Mii. The ID of a Mii that was removed stays a good
    text: find answers that there is none, and no other Mii ever takes it.
@@ -26,7 +26,7 @@ extern "C" {
 
 #define LUMA_MII_NAME "mii"
 #define LUMA_MII_MAJOR 1u
-#define LUMA_MII_MINOR 0u
+#define LUMA_MII_MINOR 1u
 
 /* A head on an actor. */
 typedef LumaHandle LumaMiiHead;
@@ -83,6 +83,10 @@ typedef enum LumaMiiEvent {
 #define LUMA_MII_HEADS_MOST 32u
 /* Faces one head keeps made (expressions and overrides); past it the face used longest ago goes. */
 #define LUMA_MII_FACES_A_HEAD 16u
+/* 1.1. A Wii Mii record, as a .mii file holds it. */
+#define LUMA_MII_RECORD_BYTES 74u
+/* 1.1. Pictures icon_bytes keeps for one mod; past it the one asked longest ago is drawn over. */
+#define LUMA_MII_BYTE_ICONS_MOST 64u
 
 typedef struct LumaMiiService {
     LumaServiceTable base;
@@ -134,6 +138,25 @@ typedef struct LumaMiiService {
        events: CHANGED(value) value: the Miis the library has now. One function a mod; a second takes its place and a
        null fn stops the events. LUMA_OK; a function that is not the mod's code: LUMA_E_ARGUMENT, reported. */
     int32_t (*watch)(const LumaMod* mod, LumaEventFn fn, void* user);
+    /* 1.1. The Wii Mii record of the Mii `id`: *data and *bytes (LUMA_MII_RECORD_BYTES), good until the next call of
+       export_bytes. The record holds what a .mii file does: the Mii's name, its creator's name, its birthday and its ID,
+       which names the console that made it. It leaves this computer only if your mod sends it, which needs a net
+       permission. LUMA_OK; "" or an ID no Mii has: LUMA_E_NOT_FOUND, not reported; a null id, data or bytes:
+       LUMA_E_ARGUMENT, reported. */
+    int32_t (*export_bytes)(const LumaMod* mod, const char* id, const void** data, uint64_t* bytes);
+    /* 1.1. As attach_head, the Mii given as a record (from export_bytes, perhaps another player's) in place of an ID of
+       the library. The record is not kept in the library. Bytes that are no Mii: LUMA_E_FORMAT, not reported (they may
+       come from the network); a null data or a size that is not LUMA_MII_RECORD_BYTES: LUMA_E_ARGUMENT, reported; the
+       rest as attach_head. */
+    int32_t (*attach_head_bytes)(const LumaMod* mod, LumaActor actor, const void* data, uint32_t size,
+                                 const char* joint, const LumaPlace* place, LumaMiiHead* out);
+    /* 1.1. As icon_of, the Mii given as a record. Ask in each frame that draws it: past LUMA_MII_BYTE_ICONS_MOST
+       pictures, the one asked longest ago is drawn over, and its texture then shows the newer Mii. LUMA_OK;
+       LUMA_E_NOT_FOUND until it is drawn; bytes that are no Mii: LUMA_E_FORMAT, not reported; a null data or out, a
+       size that is not LUMA_MII_RECORD_BYTES or an unknown expression: LUMA_E_ARGUMENT, reported; no room for another
+       picture this frame: LUMA_E_LIMIT. */
+    int32_t (*icon_bytes)(const LumaMod* mod, const void* data, uint32_t size, LumaMiiExpression expr,
+                          LumaDrawTexture* out);
 } LumaMiiService;
 
 #ifdef __cplusplus

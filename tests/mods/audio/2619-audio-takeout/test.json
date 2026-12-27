@@ -1,0 +1,106 @@
+{
+  "harness": 1,
+  "name": "2619-audio-takeout",
+  "about": "audio 1.2: a mod with sixteen streams, music layers and a replaced sound faults and is taken out: its sound stops and the game goes on",
+  "proves": [
+    "services.audio"
+  ],
+  "mods": [
+    "../mods/au-fault",
+    "../mods/au-after"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 10,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4801
+      ]
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4802
+      ]
+    },
+    {
+      "at": 70,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4803
+      ]
+    },
+    {
+      "at": 100,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4804
+      ]
+    },
+    {
+      "at": 160,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        4805
+      ]
+    },
+    {
+      "at": 180,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.au-fault.streams",
+      "is": 16
+    },
+    {
+      "fact": "mod.au-fault.replace",
+      "is": 0
+    },
+    {
+      "fact": "mod.au-fault.layer_0",
+      "is": 0
+    },
+    {
+      "fact": "mod.au-fault.layer_1",
+      "is": 0
+    },
+    {
+      "fact": "takeout.au-fault",
+      "exists": true
+    },
+    {
+      "fact": "mod.au-after.tap",
+      "is": 0
+    },
+    {
+      "fact": "mod.au-after.before",
+      "is": 1
+    },
+    {
+      "fact": "mod.au-after.after",
+      "is": 0
+    }
+  ],
+  "faults": [
+    {
+      "mod": "au-fault"
+    }
+  ]
+}

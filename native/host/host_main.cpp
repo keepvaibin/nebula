@@ -3949,6 +3949,36 @@ uint32_t svc_mii_count(void*) {
     return galaxy::host::mii_library_count();
 }
 
+void svc_mii_decode(void*, const uint8_t* bytes, NebulaMii* mii) {
+    galaxy::host::MiiRecord record{};
+    std::memcpy(record.data(), bytes, record.size());
+    galaxy::host::fix_wii_mii(record);
+    *mii = nebula_mii(galaxy::host::decode_wii_mii(record));
+}
+
+void svc_mii_encode(void*, const NebulaMii* m, uint8_t* bytes) {
+    galaxy::host::MiiFields f{};
+#define NEBULA_MII_FIELD(name) f.name = m->name;
+    NEBULA_MII_FIELD(sex) NEBULA_MII_FIELD(birth_month) NEBULA_MII_FIELD(birth_day) NEBULA_MII_FIELD(favorite_color)
+    NEBULA_MII_FIELD(favorite) NEBULA_MII_FIELD(local_only) NEBULA_MII_FIELD(height) NEBULA_MII_FIELD(build)
+    NEBULA_MII_FIELD(face_type) NEBULA_MII_FIELD(face_color) NEBULA_MII_FIELD(face_texture) NEBULA_MII_FIELD(hair_type)
+    NEBULA_MII_FIELD(hair_color) NEBULA_MII_FIELD(hair_flip) NEBULA_MII_FIELD(eye_type) NEBULA_MII_FIELD(eye_color)
+    NEBULA_MII_FIELD(eye_scale) NEBULA_MII_FIELD(eye_rotate) NEBULA_MII_FIELD(eye_x) NEBULA_MII_FIELD(eye_y)
+    NEBULA_MII_FIELD(eyebrow_type) NEBULA_MII_FIELD(eyebrow_color) NEBULA_MII_FIELD(eyebrow_scale)
+    NEBULA_MII_FIELD(eyebrow_rotate) NEBULA_MII_FIELD(eyebrow_x) NEBULA_MII_FIELD(eyebrow_y) NEBULA_MII_FIELD(nose_type)
+    NEBULA_MII_FIELD(nose_scale) NEBULA_MII_FIELD(nose_y) NEBULA_MII_FIELD(mouth_type) NEBULA_MII_FIELD(mouth_color)
+    NEBULA_MII_FIELD(mouth_scale) NEBULA_MII_FIELD(mouth_y) NEBULA_MII_FIELD(mustache) NEBULA_MII_FIELD(beard_type)
+    NEBULA_MII_FIELD(beard_color) NEBULA_MII_FIELD(beard_scale) NEBULA_MII_FIELD(beard_y) NEBULA_MII_FIELD(glass_type)
+    NEBULA_MII_FIELD(glass_color) NEBULA_MII_FIELD(glass_scale) NEBULA_MII_FIELD(glass_y) NEBULA_MII_FIELD(mole_type)
+    NEBULA_MII_FIELD(mole_scale) NEBULA_MII_FIELD(mole_x) NEBULA_MII_FIELD(mole_y)
+#undef NEBULA_MII_FIELD
+    std::copy(std::begin(m->name), std::end(m->name), std::begin(f.name));
+    std::copy(std::begin(m->creator), std::end(m->creator), std::begin(f.creator));
+    std::copy(std::begin(m->create_id), std::end(m->create_id), std::begin(f.create_id));
+    const galaxy::host::MiiRecord record = galaxy::host::encode_wii_mii(f);
+    std::memcpy(bytes, record.data(), record.size());
+}
+
 int32_t svc_mii_record(void*, uint32_t place, NebulaMii* mii) {
     const std::optional<galaxy::host::MiiFields> fields = galaxy::host::mii_library_mii(place);
     if (!fields) {
@@ -8888,6 +8918,8 @@ int main(int argc, char** argv) {
     services.submit_frame = svc_submit_frame;
     services.mii_count = svc_mii_count;
     services.mii_record = svc_mii_record;
+    services.mii_decode = svc_mii_decode;
+    services.mii_encode = svc_mii_encode;
     services.clock_ns = svc_clock_ns;
     services.calendar_ns = svc_calendar_ns;
     services.asset_find = svc_asset_find;

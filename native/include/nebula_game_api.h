@@ -1412,6 +1412,11 @@ typedef struct NebulaHostServices {
     void (*xr_stop)(void* user);
     int32_t (*xr_sample)(void* user, NebulaXrSample* sample);
     void (*xr_haptic)(void* user, uint32_t hand, float amplitude, float seconds);
+    /* A Wii Mii record (74 bytes, as a .mii file) and a NebulaMii, each made from the other (the mii service 1.1).
+       mii_decode takes any 74 bytes, applies what a Wii fixes before it keeps a Mii and checks nothing else: the game
+       checks the Mii (Mii::isValid) before it uses one. Any thread. */
+    void (*mii_decode)(void* user, const uint8_t* record, NebulaMii* mii);
+    void (*mii_encode)(void* user, const NebulaMii* mii, uint8_t* record);
 } NebulaHostServices;
 
 /* asset_read_async's status while the read waits, and its errors (a done read's status is its bytes, 0 or more). */

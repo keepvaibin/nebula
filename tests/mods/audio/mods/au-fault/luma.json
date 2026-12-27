@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "au-fault",
+  "name": "au-fault",
+  "summary": "au-fault (a conformance mod).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "version": "1.0.0",
+  "game": {
+    "id": "RMG"
+  }
+}
